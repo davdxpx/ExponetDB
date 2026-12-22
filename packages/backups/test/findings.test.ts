@@ -8,6 +8,7 @@ const facts = (over: Partial<Parameters<typeof drillFindings>[0]> = {}) => ({
   clusterId: 'cls_01M5X840BJSCYX2JZ3HYCMHDBT',
   cadenceDays: 30,
   lastPassedAt: new Date(NOW - 5 * DAY),
+  repositories: { all: 2, unproven: 0 },
   lastFailedAfterPass: false,
   scratchLeft: 0,
   ...over,
@@ -38,6 +39,20 @@ describe('drill findings (restore.md §6)', () => {
   it('a failed newest drill is critical; a scratch left behind is a warning', () => {
     expect(codes(facts({ lastFailedAfterPass: true }))).toEqual(['backup_drill_failed:critical'])
     expect(codes(facts({ scratchLeft: 2 }))).toEqual(['restore_scratch_left:warning'])
+  })
+})
+
+describe('repositories that take turns', () => {
+  it('names one that is never drilled though the other one passes', () => {
+    const [found] = drillFindings(
+      facts({ cadenceDays: 9, repositories: { all: 2, unproven: 1 } }),
+      NOW,
+    )
+    expect(found).toMatchObject({
+      code: 'backup_drill_overdue',
+      severity: 'warning',
+      summary: '1 of 2 backup repositories had no passed restore drill in the last 18 days.',
+    })
   })
 })
 

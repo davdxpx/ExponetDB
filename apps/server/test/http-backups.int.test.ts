@@ -1643,7 +1643,7 @@ describe('backups through REST, the worker and a simulated node', () => {
     // The engine verifies the newest backup first; a drill restores only what it verified.
     expect(await drillPass(night)).toBeUndefined()
     // Never beside an operation that is not over.
-    expect(await drillPass(night)).toBe('none_due')
+    expect(await drillPass(night)).toBe('refused')
     await drive()
     expect((await read('backups')).backups[0].verification.state).toBe('passed')
     expect(await drills()).toEqual([])

@@ -125,14 +125,16 @@ export async function scheduleDrills(
   for (const row of rows) {
     const clusterId = row.text('cluster_id')
     try {
+      const skipped: string[] = []
       const outcome = await worker.transaction('backups.scheduled_drill', (tx) =>
-        scheduleOne(tx, context, clusterId),
+        scheduleOne(tx, context, clusterId, skipped),
       )
+      for (const reason of skipped) refused.push({ clusterId, reason })
       if (outcome === 'drill') drills.push(clusterId)
       else if (outcome === 'verify') verifying.push(clusterId)
       // One at a time in the whole installation: a drill holds the worker's operations until it is
       // over, and two of them may share a host. The next cluster follows in a later pass.
-      if (outcome === 'drill' || outcome === 'verify' || outcome === 'occupied') break
+      if (outcome === 'drill' || outcome === 'verify' || outcome === 'elsewhere') break
     } catch (error) {
       if (error instanceof DrillRefused) {
         refused.push({ clusterId, reason: error.reason })
@@ -165,7 +167,9 @@ async function scheduleOne(
   tx: Tx,
   context: ScheduledDrillContext,
   clusterId: string,
-): Promise<'drill' | 'verify' | 'not_due' | 'occupied'> {
+  /** Why a repository was passed over for the next one. */
+  skipped: string[],
+): Promise<'drill' | 'verify' | 'not_due' | 'elsewhere'> {
   await tx.query('backups.scheduled_drill.lock', 'SELECT pg_advisory_xact_lock($1::int, $2::int)', [
     EXDB_LOCK_NAMESPACE,
     lockKey2('backups/scheduled-drill'),
@@ -174,7 +178,7 @@ async function scheduleOne(
   const facts = await drillFacts(tx, clusterId)
   if (!drillDue(facts, nowMs)) return 'not_due'
   const obstacle = await obstacleOf(tx, clusterId)
-  if (obstacle === 'occupied') return 'occupied'
+  if (obstacle === 'elsewhere') return 'elsewhere'
   if (obstacle !== undefined) throw new DrillRefused(obstacle)
   // Asked before a verification starts: an agent that cannot count what it restored gets none.
   await nodeFor(tx, clusterId, nowMs, RUN_CAPABILITIES['restore.drill'] ?? [])
@@ -183,6 +187,7 @@ async function scheduleOne(
   for (const repository of await repositoriesInTurn(tx, clusterId, facts.attempts)) {
     const outcome = await drillFrom(tx, context, clusterId, repository, facts, nowMs)
     if (typeof outcome === 'string') return outcome
+    skipped.push(`${repository.repositoryId}: ${outcome.reason}`)
     refusal = outcome
   }
   throw new DrillRefused(refusal.reason)
@@ -214,7 +219,7 @@ async function drillFrom(
     if (!repository.anyVerified) return planned
   }
   let refusal = { reason: 'no_backup_selectable' }
-  for (const kind of drillTurn(repository.drills)) {
+  for (const kind of drillTurn(repository.tries)) {
     const planned = await tryPlan(() =>
       planDrill(tx, context.plan, 'system', clusterId, {
         repositoryId: repository.repositoryId as never,
@@ -310,7 +315,8 @@ async function obstacleOf(tx: Tx, clusterId: string): Promise<string | undefined
   if (rows.some((row) => row.json('own') === true && row.json('stuck') === true)) {
     return 'operation_needs_attention'
   }
-  if (rows.length > 0) return 'occupied'
+  if (rows.some((row) => row.json('own') === true)) return 'cluster_busy'
+  if (rows.length > 0) return 'elsewhere'
   // A copy of an earlier drill still on the disk: another one beside it could fill the volume.
   const { rows: left } = await tx.query(
     'backups.scheduled_drill.left',
@@ -324,7 +330,8 @@ async function obstacleOf(tx: Tx, clusterId: string): Promise<string | undefined
 
 interface DrillRepository {
   readonly repositoryId: string
-  readonly drills: number
+  /** Drills so far, those refused before they began included. */
+  readonly tries: number
   readonly newest: string | null
   readonly freshlyVerified: boolean
   readonly anyVerified: boolean
@@ -360,11 +367,14 @@ async function repositoriesInTurn(
     .map((row) => {
       const repositoryId = row.text('repository_id')
       // A drill refused before it began left no drill row, only its operation.
-      const tried = attempts.find((a) => a.kind === 'drill' && a.repositoryId === repositoryId)
+      const lastDrill = row.dateOrNull('last_drill')?.getTime() ?? 0
+      const refused = attempts.filter(
+        (a) => a.kind === 'drill' && a.repositoryId === repositoryId && a.at.getTime() > lastDrill,
+      )
       return {
         repositoryId,
-        last: Math.max(row.dateOrNull('last_drill')?.getTime() ?? 0, tried?.at.getTime() ?? 0),
-        drills: row.int('drills'),
+        last: Math.max(lastDrill, refused[0]?.at.getTime() ?? 0),
+        tries: row.int('drills') + refused.length,
         newest: row.textOrNull('newest'),
         freshlyVerified: row.json('freshly_verified') === true,
         anyVerified: row.json('any_verified') === true,

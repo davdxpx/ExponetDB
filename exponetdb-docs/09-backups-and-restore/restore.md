@@ -240,7 +240,9 @@ pgBackRest repository and starts one drill as the system actor:
 - **When it does not run.** The reason is in the worker's log
   (`backups.scheduled_drill_refused`), and `backup_drill_never_run` or
   `backup_drill_overdue` opens with or without a backup policy: the first at once
-  where no counted drill ever passed, the second once the last one is 9 days old.
+  where no counted drill ever passed, the second once the last one is 9 days old, or once one of several
+  repositories went without a passed drill for 9 days times their number. A refusal of the
+  node (too little room, for example) is on the operation.
 
 **[DECIDED]** (2026-12-22) **A drill is held against the running cluster.** The check
 `source_comparison` reads the source's catalogs (`postgres.census@1`; no table is read) and
@@ -250,7 +252,8 @@ much of each its catalogs last changed before the restored cluster's next transa
 the restore must hold at least as many. Numbers are compared, not names: a missing table can
 hide behind one that was dropped since. Rows have no such date, and a database that grew is no
 fault of its backup: both numbers are recorded, and rows fail the drill only when not one came
-back where the source has 1000 or more (PostgreSQL's estimate).
+back where the source has 1000 or more (PostgreSQL's estimate) and the whole archive was
+replayed.
 A catalog row written by a transaction that was still open at the restored point counts as
 "before" and can fail a drill once; the next drill settles it. When the source cannot be
 read or its agent cannot count, the check is `not_run` with the reason and the drill rests

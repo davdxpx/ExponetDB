@@ -151,6 +151,12 @@ describe('the restored cluster against its source', () => {
     expect(compare(source([of('app', { estimatedRowsBefore: 900_000 })])).outcome).toBe('passed')
   })
 
+  it('expects no rows of a drill that stopped before they may have been written', () => {
+    const s = source([of('small', { tablesBefore: 2, estimatedRowsBefore: 9000 })])
+    expect(compare(s).outcome).toBe('failed')
+    expect(compareWithSource(restored, s, { ...facts, pointInTime: true }).outcome).toBe('passed')
+  })
+
   it('takes a small estimate for what it is', () => {
     expect(
       compare(source([of('small', { tablesBefore: 2, estimatedRowsBefore: 999 })])).outcome,

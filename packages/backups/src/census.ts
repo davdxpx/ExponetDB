@@ -99,7 +99,8 @@ export function censusChecks(
  * A row's count has no "before": the source knows only how many rows a table
  * has now, and a database that grew since the restored point is no fault of
  * the backup. So both numbers are recorded, and rows fail a drill in one case
- * only: not a single one came back where the source has this many.
+ * only: not a single one came back where the source has this many, though the
+ * whole archive was replayed.
  */
 const ROWS_EXPECTED_FROM = 1000
 
@@ -119,6 +120,8 @@ export function compareWithSource(
   facts: {
     readonly host: 'source' | 'other'
     readonly observedAt: string
+    /** The drill stopped at a chosen time: a table may have been filled only after it. */
+    readonly pointInTime?: boolean
     readonly unread?: string
   },
 ): ComparisonCheck {
@@ -186,7 +189,7 @@ export function compareWithSource(
     less(`${name} grants`, r.grants, n(d, 'grantsBefore'))
     less(`${name} policies`, r.policies, n(d, 'policiesBefore'))
     const rows = n(d, 'estimatedRowsBefore')
-    if (rows >= ROWS_EXPECTED_FROM && r.rows === 0) {
+    if (facts.pointInTime !== true && rows >= ROWS_EXPECTED_FROM && r.rows === 0) {
       problems.push(`${name} rows: none restored, about ${rows} in the source`)
     }
   }

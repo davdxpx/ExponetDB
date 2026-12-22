@@ -1644,6 +1644,7 @@ abstract class RestoreRunKind extends RunKind {
       )
       return compareWithSource(census, end.end === 'succeeded' ? end.result : undefined, {
         host,
+        pointInTime: obj(c.raw('source'))['pointInTime'] != null,
         observedAt: at(),
         unread: `the source cluster could not be counted (${nodeFailureReason(end) ?? 'node_failed'})`,
       })

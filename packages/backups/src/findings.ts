@@ -38,6 +38,8 @@ interface ClusterFacts {
   readonly clusterId: string
   readonly cadenceDays: number | null
   readonly lastPassedAt: Date | null
+  /** Of the repositories that can be drilled, those without a pass in `cadenceDays` for each of them. */
+  readonly repositories: { readonly all: number; readonly unproven: number }
   readonly lastFailedAfterPass: boolean
   readonly scratchLeft: number
 }
@@ -78,6 +80,15 @@ export function drillFindings(f: ClusterFacts, nowMs: number): Wanted[] {
           summary: `The last passed restore drill is older than ${f.cadenceDays} days, within which one is expected.`,
           details: { cadenceDays: f.cadenceDays, lastPassedAt: f.lastPassedAt.toISOString() },
         })
+      } else if (f.repositories.unproven > 0) {
+        // They take turns: a repository that is never drilled must not hide behind the others.
+        const days = f.cadenceDays * f.repositories.all
+        out.push({
+          code: 'backup_drill_overdue',
+          severity: 'warning',
+          summary: `${f.repositories.unproven} of ${f.repositories.all} backup repositories had no passed restore drill in the last ${days} days.`,
+          details: { cadenceDays: f.cadenceDays, unprovenRepositories: f.repositories.unproven },
+        })
       }
     }
   }
@@ -112,8 +123,12 @@ export async function maintainDrillFindings(
     `SELECT c.cluster_id,
             (SELECT (p.body ->> 'drillCadenceDays')::int FROM backups.policies p
               WHERE p.cluster_id = c.cluster_id AND p.state = 'active') AS cadence_days,
-            EXISTS (SELECT FROM backups.repositories r WHERE r.cluster_id = c.cluster_id
-                      AND r.state <> 'retired' AND r.engine = 'pgbackrest') AS drillable,
+            -- What the schedule can drill, with each one's last counted pass (epoch milliseconds or null).
+            (SELECT coalesce(jsonb_agg((SELECT extract(epoch FROM max(d.finished_at))::float8 * 1000
+                       FROM backups.drills d WHERE d.repository_id = r.repository_id
+                        AND d.mode = 'control_plane' AND d.outcome = 'passed' AND ${DRILL_COUNTED})), '[]')
+               FROM backups.repositories r WHERE r.cluster_id = c.cluster_id
+                AND r.state <> 'retired' AND r.engine = 'pgbackrest') AS passes,
             (SELECT max(d.finished_at) FROM backups.drills d
               WHERE d.cluster_id = c.cluster_id AND d.mode = 'control_plane' AND d.outcome = 'passed'
                 AND ${DRILL_COUNTED}) AS last_passed_at,
@@ -121,8 +136,11 @@ export async function maintainDrillFindings(
               WHERE d.cluster_id = c.cluster_id AND d.mode = 'control_plane' AND d.outcome <> 'pending'
               ORDER BY d.finished_at DESC NULLS LAST, d.created_at DESC LIMIT 1) AS newest_outcome,
             (SELECT count(*)::int FROM backups.restores x
+              LEFT JOIN operations.operations o USING (operation_id)
               WHERE x.cluster_id = c.cluster_id AND x.purpose = 'drill'
                 AND x.state NOT IN ('discarded', 'promoted')
+                -- A start the node refused wrote nothing.
+                AND o.apply_outcome IS DISTINCT FROM 'not_applied'
                 AND x.created_at < $1::timestamptz) AS scratch_left
        FROM registry.clusters c
       WHERE c.state <> 'retired'
@@ -135,14 +153,19 @@ export async function maintainDrillFindings(
   let resolved = 0
   for (const row of rows) {
     const clusterId = row.text('cluster_id')
+    const passes = (row.json('passes') as (number | null)[] | null) ?? []
+    // Only what the schedule can drill is expected to be drilled by it.
+    const bySchedule = scheduled && passes.length > 0
+    const cadenceDays = expectedCadence(row.intOrNull('cadence_days'), bySchedule)
+    const since = nowMs - (cadenceDays ?? 0) * passes.length * 86_400_000
     const wanted = drillFindings(
       {
         clusterId,
-        cadenceDays: expectedCadence(
-          row.intOrNull('cadence_days'),
-          // Only what the schedule can drill is expected to be drilled by it.
-          scheduled && row.json('drillable') === true,
-        ),
+        cadenceDays,
+        repositories: {
+          all: passes.length,
+          unproven: bySchedule ? passes.filter((at) => at === null || at < since).length : 0,
+        },
         lastPassedAt: row.dateOrNull('last_passed_at'),
         lastFailedAfterPass: row.textOrNull('newest_outcome') === 'failed',
         scratchLeft: row.int('scratch_left'),
