@@ -7,7 +7,7 @@ import type { Queryable } from '@exponetdb/control-store'
  * its open row would refuse every later run of the cluster. The row ends as
  * `lost`: how the run ended stays unknown. Its restore needs attention, so its
  * scratch directory can be discarded. Whether an engine still runs on the host
- * is not decided here: the person who released it stated that. The node refuses
+ * is not decided here: the person who releases it looks first. The node refuses
  * a second run of the same kind of work (backup or restore) beside an active one.
  */
 
