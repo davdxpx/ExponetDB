@@ -149,19 +149,19 @@ function messageOf(changes: readonly Change[]): { event: string; payload: JsonOb
 interface MessageChannel {
   readonly channelId: string
   readonly quiet: QuietHours | null
-  readonly changedMs: number
+  readonly addedMs: number
 }
 
 async function messageChannels(tx: Tx): Promise<MessageChannel[]> {
   const { rows } = await tx.query(
     'registry.alerts.channels',
-    `SELECT channel_id, quiet_from, quiet_to, quiet_zone, changed_at FROM notify.channels
+    `SELECT channel_id, quiet_from, quiet_to, quiet_zone, created_at FROM notify.channels
       WHERE state = 'enabled' AND kind <> 'heartbeat' ORDER BY channel_id`,
   )
   return rows.map((row) => ({
     channelId: row.text('channel_id'),
     quiet: quietHoursOf(row),
-    changedMs: row.date('changed_at').getTime(),
+    addedMs: row.date('created_at').getTime(),
   }))
 }
 
@@ -177,7 +177,10 @@ export async function holdAlerts(tx: Tx): Promise<void> {
   ])
 }
 
-/** Notes every open alert for a channel that begins to carry messages (in its own operation). */
+/**
+ * Notes every open alert for a channel that begins to carry messages. Its operation takes
+ * `holdAlerts` first, so an alert that opens in the same moment is not missed.
+ */
 export async function noteOpenAlerts(tx: Tx, channelId: string): Promise<void> {
   await tx.query(
     'registry.alerts.note_open',
@@ -263,6 +266,8 @@ export async function remindOfAlerts(
       'registry.alerts.unacknowledged',
       `SELECT a.alert_id FROM notify.alerts a
         WHERE a.state = 'open' AND a.severity = 'critical' AND a.clear_since IS NULL
+          -- What the watch has not seen lately (it just started again, or cannot judge it) may be over.
+          AND a.seen_at > clock_timestamp() - interval '2 minutes'
           AND coalesce(a.reminded_at, a.escalated_at, a.opened_at) <= clock_timestamp() - make_interval(secs =>
                 CASE a.reminders WHEN 0 THEN $1::int WHEN 1 THEN $2::int ELSE $3::int END)
           AND NOT ${ACKNOWLEDGED}
@@ -300,7 +305,7 @@ export async function sendWeekly(store: ControlStore, clock: Clock): Promise<num
     const asOf = `as of ${minute(new Date(nowMs).toISOString())}`
     let sent = 0
     for (const channel of await messageChannels(tx)) {
-      const week = weekDue(nowMs, channel.changedMs, channel.quiet?.timeZone ?? 'UTC')
+      const week = weekDue(nowMs, channel.addedMs, channel.quiet?.timeZone ?? 'UTC')
       if (week === undefined || isQuiet(channel.quiet, nowMs)) continue
       const { rowCount } = await tx.query(
         'registry.alerts.weekly_once',

@@ -349,14 +349,14 @@ for webhook and e-mail channels; the Web App shows every alert on its own, at on
   admin acknowledged is told again after 1 hour, 3 hours later, then every 24 hours.
   Acknowledging its notification in the Web App ends that, for everybody. An
   acknowledgement from before it became critical does not count, and neither does one from
-  before the alert was gone for 2 minutes and came back: then there is a new notification
-  to acknowledge. For 3 minutes after a gap in the watch nobody is reminded.
+  before the alert was gone for 2 minutes and came back: that is told like a new alert, with a
+  new notification to acknowledge. Only what the watch saw within the last 2 minutes is told again.
 - **The weekly message** (`notify.weekly`): Monday from 08:00 in the time zone of the
   quiet hours, else UTC, after them if they last longer. It says that all is well, or
   which alerts are open, as of when, and on which day the next one comes, so that its absence is
   noticed. It goes out only while the watch and the delivery work, once per channel and
-  week (`notify.weekly_messages`), beginning with the first Monday after the channel was added
-  or last changed. When nothing worked on that Monday, it comes as soon as it works again.
+  week (`notify.weekly_messages`), beginning with the first Monday after the channel was added.
+  When nothing worked on that Monday, it comes as soon as it works again; the same holds for a channel that was disabled.
 
 Reminders and the weekly message are the task `notify.reminders`, in a lane of its own.
 
@@ -424,6 +424,7 @@ nothing of ExponetDB.
   also when that other one waits for a person (`needs_attention`).
 - Only file systems the agent is configured to report are watched.
 - An alert that keeps coming back stays open for up to an hour after its cause is gone.
+- The end of an alert that ended while a channel was disabled is not told there.
 - A round that cannot judge a condition starts its all-clear anew. With an all-clear of an
   hour, a condition that cannot be judged once an hour does not end.
 - Alerts that begin in different rounds, 15 seconds apart, are separate messages.

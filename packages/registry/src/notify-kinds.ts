@@ -8,7 +8,7 @@ import type { Tx } from '@exponetdb/control-store'
 import { type JsonObject, newId } from '@exponetdb/kernel'
 import type { ChangedBinding, ExecutionContext, PlanRecord } from '@exponetdb/operations'
 import { createSecret, type Keyring } from '@exponetdb/secrets'
-import { noteOpenAlerts } from './alert-messages.ts'
+import { holdAlerts, noteOpenAlerts } from './alert-messages.ts'
 import type { ChannelKind } from './channel-health.ts'
 import { Body } from './content.ts'
 import { RegistryError } from './errors.ts'
@@ -309,6 +309,7 @@ export class NotificationChannelCreateKind extends RegistryKind {
   async run(ctx: ExecutionContext, c: Body) {
     const kind = c.oneOf(['webhook', 'email', 'heartbeat'] as const, 'kind')
     return this.effect(async (tx) => {
+      await holdAlerts(tx)
       const { rowCount } = await tx.query(
         'registry.kind.notify.channel_create',
         `INSERT INTO notify.channels (channel_id, kind, name, endpoint_host, secret_id, state, revision,
@@ -381,6 +382,7 @@ export class NotificationChannelChangeKind extends RegistryKind {
   async run(ctx: ExecutionContext, c: Body) {
     const state = c.oneOf(['enabled', 'disabled'] as const, 'state')
     return this.effect(async (tx) => {
+      await holdAlerts(tx)
       const before = await enabledChannelIds(tx)
       const { rows: was } = await tx.query(
         'registry.notify.quiet_before',

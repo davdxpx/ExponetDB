@@ -244,8 +244,6 @@ async function rewrap(ctx: TaskContext): Promise<string | undefined> {
 /** A watch that did not run for this long starts over: what it finds is judged after it settled. */
 const WATCH_GAP_MS = 60_000
 const WATCHING_SINCE = /^watching_since_([1-9][0-9]{12})$/
-/** The all-clear of an alert and some rounds. */
-const WATCH_SETTLE_SECONDS = 180
 /** How long the end of a gap matters: until a list that was not read since is called stale. */
 const GAP_REMEMBERED_MS = WATCH_LIMITS.listStaleMs + 5 * 60_000
 
@@ -261,17 +259,6 @@ async function watchingSince(ctx: TaskContext, nowMs: number): Promise<number> {
     return nowMs
   }
   return Number(WATCHING_SINCE.exec(last?.lastReason ?? '')?.[1] ?? 0)
-}
-
-/**
- * Whether the watch has had time to end what was over during a gap (a restart, an outage), so that
- * nobody is reminded of it. A watch that no longer works does not hold the reminders back.
- */
-async function watchSettled(ctx: TaskContext): Promise<boolean> {
-  if (process.uptime() < WATCH_SETTLE_SECONDS) return false
-  const reason = (await taskStates(ctx.store)).find((t) => t.task === SELF_WATCH)?.lastReason
-  const sinceMs = Number(WATCHING_SINCE.exec(reason ?? '')?.[1] ?? 0)
-  return (await databaseNowMs(ctx.store)) - sinceMs >= WATCH_SETTLE_SECONDS * 1000
 }
 
 async function selfWatch(ctx: TaskContext): Promise<string | undefined> {
@@ -513,7 +500,7 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     name: 'notify.reminders',
     intervalSeconds: MINUTE,
     run: async (ctx) => {
-      if (await watchSettled(ctx)) await remindOfAlerts(ctx.store, ctx.runtime.clock)
+      await remindOfAlerts(ctx.store, ctx.runtime.clock)
       if (!(await alarmPathWorks(ctx.store))) return 'alarm_path_not_working'
       await sendWeekly(ctx.store, ctx.runtime.clock)
       return undefined

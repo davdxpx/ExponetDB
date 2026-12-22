@@ -33,13 +33,17 @@ CREATE TABLE notify.weekly_messages (
 GRANT SELECT ON notify.weekly_messages TO exdb_serve, exdb_worker;
 GRANT INSERT ON notify.weekly_messages TO exdb_worker;
 
--- How often people were reminded of an open critical alert, and when last; and when an alert that
--- somebody had acknowledged came back during its all-clear: only a later acknowledgement counts then.
+-- How often people were reminded of an open critical alert, and when last. When the watch last saw its
+-- condition: only what is seen now is told again. Whether the condition was gone for a while
+-- without an all-clear, and when an alert that somebody had acknowledged came back after that: only a
+-- later acknowledgement counts then.
 ALTER TABLE notify.alerts
   ADD COLUMN reminders   integer     NOT NULL DEFAULT 0 CHECK (reminders >= 0),
   ADD COLUMN reminded_at timestamptz,
+  ADD COLUMN seen_at     timestamptz,
+  ADD COLUMN was_gone    boolean     NOT NULL DEFAULT false,
   ADD COLUMN returned_at timestamptz;
-GRANT UPDATE (reminders, reminded_at, returned_at) ON notify.alerts TO exdb_worker;
+GRANT UPDATE (reminders, reminded_at, seen_at, was_gone, returned_at) ON notify.alerts TO exdb_worker;
 
 -- How often the same condition came back, and whether somebody acknowledged an alert.
 CREATE INDEX alerts_by_condition ON notify.alerts (dedup_key, opened_at DESC);

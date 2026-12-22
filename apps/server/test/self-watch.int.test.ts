@@ -1,6 +1,8 @@
 import {
   claimDueTask,
+  EXDB_LOCK_NAMESPACE,
   finishTask,
+  lockKey2,
   registerProcess,
   registerTasks,
   taskStates,
@@ -946,6 +948,37 @@ describe('fewer and better messages', () => {
     await setQuietHours(null)
   })
 
+  it('misses no alert that opens while a channel is being enabled', async () => {
+    const [channel] = (await owner.browser.call('GET', '/api/v1/notification-channels')).body.items
+    const change = `/api/v1/notification-channels/${channel.channelId}/change-plans`
+    await owner.reauth()
+    await planAndApply(change, { state: 'disabled' })
+    await deliver()
+    // The operation waits for a round that has not committed yet, and then sees what it found.
+    let enabling: Promise<void> | undefined
+    await owner.reauth()
+    await worker().transaction('test.round', async (tx) => {
+      await tx.query('test.hold', 'SELECT pg_advisory_xact_lock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2('control-store/alerts'),
+      ])
+      enabling = planAndApply(change, { state: 'enabled' })
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      const { rows } = await tx.query(
+        'test.state',
+        'SELECT state FROM notify.channels WHERE channel_id = $1',
+        [channel.channelId],
+      )
+      expect(rows[0]?.text('state')).toBe('disabled')
+    })
+    await enabling
+    await raise(condition('meanwhile'))
+    expect((await deliver()).map((m) => m.event)).toEqual([
+      'notify.channel_changed',
+      'alert.opened',
+    ])
+  })
+
   it('tells a channel that is enabled again what is open', async () => {
     const path = await setQuietHours({ from: '22:00', to: '06:30', timeZone: 'Europe/Berlin' })
     await round(NIGHT, condition('a', 'warning'))
@@ -1053,10 +1086,31 @@ describe('fewer and better messages', () => {
     await raise()
     await quietFor(130)
     await raise(back)
+    expect((await deliver()).map((m) => m.event)).toEqual(['alert.opened'])
+    expect(await remindOfAlerts(worker(), systemClock)).toBe(0)
     expect(await remind()).toBe(1)
     expect((await deliver()).map((m) => m.event)).toEqual(['alert.reminder'])
     expect(await acknowledge()).toBe(1)
     expect(await remind()).toBe(0)
+    // The same when a round in between could not judge it.
+    await raise()
+    await quietFor(130)
+    await applyAlertEvaluation(worker(), systemClock, {
+      conditions: [],
+      undecided: new Set(['back']),
+    })
+    expect(await deliver()).toEqual([])
+    await raise(back)
+    expect((await deliver()).map((m) => m.event)).toEqual(['alert.opened'])
+    // Not seen for minutes, because the watch did not run: nobody is reminded of what may be over.
+    await db.asSuperuser((c) =>
+      c.query(
+        `UPDATE notify.alerts SET seen_at = seen_at - interval '3 minutes' WHERE state = 'open'`,
+      ),
+    )
+    expect(await remind()).toBe(0)
+    await raise(back)
+    expect(await remind()).toBe(1)
   })
 
   it('says once a week that all is well, or what is open', async () => {

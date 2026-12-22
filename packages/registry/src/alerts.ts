@@ -114,7 +114,7 @@ export async function applyAlertEvaluation(
     const { rows } = await tx.query(
       'registry.alerts.lock_open',
       `SELECT alert_id, dedup_key, severity, clear_since IS NOT NULL AS clearing,
-              coalesce(clear_since <= clock_timestamp() - make_interval(secs => $2), false) AS was_gone,
+              coalesce(clear_since <= clock_timestamp() - make_interval(secs => $2), was_gone) AS was_gone,
               coalesce(clear_since <= clock_timestamp() - make_interval(secs => ($1::int[])[least(
                 (SELECT count(*) FROM notify.alerts b
                   WHERE b.dedup_key = a.dedup_key AND b.opened_at > a.opened_at - interval '24 hours'),
@@ -127,7 +127,7 @@ export async function applyAlertEvaluation(
         ALERT_CLEAR_SECONDS,
       ],
     )
-    const tellPeople = async (event: AlertEvent, alert: InstallationAlert) => {
+    const announce = async (event: AlertEvent, alert: InstallationAlert) => {
       await recordInProduct(tx, hold, clock, {
         kind: event === 'alert.resolved' ? 'installation.alert_resolved' : 'installation.alert',
         recipients: people,
@@ -145,9 +145,6 @@ export async function applyAlertEvaluation(
           alert,
         },
       })
-    }
-    const announce = async (event: AlertEvent, alert: InstallationAlert) => {
-      await tellPeople(event, alert)
       await noteAlert(tx, alert.alertId, event)
     }
     let opened = 0
@@ -166,7 +163,8 @@ export async function applyAlertEvaluation(
         const { rows: changed } = await tx.query(
           'registry.alerts.clear',
           undecided
-            ? `UPDATE notify.alerts SET clear_since = NULL WHERE alert_id = $1 RETURNING ${ALERT_COLUMNS}`
+            ? `UPDATE notify.alerts SET clear_since = NULL, was_gone = ${row.bool('was_gone')}
+                WHERE alert_id = $1 RETURNING ${ALERT_COLUMNS}`
             : row.bool('over')
               ? `UPDATE notify.alerts SET state = 'resolved' WHERE alert_id = $1 RETURNING ${ALERT_COLUMNS}`
               : `UPDATE notify.alerts SET clear_since = clock_timestamp() WHERE alert_id = $1 RETURNING ${ALERT_COLUMNS}`,
@@ -182,7 +180,7 @@ export async function applyAlertEvaluation(
         const { rows: changed } = await tx.query(
           'registry.alerts.escalate',
           `UPDATE notify.alerts SET severity = 'critical', title = $2, cause = $3, consequence = $4,
-                  next_step = $5, clear_since = NULL
+                  next_step = $5, clear_since = NULL, was_gone = false, seen_at = clock_timestamp()
             WHERE alert_id = $1 RETURNING ${ALERT_COLUMNS}`,
           [alertId, condition.title, condition.cause, condition.consequence, condition.nextStep],
         )
@@ -190,23 +188,25 @@ export async function applyAlertEvaluation(
           escalated++
           await announce('alert.escalated', alertOf(changed[0]))
         }
-      } else if (row.bool('clearing')) {
+      } else {
         await tx.query(
-          'registry.alerts.unclear',
-          'UPDATE notify.alerts SET clear_since = NULL WHERE alert_id = $1',
+          'registry.alerts.seen',
+          `UPDATE notify.alerts SET clear_since = NULL, was_gone = false, seen_at = clock_timestamp()
+            WHERE alert_id = $1`,
           [alertId],
         )
-        // Somebody had acknowledged it, it was gone, and it is back: there is something new to
-        // acknowledge, and the reminders go on until somebody does.
+        // Somebody had acknowledged it, it was gone, and it is back: that is told like a new alert,
+        // with something new to acknowledge and its reminders from the beginning.
         if (row.bool('was_gone')) {
           const { rows: returned } = await tx.query(
             'registry.alerts.returned',
-            `UPDATE notify.alerts a SET returned_at = clock_timestamp()
+            `UPDATE notify.alerts a
+                SET returned_at = clock_timestamp(), reminders = 0, reminded_at = clock_timestamp()
               WHERE alert_id = $1 AND severity = 'critical' AND ${ACKNOWLEDGED}
               RETURNING ${ALERT_COLUMNS}`,
             [alertId],
           )
-          if (returned[0] !== undefined) await tellPeople('alert.opened', alertOf(returned[0]))
+          if (returned[0] !== undefined) await announce('alert.opened', alertOf(returned[0]))
         }
       }
     }
@@ -215,8 +215,8 @@ export async function applyAlertEvaluation(
       const { rows: inserted } = await tx.query(
         'registry.alerts.open_new',
         `INSERT INTO notify.alerts (alert_id, code, dedup_key, severity, subject_kind, subject_id,
-           title, cause, consequence, next_step)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           title, cause, consequence, next_step, seen_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, clock_timestamp())
          ON CONFLICT (dedup_key) WHERE state = 'open' DO NOTHING RETURNING ${ALERT_COLUMNS}`,
         [
           newId('alr', clock.nowMs()),

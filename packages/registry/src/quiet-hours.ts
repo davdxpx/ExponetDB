@@ -65,19 +65,19 @@ export interface Week {
 
 /**
  * The week whose message is due: the last Monday, 08:00 in the time zone, that has passed, unless the
- * channel was added or changed after it: that was announced on it.
+ * channel was added after it.
  */
-export function weekDue(nowMs: number, changedMs: number, timeZone: string): Week | undefined {
+export function weekDue(nowMs: number, addedMs: number, timeZone: string): Week | undefined {
   const zone = timeZoneKnown(timeZone) ? timeZone : 'UTC'
   const now = wallClock(nowMs, zone)
-  const changed = wallClock(changedMs, zone)
-  if (now === undefined || changed === undefined) return undefined
+  const added = wallClock(addedMs, zone)
+  if (now === undefined || added === undefined) return undefined
   const day = Date.parse(`${now.date}T00:00:00Z`)
   const sinceMonday = (new Date(day).getUTCDay() + 6) % 7
   const early = sinceMonday === 0 && now.time < WEEKLY_TIME
   const mondayMs = day - (sinceMonday + (early ? 7 : 0)) * DAY_MS
   const date = (ms: number) => new Date(ms).toISOString().slice(0, 10)
   const monday = date(mondayMs)
-  if (`${changed.date} ${changed.time}` >= `${monday} ${WEEKLY_TIME}`) return undefined
+  if (`${added.date} ${added.time}` >= `${monday} ${WEEKLY_TIME}`) return undefined
   return { monday, nextMonday: date(mondayMs + 7 * DAY_MS) }
 }
