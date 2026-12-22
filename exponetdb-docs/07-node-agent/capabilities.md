@@ -22,6 +22,7 @@ file path chosen freely by the caller, or SQL text. Arguments are typed values.
 
 | Capability | Kind | Path | Reconcile | Notes |
 |---|---|---|---|---|
+| `postgres.census@1` | read | agent (socket) | — | what the running cluster holds, from its catalogs only (no table is read): tables, planner row estimates, grants and row-security policies per database, and roles, each also counted for what last changed before `beforeTransactionId`. A drill compares its restored copy with it ([restore.md §6](../09-backups-and-restore/restore.md#6-drills)) |
 | `postgres.status@1` | read | agent (systemd via helper `status`, socket) | — | running, pid, postmaster start time, version, data directory, `pg_is_in_recovery`, uptime |
 | `postgres.reload@2` | apply | agent (`SELECT pg_reload_conf()`) | idempotent | verification: `pg_settings` reflects pending values, `pg_file_settings.error` empty (an error text only when it is fixed text, §6); `@1` retired |
 | `postgres.restart.plan@2` | plan | agent | — | connections that will drop (per role; `@1`, which also named each client's `application_name`, retired by the correction review), running backups/vacuums, replication slots, `pending_restart` parameters, estimated shutdown mode |

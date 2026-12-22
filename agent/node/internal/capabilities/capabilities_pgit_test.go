@@ -301,7 +301,7 @@ func TestCatalogCoversTheContract(t *testing.T) {
 		"postgres.config.inspect@2", "postgres.config.plan@2", "postgres.config.apply@2", "postgres.hba.inspect@2",
 		"postgres.hba.apply@2", "postgres.tls.inspect@1", "postgres.tls.plan@1", "postgres.tls.rotate@1",
 		"postgres.roles.inspect@2", "postgres.roles.plan@2", "postgres.roles.apply@2", "postgres.extensions.inspect@1",
-		"postgres.extensions.apply@1", "system.health@1", "system.reboot_required@1", "disk.stats@1", "memory.stats@1",
+		"postgres.extensions.apply@1", "postgres.census@1", "system.health@1", "system.reboot_required@1", "disk.stats@1", "memory.stats@1",
 		"cpu.stats@1", "service.status@1", "log.inspect@2", "wal.status@1", "wal.archive_status@1", "packages.audit@1",
 		"packages.plan_update@1",
 		// Wave 9 Part B (ADR-0037).

@@ -89,6 +89,20 @@ describe('restore.human-only', () => {
   })
 })
 
+describe('the scheduled drill of the system', () => {
+  const SYSTEM = { kind: 'system', client: 'system' } as const
+  it('is allowed as a drill only, and only for the system itself', async () => {
+    const decided = async (kind: string, principal: unknown) =>
+      (await decide(kind, { tier: 'prod', principal: principal as never, content: drill() }))
+        .decision
+    expect(await decided('restore.drill', SYSTEM)).toBe('allow')
+    expect(await decided('restore.discard', SYSTEM)).toBe('deny')
+    expect(await decided('restore.execute', SYSTEM)).toBe('deny')
+    expect(await decided('restore.drill', { ...SYSTEM, client: 'mcp' })).toBe('deny')
+    expect(await decided('restore.drill', { kind: 'service', client: 'system' })).toBe('deny')
+  })
+})
+
 describe('restore.source-verified and restore.target-identity', () => {
   it('denies a source without a passed verification', async () => {
     const d = await decide('restore.drill', {

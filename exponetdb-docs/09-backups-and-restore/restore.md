@@ -127,6 +127,7 @@ Verification of a restored cluster (`restore.verify@1`):
 | Ledger | `exponetdb` ledger head matches the Control Store's mirror for that time |
 | Census (`census`, 2026-12-22) | drills only: the node scanned every table of every restored database from its first to its last page and counted tables, empty tables, rows, grants and row-security policies per database, and the roles. **No table at all fails**, and so does a table that cannot be read. Rows are counted as the table's own rows: values stored out of line (TOAST), materialized views and indexes are not read (`amcheck` covers B-tree indexes). System schemas, the `exponetdb` schema and tables of an extension do not count. A database that accepts no connections is named in the detail and not counted. A cluster with more than 256 databases cannot pass. A database whose tables hold no row passes and shows `0` rows |
 | Databases (`databases_present`, 2026-12-22) | every registered database that was placed on the cluster before the point the drill recovers to (the requested time, or the newest archived WAL) is in the restored cluster, and one with a production target holds at least one table |
+| Comparison (`source_comparison`, 2026-12-22) | drills only: the restored cluster holds what the running source had at that point (§6); `not_run`, never `passed`, when the source could not be read |
 | Data | row counts of configured tables within configured bounds; consumer-defined probe queries (read-only, reviewed like `verify.sql`) |
 | RLS posture | for consumers that require it (REOSA): number of tables with RLS enabled equals the expected number; the restore does not silently drop policies |
 
@@ -183,7 +184,7 @@ execution and measurement.
 
 | Aspect | Rule |
 |---|---|
-| Cadence | per environment in the backup policy; default production monthly for the first quarter, then quarterly; at least one drill per repository per cadence |
+| Cadence | every week by itself where restores into scratch are activated (below); a policy may ask for more often. Without the activation: per environment in the backup policy |
 | Source selection | rotates: latest backup, an older backup within retention, and a PITR to a random point inside the window |
 | Destination | always scratch on the database host or a dedicated drill host; never a registered target |
 | Evidence | the counted numbers (`counts`: tables, rows, roles and, per database, tables, empty tables, rows, grants, policies), phase timings, verification results, backup and WAL identifiers, engine version, sizes, operator, deviations |
@@ -208,6 +209,47 @@ the newest drill's time. Interfaces call the first "files checked" and only the 
 proof. A drill recorded before the census existed, and an offline attestation, counts for
 neither `restoreTest`, the protection state nor the measured RTO; a cluster that has only
 such drills reads `unproven` with the reason `drill_not_counted`.
+
+**[DECIDED]** (2026-12-22) **The weekly drill runs by itself.** The worker task
+`backups.scheduled_drills` (every 30 minutes) looks at every active cluster with a live
+pgBackRest repository and starts one drill as the system actor:
+
+- **When.** Between 00:00 and 05:00 UTC, once a counted drill has not passed for
+  6.5 days (or for the policy's cadence, if that is shorter). After an attempt that
+  did not pass the next one waits 20 hours, and three attempts within a week are the
+  most. It never starts beside a backup, verification or restore of the cluster that
+  is not over, one that waits for a person included.
+- **What.** The repository drilled longest ago, so two repositories take turns; and
+  in turn the newest backup, a random point in time and an older backup. What a
+  repository cannot offer gives way to its newest backup, and a repository that
+  cannot be restored from to the next one.
+- **Verification first.** Policy `restore.source-verified` restores only what the engine
+  verified. When the newest backup was not verified within 7 days, the task starts its
+  `backup.verify` and the drill follows in a later pass. Where
+  `EXPONETDB_BACKUP_EXECUTION` does not allow that, an older verified backup is used.
+- **Its switch** is `EXPONETDB_RESTORE_EXECUTION`: `disabled` starts none, `scratch` and `all` do.
+  Policy `restore.human-only` lets the system itself run a drill, and nothing else: a
+  recovery and the discard of a recovered cluster stay with a person.
+- **When it does not run.** The reason is in the worker's log
+  (`backups.scheduled_drill_refused`), and `backup_drill_never_run` or
+  `backup_drill_overdue` opens once no counted drill passed for 9 days, with or
+  without a backup policy.
+
+**[DECIDED]** (2026-12-22) **A drill is held against the running cluster.** The check
+`source_comparison` reads the source's catalogs (`postgres.census@1`; no table is read) and
+compares databases, tables, grants, row-security policies, roles and rows with what the
+drill counted. The restored state is older than the running one, so the source says how
+much of each its catalogs last changed before the restored cluster's next transaction id;
+the restore must hold at least that. Rows are the planner's estimates on the running side:
+they fail the drill only when at least 1000 were expected and fewer than half came back.
+A catalog row written by a transaction that was still open at the restored point counts as
+"before" and can fail a drill once; the next drill settles it. When the source cannot be
+read or its agent cannot count, the check is `not_run` with the reason and the drill rests
+on its own count. The record (`comparison`) holds both sides' numbers.
+
+**A drill on the cluster's own server does not prove that the loss of that server can be
+survived.** The record names where it ran (`comparison.host`: `source` or `other`), and the
+Web App and the CLI say so.
 
 A drill that leaves a scratch cluster behind is not `passed` until
 `restore.discard@1` has run; a scratch cluster older than 24 hours is a finding.

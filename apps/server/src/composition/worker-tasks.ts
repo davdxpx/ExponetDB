@@ -259,7 +259,11 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     run: async (ctx) => {
       await ctx.store.transaction('backups.findings.maintain', async (tx) => {
         await closeReleasedRuns(tx, null)
-        await maintainDrillFindings(tx, ctx.runtime.clock.nowMs())
+        await maintainDrillFindings(
+          tx,
+          ctx.runtime.clock.nowMs(),
+          ctx.observation?.drillsScheduled ?? false,
+        )
       })
       return undefined
     },
@@ -270,6 +274,12 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     name: 'backups.catalog_refresh',
     intervalSeconds: 5 * MINUTE,
     run: (ctx) => ctx.observation?.refreshBackupCatalogs() ?? Promise.resolve('observation_off'),
+  },
+  {
+    // restore.md §6: once a week, at night, each cluster is restored, counted, compared and discarded.
+    name: 'backups.scheduled_drills',
+    intervalSeconds: 30 * MINUTE,
+    run: (ctx) => ctx.observation?.scheduleDrills() ?? Promise.resolve('observation_off'),
   },
   {
     name: 'audit.verify_incremental',

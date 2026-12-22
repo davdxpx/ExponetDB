@@ -40,6 +40,7 @@ func All(e *Env) []agent.Capability {
 		rolesApply{c("postgres.roles.apply@2", "execute")},
 		extensionsInspect{c("postgres.extensions.inspect@1", "")},
 		extensionsApply{c("postgres.extensions.apply@1", "execute")},
+		postgresCensus{c("postgres.census@1", "")},
 		systemHealth{u("system.health@1")},
 		rebootRequired{u("system.reboot_required@1")},
 		diskStats{f("disk.stats@1", "")},

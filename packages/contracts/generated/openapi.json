@@ -8900,6 +8900,16 @@
             "pattern": "^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
+          "comparison": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DrillComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "counts": {
             "anyOf": [
               {
@@ -9010,6 +9020,130 @@
           "measuredRtoSeconds",
           "startedAt",
           "finishedAt"
+        ],
+        "type": "object"
+      },
+      "DrillComparison": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "description": "Redacted detail.",
+                "maxLength": 512,
+                "type": "string",
+                "x-untrusted": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "host": {
+            "description": "Where the drill ran. source: on the cluster's own server, so it does not prove that the loss of that server can be survived.",
+            "enum": [
+              "source",
+              "other"
+            ],
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "passed",
+              "failed",
+              "not_run",
+              "error"
+            ],
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "properties": {
+                  "databases": {
+                    "items": {
+                      "properties": {
+                        "estimatedRows": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "grants": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "description": "Database name.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "policies": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "tables": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "tables",
+                        "estimatedRows",
+                        "grants",
+                        "policies"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 256,
+                    "type": "array"
+                  },
+                  "estimatedRows": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "observedAt": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "roles": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "tables": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "observedAt",
+                  "tables",
+                  "estimatedRows",
+                  "roles",
+                  "databases"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the source cluster held then; its rows are PostgreSQL's own estimate. null: it could not be read."
+          }
+        },
+        "required": [
+          "outcome",
+          "detail",
+          "host",
+          "source"
         ],
         "type": "object"
       },
@@ -12246,6 +12380,7 @@
           "postgres.roles.inspect@2",
           "postgres.roles.plan@2",
           "postgres.extensions.inspect@1",
+          "postgres.census@1",
           "system.health@1",
           "system.reboot_required@1",
           "disk.stats@1",
@@ -24420,7 +24555,8 @@
               "ledger_head",
               "row_counts",
               "census",
-              "databases_present"
+              "databases_present",
+              "source_comparison"
             ],
             "type": "string"
           },

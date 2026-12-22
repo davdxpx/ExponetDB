@@ -4,6 +4,7 @@ import {
   backupRunKinds,
   type ExecutionSettings,
   refreshCatalogsAsSystem,
+  scheduleDrills,
 } from '@exponetdb/backups'
 import type { ControlStore } from '@exponetdb/control-store'
 import {
@@ -219,6 +220,10 @@ export interface ObservationTasks {
   statementPartitions(): Promise<string | undefined>
   /** OD-73: the system's own catalog refresh of every cluster with an observed repository. */
   refreshBackupCatalogs(): Promise<string | undefined>
+  /** Whether the weekly drill runs by itself here: restores into scratch are activated. */
+  readonly drillsScheduled: boolean
+  /** The drill that runs by itself (restore.md §6). */
+  scheduleDrills(): Promise<string | undefined>
 }
 
 /**
@@ -298,6 +303,8 @@ export function observationTasks(
     readonly sampleConcurrency?: number
     readonly retentionDays?: number
     readonly statementRetentionDays?: number
+    /** What the installation activated; without it nothing is restored. */
+    readonly execution?: ExecutionSettings
   } = {},
 ): ObservationTasks {
   const operations = connectorFor(rt, 'worker', { breaker: true })
@@ -470,6 +477,20 @@ export function observationTasks(
       if (pass.failed.length > 0) throw new TaskFailure('catalog_refresh_failed')
       return pass.planned.length === 0 ? 'none_due' : undefined
     },
+    drillsScheduled: (options.execution ?? EXECUTION_OFF).restores !== 'disabled',
+    async scheduleDrills() {
+      const pass = await scheduleDrills(rt.store, {
+        plan: { policy: accept.policy, execution: options.execution ?? EXECUTION_OFF },
+        accept,
+      })
+      for (const refused of pass.refused) logger.warn('backups.scheduled_drill_refused', refused)
+      for (const { clusterId, error } of pass.failed) {
+        logger.warn('backups.scheduled_drill_failed', { clusterId, ...describeError(error) })
+      }
+      if (pass.failed.length > 0) throw new TaskFailure('scheduled_drill_failed')
+      if (pass.drills.length + pass.verifying.length > 0) return undefined
+      return pass.refused.length > 0 ? 'refused' : 'none_due'
+    },
   }
 }
 
@@ -480,6 +501,7 @@ export function workerObservation(
   rules: ConstructorParameters<typeof RuleRegistry>[0],
   codeVersion: string,
   logger: Pick<Logger, 'warn'>,
+  execution?: ExecutionSettings,
 ): ObservationTasks {
   return observationTasks(
     rt,
@@ -489,5 +511,6 @@ export function workerObservation(
       systemActor: WORKER_ACTOR,
     },
     logger,
+    execution === undefined ? {} : { execution },
   )
 }

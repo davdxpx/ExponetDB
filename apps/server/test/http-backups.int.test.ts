@@ -300,6 +300,9 @@ function answer(host: Host) {
         }
         return forMajor(capability, statusOf(runId, run, 'succeeded', args))
       }
+      case 'postgres.census@1':
+        censusArgs = args
+        return sourceCensus
       default:
         throw new Error(`no answer for ${capability}`)
     }
@@ -321,6 +324,28 @@ const AMCHECK_DETAIL = '497 indexes checked in 3 of 5 databases; amcheck is miss
 /** What the simulated node counts in the restored cluster; null: it could not finish. */
 let census: JsonObject | null
 let censusOutcome: 'passed' | 'failed'
+/** What the running source cluster states (`postgres.census@1`), and what it was asked. */
+let sourceCensus: JsonObject | NodeFailure
+let censusArgs: JsonObject | undefined
+const sourceOf = (tablesBefore: number): JsonObject => ({
+  nextTransactionId: 50_000,
+  roles: 4,
+  rolesBefore: 3,
+  databases: [
+    {
+      name: 'app',
+      before: true,
+      tables: 14,
+      tablesBefore,
+      estimatedRows: 3600,
+      estimatedRowsBefore: 3500,
+      grants: 5,
+      grantsBefore: 4,
+      policies: 1,
+      policiesBefore: 1,
+    },
+  ],
+})
 const counted = (tables: number, rows: number): JsonObject => ({
   nextTransactionId: 48_211,
   roles: 3,
@@ -522,6 +547,8 @@ async function setup(
   await placeTarget(db, w, tier)
   census = counted(12, 3400)
   censusOutcome = 'passed'
+  sourceCensus = sourceOf(12)
+  censusArgs = undefined
   const host: Host = {
     systemIdentifier: w.systemIdentifier,
     labels: [FULL],
@@ -648,6 +675,24 @@ async function refresh(w: World) {
   ])
   await drive()
   return view(refreshed.body.id)
+}
+
+/** One pass of the worker's schedule of drills at `at`, composed as `runWorker` composes it. */
+async function drillPass(at: number, execution = EXECUTION): Promise<string | undefined> {
+  const task = WORKER_TASKS.find((t) => t.name === 'backups.scheduled_drills')
+  if (task === undefined) throw new Error('the worker has no task backups.scheduled_drills')
+  const worker = storeOf(db, 'exdb_worker')
+  // The hour of the schedule is moved, not the day: plans live by the database's clock.
+  const clock = { ...systemClock, nowMs: () => at }
+  const observation = workerObservation(
+    { store: worker, keyring, clock, installationId: db.installationId },
+    kinds,
+    POLICY_RULES,
+    '0.0.0-test',
+    createLogger({ role: 'worker', level: 'warn', write: (line) => logLines.push(line) }),
+    execution,
+  )
+  return task.run({ store: worker, runtime: { clock }, observation } as never)
 }
 
 /** One pass of the worker's own catalog refresh (OD-73), composed as `runWorker` composes it. */
@@ -1475,6 +1520,8 @@ describe('backups through REST, the worker and a simulated node', () => {
         { census: 'passed', [present]: 'passed' },
       ],
     ]
+    // This test is about the restored side alone.
+    sourceCensus = new NodeFailure([], 'the cluster cannot be reached')
     for (const [name, numbers, said, checks] of cases) {
       census = numbers
       censusOutcome = said
@@ -1497,6 +1544,148 @@ describe('backups through REST, the worker and a simulated node', () => {
         passes ? 'passed' : 'failed',
       )
     }
+    await node.stop()
+  })
+
+  it('holds a drill against the running source cluster and records both sides', async () => {
+    const { w, node, host } = await setup('nonprod')
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    const drill = async () => {
+      const { operation } = await planAndApply(`/api/v1/clusters/${w.clusterId}/drills`, {
+        repositoryId,
+        selection: { kind: 'latest' },
+      })
+      return { operation, drill: (await read('drills')).drills[0] }
+    }
+    const same = await drill()
+    expect(censusArgs).toMatchObject({
+      beforeTransactionId: 48_211,
+      cluster: { systemIdentifier: w.systemIdentifier },
+    })
+    expect(same).toMatchObject({
+      operation: { state: 'succeeded' },
+      drill: {
+        outcome: 'passed',
+        counts: { tables: 12, rows: 3400, roles: 3 },
+        // It ran on the cluster's own server, and the record says so.
+        comparison: {
+          outcome: 'passed',
+          host: 'source',
+          source: { tables: 14, estimatedRows: 3600, roles: 4 },
+        },
+      },
+    })
+    sourceCensus = sourceOf(13)
+    expect((await drill()).drill).toMatchObject({
+      outcome: 'failed',
+      counts: { tables: 12 },
+      comparison: { outcome: 'failed', detail: 'app tables: 12 restored, 13 expected' },
+    })
+    expect(host.calls.filter((c) => c === 'restore.discard@1')).toHaveLength(2)
+    // A source that cannot be read is no fault of the backup, and never a match.
+    sourceCensus = new NodeFailure([], 'the cluster cannot be reached')
+    expect((await drill()).drill).toMatchObject({
+      outcome: 'passed',
+      comparison: { outcome: 'not_run', source: null },
+    })
+    await node.stop()
+  })
+
+  it('restores, counts, compares and discards every week by itself', async () => {
+    const { w, node, host } = await setup('nonprod')
+    // The clusters of the other tests have no node any more.
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(`UPDATE backups.repositories SET state = 'retired' WHERE cluster_id <> $1`, [
+        w.clusterId,
+      ])
+    })
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    const DAY = 86_400_000
+    const night = Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000
+    const drills = async () => (await read('drills')).drills as Record<string, unknown>[]
+
+    // By day, and where restores are not activated, nothing starts.
+    expect(await drillPass(night + 9 * 3_600_000)).toBe('none_due')
+    expect(await drillPass(night, { ...EXECUTION, restores: 'disabled' })).toBe('none_due')
+    expect((await read('backups')).backups[0].verification.state).toBe('pending')
+
+    // A verification that is not activated here starts nothing, and the worker's log names the reason.
+    expect(await drillPass(night, { ...EXECUTION, backups: 'disabled' })).toBe('refused')
+    expect(logLines.filter((l) => l.includes('scheduled_drill_refused')).at(-1)).toContain(
+      'FEATURE_NOT_ACTIVATED',
+    )
+
+    // A refused pass leaves nothing behind, no denied plan either.
+    const plans = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT count(*)::int AS n FROM operations.plans WHERE actor_kind = 'system' AND kind = 'restore.drill'`,
+      ),
+    )
+    expect(plans.rows).toEqual([{ n: 0 }])
+
+    // The engine verifies the newest backup first; a drill restores only what it verified.
+    expect(await drillPass(night)).toBeUndefined()
+    // Never beside an operation that is not over.
+    expect(await drillPass(night)).toBe('none_due')
+    await drive()
+    expect((await read('backups')).backups[0].verification.state).toBe('passed')
+    expect(await drills()).toEqual([])
+
+    // A production database on the cluster changes nothing: the drill reads the repository only.
+    await placeTarget(db, w, 'prod')
+    expect(await drillPass(night)).toBeUndefined()
+    await drive()
+    expect(await drills()).toMatchObject([
+      {
+        repositoryId,
+        outcome: 'passed',
+        counts: { tables: 12, rows: 3400, roles: 3 },
+        comparison: { outcome: 'passed', host: 'source' },
+      },
+    ])
+    expect(host.calls.filter((c) => c === 'restore.discard@1')).toHaveLength(1)
+    expect((await read('backups')).backups[0].restoreTest.state).toBe('passed')
+    // The system started it, and no approval stood in its way.
+    const operations = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT actor_kind, state FROM operations.operations WHERE kind = 'restore.drill' AND created_at > now() - interval '1 hour'
+          ORDER BY created_at DESC LIMIT 1`,
+      ),
+    )
+    expect(operations.rows).toEqual([{ actor_kind: 'system', state: 'succeeded' }])
+
+    // Proven: nothing until the next week.
+    expect(await drillPass(night)).toBe('none_due')
+    expect(await drillPass(night + 6 * DAY)).toBe('none_due')
+    await node.stop()
+  })
+
+  it('says when the agent of the source cannot count it', async () => {
+    const { w, node } = await setup('nonprod', ['postgres.census@1'])
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    await planAndApply(`/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId,
+      selection: { kind: 'latest' },
+    })
+    expect((await read('drills')).drills[0]).toMatchObject({
+      outcome: 'passed',
+      comparison: {
+        outcome: 'not_run',
+        detail: 'the node agent of the source cluster cannot count it; update the agent',
+      },
+    })
     await node.stop()
   })
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/pgcensus"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
 )
 
@@ -21,9 +22,6 @@ const (
 	restoreExecuteCensus = "restore.execute@2"
 	runStatusCensus      = "run.status@2"
 
-	// maxCensusDatabases is the contract's RESTORE_CENSUS_DATABASES.
-	maxCensusDatabases = 256
-	maxCensusTables    = 100000
 	// censusStatement bounds the count of one table.
 	censusStatement = 4 * time.Hour
 )
@@ -45,16 +43,6 @@ type censusItem struct {
 	Databases         []censusDatabase `json:"databases"`
 }
 
-// censusTables are the tables that count as data: not the system's, not
-// ExponetDB's own ledger, not an extension's (its tables come with the
-// extension and would hide an empty database).
-const censusTables = `FROM pg_catalog.pg_class c
-	JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-	WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't'
-	  AND n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema', 'exponetdb')
-	  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
-		WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid = c.oid AND d.deptype = 'e')`
-
 func (e *engineRun) censusConnect(ctx context.Context, port int, db string) (*pgwire.Conn, error) {
 	// Only a sequential scan reads the table itself; an index could answer for a damaged heap.
 	settings := append(e.checkSettings(), "enable_indexscan=off", "enable_indexonlyscan=off", "enable_bitmapscan=off")
@@ -69,23 +57,18 @@ func (e *engineRun) census(ctx context.Context, port int) (string, string) {
 	if err != nil {
 		return "error", "the scratch cluster cannot be reached"
 	}
-	roles, err := c.Query(ctx, `SELECT count(*) AS n,
-		pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())::pg_catalog.text::pg_catalog.int8 AS xid
-		FROM pg_catalog.pg_roles WHERE rolname !~ '^pg_'`)
+	roles, err := c.Query(ctx, `SELECT count(*) AS n, `+pgcensus.NextTransactionID+` AS xid `+pgcensus.Roles)
 	if err != nil || len(roles.Each()) != 1 {
 		_ = c.Close()
 		return "error", "the roles cannot be counted"
 	}
-	// Every database but PostgreSQL's own templates: one marked as a template can hold data. What
-	// an interrupted DROP DATABASE left behind (datconnlimit -2) is no database any more.
-	dbs, err := c.Query(ctx, `SELECT datname, datallowconn FROM pg_catalog.pg_database
-		WHERE datname NOT IN ('template0', 'template1') AND datconnlimit <> -2 ORDER BY 1`)
+	dbs, err := c.Query(ctx, `SELECT datname, datallowconn `+pgcensus.Databases+` ORDER BY 1`)
 	_ = c.Close()
 	if err != nil {
 		return "error", "the databases cannot be listed"
 	}
-	if len(dbs.Each()) > maxCensusDatabases {
-		return "error", fmt.Sprintf("the cluster has more than %d databases", maxCensusDatabases)
+	if len(dbs.Each()) > pgcensus.MaxDatabases {
+		return "error", fmt.Sprintf("the cluster has more than %d databases", pgcensus.MaxDatabases)
 	}
 	census := &censusItem{NextTransactionID: roles.Each()[0].Int("xid"), Roles: roles.Each()[0].Int("n"), Databases: []censusDatabase{}}
 	var tables, rows, closed int64
@@ -125,12 +108,12 @@ func (e *engineRun) censusOf(ctx context.Context, port int, name string) (d cens
 		coalesce((SELECT a.amname FROM pg_catalog.pg_am a WHERE a.oid = c.relam), '') AS am,
 		(SELECT count(*) FROM pg_catalog.aclexplode(c.relacl)) AS grants,
 		(SELECT count(*) FROM pg_catalog.pg_policy y WHERE y.polrelid = c.oid) AS policies
-		%s ORDER BY 1, 2 LIMIT %d`, censusTables, maxCensusTables+1))
+		%s ORDER BY 1, 2 LIMIT %d`, pgcensus.Tables, pgcensus.MaxTables+1))
 	if err != nil {
 		return d, "error", "the tables of database " + name + " cannot be listed"
 	}
-	if len(list.Each()) > maxCensusTables {
-		return d, "error", fmt.Sprintf("database %s has more than %d tables", name, maxCensusTables)
+	if len(list.Each()) > pgcensus.MaxTables {
+		return d, "error", fmt.Sprintf("database %s has more than %d tables", name, pgcensus.MaxTables)
 	}
 	for _, t := range list.Each() {
 		d.Tables++
@@ -167,7 +150,7 @@ func (e *engineRun) censusOf(ctx context.Context, port int, name string) (d cens
 // censusValue is the census as run.status@2 states it, from the outcome the
 // engine user wrote: bounded again, null when anything does not fit.
 func censusValue(c *censusItem) canon.Value {
-	if c == nil || c.NextTransactionID <= 0 || c.NextTransactionID > maxSafeInteger || c.Roles < 0 || c.Roles > maxSafeInteger || len(c.Databases) > maxCensusDatabases {
+	if c == nil || c.NextTransactionID <= 0 || c.NextTransactionID > maxSafeInteger || c.Roles < 0 || c.Roles > maxSafeInteger || len(c.Databases) > pgcensus.MaxDatabases {
 		return canon.Null{}
 	}
 	dbs := canon.Array{}

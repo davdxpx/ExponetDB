@@ -540,7 +540,7 @@ interface RestoreDraft {
 async function planRestoreLike(
   tx: Tx,
   context: BackupPlanContext,
-  actor: RegistryActor,
+  actor: RegistryActor | 'system',
   d: RestoreDraft,
 ): Promise<PlanRecord> {
   const cluster = await liveCluster(tx, d.clusterId)
@@ -663,7 +663,7 @@ async function planRestoreLike(
 export function planDrill(
   tx: Tx,
   context: BackupPlanContext,
-  actor: RegistryActor,
+  actor: RegistryActor | 'system',
   clusterId: string,
   input: DrillPlanRequest,
 ): Promise<PlanRecord> {
@@ -803,7 +803,7 @@ export async function planCatalogRefresh(
 export async function planBackupVerify(
   tx: Tx,
   context: BackupPlanContext,
-  actor: RegistryActor,
+  actor: RegistryActor | 'system',
   clusterId: string,
   backupId: string,
 ): Promise<PlanRecord> {

@@ -155,6 +155,23 @@ const countsText = (counts: Drill['counts']): string =>
     ? 'not counted'
     : `${counts.tables} tables, ${counts.rows} rows, ${counts.roles} roles in ${counts.databases.length} databases`
 
+/** The comparison with the running source cluster; what it could not compare it says. */
+const comparisonText = (c: Drill['comparison']): string => {
+  if (c == null) return 'not compared'
+  const then =
+    c.source === null
+      ? ''
+      : ` (source then: ${c.source.tables} tables, about ${c.source.estimatedRows} rows, ${c.source.roles} roles)`
+  return `${c.outcome.replace('_', ' ')}${c.detail === null ? '' : `: ${c.detail}`}${then}`
+}
+
+const hostText = (c: Drill['comparison']): string | null =>
+  c == null
+    ? null
+    : c.host === 'other'
+      ? 'another server'
+      : "the cluster's own server (does not prove that its loss can be survived)"
+
 function drillBlocks(d: Drill, now: number): Block[] {
   return [
     {
@@ -170,6 +187,8 @@ function drillBlocks(d: Drill, now: number): Block[] {
         ['Repository', d.repositoryId],
         ['Restore', d.restoreId],
         ['Counted', countsText(d.counts)],
+        ['Compared', comparisonText(d.comparison)],
+        ['Ran on', hostText(d.comparison)],
         ['Measured RTO', d.measuredRtoSeconds === null ? null : seconds(d.measuredRtoSeconds)],
         ['Started', ago(d.startedAt, now)],
         ['Finished', ago(d.finishedAt, now)],

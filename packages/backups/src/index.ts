@@ -1,4 +1,5 @@
 export * from './activation.ts'
+export * from './auto-drill.ts'
 export * from './auto-refresh.ts'
 export * from './census.ts'
 export * from './cron.ts'

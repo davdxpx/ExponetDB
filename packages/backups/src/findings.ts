@@ -6,9 +6,10 @@ import { DRILL_COUNTED } from './census.ts'
  * The drill findings of [restore.md §6](../../../exponetdb-docs/09-backups-and-restore/restore.md#6-drills),
  * computed from the Control Store alone (a worker task; no node is asked):
  *
- * - `backup_drill_never_run`: a cluster with a live repository and a policy, and no drill ever passed;
- * - `backup_drill_overdue`: the last passed drill is older than the policy's cadence (warning),
- *   or older than twice the cadence (critical);
+ * - `backup_drill_never_run`: a cluster with a live repository and an expected cadence, and no drill ever passed;
+ * - `backup_drill_overdue`: the last passed drill is older than the expected cadence (warning),
+ *   or older than twice the cadence (critical). The cadence is the policy's, and where the weekly
+ *   drill runs by itself at most `SCHEDULED_DRILL_WITHIN_DAYS`, with or without a policy;
  * - `backup_drill_failed`: the newest drill run by ExponetDB failed, and no later one passed (critical);
  * - `restore_scratch_left`: a drill's restore older than 24 hours is not discarded (warning).
  *
@@ -17,6 +18,15 @@ import { DRILL_COUNTED } from './census.ts'
  */
 
 export const SCRATCH_LEFT_AFTER_MS = 24 * 3_600_000
+
+/** A week and two more nights for another attempt: then the drill that runs by itself has not run. */
+export const SCHEDULED_DRILL_WITHIN_DAYS = 9
+
+/** The days within which a counted drill is expected to pass, or `null` when nobody expects one. */
+export function expectedCadence(policyDays: number | null, scheduled: boolean): number | null {
+  if (!scheduled) return policyDays
+  return Math.min(policyDays ?? SCHEDULED_DRILL_WITHIN_DAYS, SCHEDULED_DRILL_WITHIN_DAYS)
+}
 
 export interface DrillFindingsOutcome {
   readonly clusters: number
@@ -65,7 +75,7 @@ export function drillFindings(f: ClusterFacts, nowMs: number): Wanted[] {
         out.push({
           code: 'backup_drill_overdue',
           severity: ageMs > 2 * cadenceMs ? 'critical' : 'warning',
-          summary: `The last passed restore drill is older than the policy's cadence of ${f.cadenceDays} days.`,
+          summary: `The last passed restore drill is older than ${f.cadenceDays} days, within which one is expected.`,
           details: { cadenceDays: f.cadenceDays, lastPassedAt: f.lastPassedAt.toISOString() },
         })
       }
@@ -91,7 +101,12 @@ export function drillFindings(f: ClusterFacts, nowMs: number): Wanted[] {
 }
 
 /** One pass over every cluster with a live repository, in the caller's (worker) transaction. */
-export async function maintainDrillFindings(tx: Tx, nowMs: number): Promise<DrillFindingsOutcome> {
+export async function maintainDrillFindings(
+  tx: Tx,
+  nowMs: number,
+  /** Whether the weekly drill runs by itself here (restores are activated). */
+  scheduled = false,
+): Promise<DrillFindingsOutcome> {
   const { rows } = await tx.query(
     'backups.findings.drill_facts',
     `SELECT c.cluster_id,
@@ -121,7 +136,7 @@ export async function maintainDrillFindings(tx: Tx, nowMs: number): Promise<Dril
     const wanted = drillFindings(
       {
         clusterId,
-        cadenceDays: row.intOrNull('cadence_days'),
+        cadenceDays: expectedCadence(row.intOrNull('cadence_days'), scheduled),
         lastPassedAt: row.dateOrNull('last_passed_at'),
         lastFailedAfterPass: row.textOrNull('newest_outcome') === 'failed',
         scratchLeft: row.int('scratch_left'),

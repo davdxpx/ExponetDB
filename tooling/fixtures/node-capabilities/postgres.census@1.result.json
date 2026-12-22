@@ -1,0 +1,19 @@
+{
+  "nextTransactionId": 48950,
+  "roles": 4,
+  "rolesBefore": 3,
+  "databases": [
+    {
+      "name": "app",
+      "before": true,
+      "tables": 3,
+      "tablesBefore": 2,
+      "estimatedRows": 43,
+      "estimatedRowsBefore": 41,
+      "grants": 9,
+      "grantsBefore": 8,
+      "policies": 1,
+      "policiesBefore": 1
+    }
+  ]
+}

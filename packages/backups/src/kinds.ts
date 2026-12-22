@@ -5,6 +5,7 @@ import { type Clock, isId, isJsonObject, type JsonObject, type JsonValue } from 
 import {
   APPLY_JOB_SECONDS,
   argsHashOf,
+  clusterArg,
   type JobEnd,
   judgedEnd,
   mapCluster,
@@ -36,7 +37,12 @@ import {
   requireBackupExecution,
   requireRestoreExecution,
 } from './activation.ts'
-import { censusChecks, type ExpectedDatabase } from './census.ts'
+import {
+  type ComparisonCheck,
+  censusChecks,
+  compareWithSource,
+  type ExpectedDatabase,
+} from './census.ts'
 import { BackupError } from './errors.ts'
 import { readListing } from './listing.ts'
 import { PGBACKREST_LABEL, RUN_CAPABILITIES } from './plans.ts'
@@ -550,13 +556,16 @@ abstract class RunKind implements OperationKind {
     ctx: ExecutionContext,
     capability: NodeCapabilityKey,
     args: JsonObject,
+    /** Another node than the plan's; reads only. */
+    readFrom?: string,
   ): Promise<JobEnd> {
     const c = Body.content(ctx.plan)
     const apply = NODE_CAPABILITIES[capability].kind === 'apply'
+    if (apply && readFrom !== undefined) throw new BackupError('INTERNAL')
     return runJob(
       this.d,
       {
-        nodeId: c.text('nodeId'),
+        nodeId: readFrom ?? c.text('nodeId'),
         operationId: ctx.operationId,
         capability,
         args: () => args,
@@ -1572,6 +1581,56 @@ abstract class RestoreRunKind extends RunKind {
     }
   }
 
+  /** The restored cluster against the running one, read through the source cluster's own node. */
+  async #compared(
+    ctx: ExecutionContext,
+    c: Body,
+    census: JsonValue | undefined,
+  ): Promise<ComparisonCheck> {
+    const at = () => new Date(this.d.clock.nowMs()).toISOString()
+    const ended = isJsonObject(census ?? null) ? obj(census)['nextTransactionId'] : undefined
+    const { rows } = await this.d.store.query(
+      'backups.kind.drill.host',
+      `SELECT n.server_id = c.server_id AS source FROM nodes.nodes n, registry.clusters c
+        WHERE n.node_id = $1 AND c.cluster_id = $2`,
+      [c.text('nodeId'), c.text('clusterId')],
+    )
+    // Never "another machine" without knowing it.
+    const host = rows[0]?.json('source') === false ? 'other' : 'source'
+    try {
+      const { mapping, node } = await mapCluster(
+        this.d.store,
+        c.text('clusterId'),
+        this.d.clock.nowMs(),
+      )
+      if (typeof ended !== 'number')
+        return compareWithSource(census, undefined, { host, observedAt: at() })
+      requireCapabilities(node, ['postgres.census@1'])
+      const end = await this.job(
+        ctx,
+        'postgres.census@1',
+        { cluster: { ...clusterArg(mapping) }, beforeTransactionId: ended },
+        node.nodeId,
+      )
+      return compareWithSource(census, end.end === 'succeeded' ? end.result : undefined, {
+        host,
+        observedAt: at(),
+        unread: `the source cluster could not be counted (${nodeFailureReason(end) ?? 'node_failed'})`,
+      })
+    } catch (error) {
+      if (!(error instanceof NodeError)) throw error
+      const reason = error.details?.['reason']
+      return compareWithSource(census, undefined, {
+        host,
+        observedAt: at(),
+        unread:
+          reason === 'capability_unsupported'
+            ? 'the node agent of the source cluster cannot count it; update the agent'
+            : `the source cluster could not be asked (${typeof reason === 'string' ? reason : error.code.toLowerCase()})`,
+      })
+    }
+  }
+
   async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
     const c = Body.content(ctx.plan)
     const status = await this.observe(ctx, c)
@@ -1607,9 +1666,14 @@ abstract class RestoreRunKind extends RunKind {
           expected,
         )
       : []
+    const comparison = counted && succeeded ? [await this.#compared(ctx, c, out['census'])] : []
+    // A worker that lost the operation records nothing; the next one observes the run again.
+    if (ctx.signal.aborted) return 'error'
     const allPassed =
       succeeded &&
       !replayShort &&
+      // A source that could not be read says nothing about the backup; the record says so.
+      comparison.every((k) => k.outcome === 'passed' || k.outcome === 'not_run') &&
       census.every((k) => k.outcome === 'passed') &&
       configured.every((name) =>
         nodeChecks.some(
@@ -1632,6 +1696,7 @@ abstract class RestoreRunKind extends RunKind {
               : (k['detail'] ?? null),
         })),
       ...census,
+      ...comparison,
       {
         check: 'fingerprint',
         outcome: 'not_run',

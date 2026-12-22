@@ -3,6 +3,7 @@ import type {
   BackupPolicyBody,
   BackupRepository,
   Drill,
+  DrillComparison,
   EngineRun,
   Restore,
   RestoreCounts,
@@ -470,6 +471,13 @@ function storedCounts(checks: unknown): RestoreCounts | null {
   return (item?.counts as RestoreCounts | undefined) ?? null
 }
 
+function storedComparison(checks: unknown): DrillComparison | null {
+  const item = (Array.isArray(checks) ? checks : []).find((k) => k?.check === 'source_comparison')
+  if (item === undefined) return null
+  const { outcome, detail, host, source } = item
+  return { outcome, detail, host, source: source ?? null }
+}
+
 function restoreOf(row: Row): RestoreView {
   const phases = row.json('phases')
   const checks = row.json('checks')
@@ -546,6 +554,7 @@ function drillOf(row: Row): DrillView {
     outcome: row.text('outcome') as DrillView['outcome'],
     measuredRtoSeconds: row.intOrNull('measured_rto_seconds'),
     counts: storedCounts(row.json('checks')),
+    comparison: storedComparison(row.json('checks')),
     startedAt: iso(row.dateOrNull('started_at')),
     finishedAt: iso(row.dateOrNull('finished_at')),
   }

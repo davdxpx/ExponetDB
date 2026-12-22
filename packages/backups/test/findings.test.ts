@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { drillFindings } from '../src/findings.ts'
+import { drillFindings, expectedCadence } from '../src/findings.ts'
 
 const NOW = Date.UTC(2026, 9, 27, 12)
 const DAY = 86_400_000
@@ -38,5 +38,15 @@ describe('drill findings (restore.md §6)', () => {
   it('a failed newest drill is critical; a scratch left behind is a warning', () => {
     expect(codes(facts({ lastFailedAfterPass: true }))).toEqual(['backup_drill_failed:critical'])
     expect(codes(facts({ scratchLeft: 2 }))).toEqual(['restore_scratch_left:warning'])
+  })
+})
+
+describe('the cadence a drill is expected in', () => {
+  it('is weekly with room for a second attempt where drills run by themselves, policy or not', () => {
+    expect(expectedCadence(null, false)).toBeNull()
+    expect(expectedCadence(30, false)).toBe(30)
+    expect(expectedCadence(null, true)).toBe(9)
+    expect(expectedCadence(30, true)).toBe(9)
+    expect(expectedCadence(3, true)).toBe(3)
   })
 })
