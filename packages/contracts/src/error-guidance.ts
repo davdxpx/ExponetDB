@@ -207,6 +207,25 @@ const NODE_FAILURE_GUIDANCE = {
   },
 } as const satisfies Record<NodeFailureReason, ReasonGuidance>
 
+const UNSETTLED =
+  'Do not start the operation again until its outcome is settled: ExponetDB asks again by itself, and a person can reconcile it.'
+
+/** The same for an operation whose outcome nobody can tell yet: the node cannot even be asked. */
+const UNSETTLED_GUIDANCE = {
+  journal_corrupt: {
+    resolution: ADMIN,
+    remediation: `The node agent refuses every job because its journal is full or damaged, so it cannot say what ran either. Run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent makes room by itself (node runbook, section 8.1); otherwise follow section 8 there. ${UNSETTLED}`,
+  },
+  signature_invalid: {
+    resolution: ADMIN,
+    remediation: `The node could not verify the signature of the job, so it cannot be asked what ran either. Compare the job keys "exponetdb-node status" shows on the host with "exponetdb node-pki job-key list". ${UNSETTLED}`,
+  },
+  unknown_signing_key: {
+    resolution: ADMIN,
+    remediation: `The node does not trust the key that now signs the jobs, so it cannot be asked what ran either. Look at the host itself, then decommission the node and enroll it again (node runbook, section 3). ${UNSETTLED}`,
+  },
+} as const satisfies Partial<Record<NodeFailureReason, ReasonGuidance>>
+
 const IDENTITY_MISMATCH = {
   identity_mismatch: {
     resolution: ADMIN,
@@ -413,6 +432,7 @@ export const ERROR_GUIDANCE = {
     pollAfterSeconds: 60,
     remediation:
       'Do not retry: the outcome is being reconciled. Stop polling in a tight loop and report the operation id to your human; a person resolves it if reconciliation does not.',
+    byReason: UNSETTLED_GUIDANCE,
   },
   PRECONDITION_FAILED: {
     resolution: 'fix_input',
@@ -534,6 +554,13 @@ export const ERROR_GUIDANCE = {
     pollAfterSeconds: 60,
     remediation:
       'Verification could not run. Run migration_verify again later, or ask a person to retry the verification of the operation (Web App or CLI).',
+    byReason: {
+      backup_list_not_read: {
+        resolution: 'retry',
+        remediation:
+          'The backup run ended, but the list of its repository could not be read to confirm the backup. The backup repositories name the reason; once it is corrected, refresh the backup list: a backup the engine holds then appears in it.',
+      },
+    },
   },
   SCHEMA_FINGERPRINT_MISMATCH: {
     resolution: 'replan',
@@ -789,7 +816,13 @@ export const ERROR_GUIDANCE = {
       'Retry once the node sends heartbeats again; if it stays offline, report it to an administrator.',
   },
   NODE_REVOKED: { resolution: ADMIN, remediation: 'An administrator must enroll the node again.' },
-  CAPABILITY_UNAVAILABLE: { resolution: ADMIN },
+  CAPABILITY_UNAVAILABLE: {
+    resolution: ADMIN,
+    byReason: {
+      capability_unsupported: NODE_FAILURE_GUIDANCE.capability_unsupported,
+      capability_disabled: NODE_FAILURE_GUIDANCE.capability_disabled,
+    },
+  },
   JOB_EXPIRED: {
     resolution: 'replan',
     remediation: 'The job was never claimed. Check the node (node_status), then plan again.',

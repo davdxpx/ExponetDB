@@ -350,7 +350,8 @@ export function coverageView(c: CoverageRecord): WalCoverageView {
   // archive begins. A gap kept from an earlier listing may lie before what the archive still holds.
   const first = c.minSegment ?? ''
   const gaps = c.gapEnds.flatMap((end, i) => {
-    if (end < first) return []
+    // (An unlisted archive of one segment ends where it begins, and stays named.)
+    if (end < first || (end === first && end !== c.maxSegment)) return []
     const before = c.gapStarts[i] ?? null
     const previous = c.gapEnds[i - 1] ?? ''
     return [

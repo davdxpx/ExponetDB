@@ -474,9 +474,11 @@ when the node said no more. Each has its own next step
 ([`error-model.md` §4.2](../02-control-plane/error-model.md#42-installation-preconditions-of-precondition_failed-maturation-dbx-2026-12-05)).
 The reason never changes what is proven: a delivery rejection still proves
 nothing about the host, and an operation that could have changed it is
-reconciled first. When reconciliation finds that nothing was applied, the
-operation ends with this code and reason instead of `OUTCOME_UNKNOWN`. A
-read ends with them at once. The agent's excerpt can name paths and is not shown;
+reconciled first. When reconciliation finds that nothing was applied although
+a job was sent, the operation ends with this code and reason; when the node
+cannot be asked either (it refuses every job), it stays `OUTCOME_UNKNOWN` in
+`needs_attention` with the reason and the step that lets it be asked again. A
+refused read ends with the code and reason at once. The agent's excerpt can name paths and is not shown;
 only its fixed beginning is recognized, so those texts in the agent
 (`agent.go`, `statement.go`, `helperclient`) change together with
 `excerptCause` in `packages/nodes`.

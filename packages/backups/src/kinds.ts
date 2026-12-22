@@ -799,7 +799,7 @@ abstract class RunKind implements OperationKind {
     }
     // The start's own statement is lost: the node's run record decides (never a second start).
     const status = await this.statusOnce(ctx, runId, jobId, argsHash)
-    if (status === undefined) return 'unknown'
+    if (status === undefined) return { outcome: 'unknown', reason: nodeFailureReason(end) }
     if (status['state'] === 'not_found') {
       await this.failed(Body.content(ctx.plan), 'not_applied')
       return notStarted(end, capability)
@@ -862,7 +862,7 @@ export class BackupRunKind extends RunKind {
     if (typeof label !== 'string') return 'failed'
     // A run that exited 0 is not a backup: the engine's catalog must list it (architecture.md §6).
     const listed = await refreshRepository(this.d, ctx, c, (cap, args) => this.job(ctx, cap, args))
-    if (listed !== 'ok') return { outcome: 'error', reason: listed.reason }
+    if (listed !== 'ok') return { outcome: 'error', reason: 'backup_list_not_read' }
     const { rows } = await this.d.store.query(
       'backups.kind.run.listed',
       `SELECT c.size_bytes, c.kind,
@@ -1241,9 +1241,14 @@ export class CatalogRefreshKind implements OperationKind {
     return reason === null ? outcome : { outcome, reason }
   }
 
-  async reconcile(): Promise<'applied' | 'not_applied' | 'unknown'> {
-    // A read changes nothing on the host; what it recorded is in the mirror.
-    return 'not_applied'
+  async reconcile(): Promise<ReconcileOutcome> {
+    // A read changes nothing on the host; what it recorded is in the mirror. Only a lost worker
+    // comes here.
+    return {
+      outcome: 'not_applied',
+      errorCode: 'NODE_CAPABILITY_FAILED',
+      detail: { reason: 'worker_interrupted' },
+    }
   }
 }
 

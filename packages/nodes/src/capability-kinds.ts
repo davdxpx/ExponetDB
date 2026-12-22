@@ -318,6 +318,16 @@ abstract class CapabilityKind implements OperationKind {
     }
   }
 
+  /** What the host shows after a job that did not succeed, with what the job's end says of it. */
+  protected judged(
+    host: 'applied' | 'not_applied' | 'unknown',
+    end: JobEnd,
+    capability: NodeCapabilityKey,
+  ): ReconcileOutcome {
+    if (host === 'not_applied') return this.readFailure(end, capability)
+    return host === 'unknown' ? { outcome: 'unknown', reason: nodeFailureReason(end) } : host
+  }
+
   protected stale(binding: string): ExecutionOutcome {
     return {
       outcome: 'not_applied',
@@ -387,7 +397,7 @@ abstract class CapabilityKind implements OperationKind {
       }
       // The host shows that nothing changed: the job's end says why.
       const host = await this.hostState(ctx)
-      return host === 'not_applied' ? this.readFailure(end, capability) : host
+      return this.judged(host, end, capability)
     }
     return this.hostState(ctx)
   }
@@ -1736,7 +1746,7 @@ export class CredentialRotateKind extends CapabilityKind {
       }
       return 'applied'
     }
-    return this.hostState(ctx)
+    return this.judged(await this.hostState(ctx), end, capability)
   }
 
   /**

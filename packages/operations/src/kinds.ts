@@ -70,6 +70,7 @@ export type ReconcileOutcome =
   | 'not_applied'
   | 'unknown'
   | NotApplied
+  | { readonly outcome: 'unknown'; readonly reason: string }
 
 /**
  * What a kind's verification found. With a `reason` (a fixed snake_case token, error-model.md

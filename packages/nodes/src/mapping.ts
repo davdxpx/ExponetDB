@@ -62,11 +62,6 @@ function localClusters(value: JsonValue): ServedNode['clusters'] {
   )
 }
 
-/**
- * The node that serves a server (or the named node), refused when it cannot
- * take a job now: revoked (`NODE_REVOKED`), not bound or without a
- * heartbeat for the offline threshold (`NODE_OFFLINE`).
- */
 /** What the node offered in its last hello, whether or not it answers right now. */
 export async function offeredCapabilities(
   q: Queryable,
@@ -80,6 +75,11 @@ export async function offeredCapabilities(
   return capabilityKeys(json(rows[0]?.json('capabilities') ?? []))
 }
 
+/**
+ * The node that serves a server (or the named node), refused when it cannot
+ * take a job now: revoked (`NODE_REVOKED`), not bound or without a
+ * heartbeat for the offline threshold (`NODE_OFFLINE`).
+ */
 export async function servedNode(
   q: Queryable,
   by: { readonly nodeId: string } | { readonly serverId: string },

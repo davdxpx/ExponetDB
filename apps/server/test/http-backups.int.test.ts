@@ -1016,7 +1016,7 @@ describe('backups through REST, the worker and a simulated node', () => {
       'journal_corrupt',
     ])
     expect(failed.failure?.remediation).toContain('journal')
-    // Every kind of job says it, also a plain inspection and one that starts a run.
+    // A plain inspection says it too.
     const inspected = await owner.browser.call('POST', `/api/v1/nodes/${node.nodeId}/inspections`, {
       capability: 'postgres.status@1',
       clusterId: w.clusterId,
@@ -1031,6 +1031,41 @@ describe('backups through REST, the worker and a simulated node', () => {
     ])
     host.journalCorrupt = false
     expect((await refresh(w)).state).toBe('succeeded')
+    await node.stop()
+  })
+
+  it('says why the outcome of a run is unknown while the node refuses every job', async () => {
+    const { w, node, host } = await setup('nonprod')
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    await planAndApply(`/api/v1/backup-repositories/${repositoryId}/ownership`, {
+      to: 'adopted_runs',
+      acknowledge: { hostConfigurationUnchanged: true },
+    })
+    host.journalCorrupt = true
+    // The refused start settles after its window: move its statement into the past meanwhile.
+    const aged = setInterval(() => {
+      void db
+        .asSuperuser(async (c) => {
+          await c.query(`SET session_replication_role = replica`)
+          await c.query(
+            `UPDATE nodes.jobs SET completed_at = completed_at - interval '1 hour'
+              WHERE capability = 'backup.run@1' AND completed_at > now() - interval '30 minutes'`,
+          )
+        })
+        .catch(() => undefined)
+    }, 500)
+    const { operation } = await planAndApply(`/api/v1/clusters/${w.clusterId}/backup-runs`, {
+      repositoryId,
+      kind: 'incremental',
+    }).finally(() => clearInterval(aged))
+    // A refused delivery proves nothing about the host: never "not applied", but why it is open.
+    expect(
+      [operation.state, operation.applyOutcome, operation.errorCode, operation.failure?.reason],
+      JSON.stringify(operation),
+    ).toEqual(['needs_attention', 'unknown', 'OUTCOME_UNKNOWN', 'journal_corrupt'])
+    expect(operation.failure?.remediation).toContain('Do not start the operation again until')
+    host.journalCorrupt = false
     await node.stop()
   })
 

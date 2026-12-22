@@ -606,6 +606,8 @@ export const ERRORS = {
     retryable: false,
     title: 'Outcome unknown',
     message: 'The operation needs reconciliation. Do not retry; wait for reconciliation.',
+    // Additive: why a node could not say whether its job ran.
+    details: z.strictObject({ reason: z.enum(NODE_FAILURE_REASONS) }).optional(),
   },
   PRECONDITION_FAILED: {
     group: 'plans_and_operations',
@@ -863,6 +865,8 @@ export const ERRORS = {
     retryable: true,
     title: 'Verification error',
     message: 'Verification could not run.',
+    // Additive: a backup run ended, but the repository's list could not be read to confirm it.
+    details: z.strictObject({ reason: z.enum(['backup_list_not_read']) }).optional(),
   },
   SCHEMA_FINGERPRINT_MISMATCH: {
     group: 'migrations',
@@ -1488,10 +1492,14 @@ export const ERRORS = {
       'When details.reason is extension_missing, install the named extension on the target (add it to shared_preload_libraries, restart, then CREATE EXTENSION) and wait for the next sample.',
     // Optional: a node without the capability and an external cluster carry no details.
     details: z
-      .strictObject({
-        reason: z.enum(['extension_missing']),
-        extension: z.enum(['pg_stat_statements']),
-      })
+      .union([
+        z.strictObject({
+          reason: z.enum(['extension_missing']),
+          extension: z.enum(['pg_stat_statements']),
+        }),
+        // Additive: the node refused the job itself.
+        z.strictObject({ reason: z.enum(['capability_unsupported', 'capability_disabled']) }),
+      ])
       .optional(),
   },
   JOB_EXPIRED: {

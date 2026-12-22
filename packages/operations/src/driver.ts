@@ -535,6 +535,7 @@ async function drive(
       }),
     )
     const outcome = typeof found === 'object' ? found.outcome : found
+    const refusal = typeof found === 'object' && found.outcome === 'not_applied' ? found : undefined
     if (outcome === 'unknown') {
       await step(store, id, 'reconcile', 'step_finished', outcome)
       await store.query(
@@ -577,10 +578,10 @@ async function drive(
                 verificationOutcome: 'not_applicable',
                 lease,
                 actor: WORKER_ACTOR,
-                ...(typeof found === 'object' ? { errorCode: found.errorCode } : {}),
+                ...(refusal === undefined ? {} : { errorCode: refusal.errorCode }),
                 detail: {
                   reason: 'reconciled_again',
-                  ...(typeof found === 'object' ? found.detail : {}),
+                  ...refusal?.detail,
                 },
               },
           clock,
@@ -597,6 +598,7 @@ async function drive(
       }),
     )
     const outcome = typeof found === 'object' ? found.outcome : found
+    const refusal = typeof found === 'object' && found.outcome === 'not_applied' ? found : undefined
     operation = await finishStep(
       store,
       'operations.driver.reconciled',
@@ -629,12 +631,12 @@ async function drive(
                   verificationOutcome: 'not_applicable',
                   lease,
                   actor: WORKER_ACTOR,
-                  ...(typeof found === 'object'
-                    ? {
-                        errorCode: found.errorCode,
-                        ...(found.detail === undefined ? {} : { detail: found.detail }),
-                      }
-                    : {}),
+                  ...(refusal === undefined
+                    ? {}
+                    : {
+                        errorCode: refusal.errorCode,
+                        ...(refusal.detail === undefined ? {} : { detail: refusal.detail }),
+                      }),
                 },
                 clock,
               )
@@ -648,6 +650,9 @@ async function drive(
                   lease,
                   actor: WORKER_ACTOR,
                   errorCode: 'OUTCOME_UNKNOWN',
+                  ...(typeof found === 'object' && found.outcome === 'unknown'
+                    ? { detail: { reason: found.reason } }
+                    : {}),
                 },
                 clock,
               ),
