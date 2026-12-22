@@ -33,6 +33,7 @@ export async function callHeartbeats(
         revision: row.int('revision'),
         startedAt: row.text('started_at'),
         errorCode,
+        call: true,
       })
       return errorCode
     }),

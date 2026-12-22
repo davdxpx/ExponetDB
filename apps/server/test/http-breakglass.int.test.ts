@@ -1899,6 +1899,58 @@ describe('the notification outbox with a webhook channel', () => {
     await revokeAll()
   })
 
+  const mail = {
+    smtpHost: 'smtp.example.test',
+    smtpPort: 465,
+    username: 'alerts',
+    password: ['mail', 'pass'].join('-'),
+    from: 'alerts@example.test',
+    to: ['alerts@example.org'],
+  }
+  const calls: string[] = []
+  const beat = (status: number) =>
+    callHeartbeats(storeOf(db, 'exdb_worker'), keyring, {
+      fetch: async (url, init) => {
+        calls.push(`${init.method} ${url}`)
+        return { status }
+      },
+    })
+  const work = async (kind: string) =>
+    (await channelWork(storeOf(db, 'exdb_worker'))).find((c) => c.kind === kind)?.failing
+  const queue = () =>
+    storeOf(db, 'exdb_serve').transaction('test.notify.queue', async (tx) =>
+      queueExternal(tx, await holdRows(tx, {}), systemClock, {
+        event: 'alert.opened',
+        grantId: null,
+        activationId: null,
+        payload: { text: 'test' },
+      }),
+    )
+  /** Moves the attempts so far into the past; when a message was queued never changes. */
+  const pass = (seconds: number) =>
+    db.asSuperuser(async (c) => {
+      await c.query(
+        `UPDATE notify.channel_health
+            SET last_attempt_at = last_attempt_at - make_interval(secs => $1),
+                counted_at = counted_at - make_interval(secs => $1),
+                tested_at = tested_at - make_interval(secs => $1),
+                failing_since = failing_since - make_interval(secs => $1)`,
+        [seconds],
+      )
+      await c.query(
+        `UPDATE notify.deliveries SET next_attempt_at = next_attempt_at - make_interval(secs => $1),
+                last_attempt_at = last_attempt_at - make_interval(secs => $1)
+          WHERE status IN ('pending', 'failed')`,
+        [seconds],
+      )
+    })
+  const failures = {
+    refused: () => new MailRefused('mail_refused'),
+    later: () => new MailRefused('mail_later'),
+    cut: () => new Error('the connection ended'),
+    timeout: () => new DOMException('too long', 'TimeoutError'),
+  }
+
   it('sends through a mail server and calls a watcher outside, both sealed', async () => {
     const plan = async (body: Record<string, unknown>) => {
       await owner.reauth()
@@ -1909,14 +1961,6 @@ describe('the notification outbox with a webhook channel', () => {
       const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
       expect(applied.status, applied.text).toBe(202)
       await drive()
-    }
-    const mail = {
-      smtpHost: 'smtp.example.test',
-      smtpPort: 465,
-      username: 'alerts',
-      password: ['mail', 'pass'].join('-'),
-      from: 'alerts@example.test',
-      to: ['alerts@example.org'],
     }
     for (const bad of [
       { smtpHost: '10.0.0.1' },
@@ -1954,14 +1998,6 @@ describe('the notification outbox with a webhook channel', () => {
     await deliver()
     expect(mails).toHaveLength(2)
     expect(sent.every((s) => !s.url.includes('W4TCH'))).toBe(true)
-    const calls: string[] = []
-    const beat = (status: number) =>
-      callHeartbeats(storeOf(db, 'exdb_worker'), keyring, {
-        fetch: async (url, init) => {
-          calls.push(`${init.method} ${url}`)
-          return { status }
-        },
-      })
     expect(await beat(200)).toEqual({ called: 1, failed: 0 })
     expect(calls).toEqual(['GET https://watch.example.test/W4TCH'])
     const list = await owner.browser.call('GET', '/api/v1/notification-channels')
@@ -1978,36 +2014,9 @@ describe('the notification outbox with a webhook channel', () => {
     expect(
       after.body.items.find((c: { kind: string }) => c.kind === 'heartbeat').lastDelivery,
     ).toMatchObject({ status: 'failed', errorCode: 'http_4xx' })
+  })
 
-    // A message three times refused is a failing channel, until one gets through again.
-    const work = async (kind: string) =>
-      (await channelWork(storeOf(db, 'exdb_worker'))).find((c) => c.kind === kind)?.failing
-    const queue = () =>
-      storeOf(db, 'exdb_serve').transaction('test.notify.queue', async (tx) =>
-        queueExternal(tx, await holdRows(tx, {}), systemClock, {
-          event: 'alert.opened',
-          grantId: null,
-          activationId: null,
-          payload: { text: 'test' },
-        }),
-      )
-    /** Moves the attempts so far into the past; when a message was queued never changes. */
-    const pass = (seconds: number) =>
-      db.asSuperuser(async (c) => {
-        await c.query(
-          `UPDATE notify.channel_health
-              SET last_attempt_at = last_attempt_at - make_interval(secs => $1),
-                  counted_at = counted_at - make_interval(secs => $1),
-                  failing_since = failing_since - make_interval(secs => $1)`,
-          [seconds],
-        )
-        await c.query(
-          `UPDATE notify.deliveries SET next_attempt_at = next_attempt_at - make_interval(secs => $1),
-                  last_attempt_at = last_attempt_at - make_interval(secs => $1)
-            WHERE status IN ('pending', 'failed')`,
-          [seconds],
-        )
-      })
+  it('says that a channel fails, and finds out when it works again', async () => {
     expect(await work('email')).toBeNull()
     mails.length = 0
     mailOutcome = () => Promise.reject(new MailRefused('mail_login'))
@@ -2083,16 +2092,19 @@ describe('the notification outbox with a webhook channel', () => {
     mailOutcome = () => Promise.resolve(TAKEN)
     await deliver()
     expect(await work('email')).toBeNull()
+  })
 
-    // One message the other side never takes is not the channel's failure: a single test message
-    // tells, there is no alert, and it is tried less and less often, also after a short outage.
-    for (const code of ['mail_refused', 'mail_later'] as const) {
+  // A single test message tells, there is no alert, and the message is tried less and less often,
+  // also after a short outage.
+  it.each(Object.entries(failures))(
+    'does not blame the channel for one message the other side never takes (%s)',
+    async (_name, failure) => {
       mails.length = 0
       const bad = () => mails.filter((m) => m.message.id === mails[0]?.message.id).length
       const others = () => mails.length - bad()
       mailOutcome = () =>
         mails.at(-1)?.message.id === mails[0]?.message.id
-          ? Promise.reject(new MailRefused(code))
+          ? Promise.reject(failure())
           : Promise.resolve(TAKEN)
       await queue()
       for (let minute = 0; minute < 20; minute++) {
@@ -2112,30 +2124,52 @@ describe('the notification outbox with a webhook channel', () => {
         await deliver()
         expect(await work('email')).toBeNull()
       }
-      expect(others()).toBe(2)
+      expect(others()).toBe(1)
       expect(bad() - tries).toBeLessThanOrEqual(3)
+      for (let hour = 0; hour < 24; hour++) {
+        await pass(3600)
+        await deliver()
+      }
+      expect(others()).toBeLessThanOrEqual(3)
       await db.asSuperuser((c) =>
         c.query(`UPDATE notify.deliveries SET status = 'abandoned' WHERE status = 'failed'`),
       )
-    }
+    },
+  )
 
-    // The first of a burst gets through, then the other side takes nothing more: that shows in time.
-    let taken = 1
-    mailOutcome = () =>
-      taken-- > 0 ? Promise.resolve(TAKEN) : Promise.reject(new MailRefused('mail_refused'))
-    for (let n = 0; n < 3; n++) await queue()
-    let minutes = 0
-    for (; minutes < 10 && (await work('email')) === null; minutes++) {
+  it.each([
+    [failures.refused, 3, 15],
+    [failures.cut, 10, 15],
+    [failures.later, 10, 15],
+    // Each attempt takes ten seconds until the time is up.
+    [failures.timeout, 10, 25],
+  ] as const)(
+    'notices in time that a channel dies within a burst (%#)',
+    async (failure, size, seconds) => {
+      let taken = 1
+      mailOutcome = () => (taken-- > 0 ? Promise.resolve(TAKEN) : Promise.reject(failure()))
+      for (let n = 0; n < size; n++) await queue()
+      let past = 0
+      for (; past < 1200 && (await work('email')) === null; past += seconds) {
+        await deliver()
+        await pass(seconds)
+      }
+      expect(past).toBeLessThanOrEqual(300)
+      mailOutcome = () => Promise.resolve(TAKEN)
+      await pass(300)
       await deliver()
+      expect(await work('email')).toBeNull()
+      // Whatever waited follows, and nothing is left over.
       await pass(60)
-    }
-    expect(minutes).toBeLessThanOrEqual(5)
-    mailOutcome = () => Promise.resolve(TAKEN)
-    await pass(300)
-    await deliver()
-    expect(await work('email')).toBeNull()
+      await deliver()
+      mails.length = 0
+      await pass(3600)
+      await deliver()
+      expect(mails).toHaveLength(0)
+    },
+  )
 
-    // Nor does a steady flow of new messages hide that none gets through.
+  it('notices behind a steady flow of new messages that none gets through', async () => {
     mailOutcome = () => Promise.reject(new Error('no route'))
     let rounds = 0
     for (; rounds < 40 && (await work('email')) === null; rounds++) {
@@ -2148,8 +2182,9 @@ describe('the notification outbox with a webhook channel', () => {
     await pass(300)
     await deliver()
     expect(await work('email')).toBeNull()
+  })
 
-    // A message that is being sent is not sent by a second worker at the same time.
+  it('does not send a message that is being sent', async () => {
     mailOutcome = () => Promise.reject(new Error('no route'))
     await queue()
     for (const seconds of [0, 60, 60, 60, 60]) {
@@ -2167,14 +2202,18 @@ describe('the notification outbox with a webhook channel', () => {
     mailOutcome = () => held.then(() => TAKEN)
     const slow = deliver()
     await vi.waitFor(() => expect(mails).toHaveLength(1))
-    await deliver()
-    expect(mails).toHaveLength(1)
+    // The second worker has the time to take whatever it may.
+    const second = deliver()
+    await Promise.race([second, new Promise((resolve) => setTimeout(resolve, 500))])
     release()
-    await slow
+    await Promise.all([slow, second])
+    expect(new Set(mails.map((m) => m.message.id)).size).toBe(mails.length)
     expect(await work('email')).toBeNull()
     await pass(3600)
     await deliver()
+  })
 
+  it('tells later whom the mail server puts off', async () => {
     // Whom the server puts off gets the message later, alone, and the channel does not count as failing.
     await db.asSuperuser((c) =>
       c.query(`UPDATE notify.deliveries SET next_attempt_at = now() WHERE status = 'failed'`),
@@ -2195,8 +2234,11 @@ describe('the notification outbox with a webhook channel', () => {
     expect(mails).toHaveLength(1)
     expect(mails[0]?.server).toMatchObject({ to: ['alerts@example.org'] })
     expect(mails[0]?.message.text).not.toContain('again')
+  })
 
-    // The same request again answers the same plan; its password is part of what must be the same.
+  it('answers a repeated request with the same plan, and disabling ends both channels', async () => {
+    const list = await owner.browser.call('GET', '/api/v1/notification-channels')
+    const watcher = list.body.items.find((c: { kind: string }) => c.kind === 'heartbeat')
     await owner.reauth()
     const once = (password: string) =>
       postWithKey(

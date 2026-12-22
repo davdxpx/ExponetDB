@@ -13,14 +13,15 @@ export type ChannelKind = 'webhook' | 'email' | 'heartbeat'
 export const LOGIN_REFUSED = ['mail_login', 'mail_login_later'] as const
 /** What may pass by itself: a channel fails for such a reason only when it lasts longer. */
 const PASSING = ['timeout', 'unreachable', 'mail_later', 'http_5xx']
-/** What may be the fault of one message: only a message newer than the last success can tell. */
-export const OF_ONE_MESSAGE: readonly string[] = [
-  'mail_refused',
-  'mail_later',
-  'http_4xx',
-  'http_5xx',
-  'timeout',
+/** What is never the fault of one message. A receiver that cuts the connection may dislike the message. */
+const OF_THE_CHANNEL: readonly string[] = [
+  ...LOGIN_REFUSED,
+  'mail_tls',
+  'address_refused',
+  'channel_secret_invalid',
+  'channel_unconfigured',
 ]
+export const mayBeTheMessage = (errorCode: string): boolean => !OF_THE_CHANNEL.includes(errorCode)
 
 /** Failures this close together are one: several messages of one run met the same minute. */
 const SAME_ROUND_SECONDS = 20
@@ -48,16 +49,14 @@ export interface ChannelAttempt {
   readonly startedAt: string
   /** The closed code of its failure; null when the other side took it. */
   readonly errorCode: string | null
-  /** The message; none for the call of a heartbeat. */
-  readonly deliveryId?: string
+  /** The call of a heartbeat: after a gap in the calls the failures are counted anew. */
+  readonly call?: boolean
 }
 
 /**
- * Records one attempt. Nothing is recorded when the channel got other settings since, when a newer
- * attempt succeeded, or when the failure may be the fault of a message older than the last success.
+ * Records one attempt, unless the channel got other settings since or a newer attempt succeeded.
  */
 export async function recordAttempt(q: Queryable | Tx, attempt: ChannelAttempt): Promise<void> {
-  const { errorCode } = attempt
   await q.query(
     'registry.channel_health.record',
     `INSERT INTO notify.channel_health AS h (channel_id, revision, last_attempt_at, last_success_at,
@@ -68,9 +67,6 @@ export async function recordAttempt(q: Queryable | Tx, attempt: ChannelAttempt):
             CASE WHEN a.code = ANY ($6::text[]) THEN 1 ELSE 0 END
        FROM notify.channels c, (SELECT $3::timestamptz AS at, $4::text AS code) a
       WHERE c.channel_id = $1 AND c.revision = $2
-        AND NOT ($9 AND EXISTS (SELECT FROM notify.deliveries d JOIN notify.channel_health x USING (channel_id)
-                                 WHERE d.delivery_id = $5 AND x.revision = c.revision
-                                   AND d.created_at < x.last_success_at))
      ON CONFLICT (channel_id) DO UPDATE
        SET (revision, last_attempt_at, last_success_at, failures, counted_at, failing_since, last_error_code,
             logins_refused) = (
@@ -84,7 +80,7 @@ export async function recordAttempt(q: Queryable | Tx, attempt: ChannelAttempt):
                     CASE WHEN s.goes_on THEN h.logins_refused ELSE 0 END + excluded.logins_refused
                FROM (SELECT h.revision = excluded.revision AS same,
                             h.revision = excluded.revision AND h.failures > 0 AND excluded.failures > 0
-                              AND ($5::text IS NOT NULL
+                              AND (NOT $5::boolean
                                    OR excluded.last_attempt_at < h.last_attempt_at + make_interval(secs => $8)) AS goes_on,
                             excluded.last_attempt_at >= h.counted_at + make_interval(secs => $7) AS new_round) s)
        WHERE excluded.failures = 0 OR h.revision <> excluded.revision OR h.last_success_at IS NULL
@@ -93,13 +89,51 @@ export async function recordAttempt(q: Queryable | Tx, attempt: ChannelAttempt):
       attempt.channelId,
       attempt.revision,
       attempt.startedAt,
-      errorCode,
-      attempt.deliveryId ?? null,
+      attempt.errorCode,
+      attempt.call ?? false,
       [...LOGIN_REFUSED],
       SAME_ROUND_SECONDS,
       HEARTBEAT_GAP_SECONDS,
-      errorCode !== null && OF_ONE_MESSAGE.includes(errorCode),
     ],
+  )
+}
+
+/** What is known of the channel when an attempt with a message ended; the row stays locked. */
+export interface HealthBefore {
+  readonly failing: boolean
+  /** The message is older than the last success, so its failure says little about the channel. */
+  readonly older: boolean
+  /** How long ago a test message was queued to tell a bad message from a dead channel. */
+  readonly testedSecondsAgo: number
+}
+
+export async function healthBefore(
+  tx: Tx,
+  channelId: string,
+  deliveryId: string,
+): Promise<HealthBefore> {
+  const { rows } = await tx.query(
+    'registry.channel_health.before',
+    `SELECT h.failures > 0 AS failing, coalesce(d.created_at < h.last_success_at, false) AS older,
+            extract(epoch FROM clock_timestamp() - h.tested_at)::float8 AS tested
+       FROM notify.channel_health h JOIN notify.channels c USING (channel_id, revision), notify.deliveries d
+      WHERE h.channel_id = $1 AND d.delivery_id = $2 FOR UPDATE OF h`,
+    [channelId, deliveryId],
+  )
+  const [row] = rows
+  const tested = row?.json('tested')
+  return {
+    failing: row?.bool('failing') ?? false,
+    older: row?.bool('older') ?? false,
+    testedSecondsAgo: typeof tested === 'number' ? tested : Number.POSITIVE_INFINITY,
+  }
+}
+
+export async function recordTested(tx: Tx, channelId: string): Promise<void> {
+  await tx.query(
+    'registry.channel_health.tested',
+    'UPDATE notify.channel_health SET tested_at = clock_timestamp() WHERE channel_id = $1',
+    [channelId],
   )
 }
 

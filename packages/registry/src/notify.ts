@@ -18,11 +18,13 @@ import { type Keyring, readSecret } from '@exponetdb/secrets'
 import {
   type ChannelKind,
   channelWork,
+  healthBefore,
   LOGIN_REFUSED,
   loginPauseSeconds,
-  OF_ONE_MESSAGE,
+  mayBeTheMessage,
   pausedChannels,
   recordAttempt,
+  recordTested,
 } from './channel-health.ts'
 import { holdRows, type RowHold } from './holds.ts'
 import { MailRefused, type MailSender, type MailServer } from './mail.ts'
@@ -671,18 +673,31 @@ const DOUBTFUL_RETRY_SECONDS = 60
 
 const TEST_MESSAGE = 'notify.channel_test'
 
-/** The newest message that waits and can tell how the channel is: one after the last success. */
-async function newestTelling(tx: Tx, channelId: string): Promise<string | null> {
+/** A test message for a message older than the last success: soon after its first failures, then rarely. */
+const TEST_AGAIN_SECONDS = 300
+const TEST_AGAIN_LATER_SECONDS = 12 * 3600
+
+/**
+ * The newest message that waits and can tell how the channel is: a test message, or one after the
+ * last success.
+ */
+async function newestTelling(
+  tx: Tx,
+  channelId: string,
+): Promise<{ readonly deliveryId: string; readonly event: string } | null> {
   const { rows } = await tx.query(
     'registry.notify.newest_unsent',
-    `SELECT d.delivery_id FROM notify.deliveries d
+    `SELECT d.delivery_id, d.event FROM notify.deliveries d
       WHERE d.channel_id = $1 AND d.status IN ('pending', 'failed') AND NOT d.payload ? 'again'
         AND NOT EXISTS (SELECT FROM notify.channel_health h JOIN notify.channels c USING (channel_id, revision)
                          WHERE h.channel_id = d.channel_id AND d.created_at < h.last_success_at)
-      ORDER BY d.created_at DESC LIMIT 1`,
-    [channelId],
+      ORDER BY d.event = $2 DESC, d.created_at DESC LIMIT 1`,
+    [channelId, TEST_MESSAGE],
   )
-  return rows[0]?.text('delivery_id') ?? null
+  const [row] = rows
+  return row === undefined
+    ? null
+    : { deliveryId: row.text('delivery_id'), event: row.text('event') }
 }
 
 async function queueTestMessage(tx: Tx, clock: Clock, channelId: string): Promise<void> {
@@ -702,6 +717,7 @@ async function queueTestMessage(tx: Tx, clock: Clock, channelId: string): Promis
       }),
     ],
   )
+  await recordTested(tx, channelId)
 }
 
 /**
@@ -740,7 +756,7 @@ async function retryFailingChannels(store: ControlStore, clock: Clock): Promise<
             WHERE delivery_id = $1 AND status IN ('pending', 'failed') AND next_attempt_at > clock_timestamp()
               -- Another worker may be sending it.
               AND next_attempt_at IS DISTINCT FROM last_attempt_at + make_interval(secs => $2)`,
-          [unsent, CLAIM_SECONDS],
+          [unsent.deliveryId, CLAIM_SECONDS],
         )
         return
       }
@@ -812,14 +828,14 @@ export async function attemptDueDeliveries(
                                     AND x.channel_id <> ALL ($2::text[])
                                   ORDER BY x.channel_id = ANY ($4::text[]),
                                            coalesce(cardinality(array_positions($3::text[], x.channel_id)), 0),
-                                           x.payload ? 'again', x.next_attempt_at, x.delivery_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+                                           x.payload ? 'again', x.event <> $5, x.next_attempt_at, x.delivery_id LIMIT 1 FOR UPDATE SKIP LOCKED)
           RETURNING d.delivery_id, d.channel_id, d.event, d.grant_id, d.payload::text AS payload, d.payload ? 'again' AS is_rest, d.attempts,
                     (SELECT c.secret_id FROM notify.channels c WHERE c.channel_id = d.channel_id) AS secret_id,
                     (SELECT c.revision FROM notify.channels c WHERE c.channel_id = d.channel_id) AS revision,
                     d.last_attempt_at::text AS started_at,
                     (SELECT c.kind FROM notify.channels c WHERE c.channel_id = d.channel_id) AS channel_kind,
                     (SELECT c.state FROM notify.channels c WHERE c.channel_id = d.channel_id) AS channel_state`,
-        [CLAIM_SECONDS, [...setAside], served, slow],
+        [CLAIM_SECONDS, [...setAside], served, slow, TEST_MESSAGE],
       )
       return rows[0]
     })
@@ -874,35 +890,42 @@ export async function attemptDueDeliveries(
       )
       // Another worker recorded it: the rest is that one's to queue.
       if (recorded.length === 0) return
-      // One mailbox that is full or gone, or a channel that is switched off, says nothing about it.
-      const ofRest =
-        claim.bool('is_rest') && (errorCode === 'mail_later' || errorCode === 'mail_refused')
-      if (!ofRest && errorCode !== 'channel_disabled') {
+      const channelId = claim.text('channel_id')
+      const before = await healthBefore(tx, channelId, deliveryId)
+      const isRest = claim.bool('is_rest')
+      const failure = taken ? null : errorCode
+      const messageToo = failure !== null && mayBeTheMessage(failure)
+      // One mailbox that is full, a message older than the last success, or a channel that is
+      // switched off: such a failure does not tell that the channel fails.
+      if (failure !== 'channel_disabled' && !(messageToo && (isRest || before.older))) {
         await recordAttempt(tx, {
-          channelId: claim.text('channel_id'),
+          channelId,
           revision: claim.int('revision'),
           startedAt: claim.text('started_at'),
-          errorCode: taken ? null : errorCode,
-          deliveryId,
+          errorCode: failure,
         })
       }
-      // Refused twice: a test message tells whether it is this message or the channel. Again after
-      // a day, when the message is still tried.
+      // A test message tells whether it is this message or the channel: at once when the failure
+      // itself tells nothing, else when it fails again and no newer message can tell.
       if (
-        !claim.bool('is_rest') &&
-        !taken &&
-        attempts % 24 === 2 &&
-        claim.text('event') !== TEST_MESSAGE &&
-        OF_ONE_MESSAGE.some((code) => code === errorCode)
+        messageToo &&
+        failure !== 'channel_disabled' &&
+        !isRest &&
+        claim.text('event') !== TEST_MESSAGE
       ) {
-        const newest = await newestTelling(tx, claim.text('channel_id'))
-        if (newest === null || newest === deliveryId) {
-          await queueTestMessage(tx, options.clock, claim.text('channel_id'))
+        const waiting = await newestTelling(tx, channelId)
+        const pause = attempts <= 3 ? TEST_AGAIN_SECONDS : TEST_AGAIN_LATER_SECONDS
+        if (
+          before.older
+            ? waiting?.event !== TEST_MESSAGE && before.testedSecondsAgo > pause
+            : attempts === 2 && (waiting === null || waiting.deliveryId === deliveryId)
+        ) {
+          await queueTestMessage(tx, options.clock, channelId)
         }
       }
       // The channel works again: what waits for its next retry goes out now, what failed in this
       // run a minute later.
-      if (taken) {
+      if (taken && before.failing) {
         await tx.query(
           'registry.notify.rest_now',
           `UPDATE notify.deliveries
@@ -912,7 +935,7 @@ export async function attemptDueDeliveries(
               AND next_attempt_at > clock_timestamp()
                     + make_interval(secs => CASE WHEN delivery_id = ANY ($3::text[]) THEN 60 ELSE 0 END)
               AND next_attempt_at IS DISTINCT FROM last_attempt_at + make_interval(secs => $2)`,
-          [claim.text('channel_id'), CLAIM_SECONDS, tried],
+          [channelId, CLAIM_SECONDS, tried],
         )
       }
       if (again === undefined) return

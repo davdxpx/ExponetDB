@@ -21,10 +21,12 @@ CREATE TABLE notify.channel_health (
   failing_since   timestamptz,
   last_error_code text        CHECK (last_error_code ~ '^[a-z][a-z0-9_]{0,63}$'),
   logins_refused  integer     NOT NULL CHECK (logins_refused >= 0),
+  -- When a test message was last queued.
+  tested_at       timestamptz,
   CHECK ((failures = 0) = (failing_since IS NULL)),
   CHECK ((failures = 0) = (last_error_code IS NULL))
 );
 GRANT SELECT ON notify.channel_health TO exdb_serve, exdb_worker;
 GRANT INSERT, UPDATE (revision, last_attempt_at, last_success_at, failures, counted_at, failing_since,
-                       last_error_code, logins_refused)
+                       last_error_code, logins_refused, tested_at)
   ON notify.channel_health TO exdb_worker;
