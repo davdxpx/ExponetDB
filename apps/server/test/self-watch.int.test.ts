@@ -1146,6 +1146,19 @@ describe('fewer and better messages', () => {
     await quietFor(130)
     await raise(back)
     await deliver()
+    // But an absence the watch had seen before the gap is not forgotten.
+    expect(await acknowledge()).toBe(1)
+    await toldAgo(61)
+    await raise()
+    await quietFor(130)
+    await raise()
+    await applyAlertEvaluation(
+      worker(),
+      systemClock,
+      { conditions: [back], undecided: new Set() },
+      { watchingSinceMs: Date.now() },
+    )
+    expect((await deliver()).map((m) => m.event)).toEqual(['alert.opened'])
     // Not seen for minutes, because the watch did not run: nobody is reminded of what may be over.
     await db.asSuperuser((c) =>
       c.query(

@@ -185,7 +185,17 @@ export async function applyAlertEvaluation(
           }
           continue
         }
-        if (!undecided && row.bool('clearing') && !row.bool('over')) continue
+        if (!undecided && row.bool('clearing') && !row.bool('over')) {
+          // Kept, so that a gap in the watch right after it does not make it forgotten.
+          if (row.bool('was_gone')) {
+            await tx.query(
+              'registry.alerts.gone',
+              'UPDATE notify.alerts SET was_gone = true WHERE alert_id = $1 AND NOT was_gone',
+              [alertId],
+            )
+          }
+          continue
+        }
         const { rows: changed } = await tx.query(
           'registry.alerts.clear',
           undecided
