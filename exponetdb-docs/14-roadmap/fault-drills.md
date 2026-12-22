@@ -103,7 +103,7 @@ File: `agent/node/internal/helper/storage_drill_test.go`
 | 33 | The backup is canceled | `the backup is canceled halfway` |
 | 34 | The backup program is killed | `the backup program is killed halfway` |
 | 35 | Away while the database keeps writing | `the storage is away while the database keeps writing` |
-| 36 | Back with an old state: a finished backup is missing | `the storage comes back with an old state` |
+| 36 | Back with an old state: a finished backup is missing, and a check of it fails | `the storage comes back with an old state` |
 
 ### Node agent: partition
 
