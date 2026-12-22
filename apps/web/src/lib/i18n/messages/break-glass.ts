@@ -297,6 +297,7 @@ export const breakGlassMessages = {
   'breakGlass.channels.quiet.same': 'Nothing is changed yet.',
   'breakGlass.channels.quiet.now': 'Quiet from {from} to {to} ({timeZone})',
   'breakGlass.channels.quiet.change': 'Quiet hours…',
+  'breakGlass.channels.quiet.changeOf': 'Quiet hours… {name}',
   'breakGlass.channels.quiet.title': 'Plan quiet hours',
   'breakGlass.channels.quiet.description':
     'The change is made by a plan that you apply on its review page.',

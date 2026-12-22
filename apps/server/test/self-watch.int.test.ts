@@ -830,20 +830,33 @@ describe('fewer and better messages', () => {
     const [message, ...more] = await deliver()
     expect(more).toEqual([])
     expect(message).toMatchObject({ event: 'alert.summary', critical: 1, warnings: 1, over: 0 })
-    expect(message?.text).toMatch(/^Critical: .*\(high\).*Next step: .*\n\nWarning: .*\(low\)/)
+    expect(message?.text).toMatch(
+      /^Critical, since \d{4}-\d\d-\d\d \d\d:\d\d UTC: .*\(high\).*Next step: .*\n\nWarning, since .*\(low\)/,
+    )
   })
 
   it('stays within the size of a message with many long alerts', async () => {
-    const long = Array.from({ length: 30 }, (_, n) => ({
-      ...condition(`long-${n}`),
-      title: `${n} ${'"ä'.repeat(98)}`,
-      cause: 'ä'.repeat(600),
-      nextStep: '"'.repeat(600),
-    }))
+    const texts = ['"ä', '"', 'ä', '漢', '\u{1F525}', '\u{202E}', '\\']
+    const long = Array.from({ length: 30 }, (_, n) => {
+      const text = (texts[n % texts.length] ?? '').repeat(900)
+      return {
+        ...condition(`long-${n}`),
+        title: `${n} ${text}`,
+        cause: text,
+        consequence: text,
+        nextStep: text,
+      }
+    })
     await raise(...long)
     const [message, ...more] = await deliver()
     expect(more).toEqual([])
     expect(message?.text).toMatch(/And \d+ more, in the Web App\.$/)
+    // Their end is stored too, and a reminder of all of them is sent.
+    expect(await remindOfAlerts(worker(), systemClock, { afterSeconds: [0, 0, 0] })).toBe(30)
+    expect((await deliver())[0]?.text).toMatch(/acknowledge it in the Web App/)
+    await round(systemClock)
+    expect((await round(systemClock)).resolved).toBe(30)
+    expect(await deliver()).toHaveLength(1)
   })
 
   it('keeps warnings back in quiet hours and tells them together at the end', async () => {
@@ -862,7 +875,7 @@ describe('fewer and better messages', () => {
     const [message, ...more] = await deliver()
     expect(more).toEqual([])
     expect(message).toMatchObject({ event: 'alert.summary', critical: 0, warnings: 1, over: 1 })
-    expect(message?.text).toMatch(/\(a\)[\s\S]*Over: .*\(b\)/)
+    expect(message?.text).toMatch(/\(a\)[\s\S]*Began .* and over since .*\(b\)/)
     await round(MORNING, condition('a', 'warning'))
     expect(await deliver()).toEqual([])
 
@@ -884,6 +897,73 @@ describe('fewer and better messages', () => {
     })
     expect(refused.status, refused.text).toBe(422)
     await setQuietHours(null)
+  })
+
+  it('tells a rise to critical also when the reminders run in the same moment', async () => {
+    const quiet = (timeZone: string) => ({ from: '22:00', to: '06:30', timeZone })
+    await setQuietHours(quiet('Europe/Berlin'))
+    await round(NIGHT, condition('a', 'warning'))
+    expect(await deliver()).toEqual([])
+    // The night is over. The watch has noted the rise and not told it yet; now the reminders begin.
+    let reminded: Promise<number> | undefined
+    const pausing = new Proxy(worker(), {
+      get(target, property) {
+        const value = Reflect.get(target, property)
+        if (property !== 'transaction') {
+          return typeof value === 'function' ? value.bind(target) : value
+        }
+        return (name: string, fn: (tx: unknown) => unknown) =>
+          target.transaction(
+            name,
+            (tx) =>
+              Promise.resolve(
+                fn({
+                  query: async (label: string, sql: string, values: never) => {
+                    if (label === 'registry.alerts.waiting' && reminded === undefined) {
+                      reminded = remindOfAlerts(worker(), MORNING)
+                      await new Promise((resolve) => setTimeout(resolve, 300))
+                    }
+                    return tx.query(label, sql, values)
+                  },
+                }),
+              ) as never,
+          )
+      },
+    })
+    await applyAlertEvaluation(pausing, MORNING, {
+      conditions: [condition('a')],
+      undecided: new Set(),
+    })
+    expect(await reminded).toBe(0)
+    expect((await deliver()).map((m) => m.text)).toEqual([
+      expect.stringContaining('ExponetDB does not work on its requests (a).'),
+    ])
+    const { rows } = await db.asSuperuser((c) =>
+      c.query(`SELECT payload -> 'alert' ->> 'severity' AS severity FROM notify.deliveries
+                WHERE event = 'alert.opened' ORDER BY created_at DESC LIMIT 1`),
+    )
+    expect(rows).toEqual([{ severity: 'critical' }])
+    await setQuietHours(null)
+  })
+
+  it('tells a channel that is enabled again what is open', async () => {
+    const path = await setQuietHours({ from: '22:00', to: '06:30', timeZone: 'Europe/Berlin' })
+    await round(NIGHT, condition('a', 'warning'))
+    await owner.reauth()
+    await planAndApply(path, { state: 'disabled' })
+    await round(MORNING, condition('a', 'warning'), condition('b', 'warning'))
+    expect((await deliver()).map((m) => m.event)).toEqual(['notify.channel_changed'])
+    await owner.reauth()
+    await planAndApply(path, { state: 'enabled', quietHours: null })
+    await round(MORNING, condition('a', 'warning'), condition('b', 'warning'))
+    const [changed, summary, ...more] = await deliver()
+    expect(more).toEqual([])
+    expect(changed).toMatchObject({
+      event: 'notify.channel_changed',
+      quietHours: 'none',
+      quietHoursBefore: '22:00 to 06:30 (Europe/Berlin)',
+    })
+    expect(summary).toMatchObject({ event: 'alert.summary', warnings: 2 })
   })
 
   it('an alert that comes and goes stays open for longer instead of ringing each time', async () => {
@@ -920,7 +1000,7 @@ describe('fewer and better messages', () => {
     expect(more).toEqual([])
     expect(reminder?.event).toBe('alert.reminder')
     expect(reminder?.text).toMatch(
-      /^Nobody has acknowledged this yet\..*Next step: .*acknowledge it/,
+      /^Nobody has acknowledged this since it began or came back\..*Next step: .*acknowledge it/,
     )
     // The next one is due only after its own pause.
     expect(await remind(0, 3600, 3600)).toBe(0)
@@ -941,6 +1021,44 @@ describe('fewer and better messages', () => {
     expect(await remind(0, 0, 0)).toBe(0)
   })
 
+  it('reminds again when an acknowledged alert was gone and comes back', async () => {
+    const back = condition('back')
+    const acknowledge = async () => {
+      const { body } = await owner.browser.call('GET', '/api/v1/me/notifications')
+      const mine = body.items.filter(
+        (n: { kind: string; subject: { alert?: { title: string } } }) =>
+          n.kind === 'installation.alert' && n.subject.alert?.title.includes('(back)'),
+      )
+      for (const n of mine) {
+        const path = `/api/v1/me/notifications/${n.notificationId}/acknowledge`
+        expect((await owner.browser.call('POST', path, {})).status).toBe(200)
+      }
+      return mine.length
+    }
+    const remind = () => remindOfAlerts(worker(), systemClock, { afterSeconds: [0, 0, 0] })
+    // The second opening within a day: its all-clear takes ten minutes.
+    await round(systemClock, back)
+    await round(systemClock)
+    await round(systemClock)
+    await raise(back)
+    await deliver()
+    expect(await acknowledge()).toBe(2)
+    expect(await remind()).toBe(0)
+    // Gone for seconds: the same story.
+    await raise()
+    await raise(back)
+    expect(await remind()).toBe(0)
+    expect(await acknowledge()).toBe(0)
+    // Gone for minutes: something new to acknowledge.
+    await raise()
+    await quietFor(130)
+    await raise(back)
+    expect(await remind()).toBe(1)
+    expect((await deliver()).map((m) => m.event)).toEqual(['alert.reminder'])
+    expect(await acknowledge()).toBe(1)
+    expect(await remind()).toBe(0)
+  })
+
   it('says once a week that all is well, or what is open', async () => {
     const week = 7 * 24 * HOUR
     const later = (ms: number) => ({ ...systemClock, nowMs: () => Date.now() + ms })
@@ -957,6 +1075,7 @@ describe('fewer and better messages', () => {
     expect(await sendWeekly(worker(), later(3 * week))).toBe(1)
     const [open] = await deliver()
     expect(open).toMatchObject({ event: 'notify.weekly', open: 1 })
+    expect(open?.text).toMatch(/1 alert is open \(as of .* UTC\):/)
     expect(open?.text).toContain('Critical: ExponetDB does not work on its requests (open).')
   })
 })

@@ -308,6 +308,7 @@ function ChannelRow({ channel }: { readonly channel: Channel }): ReactNode {
           variant="default"
           size="tiny"
           className="ml-auto"
+          aria-label={t('breakGlass.channels.quiet.changeOf', { name: channel.name })}
           onClick={() => setQuieting(true)}
         >
           {t('breakGlass.channels.quiet.change')}
@@ -429,7 +430,8 @@ function ChangeQuietHours({
   const createPlan = usePlanAction()
   const [form, setForm] = useState<QuietForm>(() => quietFormOf(channel.quietHours))
   const same =
-    JSON.stringify(quietFormOf(channel.quietHours)) === JSON.stringify(form)
+    JSON.stringify(quietHoursOf(quietFormOf(channel.quietHours))) ===
+    JSON.stringify(quietHoursOf(form))
       ? t('breakGlass.channels.quiet.same')
       : undefined
   return (

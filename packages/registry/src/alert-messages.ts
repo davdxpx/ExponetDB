@@ -1,5 +1,11 @@
 import type { InstallationAlert, QuietHours } from '@exponetdb/contracts'
-import type { ControlStore, Row, Tx } from '@exponetdb/control-store'
+import {
+  type ControlStore,
+  EXDB_LOCK_NAMESPACE,
+  lockKey2,
+  type Row,
+  type Tx,
+} from '@exponetdb/control-store'
 import type { AlertId, Clock, JsonObject } from '@exponetdb/kernel'
 import { queueDelivery } from './notify.ts'
 import { isQuiet, quietHoursOf, weekDue } from './quiet-hours.ts'
@@ -34,7 +40,7 @@ export function alertOf(row: Row): InstallationAlert {
 
 // ----- the words -----
 
-const UNACKNOWLEDGED = 'Nobody has acknowledged this yet.'
+const UNACKNOWLEDGED = 'Nobody has acknowledged this since it began or came back.'
 const ACKNOWLEDGE =
   'To end these reminders, acknowledge it in the Web App under Settings, Notifications.'
 
@@ -45,7 +51,10 @@ export function alertText(event: string, alert: InstallationAlert): string {
   return event === 'alert.reminder' ? `${UNACKNOWLEDGED} ${words} ${ACKNOWLEDGE}` : words
 }
 
+const minute = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`
+
 interface Change {
+  /** `alert.opened` when the channel has not heard of the alert before, also when it is over by now. */
   readonly event: AlertEvent
   readonly alert: InstallationAlert
 }
@@ -74,20 +83,26 @@ function linesWithin(lines: readonly string[], max: number): string {
 /** Several changes as one text: with every word when they fit, else shorter. */
 function changesText(changes: readonly Change[]): string {
   const label = ({ event, alert }: Change) =>
-    `${event === 'alert.reminder' ? 'Still not acknowledged. ' : ''}${alert.severity === 'critical' ? 'Critical' : 'Warning'}`
+    `${event === 'alert.reminder' ? 'Still not acknowledged. ' : ''}${alert.severity === 'critical' ? 'Critical' : 'Warning'}, since ${minute(alert.openedAt)}`
   const lines = (words: (alert: InstallationAlert) => string) =>
     changes.map((c) =>
-      c.alert.resolvedAt === null
-        ? `${label(c)}: ${words(c.alert)}`
-        : alertText('alert.resolved', c.alert),
+      c.alert.resolvedAt === null ? `${label(c)}: ${words(c.alert)}` : overText(c),
     )
   const full = lines((a) => alertText('alert.opened', a))
-  return Buffer.byteLength(JSON.stringify(full)) <= TEXT_BYTES
-    ? full.join('\n\n')
-    : linesWithin(
-        lines((a) => `${a.title} Next step: ${a.nextStep}`),
-        TEXT_BYTES,
-      )
+  const text =
+    Buffer.byteLength(JSON.stringify(full)) <= TEXT_BYTES
+      ? full.join('\n\n')
+      : linesWithin(
+          lines((a) => `${a.title} Next step: ${a.nextStep}`),
+          TEXT_BYTES,
+        )
+  return changes.some((c) => c.event === 'alert.reminder') ? `${text}\n\n${ACKNOWLEDGE}` : text
+}
+
+function overText({ event, alert }: Change): string {
+  return event === 'alert.opened' && alert.resolvedAt !== null
+    ? `Began ${minute(alert.openedAt)} and over since ${minute(alert.resolvedAt)}: ${alert.title}`
+    : alertText('alert.resolved', alert)
 }
 
 /** Critical first, what is over last, else in the order they began. */
@@ -103,7 +118,10 @@ function messageOf(changes: readonly Change[]): { event: string; payload: JsonOb
     const event = first.alert.resolvedAt === null ? first.event : 'alert.resolved'
     return {
       event,
-      payload: { text: alertText(event, first.alert), alert: { ...first.alert } },
+      payload: {
+        text: event === 'alert.resolved' ? overText(first) : alertText(event, first.alert),
+        alert: { ...first.alert },
+      },
     }
   }
   const n = (r: number) => sorted.filter((c) => rank(c) === r).length
@@ -131,23 +149,47 @@ function messageOf(changes: readonly Change[]): { event: string; payload: JsonOb
 interface MessageChannel {
   readonly channelId: string
   readonly quiet: QuietHours | null
-  readonly addedMs: number
+  readonly changedMs: number
 }
 
 async function messageChannels(tx: Tx): Promise<MessageChannel[]> {
   const { rows } = await tx.query(
     'registry.alerts.channels',
-    `SELECT channel_id, quiet_from, quiet_to, quiet_zone, created_at FROM notify.channels
+    `SELECT channel_id, quiet_from, quiet_to, quiet_zone, changed_at FROM notify.channels
       WHERE state = 'enabled' AND kind <> 'heartbeat' ORDER BY channel_id`,
   )
   return rows.map((row) => ({
     channelId: row.text('channel_id'),
     quiet: quietHoursOf(row),
-    addedMs: row.date('created_at').getTime(),
+    changedMs: row.date('changed_at').getTime(),
   }))
 }
 
-/** Notes a change for every channel; one that has not heard of the alert yet hears of it as new. */
+/**
+ * One transaction at a time changes or tells alerts: the watch and the reminders run side by side,
+ * and one that tells what waits would else miss a change the other has not committed. Taken first,
+ * before any row.
+ */
+export async function holdAlerts(tx: Tx): Promise<void> {
+  await tx.query('registry.alerts.hold', 'SELECT pg_advisory_xact_lock($1::int, $2::int)', [
+    EXDB_LOCK_NAMESPACE,
+    lockKey2('control-store/alerts'),
+  ])
+}
+
+/** Notes every open alert for a channel that begins to carry messages (in its own operation). */
+export async function noteOpenAlerts(tx: Tx, channelId: string): Promise<void> {
+  await tx.query(
+    'registry.alerts.note_open',
+    `INSERT INTO notify.alert_queue (channel_id, alert_id, event)
+     SELECT c.channel_id, a.alert_id, 'alert.opened' FROM notify.alerts a, notify.channels c
+      WHERE c.channel_id = $1 AND c.kind <> 'heartbeat' AND a.state = 'open' ORDER BY a.alert_id
+     ON CONFLICT (channel_id, alert_id) DO NOTHING`,
+    [channelId],
+  )
+}
+
+/** Notes a change for every channel; what waits already is told with the alert as it is then. */
 export async function noteAlert(tx: Tx, alertId: string, event: AlertEvent): Promise<void> {
   await tx.query(
     'registry.alerts.note',
@@ -164,24 +206,22 @@ export async function tellAlerts(tx: Tx, clock: Clock): Promise<void> {
   const { rows: waiting } = await tx.query(
     'registry.alerts.waiting',
     `SELECT q.channel_id, bool_or(a.severity = 'critical') AS critical
-       FROM notify.alert_queue q JOIN notify.alerts a USING (alert_id) GROUP BY q.channel_id`,
+       FROM notify.alert_queue q JOIN notify.alerts a USING (alert_id) GROUP BY q.channel_id
+      ORDER BY q.channel_id`,
   )
   if (waiting.length === 0) return
   const channels = new Map((await messageChannels(tx)).map((c) => [c.channelId, c]))
   for (const row of waiting) {
     const channelId = row.text('channel_id')
     const channel = channels.get(channelId)
-    if (channel !== undefined && !row.bool('critical') && isQuiet(channel.quiet, clock.nowMs())) {
-      continue
-    }
-    // Another worker may tell the same at this moment: only who takes a row out tells it.
+    // A channel that is disabled is told when it is enabled again.
+    if (channel === undefined) continue
+    if (!row.bool('critical') && isQuiet(channel.quiet, clock.nowMs())) continue
     const { rows: taken } = await tx.query(
       'registry.alerts.take',
       'DELETE FROM notify.alert_queue WHERE channel_id = $1 RETURNING alert_id, event',
       [channelId],
     )
-    // A channel that is disabled by now is told nothing.
-    if (channel === undefined || taken.length === 0) continue
     const events = new Map(taken.map((t) => [t.text('alert_id'), t.text('event') as AlertEvent]))
     const { rows: alerts } = await tx.query(
       'registry.alerts.taken',
@@ -200,28 +240,33 @@ export async function tellAlerts(tx: Tx, clock: Clock): Promise<void> {
 
 // ----- reminders and the weekly message -----
 
+/** Whether somebody acknowledged the alert `a` since it became critical, and since it came back. */
+export const ACKNOWLEDGED = `EXISTS (
+  SELECT FROM notify.notifications n JOIN notify.acknowledgements k USING (notification_id)
+   WHERE n.kind = 'installation.alert' AND n.subject -> 'alert' ->> 'alertId' = a.alert_id
+     AND n.subject -> 'alert' ->> 'severity' = 'critical'
+     AND k.acknowledged_at > coalesce(a.returned_at, a.opened_at))`
+
 const HOUR = 3600
 /** Hours after the alert became critical, after the first reminder, and after every later one. */
 const REMINDER_SECONDS = [HOUR, 3 * HOUR, 24 * HOUR] as const
 
-/** Reminds of every open critical alert that nobody acknowledged since it became critical. */
+/** Reminds of every open critical alert nobody acknowledged since it became critical or came back. */
 export async function remindOfAlerts(
   store: ControlStore,
   clock: Clock,
   options: { readonly afterSeconds?: readonly [number, number, number] } = {},
 ): Promise<number> {
   return store.transaction('registry.alerts.remind', async (tx) => {
+    await holdAlerts(tx)
     const { rows } = await tx.query(
       'registry.alerts.unacknowledged',
       `SELECT a.alert_id FROM notify.alerts a
         WHERE a.state = 'open' AND a.severity = 'critical' AND a.clear_since IS NULL
           AND coalesce(a.reminded_at, a.escalated_at, a.opened_at) <= clock_timestamp() - make_interval(secs =>
                 CASE a.reminders WHEN 0 THEN $1::int WHEN 1 THEN $2::int ELSE $3::int END)
-          AND NOT EXISTS (
-            SELECT FROM notify.notifications n JOIN notify.acknowledgements k USING (notification_id)
-             WHERE n.kind = 'installation.alert' AND n.subject -> 'alert' ->> 'alertId' = a.alert_id
-               AND n.subject -> 'alert' ->> 'severity' = 'critical')
-        ORDER BY a.alert_id FOR UPDATE OF a SKIP LOCKED`,
+          AND NOT ${ACKNOWLEDGED}
+        ORDER BY a.alert_id FOR UPDATE OF a`,
       [...(options.afterSeconds ?? REMINDER_SECONDS)],
     )
     for (const row of rows) {
@@ -251,9 +296,11 @@ const inWords = (date: string) =>
 export async function sendWeekly(store: ControlStore, clock: Clock): Promise<number> {
   return store.transaction('registry.alerts.weekly', async (tx) => {
     const nowMs = clock.nowMs()
+    // It may arrive much later on a channel that fails now.
+    const asOf = `as of ${minute(new Date(nowMs).toISOString())}`
     let sent = 0
     for (const channel of await messageChannels(tx)) {
-      const week = weekDue(nowMs, channel.addedMs, channel.quiet?.timeZone ?? 'UTC')
+      const week = weekDue(nowMs, channel.changedMs, channel.quiet?.timeZone ?? 'UTC')
       if (week === undefined || isQuiet(channel.quiet, nowMs)) continue
       const { rowCount } = await tx.query(
         'registry.alerts.weekly_once',
@@ -278,8 +325,8 @@ export async function sendWeekly(store: ControlStore, clock: Clock): Promise<num
         open: alerts.length,
         text: [
           alerts.length === 0
-            ? 'All is well: ExponetDB is watching, and no alert is open.'
-            : `ExponetDB is watching. ${count(alerts.length, 'alert is', 'alerts are')} open:`,
+            ? `All is well: ExponetDB is watching, and no alert is open (${asOf}).`
+            : `ExponetDB is watching. ${count(alerts.length, 'alert is', 'alerts are')} open (${asOf}):`,
           ...(alerts.length === 0
             ? []
             : [

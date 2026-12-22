@@ -8,6 +8,7 @@ import type { Tx } from '@exponetdb/control-store'
 import { type JsonObject, newId } from '@exponetdb/kernel'
 import type { ChangedBinding, ExecutionContext, PlanRecord } from '@exponetdb/operations'
 import { createSecret, type Keyring } from '@exponetdb/secrets'
+import { noteOpenAlerts } from './alert-messages.ts'
 import type { ChannelKind } from './channel-health.ts'
 import { Body } from './content.ts'
 import { RegistryError } from './errors.ts'
@@ -113,6 +114,10 @@ function requireTimeZone(quiet: QuietHours | null | undefined): void {
     })
   }
 }
+
+/** Quiet hours as the announcement of a change says them. */
+const quietWords = (from: string | null, to: string | null, zone: string | null) =>
+  from === null ? 'none' : `${from} to ${to} (${zone})`
 
 /** The quiet hours a plan names: from, to and time zone, or three nulls. */
 function quietOf(c: Body): readonly [string | null, string | null, string | null] {
@@ -327,13 +332,16 @@ export class NotificationChannelCreateKind extends RegistryKind {
         name: c.text('name'),
         change: 'created',
         endpointHost: c.text('endpointHost'),
+        ...(kind === 'heartbeat' ? {} : { quietHours: quietWords(...quietOf(c)) }),
       })
       await this.audit(tx, ctx, {
         channelId: c.text('channelId'),
         kind,
         endpointHost: c.text('endpointHost'),
         state: 'enabled',
+        quietHours: quietWords(...quietOf(c)),
       })
+      await noteOpenAlerts(tx, c.text('channelId'))
       return true
     })
   }
@@ -374,6 +382,18 @@ export class NotificationChannelChangeKind extends RegistryKind {
     const state = c.oneOf(['enabled', 'disabled'] as const, 'state')
     return this.effect(async (tx) => {
       const before = await enabledChannelIds(tx)
+      const { rows: was } = await tx.query(
+        'registry.notify.quiet_before',
+        'SELECT quiet_from, quiet_to, quiet_zone FROM notify.channels WHERE channel_id = $1',
+        [c.text('channelId')],
+      )
+      const quietBefore = was[0] === undefined ? null : quietHoursOf(was[0])
+      const quietHoursBefore = quietWords(
+        quietBefore?.from ?? null,
+        quietBefore?.to ?? null,
+        quietBefore?.timeZone ?? null,
+      )
+      const quietHours = quietWords(...quietOf(c))
       const { rows } = await tx.query(
         'registry.kind.notify.channel_change',
         `UPDATE notify.channels
@@ -398,12 +418,19 @@ export class NotificationChannelChangeKind extends RegistryKind {
         name: changed.text('name'),
         change: state === 'disabled' ? 'disabled' : 'changed',
         endpointHost: c.textOrNull('endpointHost'),
+        ...(changed.text('kind') === 'heartbeat' ? {} : { quietHours, quietHoursBefore }),
       })
       await this.audit(tx, ctx, {
         channelId: c.text('channelId'),
         state,
         endpointHost: c.textOrNull('endpointHost'),
+        quietHours,
+        quietHoursBefore,
       })
+      // What it missed while it was disabled.
+      if (state === 'enabled' && !before.includes(c.text('channelId'))) {
+        await noteOpenAlerts(tx, c.text('channelId'))
+      }
       return true
     })
   }

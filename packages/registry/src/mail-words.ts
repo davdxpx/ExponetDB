@@ -49,7 +49,7 @@ export function mailWords(event: string, payload: JsonObject): { subject: string
         `Since: ${a.openedAt}`,
         ...(event === 'alert.reminder'
           ? [
-              'Nobody has acknowledged this yet. To end these reminders, acknowledge it in the Web App under Settings, Notifications.',
+              'Nobody has acknowledged this since it began or came back. To end these reminders, acknowledge it in the Web App under Settings, Notifications.',
             ]
           : []),
         FOOTER,

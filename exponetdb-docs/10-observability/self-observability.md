@@ -342,17 +342,21 @@ for webhook and e-mail channels; the Web App shows every alert on its own, at on
   under Settings, Notifications or as `quietHours` of the channel. Warnings and their end wait
   in `notify.alert_queue` and are told together within about 15 seconds after the quiet
   hours. A critical alert goes out at once, with all that waits, and so does its end.
-  Break-glass messages, changes of a channel and test messages never wait. A heartbeat has no
+  A channel that is added or enabled again is told every open alert.
+  Break-glass messages, changes of a channel (which name the quiet hours) and test messages never wait. A heartbeat has no
   quiet hours. A time zone the runtime does not know keeps nothing back.
 - **Reminders** (`alert.reminder`, also in quiet hours): an open critical alert that no owner or
   admin acknowledged is told again after 1 hour, 3 hours later, then every 24 hours.
   Acknowledging its notification in the Web App ends that, for everybody. An
-  acknowledgement from before it became critical does not count.
+  acknowledgement from before it became critical does not count, and neither does one from
+  before the alert was gone for 2 minutes and came back: then there is a new notification
+  to acknowledge. For 3 minutes after a gap in the watch nobody is reminded.
 - **The weekly message** (`notify.weekly`): Monday from 08:00 in the time zone of the
   quiet hours, else UTC, after them if they last longer. It says that all is well, or
-  which alerts are open, and on which day the next one comes, so that its absence is
+  which alerts are open, as of when, and on which day the next one comes, so that its absence is
   noticed. It goes out only while the watch and the delivery work, once per channel and
-  week (`notify.weekly_messages`), beginning with the first Monday after the channel was added.
+  week (`notify.weekly_messages`), beginning with the first Monday after the channel was added
+  or last changed. When nothing worked on that Monday, it comes as soon as it works again.
 
 Reminders and the weekly message are the task `notify.reminders`, in a lane of its own.
 
@@ -420,4 +424,6 @@ nothing of ExponetDB.
   also when that other one waits for a person (`needs_attention`).
 - Only file systems the agent is configured to report are watched.
 - An alert that keeps coming back stays open for up to an hour after its cause is gone.
+- A round that cannot judge a condition starts its all-clear anew. With an all-clear of an
+  hour, a condition that cannot be judged once an hour does not end.
 - Alerts that begin in different rounds, 15 seconds apart, are separate messages.

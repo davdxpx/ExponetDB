@@ -11,7 +11,8 @@ ALTER TABLE notify.channels ADD CONSTRAINT channels_quiet_check CHECK (
 GRANT UPDATE (quiet_from, quiet_to, quiet_zone) ON notify.channels TO exdb_worker;
 
 -- What a channel has still to be told about an alert: written with the change of the alert, taken
--- out when the message that tells it is queued. It waits only while the channel has quiet hours.
+-- out when the message that tells it is queued. It waits only while the channel has quiet hours or
+-- is disabled.
 CREATE TABLE notify.alert_queue (
   channel_id text        NOT NULL REFERENCES notify.channels (channel_id) ON DELETE RESTRICT,
   alert_id   text        NOT NULL REFERENCES notify.alerts (alert_id) ON DELETE RESTRICT,
@@ -32,11 +33,13 @@ CREATE TABLE notify.weekly_messages (
 GRANT SELECT ON notify.weekly_messages TO exdb_serve, exdb_worker;
 GRANT INSERT ON notify.weekly_messages TO exdb_worker;
 
--- How often people were reminded of an open critical alert, and when last.
+-- How often people were reminded of an open critical alert, and when last; and when an alert that
+-- somebody had acknowledged came back during its all-clear: only a later acknowledgement counts then.
 ALTER TABLE notify.alerts
   ADD COLUMN reminders   integer     NOT NULL DEFAULT 0 CHECK (reminders >= 0),
-  ADD COLUMN reminded_at timestamptz;
-GRANT UPDATE (reminders, reminded_at) ON notify.alerts TO exdb_worker;
+  ADD COLUMN reminded_at timestamptz,
+  ADD COLUMN returned_at timestamptz;
+GRANT UPDATE (reminders, reminded_at, returned_at) ON notify.alerts TO exdb_worker;
 
 -- How often the same condition came back, and whether somebody acknowledged an alert.
 CREATE INDEX alerts_by_condition ON notify.alerts (dedup_key, opened_at DESC);

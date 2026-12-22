@@ -1,7 +1,15 @@
 import type { AlertCode, InstallationAlert } from '@exponetdb/contracts'
 import type { ControlStore, Queryable } from '@exponetdb/control-store'
 import { type Clock, newId } from '@exponetdb/kernel'
-import { ALERT_COLUMNS, type AlertEvent, alertOf, noteAlert, tellAlerts } from './alert-messages.ts'
+import {
+  ACKNOWLEDGED,
+  ALERT_COLUMNS,
+  type AlertEvent,
+  alertOf,
+  holdAlerts,
+  noteAlert,
+  tellAlerts,
+} from './alert-messages.ts'
 import { holdRows } from './holds.ts'
 import { ownersAndAdmins, recordInProduct } from './notify.ts'
 
@@ -66,21 +74,28 @@ export async function listOpenAlerts(q: Queryable, limit = 100): Promise<Install
  * Names of servers, clusters and paths come from outside: characters that break a line, hide or
  * turn text are written as their code points, so a name cannot pretend to be a sentence of ours.
  */
-function plain(text: string, max: number): string {
-  return text
-    .replace(
-      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
-      (c) => `<U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}>`,
-    )
-    .slice(0, max)
+function plain(text: string, max: number, maxBytes: number): string {
+  const shown = text.replace(
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (c) => `<U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}>`,
+  )
+  // Cut also by its size as stored: a text that is too large would undo the whole round.
+  let kept = ''
+  let bytes = 0
+  for (const c of shown) {
+    bytes += Buffer.byteLength(JSON.stringify(c)) - 2
+    if (bytes > maxBytes || kept.length + c.length > max) break
+    kept += c
+  }
+  return kept
 }
 
 const worded = (c: AlertCondition): AlertCondition => ({
   ...c,
-  title: plain(c.title, 200),
-  cause: plain(c.cause, 600),
-  consequence: plain(c.consequence, 600),
-  nextStep: plain(c.nextStep, 600),
+  title: plain(c.title, 200, 500),
+  cause: plain(c.cause, 600, 850),
+  consequence: plain(c.consequence, 600, 850),
+  nextStep: plain(c.nextStep, 600, 850),
 })
 
 /** Brings the stored alerts in line with one evaluation and announces every change. */
@@ -92,12 +107,14 @@ export async function applyAlertEvaluation(
 ): Promise<AlertRound> {
   const wanted = new Map(evaluation.conditions.map((c) => [c.key, worded(c)]))
   return store.transaction('registry.alerts.apply', async (tx) => {
-    // The people told, held before anything else is locked (REV-BG R9-1).
+    await holdAlerts(tx)
+    // The people told, held before any other row (REV-BG R9-1).
     const people = await ownersAndAdmins(tx, { admins: true })
     const hold = await holdRows(tx, { identities: people })
     const { rows } = await tx.query(
       'registry.alerts.lock_open',
       `SELECT alert_id, dedup_key, severity, clear_since IS NOT NULL AS clearing,
+              coalesce(clear_since <= clock_timestamp() - make_interval(secs => $2), false) AS was_gone,
               coalesce(clear_since <= clock_timestamp() - make_interval(secs => ($1::int[])[least(
                 (SELECT count(*) FROM notify.alerts b
                   WHERE b.dedup_key = a.dedup_key AND b.opened_at > a.opened_at - interval '24 hours'),
@@ -107,9 +124,10 @@ export async function applyAlertEvaluation(
         options.clearSeconds === undefined
           ? [...CLEAR_SECONDS_BY_OPENINGS]
           : [options.clearSeconds],
+        ALERT_CLEAR_SECONDS,
       ],
     )
-    const announce = async (event: AlertEvent, alert: InstallationAlert) => {
+    const tellPeople = async (event: AlertEvent, alert: InstallationAlert) => {
       await recordInProduct(tx, hold, clock, {
         kind: event === 'alert.resolved' ? 'installation.alert_resolved' : 'installation.alert',
         recipients: people,
@@ -127,6 +145,9 @@ export async function applyAlertEvaluation(
           alert,
         },
       })
+    }
+    const announce = async (event: AlertEvent, alert: InstallationAlert) => {
+      await tellPeople(event, alert)
       await noteAlert(tx, alert.alertId, event)
     }
     let opened = 0
@@ -175,6 +196,18 @@ export async function applyAlertEvaluation(
           'UPDATE notify.alerts SET clear_since = NULL WHERE alert_id = $1',
           [alertId],
         )
+        // Somebody had acknowledged it, it was gone, and it is back: there is something new to
+        // acknowledge, and the reminders go on until somebody does.
+        if (row.bool('was_gone')) {
+          const { rows: returned } = await tx.query(
+            'registry.alerts.returned',
+            `UPDATE notify.alerts a SET returned_at = clock_timestamp()
+              WHERE alert_id = $1 AND severity = 'critical' AND ${ACKNOWLEDGED}
+              RETURNING ${ALERT_COLUMNS}`,
+            [alertId],
+          )
+          if (returned[0] !== undefined) await tellPeople('alert.opened', alertOf(returned[0]))
+        }
       }
     }
     for (const c of wanted.values()) {

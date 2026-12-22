@@ -175,7 +175,7 @@ describe('the external channels', () => {
     })
     const { router } = mountApp('/settings/notifications', w)
     expect(await screen.findByText('Quiet from 22:00 to 06:30 (Europe/Berlin)')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Quiet hours…' }))
+    await user.click(screen.getByRole('button', { name: 'Quiet hours… on-call' }))
     const dialog = await screen.findByRole('dialog', { name: 'Plan quiet hours' })
     await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
     expect(await within(dialog).findByText('Nothing is changed yet.')).toBeInTheDocument()
