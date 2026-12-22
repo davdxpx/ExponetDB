@@ -155,11 +155,11 @@ gone.
 
 | Class | Files | Needs | Run by |
 |---|---|---|---|
-| Host scenarios (`*.host.test.ts`) | `apps/server/test/host/*`, `agent-capabilities.host.test.ts` | Linux with systemd, root, PostgreSQL 17 clusters | CI `node-host-scenarios`, `node-pg` |
+| Host scenarios (`*.host.test.ts`) | `apps/server/test/host/*`, `agent-capabilities.host.test.ts` | Linux with systemd, root, PostgreSQL 17 clusters | CI `node-host-scenarios` |
 | Go against real clusters (tag `pgit`) | `agent/node/internal/pgwire`, `capabilities` | root, PostgreSQL 16, 17, 18 | CI `node-pg` |
 | **Backup and restore lab (tag `pglab`)** | `agent/node/internal/helper/pglab_test.go`, `packages/backups/test/runbook.lab.test.ts` (`bun run --cwd packages/backups test:lab`) | root, pgBackRest >= 2.59.3, restic, PostgreSQL 17 | CI `backup-lab` (added by the campaign; `go vet -tags pglab` also runs in the `go` job) |
 | Install tests (`*.install.test.ts`) | `apps/cli/test/packed.install.test.ts` | a built, packed CLI | CI `postgres` |
-| Lab tests (`*.lab.test.ts`) | quickstart, Traefik, MCP stability, the CLI dev lab | Docker | CI `image` |
+| Lab tests (`*.lab.test.ts`) | quickstart, Traefik, MCP stability, the CLI dev lab | Docker | CI `image` (quickstart, dev lab), `mcp-lab` (Traefik, MCP stability) |
 | Model evals (`*.model.test.ts`) | `apps/server/test/mcp-evals.model.test.ts` | the owner's own API key | the owner; without a key they are reported **skipped (NOT RUN)** with the reason, never as failures |
 
 What stays unproven by any default run: the transient systemd units of the backup engine runs
@@ -201,9 +201,13 @@ Rules for integration tests that drive the worker: **one pool per test file, nev
 closed and the role's connection limit (50) ended a full run with SQLSTATE 53300 in
 `http-registry-tier`, which was first taken for load and re-run until green. A failure that passes
 alone is investigated before it is called a flake. Timing assertions (linear-time bounds on the
-parser) take the fastest of several runs with a floor and are never loosened by raising a timeout;
-they can still fail while the machine runs other work, which is why the full verification is
-started on an otherwise idle machine and a failing timing test is re-run alone and recorded.
+parser) take the fastest of several runs with a floor and are never loosened by raising a timeout.
+A ratio or a tight bound on computing work is measured in CPU time (`cpuTime` of
+`@exponetdb/testkit`), not on the clock, which also counts the wait for a core on a busy runner
+(2026-12-22; the unit tests of `packages/migrations` and `apps/web` still read the clock). A bound
+that needs the clock can still fail while the machine runs other work, which
+is why the full verification is started on an otherwise idle machine and a failing timing test is
+re-run alone and recorded.
 
 CI also runs `agent/node/packaging/verify-units.sh` once with `sudo` (VC-130): the unprivileged run
 only reads the configuration back.

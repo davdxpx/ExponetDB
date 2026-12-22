@@ -23,6 +23,7 @@ import {
   serverFor,
   testTargets,
   withClusterTurn,
+  withQuietServer,
 } from '@exponetdb/testkit'
 import { expect } from 'vitest'
 import {
@@ -507,7 +508,9 @@ export async function mcpWorld(
       ids.productionDatabase = database
     }
   }
-  await observation.sampleHealth()
+  // The activity probe reads the whole shared server: a session another suite holds in a condition
+  // made both targets `degraded`, which the recorded sessions of mcp-replay then differed by.
+  await withQuietServer(pg17, () => observation.sampleHealth())
 
   // The worker's data-read lane: its own key, reader sessions from the worker's connector.
   const readConnector = connectorFor(

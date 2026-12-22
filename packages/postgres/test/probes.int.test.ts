@@ -1,5 +1,12 @@
 import { randomBytes } from 'node:crypto'
-import { dropDatabase, FaultProxy, matrix, superuserClient, testTargets } from '@exponetdb/testkit'
+import {
+  dropDatabase,
+  FaultProxy,
+  matrix,
+  superuserClient,
+  testTargets,
+  withHealthCondition,
+} from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   probeExtended,
@@ -178,64 +185,74 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
       }
     })
 
-    it('names idle-in-transaction sessions and lock waits with the blocking pid', async () => {
-      const holder = await superuserClient(server, db)
-      const waiter = await superuserClient(server, db)
-      let observer: TargetSession | undefined
-      try {
-        await holder.query("SET application_name = 'holder'")
-        await holder.query('BEGIN')
-        await holder.query('UPDATE public.locked SET id = id')
-        await waiter.query("SET application_name = 'waiter'")
-        await waiter.query('BEGIN')
-        const waiting = waiter.query('UPDATE public.locked SET id = id').catch(() => undefined)
-        await new Promise((r) => setTimeout(r, 11_000))
-        observer = await open(server, db, 'observer')
-        const a = await readActivity(observer)
-        const holderPid = (await holder.query('SELECT pg_backend_pid() AS pid')).rows[0]?.pid
-        expect(a.idleInTransactionLong.some((n) => n.applicationName === 'holder')).toBe(true)
-        const wait = a.lockWaits.find((n) => n.applicationName === 'waiter')
-        expect(wait?.blockedBy).toContain(holderPid)
-        expect(a.clientBackends).toBeGreaterThanOrEqual(2)
-        expect(a.xidAge).toBeGreaterThan(0)
-        await holder.query('ROLLBACK')
-        await waiting
-        await waiter.query('ROLLBACK')
-      } finally {
-        await observer?.close()
-        await holder.end()
-        await waiter.end()
-      }
-    }, 30_000)
+    it(
+      'names idle-in-transaction sessions and lock waits with the blocking pid',
+      () =>
+        withHealthCondition(server, async () => {
+          const holder = await superuserClient(server, db)
+          const waiter = await superuserClient(server, db)
+          let observer: TargetSession | undefined
+          try {
+            await holder.query("SET application_name = 'holder'")
+            await holder.query('BEGIN')
+            await holder.query('UPDATE public.locked SET id = id')
+            await waiter.query("SET application_name = 'waiter'")
+            await waiter.query('BEGIN')
+            const waiting = waiter.query('UPDATE public.locked SET id = id').catch(() => undefined)
+            await new Promise((r) => setTimeout(r, 11_000))
+            observer = await open(server, db, 'observer')
+            const a = await readActivity(observer)
+            const holderPid = (await holder.query('SELECT pg_backend_pid() AS pid')).rows[0]?.pid
+            expect(a.idleInTransactionLong.some((n) => n.applicationName === 'holder')).toBe(true)
+            const wait = a.lockWaits.find((n) => n.applicationName === 'waiter')
+            expect(wait?.blockedBy).toContain(holderPid)
+            expect(a.clientBackends).toBeGreaterThanOrEqual(2)
+            expect(a.xidAge).toBeGreaterThan(0)
+            await holder.query('ROLLBACK')
+            await waiting
+            await waiter.query('ROLLBACK')
+          } finally {
+            await observer?.close()
+            await holder.end()
+            await waiter.end()
+          }
+        }),
+      240_000,
+    )
 
-    it('counts every matching session exactly and says when the list is capped (C-28)', async () => {
-      // 60 sessions idle in a transaction for more than 10 s: one flag combination,
-      // so the list keeps 50 of them while the count must say 60.
-      const clients = await Promise.all(
-        Array.from({ length: 60 }, () => superuserClient(server, db)),
-      )
-      let observer: TargetSession | undefined
-      try {
-        for (const c of clients) {
-          await c.query("SET application_name = 'idle-tx'")
-          await c.query('BEGIN')
-          await c.query('SELECT 1')
-        }
-        await new Promise((r) => setTimeout(r, 11_000))
-        observer = await open(server, db, 'observer')
-        const a = await readActivity(observer)
-        expect(a.counts.idleInTransactionLong).toBeGreaterThanOrEqual(60)
-        // The read covers the whole server, and the cap is per flag combination: another suite's
-        // long idle transaction in another combination (also stalled, say) is listed besides these
-        // (51 seen on a full parallel run, 2026-12-06). The cap is asserted on this test's 60.
-        const ours = a.idleInTransactionLong.filter((n) => n.applicationName === 'idle-tx')
-        expect(ours.length).toBeLessThanOrEqual(50)
-        expect(a.truncated).toBe(true)
-        expect(a.oldestIdleInTransactionSeconds).toBeGreaterThanOrEqual(10)
-      } finally {
-        await observer?.close()
-        await Promise.all(clients.map((c) => c.end()))
-      }
-    }, 40_000)
+    it(
+      'counts every matching session exactly and says when the list is capped (C-28)',
+      () =>
+        withHealthCondition(server, async () => {
+          // 60 sessions idle in a transaction for more than 10 s: one flag combination,
+          // so the list keeps 50 of them while the count must say 60.
+          const clients = await Promise.all(
+            Array.from({ length: 60 }, () => superuserClient(server, db)),
+          )
+          let observer: TargetSession | undefined
+          try {
+            for (const c of clients) {
+              await c.query("SET application_name = 'idle-tx'")
+              await c.query('BEGIN')
+              await c.query('SELECT 1')
+            }
+            await new Promise((r) => setTimeout(r, 11_000))
+            observer = await open(server, db, 'observer')
+            const a = await readActivity(observer)
+            expect(a.counts.idleInTransactionLong).toBeGreaterThanOrEqual(60)
+            // The read covers the whole server, and the cap is per flag combination: another suite's
+            // long idle transaction in another combination (also stalled, say) is listed besides these
+            // (51 seen on a full parallel run, 2026-12-06). The cap is asserted on this test's 60.
+            const ours = a.idleInTransactionLong.filter((n) => n.applicationName === 'idle-tx')
+            expect(ours.length).toBeLessThanOrEqual(50)
+            expect(a.truncated).toBe(true)
+            expect(a.oldestIdleInTransactionSeconds).toBeGreaterThanOrEqual(10)
+          } finally {
+            await observer?.close()
+            await Promise.all(clients.map((c) => c.end()))
+          }
+        }),
+      240_000,
+    )
   },
 )

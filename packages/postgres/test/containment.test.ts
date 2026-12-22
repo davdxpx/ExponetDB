@@ -1,3 +1,4 @@
+import { cpuTime } from '@exponetdb/testkit'
 import { beforeAll, describe, expect, it } from 'vitest'
 import {
   analyzeMigrationSql,
@@ -53,9 +54,9 @@ describe('the nesting of block comments (VC-013)', () => {
       let best = Number.POSITIVE_INFINITY
       let result: ReturnType<typeof analyzeMigrationSql> | undefined
       for (let i = 0; i < 4; i++) {
-        const started = performance.now()
-        result = analyzeMigrationSql(17, text)
-        best = Math.min(best, performance.now() - started)
+        const run = cpuTime(() => analyzeMigrationSql(17, text))
+        result = run.value
+        best = Math.min(best, run.ms)
       }
       return { ms: best, result }
     }
@@ -96,9 +97,8 @@ describe('comment starts inside one run of operator characters (VC-013)', () => 
         failure: { kind: 'too_large', limit: 'comment_run' },
       })
     }
-    const started = performance.now()
-    const refused = analyzeMigrationSql(17, build(40_000))
-    expect(performance.now() - started).toBeLessThan(2000)
+    const { ms, value: refused } = cpuTime(() => analyzeMigrationSql(17, build(40_000)))
+    expect(ms).toBeLessThan(2000)
     expect(refused).toMatchObject({ ok: false, failure: { limit: 'comment_run' } })
   })
 
@@ -113,13 +113,12 @@ describe('comment starts inside one run of operator characters (VC-013)', () => 
 describe('the statements of one migration file (VC-068)', () => {
   it('refuses a file with more statements than the limit, named, before classifying any of them', () => {
     const text = 'SELECT 1;\n'.repeat(MAX_MIGRATION_STATEMENTS + 1)
-    const started = performance.now()
-    const refused = analyzeMigrationSql(17, text)
+    const { ms, value: refused } = cpuTime(() => analyzeMigrationSql(17, text))
     expect(refused).toMatchObject({
       ok: false,
       failure: { kind: 'too_large', limit: 'statements' },
     })
-    expect(performance.now() - started).toBeLessThan(2000)
+    expect(ms).toBeLessThan(2000)
     expect(analyzeMigrationSql(17, 'SELECT 1;\n'.repeat(MAX_MIGRATION_STATEMENTS))).toMatchObject({
       ok: true,
     })
