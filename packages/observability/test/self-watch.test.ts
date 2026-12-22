@@ -61,6 +61,7 @@ function repository(over: Partial<RepositoryFacts> = {}): RepositoryFacts {
     lastReadMs: NOW - 2 * MINUTE,
     lastOutcome: 'ok',
     lastError: null,
+    incompleteReason: null,
     lastCompleteReadMs: NOW - 2 * MINUTE,
     newestBackupMs: NOW - 8 * HOUR,
     nextBackupDueMs: NOW + 16 * HOUR,
@@ -225,6 +226,54 @@ describe('the self-watch', () => {
         'capability_failing',
       ])
     })
+  })
+
+  it('a list that stays incomplete, with what is missing from it and its own next step', () => {
+    const partial = (incompleteReason: string | null) =>
+      evaluateWatch(
+        facts({
+          repositories: [
+            repository({
+              lastOutcome: 'partial',
+              lastCompleteReadMs: NOW - HOUR,
+              incompleteReason,
+            }),
+          ],
+        }),
+      ).conditions
+    const words = [
+      'backups_over_limit',
+      'entries_not_understood',
+      'too_many_archives',
+      'list_changed_while_read',
+      'list_too_long',
+      null,
+    ].map((reason) => {
+      const conditions = partial(reason)
+      expect(conditions.map((c) => c.code)).toEqual(['backup_list_incomplete'])
+      return conditions[0]?.cause
+    })
+    expect(new Set(words).size).toBe(6)
+    expect(partial('a_later_reason')[0]?.cause).toBe(words[5])
+  })
+
+  it('a newer agent whose list job fails over an unreadable storage: one alert', () => {
+    const run = {
+      capability: 'backup.list@2',
+      about: '17/main',
+      failuresInARow: 3,
+      lastFinishedMs: NOW - MINUTE,
+      lastSuccessMs: null,
+    }
+    expect(
+      codes(
+        facts({
+          nodes: [node({ automatic: [run] })],
+          repositories: [repository({ lastOutcome: 'failed' })],
+        }),
+      ),
+    ).toEqual(['backup_storage_unreadable'])
+    expect(codes(facts({ nodes: [node({ automatic: [run] })] }))).toEqual(['capability_failing'])
   })
 
   it('a process that crashes again and again, although it looks alive each time', () => {

@@ -81,6 +81,10 @@ let storageError = PGBACKREST_ERROR
 let archiveReadable = true
 /** Whether the agent's privileged helper answers. */
 let helperRuns = true
+/** Entries of the list the agent cannot read. */
+let unreadBackups = 0
+/** Whether the agent answers for more than the first page of the list; without it there are two. */
+let laterPages = true
 
 const HOUR = 3_600_000
 const worker = () => storeOf(db, 'exdb_worker')
@@ -94,7 +98,7 @@ const POSTGRES_STATUS = {
   dataDirectory: '/var/lib/postgresql/17/main',
 }
 
-function answer(capability: string): JsonObject | NodeFailure {
+function answer(capability: string, args: JsonObject): JsonObject | NodeFailure {
   switch (capability) {
     case 'postgres.status@1':
       return POSTGRES_STATUS
@@ -110,8 +114,9 @@ function answer(capability: string): JsonObject | NodeFailure {
             lastFailedAt: null,
           }
         : new NodeFailure([], 'the archiver view is not readable')
-    case 'backup.list@1':
-      if (!helperRuns) return new NodeFailure([], 'the helper cannot be reached')
+    case 'backup.list@2':
+      if (!helperRuns || (Number(args['backupOffset']) > 0 && !laterPages))
+        return new NodeFailure([], 'the helper cannot be reached')
       return storageReadable
         ? {
             engineVersion: '2.60.0',
@@ -141,10 +146,15 @@ function answer(capability: string): JsonObject | NodeFailure {
                 id: '17-1',
                 min: '000000010000000000000003',
                 max: '000000010000000000000009',
-                gapEnds: [],
+                listed: true,
               },
             ],
-            truncated: false,
+            catalogDigest: `sha256:${'ab'.repeat(32)}`,
+            backupsTotal: laterPages ? 1 : 2,
+            gapsTotal: 0,
+            unreadBackups,
+            unreadArchives: 0,
+            gaps: [],
           }
         : new NodeFailure([], storageError)
     default:
@@ -227,7 +237,7 @@ beforeAll(async () => {
   }
   world = await registryWorld(db)
   await placeTarget(db, world, 'nonprod')
-  node = await simulatedNode(db, keyring, world, (capability) => answer(capability))
+  node = await simulatedNode(db, keyring, world, (capability, args) => answer(capability, args))
   node.start()
   // The system identifier of the cluster has to be known before a repository is adopted.
   const inspected = await owner.browser.call('POST', `/api/v1/nodes/${node.nodeId}/inspections`, {
@@ -372,6 +382,8 @@ beforeEach(async () => {
   storageError = PGBACKREST_ERROR
   archiveReadable = true
   helperRuns = true
+  unreadBackups = 0
+  laterPages = true
   node.refusing = undefined
   await node.heartbeat()
   await refreshAndWatch()
@@ -453,6 +465,27 @@ describe('known silent failures raise an alert that says what to do', () => {
     expect(await openCodes()).toEqual([])
     await refreshAndWatch()
     expect(new Set(await openCodes())).toEqual(new Set(['capability_failing']))
+  })
+
+  it('a list whose first page is read and whose second never is', async () => {
+    laterPages = false
+    await refreshAndWatch()
+    expect(await openCodes()).toEqual([])
+    await refreshAndWatch()
+    expect(await openCodes()).toEqual(['capability_failing'])
+  })
+
+  it('a list that stays incomplete names what is missing: one alert', async () => {
+    unreadBackups = 2
+    await run('backups.catalog_refresh')
+    await drive()
+    await watchWith((f) => ({
+      ...f,
+      repositories: f.repositories.map((r) => ({ ...r, lastCompleteReadMs: f.nowMs - HOUR })),
+    }))
+    const alerts = await openAlerts()
+    expect(alerts.map((a) => a.code)).toEqual(['backup_list_incomplete'])
+    expect(alerts[0]?.cause).toContain('entries that the server agent cannot read')
   })
 
   it('an agent that stops to answer explains what follows from it: one alert', async () => {
