@@ -119,6 +119,7 @@ func newBackupEnv(t testing.TB) *benv {
 		}
 		return "", fmt.Errorf("unknown uid")
 	}
+	e.h.noProcess = func(int) bool { return true }
 	b.run = &scriptRunner{fn: b.answer}
 	e.h.Runner = b.run
 	b.info = pgbrInfoFixture(sysid)
@@ -889,6 +890,38 @@ func TestRestoreDiscardStopsTheCopysServer(t *testing.T) {
 	}
 }
 
+// A process that /proc hides, and a server that is the first process of a container, are there
+// although no command line can be read.
+func TestRestoreDiscardRefusesAProcessItCannotSee(t *testing.T) {
+	nobody := func(*benv, string) string { return "" }
+	hidden, _ := leftCopy(t, "4711", nobody)
+	hidden.h.noProcess = func(pid int) bool { return pid != 4711 }
+	hidden.mustRefuse(OpRestoreDiscard, discardJob(hidden), CodeFailed)
+	contained, _ := leftCopy(t, "1", nobody)
+	contained.mustRefuse(OpRestoreDiscard, discardJob(contained), CodeFailed)
+}
+
+// Another user's process neither is the copy's server nor can it block the removal.
+func TestRestoreDiscardIgnoresAnotherUsersProcess(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs a second user")
+	}
+	for _, named := range []string{"/etc/passwd/x", "the copy"} {
+		b, scratch := leftCopy(t, "4711", func(_ *benv, scratch string) string {
+			if named == "the copy" {
+				return "/usr/lib/postgresql/17/bin/postgres\x00-D\x00" + scratch + "\x00"
+			}
+			return "postgres\x00-D\x00" + named + "\x00"
+		})
+		if err := os.Chown(b.root+"/proc/4711", b.uid+1, b.gid+1); err != nil {
+			t.Fatal(err)
+		}
+		if r := b.mustCall(OpRestoreDiscard, discardJob(b)); !boolOf(r, "removed") || boolOf(r, "wasRunning") {
+			t.Fatalf("%s: %v (%s)", named, r, scratch)
+		}
+	}
+}
+
 // Only pg_ctl's own "no server running" says so: a status that did not run says nothing about a
 // server that was just seen on the copy, before the stop as after it.
 func TestRestoreDiscardKeepsACopyWhoseServerCannotBeAsked(t *testing.T) {
@@ -936,7 +969,7 @@ func TestRestoreDiscardRefusesAServerThatDoesNotShowItsDirectory(t *testing.T) {
 		if os.Geteuid() != 0 {
 			continue
 		}
-		// The same words from another user's server (a container's) say that the number was reused.
+		// The same words from another user's server say that the number was reused.
 		if err := os.Chown(b.root+"/proc/4711", b.uid+1, b.gid+1); err != nil {
 			t.Fatal(err)
 		}

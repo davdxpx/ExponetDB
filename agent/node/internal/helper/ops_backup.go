@@ -1222,13 +1222,28 @@ func (h *Helper) servesDirectory(dir *fsafe.Dir, path string, owner int) (bool, 
 	if err != nil {
 		return false, err
 	}
-	if pid <= 1 {
+	if pid == 0 {
 		return false, nil
 	}
+	if pid == 1 {
+		return false, errors.New("a server that runs in a container")
+	}
 	proc := h.path("/proc/" + strconv.Itoa(pid))
+	info, err := os.Stat(proc)
+	if err == nil {
+		// PostgreSQL serves only a directory its own user owns: another user's is not this one, and
+		// what that user's command line names is not looked at. Root's says nothing either way.
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != owner && st.Uid != 0 {
+			return false, nil
+		}
+	}
 	argv, err := os.ReadFile(proc + "/cmdline")
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
-		return false, nil
+		// A host can hide other users' processes from /proc (hidepid).
+		if h.processGone(pid) {
+			return false, nil
+		}
+		return false, errors.New("a process that /proc does not show")
 	}
 	if err != nil {
 		return false, err
@@ -1243,23 +1258,20 @@ func (h *Helper) servesDirectory(dir *fsafe.Dir, path string, owner int) (bool, 
 	if filepath.Base(args[0]) != "postgres" {
 		return false, nil
 	}
-	// PostgreSQL serves only a directory its own user owns: another user's is not this one.
-	info, err := os.Stat(proc)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != owner {
-		return false, nil
-	}
 	for _, n := range named {
 		if lockedBy(n, pid) {
 			return false, nil
 		}
 	}
 	return false, errors.New("a postgres that does not show which directory it serves")
+}
+
+// processGone asks the kernel, without a signal, whether no process has the number.
+func (h *Helper) processGone(pid int) bool {
+	if h.noProcess != nil {
+		return h.noProcess(pid)
+	}
+	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }
 
 // lockFilePid reads the process number of a data directory's postmaster.pid (0: none in it). A
