@@ -272,10 +272,10 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 - **One cause, one alert.** A node that does not answer explains its unread
   backup list, its old disk figures and its unanswered jobs. Only the cause is
   reported. A gateway that is gone explains every silent node.
-- **Databases of one cluster that fail for the same reason are one alert.** So are changes that
-  wait for a person. When a further one joins later, that is a new alert, because the open one
-  told nobody of it. The key of an alert names whom it told of, and it ends when none of them is
-  affected any more.
+- **Each database has its own alert**, and so has each change that waits for a person: an open
+  alert never covers one that fails later. Those that fail within a minute of each other open in
+  the same round and go out as one message (§8.3). The connections are those of the whole
+  server, so they are one alert per cluster.
 - **What cannot be judged is not judged.** When the facts of a condition are too
   old, it opens nothing, and an open alert of it stays open instead of being
   called over. A gateway that missed its heartbeats is not yet gone, but its
@@ -434,7 +434,6 @@ nothing of ExponetDB.
   begins the count anew. Health in the Web App shows it.
 - When the connections run out completely, the database can no longer be reached either; that is a
   second alert, and the first one stays open.
-- An alert about more than 18 databases of one cluster also stands for those that join later.
 - When a server or a pooler hangs and does not refuse, the attempts through it take up the few
   connections ExponetDB allows itself per cluster. With five and more databases there, one that
   still works through another address can then count as away.

@@ -692,6 +692,10 @@ describe('known silent failures raise an alert that says what to do', () => {
     await sampleWith([{ ...works, extended: timeout }], reads(1, 1))
     expect((await facts()).shown).toEqual(['partial'])
 
+    // The other reads fail for the same reason: one alert.
+    await sampleWith([{ ...works, extended: timeout }], { ...reads(1, 1), activity: unread })
+    expect((await facts()).shown).toEqual(['partial'])
+
     // Another database, or a mark that cannot be read: nothing else is judged behind it.
     const absent = { ...reads(95, 0), identity: { status: 'absent' } } as const
     await sampleWith([works], absent)

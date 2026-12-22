@@ -496,16 +496,17 @@ function databaseVerdicts(s: string): Readonly<Record<DatabaseProblem, string>> 
                    HAVING min(p ->> 'errorClass') IN ('target_credential_invalid', 'target_tls_failed'))`
   // Away for another reason than before: the other one is not over.
   const away = (why: string) =>
-    own(`CASE WHEN ${s}.state = 'unknown' THEN NULL WHEN ${ok('simple')} THEN false
+    own(`CASE WHEN coalesce(${s}.state, 'unknown') = 'unknown' THEN NULL WHEN ${ok('simple')} THEN false
               WHEN ${why} THEN true END`)
+  const partial = `(SELECT ${okCount('extended')} < ${okCount('simple')}
+                      FROM jsonb_array_elements(${s}.probes) p WHERE p ->> 'outcome' = 'ok')`
   const reached = (verdict: string) => own(`CASE WHEN ${ok('simple')} THEN ${verdict} END`)
   return {
     away: away(`${reason} IS NULL`),
     login: away(`${reason} = 'target_credential_invalid'`),
     certificate: away(`${reason} = 'target_tls_failed'`),
     path: reached(critical('probe_simple_failed')),
-    partial: reached(`(SELECT ${okCount('extended')} < ${okCount('simple')}
-                         FROM jsonb_array_elements(${s}.probes) p WHERE p ->> 'outcome' = 'ok')`),
+    partial: reached(partial),
     replaced: `CASE WHEN ${unread} THEN NULL WHEN ${another} THEN true WHEN ${ok('identity')} THEN false END`,
     unverified: `CASE WHEN ${unread} THEN true WHEN ${another} OR ${ok('identity')} THEN false END`,
     connections: own(`CASE WHEN ${critical('connections_critical')} THEN true
@@ -513,8 +514,8 @@ function databaseVerdicts(s: string): Readonly<Record<DatabaseProblem, string>> 
     transactions: own(`CASE WHEN ${critical('xid_age_high')} THEN true
                             WHEN ${ok('activity')} THEN false END`),
     unwatched: own(`${s}.state = 'unknown'`),
-    // With an address that cannot be reached, that is the reason.
-    unread: reached(`CASE WHEN ${critical('probe_simple_failed')} THEN NULL
+    // With an address that cannot be reached or answers only in part, that is the reason.
+    unread: reached(`CASE WHEN ${critical('probe_simple_failed')} OR ${partial} THEN NULL
                           WHEN ${UNREADABLE.map((c) => condition({ condition: c })).join(' OR ')} THEN true
                           WHEN ${['identity', 'settings', 'activity'].map(ok).join(' AND ')} THEN false END`),
   }
