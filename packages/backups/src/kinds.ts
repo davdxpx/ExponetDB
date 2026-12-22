@@ -36,11 +36,13 @@ import {
   requireBackupExecution,
   requireRestoreExecution,
 } from './activation.ts'
+import { censusChecks, type ExpectedDatabase } from './census.ts'
 import { BackupError } from './errors.ts'
 import { readListing } from './listing.ts'
 import { PGBACKREST_LABEL, RUN_CAPABILITIES } from './plans.ts'
 import { latestArchive, REPOSITORY_STATES, reconcileCatalog } from './reconcile.ts'
 import { getRepository, segmentLsn } from './records.ts'
+import { closeReleasedRuns, RUN_OPEN } from './released.ts'
 
 /**
  * Operation kinds of the backup domain ([operations-engine.md §2](../../../exponetdb-docs/02-control-plane/operations-engine.md#2-operation-kinds)).
@@ -51,7 +53,7 @@ import { getRepository, segmentLsn } from './records.ts'
  * - Run kinds (`backup.run`, `backup.verify`, `restore.drill`,
  *   `restore.execute`) start one supervised engine run on the node with a
  *   short signed job (ADR-0037), report `applied` once the node stated that
- *   the run started, and verify by observing the run with `run.status@1`
+ *   the run started, and verify by observing the run with `run.status`
  *   jobs until it is over, then against the engine's own catalog (a backup)
  *   or the run's checks (a restore). An unknown start is reconciled from the
  *   node's run record, never by starting again; nothing irreversible is
@@ -222,7 +224,7 @@ export class BackupRepositoryRetireKind extends RegistryKind {
       return [{ binding: 'repository', actual: 'retired' }]
     const { rows } = await this.deps.store.query(
       'backups.kind.retire.bindings',
-      `SELECT (SELECT count(*) FROM backups.runs WHERE repository_id = $1 AND state IN ('starting', 'running', 'unknown'))::int AS runs,
+      `SELECT (SELECT count(*) FROM backups.runs r WHERE r.repository_id = $1 AND ${RUN_OPEN})::int AS runs,
               (SELECT count(*) FROM backups.restores WHERE repository_id = $1 AND state NOT IN ('discarded', 'promoted'))::int AS restores`,
       [c.text('repositoryId')],
     )
@@ -239,6 +241,7 @@ export class BackupRepositoryRetireKind extends RegistryKind {
 
   async run(ctx: ExecutionContext, c: Body) {
     return this.effect(async (tx) => {
+      await closeReleasedRuns(tx, c.text('clusterId'))
       const { rowCount } = await tx.query(
         'backups.kind.retire.update',
         `UPDATE backups.repositories SET state = 'retired', revision = revision + 1, retired_at = clock_timestamp(),
@@ -492,7 +495,15 @@ abstract class RunKind implements OperationKind {
   }
 
   /** The start capability and the purpose the run has. */
-  protected abstract start(): { readonly capability: NodeCapabilityKey; readonly purpose: string }
+  protected abstract start(c: Body): {
+    readonly capability: NodeCapabilityKey
+    readonly purpose: string
+  }
+  /** The status read that answers everything this run reports. */
+  protected status(_c: Body): 'run.status@1' | 'run.status@2' {
+    return 'run.status@1'
+  }
+
   /** Kind-specific bindings beyond the node mapping and the capabilities. */
   protected abstract more(plan: PlanRecord, c: Body, e: Body): Promise<ChangedBinding[]>
   /** Refuses the start when the installation has not activated it (throws `BackupError`). */
@@ -587,12 +598,14 @@ abstract class RunKind implements OperationKind {
       }
       throw error
     }
-    const { capability, purpose } = this.start()
+    const { capability, purpose } = this.start(c)
     // Per operation, never on the kind (one instance serves every operation of the worker).
     const prepared = await this.prepare(ctx, c)
     if ('refused' in prepared) return prepared.refused
     try {
       await this.d.store.transaction(`backups.kind.${this.kind}.begin`, async (tx) => {
+        // One open run per cluster: a row nobody can finish any more must not refuse this one.
+        await closeReleasedRuns(tx, c.text('clusterId'))
         await tx.query(
           'backups.kind.run.insert',
           `INSERT INTO backups.runs (run_id, cluster_id, repository_id, node_id, purpose, kind, operation_id, state)
@@ -692,7 +705,7 @@ abstract class RunKind implements OperationKind {
     const startJobId = row?.textOrNull('start_job_id') ?? null
     const startArgsHash = row?.textOrNull('start_args_hash') ?? null
     if (startJobId === null || startArgsHash === null) return 'gone'
-    const { purpose } = this.start()
+    const { purpose } = this.start(c)
     const limit =
       this.d.observeLimitMs?.(purpose) ?? (RUNTIME_MAX_MS[purpose] ?? 3_600_000) + 10 * 60_000
     const startedAt = row?.dateOrNull('started_at')?.getTime() ?? this.d.clock.nowMs()
@@ -707,18 +720,22 @@ abstract class RunKind implements OperationKind {
     }
   }
 
-  /** One `run.status@1` read; undefined when the node could not be asked. */
+  /** One status read; undefined when the node could not be asked. */
   protected async statusOnce(
     ctx: ExecutionContext,
     runId: string,
     startJobId: string,
     startArgsHash: string,
   ): Promise<JsonObject | undefined> {
-    const end = await this.job(ctx, 'run.status@1', { runId, startJobId, startArgsHash })
+    const end = await this.job(ctx, this.status(Body.content(ctx.plan)), {
+      runId,
+      startJobId,
+      startArgsHash,
+    })
     return end.end === 'succeeded' ? this.recordStatus(runId, end) : undefined
   }
 
-  /** Records a `run.status@1` answer in the run row (node-signed): state, exit code, progress, outcome. */
+  /** Records a status answer in the run row (node-signed): state, exit code, progress, outcome. */
   protected async recordStatus(
     runId: string,
     end: { readonly result: JsonObject },
@@ -758,7 +775,7 @@ abstract class RunKind implements OperationKind {
    * with no record means it never started). Never starts the run again.
    */
   async reconcile(ctx: ExecutionContext): Promise<ReconcileOutcome> {
-    const { capability } = this.start()
+    const { capability } = this.start(Body.content(ctx.plan))
     const runId = Body.content(ctx.plan).text('runId')
     const { rows } = await this.d.store.query(
       'backups.kind.run.own_job',
@@ -802,7 +819,7 @@ abstract class RunKind implements OperationKind {
       return notStarted(end, capability)
     }
     // The start's own statement is lost: the node's run record decides (never a second start).
-    const asked = await this.job(ctx, 'run.status@1', {
+    const asked = await this.job(ctx, this.status(Body.content(ctx.plan)), {
       runId,
       startJobId: jobId,
       startArgsHash: argsHash,
@@ -863,11 +880,26 @@ export class BackupRunKind extends RunKind {
     }
   }
 
+  /** The node-signed end of a run whose row says it succeeded. */
+  private async succeeded(runId: string): Promise<JsonObject | undefined> {
+    const { rows } = await this.d.store.query(
+      'backups.kind.run.succeeded',
+      `SELECT outcome FROM backups.runs WHERE run_id = $1 AND state = 'succeeded' AND outcome IS NOT NULL`,
+      [runId],
+    )
+    const outcome = rows[0]?.json('outcome') as JsonValue | undefined
+    return outcome === undefined ? undefined : { state: 'succeeded', outcome: obj(outcome) }
+  }
+
   async verify(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
-    const status = await this.observe(ctx, c)
+    // A run already recorded as succeeded is not asked for again: a retry days later must not
+    // fail a good backup because the node is silent or no longer holds the run's record.
+    const status = (await this.succeeded(c.text('runId'))) ?? (await this.observe(ctx, c))
     if (status === 'aborted') return 'error'
-    if (status === 'gone' || status['state'] !== 'succeeded') return 'failed'
+    // On a retry the time to observe is long over: a silent node proves nothing about the run.
+    if (status === 'gone') return ctx.verificationRetry === true ? 'error' : 'failed'
+    if (status['state'] !== 'succeeded') return 'failed'
     const label = obj(status['outcome'])['label']
     if (typeof label !== 'string') return 'failed'
     // A run that exited 0 is not a backup: the engine's catalog must list it (architecture.md §6).
@@ -1282,8 +1314,22 @@ function restoreTarget(c: Body): JsonObject {
 abstract class RestoreRunKind extends RunKind {
   protected abstract purpose(): 'drill' | 'recovery'
 
-  protected start() {
-    return { capability: 'restore.execute@1' as const, purpose: 'restore' }
+  /** A drill counts; a recovery, and a drill that started before the count existed, do not. */
+  #counted(c: Body): boolean {
+    return ((c.raw('checks') as JsonValue[] | undefined) ?? []).includes('census')
+  }
+
+  protected start(c: Body) {
+    return {
+      capability: this.#counted(c)
+        ? ('restore.execute@2' as const)
+        : ('restore.execute@1' as const),
+      purpose: 'restore',
+    }
+  }
+
+  protected override status(c: Body) {
+    return this.#counted(c) ? ('run.status@2' as const) : ('run.status@1' as const)
   }
 
   protected activated(): void {
@@ -1295,6 +1341,9 @@ abstract class RestoreRunKind extends RunKind {
     if (r === undefined || r.state === 'retired')
       return [{ binding: 'repository', actual: 'retired' }]
     const changed: ChangedBinding[] = []
+    // A drill planned before the count existed would restore everything and prove nothing.
+    if (this.purpose() === 'drill' && !this.#counted(c))
+      changed.push({ binding: 'checks', actual: 'census' })
     if (r.revision !== e.int('repositoryRevision'))
       changed.push({ binding: 'repositoryRevision', actual: r.revision })
     const { rows } = await this.d.store.query(
@@ -1549,9 +1598,19 @@ abstract class RestoreRunKind extends RunKind {
     // D-02): the check keeps its outcome and detail in the record and a `failed` or `error` one
     // still fails the drill. Whether it should be strict is OD-60.
     const advisory = new Set(['amcheck'])
+    const counted = this.#counted(c)
+    const expected = (c.raw('expectedDatabases') ?? []) as unknown as readonly ExpectedDatabase[]
+    const census = counted
+      ? censusChecks(
+          nodeChecks.find((k) => k['check'] === 'census'),
+          out['census'],
+          expected,
+        )
+      : []
     const allPassed =
       succeeded &&
       !replayShort &&
+      census.every((k) => k.outcome === 'passed') &&
       configured.every((name) =>
         nodeChecks.some(
           (k) =>
@@ -1561,14 +1620,18 @@ abstract class RestoreRunKind extends RunKind {
       )
     // The fingerprint and the ledger head need a Control Plane read of the scratch cluster, which V1 does not have.
     const checks = [
-      ...nodeChecks.map((k) => ({
-        check: k['check'],
-        outcome: replayShort && k['check'] === 'recovery_target_reached' ? 'failed' : k['outcome'],
-        detail:
-          replayShort && k['check'] === 'recovery_target_reached'
-            ? `replay reached ${reached ?? 'unknown'}, the archive the plan counted on ends at ${walTo}`
-            : (k['detail'] ?? null),
-      })),
+      ...nodeChecks
+        .filter((k) => k['check'] !== 'census')
+        .map((k) => ({
+          check: k['check'],
+          outcome:
+            replayShort && k['check'] === 'recovery_target_reached' ? 'failed' : k['outcome'],
+          detail:
+            replayShort && k['check'] === 'recovery_target_reached'
+              ? `replay reached ${reached ?? 'unknown'}, the archive the plan counted on ends at ${walTo}`
+              : (k['detail'] ?? null),
+        })),
+      ...census,
       {
         check: 'fingerprint',
         outcome: 'not_run',

@@ -1,0 +1,53 @@
+{
+  "runId": "run_01M60000000000000000000002",
+  "found": true,
+  "startJobId": "job_01M60000000000000000000003",
+  "startArgsHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "purpose": "restore",
+  "state": "succeeded",
+  "startedAt": "2026-10-26T12:00:01Z",
+  "finishedAt": "2026-10-26T12:04:30Z",
+  "exitCode": 0,
+  "progress": {
+    "percent": 100,
+    "bytes": 123456789
+  },
+  "excerpt": "",
+  "outcome": {
+    "label": null,
+    "verifyErrors": null,
+    "recoveryReachedLsn": "0/9000060",
+    "recoveryReachedAt": "2026-10-26T11:59:00Z",
+    "timeline": 1,
+    "port": 55401,
+    "checks": [
+      {
+        "check": "census",
+        "outcome": "passed",
+        "detail": "2 tables, 41 rows, 3 roles in 1 databases"
+      }
+    ],
+    "phases": [
+      {
+        "name": "restore",
+        "startedAt": "2026-10-26T12:00:01Z",
+        "finishedAt": "2026-10-26T12:04:00Z",
+        "outcome": "passed"
+      }
+    ],
+    "census": {
+      "nextTransactionId": 48211,
+      "roles": 3,
+      "databases": [
+        {
+          "name": "app",
+          "tables": 2,
+          "emptyTables": 1,
+          "rows": 41,
+          "grants": 8,
+          "policies": 1
+        }
+      ]
+    }
+  }
+}

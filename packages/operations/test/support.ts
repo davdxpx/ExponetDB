@@ -194,3 +194,19 @@ export async function sqlstate(
 }
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Ends an operation's lease now, as the time would: for a worker that died or fell behind. A test
+ * that takes a short lease and sleeps past it instead must do everything before that within the
+ * lease, which a busy runner does not.
+ */
+export async function expireLease(db: MigratedTestDatabase, operationId: string): Promise<void> {
+  const { rowCount } = await db.asSuperuser((c) =>
+    c.query(
+      `UPDATE operations.operations SET lease_expires_at = clock_timestamp() - interval '1 second'
+        WHERE operation_id = $1 AND lease_owner IS NOT NULL`,
+      [operationId],
+    ),
+  )
+  if (rowCount !== 1) throw new Error('the operation has no lease to end')
+}

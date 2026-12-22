@@ -296,13 +296,16 @@ function policyRulesOf(policy: JsonValue | undefined): PolicyRuleResult[] {
  * re-runs the rows that errored or never ran (operations-engine.md §4.1),
  * or, for a baseline and a re-verification, the whole read-only run (a
  * verification that errored there otherwise kept the target's schema
- * domain for good; follow-up 3 review P1-1).
+ * domain for good; follow-up 3 review P1-1). A backup run is observed and
+ * looked up in the engine's list again, never started again.
  */
 export const VERIFICATION_RETRY_KINDS: ReadonlySet<string> = new Set([
   'migration.apply',
   'migration.resume',
   'migration.baseline',
   'migration.verify',
+  // Only reads: the run's end and the engine's list.
+  'backup.run',
 ])
 
 /**
@@ -1013,7 +1016,9 @@ export function resolutionOfOperation(o: {
         ? {
             kind: 'ask_human',
             reason:
-              'The change is applied but its verification did not finish. A person can retry the verification (Web App or CLI); you can run a new verification with migration_verify. Report the operation id to your human.',
+              o.kind === 'backup.run'
+                ? 'The backup run started but its verification did not finish. A person can retry the verification (Web App or CLI); no second backup starts. Report the operation id to your human.'
+                : 'The change is applied but its verification did not finish. A person can retry the verification (Web App or CLI); you can run a new verification with migration_verify. Report the operation id to your human.',
           }
         : {
             kind: 'ask_human',

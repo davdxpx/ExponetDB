@@ -293,6 +293,14 @@ export function drill(over: Partial<Drill> = {}): Drill {
     mode: 'control_plane',
     outcome: 'passed',
     measuredRtoSeconds: 1500,
+    counts: {
+      tables: 42,
+      rows: 123456,
+      roles: 5,
+      databases: [
+        { name: 'shop', tables: 42, emptyTables: 3, rows: 123456, grants: 90, policies: 12 },
+      ],
+    },
     startedAt: ago(3 * 86_400_000),
     finishedAt: ago(3 * 86_400_000 - 1_500_000),
     ...over,

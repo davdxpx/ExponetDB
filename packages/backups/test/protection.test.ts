@@ -58,6 +58,7 @@ const drill = (over: Partial<DrillFact> = {}): DrillFact => ({
   outcome: 'passed',
   finishedAtMs: NOW - 3 * DAY,
   measuredRtoSeconds: 1800,
+  counted: true,
   ...over,
 })
 
@@ -225,6 +226,14 @@ describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {
     expect(attestedOnly.drill.state).toBe('never')
     expect(attestedOnly.rto.measuredSeconds).toBeNull()
     expect(attestedOnly.state).toBe('unproven')
+  })
+
+  it('counts no drill that did not count the restored data', () => {
+    const p = computeProtection(base({ drills: [drill({ counted: false })] }))
+    expect([p.state, p.drill.state, p.drill.lastPassedAt]).toEqual(['unproven', 'never', null])
+    expect(p.reasons).toContain('drill_not_counted')
+    expect(p.reasons).not.toContain('drill_never')
+    expect(p.rto.measuredSeconds).toBeNull()
   })
 
   it('is unproven while the last passed drill is older than the cadence', () => {

@@ -389,7 +389,11 @@ func (e *engineRun) restoreCommand() string {
 // loaded into it, no JIT, read-only transactions, and (17 and later) no
 // login event trigger.
 func (e *engineRun) checkSettings() []string {
-	set := []string{"session_preload_libraries=", "local_preload_libraries=", "jit=off", "default_transaction_read_only=on"}
+	// role: the restored catalog may hold ALTER DATABASE … SET role, and a check would then see only
+	// what that role sees. row_security=off makes a filtered read an error instead of a shorter one,
+	// and a damaged page is an error, never an empty page, whatever a past repair set.
+	set := []string{"session_preload_libraries=", "local_preload_libraries=", "jit=off", "default_transaction_read_only=on",
+		"role=none", "row_security=off", "zero_damaged_pages=off", "ignore_checksum_failure=off"}
 	if e.rec.PostgresMajor >= 17 {
 		set = append(set, "event_triggers=off")
 	}
@@ -541,6 +545,8 @@ func (e *engineRun) runChecks(ctx context.Context, port int, checks []string, t 
 			outcome, detail = e.amcheck(ctx, port)
 		case "row_counts":
 			outcome, detail = e.rowCounts(ctx, port)
+		case "census":
+			outcome, detail = e.census(ctx, port)
 		default:
 			continue
 		}
@@ -636,7 +642,8 @@ func (e *engineRun) databases(ctx context.Context, port int) ([]string, error) {
 		return nil, err
 	}
 	defer c.Close()
-	rows, err := c.Query(ctx, `SELECT datname FROM pg_catalog.pg_database WHERE datallowconn AND NOT datistemplate ORDER BY 1 LIMIT 256`)
+	rows, err := c.Query(ctx, `SELECT datname FROM pg_catalog.pg_database
+		WHERE datallowconn AND NOT datistemplate AND datconnlimit <> -2 ORDER BY 1 LIMIT 256`)
 	if err != nil {
 		return nil, err
 	}

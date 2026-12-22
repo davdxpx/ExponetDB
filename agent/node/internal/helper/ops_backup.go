@@ -201,7 +201,7 @@ func outcomeValue(o *runOutcome) canon.Value {
 		if len(checks) == 16 {
 			break
 		}
-		if !oneOf(c.Check, "recovery_target_reached", "probe_simple", "probe_extended", "amcheck", "row_counts", "fingerprint_inputs") ||
+		if !oneOf(c.Check, "recovery_target_reached", "probe_simple", "probe_extended", "amcheck", "row_counts", "fingerprint_inputs", "census") ||
 			!oneOf(c.Outcome, "passed", "failed", "not_run", "error") {
 			continue
 		}
@@ -236,6 +236,7 @@ func outcomeValue(o *runOutcome) canon.Value {
 		{Name: "port", Value: port},
 		{Name: "checks", Value: checks},
 		{Name: "phases", Value: phases},
+		{Name: "census", Value: censusValue(o.Census)},
 	}
 }
 
@@ -1073,7 +1074,7 @@ func runStatus(ctx context.Context, h *Helper, job *verify.Job) (canon.Object, *
 		canon.Member{Name: "exitCode", Value: get("exitCode")},
 		canon.Member{Name: "progress", Value: get("progress")},
 		canon.Member{Name: "excerpt", Value: get("excerpt")},
-		canon.Member{Name: "outcome", Value: get("outcome")},
+		canon.Member{Name: "outcome", Value: outcomeFor(job.Capability, get("outcome"))},
 	)
 	if h.Schema.ValidateResult(job.Capability, out) != nil {
 		return nil, refuse(CodeFailed, "the state of run %s does not fit the contract", args.RunID)

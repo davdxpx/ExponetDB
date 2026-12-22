@@ -25,6 +25,7 @@ import {
 } from '../src/index.ts'
 import {
   decision,
+  expireLease,
   human,
   newPlan,
   otherHuman,
@@ -531,7 +532,6 @@ describe('leases', () => {
         workerId: a,
         kinds: ['synthetic.lease'],
         clock: systemClock,
-        leaseMs: 400,
       }),
       claimNextOperation(workerB, {
         workerId: b,
@@ -560,14 +560,37 @@ describe('leases', () => {
         { clock: systemClock },
       ),
     )
-    expect(await renewLease(workerA, id, a, 400)).toBe(true)
+    // A renewal lasts its own length from now on: 45 s after a claim of 30 s is at least 15 s more,
+    // and never more than 45 s from any later moment, however slow the runner is.
+    const leaseEnd = async (claimed: string | null) => {
+      const { rows } = await workerA.query(
+        'test.lease_end',
+        `SELECT lease_expires_at::text AS at,
+                lease_expires_at <= clock_timestamp() + interval '45 seconds' AS bounded,
+                lease_expires_at >= $2::timestamptz + interval '15 seconds' AS extended
+           FROM operations.operations WHERE operation_id = $1`,
+        [id, claimed],
+      )
+      return {
+        at: rows[0]?.text('at') ?? null,
+        bounded: rows[0]?.bool('bounded'),
+        extended: rows[0]?.boolOrNull('extended'),
+      }
+    }
+    const claimed = await leaseEnd(null)
+    expect(await renewLease(workerA, id, a, 45_000)).toBe(true)
+    expect(await leaseEnd(claimed.at)).toMatchObject({ bounded: true, extended: true })
     // Worker A "dies": no renewal. B cannot take a live lease, then takes the expired one.
-    await sleep(500)
-    const takeover = await claimNextOperation(workerB, {
-      workerId: b,
-      kinds: ['synthetic.lease'],
-      clock: systemClock,
-    })
+    const takeOver = () =>
+      claimNextOperation(workerB, {
+        workerId: b,
+        kinds: ['synthetic.lease'],
+        clock: systemClock,
+      })
+    expect(await takeOver()).toBeUndefined()
+    await expireLease(db, id)
+    expect(await renewLease(workerA, id, a)).toBe(false)
+    const takeover = await takeOver()
     expect(takeover).toMatchObject({
       takenOver: true,
       next: 'reconcile',

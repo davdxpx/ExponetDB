@@ -913,6 +913,7 @@ func TestCommandLimitsFitTheContractsSettleTime(t *testing.T) {
 		"backup.verify@1":   startBudget,
 		"backup.expire@1":   startBudget,
 		"restore.execute@1": startBudget,
+		"restore.execute@2": startBudget,
 		"restore.verify@1":  startBudget,
 		"run.cancel@1":      runTimeout,
 		"restore.discard@1": discardBudget,
