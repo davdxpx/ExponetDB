@@ -637,10 +637,10 @@ func TestPglab(t *testing.T) {
 	execArgs := canon.Object{{Name: "cluster", Value: l.cluster()}, {Name: "repository", Value: l.repo()}, {Name: "runId", Value: canon.String(runRestore)},
 		{Name: "purpose", Value: canon.String("drill")}, {Name: "target", Value: targetObj}, {Name: "port", Value: port},
 		{Name: "checks", Value: canon.Array{canon.String("recovery_target_reached"), canon.String("probe_simple"), canon.String("probe_extended"),
-			canon.String("amcheck"), canon.String("row_counts")}},
+			canon.String("amcheck"), canon.String("row_counts"), canon.String("census")}},
 		{Name: "rowCounts", Value: canon.Array{canon.Object{{Name: "database", Value: canon.String("app")}, {Name: "schema", Value: canon.String("public")},
 			{Name: "table", Value: canon.String("accounts")}, {Name: "min", Value: canon.Number(160)}, {Name: "max", Value: canon.Number(160)}}}}}
-	st = l.wait(runRestore, l.must(OpRestoreExecute, "restore.execute", execArgs), 10*time.Minute)
+	st = l.wait(runRestore, l.must(OpRestoreExecute, "restore.execute@2", execArgs), 10*time.Minute)
 	if str(st, "state") != "succeeded" {
 		t.Fatalf("restore: %v", st)
 	}
@@ -650,8 +650,21 @@ func TestPglab(t *testing.T) {
 			t.Fatalf("check not passed: %v", c)
 		}
 	}
+	// run.status@1 knows no census and answers without it.
 	if len(checks.(canon.Array)) != 5 {
 		t.Fatalf("checks: %v", checks)
+	}
+	recData, _ := os.ReadFile(dir + "/engine/runs/" + runRestore + "/record.json")
+	var rec runRecord
+	if err := decodeStrict(recData, &rec); err != nil {
+		t.Fatal(err)
+	}
+	census, _ := outcomeOf(l.must(OpRunStatus, "run.status@2", statusArgs(rec))).Get("census")
+	got, _ := canon.Canonicalize(census)
+	// 160 accounts at the target time (not the 200 of now) and the 10 replicated items.
+	if want := `{"databases":[{"emptyTables":0,"grants":0,"name":"app","policies":0,"rows":170,"tables":2},` +
+		`{"emptyTables":0,"grants":0,"name":"postgres","policies":0,"rows":0,"tables":0}],"roles":1}`; string(got) != want {
+		t.Fatalf("census: %s", got)
 	}
 	reached, _ := outcomeOf(st).Get("recoveryReachedAt")
 	at, err := time.Parse(time.RFC3339Nano, string(reached.(canon.String)))

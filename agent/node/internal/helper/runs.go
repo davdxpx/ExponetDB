@@ -215,6 +215,8 @@ type runOutcome struct {
 	Port               *int        `json:"port"`
 	Checks             []checkItem `json:"checks"`
 	Phases             []phaseItem `json:"phases"`
+	// Absent without a census, so an earlier helper still reads every other outcome.
+	Census *censusItem `json:"census,omitempty"`
 }
 
 // OutcomeSchema names the engine outcome format.

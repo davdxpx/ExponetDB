@@ -85,9 +85,14 @@ Rules:
   drill request may carry `rowCounts` (database, schema, table, `min`,
   `max`; at most 32; schema and table names in lower case, `min` at most
   `max`, refused at planning otherwise): the node counts those tables in the restored cluster
-  (check `row_counts`) and a table outside its bounds fails the drill. A
-  drill without them passes on replay, probes and `amcheck` only and its
-  record says `row_counts` is not configured ([OD-60](../00-product/open-decisions.md#od-60-how-strict-a-drill-is-about-amcheck)).
+  (check `row_counts`) and a table outside its bounds fails the drill.
+- **[DECIDED]** (2026-12-22) **A backup is proven only once it was restored and
+  counted.** Every drill counts every table of every restored database (check
+  `census`, §3); it needs a node that offers `restore.execute@2` and
+  `run.status@2`, and planning refuses it with `CAPABILITY_UNAVAILABLE`
+  (`capability_unsupported`: update the node agent) otherwise. A recovery is
+  not counted: an incident never waits for a scan of every table or for an update of the agent,
+  and an unrelated database never fails it.
 
 ## 3. Execution phases
 
@@ -120,6 +125,8 @@ Verification of a restored cluster (`restore.verify@1`):
 | Index integrity | `amcheck` (`bt_index_check`) on all B-tree indexes of configured databases that have the extension (sampled for very large databases, sample size recorded). **[DECIDED]** (test campaign TC-010, D-02) A database without the extension makes the check `not_run`, never `passed` ([ADR-0038](../01-architecture/adr/0038-restore-plans-drills-and-offline-runbooks.md)); a drill still passes, with the check recorded `not_run` and its detail ("497 indexes checked in 3 of 5 databases; amcheck is missing in the others"). A `failed` or `error` check fails the drill. Strictness is [OD-60](../00-product/open-decisions.md#od-60-how-strict-a-drill-is-about-amcheck) |
 | Schema | fingerprint equals the source target's fingerprint at that time (if the history has one), otherwise recorded as the new baseline evidence |
 | Ledger | `exponetdb` ledger head matches the Control Store's mirror for that time |
+| Census (`census`, 2026-12-22) | drills only: the node scanned every table of every restored database from its first to its last page and counted tables, empty tables, rows, grants and row-security policies per database, and the roles. **No table at all fails**, and so does a table that cannot be read. Rows are counted as the table's own rows: values stored out of line (TOAST), materialized views and indexes are not read (`amcheck` covers B-tree indexes). System schemas, the `exponetdb` schema and tables of an extension do not count. A database that accepts no connections is named in the detail and not counted. A cluster with more than 256 databases cannot pass. A database whose tables hold no row passes and shows `0` rows |
+| Databases (`databases_present`, 2026-12-22) | every registered database that was placed on the cluster before the point the drill recovers to (the requested time, or the newest archived WAL) is in the restored cluster, and one with a production target holds at least one table |
 | Data | row counts of configured tables within configured bounds; consumer-defined probe queries (read-only, reviewed like `verify.sql`) |
 | RLS posture | for consumers that require it (REOSA): number of tables with RLS enabled equals the expected number; the restore does not silently drop policies |
 
@@ -179,7 +186,7 @@ execution and measurement.
 | Cadence | per environment in the backup policy; default production monthly for the first quarter, then quarterly; at least one drill per repository per cadence |
 | Source selection | rotates: latest backup, an older backup within retention, and a PITR to a random point inside the window |
 | Destination | always scratch on the database host or a dedicated drill host; never a registered target |
-| Evidence | phase timings, verification results, backup and WAL identifiers, engine version, sizes, operator, deviations |
+| Evidence | the counted numbers (`counts`: tables, rows, roles and, per database, tables, empty tables, rows, grants, policies), phase timings, verification results, backup and WAL identifiers, engine version, sizes, operator, deviations |
 | Outcome | `passed`, `failed`, `aborted`; a failed drill is a critical finding until a later drill passes |
 | Findings | drill overdue (warning at cadence, critical at 2× cadence), drill failed, drill never run |
 | Without ExponetDB | once per quarter (and in the Wave 9 gate) the drill is run from the generated shell runbook with offline keys and the Control Plane stopped; the result is recorded afterwards (C-35) |
@@ -193,6 +200,14 @@ The serve process writes the row through `backups.record_offline_drill(...)`
 table grant, and the action is audited (`restore.drill.offline.recorded`). Before
 this the insert ran as `exdb_serve`, which holds no `INSERT` on `backups.drills`,
 and every valid request answered `500 INTERNAL`.
+
+**[DECIDED]** (2026-12-22) Two states of a backup are kept apart. `verification` says
+that the engine checked the files; policy `migration.destructive-backup` asks for it. `restoreTest`
+(`passed`, `failed`, `never`) says whether a drill restored this backup and counted it, with
+the newest drill's time. Interfaces call the first "files checked" and only the second
+proof. A drill recorded before the census existed, and an offline attestation, counts for
+neither `restoreTest`, the protection state nor the measured RTO; a cluster that has only
+such drills reads `unproven` with the reason `drill_not_counted`.
 
 A drill that leaves a scratch cluster behind is not `passed` until
 `restore.discard@1` has run; a scratch cluster older than 24 hours is a finding.

@@ -127,7 +127,8 @@ function unmapped(): NodeError {
 export function requireCapabilities(node: ServedNode, keys: readonly NodeCapabilityKey[]): void {
   for (const key of keys) {
     if (!node.capabilities.has(key)) {
-      throw new NodeError('CAPABILITY_UNAVAILABLE')
+      // The next step is an update of the agent, which the reason's guidance names.
+      throw new NodeError('CAPABILITY_UNAVAILABLE', { reason: 'capability_unsupported' })
     }
   }
 }

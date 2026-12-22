@@ -1,5 +1,6 @@
 import type { Tx } from '@exponetdb/control-store'
 import { newId } from '@exponetdb/kernel'
+import { DRILL_COUNTED } from './census.ts'
 
 /**
  * The drill findings of [restore.md §6](../../../exponetdb-docs/09-backups-and-restore/restore.md#6-drills),
@@ -54,7 +55,7 @@ export function drillFindings(f: ClusterFacts, nowMs: number): Wanted[] {
         code: 'backup_drill_never_run',
         severity: 'warning',
         summary:
-          'No restore drill of this cluster ever passed; its backups are not proven restorable.',
+          'No restore drill of this cluster ever passed with its data counted; its backups are not proven restorable.',
         details: { cadenceDays: f.cadenceDays },
       })
     } else {
@@ -97,7 +98,8 @@ export async function maintainDrillFindings(tx: Tx, nowMs: number): Promise<Dril
             (SELECT (p.body ->> 'drillCadenceDays')::int FROM backups.policies p
               WHERE p.cluster_id = c.cluster_id AND p.state = 'active') AS cadence_days,
             (SELECT max(d.finished_at) FROM backups.drills d
-              WHERE d.cluster_id = c.cluster_id AND d.mode = 'control_plane' AND d.outcome = 'passed') AS last_passed_at,
+              WHERE d.cluster_id = c.cluster_id AND d.mode = 'control_plane' AND d.outcome = 'passed'
+                AND ${DRILL_COUNTED}) AS last_passed_at,
             (SELECT d.outcome FROM backups.drills d
               WHERE d.cluster_id = c.cluster_id AND d.mode = 'control_plane' AND d.outcome <> 'pending'
               ORDER BY d.finished_at DESC NULLS LAST, d.created_at DESC LIMIT 1) AS newest_outcome,

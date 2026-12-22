@@ -3255,6 +3255,103 @@
       ],
       "type": "object"
     },
+    "NodeCapRestoreExecuteArgs2": {
+      "additionalProperties": false,
+      "description": "restore.execute@1 with the check `census`: the node reads every table of the restored cluster and counts it (run.status@2 reports the numbers).",
+      "properties": {
+        "checks": {
+          "items": {
+            "enum": [
+              "recovery_target_reached",
+              "probe_simple",
+              "probe_extended",
+              "amcheck",
+              "row_counts",
+              "census"
+            ],
+            "type": "string"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "cluster": {
+          "$ref": "#/$defs/NodeClusterRef",
+          "description": "The source cluster: its system identifier must equal the stanza's."
+        },
+        "port": {
+          "maximum": 55499,
+          "minimum": 55400,
+          "type": "integer"
+        },
+        "purpose": {
+          "enum": [
+            "drill",
+            "recovery"
+          ],
+          "type": "string"
+        },
+        "repository": {
+          "$ref": "#/$defs/NodeBackupRepositoryRef"
+        },
+        "rowCounts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "database": {
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9_$-]{0,62}$",
+                "type": "string"
+              },
+              "max": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "min": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "schema": {
+                "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+                "type": "string"
+              },
+              "table": {
+                "pattern": "^[a-z_][a-z0-9_]{0,62}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "database",
+              "schema",
+              "table",
+              "min",
+              "max"
+            ],
+            "type": "object"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "runId": {
+          "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/NodeRestoreTarget"
+        }
+      },
+      "required": [
+        "cluster",
+        "repository",
+        "runId",
+        "purpose",
+        "target",
+        "port",
+        "checks",
+        "rowCounts"
+      ],
+      "type": "object"
+    },
     "NodeCapRestorePrepareArgs": {
       "additionalProperties": false,
       "properties": {
@@ -4230,6 +4327,379 @@
                 "port",
                 "checks",
                 "phases"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "percent": {
+                  "anyOf": [
+                    {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "percent",
+                "bytes"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "purpose": {
+          "anyOf": [
+            {
+              "enum": [
+                "backup",
+                "verify",
+                "expire",
+                "restore",
+                "reverify"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runId": {
+          "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        "startArgsHash": {
+          "anyOf": [
+            {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startJobId": {
+          "anyOf": [
+            {
+              "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "description": "RFC 3339, UTC (Z).",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "starting",
+            "running",
+            "succeeded",
+            "failed",
+            "canceled",
+            "lost",
+            "not_found"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "found",
+        "startJobId",
+        "startArgsHash",
+        "purpose",
+        "state",
+        "startedAt",
+        "finishedAt",
+        "exitCode",
+        "progress",
+        "excerpt",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "NodeCapRunStatusResult2": {
+      "additionalProperties": false,
+      "description": "run.status@1 with the census of a restore (restore.execute@2).",
+      "properties": {
+        "excerpt": {
+          "description": "The engine output, redacted on the host, last lines only.",
+          "maxLength": 2048,
+          "type": "string",
+          "untrusted": true
+        },
+        "exitCode": {
+          "anyOf": [
+            {
+              "maximum": 255,
+              "minimum": -1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finishedAt": {
+          "anyOf": [
+            {
+              "description": "RFC 3339, UTC (Z).",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "found": {
+          "type": "boolean"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "census": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/NodeRestoreCensus"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "null when the run took none or could not finish it."
+                },
+                "checks": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "check": {
+                        "enum": [
+                          "recovery_target_reached",
+                          "probe_simple",
+                          "probe_extended",
+                          "amcheck",
+                          "row_counts",
+                          "fingerprint_inputs",
+                          "census"
+                        ],
+                        "type": "string"
+                      },
+                      "detail": {
+                        "anyOf": [
+                          {
+                            "description": "Redacted detail.",
+                            "maxLength": 512,
+                            "type": "string",
+                            "untrusted": true
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "outcome": {
+                        "enum": [
+                          "passed",
+                          "failed",
+                          "not_run",
+                          "error"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "check",
+                      "outcome",
+                      "detail"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 16,
+                  "type": "array"
+                },
+                "label": {
+                  "anyOf": [
+                    {
+                      "description": "The backup label or snapshot the run produced.",
+                      "maxLength": 128,
+                      "type": "string",
+                      "untrusted": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "phases": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "finishedAt": {
+                        "anyOf": [
+                          {
+                            "description": "RFC 3339, UTC (Z).",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "name": {
+                        "enum": [
+                          "restore",
+                          "recover",
+                          "verify",
+                          "stop"
+                        ],
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "enum": [
+                          "running",
+                          "passed",
+                          "failed"
+                        ],
+                        "type": "string"
+                      },
+                      "startedAt": {
+                        "description": "RFC 3339, UTC (Z).",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "startedAt",
+                      "finishedAt",
+                      "outcome"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "port": {
+                  "anyOf": [
+                    {
+                      "maximum": 55499,
+                      "minimum": 55400,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "recoveryReachedAt": {
+                  "anyOf": [
+                    {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "recoveryReachedLsn": {
+                  "anyOf": [
+                    {
+                      "pattern": "^[0-9A-F]{1,8}\\/[0-9A-F]{1,8}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "timeline": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "verifyErrors": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "label",
+                "verifyErrors",
+                "recoveryReachedLsn",
+                "recoveryReachedAt",
+                "timeline",
+                "port",
+                "checks",
+                "phases",
+                "census"
               ],
               "type": "object"
             },
@@ -6347,6 +6817,74 @@
       ],
       "type": "object"
     },
+    "NodeRestoreCensus": {
+      "additionalProperties": false,
+      "description": "What the restored cluster holds, counted by the node before the scratch cluster is stopped. Tables are ordinary and partitioned tables outside the system schemas, the schema of ExponetDB and the members of extensions. Numbers and database names only, never a value of a row.",
+      "properties": {
+        "databases": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "emptyTables": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "grants": {
+                "description": "Privileges granted on the counted tables, one per grantee and privilege.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "name": {
+                "description": "Database name.",
+                "maxLength": 63,
+                "type": "string",
+                "untrusted": true
+              },
+              "policies": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rows": {
+                "description": "Counted, not estimated: every row was read.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "tables": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "tables",
+              "emptyTables",
+              "rows",
+              "grants",
+              "policies"
+            ],
+            "type": "object"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "roles": {
+          "description": "Roles of the cluster, without the built-in ones.",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "roles",
+        "databases"
+      ],
+      "type": "object"
+    },
     "NodeRestoreTarget": {
       "additionalProperties": false,
       "properties": {
@@ -7297,6 +7835,24 @@
       "sealedFields": [],
       "settleSeconds": 95
     },
+    "restore.execute@2": {
+      "args": {
+        "$ref": "#/$defs/NodeCapRestoreExecuteArgs2"
+      },
+      "effectStep": "start_run",
+      "kind": "apply",
+      "major": 2,
+      "name": "restore.execute",
+      "path": "helper",
+      "reconcile": "observable",
+      "reloadStep": null,
+      "result": {
+        "$ref": "#/$defs/NodeCapRunStartedResult"
+      },
+      "runSeconds": 120,
+      "sealedFields": [],
+      "settleSeconds": 95
+    },
     "restore.prepare@1": {
       "args": {
         "$ref": "#/$defs/NodeCapRestorePrepareArgs"
@@ -7364,6 +7920,24 @@
       "reloadStep": null,
       "result": {
         "$ref": "#/$defs/NodeCapRunStatusResult"
+      },
+      "runSeconds": 300,
+      "sealedFields": [],
+      "settleSeconds": 95
+    },
+    "run.status@2": {
+      "args": {
+        "$ref": "#/$defs/NodeCapRunStatusArgs"
+      },
+      "effectStep": null,
+      "kind": "read",
+      "major": 2,
+      "name": "run.status",
+      "path": "helper",
+      "reconcile": "none",
+      "reloadStep": null,
+      "result": {
+        "$ref": "#/$defs/NodeCapRunStatusResult2"
       },
       "runSeconds": 300,
       "sealedFields": [],

@@ -500,6 +500,7 @@ describe('backup reads', () => {
     expect((await cli(['backup', 'runs', CLS])).stdout).toContain('No engine runs.')
     const drills = await cli(['drill', 'list', CLS])
     expect(drills.stdout).toContain('offline (attested)')
+    expect(drills.stdout).toMatch(/TABLES:\s+-/)
     expect(drills.stdout).toContain('15m 0s')
     expect((await cli(['restore', 'list', CLS])).stdout).toContain('No restores.')
   })

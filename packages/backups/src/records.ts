@@ -5,9 +5,11 @@ import type {
   Drill,
   EngineRun,
   Restore,
+  RestoreCounts,
   WalCoverage,
 } from '@exponetdb/contracts'
 import type { Queryable, Row } from '@exponetdb/control-store'
+import { DRILL_COUNTED } from './census.ts'
 import type {
   ArchiveFact,
   BackupFact,
@@ -231,6 +233,14 @@ function catalogOf(row: Row): CatalogRecord {
         state: row.text('verification_state') as BackupEntryView['verification']['state'],
         verifiedAt: iso(row.dateOrNull('verified_at')),
       },
+      ...(row.has('test_state')
+        ? {
+            restoreTest: {
+              state: (row.textOrNull('test_state') ?? 'never') as 'passed' | 'failed' | 'never',
+              at: iso(row.dateOrNull('test_at')),
+            },
+          }
+        : {}),
       divergence: row.text('divergence') as BackupEntryView['divergence'],
       firstSeenAt: row.date('first_seen_at').toISOString(),
       lastSeenAt: row.date('last_seen_at').toISOString(),
@@ -251,8 +261,15 @@ export async function listCatalog(
 ): Promise<{ readonly items: CatalogRecord[]; readonly more: boolean }> {
   const { rows } = await q.query(
     'backups.catalog.list',
-    `SELECT ${CATALOG_COLUMNS}, NULL::text AS wal_start
+    `SELECT ${CATALOG_COLUMNS}, NULL::text AS wal_start,
+            tested.outcome AS test_state, tested.finished_at AS test_at
        FROM backups.catalog c JOIN backups.repositories r USING (repository_id)
+       LEFT JOIN LATERAL (
+         SELECT d.outcome, d.finished_at
+           FROM backups.restores x JOIN backups.drills d ON d.restore_id = x.restore_id
+          WHERE x.backup_id = c.backup_id AND d.mode = 'control_plane'
+            AND (d.outcome = 'failed' OR (d.outcome = 'passed' AND ${DRILL_COUNTED}))
+          ORDER BY d.finished_at DESC NULLS LAST LIMIT 1) tested ON true
       WHERE r.cluster_id = $1
         AND ($2::timestamptz IS NULL OR (c.started_at, c.backup_id) < ($2::timestamptz, $3::text))
       ORDER BY c.started_at DESC, c.backup_id DESC
@@ -448,6 +465,11 @@ const RESTORE_COLUMNS = `restore_id, cluster_id, target_id, purpose, state, repo
   timeline, wal_from, wal_to, destination_kind, node_id, run_id, port, phases, checks, plan_id, operation_id,
   created_at, finished_at`
 
+function storedCounts(checks: unknown): RestoreCounts | null {
+  const item = (Array.isArray(checks) ? checks : []).find((k) => k?.check === 'census')
+  return (item?.counts as RestoreCounts | undefined) ?? null
+}
+
 function restoreOf(row: Row): RestoreView {
   const phases = row.json('phases')
   const checks = row.json('checks')
@@ -472,7 +494,11 @@ function restoreOf(row: Row): RestoreView {
       port: row.intOrNull('port'),
     },
     phases: (Array.isArray(phases) ? phases : []) as RestoreView['phases'],
-    checks: (Array.isArray(checks) ? checks : []) as RestoreView['checks'],
+    // The numbers are stored with the check that counted them and shown on their own.
+    checks: (Array.isArray(checks) ? checks : []).map(
+      ({ check, outcome, detail }) => ({ check, outcome, detail }) as RestoreView['checks'][number],
+    ),
+    counts: storedCounts(checks),
     planId: row.text('plan_id') as RestoreView['planId'],
     operationId: row.textOrNull('operation_id') as RestoreView['operationId'],
     createdAt: row.date('created_at').toISOString(),
@@ -519,6 +545,7 @@ function drillOf(row: Row): DrillView {
     mode: row.text('mode') as DrillView['mode'],
     outcome: row.text('outcome') as DrillView['outcome'],
     measuredRtoSeconds: row.intOrNull('measured_rto_seconds'),
+    counts: storedCounts(row.json('checks')),
     startedAt: iso(row.dateOrNull('started_at')),
     finishedAt: iso(row.dateOrNull('finished_at')),
   }
@@ -532,8 +559,9 @@ export async function listDrills(
   const { rows } = await q.query(
     'backups.drills.list',
     `SELECT drill_id, cluster_id, restore_id, repository_id, selection, mode, outcome, measured_rto_seconds,
-            started_at, finished_at
-       FROM backups.drills WHERE cluster_id = $1 AND ($2::text IS NULL OR drill_id < $2)
+            started_at, finished_at,
+            (SELECT x.checks FROM backups.restores x WHERE x.restore_id = d.restore_id) AS checks
+       FROM backups.drills d WHERE cluster_id = $1 AND ($2::text IS NULL OR drill_id < $2)
       ORDER BY drill_id DESC LIMIT $3`,
     [clusterId, page.before ?? null, page.limit + 1],
   )
@@ -653,7 +681,8 @@ export async function protectionFacts(
   }
   const { rows: drillRows } = await q.query(
     'backups.protection.drills',
-    `SELECT drill_id, mode, outcome, finished_at, measured_rto_seconds FROM backups.drills
+    `SELECT drill_id, mode, outcome, finished_at, measured_rto_seconds, ${DRILL_COUNTED} AS counted
+       FROM backups.drills d
       WHERE cluster_id = $1 ORDER BY created_at DESC LIMIT 200`,
     [clusterId],
   )
@@ -663,6 +692,7 @@ export async function protectionFacts(
     outcome: row.text('outcome') as DrillFact['outcome'],
     finishedAtMs: row.dateOrNull('finished_at')?.getTime() ?? null,
     measuredRtoSeconds: row.intOrNull('measured_rto_seconds'),
+    counted: row.bool('counted'),
   }))
   const policyRecord = await activePolicy(q, clusterId)
   const policy: PolicyFact | null =

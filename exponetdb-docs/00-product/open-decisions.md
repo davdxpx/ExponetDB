@@ -1935,7 +1935,9 @@ History:
 - **Status.** DECIDED on 2026-11-02 under the owner's delegation to the fix session of the
   verification campaign: (a) confirmed for `amcheck`, and S2-D2 answered: a drill may carry a
   data check (`rowCounts`, bounds per table, check `row_counts`), and one without it passes on
-  replay, probes and `amcheck` only and records `row_counts` as not configured; a replay that
+  replay, probes and `amcheck` only and records `row_counts` as not configured (superseded
+  on 2026-12-22 for the data check: every drill counts every table, check `census`,
+  [`restore.md` §3](../09-backups-and-restore/restore.md#3-execution-phases)); a replay that
   stops at the start of the newest archived segment fails the drill (VC-004). Found on
   2026-10-27 by the test campaign, TC-010 / D-02.
 - **Question.** The node's `amcheck` check reports `not_run` when a database of the
