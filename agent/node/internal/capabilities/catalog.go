@@ -60,9 +60,11 @@ func All(e *Env) []agent.Capability {
 		effect("backup.verify@1", "start_run", true, helperproto.OpBackupVerify),
 		effect("backup.expire@1", "start_run", true, helperproto.OpBackupExpire),
 		forwarded{u("run.status@1"), helperproto.OpRunStatus},
+		forwarded{u("run.status@2"), helperproto.OpRunStatus},
 		effect("run.cancel@1", "stop_run", false, helperproto.OpRunCancel),
 		mappedForward{m("restore.prepare@1", ""), helperproto.OpRestorePrepare},
 		effect("restore.execute@1", "start_run", true, helperproto.OpRestoreExecute),
+		effect("restore.execute@2", "start_run", true, helperproto.OpRestoreExecute),
 		effect("restore.verify@1", "start_run", false, helperproto.OpRestoreVerify),
 		effect("restore.discard@1", "remove_scratch", false, helperproto.OpRestoreDiscard),
 	}

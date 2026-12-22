@@ -66,7 +66,7 @@ Standard library only; no module downloads.
 
 The root helper answers the eleven backup and restore capabilities
 (ADR-0036 to ADR-0038; `internal/helper/ops_backup.go`): catalog reads
-(`backup.list@1` and `@2`, `backup.timers@1`, `restore.prepare@1`, `run.status@1`)
+(`backup.list@1` and `@2`, `backup.timers@1`, `restore.prepare@1`, `run.status@1` and `@2`)
 and the starts of supervised engine runs (`backup.run@1`, `backup.verify@1`,
 `backup.expire@1`, `restore.execute@1`, `restore.verify@1`), their cancel
 (`run.cancel@1`) and the scratch discard (`restore.discard@1`). A run is a

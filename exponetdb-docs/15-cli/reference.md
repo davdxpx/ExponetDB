@@ -170,13 +170,13 @@ exit codes are in [`README.md`](./README.md).
 | [`backup policy set`](#backup-policy-set) | remote | plan | Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication). |
 | [`backup refresh`](#backup-refresh) | remote | mutation | Read the engine catalog of every observed repository of a cluster through its node into the mirror. |
 | [`backup run`](#backup-run) | remote | plan | Plan a backup run into one repository (refused unless backup execution is activated and the repository allows runs). |
-| [`backup verify`](#backup-verify) | remote | mutation | Verify one backup with the engine’s verify command; it counts as verified only after the run passed. |
+| [`backup verify`](#backup-verify) | remote | mutation | Verify one backup with the engine’s verify command; its files count as checked only after the run passed. |
 | [`restore plan`](#restore-plan) | remote | plan | Plan a recovery of a target into a new cluster directory on a node (never in place); a person applies it with `plan apply`. |
 | [`restore list`](#restore-list) | remote | read | Restores of a cluster (drills and recoveries) with their phases and checks. |
 | [`restore discard`](#restore-discard) | remote | plan | Plan discarding a scratch restore: stop its temporary cluster and remove its directory on the node. |
 | [`restore runbook`](#restore-runbook) | remote | read | Write the offline restore runbook of a repository (plain POSIX shell, placeholders for every secret) to a new file. |
 | [`drill plan`](#drill-plan) | remote | plan | Plan a restore drill into scratch on a node: the latest backup, an older one, a random point in time, or a named backup or time. |
-| [`drill list`](#drill-list) | remote | read | Drills of a cluster with their outcome and measured duration. |
+| [`drill list`](#drill-list) | remote | read | Drills of a cluster with their outcome, the counted tables and rows, and the measured duration. |
 | [`drill record-offline`](#drill-record-offline) | remote | mutation | Record a drill you ran from the offline runbook with the Control Plane stopped: an attestation, shown as such. |
 | [`audit list`](#audit-list) | remote | read | Audit events, newest first (actors pseudonymous). |
 | [`audit show`](#audit-show) | remote | read | One audit event by id (searched newest first within the filters). |
@@ -3112,7 +3112,7 @@ Runs: against the server; effect: plan; action: `backup.run.plan`; scopes: `back
 
 ### backup verify
 
-Verify one backup with the engine’s verify command; it counts as verified only after the run passed.
+Verify one backup with the engine’s verify command; its files count as checked only after the run passed.
 
 An inline operation (low). Waits by default; exit 0 only when the verify passed.
 
@@ -3243,7 +3243,7 @@ exponetdb drill plan cls_01J… --repository bkr_01J… --selection pitr:2026-10
 
 ### drill list
 
-Drills of a cluster with their outcome and measured duration.
+Drills of a cluster with their outcome, the counted tables and rows, and the measured duration.
 
 A drill recorded from the offline runbook is an attestation and shows as such.
 
