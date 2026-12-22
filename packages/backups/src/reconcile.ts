@@ -1,11 +1,12 @@
+import type { CatalogReadReason } from '@exponetdb/contracts'
 import type { Queryable, Tx } from '@exponetdb/control-store'
 import { type JsonObject, newId } from '@exponetdb/kernel'
 
 /**
  * Reconciliation of the catalog mirror with the engine's own catalog
  * ([architecture.md §3](../../../exponetdb-docs/09-backups-and-restore/architecture.md#3-catalog), C-32).
- * The input is a node-signed `backup.list@1` result the worker already
- * judged (signature and schema). The engine is the truth: entries it lists
+ * The input is what node-signed `backup.list` results the worker already
+ * judged (signature and schema) hold (`listing.ts`). The engine is the truth: entries it lists
  * are inserted or refreshed; entries it no longer lists are marked
  * `missing_in_engine` (finding `backup_catalog_divergence`), never deleted
  * and never counted as protection. A stanza that names another
@@ -47,10 +48,15 @@ export interface ListResult {
     readonly id: string
     readonly min: string | null
     readonly max: string | null
-    /** VC-005: absent when the node could not list the archive. */
+    /** `backup.list@1`, VC-005: absent when the node could not list the archive. */
     readonly gapEnds?: readonly string[]
+    /** `backup.list@2`: every gap with the segments around it; absent like `gapEnds`. */
+    readonly gaps?: readonly { readonly from: string; readonly to: string }[]
   }[]
+  /** Something is missing from the list: nothing is marked as gone, and the list counts as stale. */
   readonly truncated: boolean
+  /** What is missing from it, when `truncated`. */
+  readonly incomplete?: CatalogReadReason
 }
 
 export interface ArchiveObservation {
@@ -65,6 +71,8 @@ export interface ReconcileInput {
   readonly clusterSystemIdentifier: string
   readonly jobId: string | null
   readonly result: ListResult
+  /** The node did not read the list: why, in the operation's words (`result` is then empty). */
+  readonly failure?: { readonly errorCode: string; readonly reason: string }
   readonly archive: ArchiveObservation | null
   readonly nowMs: number
 }
@@ -72,12 +80,21 @@ export interface ReconcileInput {
 export interface ReconcileOutcome {
   readonly outcome: 'ok' | 'partial' | 'failed'
   readonly errorCode: string | null
-  /** Why the repository was not mirrored (VC-061): `repository_missing`, `repository_unreadable`, `identity_mismatch`. */
+  /**
+   * Why the repository was not mirrored (VC-061: `repository_missing`, `repository_unreadable`,
+   * `identity_mismatch`, or the node's failure), or what is missing from a partial list.
+   */
   readonly reason?: string
   readonly entries: number
   readonly inserted: number
   readonly missing: number
 }
+
+/** The reasons that say something about the repository itself (VC-061). */
+export const REPOSITORY_STATES: ReadonlySet<string> = new Set([
+  'repository_missing',
+  'repository_unreadable',
+])
 
 const SEGMENT = /^[0-9A-F]{24}$/
 const LSN = /^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$/
@@ -162,7 +179,7 @@ async function resolve(tx: Tx, clusterId: string, code: string, key: string): Pr
   )
 }
 
-/** Folds one judged `backup.list@1` result into the mirror, in the caller's (worker) transaction. */
+/** Folds one judged `backup.list` reading into the mirror, in the caller's (worker) transaction. */
 export async function reconcileCatalog(tx: Tx, input: ReconcileInput): Promise<ReconcileOutcome> {
   const { repositoryId, clusterId, result, nowMs } = input
   const reconciliationId = newId('smp', nowMs)
@@ -190,7 +207,8 @@ export async function reconcileCatalog(tx: Tx, input: ReconcileInput): Promise<R
     await tx.query(
       'backups.repositories.observed',
       `UPDATE backups.repositories
-          SET observed = coalesce($2::jsonb, observed), observed_at = now(), reconciled_at = now(),
+          SET observed = coalesce($2::jsonb, observed, '{}'::jsonb) || jsonb_build_object('reason', $7::text, 'reconciliationId', $8::text),
+              observed_at = now(), reconciled_at = now(),
               reconciliation_outcome = $3, reconciliation_error = $4,
               observed_engine_version = coalesce($5, observed_engine_version), engine_advisory = $6,
               state = CASE WHEN $3 = 'failed' THEN 'degraded'
@@ -203,6 +221,8 @@ export async function reconcileCatalog(tx: Tx, input: ReconcileInput): Promise<R
         outcome.errorCode,
         result.engineVersion,
         advisory,
+        outcome.reason ?? null,
+        reconciliationId,
       ],
     )
     if (advisory === 'none') {
@@ -226,10 +246,38 @@ export async function reconcileCatalog(tx: Tx, input: ReconcileInput): Promise<R
     return outcome
   }
 
-  if (input.engine === 'pgbackrest') {
+  const failure = input.failure
+  if (failure !== undefined && !REPOSITORY_STATES.has(failure.reason)) {
+    // The node failed, not the repository: say so, and claim nothing about the repository.
+    await finding(
+      tx,
+      clusterId,
+      'backup_repository_unreadable',
+      'critical',
+      key('backup_repository_unreadable'),
+      'The list of the repository was not read, because the node did not answer as asked; whether its backups are in order is unknown until it is read again.',
+      { repositoryId, status: 'not_read', reason: failure.reason },
+      nowMs,
+    )
+    return record(
+      {
+        outcome: 'failed',
+        errorCode: failure.errorCode,
+        reason: failure.reason,
+        entries: 0,
+        inserted: 0,
+        missing: 0,
+      },
+      null,
+    )
+  }
+  if (input.engine === 'pgbackrest' || failure !== undefined) {
     const stanza = result.stanza
     if (stanza === null || stanza.status !== 'ok') {
-      const reason = stanza?.status === 'missing' ? 'repository_missing' : 'repository_unreadable'
+      const reason =
+        stanza?.status === 'missing' || failure?.reason === 'repository_missing'
+          ? 'repository_missing'
+          : 'repository_unreadable'
       await finding(
         tx,
         clusterId,
@@ -385,19 +433,20 @@ export async function reconcileCatalog(tx: Tx, input: ReconcileInput): Promise<R
       archivedAtMs <= nowMs + FUTURE_TOLERANCE_MS
         ? archived.lastArchivedAt
         : null
-    // VC-005: where the archive resumes after missing segments, as the node listed it, the newest
-    // 64 (the holes newer backups depend on). A listing the node could not make (no gapEnds) keeps
-    // the holes known before and adds an `unlisted` end at the newest segment: nothing before it
-    // is proven continuous, also on a first listing (VC-005 review).
-    const gaps =
-      a.gapEnds === undefined
-        ? null
-        : JSON.stringify(
-            a.gapEnds
-              .filter((end) => SEGMENT.test(end) && segmentTimeline(end) === timeline)
-              .slice(-64)
-              .map((end) => ({ to: end })),
-          )
+    // VC-005: where the archive resumes after missing segments, as the node listed it: every gap of
+    // backup.list@2, or the newest 64 gap ends of backup.list@1 (the holes newer backups depend
+    // on). A listing the node could not make keeps the holes known before and adds an `unlisted`
+    // end at the newest segment: nothing before it is proven continuous, also on a first listing
+    // (VC-005 review).
+    const ofTimeline = (end: string) => SEGMENT.test(end) && segmentTimeline(end) === timeline
+    const found =
+      // A start on another timeline is left out, never the gap.
+      a.gaps?.filter((g) => ofTimeline(g.to)).map((g) => (ofTimeline(g.from) ? g : { to: g.to })) ??
+      a.gapEnds
+        ?.filter(ofTimeline)
+        .slice(-64)
+        .map((to) => ({ to }))
+    const gaps = found === undefined ? null : JSON.stringify(found)
     const unlisted = JSON.stringify(max === null ? [] : [{ to: max, unlisted: true }])
     await tx.query(
       'backups.wal_coverage.upsert',
@@ -429,13 +478,19 @@ export async function reconcileCatalog(tx: Tx, input: ReconcileInput): Promise<R
       result.stanza === null
         ? null
         : { status: result.stanza.status, cipher: result.stanza.cipher },
-    backups: result.backups.slice(0, 500).map((b) => ({ label: b.label, walStart: b.walStart })),
+    // The newest 500 (the column holds 64 KiB): the oldest of a longer list are offered for no
+    // point in time, never the newest. Engines list the oldest first.
+    backups: [...result.backups]
+      .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
+      .slice(-500)
+      .map((b) => ({ label: b.label, walStart: b.walStart })),
     truncated: result.truncated,
   }
   return record(
     {
       outcome: result.truncated ? 'partial' : 'ok',
       errorCode: null,
+      ...(result.truncated ? { reason: result.incomplete ?? 'entries_not_understood' } : {}),
       entries: result.backups.length,
       inserted,
       missing,

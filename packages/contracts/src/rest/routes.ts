@@ -3177,7 +3177,7 @@ const BACKUP_ROUTES: readonly RouteContract[] = [
     method: 'post',
     path: '/clusters/{clusterId}/backups/refresh',
     summary:
-      'Read the engine catalog of every observed repository of the cluster through its node (backup.list@1) into the mirror.',
+      'Read the engine catalog of every observed repository of the cluster through its node (backup.list) into the mirror.',
     action: 'backup.catalog.refresh',
     pathParams: clusterParams,
     body: z.strictObject({}),

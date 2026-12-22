@@ -317,7 +317,9 @@ export const backupCommands: readonly CommandSpec[] = [
           r.ownership,
           r.state,
           r.lockCapability === 'proven' ? 'proven' : 'not proven',
-          r.reconciledAt === null ? 'never' : ago(r.reconciledAt, now),
+          r.reconciledAt === null
+            ? 'never'
+            : `${ago(r.reconciledAt, now)}${r.incompleteReason === undefined ? '' : ` (incomplete: ${r.incompleteReason})`}`,
         ]),
         empty: 'No repositories.',
       },
@@ -335,7 +337,7 @@ export const backupCommands: readonly CommandSpec[] = [
           String(w.timeline),
           `${w.from.lsn} ${dash(w.from.at)}`,
           `${w.to.lsn} ${dash(w.to.at)}`,
-          String(w.gaps.length),
+          String(w.gapCount ?? w.gaps.length),
         ]),
         empty: 'No WAL coverage observed.',
       },
@@ -407,7 +409,7 @@ export const backupCommands: readonly CommandSpec[] = [
           r.engineVersion.advisory,
           r.reconciliation === null
             ? 'never'
-            : `${r.reconciliation.outcome} ${ago(r.reconciliation.at, now)}`,
+            : `${r.reconciliation.outcome} ${ago(r.reconciliation.at, now)}${typeof r.reconciliation.reason === 'string' ? ` (${r.reconciliation.reason})` : ''}`,
           locationText(r),
         ]),
         empty: 'No repositories.',
@@ -665,7 +667,7 @@ export const backupCommands: readonly CommandSpec[] = [
     summary:
       'Read the engine catalog of every observed repository of a cluster through its node into the mirror.',
     description:
-      'An inline operation (low): the node runs backup.list@1 and the mirror is reconciled. Waits by default; exit 0 only when it succeeded.',
+      'An inline operation (low): the node reads the whole list (backup.list) and the mirror is reconciled. Waits by default; exit 0 only when it succeeded.',
     group: 'backup',
     args: [CLUSTER_ARG],
     flags: WAIT_FLAGS,

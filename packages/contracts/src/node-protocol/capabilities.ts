@@ -1277,35 +1277,35 @@ const StartedRunResult = z
 const BackupListArgs = z
   .strictObject({ cluster: ClusterRefSchema, repository: BackupRepositoryRefSchema })
   .meta({ id: 'NodeCapBackupListArgs' })
+/** The stanza as `backup.list` states it (both majors). */
+const BackupListStanza = z
+  .strictObject({
+    status: z.enum(['ok', 'missing', 'error']),
+    message: untrustedText(256, 'The engine status text (redacted on the host).'),
+    systemIdentifier: SystemIdentifierSchema.nullable(),
+    cipher: z.enum(['aes-256-cbc', 'none', 'unknown']),
+  })
+  .nullable()
+  .meta({ description: 'pgBackRest only.' })
+/** One backup of the engine's catalog (both majors of `backup.list`). */
+const BackupListEntry = z.strictObject({
+  label: untrustedText(128, 'pgBackRest label or restic snapshot id.'),
+  kind: z.enum(['full', 'differential', 'incremental', 'logical']),
+  startedAt: TimestampSchema,
+  finishedAt: TimestampSchema.nullable(),
+  lsnStart: LsnSchema.nullable(),
+  lsnStop: LsnSchema.nullable(),
+  walStart: untrustedText(24, 'First WAL segment.').nullable(),
+  sizeBytes: BytesSchema.nullable(),
+  repositorySizeBytes: BytesSchema.nullable(),
+  postgresMajor: z.int().min(9).max(99).nullable(),
+  error: z.boolean(),
+})
 const BackupListResult = z
   .strictObject({
     engineVersion: untrustedText(32, 'Engine version of the node.').nullable(),
-    stanza: z
-      .strictObject({
-        status: z.enum(['ok', 'missing', 'error']),
-        message: untrustedText(256, 'The engine status text (redacted on the host).'),
-        systemIdentifier: SystemIdentifierSchema.nullable(),
-        cipher: z.enum(['aes-256-cbc', 'none', 'unknown']),
-      })
-      .nullable()
-      .meta({ description: 'pgBackRest only.' }),
-    backups: z
-      .array(
-        z.strictObject({
-          label: untrustedText(128, 'pgBackRest label or restic snapshot id.'),
-          kind: z.enum(['full', 'differential', 'incremental', 'logical']),
-          startedAt: TimestampSchema,
-          finishedAt: TimestampSchema.nullable(),
-          lsnStart: LsnSchema.nullable(),
-          lsnStop: LsnSchema.nullable(),
-          walStart: untrustedText(24, 'First WAL segment.').nullable(),
-          sizeBytes: BytesSchema.nullable(),
-          repositorySizeBytes: BytesSchema.nullable(),
-          postgresMajor: z.int().min(9).max(99).nullable(),
-          error: z.boolean(),
-        }),
-      )
-      .max(1000),
+    stanza: BackupListStanza,
+    backups: z.array(BackupListEntry).max(1000),
     archive: z
       .array(
         z.strictObject({
@@ -1326,6 +1326,62 @@ const BackupListResult = z
     truncated: z.boolean(),
   })
   .meta({ id: 'NodeCapBackupListResult' })
+
+/** How much of a list one `backup.list@2` result holds; the Control Plane asks for the rest. */
+export const BACKUP_LIST_PAGE = { backups: 500, gaps: 2000 } as const
+/**
+ * `backup.list@2`: the same catalog in pages, so a list is complete however many backups and WAL
+ * gaps there are. `@1` stays for a node that does not offer `@2` yet: it holds at most 1000
+ * backups and 64 gaps per archive and says only `truncated`, never of what.
+ */
+const BackupListArgs2 = z
+  .strictObject({
+    cluster: ClusterRefSchema,
+    repository: BackupRepositoryRefSchema,
+    backupOffset: z.int().min(0).max(1_000_000),
+    gapOffset: z.int().min(0).max(10_000_000),
+  })
+  .meta({ id: 'NodeCapBackupListArgs2' })
+const BackupListResult2 = z
+  .strictObject({
+    engineVersion: untrustedText(32, 'Engine version of the node.').nullable(),
+    stanza: BackupListStanza,
+    catalogDigest: Sha256DigestSchema.meta({
+      description:
+        'Over the whole list (backups, archive ids, gaps), not the page: pages with another digest belong to another state of the repository. The newest segment is left out, because it moves with every archived segment.',
+    }),
+    backupsTotal: CountSchema,
+    gapsTotal: CountSchema,
+    unreadBackups: CountSchema.meta({
+      description:
+        'Entries the engine lists that the agent could not read (an unknown kind, label or time); they are in no page.',
+    }),
+    unreadArchives: CountSchema.meta({ description: 'Archive ids beyond the ones in `archive`.' }),
+    backups: z.array(BackupListEntry).max(BACKUP_LIST_PAGE.backups),
+    archive: z
+      .array(
+        z.strictObject({
+          id: untrustedText(32, 'Archive id (major-version and history id).'),
+          min: untrustedText(24, 'Oldest WAL segment.').nullable(),
+          max: untrustedText(24, 'Newest WAL segment.').nullable(),
+          listed: z.boolean().meta({
+            description:
+              'Whether the node could list the segments; without it the archive is not proven continuous.',
+          }),
+        }),
+      )
+      .max(64),
+    gaps: z
+      .array(
+        z.strictObject({
+          archiveId: untrustedText(32, 'The archive id with the gap.'),
+          before: untrustedText(24, 'The last segment present before the missing ones.'),
+          after: untrustedText(24, 'The first segment present after the missing ones.'),
+        }),
+      )
+      .max(BACKUP_LIST_PAGE.gaps),
+  })
+  .meta({ id: 'NodeCapBackupListResult2' })
 
 const BackupTimersArgs = z.strictObject({}).meta({ id: 'NodeCapBackupTimersArgs' })
 const BackupTimersResult = z
@@ -1902,6 +1958,10 @@ export const NODE_CAPABILITIES = {
   // run's outcome is stated by the run.status@1 job that observes it.
   'backup.list@1': capability('backup.list', 'read', 'helper', BackupListArgs, BackupListResult, {
     runSeconds: 300,
+  }),
+  'backup.list@2': capability('backup.list', 'read', 'helper', BackupListArgs2, BackupListResult2, {
+    runSeconds: 300,
+    major: 2,
   }),
   'backup.timers@1': capability(
     'backup.timers',

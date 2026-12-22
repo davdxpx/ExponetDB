@@ -60,6 +60,29 @@ export type ExecutionOutcome =
       readonly detail?: JsonObject
     }
 
+/** Not applied, with the catalog code (and `detail.reason`) that says why. */
+export type NotApplied = Extract<ExecutionOutcome, object>
+
+/** What reconciliation found; `unknown` needs a person. */
+export type ReconcileOutcome =
+  | 'applied'
+  | 'partially_applied'
+  | 'not_applied'
+  | 'unknown'
+  | NotApplied
+  | { readonly outcome: 'unknown'; readonly reason: string }
+
+/**
+ * What a kind's verification found. With a `reason` (a fixed snake_case token, error-model.md
+ * §4.2) the operation shows that reason's own next step beside the code.
+ */
+export type VerificationResult =
+  | 'passed'
+  | 'failed'
+  | 'partial'
+  | 'error'
+  | { readonly outcome: 'failed' | 'partial' | 'error'; readonly reason: string }
+
 export interface OperationKind {
   readonly kind: string
   readonly version: number
@@ -97,14 +120,12 @@ export interface OperationKind {
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly ChangedBinding[]>
   execute(ctx: ExecutionContext): Promise<ExecutionOutcome>
-  verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'>
+  verify(ctx: ExecutionContext): Promise<VerificationResult>
   /**
    * After a lost worker: what really happened? Never re-executes. `partially_applied` when only
    * part of the plan's work is there (STB-13), so the outcome is never overstated.
    */
-  reconcile(
-    ctx: ExecutionContext,
-  ): Promise<'applied' | 'partially_applied' | 'not_applied' | 'unknown'>
+  reconcile(ctx: ExecutionContext): Promise<ReconcileOutcome>
   /** Optional summary of the plan content for audit `changes` (never secrets, never SQL text). */
   auditSummary?(plan: PlanRecord): JsonObject
 }

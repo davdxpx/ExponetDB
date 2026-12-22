@@ -305,7 +305,7 @@ func TestCatalogCoversTheContract(t *testing.T) {
 		"cpu.stats@1", "service.status@1", "log.inspect@2", "wal.status@1", "wal.archive_status@1", "packages.audit@1",
 		"packages.plan_update@1",
 		// Wave 9 Part B (ADR-0037).
-		"backup.list@1", "backup.timers@1", "backup.run@1", "backup.verify@1", "backup.expire@1", "run.status@1",
+		"backup.list@1", "backup.list@2", "backup.timers@1", "backup.run@1", "backup.verify@1", "backup.expire@1", "run.status@1",
 		"run.cancel@1", "restore.prepare@1", "restore.execute@1", "restore.verify@1", "restore.discard@1"} {
 		if !have[key] {
 			t.Errorf("%s is not implemented", key)

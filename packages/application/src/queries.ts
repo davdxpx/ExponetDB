@@ -250,7 +250,7 @@ export class QueryUseCases {
     caller: CallerLike,
     target: TargetRecord,
     parties: ReadParties,
-  ): Promise<readonly string[]> {
+  ): Promise<{ readonly sensitiveColumns: readonly string[]; readonly restricted: boolean }> {
     const context = this.#h.policy()
     if (context === undefined) throw new DiagnosticsError('CONTROL_PLANE_DEGRADED')
     const decision = await evaluateRegistryPolicy(this.#h.store, context, {
@@ -277,17 +277,20 @@ export class QueryUseCases {
       throw error
     }
     const sensitive = rule.facts['sensitiveColumns']
-    return Array.isArray(sensitive)
-      ? sensitive.filter((c): c is string => typeof c === 'string')
-      : []
+    return {
+      sensitiveColumns: Array.isArray(sensitive)
+        ? sensitive.filter((c): c is string => typeof c === 'string')
+        : [],
+      restricted: rule.facts['restricted'] !== false,
+    }
   }
 
   /**
    * Whether this caller may read row values of this target as `sql_query` would (D-MIG-5,
    * review REV-MIG round 2): the `query.run` authorization (permission and `data.read:<tier>`
    * scope, a restricted grant's targets) and an allowing `data.read` rule (OD-13 (a):
-   * `humans_only` on production by default). A target with columns marked sensitive is never
-   * readable this way: a free-text value cannot be attributed to a column, so the masking could
+   * `humans_only` on production by default). A target with columns marked sensitive, or one an agent
+   * reads restricted to granted columns, is never readable this way: a free-text value cannot be attributed to a column, so the masking could
    * not be applied. No side effect: nothing is audited, nothing thrown; anything unknown is `false`.
    */
   async rowsReadable(caller: CallerLike, target: TargetRecord): Promise<boolean> {
@@ -317,7 +320,7 @@ export class QueryUseCases {
     const rule = decision.rules.find((r) => r.id === 'data.read')
     if (rule === undefined || decision.decision !== 'allow' || rule.result !== 'pass') return false
     const sensitive = rule.facts['sensitiveColumns']
-    return !(Array.isArray(sensitive) && sensitive.length > 0)
+    return rule.facts['restricted'] === false && !(Array.isArray(sensitive) && sensitive.length > 0)
   }
 
   /** The `data.read` audit event; it must be written before anything is returned. */
@@ -361,7 +364,7 @@ export class QueryUseCases {
       )
     }
     const parties = this.#h.parties(caller)
-    const sensitiveColumns = await this.#policy(action, caller, target, parties)
+    const { sensitiveColumns, restricted } = await this.#policy(action, caller, target, parties)
     const callerClass = callerClassOf(parties)
     const caps = READ_CAPS[callerClass]
     const queryId = body.queryId ?? newId('qry', this.#h.clock.nowMs())
@@ -418,6 +421,7 @@ export class QueryUseCases {
       statementTimeoutMs: caps.statementTimeoutMs,
       analyze: body.analyze,
       sensitiveColumns,
+      restricted,
       requestId: options.requestId,
     }
     // Refused before it entered the lane (bounds, no worker, a reused id): not a read, no audit.

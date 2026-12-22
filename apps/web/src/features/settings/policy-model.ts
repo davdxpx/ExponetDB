@@ -13,7 +13,13 @@ export type Setting = PolicyRule['settings'][number]
 type Json = PolicyRule['defaults'][string]
 
 export const DATA_READ_RULE = 'data.read'
-export const DATA_READ_MODES = ['by_tier', 'enabled', 'humans_only', 'disabled'] as const
+export const DATA_READ_MODES = [
+  'by_tier',
+  'enabled',
+  'agents_restricted',
+  'humans_only',
+  'disabled',
+] as const
 export type DataReadMode = (typeof DATA_READ_MODES)[number]
 
 export function isDataReadMode(value: unknown): value is DataReadMode {
@@ -60,6 +66,7 @@ export function targetParams(rule: PolicyRule, targetId: string): Readonly<Recor
 const MODE_TEXT: Readonly<Record<DataReadMode, MessageKey>> = {
   by_tier: 'settings.policies.dataRead.mode.by_tier',
   enabled: 'settings.policies.dataRead.mode.enabled',
+  agents_restricted: 'settings.policies.dataRead.mode.agents_restricted',
   humans_only: 'settings.policies.dataRead.mode.humans_only',
   disabled: 'settings.policies.dataRead.mode.disabled',
 }
@@ -67,6 +74,7 @@ const MODE_TEXT: Readonly<Record<DataReadMode, MessageKey>> = {
 const MODE_LABEL: Readonly<Record<DataReadMode, MessageKey>> = {
   by_tier: 'settings.policies.dataRead.label.by_tier',
   enabled: 'settings.policies.dataRead.label.enabled',
+  agents_restricted: 'settings.policies.dataRead.label.agents_restricted',
   humans_only: 'settings.policies.dataRead.label.humans_only',
   disabled: 'settings.policies.dataRead.label.disabled',
 }
@@ -94,6 +102,11 @@ export function modeByTier(mode: DataReadMode): {
       return {
         prod: t('settings.policies.dataRead.who.all'),
         nonprod: t('settings.policies.dataRead.who.all'),
+      }
+    case 'agents_restricted':
+      return {
+        prod: t('settings.policies.dataRead.who.agentsRestricted'),
+        nonprod: t('settings.policies.dataRead.who.agentsRestricted'),
       }
     case 'humans_only':
       return {

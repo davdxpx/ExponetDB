@@ -4877,6 +4877,27 @@
                       "failed"
                     ],
                     "type": "string"
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {
+                        "description": "Why the last catalog read is not complete; backups_over_limit and wal_gaps_over_limit: the node agent is older and answers with a capped list (update it).",
+                        "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                        "type": "string",
+                        "x-extensible-enum": [
+                          "entries_not_understood",
+                          "too_many_archives",
+                          "list_changed_while_read",
+                          "list_too_long",
+                          "archives_over_limit",
+                          "backups_over_limit",
+                          "wal_gaps_over_limit"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -5216,7 +5237,6 @@
         "type": "string"
       },
       "BackupRepositorySummary": {
-        "description": "No location, credential or key.",
         "properties": {
           "engine": {
             "$ref": "#/components/schemas/BackupEngine"
@@ -5224,6 +5244,10 @@
           "id": {
             "description": "bkr_ id (ULID).",
             "pattern": "^bkr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "incompleteReason": {
+            "maxLength": 64,
             "type": "string"
           },
           "layer": {
@@ -12193,6 +12217,7 @@
           "packages.plan_update@1",
           "agent.diagnostics@2",
           "backup.list@1",
+          "backup.list@2",
           "backup.timers@1",
           "run.status@1",
           "restore.prepare@1"
@@ -29224,6 +29249,11 @@
             ],
             "type": "object"
           },
+          "gapCount": {
+            "maximum": 10000000,
+            "minimum": 0,
+            "type": "integer"
+          },
           "gaps": {
             "items": {
               "properties": {
@@ -33384,7 +33414,7 @@
             "session": []
           }
         ],
-        "summary": "Read the engine catalog of every observed repository of the cluster through its node (backup.list@1) into the mirror.",
+        "summary": "Read the engine catalog of every observed repository of the cluster through its node (backup.list) into the mirror.",
         "tags": [
           "clusters"
         ],

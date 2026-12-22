@@ -2558,7 +2558,7 @@ export const ACTIONS = {
     {
       tierSemantics: 'subject_max',
       wave: '9',
-      basis: 'architecture.md §3: the mirror is refreshed by backup.list@1',
+      basis: 'architecture.md §3: the mirror is refreshed by backup.list',
     },
   ),
   'backup.run.plan': record(

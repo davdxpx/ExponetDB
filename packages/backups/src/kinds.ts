@@ -9,6 +9,8 @@ import {
   judgedEnd,
   mapCluster,
   NodeError,
+  nodeFailureReason,
+  offeredCapabilities,
   outcomeOf,
   READ_JOB_SECONDS,
   type RunnerDeps,
@@ -21,8 +23,11 @@ import {
   type ChangedBinding,
   type ExecutionContext,
   type ExecutionOutcome,
+  type NotApplied,
   type OperationKind,
   type PlanRecord,
+  type ReconcileOutcome,
+  type VerificationResult,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
 import { Body, ContentInvalid, RegistryKind, type RegistryKindDeps } from '@exponetdb/registry'
@@ -32,8 +37,9 @@ import {
   requireRestoreExecution,
 } from './activation.ts'
 import { BackupError } from './errors.ts'
+import { readListing } from './listing.ts'
 import { PGBACKREST_LABEL, RUN_CAPABILITIES } from './plans.ts'
-import { type ListResult, latestArchive, reconcileCatalog } from './reconcile.ts'
+import { latestArchive, REPOSITORY_STATES, reconcileCatalog } from './reconcile.ts'
 import { getRepository, segmentLsn } from './records.ts'
 
 /**
@@ -701,10 +707,7 @@ abstract class RunKind implements OperationKind {
     }
   }
 
-  /**
-   * One `run.status@1` read, recorded in the run row (node-signed): the run's state, its exit
-   * code, progress and outcome. Undefined when the node could not be asked.
-   */
+  /** One `run.status@1` read; undefined when the node could not be asked. */
   protected async statusOnce(
     ctx: ExecutionContext,
     runId: string,
@@ -712,7 +715,14 @@ abstract class RunKind implements OperationKind {
     startArgsHash: string,
   ): Promise<JsonObject | undefined> {
     const end = await this.job(ctx, 'run.status@1', { runId, startJobId, startArgsHash })
-    if (end.end !== 'succeeded') return undefined
+    return end.end === 'succeeded' ? this.recordStatus(runId, end) : undefined
+  }
+
+  /** Records a `run.status@1` answer in the run row (node-signed): state, exit code, progress, outcome. */
+  protected async recordStatus(
+    runId: string,
+    end: { readonly result: JsonObject },
+  ): Promise<JsonObject> {
     const status = end.result
     const state = String(status['state'])
     await this.d.store.query(
@@ -740,14 +750,14 @@ abstract class RunKind implements OperationKind {
     return status
   }
 
-  abstract verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'>
+  abstract verify(ctx: ExecutionContext): Promise<VerificationResult>
 
   /**
    * After a lost worker: the start job's own statement decides; an unknown
    * start is settled and the node's run record is asked (`run.status@1`
    * with no record means it never started). Never starts the run again.
    */
-  async reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'> {
+  async reconcile(ctx: ExecutionContext): Promise<ReconcileOutcome> {
     const { capability } = this.start()
     const runId = Body.content(ctx.plan).text('runId')
     const { rows } = await this.d.store.query(
@@ -789,14 +799,20 @@ abstract class RunKind implements OperationKind {
     if (outcome !== 'unknown') {
       await this.settleRow(runId, 'failed', 'NODE_CAPABILITY_FAILED')
       await this.failed(Body.content(ctx.plan), 'not_applied')
-      return 'not_applied'
+      return notStarted(end, capability)
     }
     // The start's own statement is lost: the node's run record decides (never a second start).
-    const status = await this.statusOnce(ctx, runId, jobId, argsHash)
-    if (status === undefined) return 'unknown'
+    const asked = await this.job(ctx, 'run.status@1', {
+      runId,
+      startJobId: jobId,
+      startArgsHash: argsHash,
+    })
+    // What has to be repaired before the node can be asked again.
+    if (asked.end !== 'succeeded') return { outcome: 'unknown', reason: nodeFailureReason(asked) }
+    const status = await this.recordStatus(runId, asked)
     if (status['state'] === 'not_found') {
       await this.failed(Body.content(ctx.plan), 'not_applied')
-      return 'not_applied'
+      return notStarted(end, capability)
     }
     return 'applied'
   }
@@ -847,7 +863,7 @@ export class BackupRunKind extends RunKind {
     }
   }
 
-  async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
+  async verify(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
     const status = await this.observe(ctx, c)
     if (status === 'aborted') return 'error'
@@ -856,7 +872,7 @@ export class BackupRunKind extends RunKind {
     if (typeof label !== 'string') return 'failed'
     // A run that exited 0 is not a backup: the engine's catalog must list it (architecture.md §6).
     const listed = await refreshRepository(this.d, ctx, c, (cap, args) => this.job(ctx, cap, args))
-    if (listed !== 'ok') return 'error'
+    if (listed !== 'ok') return { outcome: 'error', reason: 'backup_list_not_read' }
     const { rows } = await this.d.store.query(
       'backups.kind.run.listed',
       `SELECT c.size_bytes, c.kind,
@@ -966,14 +982,23 @@ export class BackupVerifyKind extends RunKind {
   }
 }
 
-/** The helper's refusals that name the repository's state (VC-061). */
-const REPOSITORY_REASONS = new Set(['repository_missing', 'repository_unreadable'])
+/** A run the node proves was never started: not applied, and why. */
+function notStarted(end: JobEnd, capability: NodeCapabilityKey): NotApplied | 'not_applied' {
+  const outcome = repositoryOutcome(outcomeOf(end, capability) ?? 'unknown')
+  return typeof outcome === 'object' || outcome === 'not_applied'
+    ? outcome
+    : {
+        outcome: 'not_applied',
+        errorCode: 'NODE_CAPABILITY_FAILED',
+        detail: { capability, jobId: end.jobId, reason: nodeFailureReason(end) },
+      }
+}
 
 /** A node failure that names the repository's state is the repository's code (VC-061). */
 function repositoryOutcome(outcome: ExecutionOutcome): ExecutionOutcome {
   if (typeof outcome !== 'object' || outcome.errorCode !== 'NODE_CAPABILITY_FAILED') return outcome
   const reason = outcome.detail?.['reason']
-  return typeof reason === 'string' && REPOSITORY_REASONS.has(reason)
+  return typeof reason === 'string' && REPOSITORY_STATES.has(reason)
     ? { ...outcome, errorCode: 'BACKUP_REPOSITORY_UNAVAILABLE' }
     : outcome
 }
@@ -1025,8 +1050,16 @@ export async function refreshRepository(
       repoIndex: repo.repoIndex,
     },
   }
-  const end = await job('backup.list@1', args)
-  if (end.end !== 'succeeded') {
+  // By the last hello, also while the node is silent: an agent that pages is never read as one that caps.
+  const offered = await offeredCapabilities(d.store, c.text('nodeId'))
+  const listing = await readListing(job, args, offered.has('backup.list@2'))
+  if (!listing.ok) {
+    const { end } = listing
+    const outcome = repositoryOutcome(outcomeOf(end, listing.capability) ?? 'unknown')
+    const failure = {
+      errorCode: typeof outcome === 'object' ? outcome.errorCode : 'NODE_CAPABILITY_FAILED',
+      reason: nodeFailureReason(end),
+    }
     await d.store.transaction('backups.kind.refresh.failed', (tx) =>
       reconcileCatalog(tx, {
         repositoryId,
@@ -1041,36 +1074,33 @@ export async function refreshRepository(
           archive: [],
           truncated: false,
         },
+        failure,
         archive: null,
         nowMs: d.clock.nowMs(),
       }),
     )
-    const failure = repositoryOutcome(outcomeOf(end, 'backup.list@1') ?? 'unknown')
-    const reason = typeof failure === 'object' ? failure.detail?.['reason'] : undefined
-    return {
-      repositoryId,
-      errorCode: typeof failure === 'object' ? failure.errorCode : 'NODE_CAPABILITY_FAILED',
-      reason: typeof reason === 'string' ? reason : 'not_read',
-    }
+    return { repositoryId, ...failure }
   }
   const archive = await latestArchive(d.store, repo.clusterId)
   const outcome = await d.store.transaction('backups.kind.refresh.reconcile', async (tx) => {
-    await recordObservation(tx, {
-      jobId: end.jobId,
-      nodeId: c.text('nodeId'),
-      clusterId: repo.clusterId,
-      capability: 'backup.list@1',
-      argsHash: argsHashOf(args),
-      operationId: ctx.operationId,
-      result: end.result,
-    })
+    for (const read of listing.jobs) {
+      await recordObservation(tx, {
+        jobId: read.jobId,
+        nodeId: c.text('nodeId'),
+        clusterId: repo.clusterId,
+        capability: read.capability,
+        argsHash: argsHashOf(read.args),
+        operationId: ctx.operationId,
+        result: read.result,
+      })
+    }
     return reconcileCatalog(tx, {
       repositoryId,
       clusterId: repo.clusterId,
       engine: repo.engine,
       clusterSystemIdentifier: c.text('systemIdentifier'),
-      jobId: end.jobId,
-      result: end.result as unknown as ListResult,
+      jobId: listing.jobs[listing.jobs.length - 1]?.jobId ?? null,
+      result: listing.result,
       archive,
       nowMs: d.clock.nowMs(),
     })
@@ -1160,7 +1190,8 @@ export class CatalogRefreshKind implements OperationKind {
     return {
       outcome: 'not_applied',
       errorCode: String(failures[0]?.['errorCode']),
-      detail: { repositories: failures },
+      // Its reason too: the operation shows the next step of that reason.
+      detail: { reason: String(failures[0]?.['reason']), repositories: failures },
     }
   }
 
@@ -1200,21 +1231,34 @@ export class CatalogRefreshKind implements OperationKind {
     )
   }
 
-  async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
+  async verify(ctx: ExecutionContext): Promise<VerificationResult> {
     const { rows } = await this.#d.store.query(
       'backups.kind.refresh.verify',
-      `SELECT count(*) FILTER (WHERE x.outcome = 'ok')::int AS ok, count(*)::int AS n
-         FROM backups.reconciliations x JOIN nodes.jobs j ON j.job_id = x.job_id WHERE j.operation_id = $1`,
+      `SELECT x.outcome,
+              CASE WHEN r.observed ->> 'reconciliationId' = x.reconciliation_id
+                   THEN r.observed ->> 'reason' ELSE 'read_again_since' END AS reason
+         FROM backups.reconciliations x
+         JOIN nodes.jobs j ON j.job_id = x.job_id
+         JOIN backups.repositories r ON r.repository_id = x.repository_id
+        WHERE j.operation_id = $1 ORDER BY (x.outcome = 'failed') DESC, r.priority, r.repository_id`,
       [ctx.operationId],
     )
-    const ok = rows[0]?.int('ok') ?? 0
-    const n = rows[0]?.int('n') ?? 0
-    return n === 0 ? 'failed' : ok === n ? 'passed' : ok > 0 ? 'partial' : 'failed'
+    const read = rows.filter((row) => row.text('outcome') === 'ok').length
+    if (rows.length > 0 && read === rows.length) return 'passed'
+    // The first repository that was not read, or not completely, names the reason.
+    const reason = rows.find((row) => row.text('outcome') !== 'ok')?.textOrNull('reason') ?? null
+    const outcome = read > 0 ? 'partial' : 'failed'
+    return reason === null ? outcome : { outcome, reason }
   }
 
-  async reconcile(): Promise<'applied' | 'not_applied' | 'unknown'> {
-    // A read changes nothing on the host; what it recorded is in the mirror.
-    return 'not_applied'
+  async reconcile(): Promise<ReconcileOutcome> {
+    // A read changes nothing on the host; what it recorded is in the mirror. A worker that
+    // stopped before the end (a restart, or an error it reported) comes here.
+    return {
+      outcome: 'not_applied',
+      errorCode: 'NODE_CAPABILITY_FAILED',
+      detail: { reason: 'worker_interrupted' },
+    }
   }
 }
 
@@ -1349,7 +1393,7 @@ abstract class RestoreRunKind extends RunKind {
             ? {
                 outcome: 'not_applied',
                 errorCode: 'NODE_CAPABILITY_FAILED',
-                detail: { capability: 'restore.prepare@1' },
+                detail: { capability: 'restore.prepare@1', reason: nodeFailureReason(end) },
               }
             : o,
       }

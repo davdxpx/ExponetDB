@@ -433,7 +433,12 @@ describe('backup reads', () => {
             engineVersion: { pinned: null, observed: '2.58.0', advisory: 'below_floor' },
             state: 'observing',
             revision: 1,
-            reconciliation: null,
+            reconciliation: {
+              outcome: 'partial',
+              at: T,
+              errorCode: null,
+              reason: 'wal_gaps_over_limit',
+            },
             createdAt: T,
             retiredAt: null,
           },
@@ -446,6 +451,7 @@ describe('backup reads', () => {
     expect(repos.code).toBe(0)
     expect(repos.stdout).toContain('withheld')
     expect(repos.stdout).toContain('below_floor')
+    expect(repos.stdout).toContain('(wal_gaps_over_limit)')
     on(
       'GET',
       `/clusters/${CLS}/backup-policy`,

@@ -60,7 +60,7 @@ it is.
 
 1. The caller has `data.read:<tier>` for the target and the target allows data
    reads (the setting of the policy rule `data.read`, mode `by_tier | enabled |
-   humans_only | disabled`; `by_tier`, the default, is `humans_only` for the
+   agents_restricted | humans_only | disabled`; `by_tier`, the default, is `humans_only` for the
    prod tier, see [OD-13](../00-product/open-decisions.md#od-13-data-reads-by-ai-agents-on-production)
    and §2.4).
 2. The text is parsed with libpg_query for the target major. Exactly **one**
@@ -377,6 +377,13 @@ values.
   `packages/postgres/src/parser/sensitive.ts`; the names of the masked
   columns come from the relations the statement reads).
   A comment-based marking (`[SENSITIVE]`) is not read.
+- **Restricted agent reads.** **[DECIDED]** (2026-12-22, ADR-0028 amendment)
+  Under the mode `agents_restricted` the worker takes the role
+  `exponetdb_agent` for the rest of the transaction before an agent's
+  statement runs, so PostgreSQL refuses every column that is not granted to
+  it, wherever the statement uses it. The refusal is
+  `DATA_READ_NOT_PERMITTED` (`columns_not_granted`); it names no column. The
+  statements tried against it are in `packages/diagnostics/test/data-read.int.test.ts`.
 - **Refusals** carry only the details the error catalog defines (a
   construct, a parse position, a SQLSTATE); a runtime error of the target
   is `QUERY_FAILED` with its SQLSTATE only, never the server's message.

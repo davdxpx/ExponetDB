@@ -1472,11 +1472,11 @@ func pgbrInfoArgs(config, include, stanza string, repo int, set string) []string
 	return append(args, "info")
 }
 
-// pgbrArchiveGaps lists each archive id of the stanza and returns its gap ends; an id that cannot
+// pgbrArchiveGaps lists each archive id of the stanza and returns its gaps; an id that cannot
 // be listed is left out (reported as not listed).
-func (h *Helper) pgbrArchiveGaps(ctx context.Context, repo *repository, u engineUser, s *pgbrStanza) map[string][]string {
+func (h *Helper) pgbrArchiveGaps(ctx context.Context, repo *repository, u engineUser, s *pgbrStanza) map[string][]walGap {
 	optional, bind := pgbrWritable(repo.pgbrPaths)
-	gaps := map[string][]string{}
+	gaps := map[string][]walGap{}
 	for _, a := range s.Archive {
 		if !archiveIDRE.MatchString(a.ID) {
 			continue
@@ -1491,7 +1491,7 @@ func (h *Helper) pgbrArchiveGaps(ctx context.Context, repo *repository, u engine
 		if err != nil {
 			continue
 		}
-		gaps[a.ID] = walGapEnds(segments)
+		gaps[a.ID] = walGaps(segments)
 	}
 	return gaps
 }
@@ -1511,7 +1511,9 @@ func stanzaRefusal(s *pgbrStanza) *Refusal {
 func (h *Helper) pgbrInfo(ctx context.Context, repo *repository, u engineUser) (*pgbrStanza, *Refusal) {
 	optional, bind := pgbrWritable(repo.pgbrPaths)
 	out, err := h.sup().runAs(ctx, execSpec{UID: u.UID, GID: u.GID, Path: PgBackRest,
-		Args: pgbrInfoArgs(h.path(repo.pgbrConfig), includeOf(h, repo), repo.stanza(), repo.repoIndex(), ""), Optional: optional, Bind: bind, Timeout: 30 * time.Second})
+		Args: pgbrInfoArgs(h.path(repo.pgbrConfig), includeOf(h, repo), repo.stanza(), repo.repoIndex(), ""), Optional: optional, Bind: bind,
+		// About 1 KiB per backup: the default 1 MiB would end a long list as an unreadable repository.
+		Timeout: 30 * time.Second, MaxOutput: listingMaxOutput})
 	if err != nil || out.ExitCode != 0 {
 		return nil, refuse(CodeRepositoryUnreadable, "pgBackRest could not read the repository (a wrong cipher key, damaged files or an engine error)")
 	}
@@ -1529,9 +1531,20 @@ func backupList(ctx context.Context, h *Helper, job *verify.Job) (canon.Object, 
 	var args struct {
 		Cluster    clusterRef    `json:"cluster"`
 		Repository repositoryRef `json:"repository"`
+		// backup.list@2 only: where its page begins.
+		BackupOffset int `json:"backupOffset"`
+		GapOffset    int `json:"gapOffset"`
 	}
 	if r := decodeArgs(job, &args); r != nil {
 		return nil, r
+	}
+	paged := job.Capability == backupListPaged
+	page := func(c *catalogList) (canon.Object, *Refusal) {
+		result, err := c.page(args.BackupOffset, args.GapOffset)
+		if err != nil {
+			return nil, refuse(CodeFailed, "the backup list could not be encoded")
+		}
+		return result, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, startBudget)
 	defer cancel()
@@ -1568,11 +1581,26 @@ func backupList(ctx context.Context, h *Helper, job *verify.Job) (canon.Object, 
 		if r != nil {
 			return nil, r
 		}
-		return pgbrListResult(s, version, h.pgbrArchiveGaps(ctx, repo, u, s)), nil
+		gaps := h.pgbrArchiveGaps(ctx, repo, u, s)
+		if paged {
+			return page(pgbrCatalog(s, version, gaps))
+		}
+		ends := map[string][]string{}
+		for id, g := range gaps {
+			ends[id] = gapEnds(g)
+		}
+		return pgbrListResult(s, version, ends), nil
 	}
 	out, r := h.resticRead(ctx, repo, u, []string{"snapshots", "--json", "--no-lock", "--no-cache", "--tag", "exponetdb"})
 	if r != nil {
 		return nil, r
+	}
+	if paged {
+		c, err := resticCatalog(out, version)
+		if err != nil {
+			return nil, refuse(CodeFailed, "restic's snapshot list is not readable")
+		}
+		return page(c)
 	}
 	result, err := resticListResult(out, version)
 	if err != nil {
@@ -1608,7 +1636,8 @@ func (h *Helper) resticRead(ctx context.Context, repo *repository, u engineUser,
 	if err != nil {
 		return nil, refuse(CodeFailed, "the repository files could not be prepared")
 	}
-	out, err := h.sup().runAs(ctx, execSpec{UID: u.UID, GID: u.GID, Path: Restic, Args: args, EnvironmentFile: env, Timeout: 50 * time.Second})
+	out, err := h.sup().runAs(ctx, execSpec{UID: u.UID, GID: u.GID, Path: Restic, Args: args, EnvironmentFile: env,
+		Timeout: 50 * time.Second, MaxOutput: listingMaxOutput})
 	if err != nil || out.ExitCode != 0 {
 		return nil, refuse(CodeFailed, "restic could not read the repository")
 	}

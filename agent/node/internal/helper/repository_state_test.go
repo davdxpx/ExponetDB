@@ -19,7 +19,7 @@ func TestRepositoryStatesAreNamed(t *testing.T) {
 
 	// A wrong key: pgBackRest reads the encrypted catalog as text.
 	b.info = `not json`
-	b.mustRefuse(OpBackupList, b.job("backup.list", listArgs), "repository_unreadable")
+	b.mustRefuse(OpBackupList, b.job("backup.list", listArgs, major(1)), "repository_unreadable")
 	b.mustRefuse(OpBackupVerify, b.job("backup.verify", verifyArgs), "repository_unreadable")
 	b.mustRefuse(OpBackupRun, b.job("backup.run", runArgs(runA, "full", pgbrRepo())), "repository_unreadable")
 
@@ -36,7 +36,7 @@ func TestRepositoryStatesAreNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The list states it: a stanza that is missing, never an empty success.
-	r = b.mustCall(OpBackupList, b.job("backup.list", listArgs))
+	r = b.mustCall(OpBackupList, b.job("backup.list", listArgs, major(1)))
 	sv, _ := r.Get("stanza")
 	st, _ := sv.(canon.Object)
 	if status, _ := st.Get("status"); status != canon.String("missing") {

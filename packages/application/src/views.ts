@@ -1047,6 +1047,13 @@ export function resolutionOfOperation(o: {
             : 'Canceled before it started; nothing ran.',
       }
     case 'verification_failed':
+      if (o.kind === 'backup.catalog.refresh') {
+        return {
+          kind: 'ask_human',
+          reason:
+            'A backup repository was not read, or not completely; nothing on the host changed. failure.reason names why and failure.remediation the next step. Report both to your human.',
+        }
+      }
       return o.applyOutcome === 'partially_applied' || o.errorCode === 'MIGRATION_INCOMPLETE'
         ? {
             kind: 'replan',

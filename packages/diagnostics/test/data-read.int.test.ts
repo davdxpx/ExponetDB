@@ -56,6 +56,7 @@ function request(sqlText: string, overrides: Partial<DataReadRequest> = {}): Dat
     statementTimeoutMs: 10_000,
     analyze: false,
     sensitiveColumns: [],
+    restricted: false,
     requestId: 'req_01M4S9000000000000000000AA',
     ...overrides,
   }
@@ -278,6 +279,90 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           'QUERY_PARSE_ERROR',
         ]).toContain(r.code)
       }
+    })
+
+    it('restricts an agent to the columns granted to exponetdb_agent, whatever the statement', async () => {
+      await runAsSuperuser(server, database, [
+        `CREATE TABLE public.people (
+           id integer PRIMARY KEY, status text, email text, doc jsonb, boss integer)`,
+        `INSERT INTO public.people VALUES (1, 'open', '${CANARY}', '{"mail": "${CANARY}"}', NULL),
+           (2, 'done', 'b@example.test', '{}', 1)`,
+        'ALTER TABLE public.people ENABLE ROW LEVEL SECURITY',
+        'CREATE VIEW public.people_v AS SELECT id, email FROM public.people',
+        'CREATE INDEX people_email ON public.people (lower(email))',
+        'ANALYZE public.people',
+        'GRANT SELECT (id, status, boss) ON public.people TO exponetdb_agent',
+      ])
+      const agent = (text: string, more: Partial<DataReadRequest> = {}) =>
+        read(text, { restricted: true, callerClass: 'agent', ...more })
+
+      // Work on granted columns is whole: filter, join, group, count, past row security.
+      expect(
+        await agent(
+          `SELECT p.status, count(*) AS n FROM public.people p LEFT JOIN public.people b ON b.id = p.boss
+            WHERE p.id > 0 GROUP BY p.status ORDER BY p.status`,
+        ),
+      ).toMatchObject({
+        kind: 'query',
+        rows: [
+          ['done', 1],
+          ['open', 1],
+        ],
+      })
+      const listed = await agent(
+        `SELECT column_name FROM information_schema.column_privileges
+          WHERE grantee = 'exponetdb_agent' AND table_name = 'people' ORDER BY 1`,
+      )
+      expect(listed).toMatchObject({ kind: 'query', rows: [['boss'], ['id'], ['status']] })
+
+      const refusedColumns = {
+        kind: 'refused',
+        code: 'DATA_READ_NOT_PERMITTED',
+        details: { reason: 'columns_not_granted' },
+      }
+      // The same statements answer a person, so each one really is valid SQL.
+      for (const text of [
+        'SELECT * FROM public.people',
+        'TABLE public.people',
+        'SELECT email FROM public.people',
+        'SELECT e FROM (SELECT email AS e FROM public.people) q',
+        'WITH c AS (SELECT email AS e FROM public.people) SELECT count(e) FROM c',
+        "SELECT id FROM public.people WHERE email LIKE 'c%'",
+        'SELECT id FROM public.people ORDER BY email',
+        'SELECT id FROM public.people WHERE lower(email) > $1',
+        'SELECT count(*) FROM public.people GROUP BY email',
+        'SELECT a.id FROM public.people a JOIN public.people b USING (email)',
+        "SELECT doc ->> 'mail' FROM public.people",
+        'SELECT x FROM public.people AS p(a, b, x)',
+        'SELECT row_to_json(p) FROM public.people p',
+        'SELECT to_jsonb(p) FROM public.people p',
+        'SELECT p.row_to_json FROM public.people p',
+        'SELECT p::text FROM public.people p',
+        'SELECT count(p) FROM public.people p',
+        'SELECT id FROM public.people UNION SELECT length(email) FROM public.people',
+        'SELECT (SELECT max(email) FROM public.people)',
+        'SELECT id FROM public.people_v',
+        'SELECT email FROM public.people_v',
+        'SELECT id FROM public.accounts',
+      ]) {
+        const params = text.includes('$1') ? ['a'] : []
+        const person = await read(text, { params })
+        const answer = await agent(text, { params })
+        expect(JSON.stringify(answer), text).not.toContain(CANARY)
+        if (person.kind === 'query') expect(answer, text).toMatchObject(refusedColumns)
+        else expect(answer.kind, text).toBe('refused')
+        expect((await agent(text, { params, kind: 'explain' })).kind, text).toBe('refused')
+      }
+
+      // A column added later is hidden until someone grants it.
+      await runAsSuperuser(server, database, [
+        "ALTER TABLE public.people ADD COLUMN phone text DEFAULT '+4930555'",
+      ])
+      expect(await agent('SELECT phone FROM public.people')).toMatchObject(refusedColumns)
+      // Nothing of the switch outlives the read: the next session is the reader again.
+      expect(await read('SELECT email FROM public.people WHERE id = 1')).toMatchObject({
+        rows: [[CANARY]],
+      })
     })
 
     it('answers an unqualified relation with the schema to write, and keeps qualified names and look-alikes apart (TC-014)', async () => {

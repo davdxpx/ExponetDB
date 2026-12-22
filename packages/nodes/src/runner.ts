@@ -1,7 +1,9 @@
 import {
   isRetiredNodeCapabilityKey,
   NODE_CAPABILITIES,
+  NODE_FAILURE_REASONS,
   type NodeCapabilityKey,
+  type NodeFailureReason,
 } from '@exponetdb/contracts'
 import type { ControlStore, Tx } from '@exponetdb/control-store'
 import {
@@ -52,6 +54,8 @@ export type JobEnd =
       readonly steps: readonly string[]
       /** The root helper's refusal code, when the agent's excerpt names one (VC-061). */
       readonly helperCode?: string
+      /** What stopped the job, when the agent's excerpt says so ({@link excerptCause}). */
+      readonly cause?: NodeFailureReason
     }
   /** The node refused the job itself; it did not run. */
   | { readonly end: 'rejected'; readonly jobId: string; readonly reason: string }
@@ -60,7 +64,13 @@ export type JobEnd =
   /** Never started within its window. */
   | { readonly end: 'expired'; readonly jobId: string }
   /** Nothing is proven: no valid signature, a delivery rejection, a result outside its schema, a lost lease. */
-  | { readonly end: 'unproven'; readonly jobId: string; readonly why: string }
+  | {
+      readonly end: 'unproven'
+      readonly jobId: string
+      readonly why: string
+      /** The reason of a delivery rejection: no proof that the job did not run, but what to repair. */
+      readonly rejection?: string
+    }
   /**
    * Never created: what authorized the operation no longer holds where the
    * job would have been created (the re-admission, correction review of F2).
@@ -225,6 +235,7 @@ export async function judgedEnd(
       const effect = definition.effectStep
       const excerpt = completion['outputExcerpt']
       const refusal = helperRefusal(effect, excerpt)
+      const cause = excerptCause(excerpt)
       // A start the helper refused definitely never began, although the agent journaled the
       // effect step before it asked (VC-061).
       const effectBegan =
@@ -238,12 +249,14 @@ export async function judgedEnd(
         precondition: typeof excerpt === 'string' && excerpt.startsWith('precondition_failed'),
         steps: stepsOf(steps),
         ...(refusal === undefined ? {} : { helperCode: refusal.code }),
+        ...(cause === undefined ? {} : { cause }),
       }
     }
     case 'rejected': {
       const reason = completion['rejectionReason']
-      return typeof reason !== 'string' || DELIVERY_REJECTIONS.has(reason)
-        ? { end: 'unproven', jobId, why: 'delivery_rejection' }
+      if (typeof reason !== 'string') return { end: 'unproven', jobId, why: 'completion' }
+      return DELIVERY_REJECTIONS.has(reason)
+        ? { end: 'unproven', jobId, why: 'delivery_rejection', rejection: reason }
         : { end: 'rejected', jobId, reason }
     }
     case 'canceled':
@@ -425,6 +438,63 @@ export function helperRefusal(
   }
 }
 
+/**
+ * How the agent begins the excerpt of a job that was stopped or answered nothing usable
+ * (`agent.go`, `statement.go`, `helperclient`). Only the beginning is recognized; the text itself
+ * names host details and is never passed on.
+ */
+const EXCERPT_CAUSES: readonly (readonly [string, NodeFailureReason])[] = [
+  ["stopped at the job's run limit: ", 'run_limit'],
+  ['interrupted: ', 'interrupted'],
+  ['the capability produced a result outside its schema', 'result_invalid'],
+  ['helper unavailable', 'helper_unavailable'],
+]
+
+export function excerptCause(excerpt: unknown): NodeFailureReason | undefined {
+  return typeof excerpt === 'string'
+    ? EXCERPT_CAUSES.find(([start]) => excerpt.startsWith(start))?.[1]
+    : undefined
+}
+
+const UNPROVEN_REASONS: Readonly<Record<string, NodeFailureReason>> = {
+  signature: 'statement_invalid',
+  completion: 'statement_invalid',
+  capability: 'statement_invalid',
+  quarantined: 'statement_invalid',
+  schema: 'result_invalid',
+  outcome_unknown: 'no_answer',
+  handed_out: 'no_answer',
+  missing: 'no_answer',
+  lease_lost: 'worker_interrupted',
+}
+
+const KNOWN_REASONS: ReadonlySet<string> = new Set(NODE_FAILURE_REASONS)
+
+/**
+ * Why a job did not succeed, as a fixed token with its own next step
+ * (`NODE_FAILURE_REASONS`, error-model.md §4.2). It says what to repair, never what is proven:
+ * whether the host changed is {@link outcomeOf}'s answer alone. A token this release does not
+ * know (a newer agent) is the general one, never passed through.
+ */
+export function nodeFailureReason(end: JobEnd): NodeFailureReason {
+  const known = (token: string | undefined, other: NodeFailureReason): NodeFailureReason =>
+    token !== undefined && KNOWN_REASONS.has(token) ? (token as NodeFailureReason) : other
+  switch (end.end) {
+    case 'failed':
+      return end.cause ?? known(end.helperCode, 'capability_failed')
+    case 'rejected':
+      return known(end.reason, 'capability_failed')
+    case 'unproven':
+      return known(end.rejection, UNPROVEN_REASONS[end.why] ?? 'no_answer')
+    case 'expired':
+      return 'no_answer'
+    case 'canceled':
+      return 'interrupted'
+    default:
+      return 'capability_failed'
+  }
+}
+
 const JOB_EXPIRED_REASONS = new Set([
   'expired',
   'not_yet_valid',
@@ -471,7 +541,7 @@ export function outcomeOf(
             detail: {
               capability,
               jobId: end.jobId,
-              ...(end.helperCode === undefined ? {} : { reason: end.helperCode }),
+              reason: nodeFailureReason(end),
             },
           }
     case 'rejected':

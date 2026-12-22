@@ -315,6 +315,56 @@ describe('backups of a target', () => {
     expect(proven).toHaveAttribute('data-tone', 'good')
   })
 
+  it('says why the list of a repository is incomplete or was not read', async () => {
+    const w = world()
+    const at = new Date().toISOString()
+    w.repositories = {
+      clusterId: CLUSTER,
+      repositories: [
+        repository(),
+        repository({
+          id: 'bkr_01M4S9000000000000000000R2',
+          reconciliation: {
+            outcome: 'partial',
+            at,
+            errorCode: null,
+            reason: 'wal_gaps_over_limit',
+          },
+        }),
+        repository({
+          id: 'bkr_01M4S9000000000000000000R3',
+          reconciliation: {
+            outcome: 'failed',
+            at,
+            errorCode: 'NODE_CAPABILITY_FAILED',
+            reason: 'journal_corrupt',
+          },
+        }),
+      ],
+      source: 'control_store',
+      observedAt: at,
+    }
+    mountWave9(PATH, w)
+    await waitFor(() => expect(document.querySelectorAll('[data-reconciliation]')).toHaveLength(3))
+    expect([...document.querySelectorAll('[data-read-reason]')].map((e) => e.textContent)).toEqual([
+      'The node agent reports at most 64 WAL gaps; update it.',
+      'journal_corrupt',
+    ])
+  })
+
+  it('counts every WAL gap where the server names only the newest', async () => {
+    const w = world()
+    const [range] = catalog().walCoverage
+    if (range === undefined) throw new Error('no coverage')
+    const gaps = [{ fromLsn: '0/9B000000', toLsn: '0/9C000000' }]
+    w.catalog = catalog({ walCoverage: [{ ...range, gaps, gapCount: 70 }] })
+    mountWave9(PATH, w)
+    await protectionView()
+    expect(document.querySelector('[data-wal-gaps="70"]')).toHaveTextContent(
+      '70 gaps, the newest 1: 0/9B000000–0/9C000000. Recovery cannot cross a gap.',
+    )
+  })
+
   it('labels an offline drill as an attestation and never counts its time', async () => {
     mountWave9(PATH, world())
     const attested = await waitFor(() => {

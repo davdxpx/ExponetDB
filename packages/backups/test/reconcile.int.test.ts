@@ -2,7 +2,14 @@ import type { ControlStore } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId } from '@exponetdb/kernel'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { type ListResult, listCoverage, protectionFacts, reconcileCatalog } from '../src/index.ts'
+import {
+  getRepository,
+  type ListResult,
+  listCoverage,
+  protectionFacts,
+  type ReconcileInput,
+  reconcileCatalog,
+} from '../src/index.ts'
 
 /**
  * Review findings on the catalog mirror against a real Control Store
@@ -131,6 +138,7 @@ async function reconcile(
   result: ListResult,
   archive: { lastArchivedWal: string | null; lastArchivedAt: string | null } | null,
   nowMs = Date.now(),
+  failure?: ReconcileInput['failure'],
 ) {
   return worker.transaction('test.reconcile', (tx) =>
     reconcileCatalog(tx, {
@@ -140,6 +148,7 @@ async function reconcile(
       clusterSystemIdentifier: w.systemIdentifier,
       jobId: null,
       result,
+      ...(failure === undefined ? {} : { failure }),
       archive,
       nowMs,
     }),
@@ -216,6 +225,103 @@ describe('gaps in the WAL archive', () => {
     )
     const kept = (await listCoverage(serve, w.clusterId))[0]?.gapEnds ?? []
     expect([kept.length, kept[0], kept[63]]).toEqual([64, ends[6], ends[69]])
+  })
+})
+
+describe('a list read page by page', () => {
+  const segment = (n: number) => `0000000100000000000000${n.toString(16).toUpperCase()}`
+
+  it('keeps every gap with where it starts, also one whose start is on another timeline', async () => {
+    const w = await world()
+    const gaps = Array.from({ length: 100 }, (_, i) => ({
+      from: segment(0x10 + 2 * i),
+      to: segment(0x12 + 2 * i),
+    }))
+    const other = { from: '000000020000000000000001', to: segment(0xf0) }
+    await reconcile(
+      w,
+      listing(w, {
+        archive: [{ id: '17-1', min: WAL_START, max: segment(0xff), gaps: [...gaps, other] }],
+      }),
+      null,
+    )
+    const coverage = (await listCoverage(serve, w.clusterId))[0]
+    expect(coverage?.gapEnds).toEqual([...gaps, other].map((g) => g.to))
+    expect(coverage?.gapStarts).toEqual([...gaps.map((g) => g.from), null])
+  })
+
+  it('mirrors more than 500 backups and keeps the start of the newest', async () => {
+    const w = await world()
+    const at = (i: number) => new Date(Date.UTC(2026, 0, 1) + i * 3_600_000).toISOString()
+    const [base] = listing(w).backups
+    if (base === undefined) throw new Error('no base backup')
+    const backups = Array.from({ length: 1200 }, (_, i) => ({
+      ...base,
+      label: `${at(i).slice(0, 10).replaceAll('-', '')}-${at(i).slice(11, 13)}0000F`,
+      startedAt: at(i),
+      finishedAt: at(i),
+    }))
+    expect(await reconcile(w, listing(w, { backups }), null)).toMatchObject({
+      outcome: 'ok',
+      entries: 1200,
+      inserted: 1200,
+    })
+    const { rows } = await serve.query(
+      'test.observed',
+      `SELECT jsonb_array_length(observed -> 'backups')::int AS n, observed -> 'backups' -> 499 ->> 'label' AS newest
+         FROM backups.repositories WHERE repository_id = $1`,
+      [w.repositoryId],
+    )
+    expect([rows[0]?.int('n'), rows[0]?.text('newest')]).toEqual([500, backups[1199]?.label])
+  })
+})
+
+describe('why a list is incomplete or was not read', () => {
+  const read = async (w: World) => {
+    const r = await getRepository(serve, w.repositoryId)
+    return [r?.reconciliationOutcome, r?.reconciliationError, r?.reconciliationReason]
+  }
+  const NOTHING: Partial<ListResult> = { stanza: null, backups: [], archive: [] }
+
+  it('is kept with the repository, and gone with the next complete list', async () => {
+    const w = await world()
+    await reconcile(w, listing(w), null)
+    const partial = listing(w, { backups: [], truncated: true, incomplete: 'wal_gaps_over_limit' })
+    expect(await reconcile(w, partial, null)).toMatchObject({
+      outcome: 'partial',
+      reason: 'wal_gaps_over_limit',
+      missing: 0,
+    })
+    expect(await read(w)).toEqual(['partial', null, 'wal_gaps_over_limit'])
+    await reconcile(w, listing(w), null)
+    expect(await read(w)).toEqual(['ok', null, null])
+  })
+
+  it('names the node, not the repository, when the node did not answer; the last list stays', async () => {
+    const w = await world()
+    await reconcile(w, listing(w), null)
+    const failure = { errorCode: 'NODE_CAPABILITY_FAILED', reason: 'journal_corrupt' }
+    await reconcile(w, listing(w, NOTHING), null, Date.now(), failure)
+    expect(await read(w)).toEqual(['failed', 'NODE_CAPABILITY_FAILED', 'journal_corrupt'])
+    const { rows } = await serve.query(
+      'test.finding',
+      `SELECT summary FROM observation.subject_findings WHERE cluster_id = $1 AND code = 'backup_repository_unreadable' AND state = 'open'`,
+      [w.clusterId],
+    )
+    expect(rows[0]?.text('summary')).toContain('the node did not answer as asked')
+    // What the last list told is still there for the protection state.
+    expect((await protectionFacts(serve, w.clusterId, Date.now())).repositories[0]?.cipher).toBe(
+      'aes-256-cbc',
+    )
+  })
+
+  it('names the repository when the engine cannot read it or it is gone (VC-061)', async () => {
+    for (const reason of ['repository_unreadable', 'repository_missing']) {
+      const w = await world()
+      const failure = { errorCode: 'BACKUP_REPOSITORY_UNAVAILABLE', reason }
+      await reconcile(w, listing(w, NOTHING), null, Date.now(), failure)
+      expect(await read(w)).toEqual(['failed', 'BACKUP_REPOSITORY_UNAVAILABLE', reason])
+    }
   })
 })
 

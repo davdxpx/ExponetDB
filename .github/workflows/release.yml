@@ -28,7 +28,14 @@
 # tags `<component>@<version>` and publishes the releases. Without the app's
 # credentials it falls back to github.token with 𝕏0L0™ as the author and a
 # warning (D-16). A missing base tag fails the run with an explanation; it is
-# never a green no-op. Releasing never deploys and never pushes an image:
+# never a green no-op.
+#
+# After every cut run, the newest published node agent release gets its package
+# when it lacks one (versioning.md §8): built from the release's tag in a job
+# without any write permission, then attested and attached. A failed run is red
+# and the next cut run, at the latest the daily one, tries again.
+#
+# Releasing never deploys and never pushes an image:
 # publish-image.yml stays manual and takes a release tag as its input.
 #
 # Actions are pinned to full commit SHAs like in ci.yml (`bun run boundaries`).
@@ -209,6 +216,8 @@ jobs:
       issues: read
       pull-requests: read
       actions: read
+    outputs:
+      agent_tag: ${{ steps.agent.outputs.tag }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -263,3 +272,110 @@ jobs:
               fi ;;
             *) echo "::error::unexpected event $EVENT"; exit 1 ;;
           esac
+
+      # Also after a red cut: another component's problem never keeps a
+      # published agent release without its package.
+      - id: agent
+        name: Node agent release without its package
+        if: ${{ !cancelled() && inputs.dry_run != true }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun tooling/release/main.ts agent-packages --fetch
+
+  agent-package:
+    name: Node agent package (build)
+    needs: cut
+    if: ${{ !cancelled() && needs.cut.outputs.agent_tag != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Builds the code of the tag: read access only, no environment, no secret.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: refs/tags/${{ needs.cut.outputs.agent_tag }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: agent/node/go.mod
+          cache: false
+
+      # The version comes from agent/node/VERSION at the tag and must be the tag's.
+      - name: Build and verify
+        env:
+          TAG: ${{ needs.cut.outputs.agent_tag }}
+        run: |
+          set -euo pipefail
+          version="${TAG#node-agent@}"
+          if [ "$(tr -d '[:space:]' < agent/node/VERSION)" != "$version" ]; then
+            echo "::error::agent/node/VERSION at $TAG is not $version"
+            exit 1
+          fi
+          bash agent/node/packaging/build.sh "$version" "$RUNNER_TEMP/dist"
+          bash agent/node/packaging/verify-release.sh "$version" "$RUNNER_TEMP/dist/release"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ needs.cut.outputs.agent_tag }}
+          path: ${{ runner.temp }}/dist/release
+          if-no-files-found: error
+          retention-days: 7
+
+  agent-attach:
+    name: Node agent package (attest and attach)
+    needs: [cut, agent-package]
+    if: ${{ !cancelled() && needs.agent-package.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Two runs for one tag never upload at the same time.
+    concurrency:
+      group: agent-attach-${{ needs.cut.outputs.agent_tag }}
+      cancel-in-progress: false
+    # Runs only main's release tool; it never executes what the build made.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.cut.outputs.agent_tag }}
+          path: ${{ runner.temp }}/release
+
+      # Before anything is signed: complete, and no other build is attached already.
+      - name: Check the package against the release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.cut.outputs.agent_tag }}
+        run: bun tooling/release/main.ts attach-agent "$TAG" "$RUNNER_TEMP/release" --dry-run
+
+      - id: sbom
+        name: Name of the bill of materials
+        env:
+          TAG: ${{ needs.cut.outputs.agent_tag }}
+        run: echo "name=exponetdb-node-${TAG#node-agent@}.cdx.json" >> "$GITHUB_OUTPUT"
+
+      # Signs the bill of materials of the archives. It names the commit they
+      # were built from; the build provenance of this action would name the
+      # commit that started this run, never the release commit made in it.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/*.tar.gz
+          sbom-path: ${{ runner.temp }}/release/${{ steps.sbom.outputs.name }}
+
+      - name: Attach to the release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.cut.outputs.agent_tag }}
+        run: bun tooling/release/main.ts attach-agent "$TAG" "$RUNNER_TEMP/release"

@@ -44,13 +44,19 @@ func archiveSegments(listing []byte) ([]string, error) {
 	return out, nil
 }
 
-// walGapEnds names, per timeline, the first segment present after each run of missing ones.
+// walGap is one run of missing segments: the last segment present before it and the first one
+// after it.
+type walGap struct {
+	before, after string
+}
+
+// walGaps finds, per timeline, every run of missing segments, oldest first.
 // A log holds a power of two of segments (4 GiB over the segment size); the node takes the
 // smallest power of two above the highest segment number listed, so a log's missing last
 // segment is found once any log of the archive shows its full length (VC-005 review).
 // shortcut: an archive whose every log lacks its upper half reads as having half the segment
 // count; reading wal_segment_size from the cluster would close that.
-func walGapEnds(segments []string) []string {
+func walGaps(segments []string) []walGap {
 	sorted := append([]string(nil), segments...)
 	sort.Strings(sorted)
 	highest := uint64(0)
@@ -61,7 +67,7 @@ func walGapEnds(segments []string) []string {
 	for perLog <= highest {
 		perLog <<= 1
 	}
-	var ends []string
+	var gaps []walGap
 	for i := 1; i < len(sorted); i++ {
 		prev, next := sorted[i-1], sorted[i]
 		if prev[:8] != next[:8] {
@@ -71,8 +77,21 @@ func walGapEnds(segments []string) []string {
 		nl, ns := hexPart(next[8:16]), hexPart(next[16:24])
 		continuous := (nl == pl && ns == ps+1) || (nl == pl+1 && ns == 0 && ps+1 == perLog)
 		if !continuous {
-			ends = append(ends, next)
+			gaps = append(gaps, walGap{before: prev, after: next})
 		}
+	}
+	return gaps
+}
+
+// walGapEnds names the first segment present after each run of missing ones.
+func walGapEnds(segments []string) []string {
+	return gapEnds(walGaps(segments))
+}
+
+func gapEnds(gaps []walGap) []string {
+	var ends []string
+	for _, g := range gaps {
+		ends = append(ends, g.after)
 	}
 	return ends
 }

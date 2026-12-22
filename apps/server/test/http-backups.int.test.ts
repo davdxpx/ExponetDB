@@ -84,7 +84,15 @@ interface Host {
   runLabel: string
   /** VC-061: the repository's key was changed, or the repository was deleted. */
   damage?: 'wrong_key' | 'deleted' | undefined
+  /** WAL gaps the repository has; an agent of backup.list@1 reports the newest 64 of them. */
+  gaps?: number
+  /** Backups besides `labels`, older than them. */
+  older?: number
+  /** The agent refuses every job because its journal cannot be written. */
+  journalCorrupt?: boolean
 }
+
+const walSegment = (n: number) => `0000000100000000${n.toString(16).toUpperCase().padStart(8, '0')}`
 
 /** VC-061: what the agent states when the helper refuses at once (the run never started). */
 function damaged(host: Host, capability: string): JsonObject | NodeFailure | undefined {
@@ -92,10 +100,13 @@ function damaged(host: Host, capability: string): JsonObject | NodeFailure | und
   const code = host.damage === 'wrong_key' ? 'repository_unreadable' : 'repository_missing'
   switch (capability) {
     case 'backup.list@1':
+    case 'backup.list@2':
       return host.damage === 'wrong_key'
         ? new NodeFailure([], `helper refused (${code}): pgBackRest's catalog is not readable`)
         : {
-            ...listing(host),
+            ...(capability === 'backup.list@2'
+              ? pagedListing({ ...host, labels: [] }, { backupOffset: 0, gapOffset: 0 })
+              : listing(host)),
             stanza: {
               status: 'missing',
               message: 'missing stanza path',
@@ -127,7 +138,48 @@ function damaged(host: Host, capability: string): JsonObject | NodeFailure | und
   return undefined
 }
 
+/** `backup.list@2` of the same host: a page of the whole list. */
+function pagedListing(host: Host, args: JsonObject): JsonObject {
+  const { archive, truncated: _, ...whole } = listing({ ...host, gaps: 0 })
+  const gaps = Array.from({ length: host.gaps ?? 0 }, (_unused, i) => ({
+    archiveId: '17-1',
+    before: walSegment(0x10 + 2 * i),
+    after: walSegment(0x12 + 2 * i),
+  }))
+  const backups = whole['backups'] as JsonObject[]
+  const from = Number(args['backupOffset'])
+  const gapFrom = Number(args['gapOffset'])
+  return {
+    ...whole,
+    catalogDigest: `sha256:${'ab'.repeat(32)}`,
+    backupsTotal: backups.length,
+    gapsTotal: gaps.length,
+    unreadBackups: 0,
+    unreadArchives: 0,
+    backups: backups.slice(from, from + 500),
+    archive: (archive as JsonObject[]).map(({ gapEnds: _ends, ...a }) => ({ ...a, listed: true })),
+    gaps: gaps.slice(gapFrom, gapFrom + 2000),
+  }
+}
+
 function listing(host: Host): JsonObject {
+  const gapEnds = Array.from({ length: host.gaps ?? 0 }, (_, i) => walSegment(0x12 + 2 * i))
+  const older = Array.from({ length: host.older ?? 0 }, (_, i) => {
+    const at = new Date(Date.UTC(2026, 0, 1) + i * 3_600_000).toISOString()
+    return {
+      label: `${at.slice(0, 10).replaceAll('-', '')}-${at.slice(11, 13)}0000F`,
+      kind: 'full',
+      startedAt: at,
+      finishedAt: at,
+      lsnStart: '0/2000028',
+      lsnStop: '0/2000100',
+      walStart: walSegment(2),
+      sizeBytes: 1,
+      repositorySizeBytes: 1,
+      postgresMajor: 17,
+      error: false,
+    }
+  })
   return {
     engineVersion: '2.60.0',
     stanza: {
@@ -136,24 +188,33 @@ function listing(host: Host): JsonObject {
       systemIdentifier: host.systemIdentifier,
       cipher: 'none',
     },
-    backups: host.labels.map((label, i) => ({
-      label,
-      kind: label.endsWith('I') ? 'incremental' : 'full',
-      startedAt: new Date(Date.UTC(2026, 9, 20 + i, 1)).toISOString(),
-      finishedAt: new Date(Date.UTC(2026, 9, 20 + i, 1, 10)).toISOString(),
-      lsnStart: '0/3000028',
-      lsnStop: '0/3000100',
-      walStart: `00000001000000000000000${3 + i}`,
-      sizeBytes: 100_000_000 + i,
-      repositorySizeBytes: 10_000_000,
-      postgresMajor: 17,
-      error: false,
-    })),
+    backups: [
+      ...older,
+      ...host.labels.map((label, i) => ({
+        label,
+        kind: label.endsWith('I') ? 'incremental' : 'full',
+        startedAt: new Date(Date.UTC(2026, 9, 20 + i, 1)).toISOString(),
+        finishedAt: new Date(Date.UTC(2026, 9, 20 + i, 1, 10)).toISOString(),
+        lsnStart: '0/3000028',
+        lsnStop: '0/3000100',
+        walStart: `00000001000000000000000${3 + i}`,
+        sizeBytes: 100_000_000 + i,
+        repositorySizeBytes: 10_000_000,
+        postgresMajor: 17,
+        error: false,
+      })),
+    ],
     // The node listed the archive and found no hole (VC-005: an unlisted archive is not continuous).
     archive: [
-      { id: '17-1', min: '000000010000000000000003', max: '000000010000000000000009', gapEnds: [] },
+      {
+        id: '17-1',
+        min: '000000010000000000000003',
+        max: gapEnds.at(-1) ?? '000000010000000000000009',
+        gapEnds: gapEnds.slice(-64),
+      },
     ],
-    truncated: false,
+    // As backup.list@1 states it: one flag for whatever was cut.
+    truncated: gapEnds.length > 64,
   }
 }
 
@@ -184,6 +245,8 @@ function answer(host: Host) {
         return STATUS
       case 'backup.list@1':
         return listing(host)
+      case 'backup.list@2':
+        return pagedListing(host, args)
       case 'wal.archive_status@1':
         // The archiver's last segment is the repository's newest (the listing's archive max).
         return {
@@ -415,6 +478,7 @@ async function view(operationId: string) {
 /** A world on a tier, its node, a fresh status observation and the simulated host. */
 async function setup(
   tier: 'prod' | 'nonprod',
+  without: readonly string[] = [],
 ): Promise<{ w: World; node: SimulatedNode; host: Host }> {
   const w = await registryWorld(db)
   await placeTarget(db, w, tier)
@@ -425,7 +489,10 @@ async function setup(
     calls: [],
     runLabel: INCREMENTAL,
   }
-  const node = await simulatedNode(db, keyring, w, answer(host))
+  const node = await simulatedNode(db, keyring, w, answer(host), {
+    without,
+    rejects: () => (host.journalCorrupt ? 'journal_corrupt' : undefined),
+  })
   node.start()
   const inspected = await owner.browser.call('POST', `/api/v1/nodes/${node.nodeId}/inspections`, {
     capability: 'postgres.status@1',
@@ -877,6 +944,128 @@ describe('backups through REST, the worker and a simulated node', () => {
       undefined,
     ])
     expect(String(recovery.body.change?.analysis?.activation)).toMatch(/^not activated/)
+    await node.stop()
+  })
+
+  it('reads a list of any length completely, page by page', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await adopt(w)
+    host.gaps = 70
+    host.older = 600
+    const done = await refresh(w)
+    expect([done.state, done.verificationOutcome, done.failure], JSON.stringify(done)).toEqual([
+      'succeeded',
+      'passed',
+      undefined,
+    ])
+    expect(host.calls.filter((c) => c.startsWith('backup.list'))).toEqual([
+      'backup.list@2',
+      'backup.list@2',
+    ])
+    const catalog = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    expect(catalog.body.repositories[0]).toMatchObject({ state: 'active' })
+    expect(catalog.body.repositories[0].incompleteReason).toBeUndefined()
+    const [coverage] = catalog.body.walCoverage
+    expect([coverage.gapCount, coverage.gaps.length]).toEqual([70, 64])
+    // The newest gap: from the end of 0x9A to the start of 0x9C.
+    expect(coverage.gaps[63]).toEqual({ fromLsn: '0/9B000000', toLsn: '0/9C000000' })
+    const stored = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT count(*)::int AS n FROM backups.catalog k JOIN backups.repositories USING (repository_id) WHERE cluster_id = $1`,
+        [w.clusterId],
+      ),
+    )
+    expect(stored.rows[0]?.n).toBe(601)
+    await node.stop()
+  })
+
+  it('says why the list of an older agent is incomplete, and what to do', async () => {
+    const { w, node, host } = await setup('nonprod', ['backup.list@2'])
+    const repositoryId = await adopt(w)
+    host.gaps = 70
+    const done = await refresh(w)
+    expect(host.calls).toContain('backup.list@1')
+    expect([done.state, done.verificationOutcome, done.errorCode, done.failure?.reason]).toEqual([
+      'verification_failed',
+      'failed',
+      'VERIFICATION_FAILED',
+      'wal_gaps_over_limit',
+    ])
+    expect(done.failure?.remediation).toMatch(/[Uu]pdate the node agent/)
+    expect(done.resolution?.reason).not.toMatch(/verify\.sql/)
+    const list = await owner.browser.call(
+      'GET',
+      `/api/v1/clusters/${w.clusterId}/backup-repositories`,
+    )
+    expect(
+      list.body.repositories.find((r: { id: string }) => r.id === repositoryId).reconciliation,
+    ).toMatchObject({ outcome: 'partial', reason: 'wal_gaps_over_limit' })
+    const catalog = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    expect(catalog.body.repositories[0].incompleteReason).toBe('wal_gaps_over_limit')
+    await node.stop()
+  })
+
+  it('names a damaged journal of the agent and the next step, not only that a step failed', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await adopt(w)
+    host.journalCorrupt = true
+    const failed = await refresh(w)
+    expect([failed.state, failed.errorCode, failed.failure?.reason]).toEqual([
+      'failed',
+      'NODE_CAPABILITY_FAILED',
+      'journal_corrupt',
+    ])
+    expect(failed.failure?.remediation).toContain('journal')
+    // A plain inspection says it too.
+    const inspected = await owner.browser.call('POST', `/api/v1/nodes/${node.nodeId}/inspections`, {
+      capability: 'postgres.status@1',
+      clusterId: w.clusterId,
+      args: {},
+    })
+    await drive()
+    const read = await view(inspected.body.id)
+    expect([read.state, read.errorCode, read.failure?.reason]).toEqual([
+      'failed',
+      'NODE_CAPABILITY_FAILED',
+      'journal_corrupt',
+    ])
+    host.journalCorrupt = false
+    expect((await refresh(w)).state).toBe('succeeded')
+    await node.stop()
+  })
+
+  it('says why the outcome of a run is unknown while the node refuses every job', async () => {
+    const { w, node, host } = await setup('nonprod')
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    await planAndApply(`/api/v1/backup-repositories/${repositoryId}/ownership`, {
+      to: 'adopted_runs',
+      acknowledge: { hostConfigurationUnchanged: true },
+    })
+    host.journalCorrupt = true
+    // The refused start settles after its window: move its statement into the past meanwhile.
+    const aged = setInterval(() => {
+      void db
+        .asSuperuser(async (c) => {
+          await c.query(`SET session_replication_role = replica`)
+          await c.query(
+            `UPDATE nodes.jobs SET completed_at = completed_at - interval '1 hour'
+              WHERE capability = 'backup.run@1' AND completed_at > now() - interval '30 minutes'`,
+          )
+        })
+        .catch(() => undefined)
+    }, 500)
+    const { operation } = await planAndApply(`/api/v1/clusters/${w.clusterId}/backup-runs`, {
+      repositoryId,
+      kind: 'incremental',
+    }).finally(() => clearInterval(aged))
+    // A refused delivery proves nothing about the host: never "not applied", but why it is open.
+    expect(
+      [operation.state, operation.applyOutcome, operation.errorCode, operation.failure?.reason],
+      JSON.stringify(operation),
+    ).toEqual(['needs_attention', 'unknown', 'OUTCOME_UNKNOWN', 'journal_corrupt'])
+    expect(operation.failure?.remediation).toContain('Do not start the operation again until')
+    host.journalCorrupt = false
     await node.stop()
   })
 

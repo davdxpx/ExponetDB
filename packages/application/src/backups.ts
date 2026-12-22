@@ -251,6 +251,9 @@ export class BackupUseCases {
         state: r.state,
         lockCapability: r.lockCapability,
         reconciledAt: r.reconciledAt?.toISOString() ?? null,
+        ...(r.reconciliationOutcome === 'partial' && r.reconciliationReason !== null
+          ? { incompleteReason: r.reconciliationReason }
+          : {}),
       })),
       protection,
       walCoverage: coverage.map(coverageView),

@@ -17,6 +17,8 @@ export interface DataReadRequest {
   readonly analyze: boolean
   /** `schema.table.column` patterns (`*` matches a part) masked for this caller. */
   readonly sensitiveColumns: readonly string[]
+  /** Runs as `exponetdb_agent`: PostgreSQL refuses every column not granted to it. */
+  readonly restricted: boolean
   readonly requestId: string
 }
 

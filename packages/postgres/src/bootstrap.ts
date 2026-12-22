@@ -1,6 +1,6 @@
 import { SCRAM_VERIFIER } from '@exponetdb/kernel/hash'
 import { REACHES_PROTECTED_ROLE } from './migration-facts.ts'
-import { type AccessRole, LEDGER_OWNER_ROLE, ROLE_NAMES } from './session.ts'
+import { type AccessRole, AGENT_ROLE, LEDGER_OWNER_ROLE, ROLE_NAMES } from './session.ts'
 import { quoteIdent, quoteLiteral } from './sql.ts'
 
 /**
@@ -27,7 +27,9 @@ import { quoteIdent, quoteLiteral } from './sql.ts'
  *   write the ledger, and nothing else; the same membership in each fit
  *   execution role of the projects on the cluster ({@link bootstrapScript},
  *   Wave 9);
- * - ledger owner: `NOLOGIN`, owns the `exponetdb` schema.
+ * - ledger owner: `NOLOGIN`, owns the `exponetdb` schema;
+ * - agent: `NOLOGIN`, `BYPASSRLS` (complete rows of what it may see), no
+ *   membership; the project grants it single columns in a migration.
  */
 export const LOGIN_ROLES: readonly AccessRole[] = [
   'observer',
@@ -81,6 +83,8 @@ const CONNECTION_LIMITS: Readonly<Record<AccessRole, number>> = {
   migrator: 2,
 }
 
+const AGENT_ATTRIBUTES = 'NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS'
+
 function verifierClause(role: AccessRole, verifiers: RoleVerifiers): string {
   const verifier = verifiers[role]
   if (verifier === undefined) {
@@ -100,6 +104,7 @@ function verifierClause(role: AccessRole, verifiers: RoleVerifiers): string {
 export function clusterBootstrapStatements(verifiers: RoleVerifiers = {}): string[] {
   const out = [
     `CREATE ROLE ${quoteIdent(LEDGER_OWNER_ROLE)} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`,
+    `CREATE ROLE ${quoteIdent(AGENT_ROLE)} ${AGENT_ATTRIBUTES}`,
   ]
   for (const role of LOGIN_ROLES) {
     const name = quoteIdent(ROLE_NAMES[role])
@@ -116,6 +121,7 @@ export function clusterBootstrapStatements(verifiers: RoleVerifiers = {}): strin
   }
   out.push(
     `GRANT ${quoteIdent(LEDGER_OWNER_ROLE)} TO ${quoteIdent(ROLE_NAMES.migrator)} WITH INHERIT FALSE, SET TRUE`,
+    `GRANT ${quoteIdent(AGENT_ROLE)} TO ${quoteIdent(ROLE_NAMES.reader)} WITH INHERIT FALSE, SET TRUE`,
   )
   return out
 }
@@ -338,6 +344,7 @@ export function bootstrapScript(
       LEDGER_OWNER_ROLE,
       'NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
     ),
+    ensureRole(AGENT_ROLE, AGENT_ATTRIBUTES),
   ]
   for (const role of LOGIN_ROLES) {
     const name = ROLE_NAMES[role]
@@ -358,6 +365,7 @@ export function bootstrapScript(
   }
   lines.push(
     `GRANT ${quoteIdent(LEDGER_OWNER_ROLE)} TO ${quoteIdent(ROLE_NAMES.migrator)} WITH INHERIT FALSE, SET TRUE;`,
+    `GRANT ${quoteIdent(AGENT_ROLE)} TO ${quoteIdent(ROLE_NAMES.reader)} WITH INHERIT FALSE, SET TRUE;`,
   )
   const roles = [
     ...new Map((options.executionRoles ?? []).map((r) => [r.name, r] as const)).values(),

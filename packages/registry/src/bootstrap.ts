@@ -1,6 +1,7 @@
 import type { ClusterBootstrapSql } from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
 import {
+  AGENT_ROLE,
   type BootstrapExecutionRole,
   bootstrapScript,
   LEDGER_OWNER_ROLE,
@@ -150,7 +151,7 @@ export async function clusterBootstrapSql(
   return {
     clusterId: brand('cls', cluster.clusterId),
     script: bootstrapScript(databases, { executionRoles, legacyLedgers }),
-    roles: [...new Set([...Object.values(ROLE_NAMES), LEDGER_OWNER_ROLE])].sort(),
+    roles: [...new Set([...Object.values(ROLE_NAMES), LEDGER_OWNER_ROLE, AGENT_ROLE])].sort(),
     databases,
     pendingDatabases: pending.sort(),
     executionRoles,
