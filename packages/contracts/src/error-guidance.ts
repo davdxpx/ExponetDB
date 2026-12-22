@@ -203,26 +203,30 @@ const NODE_FAILURE_GUIDANCE = {
   worker_interrupted: {
     resolution: HUMAN,
     remediation:
-      'The Control Plane stopped waiting for the node (a restart of the server). Start the operation again.',
+      'The Control Plane stopped before the step ended, usually because its server was restarted. Start the operation again.',
   },
 } as const satisfies Record<NodeFailureReason, ReasonGuidance>
 
 const UNSETTLED =
-  'Do not start the operation again until its outcome is settled: ExponetDB asks again by itself, and a person can reconcile it.'
+  'Do not start the operation again until its outcome is settled: ExponetDB asks this node again by itself once it answers.'
+
+/** Once the node is enrolled again, the old one cannot be asked any more. */
+const ENROLL_AGAIN =
+  'If the node must be enrolled again, first look on the host whether the step ran and record it (exponetdb operation force-release), because the new node cannot be asked about it.'
 
 /** The same for an operation whose outcome nobody can tell yet: the node cannot even be asked. */
 const UNSETTLED_GUIDANCE = {
   journal_corrupt: {
     resolution: ADMIN,
-    remediation: `The node agent refuses every job because its journal is full or damaged, so it cannot say what ran either. Run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent makes room by itself (node runbook, section 8.1); otherwise follow section 8 there. ${UNSETTLED}`,
+    remediation: `The node agent refuses every job because its journal is full or damaged, so it cannot say what ran either. Run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent makes room by itself (node runbook, section 8.1); otherwise follow section 8 there. ${UNSETTLED} ${ENROLL_AGAIN}`,
   },
   signature_invalid: {
     resolution: ADMIN,
-    remediation: `The node could not verify the signature of the job, so it cannot be asked what ran either. Compare the job keys "exponetdb-node status" shows on the host with "exponetdb node-pki job-key list". ${UNSETTLED}`,
+    remediation: `The node could not verify the signature of the job, so it cannot be asked what ran either. Compare the job keys "exponetdb-node status" shows on the host with "exponetdb node-pki job-key list". ${UNSETTLED} ${ENROLL_AGAIN}`,
   },
   unknown_signing_key: {
     resolution: ADMIN,
-    remediation: `The node does not trust the key that now signs the jobs, so it cannot be asked what ran either. Look at the host itself, then decommission the node and enroll it again (node runbook, section 3). ${UNSETTLED}`,
+    remediation: `The node does not trust the key that now signs the jobs, so it cannot be asked what ran either. Look on the host whether the step ran and record it (exponetdb operation force-release); only then decommission the node and enroll it again (node runbook, section 3), because the new node cannot be asked about it.`,
   },
 } as const satisfies Partial<Record<NodeFailureReason, ReasonGuidance>>
 
@@ -558,7 +562,7 @@ export const ERROR_GUIDANCE = {
       backup_list_not_read: {
         resolution: 'retry',
         remediation:
-          'The backup run ended, but the list of its repository could not be read to confirm the backup. The backup repositories name the reason; once it is corrected, refresh the backup list: a backup the engine holds then appears in it.',
+          'The backup run ended, but the list of its repository could not be read to confirm the backup. The backup repositories name the reason; once it is corrected, refresh the backup list: a backup the engine holds then appears in it. This operation stays open and holds back later runs of the cluster until a person ends it (exponetdb operation force-release).',
       },
     },
   },

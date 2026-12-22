@@ -607,7 +607,9 @@ export const ERRORS = {
     title: 'Outcome unknown',
     message: 'The operation needs reconciliation. Do not retry; wait for reconciliation.',
     // Additive: why a node could not say whether its job ran.
-    details: z.strictObject({ reason: z.enum(NODE_FAILURE_REASONS) }).optional(),
+    details: z
+      .strictObject({ reason: z.enum([...NODE_FAILURE_REASONS, 'lease_expired']) })
+      .optional(),
   },
   PRECONDITION_FAILED: {
     group: 'plans_and_operations',

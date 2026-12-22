@@ -10761,7 +10761,8 @@
               "proof_invalid",
               "statement_invalid",
               "no_answer",
-              "worker_interrupted"
+              "worker_interrupted",
+              "lease_expired"
             ],
             "type": "string"
           }

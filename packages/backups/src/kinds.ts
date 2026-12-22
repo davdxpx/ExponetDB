@@ -707,10 +707,7 @@ abstract class RunKind implements OperationKind {
     }
   }
 
-  /**
-   * One `run.status@1` read, recorded in the run row (node-signed): the run's state, its exit
-   * code, progress and outcome. Undefined when the node could not be asked.
-   */
+  /** One `run.status@1` read; undefined when the node could not be asked. */
   protected async statusOnce(
     ctx: ExecutionContext,
     runId: string,
@@ -718,7 +715,14 @@ abstract class RunKind implements OperationKind {
     startArgsHash: string,
   ): Promise<JsonObject | undefined> {
     const end = await this.job(ctx, 'run.status@1', { runId, startJobId, startArgsHash })
-    if (end.end !== 'succeeded') return undefined
+    return end.end === 'succeeded' ? this.recordStatus(runId, end) : undefined
+  }
+
+  /** Records a `run.status@1` answer in the run row (node-signed): state, exit code, progress, outcome. */
+  protected async recordStatus(
+    runId: string,
+    end: { readonly result: JsonObject },
+  ): Promise<JsonObject> {
     const status = end.result
     const state = String(status['state'])
     await this.d.store.query(
@@ -798,8 +802,14 @@ abstract class RunKind implements OperationKind {
       return notStarted(end, capability)
     }
     // The start's own statement is lost: the node's run record decides (never a second start).
-    const status = await this.statusOnce(ctx, runId, jobId, argsHash)
-    if (status === undefined) return { outcome: 'unknown', reason: nodeFailureReason(end) }
+    const asked = await this.job(ctx, 'run.status@1', {
+      runId,
+      startJobId: jobId,
+      startArgsHash: argsHash,
+    })
+    // What has to be repaired before the node can be asked again.
+    if (asked.end !== 'succeeded') return { outcome: 'unknown', reason: nodeFailureReason(asked) }
+    const status = await this.recordStatus(runId, asked)
     if (status['state'] === 'not_found') {
       await this.failed(Body.content(ctx.plan), 'not_applied')
       return notStarted(end, capability)
@@ -1242,8 +1252,8 @@ export class CatalogRefreshKind implements OperationKind {
   }
 
   async reconcile(): Promise<ReconcileOutcome> {
-    // A read changes nothing on the host; what it recorded is in the mirror. Only a lost worker
-    // comes here.
+    // A read changes nothing on the host; what it recorded is in the mirror. A worker that
+    // stopped before the end (a restart, or an error it reported) comes here.
     return {
       outcome: 'not_applied',
       errorCode: 'NODE_CAPABILITY_FAILED',

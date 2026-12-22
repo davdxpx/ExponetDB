@@ -284,6 +284,11 @@ describe('gaps in the coverage view', () => {
     expect(v.gapCount).toBe(1)
   })
 
+  it('leaves out a gap that ends where the archive begins', () => {
+    const v = view([segment(1), segment(9)], [null, segment(7)])
+    expect([v.gapCount, v.gaps[0]?.toLsn]).toEqual([1, '0/9000000'])
+  })
+
   it('shows the newest 64 and counts them all', () => {
     const ends = Array.from({ length: 70 }, (_, i) => segment(3 + 2 * i))
     const v = view(
