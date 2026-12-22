@@ -1092,6 +1092,10 @@ func TestEngineRunVerifyReadsWhatPgBackRestReports(t *testing.T) {
 		"  archiveId: 17-1, total WAL checked: 3, total valid WAL: 3\n" + counts(0, 0, 0, 0) +
 		"  backup: 20261007-010000F, status: ok, total files checked: 12, total valid files: 12\n" + counts(0, 0, 0, 0) +
 		"P00   INFO: verify command end: completed successfully\n"
+	named := func(label, status string, files int) string {
+		return "P00   INFO: stanza: main\n          status: ok\n            archiveId: 17-1, total WAL checked: 3, total valid WAL: 3\n" + counts(0, 0, 0, 0) +
+			fmt.Sprintf("            backup: %s, status: %s, total files checked: %d, total valid files: %d\n", label, status, files, files)
+	}
 	for _, c := range []struct {
 		name   string
 		out    string
@@ -1100,11 +1104,14 @@ func TestEngineRunVerifyReadsWhatPgBackRestReports(t *testing.T) {
 		label  string
 	}{
 		{"clean", clean, 0, "succeeded", ""},
-		{"one backup", clean, 0, "succeeded", "20261006-010000F"},
-		// The repository came back with an older state: the backup is not listed, or half there.
-		{"a backup that is gone", clean, 1, "failed", "20261007-010000F"},
-		{"a backup that is passed over", "P00   WARN: backup '20261006-010000F' found in the repository but not in backup.info\n" + clean, 1, "failed", "20261006-010000F"},
-		{"another backup in progress", "P00   INFO: backup '20261007-010000F' appears to be in progress, skipping\n" + clean, 0, "succeeded", "20261006-010000F"},
+		// A named backup, in the words of pgBackRest 2.58: passed over means exit 0.
+		{"one backup", named("20261006-010000F", "valid", 12), 0, "succeeded", "20261006-010000F"},
+		{"another backup in progress", "P00   INFO: backup '20261007-010000F' appears to be in progress, skipping\n" + named("20261006-010000F", "valid", 12), 0, "succeeded", "20261006-010000F"},
+		{"a backup without its manifest", named("20261006-010000F", "manifest missing", 0), 1, "failed", "20261006-010000F"},
+		{"a backup that seems to be in progress", named("20261006-010000F", "in-progress", 0), 1, "failed", "20261006-010000F"},
+		{"a backup the repository no longer has", "stanza: main\nstatus: error\n  backup set 20261007-010000F is not valid\n", 1, "failed", "20261007-010000F"},
+		{"a backup the catalog no longer lists", named("20261007-010000F", "valid", 12), 1, "failed", "20261007-010000F"},
+		{"a named backup that is not mentioned", "P00   INFO: verify command end: completed successfully\n", 1, "failed", "20261006-010000F"},
 		{"a corrupt WAL segment", "P01   WARN: invalid result 000000010000000100000023-0123456789abcdef: checksum mismatch, Data corruption detected\n" +
 			"stanza: main\nstatus: error\n  archiveId: 17-1, total WAL checked: 3, total valid WAL: 2\n" + counts(0, 1, 0, 0), 1, "failed", ""},
 		{"a deleted WAL segment", "stanza: main\nstatus: error\n  archiveId: 17-1, total WAL checked: 2, total valid WAL: 2\n" + counts(1, 0, 0, 0), 1, "failed", ""},
@@ -1133,6 +1140,9 @@ func TestEngineRunVerifyReadsWhatPgBackRestReports(t *testing.T) {
 					return 1, ""
 				}
 				return 0, continuousListing("17-1", 1, 6)
+			}
+			if (c.label != "") != strings.Contains(argv, "--set="+c.label+" --verbose") {
+				t.Errorf("%s: %s", c.name, argv)
 			}
 			return 0, c.out
 		}}
