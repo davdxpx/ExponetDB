@@ -2,9 +2,12 @@ import type { ChainFailureReason } from '@exponetdb/audit'
 import { nextRun, parseCron } from '@exponetdb/backups'
 import { databaseNowMs, HEARTBEAT_STALE_SECONDS, type Queryable } from '@exponetdb/control-store'
 import {
+  type ArchiveFacts,
   AUDIT_BROKEN_KEY,
   AUTOMATIC_CAPABILITIES,
   type CapabilityRunFacts,
+  type DatabaseFacts,
+  type DatabaseProblem,
   type DrillFacts,
   type JobFacts,
   type MountFacts,
@@ -19,7 +22,7 @@ import { channelWork } from '@exponetdb/registry'
 /**
  * What the self-watch judges (self-observability.md §8), read from the Control
  * Store: process heartbeats, the nodes and the jobs they answered, the backup
- * storages as last read, restore drills, waiting operations and the
+ * storages as last read, restore drills, the samples of the databases, waiting operations and the
  * maintenance tasks. Reads only; the rules are `evaluateWatch`. Every query is
  * bounded, because the watch runs every few seconds. Times are the database's.
  */
@@ -67,6 +70,8 @@ export async function readWatchFacts(q: Queryable, input: WatchInput): Promise<W
     nodes,
     repositories: await readRepositories(q),
     drills: await readDrills(q),
+    archives: await readArchives(q),
+    databases: await readDatabases(q),
     operations: await readOperations(q),
     tasks: await readTasks(q, input.tasks),
     audit: await readAudit(q),
@@ -409,6 +414,120 @@ async function readDrills(q: Queryable): Promise<DrillFacts[]> {
   })
 }
 
+async function readArchives(q: Queryable): Promise<ArchiveFacts[]> {
+  const { rows } = await q.query(
+    'self_watch.archives',
+    `SELECT c.cluster_id, c.display_name, n.node_id, o.answers,
+            EXISTS (SELECT FROM backups.repositories r
+                     WHERE r.cluster_id = c.cluster_id AND r.layer = 'l1_physical'
+                       AND r.state <> 'retired' AND r.ownership <> 'external') AS physical
+       FROM registry.clusters c
+      CROSS JOIN LATERAL (
+        SELECT x.node_id FROM nodes.nodes x
+         WHERE x.server_id = c.server_id AND x.state IN ('active', 'degraded')
+         ORDER BY x.last_heartbeat_at DESC NULLS LAST LIMIT 1) n
+      CROSS JOIN LATERAL (
+        SELECT jsonb_agg(jsonb_build_object('at', y.at, 'result', y.result) ORDER BY y.at DESC) AS answers
+          FROM (SELECT ${EPOCH_MS('z.observed_at')} AS at, z.result FROM nodes.observations z
+                 WHERE z.node_id = n.node_id AND z.cluster_id = c.cluster_id
+                   AND z.capability = 'wal.archive_status@1'
+                   AND z.observed_at > clock_timestamp() - interval '2 days'
+                 ORDER BY z.observed_at DESC LIMIT 2) y) o
+      WHERE c.state <> 'retired' AND o.answers IS NOT NULL
+      ORDER BY c.cluster_id LIMIT 500`,
+  )
+  return rows.flatMap((row) => {
+    const [newest, before] = (row.json('answers') as { at: number; result: unknown }[]).map(
+      ({ at, result }) => ({ at, ...archiveOf(result) }),
+    )
+    if (newest === undefined) return []
+    return [
+      {
+        clusterId: row.text('cluster_id'),
+        name: row.text('display_name'),
+        nodeId: row.text('node_id'),
+        observedMs: newest.at,
+        off: newest.off && row.bool('physical'),
+        failing: newest.failing,
+        failedBefore: before?.failing === true && before.lastArchivedMs === newest.lastArchivedMs,
+        lastArchivedMs: newest.lastArchivedMs,
+      },
+    ]
+  })
+}
+
+/** What `wal.archive_status` says, from PostgreSQL's `pg_stat_archiver`. */
+function archiveOf(result: unknown) {
+  const r = (result ?? {}) as Record<string, unknown>
+  const time = (value: unknown) => {
+    const at = typeof value === 'string' ? Date.parse(value) : Number.NaN
+    return Number.isNaN(at) ? null : at
+  }
+  const lastArchivedMs = time(r['lastArchivedAt'])
+  const lastFailedMs = time(r['lastFailedAt'])
+  const off = r['archiveMode'] !== 'on' && r['archiveMode'] !== 'always'
+  return {
+    off,
+    failing: !off && lastFailedMs !== null && lastFailedMs > (lastArchivedMs ?? 0),
+    lastArchivedMs,
+  }
+}
+
+/**
+ * What a sample of a database shows (packages/diagnostics reducer.ts); null when it is fine. What
+ * is only slow or unusual (long statements, waits) is a finding, not an alert. A database a person
+ * suspended may be switched off.
+ */
+const databaseProblem = (sample: string) => {
+  const has = (condition: string) =>
+    `${sample}.conditions @> '[{"condition": "${condition}", "severity": "critical"}]'`
+  return `CASE WHEN ${has('identity_mismatch')} THEN 'replaced'
+               WHEN t.state = 'suspended' THEN NULL
+               WHEN ${sample}.state = 'unreachable' THEN 'unreachable'
+               WHEN ${has('probe_simple_failed')} OR ${has('extended_protocol_failing')} THEN 'path'
+               WHEN ${has('connections_critical')} THEN 'connections'
+               WHEN ${has('xid_age_high')} THEN 'transactions'
+               WHEN ${sample}.state = 'unknown' AND t.state = 'active' THEN 'unwatched' END`
+}
+
+async function readDatabases(q: Queryable): Promise<DatabaseFacts[]> {
+  // The samples before the newest one are read only for a database with a problem.
+  const { rows } = await q.query(
+    'self_watch.databases',
+    `SELECT n.*, CASE WHEN n.problem IS NOT NULL THEN coalesce((
+              SELECT ${EPOCH_MS('min(h.observed_at)')} FROM observation.health_samples h
+               WHERE h.target_id = n.target_id AND h.observed_at <= n.observed_at
+                 AND h.observed_at > coalesce((
+                   SELECT g.observed_at FROM observation.health_samples g JOIN registry.targets t USING (target_id)
+                    WHERE g.target_id = n.target_id AND g.observed_at <= n.observed_at
+                      AND g.observed_at > n.observed_at - interval '30 minutes'
+                      AND ${databaseProblem('g')} IS NULL
+                    ORDER BY g.observed_at DESC LIMIT 1), n.observed_at - interval '30 minutes')), n.last_sample) END AS since
+       FROM (SELECT t.target_id, t.path, c.cluster_id, c.display_name, s.observed_at,
+                    ${EPOCH_MS('s.observed_at')} AS last_sample, ${databaseProblem('s')} AS problem,
+                    (SELECT p ->> 'errorClass' FROM jsonb_array_elements(s.probes) p
+                      WHERE p ->> 'probe' = 'simple' AND p ->> 'outcome' <> 'ok' LIMIT 1) AS error_class
+               FROM registry.targets t
+               JOIN registry.placements l ON l.target_id = t.target_id AND l.valid_to IS NULL
+               JOIN registry.databases d USING (database_id)
+               JOIN registry.clusters c USING (cluster_id)
+               JOIN observation.target_status s ON s.target_id = t.target_id
+              WHERE t.state IN ('active', 'suspended') OR (t.state = 'registered' AND t.mode = 'observed')
+              ORDER BY t.target_id LIMIT 1000) n
+      ORDER BY n.target_id`,
+  )
+  return rows.map((row) => ({
+    targetId: row.text('target_id'),
+    path: row.text('path'),
+    clusterId: row.text('cluster_id'),
+    clusterName: row.text('display_name'),
+    lastSampleMs: ms(row, 'last_sample'),
+    problem: row.textOrNull('problem') as DatabaseProblem | null,
+    errorClass: row.textOrNull('error_class'),
+    sinceMs: msOrNull(row, 'since'),
+  }))
+}
+
 /** The operation waits for one that holds what both need (packages/operations leases.ts, VC-008). */
 const WAITS_FOR_ANOTHER = `EXISTS (
   SELECT 1 FROM operations.operation_events w
@@ -432,7 +551,20 @@ async function readOperations(q: Queryable): Promise<WatchFacts['operations']> {
       WHERE o.state IN ('queued', 'running', 'verifying', 'needs_reconciliation')`,
   )
   const row = rows[0]
+  // Those that hold what other changes need. A refresh of the backup list is started anew by itself.
+  const { rows: undecided } = await q.query(
+    'self_watch.need_person',
+    `SELECT count(*)::int AS n, ${EPOCH_MS(`min((
+              SELECT max(e.at) FROM operations.operation_events e
+               WHERE e.operation_id = o.operation_id AND e.kind = 'transition'))`)} AS oldest
+       FROM operations.operations o
+      WHERE o.state = 'needs_attention' AND o.kind <> 'backup.catalog.refresh'
+        AND EXISTS (SELECT FROM operations.operation_locks l WHERE l.operation_id = o.operation_id)`,
+  )
+  const count = undecided[0]?.int('n') ?? 0
+  const oldestMs = undecided[0] === undefined ? null : msOrNull(undecided[0], 'oldest')
   return {
+    needPerson: count === 0 || oldestMs === null ? null : { count, oldestMs },
     oldestQueuedMs: row === undefined ? null : msOrNull(row, 'queued'),
     executing: row?.bool('executing') ?? false,
     oldestLostLeaseMs: row === undefined ? null : msOrNull(row, 'lost'),

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  type ArchiveFacts,
   AUDIT_BROKEN_KEY,
+  type DatabaseFacts,
   duration,
   evaluateWatch,
   type NodeFacts,
@@ -69,6 +71,47 @@ function repository(over: Partial<RepositoryFacts> = {}): RepositoryFacts {
   }
 }
 
+const CLUSTER = 'cls_01M0000000000000000000000A'
+
+function archive(over: Partial<ArchiveFacts> = {}): ArchiveFacts {
+  return {
+    clusterId: CLUSTER,
+    name: 'main',
+    nodeId: NODE,
+    observedMs: NOW - 2 * MINUTE,
+    off: false,
+    failing: false,
+    failedBefore: false,
+    lastArchivedMs: NOW - 5 * MINUTE,
+    ...over,
+  }
+}
+
+function database(over: Partial<DatabaseFacts> = {}): DatabaseFacts {
+  return {
+    targetId: 'tgt_01M0000000000000000000000A',
+    path: 'shop/web/production',
+    clusterId: CLUSTER,
+    clusterName: 'main',
+    lastSampleMs: NOW - 10 * SECOND,
+    problem: null,
+    errorClass: null,
+    sinceMs: null,
+    ...over,
+  }
+}
+
+/** A database with a problem that lasts. */
+const troubled = (problem: DatabaseFacts['problem'], over: Partial<DatabaseFacts> = {}) =>
+  database({ problem, sinceMs: NOW - 3 * MINUTE, ...over })
+
+const NO_OPERATIONS: WatchFacts['operations'] = {
+  oldestQueuedMs: null,
+  executing: false,
+  oldestLostLeaseMs: null,
+  needPerson: null,
+}
+
 function facts(over: Partial<WatchFacts> = {}): WatchFacts {
   return {
     nowMs: NOW,
@@ -79,7 +122,9 @@ function facts(over: Partial<WatchFacts> = {}): WatchFacts {
     nodes: [node()],
     repositories: [repository()],
     drills: [],
-    operations: { oldestQueuedMs: null, executing: false, oldestLostLeaseMs: null },
+    archives: [archive()],
+    databases: [database()],
+    operations: NO_OPERATIONS,
     tasks: [
       {
         task: 'health.sample',
@@ -361,7 +406,7 @@ describe('the self-watch', () => {
         gateway: { lastSeenMs: old, liveSinceMs: null, crashes: 0 },
         nodes: [node({ lastHeartbeatMs: old })],
         repositories: [repository({ lastReadMs: old })],
-        operations: { oldestQueuedMs: old, executing: false, oldestLostLeaseMs: old },
+        operations: { ...NO_OPERATIONS, oldestQueuedMs: old, oldestLostLeaseMs: old },
       })
       expect(codes(f)).toEqual([])
       expect(codes({ ...f, watchingSinceMs: NOW - DAY })).toEqual([
@@ -433,7 +478,7 @@ describe('the self-watch', () => {
     })
 
     it('an operation that waits behind a running one is not stuck', () => {
-      const queued = { oldestQueuedMs: NOW - HOUR, oldestLostLeaseMs: null }
+      const queued = { ...NO_OPERATIONS, oldestQueuedMs: NOW - HOUR }
       expect(codes(facts({ operations: { ...queued, executing: true } }))).toEqual([])
       expect(codes(facts({ operations: { ...queued, executing: false } }))).toEqual([
         'operations_stuck',
@@ -483,6 +528,104 @@ describe('the self-watch', () => {
       expect(only(facts({ drills: [{ ...drill, problem: 'failed' }] })).severity).toBe('critical')
       expect(only(facts({ drills: [{ ...drill, problem: 'overdue' }] })).severity).toBe('warning')
     })
+  })
+
+  describe('the archive of the change log', () => {
+    const failing = { failing: true }
+
+    it('warns at the first failure and is critical when nothing was archived until the next answer', () => {
+      const first = only(facts({ archives: [archive(failing)] }))
+      expect(first).toMatchObject({ code: 'wal_archive_failing', severity: 'warning' })
+      expect(first.cause).toContain('the last one that succeeded was at 2026-01-15 11:55 UTC')
+      expect(first.consequence).toContain('until its disk is full')
+      const again = only(facts({ archives: [archive({ ...failing, failedBefore: true })] }))
+      expect([again.key, again.severity]).toEqual([first.key, 'critical'])
+    })
+
+    it('says when archiving is turned off', () => {
+      expect(only(facts({ archives: [archive({ off: true })] })).title).toContain('is not archived')
+    })
+
+    it('judges nothing from an old answer or while the server is silent', () => {
+      const key = `wal_archive_failing:${CLUSTER}`
+      const old = archive({ ...failing, observedMs: NOW - 20 * MINUTE })
+      const f = facts({ archives: [old], openKeys: new Set([key]) })
+      expect(evaluateWatch(f)).toEqual({ conditions: [], undecided: new Set([key]) })
+      const silent = facts({
+        nodes: [node({ lastHeartbeatMs: NOW - 10 * MINUTE })],
+        archives: [archive(failing)],
+      })
+      expect(codes(silent)).toEqual(['node_unreachable'])
+    })
+  })
+
+  describe('databases', () => {
+    const run = (...databases: DatabaseFacts[]) => evaluateWatch(facts({ databases })).conditions
+
+    it('one that cannot be reached, with the reason and what it means', () => {
+      const [gone] = run(troubled('unreachable', { errorClass: 'target_unavailable' }))
+      expect(gone).toMatchObject({ code: 'database_unreachable', severity: 'critical' })
+      expect(gone?.title).toBe('The database shop/web/production cannot be reached.')
+      expect(gone?.consequence).toContain('Applications that use it most likely fail too')
+      const [login] = run(troubled('unreachable', { errorClass: 'target_credential_invalid' }))
+      expect(login?.cause).toContain('it refuses the login of ExponetDB')
+      expect(login?.consequence).toContain('Applications may still reach it')
+      expect(login?.nextStep).toContain('passwords')
+    })
+
+    it('several of one cluster are one alert, those of another cluster a second one', () => {
+      const other = {
+        targetId: 'tgt_01M0000000000000000000000B',
+        path: 'shop/web/staging',
+      }
+      expect(
+        run(troubled('unreachable'), troubled('unreachable', other)).map((c) => c.title),
+      ).toEqual(['2 databases of main cannot be reached.'])
+      const apart = { ...other, clusterId: 'cls_01M0000000000000000000000B' }
+      expect(run(troubled('unreachable'), troubled('unreachable', apart))).toHaveLength(2)
+    })
+
+    it('one that answers, but not as it should', () => {
+      expect(
+        (['path', 'replaced', 'connections', 'transactions', 'unwatched'] as const).map((p) => {
+          const [c] = run(troubled(p))
+          return [c?.code, c?.severity]
+        }),
+      ).toEqual([
+        ['database_unreachable', 'critical'],
+        ['database_replaced', 'critical'],
+        ['database_at_limit', 'critical'],
+        ['database_at_limit', 'critical'],
+        ['database_unwatched', 'warning'],
+      ])
+    })
+
+    it('a restart or a short burst raises nothing and ends nothing', () => {
+      const key = `database_unreachable:${CLUSTER}`
+      const openKeys = new Set([key])
+      const short = database({ problem: 'unreachable', sinceMs: NOW - 90 * SECOND })
+      const undecided = { conditions: [], undecided: openKeys }
+      expect(evaluateWatch(facts({ databases: [short], openKeys }))).toEqual(undecided)
+      // Nobody looked at it for a while, or the watch only just began.
+      const old = troubled('unreachable', { lastSampleMs: NOW - 2 * MINUTE })
+      expect(evaluateWatch(facts({ databases: [old], openKeys }))).toEqual(undecided)
+      const begun = { watchingSinceMs: NOW - MINUTE, openKeys }
+      expect(evaluateWatch(facts({ ...begun, databases: [troubled('unreachable')] }))).toEqual(
+        undecided,
+      )
+      expect(evaluateWatch(facts({ openKeys })).undecided).toEqual(new Set())
+    })
+  })
+
+  it('a change without a clear result that blocks others, once ExponetDB looked by itself', () => {
+    const waiting = (count: number, oldestMs: number) =>
+      facts({ operations: { ...NO_OPERATIONS, needPerson: { count, oldestMs } } })
+    expect(codes(waiting(1, NOW - 3 * MINUTE))).toEqual([])
+    expect(only(waiting(1, NOW - 5 * MINUTE))).toMatchObject({
+      code: 'operation_needs_person',
+      title: 'A change ended without a clear result and waits for somebody.',
+    })
+    expect(only(waiting(3, NOW - HOUR)).title).toMatch(/^3 changes /)
   })
 
   describe('machines', () => {
@@ -595,6 +738,22 @@ describe('the self-watch', () => {
             ],
           }),
         ],
+      }),
+      ...[{ failing: true }, { failing: true, lastArchivedMs: null }, { off: true }].map((over) =>
+        facts({ archives: [archive({ name, ...over })] }),
+      ),
+      ...(
+        ['unreachable', 'path', 'replaced', 'connections', 'transactions', 'unwatched'] as const
+      ).flatMap((problem) =>
+        [null, 'target_tls_failed', 'target_credential_invalid', 'target_sql_error'].map(
+          (errorClass) =>
+            facts({
+              databases: [troubled(problem, { path: 'p'.repeat(117), errorClass })],
+            }),
+        ),
+      ),
+      facts({
+        operations: { ...NO_OPERATIONS, needPerson: { count: 1, oldestMs: NOW - HOUR } },
       }),
       ...(['failed', 'overdue', 'never_run'] as const).map((problem) =>
         facts({ drills: [{ clusterId: 'cls_01M0000000000000000000000A', name, problem }] }),

@@ -8,6 +8,7 @@ import {
   taskStates,
 } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
+import { type HealthSample, reduceHealth } from '@exponetdb/diagnostics'
 import { type JsonObject, newId, systemClock } from '@exponetdb/kernel'
 import { initPki } from '@exponetdb/nodes'
 import {
@@ -87,6 +88,8 @@ const PGBACKREST_ERROR = 'helper refused (repository_unreadable): the catalog is
 let storageReadable = true
 let storageError = PGBACKREST_ERROR
 let archiveReadable = true
+/** Since when the archiver's attempts fail, and what it archived last. */
+let archiveFails: { readonly since: number } | undefined
 /** Whether the agent's privileged helper answers. */
 let helperRuns = true
 /** Entries of the list the agent cannot read. */
@@ -115,11 +118,11 @@ function answer(capability: string, args: JsonObject): JsonObject | NodeFailure 
         ? {
             archiveMode: 'on',
             archivedCount: 9,
-            failedCount: 0,
+            failedCount: archiveFails === undefined ? 0 : 3,
             lastArchivedWal: '000000010000000000000009',
-            lastArchivedAt: new Date(Date.now() - 60_000).toISOString(),
-            lastFailedWal: null,
-            lastFailedAt: null,
+            lastArchivedAt: new Date((archiveFails?.since ?? Date.now()) - 60_000).toISOString(),
+            lastFailedWal: archiveFails === undefined ? null : '00000001000000000000000A',
+            lastFailedAt: archiveFails === undefined ? null : new Date().toISOString(),
           }
         : new NodeFailure([], 'the archiver view is not readable')
     case 'backup.list@2':
@@ -341,6 +344,7 @@ const NOTHING_WAITS: WatchFacts['operations'] = {
   oldestQueuedMs: null,
   executing: false,
   oldestLostLeaseMs: null,
+  needPerson: null,
 }
 
 /** The same facts some minutes later; ExponetDB's own processes went on. */
@@ -392,6 +396,7 @@ beforeEach(async () => {
   storageReadable = true
   storageError = PGBACKREST_ERROR
   archiveReadable = true
+  archiveFails = undefined
   helperRuns = true
   unreadBackups = 0
   laterPages = true
@@ -512,6 +517,176 @@ describe('known silent failures raise an alert that says what to do', () => {
       repositories: [],
     }))
     expect(await openCodes()).toEqual(['operations_stuck'])
+  })
+
+  it('a change log that can no longer be archived, although the server answers', async () => {
+    archiveFails = { since: Date.now() }
+    await refreshAndWatch()
+    expect((await openAlerts()).map((a) => [a.code, a.severity])).toEqual([
+      ['wal_archive_failing', 'warning'],
+    ])
+    await refreshAndWatch()
+    const [alert, ...more] = await openAlerts()
+    expect(more).toEqual([])
+    expect(alert).toMatchObject({ code: 'wal_archive_failing', severity: 'critical' })
+    expect(alert?.consequence).toContain('until its disk is full')
+    expect((await deliver()).map((s) => s.event)).toEqual(['alert.opened', 'alert.escalated'])
+  })
+
+  it('a database that no longer answers, or not as it should', async () => {
+    // Observed only, so it can be sampled without its cluster.
+    const targetId = await placeTarget(db, world, 'prod', undefined, 'observed')
+    const endpoint = { endpointId: newId('end', Date.now()), kind: 'private', label: '' } as const
+    const read = { status: 'ok', durationMs: 2 } as const
+    const works = { ...endpoint, connect: { ok: true }, simple: read, extended: read } as const
+    const refused = {
+      ...endpoint,
+      connect: { ok: false, code: 'TARGET_UNAVAILABLE', reason: 'connection_refused' },
+    } as const
+    /** What the sampler stores of these answers (packages/diagnostics health.ts). */
+    const sample = async (...endpoints: HealthSample['endpoints'][number][]) => {
+      const observedAt = new Date().toISOString()
+      const result = reduceHealth({
+        lifecycle: 'registered',
+        endpoints,
+        diagnosticEndpointId: null,
+        identity: { status: 'not_run' },
+        settings: { status: 'not_run' },
+        activity: { status: 'not_run' },
+        observedAt,
+      })
+      const values = [
+        targetId,
+        result.state,
+        JSON.stringify(result.conditions),
+        JSON.stringify(result.probes),
+        observedAt,
+      ]
+      await worker().query(
+        'test.status',
+        `INSERT INTO observation.target_status (target_id, state, conditions, probes, observed_at)
+         VALUES ($1, $2, $3, $4, least($5::timestamptz, clock_timestamp()))
+         ON CONFLICT (target_id) DO UPDATE SET state = EXCLUDED.state, conditions = EXCLUDED.conditions,
+           probes = EXCLUDED.probes, observed_at = EXCLUDED.observed_at`,
+        values,
+      )
+      await worker().query(
+        'test.sample',
+        `INSERT INTO observation.health_samples (sample_id, target_id, state, conditions, probes, observed_at)
+         VALUES ($6, $1, $2, $3, $4, least($5::timestamptz, clock_timestamp()))`,
+        [...values, newId('smp', Date.now())],
+      )
+    }
+    /** The same samples, three minutes longer. */
+    const lasting = () =>
+      watchWith((f) => ({
+        ...f,
+        operations: NOTHING_WAITS,
+        databases: f.databases.map((d) => ({
+          ...d,
+          sinceMs: d.sinceMs === null ? null : d.sinceMs - 180_000,
+        })),
+      }))
+
+    await sample(refused)
+    await sample(works)
+    await lasting()
+    expect(await openCodes()).toEqual([])
+    const before = Date.now()
+    await sample(refused)
+    const between = Date.now()
+    await sample(refused)
+    // Since the first failure after the last good sample, not since an older one.
+    const { databases } = await readWatchFacts(worker(), {
+      watchingSinceMs: 0,
+      processNowMs: () => Date.now(),
+      tasks: [],
+    })
+    expect(databases).toHaveLength(1)
+    expect(databases[0]).toMatchObject({
+      problem: 'unreachable',
+      errorClass: 'target_unavailable',
+    })
+    expect(databases[0]?.sinceMs).toBeGreaterThanOrEqual(before - 1000)
+    expect(databases[0]?.sinceMs).toBeLessThanOrEqual(between)
+    await watchWith()
+    expect(await openCodes()).toEqual([])
+    await lasting()
+    const [alert, ...more] = await openAlerts()
+    expect(more).toEqual([])
+    expect(alert).toMatchObject({ code: 'database_unreachable', severity: 'critical' })
+    expect(alert?.cause).toContain('no connection to it comes about')
+    expect((await deliver()).map((s) => s.alert.code)).toEqual(['database_unreachable'])
+
+    // One address of two: the database runs, and what goes through that address fails.
+    await sample(works, { ...refused, endpointId: newId('end', Date.now() + 1) })
+    await lasting()
+    expect((await openAlerts()).some((a) => a.cause.includes('while another one works'))).toBe(true)
+    await sample(works)
+    await clearNow()
+    expect(await openCodes()).toEqual([])
+  })
+
+  it('a change that ended without a clear result and blocks the next ones', async () => {
+    const { items } = (await owner.browser.call('GET', '/api/v1/notification-channels')).body
+    const planned = await owner.browser.call(
+      'POST',
+      `/api/v1/notification-channels/${items[0].channelId}/change-plans`,
+      { webhookEndpoint: 'https://hooks.storage-lab.net/exdb', secret: 'x'.repeat(40) },
+    )
+    expect(planned.status, planned.text).toBe(201)
+    await owner.reauth()
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    expect(applied.status, applied.text).toBe(202)
+    // Its check cannot run, and it holds the cluster like a change of a cluster does.
+    const undecided = kinds.map(
+      (kind): OperationKind =>
+        kind.kind === 'notify.channel.change'
+          ? {
+              kind: kind.kind,
+              version: kind.version,
+              actionClass: kind.actionClass,
+              verifies: true,
+              exclusivity: () => [`cluster:${world.clusterId}:config`],
+              checkBindings: (plan, options) => kind.checkBindings(plan, options),
+              execute: (ctx) => kind.execute(ctx),
+              verify: () => Promise.reject(new Error('the target went away')),
+              reconcile: (ctx) => kind.reconcile(ctx),
+            }
+          : kind,
+    )
+    let last: string | undefined
+    for (let i = 0; i < 30 && last !== 'needs_attention'; i++) {
+      const r = await processNextOperation(worker(), {
+        workerId: newId('prc', Date.now()),
+        kinds: new KindRegistry(undecided),
+        clock: systemClock,
+        admit,
+      })
+      if (r.status === 'idle') break
+      if (r.status === 'done') last = r.operation.state
+    }
+    expect(last).toBe('needs_attention')
+    await watchWith()
+    expect(await openCodes()).toEqual([])
+    await watchWith((f) => ({
+      ...minutesLater(f, 5),
+      nodes: [],
+      repositories: [],
+      operations: { ...NOTHING_WAITS, needPerson: f.operations.needPerson },
+    }))
+    const [alert, ...more] = await openAlerts()
+    expect(more).toEqual([])
+    expect(alert).toMatchObject({ code: 'operation_needs_person', severity: 'warning' })
+    expect(alert?.nextStep).toContain('Changes, Operations')
+    // Somebody looks and says what became of it.
+    await owner.reauth()
+    await planAndApply(`/api/v1/operations/${applied.body.id}/force-release`, {
+      outcome: 'applied',
+      reason: 'The channel has its new secret; checked by hand.',
+    })
+    await clearNow()
+    expect(await openCodes()).toEqual([])
   })
 
   it('a filling disk rises to critical in the same alert, and both are announced', async () => {

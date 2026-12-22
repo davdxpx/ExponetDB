@@ -368,6 +368,7 @@ export async function placeTarget(
   environment: 'nonprod' | 'prod',
   /** The registered database's name (a real host needs one that exists there). */
   databaseName?: string,
+  mode: 'managed' | 'observed' = 'managed',
 ): Promise<string> {
   const o = await systemOperation(db)
   const now = Date.now()
@@ -385,9 +386,9 @@ export async function placeTarget(
     await tx.query(
       'test.target',
       `INSERT INTO registry.targets (target_id, project_id, environment_id, path, tier, generation, state,
-                                     created_at, created_by_operation_id, state_changed_at, state_changed_by_operation_id)
-       VALUES ($1, $2, $3, $4, $5, 1, 'registered', now(), $6, now(), $6)`,
-      [targetId, w.projectId, environmentId, `${w.slug}/platform/${slug}`, environment, o],
+                                     created_at, created_by_operation_id, state_changed_at, state_changed_by_operation_id, mode)
+       VALUES ($1, $2, $3, $4, $5, 1, 'registered', now(), $6, now(), $6, $7)`,
+      [targetId, w.projectId, environmentId, `${w.slug}/platform/${slug}`, environment, o, mode],
     )
     await tx.query(
       'test.placement',

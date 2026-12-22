@@ -253,10 +253,16 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 | `backup_list_stale` | the last good read of the storage is older than 15 minutes | warning |
 | `backup_list_incomplete` | the storage was only partly read for 30 minutes; the alert names what is missing ([reasons](../09-backups-and-restore/architecture.md#3-catalog)) | warning |
 | `backup_too_old` | the next backup, with the time a backup usually takes, is 2 hours overdue by the backup policy or, without one, by the rhythm of the last backups; or a storage has no backup 26 hours after it was added. For 30 minutes not judged while the newest backups may be missing from the list | critical |
+| `wal_archive_failing` | the last attempt of PostgreSQL to archive its change log (WAL) failed (warning), and the answer of the server before it said the same with nothing archived in between (critical); or archiving is turned off although a storage for physical backups needs it (warning) | warning, critical |
 | `restore_drill_due` | the drill findings of the cluster: failed, overdue, never run | critical when failed, else warning |
 | `node_certificate_expiring` | the node's certificate ends within 12 hours | critical |
 | `clock_skewed` | the clock of a node, or of the worker, is more than 30 s from the Control Store's | warning |
 | `disk_filling` | a watched file system or its inodes are 90 % full (critical from 95 %); ends below 88 % | warning, critical |
+| `database_unreachable` | every address of a database fails for 2 minutes (databases of one cluster together are one alert), or one of its addresses does while another one works | critical |
+| `database_replaced` | for 2 minutes another database, or one without the identity mark, answers under the address | critical |
+| `database_at_limit` | for 2 minutes 90 % of the connections are taken, or the transaction numbers are 1.2 billion old | critical |
+| `database_unwatched` | for 2 minutes ExponetDB has no usable address or login of an active database | warning |
+| `operation_needs_person` | an operation in `needs_attention` has held what other changes need for 4 minutes (not the refresh of a backup list, which starts anew by itself) | warning |
 | `operations_stuck` | a request that nothing blocks waits for 5 minutes while nothing runs, or a worker lost its claim for 2 minutes | critical |
 | `channel_failing` | through an enabled channel nothing goes out: at least three attempts in a row failed over about 3 minutes (about 4 when the reason may pass by itself, such as no answer), whatever messages they carried, or the calls of a heartbeat fail for 4 minutes | critical |
 | `maintenance_failing` | a background task fails repeatedly or runs far past its budget | warning; critical when the audit chain is found changed or damaged |
@@ -420,13 +426,19 @@ nothing of ExponetDB.
   heartbeat channel nothing does.
 - `backup_too_old`, `backup_list_stale` and `backup_list_incomplete` need the
   time of their limit by nature; the five minutes count from that limit.
+- Findings (drift, advisors, slow statements, long transactions, waits) are not alerts. They are
+  shown in the Web App and tell nobody outside. A suspended database is judged only by its identity.
+- A cluster without a registered backup storage raises no alert about missing backups; its
+  protection reads `unknown`. Without a backup policy no restore drill is due.
+- A server that is gone and the database on it are two alerts, told in one message when they
+  begin in the same round: the database may also be unreachable while its server answers.
 - A failure of a job that people start (a backup, a restore) is shown on its
   operation, not as an alert. A missing backup is alerted when it is overdue.
 - How full the agent's journal is, is not known; the alert comes when the agent
   refuses a job. On a server without a backup storage ExponetDB starts no job by
   itself, so there a full journal shows with the first job a person starts.
-- A request that waits for another one to give up a lock is not reported as stuck,
-  also when that other one waits for a person (`needs_attention`).
+- A request that waits for another one to give up a lock is not reported as stuck. When that
+  other one waits for a person, that is reported (`operation_needs_person`).
 - Only file systems the agent is configured to report are watched.
 - An alert that keeps coming back stays open for up to an hour after its cause is gone.
 - A watch that stopped sends no reminders either; the watcher outside notices that (§8.4).

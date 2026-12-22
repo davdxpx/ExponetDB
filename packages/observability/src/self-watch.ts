@@ -27,11 +27,17 @@ export type WatchAlertCode =
   | 'backup_list_stale'
   | 'backup_list_incomplete'
   | 'backup_too_old'
+  | 'wal_archive_failing'
   | 'restore_drill_due'
   | 'node_certificate_expiring'
   | 'clock_skewed'
   | 'disk_filling'
+  | 'database_unreachable'
+  | 'database_replaced'
+  | 'database_at_limit'
+  | 'database_unwatched'
   | 'operations_stuck'
+  | 'operation_needs_person'
   | 'maintenance_failing'
   | 'channel_failing'
 
@@ -144,6 +150,47 @@ export interface DrillFacts {
   readonly problem: 'failed' | 'overdue' | 'never_run'
 }
 
+/** The last word of a server about the archive of the changes (the log) of its database cluster. */
+export interface ArchiveFacts {
+  readonly clusterId: string
+  readonly name: string
+  readonly nodeId: string
+  readonly observedMs: number
+  /** Archiving is turned off although a storage for physical backups needs it. */
+  readonly off: boolean
+  /** The last attempt to archive a segment failed. */
+  readonly failing: boolean
+  /** The answer before said the same, and nothing was archived in between. */
+  readonly failedBefore: boolean
+  readonly lastArchivedMs: number | null
+}
+
+/** What the last samples of a database show, the gravest first. */
+export type DatabaseProblem =
+  /** Another database, or none of ours, answers under its address. */
+  | 'replaced'
+  | 'unreachable'
+  /** One of its addresses does not work, another one does. */
+  | 'path'
+  | 'connections'
+  | 'transactions'
+  /** ExponetDB itself has no way to look at it. */
+  | 'unwatched'
+
+export interface DatabaseFacts {
+  readonly targetId: string
+  readonly path: string
+  readonly clusterId: string
+  readonly clusterName: string
+  readonly lastSampleMs: number
+  /** Null when the newest sample is fine. */
+  readonly problem: DatabaseProblem | null
+  /** The closed code of the failed connection, if that is the problem. */
+  readonly errorClass: string | null
+  /** Since when no sample was fine; null when the newest one is. */
+  readonly sinceMs: number | null
+}
+
 export interface TaskFacts {
   readonly task: string
   readonly failuresInARow: number
@@ -173,12 +220,16 @@ export interface WatchFacts {
   readonly nodes: readonly NodeFacts[]
   readonly repositories: readonly RepositoryFacts[]
   readonly drills: readonly DrillFacts[]
+  readonly archives: readonly ArchiveFacts[]
+  readonly databases: readonly DatabaseFacts[]
   readonly operations: {
     /** Not counting requests that wait for another one to give up what both need. */
     readonly oldestQueuedMs: number | null
     /** Whether a worker is executing an operation now (others then wait their turn). */
     readonly executing: boolean
     readonly oldestLostLeaseMs: number | null
+    /** Changes that ended without a clear result and block further ones until somebody decides. */
+    readonly needPerson: { readonly count: number; readonly oldestMs: number } | null
   }
   readonly tasks: readonly TaskFacts[]
   readonly audit: {
@@ -241,6 +292,11 @@ export const WATCH_LIMITS = {
   diskCriticalPercent: 95,
   /** An open disk alert ends below this, so a disk at the limit does not alert again and again. */
   diskClearPercent: 88,
+  /** A restart of a database, or a short burst of connections, is over sooner. */
+  databaseProblemMs: 2 * MINUTE,
+  databaseSampleOldMs: 90 * SECOND,
+  /** By then ExponetDB has looked for an unknown result by itself several times. */
+  needsPersonMs: 4 * MINUTE,
   queuedMs: 5 * MINUTE,
   lostLeaseMs: 2 * MINUTE,
 } as const
@@ -750,6 +806,49 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
     }
   }
 
+  for (const archive of facts.archives) {
+    const subject = { kind: 'cluster', id: archive.clusterId } as const
+    const key = `wal_archive_failing:${archive.clusterId}`
+    if (
+      gatewayDown ||
+      mute.has(archive.nodeId) ||
+      now - archive.observedMs > WATCH_LIMITS.listStaleMs
+    ) {
+      hold('wal_archive_failing', archive.clusterId)
+    } else if (archive.off) {
+      out.push({
+        code: 'wal_archive_failing',
+        key,
+        severity: 'warning',
+        subject,
+        title: `The change log of ${archive.name} is not archived.`,
+        cause: 'Archiving (archive_mode) is turned off in PostgreSQL.',
+        consequence:
+          'After a loss only the state of the last backup can be brought back, and backups taken while it runs may not be usable.',
+        nextStep:
+          'Turn on archive_mode, set the archive command of the backup tool and restart PostgreSQL.',
+      })
+    } else if (archive.failing) {
+      out.push({
+        code: 'wal_archive_failing',
+        key,
+        // One failure may be over a minute later; the next answer tells.
+        severity: archive.failedBefore ? 'critical' : 'warning',
+        subject,
+        title: `The change log of ${archive.name} cannot be archived.`,
+        cause: `The last attempt failed, seen at ${utcTime(archive.observedMs)}; ${
+          archive.lastArchivedMs === null
+            ? 'none has succeeded yet.'
+            : `the last one that succeeded was at ${utcTime(archive.lastArchivedMs)}.`
+        }`,
+        consequence:
+          'After a loss, changes made since then are gone. The log also piles up on the server until its disk is full and the database stops.',
+        nextStep:
+          'Look at the log of PostgreSQL on the server for the reason, mostly the backup storage or its access key. Backup runbook RB-06 has every step.',
+      })
+    }
+  }
+
   for (const drill of facts.drills) {
     out.push({
       code: 'restore_drill_due',
@@ -773,7 +872,65 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
     })
   }
 
+  // ----- databases -----
+
+  const clusters = new Map<string, DatabaseFacts[]>()
+  for (const database of facts.databases) {
+    clusters.set(database.clusterId, [...(clusters.get(database.clusterId) ?? []), database])
+  }
+  for (const [clusterId, databases] of clusters) {
+    const lasting: DatabaseFacts[] = []
+    for (const d of databases) {
+      if (settled && now - d.lastSampleMs <= WATCH_LIMITS.databaseSampleOldMs) {
+        if (d.sinceMs === null) continue
+        if (now - d.sinceMs > WATCH_LIMITS.databaseProblemMs) {
+          lasting.push(d)
+          continue
+        }
+      }
+      // Not looked at for a while, or not for long enough to tell.
+      for (const code of [
+        'database_unreachable',
+        'database_replaced',
+        'database_at_limit',
+        'database_unwatched',
+      ] as const) {
+        hold(code, clusterId)
+      }
+    }
+    // Several databases behind one address fail together: that is one cause.
+    const away = lasting.filter((d) => d.problem === 'unreachable')
+    if (away.length > 0) out.push(databasesAway(clusterId, away))
+    out.push(
+      ...lasting.flatMap((d) => {
+        const condition = databaseCondition(d)
+        return condition === undefined ? [] : [condition]
+      }),
+    )
+  }
+
   // ----- ExponetDB's own work -----
+
+  const { needPerson } = facts.operations
+  if (needPerson !== null && now - needPerson.oldestMs > WATCH_LIMITS.needsPersonMs) {
+    out.push({
+      code: 'operation_needs_person',
+      key: 'operation_needs_person',
+      severity: 'warning',
+      subject: { kind: 'installation' },
+      title:
+        needPerson.count === 1
+          ? 'A change ended without a clear result and waits for somebody.'
+          : `${needPerson.count} changes ended without a clear result and wait for somebody.`,
+      cause: `ExponetDB could not find out by itself whether ${
+        needPerson.count === 1 ? 'it' : 'the oldest'
+      } worked, since ${utcTime(needPerson.oldestMs)}.`,
+      consequence:
+        'Further changes to the same database or server wait until somebody decides what became of it.',
+      nextStep:
+        'Open Changes, Operations and choose the one that needs attention. It says what is unclear and offers what can be done.',
+    })
+  }
 
   if (!settled) hold('operations_stuck')
   else {
@@ -846,6 +1003,117 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
   out.push(...facts.failingChannels.map(channelFailing))
 
   return { conditions: out, undecided }
+}
+
+/** Why no connection to a database comes about, by the closed code of the attempt. */
+const CONNECTION_CAUSES: Readonly<Record<string, string>> = {
+  target_unavailable: 'no connection to it comes about',
+  target_tls_failed: 'its certificate is not accepted',
+  target_credential_invalid: 'it refuses the login of ExponetDB',
+  query_timeout: 'it does not answer in time',
+}
+
+const connectionCause = (errorClass: string | null) =>
+  CONNECTION_CAUSES[errorClass ?? 'query_timeout'] ?? 'it answers with an error'
+
+function databasesAway(clusterId: string, away: readonly DatabaseFacts[]): WatchCondition {
+  const [first] = away
+  const since = Math.min(...away.map((d) => d.sinceMs ?? d.lastSampleMs))
+  const errorClass = first?.errorClass ?? null
+  const login = errorClass === 'target_credential_invalid'
+  const runs = login || errorClass === 'target_tls_failed'
+  return {
+    code: 'database_unreachable',
+    key: `database_unreachable:${clusterId}`,
+    severity: 'critical',
+    subject: { kind: 'cluster', id: clusterId },
+    title:
+      away.length === 1
+        ? `The database ${first?.path} cannot be reached.`
+        : `${away.length} databases of ${first?.clusterName} cannot be reached.`,
+    cause: `Every attempt since ${utcTime(since)} failed: ${connectionCause(errorClass)}.`,
+    consequence: runs
+      ? 'ExponetDB can neither watch nor change it. Applications may still reach it.'
+      : 'Applications that use it most likely fail too. ExponetDB can neither watch nor change it.',
+    nextStep: login
+      ? 'Open Infrastructure, Clusters, choose the cluster and set the passwords of the roles of ExponetDB again.'
+      : runs
+        ? 'Check the certificate of PostgreSQL on the server: whether it has expired and is for the registered address.'
+        : 'Check that the server and PostgreSQL on it run, and that the network between them and ExponetDB works.',
+  }
+}
+
+/** The condition of one database that answers, but not as it should. */
+function databaseCondition(d: DatabaseFacts): WatchCondition | undefined {
+  const at = `${d.clusterId}:${d.targetId}`
+  const subject = { kind: 'cluster', id: d.clusterId } as const
+  const since = utcTime(d.sinceMs ?? d.lastSampleMs)
+  switch (d.problem) {
+    case null:
+    case 'unreachable':
+      return undefined
+    case 'path':
+      return {
+        code: 'database_unreachable',
+        key: `database_unreachable:${at}`,
+        severity: 'critical',
+        subject,
+        title: `One of the ways to the database ${d.path} does not work.`,
+        cause: `Since ${since} at least one of its registered addresses fails or answers only in part, while another one works.`,
+        consequence: 'Applications that use this address fail, although the database itself runs.',
+        nextStep:
+          'Open the database in the Web App: Health names the address. Then look at what stands behind it, mostly a connection pooler.',
+      }
+    case 'replaced':
+      return {
+        code: 'database_replaced',
+        key: `database_replaced:${at}`,
+        severity: 'critical',
+        subject,
+        title: `Behind the address of ${d.path} is not the registered database.`,
+        cause: `Since ${since} the database that answers there does not carry the mark of the registered one.`,
+        consequence:
+          'ExponetDB changes nothing there any more. Applications may be writing to the wrong database.',
+        nextStep:
+          'Find out whether the database was restored, moved or created anew, before anybody changes it. Then open it in the Web App; Health says what differs.',
+      }
+    case 'connections':
+      return {
+        code: 'database_at_limit',
+        key: `database_at_limit:${at}:connections`,
+        severity: 'critical',
+        subject,
+        title: `The database ${d.path} has almost no free connections left.`,
+        cause: `Since ${since} at least 90 % of the connections PostgreSQL allows are taken.`,
+        consequence: 'When none is left, applications are turned away with an error.',
+        nextStep:
+          'Open the database in the Web App and look at its sessions: which application holds the most, and which of them do nothing.',
+      }
+    case 'transactions':
+      return {
+        code: 'database_at_limit',
+        key: `database_at_limit:${at}:transactions`,
+        severity: 'critical',
+        subject,
+        title: `The database ${d.path} is running out of transaction numbers.`,
+        cause: 'Old rows have not been cleaned up (frozen) for more than 1.2 billion transactions.',
+        consequence: 'At about 2 billion PostgreSQL accepts no more changes, to protect the data.',
+        nextStep:
+          'End transactions that have been open for days and unused replication slots, then run VACUUM (FREEZE) on the oldest tables.',
+      }
+    case 'unwatched':
+      return {
+        code: 'database_unwatched',
+        key: `database_unwatched:${at}`,
+        severity: 'warning',
+        subject,
+        title: `ExponetDB cannot watch the database ${d.path}.`,
+        cause: `Since ${since} it has no usable address or no valid login for it.`,
+        consequence: 'If this database fails, nobody is told.',
+        nextStep:
+          'Open Infrastructure, Clusters and choose the cluster: it needs an address and the password of the observer role.',
+      }
+  }
 }
 
 function nodeRefusal(node: NodeFacts, now: number): WatchCondition | 'undecided' | undefined {
