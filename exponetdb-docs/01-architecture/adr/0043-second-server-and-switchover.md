@@ -246,32 +246,45 @@ our own, and let ExponetDB observe it.
 
 ## Evidence
 
-The lab (`agent/node/internal/replica/lab_pglab_test.go`, build tag `pglab`)
+The lab (`agent/node/internal/replica/lab_*_test.go`, build tag `pglab`)
 switches pairs of real PostgreSQL 16, 17 and 18 servers back and forth while
 clients write to **both** servers all the time. At random it cuts and stalls
 the replication link, crashes servers, loses orders, loses answers, delivers
-orders late, cuts steps short, ends the agent around a stop or a start, and gives
-switchovers up. After every round:
-exactly one primary, the other follows it, and every row a server had confirmed
-is on both. At the end both hold the same rows. Directed tests cover each
-refusal of §2, a crash inside the promotion, a step cut short at every stop and
-start and then repeated, an unclean stop in a fence, a silent connection, WAL
-that is gone, and slots that are lost or still in use.
+orders late, cuts steps short, ends the agent around a stop or a start, and
+gives switchovers up. After every round: exactly one primary, the other follows
+it, and every row a server had confirmed is on both. At the end both hold the
+same rows. Directed tests cover each refusal of §2, a crash inside the
+promotion, a step cut short at every stop and start and then repeated, an
+unclean stop in a fence, a silent connection, WAL that is gone, a missed
+promotion, and slots that are lost or still in use.
 
-On 2026-12-22, 400 rounds passed in two runs (seeds 20261222 and 77001): 341
-switchovers, 59 given up, and none of about 65,800 confirmed rows lost.
+On 2026-12-22, one run of 300 rounds passed (seed 20261224): 242 switchovers,
+58 given up, and none of about 247,700 confirmed rows lost. A run on the same
+day had found a server that was wrongly refused as foreign after a crash; no row
+was lost there either, and that case has its own test now. CI runs 12 rounds
+and the directed tests.
 
 The lab was checked against broken versions of the steps. It fails when any of
-these is taken out: the epoch rule, the promotion gate, `standby.signal`, the
-restart in Hold, the configuration check, the slot before the promotion, the
-second promotion after a crash, its record, the clean stop, the refusal beside
-an unfinished timeline, the check of the included file, the new connection in
-Follow and its second of steady streaming, reading the timeline that is really
-replayed, the replacement of a lost slot, the end of a
-sender that still holds a slot, the proof in Follow, and the restart of a
-server that was started to stay on its timeline. It does not fail without the
-wait in §2 step 4: PostgreSQL accepts connections only after it replayed its
-local WAL, so that wait is a second safeguard.
+these is taken out:
+
+- the epoch rule, the promotion gate, `standby.signal`, the restart in Hold;
+- the configuration check as a whole, before the fence and before its end is
+  reported, and singly the parts for `primary_slot_name`, `hot_standby`, the
+  command line and the included file; the clean stop; the refusal beside an
+  unfinished timeline;
+- the slot before the promotion, the second promotion after a crash and its
+  record;
+- the start of a server that an earlier attempt left stopped, and the rule that
+  no other server is started;
+- in Follow: the proof that WAL arrives, the new connection, the timeline that is
+  really replayed, the comparison with the history, the restart of a server that
+  was started to stay on its timeline;
+- the replacement of a lost slot, and the end of a sender that still holds one.
+
+It does not fail without two others. The wait in §2 step 4 is a second
+safeguard: PostgreSQL accepts connections only after it replayed its local WAL.
+And the second of steady streaming that Follow asks for can be shortened to two
+looks 100 ms apart.
 
 **Not proven by the lab:**
 
