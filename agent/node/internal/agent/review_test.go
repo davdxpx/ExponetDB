@@ -302,3 +302,38 @@ func TestCleanExcerpt(t *testing.T) {
 		t.Fatalf("cut %q", got)
 	}
 }
+
+// reos-db-01, 2026-12-09 (journal_full): an agent that stopped with a full
+// journal of settled reads compacts at its first session, not a day later,
+// and forgets the reads older than journal.ReadRetention. Its highest
+// accepted issuedAt is what the full journal froze it at.
+func TestStartCompactsSettledReads(t *testing.T) {
+	e := enrolled(t)
+	start := e.clk.T
+	clk := &movingClock{t: start}
+	first, stop := e.startWith(clk)
+	e.gw.Enqueue(e.job(job1, nonce(1), "agent.diagnostics", noArgs()))
+	if c := e.gw.WaitCompletion(t, job1, 5*time.Second); c.Request.Outcome != "succeeded" {
+		t.Fatalf("%+v", c.Request)
+	}
+	waitFor(t, "the delivery", func() bool {
+		p, _ := first.journal.Position(job1)
+		return p.Settled == journal.KindDelivered
+	})
+	stop()
+	later := start.Add(journal.ReadRetention + 24*time.Hour)
+	st, err := e.store.LoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.HighestIssuedAt = stamp(later) // the last job accepted before the journal filled
+	if err := e.store.SaveState(st); err != nil {
+		t.Fatal(err)
+	}
+	clk.Set(later.Add(time.Hour))
+	a, stop := e.startWith(clk)
+	defer stop()
+	// Before the fix the first compaction came a day after the start, and
+	// kept the read 90 days.
+	waitFor(t, "the settled read to be forgotten", func() bool { return !a.journal.Known(job1) })
+}

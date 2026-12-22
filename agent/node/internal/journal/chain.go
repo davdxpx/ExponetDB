@@ -348,6 +348,12 @@ func (c *chain) rewrite(keep []canon.Object, at string) error {
 			return err
 		}
 	}
+	if int64(buf.Len()) > maxFileBytes {
+		// Too little was dropped: the checkpoint would push the file past
+		// its limit, and the next open would refuse it as corrupt. The file
+		// stays as it is.
+		return ErrFull
+	}
 	if err := fsutil.WriteAtomic(c.path, buf.Bytes(), 0o600); err != nil {
 		c.broken = fmt.Errorf("%w: compaction: %v", ErrCorrupt, err)
 		return c.broken

@@ -106,8 +106,9 @@ idempotent snapshots; a missed heartbeat loses nothing important.
    7 days). A journal or nonce cache that fails its integrity check refuses
    every job (`journal_corrupt`). **[DECIDED]** (Wave 5 review) Neither forgets
    anything because the host clock moved: compaction drops a record only when
-   it lies further back than its retention (journal 90 days, nonce cache
-   7 days) from the *earlier* of the host clock and the highest accepted
+   it lies further back than its retention (journal 90 days, 7 days for a
+   read, a plan or a job rejected before acceptance; nonce cache 7 days)
+   from the *earlier* of the host clock and the highest accepted
    `issuedAt`, which the worker signs. Moving the host clock forward and back
    therefore never re-opens a job's window.
 5. Capability and major supported and enabled in local config.
