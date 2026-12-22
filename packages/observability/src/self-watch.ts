@@ -169,6 +169,9 @@ export interface ArchiveFacts {
 export type DatabaseProblem =
   /** No address of it can be reached. */
   | 'away'
+  /** The same, and what refuses is its login, or the encryption of the connection. */
+  | 'login'
+  | 'certificate'
   /** One of its addresses cannot be reached, another one can. */
   | 'path'
   /** It answers simple queries and fails the extended protocol. */
@@ -181,6 +184,8 @@ export type DatabaseProblem =
   | 'transactions'
   /** ExponetDB has no address or login for it. */
   | 'unwatched'
+  /** It answers, but ExponetDB cannot read its limits or its mark. */
+  | 'unread'
 
 export interface DatabaseFacts {
   readonly targetId: string
@@ -193,8 +198,6 @@ export interface DatabaseFacts {
   readonly sinceMs: Readonly<Partial<Record<DatabaseProblem, number>>>
   /** What the newest sample can neither confirm nor rule out. */
   readonly unjudged: readonly DatabaseProblem[]
-  /** The closed code of the failed connection, if there is one. */
-  readonly errorClass: string | null
 }
 
 export interface TaskFacts {
@@ -235,7 +238,7 @@ export interface WatchFacts {
     readonly executing: boolean
     readonly oldestLostLeaseMs: number | null
     /** Changes that ended without a clear result and block further ones until somebody decides. */
-    readonly needPersonSinceMs: readonly number[]
+    readonly needPerson: readonly { readonly operationId: string; readonly sinceMs: number }[]
   }
   readonly tasks: readonly TaskFacts[]
   readonly audit: {
@@ -303,8 +306,8 @@ export const WATCH_LIMITS = {
   databaseSampleOldMs: 90 * SECOND,
   /** Samples come every 15 seconds; without any for this long nobody watches the database. */
   databaseUnsampledMs: 3 * MINUTE,
-  /** Databases that failed within this time of each other failed for one reason. */
-  databaseTogetherMs: MINUTE,
+  /** What failed within this time of each other failed for one reason. */
+  failedTogetherMs: MINUTE,
   /** ExponetDB looks again by itself after 30 seconds (a migration) or 5 minutes (the rest). */
   needsPersonMs: 4 * MINUTE,
   queuedMs: 5 * MINUTE,
@@ -437,6 +440,18 @@ function channelFailing(channel: ChannelFacts): WatchCondition {
 
 // ----- the rules -----
 
+/** Something that may be affected: since when, if it can be told, or undefined when it is not. */
+interface Affected {
+  readonly id: string
+  readonly since: number | 'unjudged' | undefined
+}
+
+/** The random end of an identifier: enough to tell the few of one group apart. */
+const shortId = (id: string) => id.slice(-8)
+/** A key has room for this many (256 characters); further ones count as told. */
+const NAMES_IN_KEY = 18
+const AND_MORE = '+'
+
 export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
   const out: WatchCondition[] = []
   const undecided = new Set<string>()
@@ -451,15 +466,45 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
   }
 
   /**
-   * The key of an alert about several things at once, which counts them: when more join, that is a
-   * new alert, because the open one told nobody of them. When fewer remain, none of them is over.
+   * Alerts about several things that fail for one reason. The key names whom it told of, so one
+   * that joins later is a new alert, and each ends when none of its own is affected any more.
    */
-  const counted = (code: WatchAlertCode, group: string, count: number) => {
-    const prefix = `${code}:${group}`
-    const open = [...facts.openKeys].filter((k) => k.startsWith(`${prefix}:`))
-    hold(code, group)
-    const most = Math.max(count, ...open.map((k) => Number(k.slice(prefix.length + 1))))
-    return `${prefix}:${most}`
+  const together = <T extends Affected>(
+    prefix: string,
+    seen: readonly T[],
+    lastsMs: number,
+    tell: (key: string, hit: readonly T[], sinceMs: number) => void,
+  ) => {
+    const lasting = seen.flatMap(({ since }) =>
+      typeof since === 'number' && now - since > lastsMs ? [since] : [],
+    )
+    // What failed together is told together, also when it was seen of one of them a little later.
+    const hit = seen.filter(
+      ({ since }) =>
+        typeof since === 'number' &&
+        lasting.some((l) => since - l <= WATCH_LIMITS.failedTogetherMs),
+    )
+    const say = (key: string, those: readonly T[]) =>
+      tell(
+        key,
+        those,
+        Math.min(...those.flatMap(({ since }) => (typeof since === 'number' ? [since] : []))),
+      )
+    let fresh = hit
+    for (const key of facts.openKeys) {
+      if (!key.startsWith(`${prefix}:`)) continue
+      const names = key.slice(prefix.length + 1).split('.')
+      const own = (one: T) => names.includes(shortId(one.id)) || names.includes(AND_MORE)
+      const still = hit.filter(own)
+      if (still.length > 0) say(key, still)
+      // Not judged, or not for long enough to tell.
+      else if (seen.some((one) => own(one) && one.since !== undefined)) undecided.add(key)
+      fresh = fresh.filter((one) => !own(one))
+    }
+    if (fresh.length === 0) return
+    const names = fresh.map(({ id }) => shortId(id)).sort()
+    if (names.length > NAMES_IN_KEY) names.splice(NAMES_IN_KEY, names.length, AND_MORE)
+    say(`${prefix}:${names.join('.')}`, fresh)
   }
 
   // ----- ExponetDB's own processes -----
@@ -908,7 +953,7 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
       severity: 'critical',
       subject: { kind: 'installation' },
       title: 'ExponetDB no longer looks at the databases.',
-      cause: `The last look at any of them was at ${utcTime(
+      cause: `There has been no result since ${utcTime(
         Math.max(...facts.databases.map((d) => d.lastSampleMs)),
       )}.`,
       consequence: 'If a database fails now, nobody is told.',
@@ -925,63 +970,56 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
   for (const [clusterId, databases] of clusters) {
     for (const kind of DATABASE_ALERTS) {
       const code = DATABASE_CODES[kind]
-      const seen = databases.map((d) => {
-        const since = settled ? sinceOf(d, kind, now, unsampled) : 'unjudged'
-        return { d, since }
-      })
-      const lasting = seen.flatMap(({ since }) =>
-        typeof since === 'number' && now - since > WATCH_LIMITS.databaseProblemMs ? [since] : [],
+      const seen = databases.map((d) => ({
+        id: d.targetId,
+        since: settled ? sinceOf(d, kind, now, unsampled ? null : unsampledFor(d)) : 'unjudged',
+        d,
+      })) satisfies Affected[]
+      together(
+        `${code}:${clusterId}:${kind}`,
+        kind === 'connections' ? ofTheServer(seen, clusterId) : seen,
+        WATCH_LIMITS.databaseProblemMs,
+        (key, hit, sinceMs) =>
+          out.push({
+            code,
+            key,
+            subject: { kind: 'cluster', id: clusterId },
+            ...databaseWords(
+              kind,
+              hit.map(({ d }) => d),
+              utcTime(sinceMs),
+            ),
+          }),
       )
-      if (lasting.length === 0) {
-        // Not judged, or not for long enough to tell.
-        if (seen.some(({ since }) => since !== undefined)) hold(code, `${clusterId}:${kind}`)
-        continue
-      }
-      // What failed together is told together, also when a sample saw one of them a little later.
-      const hit = seen.flatMap(({ d, since }) =>
-        typeof since === 'number' &&
-        lasting.some((l) => since - l <= WATCH_LIMITS.databaseTogetherMs)
-          ? [{ d, since }]
-          : [],
-      )
-      out.push({
-        code,
-        // The connections are those of the whole server, however many of its databases tell.
-        key: counted(code, `${clusterId}:${kind}`, kind === 'connections' ? 1 : hit.length),
-        subject: { kind: 'cluster', id: clusterId },
-        ...databaseWords(
-          kind,
-          hit.map(({ d }) => d),
-          utcTime(Math.min(...hit.map(({ since }) => since))),
-        ),
-      })
     }
   }
 
   // ----- ExponetDB's own work -----
 
-  const needPerson = facts.operations.needPersonSinceMs.filter(
-    (since) => now - since > WATCH_LIMITS.needsPersonMs,
+  together(
+    'operation_needs_person',
+    facts.operations.needPerson.map((o) => ({ id: o.operationId, since: o.sinceMs })),
+    WATCH_LIMITS.needsPersonMs,
+    (key, waiting, sinceMs) => {
+      const one = waiting.length === 1
+      out.push({
+        code: 'operation_needs_person',
+        key,
+        severity: 'warning',
+        subject: { kind: 'installation' },
+        title: one
+          ? 'A change ended without a clear result and waits for somebody.'
+          : `${waiting.length} changes ended without a clear result and wait for somebody.`,
+        cause: `ExponetDB could not find out by itself whether ${
+          one ? 'it' : 'the oldest'
+        } worked, since ${utcTime(sinceMs)}.`,
+        consequence:
+          'Further changes to the same database or server wait until it is clear what became of it.',
+        nextStep:
+          'Open Changes, Operations and choose the one that needs attention. It says what is unclear and offers what can be done.',
+      })
+    },
   )
-  if (needPerson.length > 0) {
-    const one = needPerson.length === 1
-    out.push({
-      code: 'operation_needs_person',
-      key: counted('operation_needs_person', 'changes', needPerson.length),
-      severity: 'warning',
-      subject: { kind: 'installation' },
-      title: one
-        ? 'A change ended without a clear result and waits for somebody.'
-        : `${needPerson.length} changes ended without a clear result and wait for somebody.`,
-      cause: `ExponetDB could not find out by itself whether ${
-        one ? 'it' : 'the oldest'
-      } worked, since ${utcTime(Math.min(...needPerson))}.`,
-      consequence:
-        'Further changes to the same database or server wait until it is clear what became of it.',
-      nextStep:
-        'Open Changes, Operations and choose the one that needs attention. It says what is unclear and offers what can be done.',
-    })
-  }
 
   if (!settled) hold('operations_stuck')
   else {
@@ -1061,8 +1099,8 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
   return { conditions: out, undecided }
 }
 
-/** The alerts about databases: what a sample shows, a failed connection by its reason. */
-type DatabaseAlert = DatabaseProblem | 'login' | 'certificate' | 'unsampled'
+/** The alerts about databases: what a sample shows, or that there is none. */
+type DatabaseAlert = DatabaseProblem | 'unsampled'
 
 const DATABASE_CODES: Readonly<Record<DatabaseAlert, WatchAlertCode>> = {
   away: 'database_unreachable',
@@ -1075,37 +1113,39 @@ const DATABASE_CODES: Readonly<Record<DatabaseAlert, WatchAlertCode>> = {
   transactions: 'database_at_limit',
   unverified: 'database_unwatched',
   unwatched: 'database_unwatched',
+  unread: 'database_unwatched',
   unsampled: 'database_unwatched',
 }
 const DATABASE_ALERTS = Object.keys(DATABASE_CODES) as DatabaseAlert[]
 
-/** What an unreachable database is reported as. */
-const awayAs = (errorClass: string | null): DatabaseAlert =>
-  errorClass === 'target_credential_invalid'
-    ? 'login'
-    : errorClass === 'target_tls_failed'
-      ? 'certificate'
-      : 'away'
-
-/** Since when a database has a problem; undefined when it has not. */
+/**
+ * Since when a database has a problem; undefined when it has not. `unsampledMs`: for how long the
+ * watch ran without a sample of it, null when there is none of any database.
+ */
 function sinceOf(
   d: DatabaseFacts,
   kind: DatabaseAlert,
   now: number,
-  allUnsampled: boolean,
-): number | 'unjudged' | undefined {
-  const age = now - d.lastSampleMs
+  unsampledMs: number | null,
+): Affected['since'] {
+  const old = now - d.lastSampleMs > WATCH_LIMITS.databaseSampleOldMs
   if (kind === 'unsampled') {
-    if (age <= WATCH_LIMITS.databaseSampleOldMs) return undefined
-    return allUnsampled || age <= WATCH_LIMITS.databaseUnsampledMs ? 'unjudged' : d.lastSampleMs
+    if (!old) return undefined
+    return unsampledMs !== null && unsampledMs > WATCH_LIMITS.databaseUnsampledMs
+      ? d.lastSampleMs
+      : 'unjudged'
   }
-  if (age > WATCH_LIMITS.databaseSampleOldMs) return 'unjudged'
-  if (kind !== 'away' && kind !== 'login' && kind !== 'certificate') {
-    return d.sinceMs[kind] ?? (d.unjudged.includes(kind) ? 'unjudged' : undefined)
-  }
-  if (d.sinceMs.away === undefined) return d.unjudged.includes('away') ? 'unjudged' : undefined
-  // It is away for another reason than before: that one is not over.
-  return awayAs(d.errorClass) === kind ? d.sinceMs.away : 'unjudged'
+  if (old) return 'unjudged'
+  return d.sinceMs[kind] ?? (d.unjudged.includes(kind) ? 'unjudged' : undefined)
+}
+
+/** The connections are those of the whole server: its databases tell of one and the same thing. */
+function ofTheServer<T extends Affected>(seen: readonly T[], clusterId: string): T[] {
+  const since = seen.flatMap((s) => (typeof s.since === 'number' ? [s.since] : []))
+  const [first] = seen
+  if (first === undefined) return []
+  if (since.length > 0) return [{ ...first, id: clusterId, since: Math.min(...since) }]
+  return [seen.find((s) => s.since === undefined) ?? first].map((s) => ({ ...s, id: clusterId }))
 }
 
 function databaseWords(
@@ -1124,32 +1164,28 @@ function databaseWords(
       return {
         severity: 'critical',
         title: `${Name} cannot be reached.`,
-        cause: `Every attempt since ${since} failed: ${
-          first?.errorClass === 'target_unavailable'
-            ? 'no connection comes about'
-            : 'there is no answer, or only an error'
-        }.`,
+        cause: `Every attempt since ${since} failed: no connection comes about, or no usable answer.`,
         consequence: `Applications that use ${them} most likely fail too. ExponetDB can neither watch nor change ${them}.`,
         nextStep:
-          'Check that the server and PostgreSQL on it run and accept connections, and that the network between them and ExponetDB works.',
+          'Check that the server and PostgreSQL on it run and accept connections, that the network to them works and that the database still exists under its name. The log of PostgreSQL tells more.',
       }
     case 'login':
       return {
         severity: 'critical',
         title: `${Name} ${one ? 'refuses' : 'refuse'} the login of ExponetDB.`,
-        cause: `Every attempt since ${since} was refused. The password of a role of ExponetDB was changed, or the role is gone.`,
+        cause: `Every attempt since ${since} was refused. Mostly the password of a role of ExponetDB was changed, the role is gone, or pg_hba.conf does not let it in.`,
         consequence: `ExponetDB can neither watch nor change ${them}. Applications may still reach ${them}.`,
         nextStep:
-          'Open Infrastructure, Clusters, choose the cluster and set the passwords of the roles of ExponetDB again.',
+          'Look into the log of PostgreSQL for the reason. If it is the password, open Infrastructure, Clusters, choose the cluster and set the passwords of the roles of ExponetDB again.',
       }
     case 'certificate':
       return {
         severity: 'critical',
-        title: `The certificate of ${name} is not accepted.`,
-        cause: `Every attempt since ${since} ended at it: it has expired, is for another address or comes from an unknown issuer.`,
-        consequence: `ExponetDB can neither watch nor change ${them}. Applications that check the certificate fail too.`,
+        title: `There is no trusted encrypted connection to ${name}.`,
+        cause: `Every attempt since ${since} ended at the encryption (TLS): PostgreSQL has it turned off, or its certificate has expired, is for another address or comes from an unknown issuer.`,
+        consequence: `ExponetDB can neither watch nor change ${them}. Applications that check the certificate most likely fail too.`,
         nextStep:
-          'Check the certificate of PostgreSQL on the server: whether it has expired and is for the registered address.',
+          'Check on the server that ssl is on in PostgreSQL, and whether its certificate is still valid and is for the registered address.',
       }
     case 'path':
       return {
@@ -1175,20 +1211,20 @@ function databaseWords(
         title: one
           ? `Behind the address of ${first?.path} is not the registered database.`
           : `Behind the addresses of ${name} are not the registered ones.`,
-        cause: `Since ${since} what answers there does not carry the mark of the registered database.`,
+        cause: `Since ${since} what answers there does not have the identity of the registered database.`,
         consequence:
           'ExponetDB changes nothing there any more. Applications may be writing to the wrong database.',
         nextStep:
-          'Find out whether the database was restored, moved or created anew, before anybody changes it. Then open it in the Web App; Health says what differs.',
+          'Find out whether the database was restored, moved or created anew, before anybody changes it. Health in the Web App says what differs. Writes stay stopped until somebody resumes them under Configuration.',
       }
     case 'unverified':
       return {
         severity: 'warning',
         title: `ExponetDB cannot tell whether ${name} ${one ? 'is' : 'are'} still the registered ${one ? 'one' : 'ones'}.`,
         cause: `Since ${since} the mark that ExponetDB left there cannot be read. Mostly a permission of its observer role is missing.`,
-        consequence: 'ExponetDB changes nothing there until it can read the mark again.',
+        consequence: 'ExponetDB stops its changes there, because it could be another database.',
         nextStep:
-          'Check that the observer role may use the schema exponetdb in the database and read its tables.',
+          'Check that the observer role may use the schema exponetdb in the database and read its tables. If writes are stopped then, resume them under Configuration.',
       }
     case 'connections':
       return {
@@ -1217,6 +1253,16 @@ function databaseWords(
         consequence: `If ${one ? 'this database fails' : 'these databases fail'}, nobody is told.`,
         nextStep:
           'Open Infrastructure, Clusters and choose the cluster: it needs an address and the password of the observer role.',
+      }
+    case 'unread':
+      return {
+        severity: 'warning',
+        title: `ExponetDB sees ${name} only in part.`,
+        cause: `Since ${since} ${one ? 'it answers' : 'they answer'}, but the connections in use, the limits or the identity cannot be read.`,
+        consequence:
+          'Nobody is told when the connections or the transaction numbers run out there.',
+        nextStep:
+          'Open the database in the Web App: Health names what fails. Mostly the observer role lacks a permission, or only the address of a pooler is registered.',
       }
     case 'unsampled':
       return {

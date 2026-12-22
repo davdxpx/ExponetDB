@@ -345,7 +345,7 @@ const NOTHING_WAITS: WatchFacts['operations'] = {
   oldestQueuedMs: null,
   executing: false,
   oldestLostLeaseMs: null,
-  needPersonSinceMs: [],
+  needPerson: [],
 }
 
 /** The same facts some minutes later; ExponetDB's own processes went on. */
@@ -619,7 +619,8 @@ describe('known silent failures raise an alert that says what to do', () => {
     await sample(refused)
     // Since the first failure after the last good sample, not since an older one.
     const gone = await facts()
-    expect([gone.errorClass, gone.shown]).toEqual(['target_unavailable', ['away']])
+    expect(gone.shown).toEqual(['away'])
+    expect(gone.unjudged).toEqual(expect.arrayContaining(['login', 'certificate']))
     expect(gone.sinceMs.away).toBeGreaterThanOrEqual(before - 1000)
     expect(gone.sinceMs.away).toBeLessThanOrEqual(between)
     await watchWith()
@@ -664,10 +665,25 @@ describe('known silent failures raise an alert that says what to do', () => {
     expect(both.sinceMs.connections).toBeGreaterThanOrEqual(now - 1000)
     const unread = { status: 'failed', errorClass: 'target_sql_error' } as const
     await sampleWith([works], { ...reads(95, 0), activity: unread })
-    expect(await facts()).toMatchObject({ shown: [], unjudged: ['connections', 'transactions'] })
+    expect(await facts()).toMatchObject({
+      shown: ['unread'],
+      unjudged: ['connections', 'transactions'],
+    })
     await sample(refused)
     expect((await facts()).shown).toEqual(['away'])
     expect((await facts()).unjudged).toEqual(expect.arrayContaining(['replaced', 'connections']))
+
+    // Why it is away has a beginning of its own too.
+    const login = { ok: false, code: 'TARGET_CREDENTIAL_INVALID', reason: 'auth_failed' } as const
+    await sample({ ...endpoint, connect: login })
+    const locked = await facts()
+    expect(locked.shown).toEqual(['login'])
+    expect(locked.unjudged).toEqual(expect.arrayContaining(['away', 'certificate']))
+    expect(locked.sinceMs.login).toBeGreaterThanOrEqual(now)
+    // One address refuses the login, another one does not answer at all: it is away.
+    const hangs = { ...works, simple: { status: 'timeout', durationMs: 5000 } } as const
+    await sample({ ...endpoint, connect: login }, hangs)
+    expect((await facts()).shown).toEqual(['away'])
 
     // Only slow is no alert, an extended protocol that fails is one.
     await sampleWith([{ ...works, extended: { status: 'ok', durationMs: 900 } }], reads(1, 1))
@@ -737,7 +753,7 @@ describe('known silent failures raise an alert that says what to do', () => {
       ...minutesLater(f, 5),
       nodes: [],
       repositories: [],
-      operations: { ...NOTHING_WAITS, needPersonSinceMs: f.operations.needPersonSinceMs },
+      operations: { ...NOTHING_WAITS, needPerson: f.operations.needPerson },
     }))
     const [alert, ...more] = await openAlerts()
     expect(more).toEqual([])

@@ -261,7 +261,7 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 | `database_unreachable` | for 2 minutes no address of a database can be reached (told apart: its login or its certificate is refused), one of several addresses cannot, or an address answers simple queries and fails the extended protocol. One that is only slow is no alert | critical |
 | `database_replaced` | for 2 minutes another database, or one without the identity mark, answers under the address | critical |
 | `database_at_limit` | for 2 minutes 90 % of the connections of the server are taken, or the transaction numbers of a database are 1.2 billion old | critical |
-| `database_unwatched` | for 2 minutes ExponetDB has no usable address or login of a database, or cannot read its identity mark; or there was no sample of it for 3 minutes. Critical when there is none of any database: then the sampler stopped | warning, critical |
+| `database_unwatched` | for 2 minutes ExponetDB has no usable address or login of a database, or cannot read its identity mark, its limits or its connections; or there was no sample of it for 3 minutes. Critical when there is none of any database: then the sampler stopped | warning, critical |
 | `operation_needs_person` | an operation in `needs_attention` has held what other changes need for 4 minutes (not the refresh of a backup list, which starts anew by itself) | warning |
 | `operations_stuck` | a request that nothing blocks waits for 5 minutes while nothing runs, or a worker lost its claim for 2 minutes | critical |
 | `channel_failing` | through an enabled channel nothing goes out: at least three attempts in a row failed over about 3 minutes (about 4 when the reason may pass by itself, such as no answer), whatever messages they carried, or the calls of a heartbeat fail for 4 minutes | critical |
@@ -274,7 +274,8 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
   reported. A gateway that is gone explains every silent node.
 - **Databases of one cluster that fail for the same reason are one alert.** So are changes that
   wait for a person. When a further one joins later, that is a new alert, because the open one
-  told nobody of it; when fewer remain, none of them is called over until the last one is.
+  told nobody of it. The key of an alert names whom it told of, and it ends when none of them is
+  affected any more.
 - **What cannot be judged is not judged.** When the facts of a condition are too
   old, it opens nothing, and an open alert of it stays open instead of being
   called over. A gateway that missed its heartbeats is not yet gone, but its
@@ -433,8 +434,10 @@ nothing of ExponetDB.
   begins the count anew. Health in the Web App shows it.
 - When the connections run out completely, the database can no longer be reached either; that is a
   second alert, and the first one stays open.
-- While several databases of a cluster are away and some come back, one more that fails is
-  told only when more are away than before.
+- An alert about more than 18 databases of one cluster also stands for those that join later.
+- When a server or a pooler hangs and does not refuse, the attempts through it take up the few
+  connections ExponetDB allows itself per cluster. With five and more databases there, one that
+  still works through another address can then count as away.
 - A change that ExponetDB clears up by itself later (it looks again after 5 minutes, a migration
   after 30 seconds) can have raised `operation_needs_person` before; others waited for it.
 - PostgreSQL counts only attempts to archive that failed. A command that never returns, or none

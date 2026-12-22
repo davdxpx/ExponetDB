@@ -473,6 +473,8 @@ function archiveOf(result: unknown) {
   }
 }
 
+const UNREADABLE = ['identity_unverified', 'settings_unreadable', 'activity_unreadable']
+
 /**
  * What a sample says of each problem (packages/diagnostics reducer.ts): true, false, or null when
  * it cannot tell. What is only slow or unusual (long statements, waits) is a finding, not an
@@ -488,9 +490,19 @@ function databaseVerdicts(s: string): Readonly<Record<DatabaseProblem, string>> 
   // Behind an address that leads elsewhere nothing else is judged.
   const own = (verdict: string) =>
     `CASE WHEN ${another} THEN NULL WHEN t.state = 'suspended' THEN false ELSE ${verdict} END`
+  // The reason, when all addresses are refused for the same one of these two; else it is away.
+  const reason = `(SELECT CASE WHEN count(DISTINCT coalesce(p ->> 'errorClass', 'timeout')) = 1 THEN min(p ->> 'errorClass') END
+                     FROM jsonb_array_elements(${s}.probes) p WHERE p ->> 'probe' = 'simple'
+                   HAVING min(p ->> 'errorClass') IN ('target_credential_invalid', 'target_tls_failed'))`
+  // Away for another reason than before: the other one is not over.
+  const away = (why: string) =>
+    own(`CASE WHEN ${s}.state = 'unknown' THEN NULL WHEN ${ok('simple')} THEN false
+              WHEN ${why} THEN true END`)
   const reached = (verdict: string) => own(`CASE WHEN ${ok('simple')} THEN ${verdict} END`)
   return {
-    away: own(`CASE WHEN ${s}.state <> 'unknown' THEN NOT ${ok('simple')} END`),
+    away: away(`${reason} IS NULL`),
+    login: away(`${reason} = 'target_credential_invalid'`),
+    certificate: away(`${reason} = 'target_tls_failed'`),
     path: reached(critical('probe_simple_failed')),
     partial: reached(`(SELECT ${okCount('extended')} < ${okCount('simple')}
                          FROM jsonb_array_elements(${s}.probes) p WHERE p ->> 'outcome' = 'ok')`),
@@ -501,6 +513,10 @@ function databaseVerdicts(s: string): Readonly<Record<DatabaseProblem, string>> 
     transactions: own(`CASE WHEN ${critical('xid_age_high')} THEN true
                             WHEN ${ok('activity')} THEN false END`),
     unwatched: own(`${s}.state = 'unknown'`),
+    // With an address that cannot be reached, that is the reason.
+    unread: reached(`CASE WHEN ${critical('probe_simple_failed')} THEN NULL
+                          WHEN ${UNREADABLE.map((c) => condition({ condition: c })).join(' OR ')} THEN true
+                          WHEN ${['identity', 'settings', 'activity'].map(ok).join(' AND ')} THEN false END`),
   }
 }
 
@@ -522,7 +538,7 @@ async function readDatabases(q: Queryable): Promise<DatabaseFacts[]> {
   // The samples before the newest one are read only for a problem that this one shows.
   const { rows } = await q.query(
     'self_watch.databases',
-    `SELECT n.target_id, n.path, n.cluster_id, n.display_name, n.last_sample, n.error_class,
+    `SELECT n.target_id, n.path, n.cluster_id, n.display_name, n.last_sample,
             jsonb_strip_nulls(jsonb_build_object(${newest
               .map(([p]) => `'${p}', ${since(p)}`)
               .join(', ')})) AS since,
@@ -531,10 +547,7 @@ async function readDatabases(q: Queryable): Promise<DatabaseFacts[]> {
               .join(', ')}], NULL) AS unjudged
        FROM (SELECT t.target_id, t.path, c.cluster_id, c.display_name, s.observed_at,
                     ${EPOCH_MS('coalesce(s.observed_at, greatest(t.state_changed_at, l.valid_from))')} AS last_sample,
-                    ${newest.map(([p, verdict]) => `(${verdict}) AS is_${p}`).join(',\n                    ')},
-                    (SELECT p ->> 'errorClass' FROM jsonb_array_elements(s.probes) p
-                      WHERE p ->> 'probe' = 'simple' AND p ->> 'outcome' <> 'ok'
-                      ORDER BY p ->> 'errorClass' = 'target_unavailable' DESC NULLS LAST LIMIT 1) AS error_class
+                    ${newest.map(([p, verdict]) => `(${verdict}) AS is_${p}`).join(',\n                    ')}
                FROM registry.targets t
                JOIN registry.placements l ON l.target_id = t.target_id AND l.valid_to IS NULL
                JOIN registry.databases d USING (database_id)
@@ -552,7 +565,6 @@ async function readDatabases(q: Queryable): Promise<DatabaseFacts[]> {
     lastSampleMs: ms(row, 'last_sample'),
     sinceMs: row.json('since') as DatabaseFacts['sinceMs'],
     unjudged: row.textArray('unjudged') as DatabaseProblem[],
-    errorClass: row.textOrNull('error_class'),
   }))
 }
 
@@ -582,7 +594,7 @@ async function readOperations(q: Queryable): Promise<WatchFacts['operations']> {
   // Those that hold what other changes need. A refresh of the backup list is started anew by itself.
   const { rows: undecided } = await q.query(
     'self_watch.need_person',
-    `SELECT ${EPOCH_MS('e.at')} AS since FROM operations.operations o
+    `SELECT o.operation_id, ${EPOCH_MS('e.at')} AS since FROM operations.operations o
       CROSS JOIN LATERAL (SELECT max(x.at) AS at FROM operations.operation_events x
                            WHERE x.operation_id = o.operation_id AND x.kind = 'transition') e
       WHERE o.state = 'needs_attention' AND o.kind <> 'backup.catalog.refresh' AND e.at IS NOT NULL
@@ -590,7 +602,10 @@ async function readOperations(q: Queryable): Promise<WatchFacts['operations']> {
       LIMIT 1000`,
   )
   return {
-    needPersonSinceMs: undecided.map((r) => ms(r, 'since')),
+    needPerson: undecided.map((r) => ({
+      operationId: r.text('operation_id'),
+      sinceMs: ms(r, 'since'),
+    })),
     oldestQueuedMs: row === undefined ? null : msOrNull(row, 'queued'),
     executing: row?.bool('executing') ?? false,
     oldestLostLeaseMs: row === undefined ? null : msOrNull(row, 'lost'),

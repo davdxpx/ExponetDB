@@ -97,7 +97,6 @@ function database(over: Partial<DatabaseFacts> = {}): DatabaseFacts {
     lastSampleMs: NOW - 10 * SECOND,
     sinceMs: {},
     unjudged: [],
-    errorClass: null,
     ...over,
   }
 }
@@ -113,7 +112,7 @@ const NO_OPERATIONS: WatchFacts['operations'] = {
   oldestQueuedMs: null,
   executing: false,
   oldestLostLeaseMs: null,
-  needPersonSinceMs: [],
+  needPerson: [],
 }
 
 function facts(over: Partial<WatchFacts> = {}): WatchFacts {
@@ -569,24 +568,26 @@ describe('the self-watch', () => {
     const judge = (databases: DatabaseFacts[], ...open: string[]) =>
       evaluateWatch(facts({ databases, openKeys: new Set(open) }))
     const run = (...databases: DatabaseFacts[]) => judge(databases).conditions
-    const down = { errorClass: 'target_unavailable' }
     const away = `database_unreachable:${CLUSTER}:away`
+    /** The key of the alert that told of the first and of the second database. */
+    const [aKey, bKey] = [`${away}:0000000A`, `${away}:0000000B`]
 
     it('one that cannot be reached, with the reason and what it means', () => {
-      const [gone] = run(troubled('away', down))
-      expect(gone).toMatchObject({ code: 'database_unreachable', severity: 'critical' })
+      const [gone] = run(troubled('away'))
+      expect(gone).toMatchObject({ code: 'database_unreachable', severity: 'critical', key: aKey })
       expect(gone?.title).toBe('The database shop/web/production cannot be reached.')
       expect(gone?.consequence).toContain('Applications that use it most likely fail too')
-      const [login] = run(troubled('away', { errorClass: 'target_credential_invalid' }))
+      const [login] = run(troubled('login'))
       expect(login?.title).toContain('refuses the login of ExponetDB')
       expect(login?.consequence).toContain('Applications may still reach it')
-      expect(login?.nextStep).toContain('passwords')
-      const [tls] = run(troubled('away', { errorClass: 'target_tls_failed' }))
-      expect(tls?.title).toContain('certificate')
+      const [tls] = run(troubled('certificate'))
+      expect(tls?.title).toContain('no trusted encrypted connection')
     })
 
     it.each([
       ['away', 'database_unreachable', 'critical'],
+      ['login', 'database_unreachable', 'critical'],
+      ['certificate', 'database_unreachable', 'critical'],
       ['path', 'database_unreachable', 'critical'],
       ['partial', 'database_unreachable', 'critical'],
       ['replaced', 'database_replaced', 'critical'],
@@ -594,67 +595,88 @@ describe('the self-watch', () => {
       ['transactions', 'database_at_limit', 'critical'],
       ['unverified', 'database_unwatched', 'warning'],
       ['unwatched', 'database_unwatched', 'warning'],
+      ['unread', 'database_unwatched', 'warning'],
     ] as const)('%s: one cause of a cluster is one alert', (problem, code, severity) => {
       expect(run(troubled(problem), troubled(problem, B))).toMatchObject([{ code, severity }])
       const apart = { ...B, clusterId: 'cls_01M0000000000000000000000B' }
       expect(run(troubled(problem), troubled(problem, apart))).toHaveLength(2)
     })
 
-    it('one that fails later is told although the first is still away', () => {
-      const first = troubled('away', down, NOW - 10 * MINUTE)
-      expect(run(first)[0]?.key).toBe(`${away}:1`)
-      const both = judge([first, troubled('away', { ...down, ...B })], `${away}:1`)
+    it('one that fails later is told of by itself, whether the first is away or just back', () => {
+      const old = troubled('away', {}, NOW - 10 * MINUTE)
+      const later = troubled('away', B)
+      const both = judge([old, later], aKey)
       expect(both.conditions.map((c) => [c.key, c.title])).toEqual([
-        [`${away}:2`, '2 databases of main cannot be reached.'],
+        [aKey, 'The database shop/web/production cannot be reached.'],
+        [bKey, 'The database shop/web/staging cannot be reached.'],
       ])
-      expect(both.undecided).toEqual(new Set([`${away}:1`]))
-      // One of them came back: nothing new, and not yet over.
-      const fewer = judge([first, database(B)], `${away}:1`, `${away}:2`)
-      expect(fewer.conditions.map((c) => c.key)).toEqual([`${away}:2`])
-      expect(fewer.undecided).toContain(`${away}:1`)
-      expect(judge([database(), database(B)], `${away}:1`, `${away}:2`)).toEqual({
+      // The first one is back: its alert may end, whatever becomes of the other one.
+      const starting = judge([database(), troubled('away', B, NOW - MINUTE)], aKey)
+      expect(starting).toEqual({ conditions: [], undecided: new Set() })
+      const swapped = judge([database(), later], aKey)
+      expect(swapped.conditions.map((c) => c.key)).toEqual([bKey])
+      expect(swapped.undecided).toEqual(new Set())
+    })
+
+    it('what failed together is one message, and over when none of them is away', () => {
+      const old = troubled('away', {}, NOW - 130 * SECOND)
+      const alike = troubled('away', B, NOW - 115 * SECOND)
+      const fresh = troubled('away', C, NOW - 30 * SECOND)
+      const [told, ...more] = run(old, alike, fresh)
+      expect(more).toEqual([])
+      expect(told).toMatchObject({
+        key: `${away}:0000000A.0000000B`,
+        title: '2 databases of main cannot be reached.',
+      })
+      const key = told?.key ?? ''
+      expect(judge([old, database(B)], key).conditions.map((c) => c.key)).toEqual([key])
+      expect(judge([database(), database(B)], key)).toEqual({
         conditions: [],
         undecided: new Set(),
       })
     })
 
-    it('what failed together is one message, one that only just failed is not in it', () => {
-      const old = troubled('away', down, NOW - 130 * SECOND)
-      const alike = troubled('away', { ...down, ...B }, NOW - 115 * SECOND)
-      const fresh = troubled('away', { ...down, ...C }, NOW - 30 * SECOND)
-      expect(run(old, alike, fresh).map((c) => c.title)).toEqual([
-        '2 databases of main cannot be reached.',
-      ])
+    it('a great many have a key that fits, and are told once', () => {
+      const many = Array.from({ length: 60 }, (_, i) =>
+        troubled('certificate', {
+          targetId: `tgt_01M000000000000000000${String(i).padStart(5, '0')}`,
+        }),
+      )
+      const [told] = run(...many)
+      expect(told?.title).toMatch(/ 60 databases of main/)
+      expect(told?.key.length).toBeLessThanOrEqual(256)
+      expect(judge(many, told?.key ?? '').conditions.map((c) => c.key)).toEqual([told?.key])
     })
 
     it('different reasons are told apart, and a change of the reason calls nothing over', () => {
-      const login = `database_unreachable:${CLUSTER}:login:1`
-      const refused = { errorClass: 'target_credential_invalid' }
-      const both = run(troubled('away', refused), troubled('away', { ...down, ...B }))
-      expect(both.map((c) => c.key).sort()).toEqual([`${away}:1`, login])
-      expect(judge([troubled('away', down)], login).undecided).toEqual(new Set([login]))
+      const login = `database_unreachable:${CLUSTER}:login:0000000A`
+      const both = run(troubled('login'), troubled('away', B))
+      expect(both.map((c) => c.key).sort()).toEqual([bKey, login])
+      const other = troubled('away', { unjudged: ['login', 'certificate'] })
+      expect(judge([other], login).undecided).toEqual(new Set([login]))
       expect(judge([database()], login).undecided).toEqual(new Set())
     })
 
     it('what the newest sample cannot tell stays as it is', () => {
-      const full = `database_at_limit:${CLUSTER}:connections:1`
+      const [told] = run(troubled('connections'), troubled('connections', B))
+      const full = told?.key ?? ''
       const unread = database({ unjudged: ['connections', 'transactions'] })
       expect(judge([unread], full)).toEqual({ conditions: [], undecided: new Set([full]) })
-      expect(judge([database()], full).undecided).toEqual(new Set())
+      // Another database of the same server tells as well.
+      expect(judge([unread, database(B)], full).undecided).toEqual(new Set())
       // No free connection is left: it cannot be reached, and the reason is not over.
-      const gone = troubled('away', { ...down, unjudged: ['connections'] })
-      const next = judge([gone], full)
+      const next = judge([troubled('away', { unjudged: ['connections'] })], full)
       expect(next.conditions.map((c) => c.code)).toEqual(['database_unreachable'])
       expect(next.undecided).toEqual(new Set([full]))
     })
 
     it('a restart or a short burst raises nothing and ends nothing', () => {
-      const openKeys = new Set([`${away}:1`])
+      const openKeys = new Set([aKey])
       const undecided = { conditions: [], undecided: openKeys }
-      expect(judge([troubled('away', down, NOW - 90 * SECOND)], `${away}:1`)).toEqual(undecided)
+      expect(judge([troubled('away', {}, NOW - 90 * SECOND)], aKey)).toEqual(undecided)
       // Nobody looked at it for a while, or the watch only just began.
       const old = troubled('away', { lastSampleMs: NOW - 2 * MINUTE })
-      expect(judge([old], `${away}:1`)).toEqual(undecided)
+      expect(judge([old], aKey)).toEqual(undecided)
       const begun = { watchingSinceMs: NOW - MINUTE, openKeys }
       expect(evaluateWatch(facts({ ...begun, databases: [troubled('away')] }))).toEqual(undecided)
     })
@@ -667,8 +689,11 @@ describe('the self-watch', () => {
         failuresTolerated: 3,
         hangingForMs: null,
       }
-      const all = facts({ databases: [database(old), database({ ...B, ...old })], tasks: [task] })
+      const databases = [database(old), database({ ...B, ...old })]
+      const all = facts({ databases, tasks: [task] })
       expect(only(all)).toMatchObject({ key: 'database_unwatched:all', severity: 'critical' })
+      // The watch itself was away until a moment ago: the samples may just begin again.
+      expect(codes(facts({ databases, watchingSinceMs: NOW - 130 * SECOND }))).toEqual([])
       // Only one of them: the others are still watched.
       const [one, ...more] = run(database(old), database(B))
       expect(more).toEqual([])
@@ -680,7 +705,10 @@ describe('the self-watch', () => {
   it('a change without a clear result that blocks others, and each further one', () => {
     const waiting = (since: number[], ...open: string[]) =>
       facts({
-        operations: { ...NO_OPERATIONS, needPersonSinceMs: since },
+        operations: {
+          ...NO_OPERATIONS,
+          needPerson: since.map((sinceMs, i) => ({ operationId: `op_${i}`, sinceMs })),
+        },
         openKeys: new Set(open),
       })
     expect(codes(waiting([NOW - 3 * MINUTE]))).toEqual([])
@@ -689,9 +717,10 @@ describe('the self-watch', () => {
       code: 'operation_needs_person',
       title: 'A change ended without a clear result and waits for somebody.',
     })
-    const second = only(waiting([NOW - HOUR, NOW - 5 * MINUTE], first.key))
-    expect(second.title).toMatch(/^2 changes /)
-    expect(second.key).not.toBe(first.key)
+    const later = evaluateWatch(waiting([NOW - HOUR, NOW - 5 * MINUTE], first.key)).conditions
+    expect(later).toHaveLength(2)
+    expect(later[0]?.key).toBe(first.key)
+    expect(only(waiting([NOW - 6 * MINUTE, NOW - 5 * MINUTE])).title).toMatch(/^2 changes /)
   })
 
   describe('machines', () => {
@@ -811,6 +840,8 @@ describe('the self-watch', () => {
       ...(
         [
           'away',
+          'login',
+          'certificate',
           'path',
           'partial',
           'replaced',
@@ -818,17 +849,15 @@ describe('the self-watch', () => {
           'connections',
           'transactions',
           'unwatched',
+          'unread',
         ] as const
       ).flatMap((problem) =>
-        [null, 'target_tls_failed', 'target_credential_invalid', 'target_unavailable'].flatMap(
-          (errorClass) => {
-            const long = troubled(problem, { path: 'p'.repeat(117), clusterName: name, errorClass })
-            return [
-              facts({ databases: [long] }),
-              facts({ databases: [long, { ...long, targetId: 'tgt_2' }] }),
-            ]
-          },
-        ),
+        [1, 2].map((n) => {
+          const long = troubled(problem, { path: 'p'.repeat(117), clusterName: name })
+          return facts({
+            databases: Array.from({ length: n }, (_, i) => ({ ...long, targetId: `tgt_${i}` })),
+          })
+        }),
       ),
       facts({ databases: [database({ lastSampleMs: NOW - HOUR })] }),
       facts({
@@ -838,7 +867,10 @@ describe('the self-watch', () => {
         ],
       }),
       facts({
-        operations: { ...NO_OPERATIONS, needPersonSinceMs: [NOW - HOUR] },
+        operations: {
+          ...NO_OPERATIONS,
+          needPerson: [{ operationId: 'op_1', sinceMs: NOW - HOUR }],
+        },
       }),
       ...(['failed', 'overdue', 'never_run'] as const).map((problem) =>
         facts({ drills: [{ clusterId: 'cls_01M0000000000000000000000A', name, problem }] }),
