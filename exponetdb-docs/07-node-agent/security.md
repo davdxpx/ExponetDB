@@ -63,7 +63,7 @@ arbitrary software, or opening a shell.
     capabilities and no network, both `ProtectSystem=strict`, a system call
     filter, `LimitCORE=0`, `MemoryMax`, `TasksMax`; checked by
     `systemd-analyze verify` and run by the host test under systemd (CI job
-    `node-pg`). The agent unit names the helper socket only in `Wants=` and
+    `node-host-scenarios`, scenario `capabilities`). The agent unit names the helper socket only in `Wants=` and
     `After=`, never `Requires=`, `BindsTo=` or `PartOf=`: a stopped helper
     (the G5 evidence run of 2026-10-26 found `Requires=` stopping the agent
     with the socket) means refused effects and available reads, not a silent
