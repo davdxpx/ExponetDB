@@ -714,14 +714,14 @@ describe('the approval window', () => {
 // VC-058, VC-007: an unknown outcome parked in needs_attention after one reconcile and was never
 // looked at again, even once the target answered; the change was committed (or not) all along.
 describe('an unknown outcome is reconciled again later', () => {
-  const age = (id: string) =>
+  const age = (id: string, seconds = 40) =>
     db.asSuperuser(async (c) => {
       await c.query('BEGIN')
       await c.query('SET LOCAL session_replication_role = replica')
       await c.query(
-        `UPDATE operations.operations SET updated_at = clock_timestamp() - interval '6 minutes'
+        `UPDATE operations.operations SET updated_at = clock_timestamp() - make_interval(secs => $2)
           WHERE operation_id = $1`,
-        [id],
+        [id, seconds],
       )
       await c.query('COMMIT')
     })
@@ -737,7 +737,7 @@ describe('an unknown outcome is reconciled again later', () => {
       state: 'needs_attention',
       applyOutcome: 'unknown',
     })
-    // Not again at once: the next attempt waits five minutes.
+    // Not again at once: the next attempt waits 30 seconds.
     expect(await run(kind)).toEqual({ status: 'idle' })
     answer = later
     await age(id)
@@ -772,19 +772,10 @@ describe('an unknown outcome is reconciled again later', () => {
       leaseOwner: null,
     })
     expect(kind.calls).toMatchObject({ execute: 1, reconcile: 2 })
-    // The wait doubles with each attempt: six minutes are not enough now, eleven are.
+    // The wait doubles with each attempt: 40 seconds are not enough now, 70 are.
     await age(id)
     expect(await run(kind)).toEqual({ status: 'idle' })
-    await db.asSuperuser(async (c) => {
-      await c.query('BEGIN')
-      await c.query('SET LOCAL session_replication_role = replica')
-      await c.query(
-        `UPDATE operations.operations SET updated_at = clock_timestamp() - interval '11 minutes'
-          WHERE operation_id = $1`,
-        [id],
-      )
-      await c.query('COMMIT')
-    })
+    await age(id, 70)
     await run(kind)
     expect(kind.calls.reconcile).toBe(3)
   })

@@ -357,7 +357,7 @@ From `verification_failed`, the only follow-ups are: a new `migration.verify`
 a forward-fix plan, or a rollback plan.
 
 **[DECIDED]** Wave 6: `needs_attention` keeps the operation's exclusivity
-domains and is never claimed by itself. When its change was applied and its
+domains and is never claimed by itself, except with an unknown apply outcome (§4.2). When its change was applied and its
 verification errored or never finished, an operator asks to verify again
 (`operation.retry_verification`, `POST /operations/{id}/retry-verification`):
 serve records the request (it may not move a started operation, `EXO02`);
@@ -452,12 +452,14 @@ it logs `operations.claim_paused` once with the reason and
 `operations.claim_resumed` when the schema is its own again. An operation
 it already runs finishes.
 
-**[DECIDED]** (verification campaign fix VC-058, VC-007, 2026-11-02) An
+**[DECIDED]** (verification campaign fix VC-058, VC-007, 2026-11-02; the first
+wait shortened from five minutes on 2026-12-22) An
 operation in `needs_attention` whose apply outcome is `unknown` is claimed
-again five minutes after it last changed, and its kind's read-only
+again 30 seconds after it last changed, and its kind's read-only
 `reconcile` runs again (never the change): `applied` moves it to
 `verifying` and on, `not_applied` ends it `failed` / `not_applied`, and
-`unknown` leaves it as it was, unleased, for the next attempt; the wait doubles with every attempt, up to six hours. For a
+`unknown` leaves it as it was, unleased, for the next attempt; the wait doubles with every claim
+(a takeover counts too, so the first wait after a lost worker is a minute), up to six hours. For a
 migration the target's ledger decides, so a lost COMMIT reply followed by a
 target restart reconciles once the target answers.
 
@@ -1156,7 +1158,7 @@ without product kinds; tests drive it with synthetic kinds.
   unknown`) in the takeover transaction; the kind's `reconcile` decides,
   `execute` is never called again for that operation. `verifying` may be
   verified again after a takeover (verification is read-only).
-  `needs_attention` is never claimed; it waits for an operator.
+  `needs_attention` waits for an operator, unless its apply outcome is unknown (§4.2).
 - **Exclusivity** (§7): domain keys follow the §7 grammar; all of an
   operation's domains are taken in one transaction, in UTF-8 byte order of
   the key (no deadlock cycles; tested with concurrent random overlapping
@@ -1271,12 +1273,17 @@ call the application use cases that REST calls.
 - `blockedBy` `{operationId, state, actor}`, present when the operation is
   `queued` behind (`waitingFor`) an operation in `needs_attention`
   (`actor: person`) or `needs_reconciliation` (`actor: operator`). Such an
-  operation keeps its exclusivity domains and is never claimed again by
-  itself (§7), so waiting alone does not end the queue. The blocking
+  operation keeps its exclusivity domains (§7). Behind `actor: person`,
+  waiting alone does not end the queue (`resolution` is `ask_human`). Behind
+  `actor: operator` a worker finds the outcome out by itself, and since
+  2026-12-22 `resolution` is `wait`. That includes a `migration.apply`,
+  `migration.resume` or `migration.baseline` in `needs_attention` with an
+  unknown outcome (§4.2), except one that stopped half-way outside a
+  transaction, which needs a person (`migration.resume`). The blocking
   operation holds the same domain (the same target), whose id `waitingFor`
   already names; its state adds no subject the caller cannot see.
 - `resolution` (the `Resolution` of [`error-model.md` §3.1](./error-model.md)):
-  `ask_human` while awaiting approval (with the deadline), when blocked, in
+  `ask_human` while awaiting approval (with the deadline), when blocked by a person's decision, in
   `needs_reconciliation` (stop polling in a tight loop), in
   `needs_attention`, and after an applied change whose verification failed;
   `wait` with `pollAfterSeconds` while queued, running or verifying;

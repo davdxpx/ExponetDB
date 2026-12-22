@@ -226,7 +226,27 @@ describe('resolutionOfOperation', () => {
         state: 'queued',
         blockedBy: { operationId: 'op_X', state: 'needs_reconciliation', actor: 'operator' },
       }).reason,
-    ).toContain('reconciliation')
+    ).toContain('needs_reconciliation')
+    // An unknown outcome is looked into again by the server: nobody is told that only a person helps.
+    const behindUnknown = r({
+      state: 'queued',
+      blockedBy: { operationId: 'op_X', state: 'needs_attention', actor: 'person' },
+      blockerIsCheckedAgain: true,
+    })
+    expect(behindUnknown).toMatchObject({ kind: 'wait', pollAfterSeconds: 60 })
+    expect(behindUnknown.reason).toContain('looks again by itself')
+    expect(r({ state: 'needs_attention', applyOutcome: 'unknown' }).reason).toContain(
+      'looks again by itself',
+    )
+    // Nothing the server could look up again: the report of a replay waits for a person.
+    expect(
+      r({ kind: 'migration.import.replay', state: 'needs_attention', applyOutcome: 'unknown' })
+        .reason,
+    ).toContain('only a person can decide')
+    // Stopped half-way outside a transaction: looking again never ends it.
+    expect(
+      r({ state: 'needs_attention', applyOutcome: 'unknown', incomplete: true }).reason,
+    ).toContain('only a person can decide')
     expect(r({ state: 'running' })).toMatchObject({ kind: 'wait', pollAfterSeconds: 5 })
     expect(r({ state: 'verifying' })).toMatchObject({ kind: 'wait' })
     expect(r({ state: 'needs_reconciliation' })).toMatchObject({ kind: 'ask_human' })

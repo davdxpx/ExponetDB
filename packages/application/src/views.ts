@@ -499,7 +499,8 @@ export async function operationView(
     operationState === 'queued' && progress.waitingFor !== null
       ? { operationId: progress.waitingFor }
       : null
-  const blockedBy = waitingFor === null ? undefined : await blockingOf(q, waitingFor.operationId)
+  const blocking = waitingFor === null ? undefined : await blockingOf(q, waitingFor.operationId)
+  const blockedBy = blocking?.blockedBy
   const facts = {
     state: operationState,
     applyOutcome,
@@ -508,6 +509,8 @@ export async function operationView(
     kind,
     approval,
     blockedBy,
+    blockerIsCheckedAgain: blocking?.checkedAgain ?? false,
+    incomplete: migrations?.some((m) => m.errorCode === 'MIGRATION_INCOMPLETE') ?? false,
     waitingFor,
     canceledByRequester,
   }
@@ -938,26 +941,48 @@ export function decisionsOf(value: unknown): OperationApproval['decisions'] {
   return out
 }
 
+/** The kinds whose unknown outcome the target's ledger settles when a worker reads it again. */
+const FOUND_OUT_BY_LEDGER: readonly string[] = [
+  'migration.apply',
+  'migration.resume',
+  'migration.baseline',
+]
+
 /**
  * Whether the operation a queued one waits for is stuck (maturation AGT,
- * L3): `needs_attention` keeps its domains and is never claimed again, and
- * `needs_reconciliation` waits for the reconciler; waiting alone does not
- * end either. The blocking operation holds the same exclusivity domain (the
- * same target), whose id `waitingFor` already names.
+ * L3): `needs_attention` keeps its domains until a person resolves it. Only a
+ * migration whose outcome is unknown can end without one: a worker reads the
+ * target's ledger again (`checkedAgain`), as for `needs_reconciliation`. A
+ * migration that stopped half-way outside a transaction stays unknown until a
+ * person resumes it. The blocking operation holds the same exclusivity domain
+ * (the same target), whose id `waitingFor` already names.
  */
 async function blockingOf(
   q: Queryable,
   operationId: string,
-): Promise<OperationBlockedBy | undefined> {
+): Promise<{ blockedBy: OperationBlockedBy; checkedAgain: boolean } | undefined> {
   const { rows } = await q.query(
     'application.operation.blocking',
-    'SELECT state FROM operations.operations WHERE operation_id = $1',
-    [operationId],
+    `SELECT o.state,
+            o.kind = ANY($2) AND o.apply_outcome = 'unknown' AND NOT EXISTS (
+              SELECT 1 FROM migrations.operation_migrations m
+               WHERE m.operation_id = o.operation_id AND m.error_code = 'MIGRATION_INCOMPLETE'
+            ) AS checked_again
+       FROM operations.operations o WHERE o.operation_id = $1`,
+    [operationId, FOUND_OUT_BY_LEDGER],
   )
   const state = rows[0]?.text('state')
   if (!isId('op', operationId)) return undefined
-  if (state === 'needs_attention') return { operationId, state, actor: 'person' }
-  if (state === 'needs_reconciliation') return { operationId, state, actor: 'operator' }
+  if (state === 'needs_attention') {
+    const checkedAgain = rows[0]?.bool('checked_again') === true
+    return {
+      blockedBy: { operationId, state, actor: checkedAgain ? 'operator' : 'person' },
+      checkedAgain,
+    }
+  }
+  if (state === 'needs_reconciliation') {
+    return { blockedBy: { operationId, state, actor: 'operator' }, checkedAgain: true }
+  }
   return undefined
 }
 
@@ -974,6 +999,10 @@ export function resolutionOfOperation(o: {
   readonly kind: string
   readonly approval: OperationApproval | undefined
   readonly blockedBy: OperationBlockedBy | undefined
+  /** The operation it waits for has an unknown outcome that a worker can still find out by itself. */
+  readonly blockerIsCheckedAgain?: boolean
+  /** A migration of it stopped half-way outside a transaction: only a resume plan ends that. */
+  readonly incomplete?: boolean
   readonly waitingFor: { readonly operationId: string } | null
   /** UXT-5 N6: the operation's requester canceled it (not an approver, not the server). */
   readonly canceledByRequester?: boolean
@@ -986,11 +1015,18 @@ export function resolutionOfOperation(o: {
         reason: `A person must approve it in the Web App (approvalUrl); you cannot approve it yourself.${o.approval?.expiresAt == null ? '' : ` Unless decided by ${o.approval.expiresAt}, it is canceled and the plan is consumed.`}`,
       }
     case 'queued':
+      if (o.blockedBy !== undefined && o.blockerIsCheckedAgain === true) {
+        return {
+          kind: 'wait',
+          pollAfterSeconds: 60,
+          reason: `It waits behind operation ${o.blockedBy.operationId}, whose outcome is not known yet. The server looks again by itself, soon at first and then less often. If that operation stays in ${o.blockedBy.state}, report its id to your human.`,
+        }
+      }
       if (o.blockedBy !== undefined) {
         return {
           kind: 'ask_human',
           pollAfterSeconds: 120,
-          reason: `It waits behind operation ${o.blockedBy.operationId} in ${o.blockedBy.state}, which is never claimed again by itself; ${o.blockedBy.actor === 'person' ? 'a person with the apply permission must resolve it (a recovery plan, a verification retry or a force release)' : 'reconciliation, then a person, must resolve it'}. Tell your human; waiting alone does not help.`,
+          reason: `It waits behind operation ${o.blockedBy.operationId} in ${o.blockedBy.state}; a person with the apply permission must resolve it (a recovery plan, a verification retry or a force release). Tell your human; waiting alone does not help.`,
         }
       }
       return {
@@ -1012,6 +1048,18 @@ export function resolutionOfOperation(o: {
           'The outcome is unknown and is being reconciled. Do not retry and do not poll in a tight loop; if it stays, report the operation id to your human.',
       }
     case 'needs_attention':
+      if (
+        o.applyOutcome === 'unknown' &&
+        o.incomplete !== true &&
+        FOUND_OUT_BY_LEDGER.includes(o.kind)
+      ) {
+        return {
+          kind: 'ask_human',
+          pollAfterSeconds: 60,
+          reason:
+            'It is not known yet whether the change is there. The server looks again by itself, soon at first and then less often, and never runs the change again. If it stays like this, a person must decide the recovery: report the operation id to your human.',
+        }
+      }
       return verificationRetryable(o)
         ? {
             kind: 'ask_human',

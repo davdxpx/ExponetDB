@@ -23,9 +23,12 @@ export const LEASE_MS = 30_000
  * How long an operation in `needs_attention` with an unknown outcome waits
  * before its reconcile runs again (VC-058): the target may have answered by
  * then, and the ledger tells whether the change is there. The wait doubles
- * with every attempt, up to six hours.
+ * with every claim of the operation (a takeover counts too), up to six hours.
+ * It starts short because a restart of
+ * the target is over in seconds, and the operation blocks the target until
+ * its outcome is known.
  */
-export const RECONCILE_RETRY_SECONDS = 300
+export const RECONCILE_RETRY_SECONDS = 30
 export const LEASE_RENEW_MS = 10_000
 
 export type NextStep = 'start' | 'reconcile' | 'verify'
