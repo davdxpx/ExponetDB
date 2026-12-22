@@ -48,6 +48,9 @@ export const DELIVERY_BACKOFF_SECONDS = [60, 120, 300, 600, 1800, 3600] as const
 export const DELIVERY_ABANDON_HOURS = 72
 /** How long a worker holds a claimed delivery before another may attempt it. */
 const CLAIM_SECONDS = 60
+/** After this long a run leaves the rest to the next one, which starts seconds later. */
+const DELIVERY_BUDGET_MS = 45_000
+const SET_ASIDE: ReadonlySet<string> = new Set(['timeout', 'mail_login', 'mail_later', 'mail_tls'])
 /** An activation no other recipient acknowledged within this many minutes is escalated. */
 export const ESCALATION_MINUTES = 15
 /** The secrets store purpose of a channel's sealed endpoint and signing secret. */
@@ -431,6 +434,53 @@ export async function deliveriesOf(
   }
 }
 
+/** An enabled channel and since when nothing goes out through it. */
+export interface ChannelWork {
+  readonly channelId: string
+  readonly kind: ChannelKind
+  readonly name: string
+  readonly failing: { readonly sinceMs: number; readonly errorCode: string } | null
+}
+
+/**
+ * Whether the enabled channels work. A message channel fails when a message was refused three
+ * times and nothing was taken since that one was queued; a heartbeat when no call succeeded for
+ * five minutes although it is called.
+ */
+export async function channelWork(q: Queryable): Promise<ChannelWork[]> {
+  const { rows } = await q.query(
+    'registry.notify.channel_work',
+    `SELECT c.channel_id, c.kind, c.name,
+            (extract(epoch FROM coalesce(f.since, b.since)) * 1000)::float8 AS since,
+            coalesce(f.error_code, b.error_code) AS error_code
+       FROM notify.channels c
+       LEFT JOIN LATERAL (
+         SELECT d.created_at AS since, d.last_error_code AS error_code FROM notify.deliveries d
+          WHERE d.channel_id = c.channel_id AND d.status IN ('failed', 'abandoned') AND d.attempts >= 3
+            AND NOT EXISTS (SELECT FROM notify.deliveries s
+                             WHERE s.channel_id = d.channel_id AND s.status = 'sent' AND s.sent_at > d.created_at)
+          ORDER BY d.created_at LIMIT 1) f ON true
+       LEFT JOIN LATERAL (
+         SELECT coalesce(h.last_success_at, c.changed_at) AS since, h.last_error_code AS error_code
+           FROM notify.heartbeats h
+          WHERE h.channel_id = c.channel_id AND h.last_error_code IS NOT NULL
+            AND coalesce(h.last_success_at, c.changed_at) < clock_timestamp() - interval '5 minutes') b ON true
+      WHERE c.state = 'enabled' ORDER BY c.channel_id LIMIT 32`,
+  )
+  return rows.map((r) => {
+    const since = r.json('since')
+    return {
+      channelId: r.text('channel_id'),
+      kind: r.text('kind') as ChannelKind,
+      name: r.text('name'),
+      failing:
+        typeof since === 'number'
+          ? { sinceMs: since, errorCode: r.textOrNull('error_code') ?? 'unreachable' }
+          : null,
+    }
+  })
+}
+
 // ----- delivery (worker) -----
 
 /** What a webhook channel needs to send: the sealed endpoint and signing secret. */
@@ -572,6 +622,9 @@ interface OutgoingMessage {
   readonly body: string
 }
 
+/** The message is sent, but not every recipient of the channel gets it: shown with the delivery. */
+const RECIPIENT_REFUSED = 'mail_recipient_refused'
+
 async function mailDelivery(
   sealed: Buffer,
   message: OutgoingMessage,
@@ -579,12 +632,12 @@ async function mailDelivery(
 ): Promise<string | null> {
   const server = parseMailSecret(sealed)
   if (server === undefined) return 'channel_secret_invalid'
-  await options.mail(server, {
+  const { refusedRecipients } = await options.mail(server, {
     id: message.deliveryId,
     atMs: options.clock.nowMs(),
     ...mailWords(message.event, JSON.parse(message.body) as JsonObject),
   })
-  return null
+  return refusedRecipients === 0 ? null : RECIPIENT_REFUSED
 }
 
 async function postDelivery(
@@ -619,7 +672,8 @@ async function postDelivery(
  * own transaction, sent once with a timeout (a post without redirects, or a mail), and recorded
  * `sent` when the receiver took it or `failed` with the next attempt after the backoff. A delivery still unsent 72
  * hours after it was queued is `abandoned`; those are announced here. A channel that
- * does not answer costs one attempt per run, so it cannot hold up the others.
+ * does not answer costs one attempt per run, the channels take turns, and a run ends after 45
+ * seconds, so a slow receiver cannot hold up the others or the sign of life (heartbeat.ts).
  */
 export async function attemptDueDeliveries(
   store: ControlStore,
@@ -630,6 +684,7 @@ export async function attemptDueDeliveries(
     readonly clock: Clock
     readonly limit?: number
     readonly timeoutMs?: number
+    readonly budgetMs?: number
   },
 ): Promise<DeliveryRun> {
   // An abandonment is audited, and the audit chain may be what an alert is about: when it cannot
@@ -638,12 +693,17 @@ export async function attemptDueDeliveries(
     (abandoned) => ({ abandoned }),
     (error: unknown) => ({ error }),
   )
-  /** Channels that let an attempt time out in this run: the next one of theirs waits for the next run. */
-  const unanswered = new Set<string>()
+  /** Channels that wait for the next run: one that hangs, or that refused the login (more of the
+   * same would lock the account). */
+  const setAside = new Set<string>()
+  /** The channel of each attempt of this run: the one with the fewest goes next. */
+  const served: string[] = []
+  const startedMs = performance.now()
   let attempted = 0
   let sent = 0
   let failed = 0
   for (let i = 0; i < (options.limit ?? 50); i++) {
+    if (performance.now() - startedMs > (options.budgetMs ?? DELIVERY_BUDGET_MS)) break
     const claim = await store.transaction('registry.notify.claim', async (tx) => {
       const { rows } = await tx.query(
         'registry.notify.claim',
@@ -653,17 +713,19 @@ export async function attemptDueDeliveries(
           WHERE d.delivery_id = (SELECT x.delivery_id FROM notify.deliveries x
                                   WHERE x.status IN ('pending', 'failed') AND x.next_attempt_at <= clock_timestamp()
                                     AND x.channel_id <> ALL ($2::text[])
-                                  ORDER BY x.next_attempt_at, x.delivery_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+                                  ORDER BY coalesce(cardinality(array_positions($3::text[], x.channel_id)), 0),
+                                           x.next_attempt_at, x.delivery_id LIMIT 1 FOR UPDATE SKIP LOCKED)
           RETURNING d.delivery_id, d.channel_id, d.event, d.payload::text AS payload, d.attempts,
                     (SELECT c.secret_id FROM notify.channels c WHERE c.channel_id = d.channel_id) AS secret_id,
                     (SELECT c.kind FROM notify.channels c WHERE c.channel_id = d.channel_id) AS channel_kind,
                     (SELECT c.state FROM notify.channels c WHERE c.channel_id = d.channel_id) AS channel_state`,
-        [CLAIM_SECONDS, [...unanswered]],
+        [CLAIM_SECONDS, [...setAside], served],
       )
       return rows[0]
     })
     if (claim === undefined) break
     attempted++
+    served.push(claim.text('channel_id'))
     const deliveryId = claim.text('delivery_id')
     const attempts = claim.int('attempts')
     let errorCode: string | null = null
@@ -691,20 +753,21 @@ export async function attemptDueDeliveries(
     } catch (error) {
       errorCode = deliveryErrorCode(error)
     }
+    const taken = errorCode === null || errorCode === RECIPIENT_REFUSED
     await store.transaction('registry.notify.outcome', (tx) =>
       tx.query(
         'registry.notify.outcome',
-        errorCode === null
-          ? `UPDATE notify.deliveries SET status = 'sent', sent_at = clock_timestamp(), last_error_code = NULL
+        taken
+          ? `UPDATE notify.deliveries SET status = 'sent', sent_at = clock_timestamp(), last_error_code = $2
               WHERE delivery_id = $1 AND status IN ('pending', 'failed')`
           : `UPDATE notify.deliveries SET status = 'failed', last_error_code = $2,
                     next_attempt_at = clock_timestamp() + make_interval(secs => $3)
               WHERE delivery_id = $1 AND status IN ('pending', 'failed')`,
-        errorCode === null ? [deliveryId] : [deliveryId, errorCode, retryDelaySeconds(attempts)],
+        taken ? [deliveryId, errorCode] : [deliveryId, errorCode, retryDelaySeconds(attempts)],
       ),
     )
-    if (errorCode === 'timeout') unanswered.add(claim.text('channel_id'))
-    if (errorCode === null) sent++
+    if (errorCode !== null && SET_ASIDE.has(errorCode)) setAside.add(claim.text('channel_id'))
+    if (taken) sent++
     else failed++
   }
   if ('error' in abandonment) throw abandonment.error

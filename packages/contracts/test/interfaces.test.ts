@@ -154,10 +154,12 @@ describe('REST read routes', () => {
         ).toBe(false)
       }
       if (r.body !== undefined) {
-        expect(
-          root(contractJsonSchema(r.body, { io: 'input' }))['additionalProperties'],
-          r.operationId,
-        ).toBe(false)
+        // A body with a choice of kinds is strict in every one of them.
+        const body = root(contractJsonSchema(r.body, { io: 'input' }))
+        const kinds = (body['oneOf'] ?? [body]) as Record<string, unknown>[]
+        for (const kind of kinds) {
+          expect(kind['additionalProperties'], r.operationId).toBe(false)
+        }
       }
       expect(
         () => contractJsonSchema(r.response.schema, { io: 'input' }),

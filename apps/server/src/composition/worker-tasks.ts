@@ -44,6 +44,7 @@ import {
   applyAlertEvaluation,
   attemptDueDeliveries,
   callHeartbeats,
+  channelWork,
   runBreakGlassLifecycle,
   sendMail,
   webhookFetch,
@@ -297,7 +298,8 @@ const ALARM_PATH: readonly string[] = [
 
 /**
  * Whether failures were looked for and sent within the last two minutes, by the clock of the
- * Control Store: only then ExponetDB calls itself alive to a watcher outside.
+ * Control Store, and at least one message channel works, if there is any: only then ExponetDB
+ * calls itself alive to a watcher outside.
  */
 export async function alarmPathWorks(store: ControlStore): Promise<boolean> {
   const { rows } = await store.query(
@@ -307,7 +309,9 @@ export async function alarmPathWorks(store: ControlStore): Promise<boolean> {
         AND last_finished_at > clock_timestamp() - interval '2 minutes'`,
     [[SELF_WATCH, DELIVERY]],
   )
-  return rows[0]?.int('n') === 2
+  if (rows[0]?.int('n') !== 2) return false
+  const messages = (await channelWork(store)).filter((c) => c.kind !== 'heartbeat')
+  return messages.length === 0 || messages.some((c) => c.failing === null)
 }
 
 export const WORKER_TASKS: readonly TaskDefinition[] = [

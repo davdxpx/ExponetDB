@@ -6,7 +6,7 @@ description: |
   of notification channel. An e-mail channel sends through any SMTP server
   with TLS (OD-21, option a). A heartbeat channel is the address of a watcher
   outside the installation, which raises its own alarm when the calls stop.
-  Additive: one new table with the last call of each heartbeat; the closed
+  Additive: one new table with the last call of each heartbeat and two indexes; the closed
   list of channel kinds grows by one, every existing row stays valid.
 dependsOn:
   - 01MAEXBQ7VTRDMR2ENS24Y4504

@@ -51,6 +51,7 @@ export {
   AUDIT_BROKEN_KEY,
   AUTOMATIC_CAPABILITIES,
   type CapabilityRunFacts,
+  type ChannelFacts,
   type DrillFacts,
   duration,
   evaluateWatch,

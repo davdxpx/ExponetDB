@@ -27,7 +27,8 @@ import type { RegistryActor } from './policy.ts'
  * address of an outside watcher) is sealed into the secrets store (consumer `worker`) when the
  * plan is made, as one new secret; the plan holds only its id and the host, so neither a URL path
  * (which may embed a token), an address nor a password is ever in a plan, an audit event or a
- * response. A changed channel is announced on every channel enabled before the change.
+ * response. A changed channel is announced on every channel enabled before the change; one
+ * that got new settings hears of it at the new place only, because a delivery reads what is sealed now.
  */
 export const CHANNEL_CREATE_KIND = 'notify.channel.create'
 export const CHANNEL_CHANGE_KIND = 'notify.channel.change'
@@ -271,6 +272,8 @@ export class NotificationChannelCreateKind extends RegistryKind {
       const after = await enabledChannelIds(tx)
       await announce(tx, ctx, this.deps.clock, after, {
         channelId: c.text('channelId'),
+        kind,
+        name: c.text('name'),
         change: 'created',
         endpointHost: c.text('endpointHost'),
       })
@@ -320,12 +323,12 @@ export class NotificationChannelChangeKind extends RegistryKind {
     const state = c.oneOf(['enabled', 'disabled'] as const, 'state')
     return this.effect(async (tx) => {
       const before = await enabledChannelIds(tx)
-      const { rowCount } = await tx.query(
+      const { rows } = await tx.query(
         'registry.kind.notify.channel_change',
         `UPDATE notify.channels
             SET state = $2, endpoint_host = $3, secret_id = $4, revision = revision + 1,
                 changed_by_operation_id = $5
-          WHERE channel_id = $1`,
+          WHERE channel_id = $1 RETURNING kind, name`,
         [
           c.text('channelId'),
           state,
@@ -334,10 +337,13 @@ export class NotificationChannelChangeKind extends RegistryKind {
           ctx.operationId,
         ],
       )
-      if (rowCount !== 1) return false
+      const changed = rows[0]
+      if (changed === undefined) return false
       const after = await enabledChannelIds(tx)
       await announce(tx, ctx, this.deps.clock, [...new Set([...before, ...after])], {
         channelId: c.text('channelId'),
+        kind: changed.text('kind'),
+        name: changed.text('name'),
         change: state === 'disabled' ? 'disabled' : 'changed',
         endpointHost: c.textOrNull('endpointHost'),
       })

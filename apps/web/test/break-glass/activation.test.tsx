@@ -124,7 +124,7 @@ describe('break-glass on a denied plan', () => {
         },
       ],
       'No external notification channel is enabled, and the policy requires one.',
-      'An owner enables a webhook channel',
+      'An owner enables a webhook or e-mail channel',
     ],
     [
       'the rule cannot apply on this tier',

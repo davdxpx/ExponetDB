@@ -37,7 +37,7 @@ export const breakGlassShellMessages = {
   'breakGlass.refusal.BREAK_GLASS_NOTIFICATION_DEGRADED.ack':
     'No external notification channel is enabled. Activating needs your acknowledgement of the degraded mode.',
   'breakGlass.refusal.BREAK_GLASS_NOTIFICATION_DEGRADED.fix':
-    'An owner enables a webhook channel (Settings, Notifications), or allows the degraded mode (rule breakglass.notification-minimum).',
+    'An owner enables a webhook or e-mail channel (Settings, Notifications), or allows the degraded mode (rule breakglass.notification-minimum).',
   'breakGlass.refusal.REAUTH_REQUIRED': 'A fresh confirmation of your identity is needed.',
   'breakGlass.refusal.REAUTH_REQUIRED.fix': 'Confirm with your passkey or authenticator code.',
   'breakGlass.refusal.POLICY_DENIED': 'The policy refuses the activation.',

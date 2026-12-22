@@ -294,7 +294,7 @@ function ChannelRow({ channel }: { readonly channel: Channel }): ReactNode {
         :{' '}
         {channel.lastDelivery === null
           ? t('breakGlass.channels.lastDelivery.none')
-          : `${channel.lastDelivery.status}${channel.lastDelivery.errorCode === null ? '' : ` (${channel.lastDelivery.errorCode})`}`}
+          : `${channel.lastDelivery.status}${channel.lastDelivery.errorCode === null ? '' : ` (${channel.lastDelivery.errorCode})`}, ${formatUtc(channel.lastDelivery.at)}`}
       </span>
       <Button
         type="button"
@@ -355,7 +355,8 @@ const formProblem = (kind: Channel['kind'], form: ChannelForm): string | undefin
 }
 
 const HOST = /^(?![0-9.]+$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/
-const ADDRESS = /^[^\s@<>,;]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/
+const ADDRESS =
+  /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/
 const isAddress = (text: string) => ADDRESS.test(text)
 
 const requestOf = (kind: Channel['kind'], form: ChannelForm) => {

@@ -211,6 +211,11 @@ export function createWebhookFetch(
             servername: target.hostname,
             ...(network.ca === undefined ? {} : { ca: network.ca }),
             lookup: lookup as never,
+            // For the whole exchange: an endpoint that answers drop by drop ends here too.
+            signal: AbortSignal.any([
+              AbortSignal.timeout(timeoutMs),
+              ...(init.signal instanceof AbortSignal ? [init.signal] : []),
+            ]),
           },
           (res) => {
             try {
@@ -223,9 +228,6 @@ export function createWebhookFetch(
               fail(thrown)
             }
           },
-        )
-        req.setTimeout(timeoutMs, () =>
-          req.destroy(Object.assign(new Error('timeout'), { name: 'TimeoutError' })),
         )
         req.on('error', fail)
         const body = init.body

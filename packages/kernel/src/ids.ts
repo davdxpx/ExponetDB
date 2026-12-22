@@ -59,7 +59,7 @@ export const ID_PREFIXES = {
   adv: 'Advisor run (one evaluation of the advisor catalog against a target)',
   bga: "Break-glass activation (one person's activation naming 1 to 5 targets, one grant per target)",
   ntf: 'Notification (one in-product notification of one recipient)',
-  nch: 'Notification channel (an external delivery channel: webhook or e-mail)',
+  nch: 'Notification channel (webhook, e-mail, or the heartbeat of a watcher outside)',
   ndl: 'Notification delivery (one external delivery attempt series of one event on one channel)',
   alr: 'Alert (one silent failure the self-watch found, open until it is over)',
   req: 'Request (correlation id, not a stored entity)',

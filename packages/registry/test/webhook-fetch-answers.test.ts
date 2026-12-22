@@ -24,7 +24,15 @@ beforeAll(async () => {
   ca = c.ca
   server = createServer({ key: c.key, cert: c.cert }, (socket) => {
     socket.on('error', () => undefined)
-    socket.once('data', () => socket.end(answer))
+    socket.once('data', () => {
+      if (answer !== 'drip') {
+        socket.end(answer)
+        return
+      }
+      socket.write('HTTP/1.1 200 OK\r\n')
+      const drip = setInterval(() => socket.write('x-more: 1\r\n'), 50)
+      socket.on('close', () => clearInterval(drip))
+    })
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   port = (server.address() as AddressInfo).port
@@ -109,4 +117,22 @@ describe('webhook status classes', () => {
       expect(webhookStatusClass(s), String(s)).toBe('http_invalid')
     }
   })
+
+  it('ends an answer that comes drop by drop, by its own limit and by the signal', async () => {
+    answer = 'drip'
+    const drip = (timeoutMs: number, signal?: AbortSignal) =>
+      createWebhookFetch({
+        resolve: async () => [{ address: PUBLIC_ADDRESS, family: 4 }],
+        dial: () => ({ address: '127.0.0.1', family: 4 }),
+        ca,
+        timeoutMs,
+      })(`https://${NAME}:${port}/x`, {
+        method: 'GET',
+        ...(signal === undefined ? {} : { signal }),
+      })
+    await expect(drip(400)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(drip(60_000, AbortSignal.timeout(400))).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+  }, 5_000)
 })

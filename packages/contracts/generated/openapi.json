@@ -12312,7 +12312,8 @@
               "clock_skewed",
               "disk_filling",
               "operations_stuck",
-              "maintenance_failing"
+              "maintenance_failing",
+              "channel_failing"
             ]
           },
           "consequence": {

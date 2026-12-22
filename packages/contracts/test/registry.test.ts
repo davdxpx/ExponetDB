@@ -6,6 +6,7 @@ import {
   type ActionId,
   CredentialSubmissionSchema,
   contractJsonSchema,
+  MailSettingsSchema,
   MCP_TOOL_LIST,
   REGISTRY_ROUTES,
   ROUTE_LIST,
@@ -366,13 +367,20 @@ describe('Wave 4 registry contracts', () => {
     expect(offenders).toEqual([])
   })
 
-  it('accept a password only in the write-only credential submission body', () => {
+  it('accept a password only write-only, for a cluster credential and for a mail server', () => {
     const carriers = ROUTE_LIST.filter(
       (r) =>
         r.body !== undefined &&
         propertyNames(contractJsonSchema(r.body, { io: 'input' })).has('password'),
     ).map((r) => r.operationId)
-    expect(carriers).toEqual(['submitClusterCredential'])
+    expect(carriers).toEqual([
+      'submitClusterCredential',
+      'planNotificationChannel',
+      'planNotificationChannelChange',
+    ])
+    expect(JSON.stringify(contractJsonSchema(MailSettingsSchema, { io: 'input' }))).toMatch(
+      /"password":\{[^}]*"writeOnly":true/,
+    )
   })
 
   it('never accept a connection string or a host from an API client outside endpoint registration', () => {

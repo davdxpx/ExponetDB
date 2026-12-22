@@ -14,6 +14,7 @@ import {
   type TaskFacts,
   type WatchFacts,
 } from '@exponetdb/observability'
+import { channelWork } from '@exponetdb/registry'
 
 /**
  * What the self-watch judges (self-observability.md §8), read from the Control
@@ -69,6 +70,9 @@ export async function readWatchFacts(q: Queryable, input: WatchInput): Promise<W
     operations: await readOperations(q),
     tasks: await readTasks(q, input.tasks),
     audit: await readAudit(q),
+    failingChannels: (await channelWork(q)).flatMap(({ failing, ...channel }) =>
+      failing === null ? [] : [{ ...channel, ...failing }],
+    ),
     openKeys: await readOpenKeys(q),
   }
 }

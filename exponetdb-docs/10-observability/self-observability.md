@@ -258,6 +258,7 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 | `clock_skewed` | the clock of a node, or of the worker, is more than 30 s from the Control Store's | warning |
 | `disk_filling` | a watched file system or its inodes are 90 % full (critical from 95 %); ends below 88 % | warning, critical |
 | `operations_stuck` | a request that nothing blocks waits for 5 minutes while nothing runs, or a worker lost its claim for 2 minutes | critical |
+| `channel_failing` | through an enabled channel nothing goes out: a message was refused three times (about 3 minutes) and none was taken since, or no call of a heartbeat succeeded for 5 minutes | critical |
 | `maintenance_failing` | a background task fails repeatedly or runs far past its budget | warning; critical when the audit chain is found changed or damaged |
 
 ### 8.2 Rules
@@ -294,8 +295,9 @@ transaction that changes the alert:
   `alert.resolved`, with the whole message in `text` and the fields in `alert`,
   signed and retried like every other delivery;
 - by e-mail through every enabled e-mail channel: the title in the subject, then
-  what happened, what follows and the next step. Any SMTP server with TLS will do
-  (port 465, or 587 with STARTTLS). Without a valid certificate neither the
+  what happened, what follows and the next step. Any SMTP server with TLS and a
+  password will do (port 465, or 587 with STARTTLS; `AUTH PLAIN` or `LOGIN`, no
+  OAuth). Without a valid certificate neither the
   password nor the text is sent. The mail server should not run on the same host as
   ExponetDB: when that host fails, the mail about it would fail too.
 
@@ -304,7 +306,10 @@ A channel of each kind is added under Settings, Notifications, or with
 one sends a first message, so a wrong address or password shows at once as the
 last delivery of the channel. The codes of a mail that failed are `mail_tls`,
 `mail_login`, `mail_refused`, `mail_later` (the server asks to try again),
-`timeout`, `unreachable` and `address_refused`.
+`timeout`, `unreachable` and `address_refused`. A mail that only some recipients were
+refused is sent, with the code `mail_recipient_refused`. When the answer of the mail
+server is lost, the message is sent again with the same `Message-ID`. A channel that
+gets new settings is announced at the new place, not at the old one.
 
 Alerts are **not audited** on purpose: an alert has to go out while the audit
 chain cannot be written. Names of servers and paths come from outside: characters
@@ -321,7 +326,8 @@ the sum of the intervals. So that the sum holds while other work goes on:
   of their own, beside the lane of all other background tasks;
 - the operation `backup.catalog.refresh` has a loop of its own beside the common
   one, which a backup or a restore keeps busy until it ends;
-- a receiver that does not answer costs one attempt per run, not one per message.
+- a receiver that does not answer costs one attempt per run, not one per message;
+  the channels take turns, and a run ends after 45 seconds.
 
 ### 8.4 When ExponetDB itself is gone
 
@@ -332,8 +338,10 @@ raises the alarm when the calls stop. It does so by its own mail, so it needs
 nothing of ExponetDB.
 
 - ExponetDB calls only while its alarm path works: `self.watch` and
-  `notify.deliver` both ended without a failure within the last 2 minutes. A worker
-  that runs but no longer looks or sends is as silent as one that is gone.
+  `notify.deliver` both ended without a failure within the last 2 minutes, and not
+  every message channel fails (`channel_failing`). A worker that runs but no longer
+  looks or sends is as silent as one that is gone, so the alarm outside can also
+  mean: ExponetDB runs, but its messages do not get out.
 - Set the service to a period of 1 minute and 2 minutes of grace. A host that is gone
   is then reported after about 3 minutes, a watch that hangs after at most 5. A
   restart of the worker takes less than the grace.

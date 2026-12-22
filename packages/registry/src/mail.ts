@@ -36,7 +36,13 @@ export class MailRefused extends Error {
   }
 }
 
-export type MailSender = (server: MailServer, message: MailMessage) => Promise<void>
+/** What became of a message the server took. */
+export interface MailOutcome {
+  /** How many of the recipients the server refused; the others get it. */
+  readonly refusedRecipients: number
+}
+
+export type MailSender = (server: MailServer, message: MailMessage) => Promise<MailOutcome>
 
 const base64Lines = (text: string) =>
   (
@@ -177,7 +183,7 @@ async function converse(
   message: MailMessage,
   network: WebhookNetwork | undefined,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<MailOutcome> {
   const pinned = await resolvePublicAddress(server.smtpHost, network)
   signal.throwIfAborted()
   const open: Socket[] = []
@@ -235,11 +241,23 @@ async function converse(
       throw new MailRefused('mail_login')
     }
     await talk.command(`MAIL FROM:<${server.from}>`, 2, 'mail_refused')
-    // One refused address refuses the message: a person who is never told would not show.
-    for (const to of server.to) await talk.command(`RCPT TO:<${to}>`, 2, 'mail_refused')
+    // A deleted mailbox must not keep the message from the others.
+    let refusal: MailRefused | undefined
+    let refusedRecipients = 0
+    for (const to of server.to) {
+      try {
+        await talk.command(`RCPT TO:<${to}>`, 2, 'mail_refused')
+      } catch (error) {
+        if (!(error instanceof MailRefused)) throw error
+        refusal = error
+        refusedRecipients++
+      }
+    }
+    if (refusal !== undefined && refusedRecipients === server.to.length) throw refusal
     await talk.command('DATA', 3, 'mail_refused')
     // The body is base64 and the headers are ours, so no line starts with a dot.
     await talk.command(`${mailSource(server, message)}.`, 2, 'mail_refused')
+    return { refusedRecipients }
   } finally {
     signal.removeEventListener('abort', close)
     close()
@@ -251,7 +269,7 @@ export function createMailSender(network?: WebhookNetwork): MailSender {
   return async (server, message) => {
     const signal = AbortSignal.timeout(network?.timeoutMs ?? 15_000)
     try {
-      await Promise.race([
+      return await Promise.race([
         converse(server, message, network, signal),
         new Promise<never>((_, reject) =>
           signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true }),
@@ -264,6 +282,7 @@ export function createMailSender(network?: WebhookNetwork): MailSender {
         typeof code === 'string' &&
         (code.startsWith('ERR_TLS') ||
           code.startsWith('ERR_SSL') ||
+          code === 'EPROTO' ||
           /CERT|SIGNATURE|ISSUER/.test(code))
       ) {
         throw new MailRefused('mail_tls')

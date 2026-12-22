@@ -160,6 +160,8 @@ export {
   attemptDueDeliveries,
   type ChannelKind,
   type ChannelView,
+  type ChannelWork,
+  channelWork,
   DELIVERY_ABANDON_HOURS,
   DELIVERY_BACKOFF_SECONDS,
   type DeliveryRun,

@@ -88,6 +88,7 @@ function facts(over: Partial<WatchFacts> = {}): WatchFacts {
       },
     ],
     audit: { broken: false, provenSince: false },
+    failingChannels: [],
     openKeys: new Set(),
     ...over,
   }
@@ -130,6 +131,26 @@ describe('the self-watch', () => {
           'Its agent refused the last job at 2026-01-15 11:59 UTC because its job journal is full.',
       })
       expect(c.nextStep).toContain('Never delete the journal')
+    })
+
+    it('a channel through which nothing goes out, and a watcher that is not reached', () => {
+      const channel = {
+        channelId: 'nch_1',
+        name: 'Ops mail',
+        kind: 'email' as const,
+        sinceMs: NOW - 12 * MINUTE,
+        errorCode: 'mail_login',
+      }
+      const c = only(facts({ failingChannels: [channel] }))
+      expect(c).toMatchObject({ code: 'channel_failing', severity: 'critical' })
+      expect(c.title).toBe('Nothing goes out through the channel Ops mail.')
+      expect(c.cause).toBe(
+        'No message got through since 2026-01-15 11:48 UTC: the mail server refused the user name or the password.',
+      )
+      const beat = { ...channel, kind: 'heartbeat' as const, errorCode: 'http_4xx' }
+      expect(only(facts({ failingChannels: [beat] })).cause).toBe(
+        'No call got through since 2026-01-15 11:48 UTC: the other side refused it.',
+      )
     })
 
     it('a backup storage that cannot be read', () => {

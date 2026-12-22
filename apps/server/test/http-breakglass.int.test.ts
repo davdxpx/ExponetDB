@@ -9,9 +9,13 @@ import { KindRegistry, processNextOperation } from '@exponetdb/operations'
 import {
   attemptDueDeliveries,
   callHeartbeats,
+  channelWork,
   grantUsable,
   grantUsableNow,
+  holdRows,
+  MailRefused,
   proofFreshNow,
+  queueExternal,
   readBreakGlassGrant,
   runBreakGlassLifecycle,
 } from '@exponetdb/registry'
@@ -1686,6 +1690,7 @@ describe('the worker lifecycle', () => {
 describe('the notification outbox with a webhook channel', () => {
   beforeAll(generousLimits)
   let channelId = ''
+  let mailOutcome = () => Promise.resolve({ refusedRecipients: 0 })
   const mails: { server: unknown; message: { subject: string; text: string } }[] = []
   const sent: { url: string; headers: Record<string, string>; body: string }[] = []
   let answer = 200
@@ -1703,6 +1708,7 @@ describe('the notification outbox with a webhook channel', () => {
       fetch: fakeFetch,
       mail: async (server, message) => {
         mails.push({ server, message })
+        return mailOutcome()
       },
       clock: systemClock,
     })
@@ -1935,6 +1941,7 @@ describe('the notification outbox with a webhook channel', () => {
     expect(mails).toHaveLength(1)
     expect(mails[0]?.server).toEqual(mail)
     expect(mails[0]?.message.subject).toContain('A notification channel was added or changed.')
+    expect(mails[0]?.message.text).toContain('name: Mail')
 
     await plan({
       kind: 'heartbeat',
@@ -1970,6 +1977,47 @@ describe('the notification outbox with a webhook channel', () => {
     expect(
       after.body.items.find((c: { kind: string }) => c.kind === 'heartbeat').lastDelivery,
     ).toMatchObject({ status: 'failed', errorCode: 'http_4xx' })
+
+    // A message three times refused is a failing channel, until one gets through again.
+    const work = async (kind: string) =>
+      (await channelWork(storeOf(db, 'exdb_worker'))).find((c) => c.kind === kind)?.failing
+    const queue = () =>
+      storeOf(db, 'exdb_serve').transaction('test.notify.queue', async (tx) =>
+        queueExternal(tx, await holdRows(tx, {}), systemClock, {
+          event: 'alert.opened',
+          grantId: null,
+          activationId: null,
+          payload: { text: 'test' },
+        }),
+      )
+    expect(await work('email')).toBeNull()
+    const subjects = mails.length
+    mailOutcome = () => Promise.reject(new MailRefused('mail_login'))
+    await queue()
+    await queue()
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(await work('email')).toBeNull()
+      await deliver()
+      await db.asSuperuser((c) =>
+        c.query(`UPDATE notify.deliveries SET next_attempt_at = now() WHERE status = 'failed'`),
+      )
+    }
+    // One attempt per run after a refused login; the two messages take turns.
+    expect(mails.length - subjects).toBe(3)
+    await deliver()
+    await deliver()
+    expect(await work('email')).toMatchObject({ errorCode: 'mail_login' })
+    mailOutcome = () => Promise.resolve({ refusedRecipients: 1 })
+    await db.asSuperuser((c) =>
+      c.query(`UPDATE notify.deliveries SET next_attempt_at = now() WHERE status = 'failed'`),
+    )
+    await deliver()
+    expect(await work('email')).toBeNull()
+    const partly = await owner.browser.call('GET', '/api/v1/notification-channels')
+    expect(
+      partly.body.items.find((c: { kind: string }) => c.kind === 'email').lastDelivery,
+    ).toMatchObject({ status: 'sent', errorCode: 'mail_recipient_refused' })
+    mailOutcome = () => Promise.resolve({ refusedRecipients: 0 })
 
     // Settings of another kind are refused; disabling ends both.
     const change = (id: string, body: Record<string, unknown>) =>

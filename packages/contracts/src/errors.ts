@@ -482,7 +482,7 @@ export const ERRORS = {
     message:
       'No external notification channel is enabled, so only the in-product notification would tell the owners.',
     remediation:
-      'Acknowledge the degraded notification in the request (acknowledgeDegradedNotification) to activate with the shorter caps, or have an owner enable a webhook channel; an owner may require a channel (rule breakglass.notification-minimum).',
+      'Acknowledge the degraded notification in the request (acknowledgeDegradedNotification) to activate with the shorter caps, or have an owner enable a webhook or e-mail channel; an owner may require a channel (rule breakglass.notification-minimum).',
     details: z.strictObject({
       enabledChannels: z.int().min(0),
       degradedAllowed: z.boolean(),

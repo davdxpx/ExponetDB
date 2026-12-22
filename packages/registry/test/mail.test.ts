@@ -44,7 +44,7 @@ function talk(socket: Socket, secure: boolean) {
       }
       seen.push({ command: line, secure })
       const verb = line.split(/[ :]/)[0]?.toUpperCase() ?? ''
-      const other = answers[verb]
+      const other = answers[line] ?? answers[verb]
       if (other === null) continue
       if (other !== undefined) {
         say(other)
@@ -186,6 +186,12 @@ describe('the mail client', () => {
     answers = other
     const error = await send().catch((e: unknown) => e)
     expect(error).toMatchObject({ name: 'MailRefused', code, message: code })
+  })
+
+  it('sends to the others when one recipient is refused, and says so', async () => {
+    answers = { 'RCPT TO:<one@example.test>': '550 no such mailbox' }
+    await expect(send()).resolves.toEqual({ refusedRecipients: 1 })
+    expect(mail).not.toBe('')
   })
 
   it('gives up on a server that does not answer', async () => {

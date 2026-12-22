@@ -27,6 +27,7 @@ export const ALERT_CODES = [
   'disk_filling',
   'operations_stuck',
   'maintenance_failing',
+  'channel_failing',
 ] as const
 
 export const InstallationAlertSchema = z

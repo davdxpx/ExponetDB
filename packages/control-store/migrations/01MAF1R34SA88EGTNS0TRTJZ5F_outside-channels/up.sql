@@ -17,3 +17,7 @@ CREATE TABLE notify.heartbeats (
 );
 GRANT SELECT ON notify.heartbeats TO exdb_serve, exdb_worker;
 GRANT INSERT, UPDATE (last_attempt_at, last_success_at, last_error_code) ON notify.heartbeats TO exdb_worker;
+
+-- Whether a channel still works is asked every few seconds: what failed on it, and what was sent since.
+CREATE INDEX deliveries_failed ON notify.deliveries (channel_id, created_at) WHERE status IN ('failed', 'abandoned');
+CREATE INDEX deliveries_sent ON notify.deliveries (channel_id, sent_at) WHERE status = 'sent';

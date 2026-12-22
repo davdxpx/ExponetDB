@@ -284,6 +284,7 @@ only) memory stays flat and parsing is as fast (1 200 parses of a 2 KiB file:
 | `reos-01` accepts `:7443` only from `10.8.1.0/24` | host firewall |
 | Gateway is not reachable from the internet | listener bound to the private address |
 | MTU 1400 on the private path | as-built (REOSA handbook); the agent's `system.health` checks path MTU with a do-not-fragment probe |
+| Outbound from the worker to the internet | only for the notification channels an owner adds: `443` (webhook, heartbeat), `587` or `465` (e-mail); some hosting providers block `465` |
 | Outbound from `reos-db-01` | apt/PGDG mirrors, object storage, NTP; nothing else required by ExponetDB |
 
 **[DECIDED]** (Wave 4; architecture and configuration only, nothing was

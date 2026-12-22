@@ -1,3 +1,4 @@
+import { scryptSync } from 'node:crypto'
 import {
   type Application,
   type Caller,
@@ -180,7 +181,7 @@ import {
   TotpCodeSchema,
   UserCodeSchema,
 } from '@exponetdb/contracts'
-import { isJsonObject, type RequestId, toJsonValue } from '@exponetdb/kernel'
+import { isJsonObject, type JsonValue, type RequestId, toJsonValue } from '@exponetdb/kernel'
 import { describeError, type Logger } from '@exponetdb/observability'
 import type { Context, Hono } from 'hono'
 import { existenceFloor } from '../existence.ts'
@@ -320,6 +321,23 @@ function optionalText(source: unknown, key: string): string | undefined {
   return typeof v === 'string' ? v : undefined
 }
 
+/**
+ * The hash of a request is kept with its key. A password in it could be short, so it goes in as a
+ * slow hash of its own: whoever reads the table cannot simply try passwords.
+ */
+function slowPasswords(value: JsonValue, key: string): JsonValue {
+  if (Array.isArray(value)) return value.map((v) => slowPasswords(v, key))
+  if (!isJsonObject(value)) return value
+  return Object.fromEntries(
+    Object.entries(value).map(([name, v]) => [
+      name,
+      name === 'password' && typeof v === 'string'
+        ? scryptSync(v, key, 32).toString('hex')
+        : slowPasswords(v, key),
+    ]),
+  )
+}
+
 function idempotency(call: Call): { key: string; requestHash: string } | undefined {
   const key = call.c.req.header('idempotency-key')
   if (key === undefined) {
@@ -334,7 +352,11 @@ function idempotency(call: Call): { key: string; requestHash: string } | undefin
   }
   return {
     key,
-    requestHash: idempotencyRequestHash(call.c.req.method, call.c.req.path, body.value),
+    requestHash: idempotencyRequestHash(
+      call.c.req.method,
+      call.c.req.path,
+      slowPasswords(body.value, key),
+    ),
   }
 }
 

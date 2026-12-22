@@ -33,6 +33,7 @@ export type WatchAlertCode =
   | 'disk_filling'
   | 'operations_stuck'
   | 'maintenance_failing'
+  | 'channel_failing'
 
 export interface WatchCondition {
   readonly code: WatchAlertCode
@@ -150,6 +151,15 @@ export interface TaskFacts {
   readonly failuresTolerated: number
 }
 
+export interface ChannelFacts {
+  readonly channelId: string
+  readonly kind: 'webhook' | 'email' | 'heartbeat'
+  readonly name: string
+  readonly sinceMs: number
+  /** The closed code of the last attempt. */
+  readonly errorCode: string
+}
+
 export interface WatchFacts {
   readonly nowMs: number
   /** Since when the process that watches runs: what stopped with it is not judged at once. */
@@ -175,6 +185,8 @@ export interface WatchFacts {
     /** Since the open alert about that, a check of the whole log passed. */
     readonly provenSince: boolean
   }
+  /** The enabled channels through which nothing goes out. */
+  readonly failingChannels: readonly ChannelFacts[]
   /** The keys of the alerts open now (hysteresis, and what stays open while undecided). */
   readonly openKeys: ReadonlySet<string>
 }
@@ -269,6 +281,37 @@ const TASK_WORDS: Readonly<Record<string, string>> = {
 
 function taskWords(task: string): string {
   return TASK_WORDS[task.split('.')[0] ?? ''] ?? 'Its regular work is not done.'
+}
+
+/** Why a channel fails, by the code of its last attempt. */
+const CHANNEL_CAUSES: Readonly<Record<string, string>> = {
+  mail_login: 'the mail server refused the user name or the password',
+  mail_tls: 'the mail server offers no valid encryption',
+  mail_refused: 'the mail server refused the message or every recipient',
+  mail_later: 'the mail server asks to try again later',
+  timeout: 'the other side did not answer in time',
+  unreachable: 'the other side could not be reached',
+  address_refused: 'its address is not a public one',
+}
+
+function channelFailing(channel: ChannelFacts): WatchCondition {
+  const beat = channel.kind === 'heartbeat'
+  const why = CHANNEL_CAUSES[channel.errorCode] ?? 'the other side refused it'
+  return {
+    code: 'channel_failing',
+    key: `channel_failing:${channel.channelId}`,
+    severity: 'critical',
+    subject: { kind: 'installation' },
+    title: beat
+      ? `The watcher outside (channel ${channel.name}) is not reached.`
+      : `Nothing goes out through the channel ${channel.name}.`,
+    cause: `${beat ? 'No call' : 'No message'} got through since ${utcTime(channel.sinceMs)}: ${why}.`,
+    consequence: beat
+      ? 'It cannot tell whether ExponetDB still works, or it already reports that it is gone.'
+      : 'Whoever relies on this channel does not hear of alerts.',
+    nextStep:
+      'Open Settings, Notifications and check the channel. Give it new settings, or disable it if it is no longer used.',
+  }
 }
 
 // ----- the rules -----
@@ -735,6 +778,8 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
         'Open Settings, Installation to see the state of the parts, and read the log of the role "worker"; it names the task and the reason.',
     })
   }
+
+  out.push(...facts.failingChannels.map(channelFailing))
 
   return { conditions: out, undecided }
 }
