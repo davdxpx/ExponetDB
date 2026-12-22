@@ -617,5 +617,7 @@ area. [ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.m
 
 A machine that is enrolled again gets a new node ID: name it in the policy, until then its drills are refused.
 
-To stop it, set the policy's node back first and remove the entry afterwards. When the machine is given up, revoke its storage
+To stop it, set the policy's node back first and remove the entry afterwards. Set it back too before the Control Plane
+returns to a release that does not know `drillNodeId`: that one cannot show such a policy, and it runs the drills on the
+cluster's own server. When the machine is given up, revoke its storage
 credentials and its node, retire its server in the registry, and treat the repository's key as known to whoever gets the disk.
