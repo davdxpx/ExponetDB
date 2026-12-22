@@ -13054,6 +13054,68 @@
         ],
         "type": "object"
       },
+      "MailSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "The sender address the server accepts.",
+            "maxLength": 254,
+            "pattern": "^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$",
+            "type": "string"
+          },
+          "password": {
+            "description": "Sealed into the secrets store when the plan is made and never returned.",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          },
+          "smtpHost": {
+            "description": "The public DNS name of the SMTP server, in lower case.",
+            "maxLength": 253,
+            "pattern": "^(?![0-9.]+$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$",
+            "type": "string"
+          },
+          "smtpPort": {
+            "anyOf": [
+              {
+                "const": 465,
+                "type": "number"
+              },
+              {
+                "const": 587,
+                "type": "number"
+              }
+            ],
+            "description": "465: TLS from the start. 587: STARTTLS. Without a valid certificate nothing is sent."
+          },
+          "to": {
+            "description": "Who gets the messages.",
+            "items": {
+              "maxLength": 254,
+              "pattern": "^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          },
+          "username": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "smtpHost",
+          "smtpPort",
+          "username",
+          "password",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "ManagedScope": {
         "description": "The schema scope of fingerprints and drift (schema-fingerprints.md §2); pg_catalog, information_schema and exponetdb are always excluded.",
         "properties": {
@@ -17224,12 +17286,13 @@
                 "type": "null"
               }
             ],
-            "description": "The host of a webhook endpoint (the full URL and the signing secret are never returned)."
+            "description": "The host of the endpoint or of the mail server (the URL, the addresses and the secrets are never returned)."
           },
           "kind": {
             "enum": [
               "webhook",
-              "email"
+              "email",
+              "heartbeat"
             ],
             "type": "string"
           },
@@ -17274,7 +17337,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The last message, or the last call of a heartbeat."
           },
           "name": {
             "maxLength": 64,
@@ -17309,6 +17373,16 @@
       "NotificationChannelChangeRequest": {
         "additionalProperties": false,
         "properties": {
+          "heartbeatEndpoint": {
+            "description": "Only on a heartbeat channel.",
+            "format": "uri",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "mail": {
+            "$ref": "#/components/schemas/MailSettings",
+            "description": "Only on an e-mail channel."
+          },
           "secret": {
             "description": "The HMAC-SHA256 signing secret (32 to 256 visible ASCII characters): sealed into the secrets store when the plan is made, never stored in the plan and never returned.",
             "pattern": "^[!-~]{32,256}$",
@@ -17332,41 +17406,95 @@
         "type": "object"
       },
       "NotificationChannelCreateRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "const": "webhook",
-            "type": "string"
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "webhook",
+                "type": "string"
+              },
+              "name": {
+                "description": "A label of the channel (1 to 64 characters).",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$",
+                "type": "string"
+              },
+              "secret": {
+                "description": "The HMAC-SHA256 signing secret (32 to 256 visible ASCII characters): sealed into the secrets store when the plan is made, never stored in the plan and never returned.",
+                "pattern": "^[!-~]{32,256}$",
+                "type": "string",
+                "writeOnly": true
+              },
+              "webhookEndpoint": {
+                "description": "The https endpoint the signed POST goes to: a public DNS host name on port 443 (no IP literal, no localhost or internal suffix such as .local/.internal, no metadata host, no wildcard DNS such as nip.io), no credentials, no fragment. The worker also refuses, at delivery, a name that resolves to a private, loopback, link-local, CGNAT or other special address.",
+                "format": "uri",
+                "maxLength": 512,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name",
+              "webhookEndpoint",
+              "secret"
+            ],
+            "type": "object"
           },
-          "name": {
-            "description": "A label of the channel (1 to 64 characters).",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$",
-            "type": "string"
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "email",
+                "type": "string"
+              },
+              "mail": {
+                "$ref": "#/components/schemas/MailSettings"
+              },
+              "name": {
+                "description": "A label of the channel (1 to 64 characters).",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name",
+              "mail"
+            ],
+            "type": "object"
           },
-          "secret": {
-            "description": "The HMAC-SHA256 signing secret (32 to 256 visible ASCII characters): sealed into the secrets store when the plan is made, never stored in the plan and never returned.",
-            "pattern": "^[!-~]{32,256}$",
-            "type": "string",
-            "writeOnly": true
-          },
-          "webhookEndpoint": {
-            "description": "The https endpoint the signed POST goes to: a public DNS host name on port 443 (no IP literal, no localhost or internal suffix such as .local/.internal, no metadata host, no wildcard DNS such as nip.io), no credentials, no fragment. The worker also refuses, at delivery, a name that resolves to a private, loopback, link-local, CGNAT or other special address.",
-            "format": "uri",
-            "maxLength": 512,
-            "type": "string"
+          {
+            "additionalProperties": false,
+            "properties": {
+              "heartbeatEndpoint": {
+                "description": "The https endpoint the signed POST goes to: a public DNS host name on port 443 (no IP literal, no localhost or internal suffix such as .local/.internal, no metadata host, no wildcard DNS such as nip.io), no credentials, no fragment. The worker also refuses, at delivery, a name that resolves to a private, loopback, link-local, CGNAT or other special address.",
+                "format": "uri",
+                "maxLength": 512,
+                "type": "string"
+              },
+              "kind": {
+                "const": "heartbeat",
+                "type": "string"
+              },
+              "name": {
+                "description": "A label of the channel (1 to 64 characters).",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name",
+              "heartbeatEndpoint"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "kind",
-          "name",
-          "webhookEndpoint",
-          "secret"
-        ],
-        "type": "object"
+        ]
       },
       "NotificationChannelList": {
         "properties": {
           "enabledExternal": {
+            "description": "Enabled channels that carry messages; a heartbeat does not count.",
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
@@ -40453,7 +40581,7 @@
             "session": []
           }
         ],
-        "summary": "Plan a new webhook channel (notify.channel.create): the signing secret is sealed into the secrets store at planning, the plan holds only its id.",
+        "summary": "Plan a new channel (notify.channel.create): a signed webhook, e-mail through an SMTP server, or a heartbeat to a watcher outside. The settings are sealed into the secrets store at planning, the plan holds only their id.",
         "tags": [
           "notification-channels"
         ],
@@ -40555,7 +40683,7 @@
             "session": []
           }
         ],
-        "summary": "Plan a change of a channel (notify.channel.change): enable or disable it, re-point it or rotate its secret.",
+        "summary": "Plan a change of a channel (notify.channel.change): enable or disable it, or replace its sealed settings.",
         "tags": [
           "notification-channels"
         ],

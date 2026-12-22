@@ -8184,7 +8184,7 @@
       "wave": "M-BG"
     },
     {
-      "basis": "break-glass.md §8.2: channel configuration changes only through a planned, audited operation; the signing secret is sealed in the secrets store",
+      "basis": "break-glass.md §8.2: channel configuration changes only through a planned, audited operation; its settings are sealed in the secrets store",
       "class": {
         "class": "high",
         "kind": "fixed"
@@ -8211,7 +8211,7 @@
       },
       "subject": "access",
       "tierSemantics": "none",
-      "title": "Add a notification channel (webhook)",
+      "title": "Add a notification channel (webhook, e-mail or heartbeat)",
       "verification": "required",
       "wave": "M-BG"
     },
@@ -8243,7 +8243,7 @@
       },
       "subject": "access",
       "tierSemantics": "none",
-      "title": "Change a notification channel (state, URL or secret)",
+      "title": "Change a notification channel (state or sealed settings)",
       "verification": "required",
       "wave": "M-BG"
     },

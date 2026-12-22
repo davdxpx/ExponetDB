@@ -43,7 +43,9 @@ import {
 import {
   applyAlertEvaluation,
   attemptDueDeliveries,
+  callHeartbeats,
   runBreakGlassLifecycle,
+  sendMail,
   webhookFetch,
 } from '@exponetdb/registry'
 import { type Keyring, rewrapBatch } from '@exponetdb/secrets'
@@ -280,12 +282,33 @@ async function selfWatch(ctx: TaskContext): Promise<string | undefined> {
 }
 
 const SELF_WATCH = 'self.watch'
+const DELIVERY = 'notify.deliver'
 /**
  * The tasks of the alarm path, each in a lane of its own in the maintenance loop; the other tasks
  * run one after the other. A task that hangs, a receiver that does not answer or an audit check of
  * an hour must not keep a failure from being read, found or sent.
  */
-const ALARM_PATH: readonly string[] = [SELF_WATCH, 'notify.deliver', 'backups.catalog_refresh']
+const ALARM_PATH: readonly string[] = [
+  SELF_WATCH,
+  DELIVERY,
+  'notify.heartbeat',
+  'backups.catalog_refresh',
+]
+
+/**
+ * Whether failures were looked for and sent within the last two minutes, by the clock of the
+ * Control Store: only then ExponetDB calls itself alive to a watcher outside.
+ */
+export async function alarmPathWorks(store: ControlStore): Promise<boolean> {
+  const { rows } = await store.query(
+    'self_watch.alarm_path',
+    `SELECT count(*)::int AS n FROM control.maintenance_tasks
+      WHERE task = ANY ($1::text[]) AND last_outcome <> 'failed'
+        AND last_finished_at > clock_timestamp() - interval '2 minutes'`,
+    [[SELF_WATCH, DELIVERY]],
+  )
+  return rows[0]?.int('n') === 2
+}
 
 export const WORKER_TASKS: readonly TaskDefinition[] = [
   {
@@ -416,7 +439,7 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     },
   },
   { name: 'secrets.rewrap', intervalSeconds: 10 * MINUTE, run: rewrap },
-  // ----- break-glass v2 (maturation BG; break-glass.md §8.5, §8.8) -----
+  // ----- break-glass v2 (maturation BG; break-glass.md §8.4, §8.8) -----
   {
     name: 'breakglass.lifecycle',
     intervalSeconds: MINUTE,
@@ -430,12 +453,13 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
   },
   {
     // The notification outbox: external deliveries are attempted here only, retried with backoff.
-    name: 'notify.deliver',
+    name: DELIVERY,
     intervalSeconds: 15,
     run: async (ctx) => {
       const run = await attemptDueDeliveries(ctx.store, ctx.keyring, {
         // Resolved, checked and pinned to a public address (REV-BG F-5).
         fetch: webhookFetch,
+        mail: sendMail,
         clock: ctx.runtime.clock,
       })
       if (run.failed > 0 || run.abandoned.length > 0) {
@@ -443,6 +467,21 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
           failed: run.failed,
           abandoned: run.abandoned.length,
         })
+      }
+      return undefined
+    },
+  },
+  {
+    // The sign of life to a watcher outside, which alarms when it stops (self-observability.md §8.4).
+    name: 'notify.heartbeat',
+    intervalSeconds: 45,
+    run: async (ctx) => {
+      if (!(await alarmPathWorks(ctx.store))) {
+        return 'alarm_path_not_working'
+      }
+      const run = await callHeartbeats(ctx.store, ctx.keyring, { fetch: webhookFetch })
+      if (run.failed > 0) {
+        ctx.runtime.logger.warn('notify.heartbeat_failed', { failed: run.failed })
       }
       return undefined
     },

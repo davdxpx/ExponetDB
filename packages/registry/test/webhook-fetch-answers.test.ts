@@ -1,11 +1,8 @@
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { createServer, type Server } from 'node:tls'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createWebhookFetch, webhookStatusClass } from '../src/webhook-fetch.ts'
+import { certificates } from './support/tls.ts'
 
 /**
  * REV-BG N-1: a webhook endpoint controls the status line of its answer. A raw TLS listener on
@@ -17,67 +14,13 @@ import { createWebhookFetch, webhookStatusClass } from '../src/webhook-fetch.ts'
 const NAME = 'hooks.webhook.test'
 const PUBLIC_ADDRESS = '192.175.48.1'
 
-function openssl(dir: string, args: string[]): void {
-  execFileSync('openssl', args, { cwd: dir, stdio: 'ignore' })
-}
-
-function certificates() {
-  const dir = mkdtempSync(join(tmpdir(), 'exdb-webhook-'))
-  try {
-    const ec = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes']
-    openssl(dir, [
-      'req',
-      '-x509',
-      ...ec,
-      '-keyout',
-      'ca.key',
-      '-out',
-      'ca.crt',
-      '-days',
-      '1',
-      '-subj',
-      '/CN=ExponetDB webhook test CA',
-      '-addext',
-      'basicConstraints=critical,CA:TRUE',
-      '-addext',
-      'keyUsage=critical,keyCertSign',
-    ])
-    openssl(dir, ['req', ...ec, '-keyout', 'leaf.key', '-out', 'leaf.csr', '-subj', `/CN=${NAME}`])
-    writeFileSync(join(dir, 'ext.cnf'), `subjectAltName=DNS:${NAME}\nextendedKeyUsage=serverAuth\n`)
-    openssl(dir, [
-      'x509',
-      '-req',
-      '-in',
-      'leaf.csr',
-      '-CA',
-      'ca.crt',
-      '-CAkey',
-      'ca.key',
-      '-CAcreateserial',
-      '-out',
-      'leaf.crt',
-      '-days',
-      '1',
-      '-extfile',
-      'ext.cnf',
-    ])
-    return {
-      ca: readFileSync(join(dir, 'ca.crt'), 'utf8'),
-      key: readFileSync(join(dir, 'leaf.key'), 'utf8'),
-      cert: readFileSync(join(dir, 'leaf.crt'), 'utf8'),
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-}
-
 let server: Server
 let port = 0
 let ca = ''
 let answer = ''
 
 beforeAll(async () => {
-  const c = certificates()
+  const c = certificates(NAME)
   ca = c.ca
   server = createServer({ key: c.key, cert: c.cert }, (socket) => {
     socket.on('error', () => undefined)

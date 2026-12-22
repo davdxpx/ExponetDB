@@ -477,14 +477,49 @@ export const WebhookEndpointSchema = z
       'The https endpoint the signed POST goes to: a public DNS host name on port 443 (no IP literal, no localhost or internal suffix such as .local/.internal, no metadata host, no wildcard DNS such as nip.io), no credentials, no fragment. The worker also refuses, at delivery, a name that resolves to a private, loopback, link-local, CGNAT or other special address.',
   })
 
+const MailAddressSchema = z
+  .string()
+  .max(254)
+  .regex(
+    /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/,
+  )
+
+/** The mail server of an e-mail channel (OD-21, option a): any provider that speaks SMTP with TLS. */
+export const MailSettingsSchema = z
+  .strictObject({
+    smtpHost: z
+      .string()
+      .max(253)
+      .regex(/^(?![0-9.]+$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/)
+      .refine(webhookHostAllowed, {
+        message: 'Internal, metadata and wildcard-DNS host names are refused.',
+      })
+      .meta({ description: 'The public DNS name of the SMTP server, in lower case.' }),
+    smtpPort: z.union([z.literal(465), z.literal(587)]).meta({
+      description:
+        '465: TLS from the start. 587: STARTTLS. Without a valid certificate nothing is sent.',
+    }),
+    username: z.string().min(1).max(256),
+    password: z.string().min(1).max(512).meta({
+      writeOnly: true,
+      description: 'Sealed into the secrets store when the plan is made and never returned.',
+    }),
+    from: MailAddressSchema.meta({ description: 'The sender address the server accepts.' }),
+    to: z.array(MailAddressSchema).min(1).max(10).meta({ description: 'Who gets the messages.' }),
+  })
+  .meta({ id: 'MailSettings' })
+
+/** Webhook and e-mail carry messages; a heartbeat calls a watcher outside, which alarms by itself. */
+export const NOTIFICATION_CHANNEL_KINDS = ['webhook', 'email', 'heartbeat'] as const
+
 export const NotificationChannelSchema = z
   .object({
     channelId: NotificationChannelIdSchema,
-    kind: z.enum(['webhook', 'email']),
+    kind: z.enum(NOTIFICATION_CHANNEL_KINDS),
     name: z.string().max(64),
     endpointHost: z.string().max(255).nullable().meta({
       description:
-        'The host of a webhook endpoint (the full URL and the signing secret are never returned).',
+        'The host of the endpoint or of the mail server (the URL, the addresses and the secrets are never returned).',
     }),
     state: z.enum(['enabled', 'disabled']),
     revision: z.int().min(1),
@@ -496,14 +531,17 @@ export const NotificationChannelSchema = z
         at: TimestampSchema,
         errorCode: z.string().max(64).nullable(),
       })
-      .nullable(),
+      .nullable()
+      .meta({ description: 'The last message, or the last call of a heartbeat.' }),
   })
   .meta({ id: 'NotificationChannel' })
 
 export const NotificationChannelListSchema = z
   .object({
     items: z.array(NotificationChannelSchema).max(32),
-    enabledExternal: z.int().min(0),
+    enabledExternal: z.int().min(0).meta({
+      description: 'Enabled channels that carry messages; a heartbeat does not count.',
+    }),
     source: z.literal('live'),
     observedAt: TimestampSchema,
   })
@@ -524,12 +562,24 @@ export const WebhookSecretSchema = z
   })
 
 export const NotificationChannelCreateRequestSchema = z
-  .strictObject({
-    kind: z.literal('webhook'),
-    name: ChannelNameSchema,
-    webhookEndpoint: WebhookEndpointSchema,
-    secret: WebhookSecretSchema,
-  })
+  .discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('webhook'),
+      name: ChannelNameSchema,
+      webhookEndpoint: WebhookEndpointSchema,
+      secret: WebhookSecretSchema,
+    }),
+    z.strictObject({
+      kind: z.literal('email'),
+      name: ChannelNameSchema,
+      mail: MailSettingsSchema,
+    }),
+    z.strictObject({
+      kind: z.literal('heartbeat'),
+      name: ChannelNameSchema,
+      heartbeatEndpoint: WebhookEndpointSchema,
+    }),
+  ])
   .meta({ id: 'NotificationChannelCreateRequest' })
 
 export const NotificationChannelChangeRequestSchema = z
@@ -537,8 +587,12 @@ export const NotificationChannelChangeRequestSchema = z
     state: z.enum(['enabled', 'disabled']).optional(),
     webhookEndpoint: WebhookEndpointSchema.optional(),
     secret: WebhookSecretSchema.optional(),
+    mail: MailSettingsSchema.optional().meta({ description: 'Only on an e-mail channel.' }),
+    heartbeatEndpoint: WebhookEndpointSchema.optional().meta({
+      description: 'Only on a heartbeat channel.',
+    }),
   })
-  .refine((v) => v.state !== undefined || v.webhookEndpoint !== undefined, {
+  .refine((v) => Object.values(v).some((x) => x !== undefined), {
     message: 'Name at least one change.',
   })
   .refine((v) => (v.webhookEndpoint === undefined) === (v.secret === undefined), {
@@ -556,6 +610,8 @@ export type BreakGlassTimelineEntry = z.infer<typeof BreakGlassTimelineEntrySche
 export type BreakGlassTargetSummary = z.infer<typeof BreakGlassTargetSummarySchema>
 export type Notification = z.infer<typeof NotificationSchema>
 export type NotificationList = z.infer<typeof NotificationListSchema>
+export type MailSettings = z.infer<typeof MailSettingsSchema>
+export type NotificationChannelKind = (typeof NOTIFICATION_CHANNEL_KINDS)[number]
 export type NotificationChannelView = z.infer<typeof NotificationChannelSchema>
 export type NotificationChannelList = z.infer<typeof NotificationChannelListSchema>
 export type NotificationChannelCreateRequest = z.infer<

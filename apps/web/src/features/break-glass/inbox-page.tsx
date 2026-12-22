@@ -258,6 +258,12 @@ function Channels(): ReactNode {
   )
 }
 
+const KIND_LABEL = {
+  webhook: 'breakGlass.channels.kind.webhook',
+  email: 'breakGlass.channels.kind.email',
+  heartbeat: 'breakGlass.channels.kind.heartbeat',
+} as const satisfies Record<Channel['kind'], string>
+
 function ChannelRow({ channel }: { readonly channel: Channel }): ReactNode {
   const { client } = useApi()
   const createPlan = usePlanAction()
@@ -276,12 +282,16 @@ function ChannelRow({ channel }: { readonly channel: Channel }): ReactNode {
       <Badge variant={enabled ? 'success' : 'default'}>
         {enabled ? t('breakGlass.channels.enabled') : t('breakGlass.channels.disabled')}
       </Badge>
+      <span className="text-foreground-light">{t(KIND_LABEL[channel.kind])}</span>
       <span className="text-foreground-light">
         {t('breakGlass.channels.host')}:{' '}
         <code className="font-mono text-xs">{channel.endpointHost ?? '-'}</code>
       </span>
       <span className="text-foreground-light">
-        {t('breakGlass.channels.lastDelivery')}:{' '}
+        {channel.kind === 'heartbeat'
+          ? t('breakGlass.channels.lastCall')
+          : t('breakGlass.channels.lastDelivery')}
+        :{' '}
         {channel.lastDelivery === null
           ? t('breakGlass.channels.lastDelivery.none')
           : `${channel.lastDelivery.status}${channel.lastDelivery.errorCode === null ? '' : ` (${channel.lastDelivery.errorCode})`}`}
@@ -312,6 +322,65 @@ function ChannelRow({ channel }: { readonly channel: Channel }): ReactNode {
   )
 }
 
+const EMPTY_CHANNEL = {
+  name: '',
+  endpoint: '',
+  secret: '',
+  smtpHost: '',
+  smtpPort: '587',
+  username: '',
+  password: '',
+  from: '',
+  to: '',
+}
+type ChannelForm = typeof EMPTY_CHANNEL
+
+const addressesOf = (text: string) => text.split(/[\s,;]+/).filter((a) => a !== '')
+
+const formProblem = (kind: Channel['kind'], form: ChannelForm): string | undefined => {
+  if (!NAME.test(form.name)) return t('breakGlass.channels.name.invalid')
+  if (kind === 'email') {
+    if (!HOST.test(form.smtpHost)) return t('breakGlass.channels.smtpHost.invalid')
+    if (form.username === '' || form.password === '') return t('breakGlass.channels.login.invalid')
+    const to = addressesOf(form.to)
+    return ADDRESS.test(form.from) && to.length >= 1 && to.length <= 10 && to.every(isAddress)
+      ? undefined
+      : t('breakGlass.channels.addresses.invalid')
+  }
+  if (!endpointOk(form.endpoint)) return t('breakGlass.channels.endpoint.invalid')
+  if (kind === 'webhook' && !SECRET.test(form.secret)) {
+    return t('breakGlass.channels.secret.invalid')
+  }
+  return undefined
+}
+
+const HOST = /^(?![0-9.]+$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/
+const ADDRESS = /^[^\s@<>,;]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/
+const isAddress = (text: string) => ADDRESS.test(text)
+
+const requestOf = (kind: Channel['kind'], form: ChannelForm) => {
+  const { name } = form
+  switch (kind) {
+    case 'webhook':
+      return { kind, name, webhookEndpoint: form.endpoint, secret: form.secret }
+    case 'heartbeat':
+      return { kind, name, heartbeatEndpoint: form.endpoint }
+    case 'email':
+      return {
+        kind,
+        name,
+        mail: {
+          smtpHost: form.smtpHost,
+          smtpPort: form.smtpPort === '587' ? (587 as const) : (465 as const),
+          username: form.username,
+          password: form.password,
+          from: form.from,
+          to: addressesOf(form.to),
+        },
+      }
+  }
+}
+
 function AddChannel({
   open,
   onOpenChange,
@@ -322,74 +391,108 @@ function AddChannel({
   const { client } = useApi()
   const createPlan = usePlanAction()
   const id = useId()
-  const [name, setName] = useState('')
-  const [endpoint, setEndpoint] = useState('')
-  const [secret, setSecret] = useState('')
-  const problem = !NAME.test(name)
-    ? t('breakGlass.channels.name.invalid')
-    : !endpointOk(endpoint)
-      ? t('breakGlass.channels.endpoint.invalid')
-      : !SECRET.test(secret)
-        ? t('breakGlass.channels.secret.invalid')
-        : undefined
+  const [kind, setKind] = useState<Channel['kind']>('email')
+  const [form, setForm] = useState<ChannelForm>(EMPTY_CHANNEL)
+  const text = (
+    field: keyof ChannelForm,
+    label: string,
+    options: {
+      readonly type?: 'url' | 'password'
+      readonly max: number
+      readonly hint?: string
+    },
+  ) => (
+    <Field
+      id={`${id}-${field}`}
+      label={label}
+      {...(options.hint === undefined ? {} : { description: options.hint })}
+    >
+      <Input
+        id={`${id}-${field}`}
+        type={options.type ?? 'text'}
+        value={form[field]}
+        maxLength={options.max}
+        autoComplete={options.type === 'password' ? 'new-password' : 'off'}
+        spellCheck={false}
+        {...(options.hint === undefined
+          ? {}
+          : { 'aria-describedby': `${id}-${field}-description` })}
+        onChange={(e) => setForm((f) => ({ ...f, [field]: e.target.value }))}
+      />
+    </Field>
+  )
   return (
     <FormDialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) {
-          // The secret never stays in the page once the dialog is closed.
-          setSecret('')
-          setEndpoint('')
-          setName('')
-        }
+        // The secrets never stay in the page once the dialog is closed.
+        if (!next) setForm(EMPTY_CHANNEL)
         onOpenChange(next)
       }}
       title={t('breakGlass.channels.add.title')}
       description={t('breakGlass.channels.add.description')}
       submitLabel={t('breakGlass.channels.plan')}
-      problem={problem}
+      problem={formProblem(kind, form)}
       onSubmit={() =>
         createPlan(() =>
-          client.operation('planNotificationChannel', {
-            body: { kind: 'webhook', name, webhookEndpoint: endpoint, secret },
-          }),
+          client.operation('planNotificationChannel', { body: requestOf(kind, form) }),
         )
       }
     >
-      <Field id={`${id}-name`} label={t('breakGlass.channels.name')}>
-        <Input
-          id={`${id}-name`}
-          value={name}
-          maxLength={64}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </Field>
-      <Field id={`${id}-endpoint`} label={t('breakGlass.channels.endpoint')}>
-        <Input
-          id={`${id}-endpoint`}
-          type="url"
-          value={endpoint}
-          maxLength={512}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => setEndpoint(e.target.value)}
-        />
-      </Field>
       <Field
-        id={`${id}-secret`}
-        label={t('breakGlass.channels.secret')}
-        description={t('breakGlass.channels.secret.hint')}
+        id={`${id}-kind`}
+        label={t('breakGlass.channels.kind')}
+        description={t(`breakGlass.channels.kind.${kind}.hint`)}
       >
-        <Input
-          id={`${id}-secret`}
-          type="password"
-          value={secret}
-          maxLength={256}
-          autoComplete="new-password"
-          aria-describedby={`${id}-secret-description`}
-          onChange={(e) => setSecret(e.target.value)}
+        <NativeSelect
+          id={`${id}-kind`}
+          value={kind}
+          onChange={(e) => setKind(e.target.value as Channel['kind'])}
+          aria-describedby={`${id}-kind-description`}
+          options={(['email', 'webhook', 'heartbeat'] as const).map((value) => ({
+            value,
+            label: t(KIND_LABEL[value]),
+          }))}
         />
       </Field>
+      {text('name', t('breakGlass.channels.name'), { max: 64 })}
+      {kind === 'email' ? (
+        <>
+          {text('smtpHost', t('breakGlass.channels.smtpHost'), { max: 253 })}
+          <Field
+            id={`${id}-smtpPort`}
+            label={t('breakGlass.channels.smtpPort')}
+            description={t('breakGlass.channels.smtpPort.hint')}
+          >
+            <NativeSelect
+              id={`${id}-smtpPort`}
+              value={form.smtpPort}
+              aria-describedby={`${id}-smtpPort-description`}
+              onChange={(e) => setForm((f) => ({ ...f, smtpPort: e.target.value }))}
+              options={[
+                { value: '587', label: t('breakGlass.channels.smtpPort.587') },
+                { value: '465', label: t('breakGlass.channels.smtpPort.465') },
+              ]}
+            />
+          </Field>
+          {text('username', t('breakGlass.channels.username'), { max: 256 })}
+          {text('password', t('breakGlass.channels.password'), { max: 512, type: 'password' })}
+          {text('from', t('breakGlass.channels.from'), { max: 254 })}
+          {text('to', t('breakGlass.channels.to'), {
+            max: 2600,
+            hint: t('breakGlass.channels.to.hint'),
+          })}
+        </>
+      ) : (
+        text('endpoint', t('breakGlass.channels.endpoint'), { max: 512, type: 'url' })
+      )}
+      {kind === 'webhook'
+        ? text('secret', t('breakGlass.channels.secret'), {
+            max: 256,
+            type: 'password',
+            hint: t('breakGlass.channels.secret.hint'),
+          })
+        : null}
     </FormDialog>
   )
 }

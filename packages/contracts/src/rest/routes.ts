@@ -2916,7 +2916,7 @@ export const MIGRATION_ROUTES = [
     method: 'post',
     path: '/notification-channels',
     summary:
-      'Plan a new webhook channel (notify.channel.create): the signing secret is sealed into the secrets store at planning, the plan holds only its id.',
+      'Plan a new channel (notify.channel.create): a signed webhook, e-mail through an SMTP server, or a heartbeat to a watcher outside. The settings are sealed into the secrets store at planning, the plan holds only their id.',
     action: 'notify.channel.create.plan',
     pathParams: noParams,
     body: NotificationChannelCreateRequestSchema,
@@ -2928,7 +2928,7 @@ export const MIGRATION_ROUTES = [
     method: 'post',
     path: '/notification-channels/{channel}/change-plans',
     summary:
-      'Plan a change of a channel (notify.channel.change): enable or disable it, re-point it or rotate its secret.',
+      'Plan a change of a channel (notify.channel.change): enable or disable it, or replace its sealed settings.',
     action: 'notify.channel.change.plan',
     pathParams: z.strictObject({ channel: NotificationChannelIdSchema }),
     body: NotificationChannelChangeRequestSchema,

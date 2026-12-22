@@ -116,7 +116,12 @@ export interface WebhookAnswer {
  */
 export interface WebhookNetwork {
   resolve(hostname: string): Promise<readonly { address: string; family: number }[]>
-  dial?(pinned: { address: string; family: number }): { address: string; family: number }
+  dial?(pinned: { address: string; family: number }): {
+    address: string
+    family: number
+    /** Only the mail client's tests: a listener cannot take the ports of a mail server. */
+    port?: number
+  }
   readonly ca?: string
   readonly timeoutMs?: number
 }
@@ -129,6 +134,18 @@ const systemNetwork: WebhookNetwork = {
         else resolve(Array.isArray(addresses) ? addresses : [])
       })
     }),
+}
+
+/** The address of a host after the policy for special addresses, to connect to and to nothing else. */
+export async function resolvePublicAddress(
+  hostname: string,
+  network: WebhookNetwork = systemNetwork,
+): Promise<{ address: string; family: number; port?: number }> {
+  const [first, ...more] = await network.resolve(hostname)
+  if (first === undefined || [first, ...more].some((a) => webhookAddressRefused(a.address))) {
+    throw new WebhookAddressRefused('the host resolves to a refused address')
+  }
+  return network.dial?.(first) ?? first
 }
 
 /**
@@ -176,16 +193,8 @@ export function createWebhookFetch(
             fail(thrown)
           }
         }
-        network.resolve(hostname).then(
-          (list) => {
-            if (list.length === 0 || list.some((a) => webhookAddressRefused(a.address))) {
-              answer(new WebhookAddressRefused('the host resolves to a refused address'), '', 4)
-              return
-            }
-            const first = list[0] as { address: string; family: number }
-            const dialed = network.dial?.(first)
-            answer(null, dialed?.address ?? first.address, dialed?.family ?? first.family)
-          },
+        resolvePublicAddress(hostname, network).then(
+          (pinned) => answer(null, pinned.address, pinned.family),
           (error: unknown) =>
             answer(error instanceof Error ? error : new Error('lookup failed'), '', 4),
         )

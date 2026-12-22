@@ -1,6 +1,10 @@
 import { createHmac } from 'node:crypto'
 import { appendAuditEvent } from '@exponetdb/audit'
-import { type InstallationAlert, InstallationAlertSchema } from '@exponetdb/contracts'
+import {
+  type InstallationAlert,
+  InstallationAlertSchema,
+  MailSettingsSchema,
+} from '@exponetdb/contracts'
 import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
 import {
   type Clock,
@@ -12,18 +16,21 @@ import {
 import { WORKER_ACTOR } from '@exponetdb/operations'
 import { type Keyring, readSecret } from '@exponetdb/secrets'
 import { holdRows, type RowHold } from './holds.ts'
+import { MailRefused, type MailSender, type MailServer } from './mail.ts'
+import { mailWords } from './mail-words.ts'
 import { webhookStatusClass } from './webhook-fetch.ts'
 
 /**
  * The notification outbox (maturation BG, 2026-12; break-glass.md §8.2,
  * decision D-1). "Never silent" means: the event, its audit event and an
  * in-product notification for every recipient are written in one
- * transaction; external deliveries (webhook now, e-mail behind OD-21) are
+ * transaction; external deliveries (webhook, e-mail) are
  * queued in the same transaction and attempted by the worker only, retried
  * with backoff until sent, and abandoned after 72 hours with an in-product
  * notification to the owners and admins. Nothing waits for a delivery. A
- * payload never carries a reason, a note or a secret; a channel's endpoint
- * and signing secret are one sealed secret (consumer `worker`).
+ * payload never carries a reason, a note or a secret; what a channel needs
+ * to send is one sealed secret (consumer `worker`). A heartbeat channel gets
+ * no deliveries: it is called while the alarm path works (heartbeat.ts).
  */
 
 export type InProductKind =
@@ -45,6 +52,10 @@ const CLAIM_SECONDS = 60
 export const ESCALATION_MINUTES = 15
 /** The secrets store purpose of a channel's sealed endpoint and signing secret. */
 export const WEBHOOK_SECRET_PURPOSE = 'notify.webhook'
+export const EMAIL_SECRET_PURPOSE = 'notify.email'
+export const HEARTBEAT_SECRET_PURPOSE = 'notify.heartbeat'
+
+export type ChannelKind = 'webhook' | 'email' | 'heartbeat'
 
 /** The subject of an in-product notification: ids, paths, tiers, rules and times only. */
 export interface NotificationSubject {
@@ -114,17 +125,17 @@ export async function recordInProduct(
   return recipients.length
 }
 
-/** The number of enabled external channels (the notification minimum of an activation). */
+/** The number of enabled channels that carry a message (the notification minimum of an activation). */
 export async function enabledExternalChannels(q: Queryable): Promise<number> {
   const { rows } = await q.query(
     'registry.notify.enabled_channels',
-    `SELECT count(*)::int AS n FROM notify.channels WHERE state = 'enabled'`,
+    `SELECT count(*)::int AS n FROM notify.channels WHERE state = 'enabled' AND kind <> 'heartbeat'`,
   )
   return rows[0]?.int('n') ?? 0
 }
 
 /**
- * Queues one delivery of an event on every enabled webhook channel, in the caller's
+ * Queues one delivery of an event on every enabled channel that carries messages, in the caller's
  * transaction; the worker attempts them. Answers how many were queued.
  */
 export async function queueExternal(
@@ -141,7 +152,7 @@ export async function queueExternal(
   hold.requireGrant(input.grantId, 'delivery')
   const { rows } = await tx.query(
     'registry.notify.channels_enabled',
-    `SELECT channel_id FROM notify.channels WHERE state = 'enabled' AND kind = 'webhook'
+    `SELECT channel_id FROM notify.channels WHERE state = 'enabled' AND kind <> 'heartbeat'
       ORDER BY channel_id`,
   )
   for (const row of rows) {
@@ -294,7 +305,7 @@ export async function acknowledgeNotification(
 
 export interface ChannelView {
   readonly channelId: string
-  readonly kind: 'webhook' | 'email'
+  readonly kind: ChannelKind
   readonly name: string
   readonly endpointHost: string | null
   readonly state: 'enabled' | 'disabled'
@@ -316,11 +327,13 @@ export async function listChannels(
     `WITH c AS (SELECT clock_timestamp() AS now)
      SELECT ch.channel_id, ch.kind, ch.name, ch.endpoint_host, ch.state, ch.revision,
             ch.changed_by_operation_id, ${TS('ch.changed_at')} AS changed_at,
-            d.status AS last_status, ${TS('coalesce(d.last_attempt_at, d.created_at)')} AS last_at,
-            d.last_error_code, ${TS('c.now')} AS observed_at
+            coalesce(d.status, CASE WHEN h.last_error_code IS NULL THEN 'sent' ELSE 'failed' END) AS last_status,
+            ${TS('coalesce(d.last_attempt_at, d.created_at, h.last_attempt_at)')} AS last_at,
+            coalesce(d.last_error_code, h.last_error_code) AS last_error_code, ${TS('c.now')} AS observed_at
        FROM c LEFT JOIN notify.channels ch ON true
        LEFT JOIN LATERAL (SELECT * FROM notify.deliveries x WHERE x.channel_id = ch.channel_id
                            ORDER BY x.delivery_id DESC LIMIT 1) d ON true
+       LEFT JOIN notify.heartbeats h ON h.channel_id = ch.channel_id
       ORDER BY ch.channel_id NULLS FIRST LIMIT 33`,
   )
   const observedAt = rows[0]?.text('observed_at') ?? new Date(0).toISOString()
@@ -330,7 +343,7 @@ export async function listChannels(
       const status = r.textOrNull('last_status')
       return {
         channelId: r.text('channel_id'),
-        kind: r.text('kind') as 'webhook' | 'email',
+        kind: r.text('kind') as ChannelKind,
         name: r.text('name'),
         endpointHost: r.textOrNull('endpoint_host'),
         state: r.text('state') as 'enabled' | 'disabled',
@@ -338,7 +351,7 @@ export async function listChannels(
         changedByOperationId: r.text('changed_by_operation_id'),
         changedAt: r.text('changed_at'),
         lastDelivery:
-          status === null
+          status === null || r.textOrNull('last_at') === null
             ? null
             : {
                 status: status as 'pending' | 'sent' | 'failed' | 'abandoned',
@@ -424,6 +437,16 @@ export async function deliveriesOf(
 export interface WebhookSecret {
   readonly endpoint: string
   readonly secret: string
+}
+
+/** The sealed settings of an e-mail channel; undefined when it is not one. */
+export function parseMailSecret(plaintext: Buffer): MailServer | undefined {
+  try {
+    const parsed = MailSettingsSchema.safeParse(JSON.parse(plaintext.toString('utf8')))
+    return parsed.success ? parsed.data : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Parses the sealed plaintext of a channel; undefined when it is not one. */
@@ -534,10 +557,67 @@ async function abandonDeliveries(store: ControlStore, clock: Clock): Promise<str
   })
 }
 
+/** The closed code of a failed attempt: never the words of the other side. */
+export function deliveryErrorCode(error: unknown): string {
+  if (error instanceof MailRefused) return error.code
+  if (!(error instanceof Error)) return 'unreachable'
+  if (error.name === 'WebhookAddressRefused') return 'address_refused'
+  return error.name === 'TimeoutError' || error.name === 'AbortError' ? 'timeout' : 'unreachable'
+}
+
+interface OutgoingMessage {
+  readonly deliveryId: string
+  readonly event: string
+  /** The payload as stored, which is what a webhook's signature covers. */
+  readonly body: string
+}
+
+async function mailDelivery(
+  sealed: Buffer,
+  message: OutgoingMessage,
+  options: { readonly mail: MailSender; readonly clock: Clock },
+): Promise<string | null> {
+  const server = parseMailSecret(sealed)
+  if (server === undefined) return 'channel_secret_invalid'
+  await options.mail(server, {
+    id: message.deliveryId,
+    atMs: options.clock.nowMs(),
+    ...mailWords(message.event, JSON.parse(message.body) as JsonObject),
+  })
+  return null
+}
+
+async function postDelivery(
+  secret: Buffer,
+  message: OutgoingMessage,
+  options: { readonly fetch: Fetcher; readonly clock: Clock; readonly timeoutMs?: number },
+): Promise<string | null> {
+  const sealed = parseWebhookSecret(secret)
+  if (sealed === undefined) return 'channel_secret_invalid'
+  const t = Math.floor(options.clock.nowMs() / 1000)
+  const response = await options.fetch(sealed.endpoint, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: {
+      'content-type': 'application/json',
+      'user-agent': 'ExponetDB-Notify/1',
+      'exponetdb-delivery': message.deliveryId,
+      'exponetdb-signature': webhookSignature(sealed.secret, t, message.body),
+    },
+    body: message.body,
+    signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
+  })
+  const answerBody = (response as { body?: { cancel(): Promise<void> } | null }).body
+  await answerBody?.cancel().catch(() => undefined)
+  // Only the class of an answer is stored: an exact status would be an oracle for the services
+  // behind an endpoint (REV-BG F-5); a status outside 100 to 599 is a class of its own (N-1).
+  return webhookStatusClass(response.status)
+}
+
 /**
  * Attempts due deliveries (worker only): each is claimed (attempts + 1, held for a minute) in its
- * own transaction, posted once with a 10-second timeout and no redirects, and recorded `sent`
- * on a 2xx answer or `failed` with the next attempt after the backoff. A delivery still unsent 72
+ * own transaction, sent once with a timeout (a post without redirects, or a mail), and recorded
+ * `sent` when the receiver took it or `failed` with the next attempt after the backoff. A delivery still unsent 72
  * hours after it was queued is `abandoned`; those are announced here. A channel that
  * does not answer costs one attempt per run, so it cannot hold up the others.
  */
@@ -546,6 +626,7 @@ export async function attemptDueDeliveries(
   keyring: Keyring,
   options: {
     readonly fetch: Fetcher
+    readonly mail: MailSender
     readonly clock: Clock
     readonly limit?: number
     readonly timeoutMs?: number
@@ -575,6 +656,7 @@ export async function attemptDueDeliveries(
                                   ORDER BY x.next_attempt_at, x.delivery_id LIMIT 1 FOR UPDATE SKIP LOCKED)
           RETURNING d.delivery_id, d.channel_id, d.event, d.payload::text AS payload, d.attempts,
                     (SELECT c.secret_id FROM notify.channels c WHERE c.channel_id = d.channel_id) AS secret_id,
+                    (SELECT c.kind FROM notify.channels c WHERE c.channel_id = d.channel_id) AS channel_kind,
                     (SELECT c.state FROM notify.channels c WHERE c.channel_id = d.channel_id) AS channel_state`,
         [CLAIM_SECONDS, [...unanswered]],
       )
@@ -596,41 +678,18 @@ export async function attemptDueDeliveries(
       } else if (secretId === null) {
         errorCode = 'channel_unconfigured'
       } else {
-        const sealed = parseWebhookSecret(
-          await readSecret(store, keyring, { secretId: secretId as never, consumer: 'worker' }),
-        )
-        if (sealed === undefined) {
-          errorCode = 'channel_secret_invalid'
-        } else {
-          const body = claim.text('payload')
-          const t = Math.floor(options.clock.nowMs() / 1000)
-          const response = await options.fetch(sealed.endpoint, {
-            method: 'POST',
-            redirect: 'manual',
-            headers: {
-              'content-type': 'application/json',
-              'user-agent': 'ExponetDB-Notify/1',
-              'exponetdb-delivery': deliveryId,
-              'exponetdb-signature': webhookSignature(sealed.secret, t, body),
-            },
-            body,
-            signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
-          })
-          const answerBody = (response as { body?: { cancel(): Promise<void> } | null }).body
-          await answerBody?.cancel().catch(() => undefined)
-          // Only the class of an answer is stored: an exact status would be an oracle for the
-          // services behind an endpoint (REV-BG F-5); a status outside 100 to 599 is a class of
-          // its own (N-1).
-          errorCode = webhookStatusClass(response.status)
-        }
+        const sealed = await readSecret(store, keyring, {
+          secretId: secretId as never,
+          consumer: 'worker',
+        })
+        const message = { deliveryId, event: claim.text('event'), body: claim.text('payload') }
+        errorCode =
+          claim.text('channel_kind') === 'email'
+            ? await mailDelivery(sealed, message, options)
+            : await postDelivery(sealed, message, options)
       }
     } catch (error) {
-      errorCode =
-        error instanceof Error && error.name === 'WebhookAddressRefused'
-          ? 'address_refused'
-          : error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
-            ? 'timeout'
-            : 'unreachable'
+      errorCode = deliveryErrorCode(error)
     }
     await store.transaction('registry.notify.outcome', (tx) =>
       tx.query(

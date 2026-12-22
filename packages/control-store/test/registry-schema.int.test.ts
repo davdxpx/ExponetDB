@@ -921,6 +921,7 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M969TV2ZSQF76DTK1NA6PF2X',
         // Self-monitoring (2026-12): alerts on silent failures and their notifications.
         '01MAEXBQ7VTRDMR2ENS24Y4504',
+        '01MAF1R34SA88EGTNS0TRTJZ5F',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

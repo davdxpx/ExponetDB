@@ -736,7 +736,7 @@ deliberately inconvenient.
 - **Effects:** the activation (`bga_`) and its grants (`bgl_`) are recorded
   with the audit event `breakglass.activated` and an in-product notification
   to the person and every active owner in one transaction (no grant without
-  them); external deliveries (webhook; e-mail behind OD-21) are queued in the
+  them); external deliveries (webhook, e-mail) are queued in the
   same transaction and attempted by the worker (see "Break-glass v2" below).
   Every plan created under the grant carries `policy.overriddenRules[]`;
   every use is recorded (`breakglass.uses`, `breakglass.used`); the review is
@@ -804,7 +804,7 @@ Wave 6 notification rule above ("refused without a channel"):
   audit event `notification.delivery_abandoned`. A payload never carries the
   reason, a note or a secret.
 - **Activation without an external channel (D-2).** With an enabled webhook
-  channel (or the e-mail channel once OD-21 is decided) the activation is
+  or e-mail channel the activation is
   `external`. Without one it is refused with
   `BREAK_GLASS_NOTIFICATION_DEGRADED` unless the request acknowledges the
   degraded mode (`acknowledgeDegradedNotification: true`); then the grant is

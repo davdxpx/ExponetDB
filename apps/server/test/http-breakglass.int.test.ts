@@ -8,6 +8,7 @@ import { createLogger, MetricsRegistry, pass, Readiness } from '@exponetdb/obser
 import { KindRegistry, processNextOperation } from '@exponetdb/operations'
 import {
   attemptDueDeliveries,
+  callHeartbeats,
   grantUsable,
   grantUsableNow,
   proofFreshNow,
@@ -1685,6 +1686,7 @@ describe('the worker lifecycle', () => {
 describe('the notification outbox with a webhook channel', () => {
   beforeAll(generousLimits)
   let channelId = ''
+  const mails: { server: unknown; message: { subject: string; text: string } }[] = []
   const sent: { url: string; headers: Record<string, string>; body: string }[] = []
   let answer = 200
   const fakeFetch = async (url: string, init: RequestInit) => {
@@ -1699,6 +1701,9 @@ describe('the notification outbox with a webhook channel', () => {
   const deliver = () =>
     attemptDueDeliveries(storeOf(db, 'exdb_worker'), keyring, {
       fetch: fakeFetch,
+      mail: async (server, message) => {
+        mails.push({ server, message })
+      },
       clock: systemClock,
     })
   // Assembled at run time so the repository secret scan does not match a synthetic secret.
@@ -1885,6 +1890,103 @@ describe('the notification outbox with a webhook channel', () => {
     ).toBe(true)
     answer = 200
     await revokeAll()
+  })
+
+  it('sends through a mail server and calls a watcher outside, both sealed', async () => {
+    const plan = async (body: Record<string, unknown>) => {
+      await owner.reauth()
+      const planned = await owner.browser.call('POST', '/api/v1/notification-channels', body)
+      expect(planned.status, planned.text).toBe(201)
+      expect(planned.text).not.toMatch(/alerts@|W4TCH|mail-pass/)
+      await owner.reauth()
+      const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+      expect(applied.status, applied.text).toBe(202)
+      await drive()
+    }
+    const mail = {
+      smtpHost: 'smtp.example.test',
+      smtpPort: 465,
+      username: 'alerts',
+      password: ['mail', 'pass'].join('-'),
+      from: 'alerts@example.test',
+      to: ['alerts@example.org'],
+    }
+    for (const bad of [
+      { smtpHost: '10.0.0.1' },
+      { smtpHost: 'mail.internal' },
+      { smtpPort: 25 },
+      { from: 'a@b.test>\r\nRCPT TO:<x@y.test' },
+      { to: [] },
+    ]) {
+      const refused = await owner.browser.call('POST', '/api/v1/notification-channels', {
+        kind: 'email',
+        name: 'Bad',
+        mail: { ...mail, ...bad },
+      })
+      expect([refused.status, refused.body.code], JSON.stringify(bad)).toEqual([
+        422,
+        'VALIDATION_FAILED',
+      ])
+    }
+    const before = (await owner.browser.call('GET', '/api/v1/notification-channels')).body
+    mails.length = 0
+    await plan({ kind: 'email', name: 'Mail', mail })
+    await deliver()
+    expect(mails).toHaveLength(1)
+    expect(mails[0]?.server).toEqual(mail)
+    expect(mails[0]?.message.subject).toContain('A notification channel was added or changed.')
+
+    await plan({
+      kind: 'heartbeat',
+      name: 'Watcher',
+      heartbeatEndpoint: 'https://watch.example.test/W4TCH',
+    })
+    // The other channels are told; the heartbeat itself gets no message.
+    sent.length = 0
+    await deliver()
+    expect(mails).toHaveLength(2)
+    expect(sent.every((s) => !s.url.includes('W4TCH'))).toBe(true)
+    const calls: string[] = []
+    const beat = (status: number) =>
+      callHeartbeats(storeOf(db, 'exdb_worker'), keyring, {
+        fetch: async (url, init) => {
+          calls.push(`${init.method} ${url}`)
+          return { status }
+        },
+      })
+    expect(await beat(200)).toEqual({ called: 1, failed: 0 })
+    expect(calls).toEqual(['GET https://watch.example.test/W4TCH'])
+    const list = await owner.browser.call('GET', '/api/v1/notification-channels')
+    expect(list.text).not.toMatch(/alerts@|W4TCH|mail-pass/)
+    // A heartbeat carries no message, so it does not count as a way to tell people.
+    expect(list.body.enabledExternal).toBe(before.enabledExternal + 1)
+    const watcher = list.body.items.find((c: { kind: string }) => c.kind === 'heartbeat')
+    expect(watcher).toMatchObject({
+      endpointHost: 'watch.example.test',
+      lastDelivery: { status: 'sent', errorCode: null },
+    })
+    expect(await beat(404)).toEqual({ called: 1, failed: 1 })
+    const after = await owner.browser.call('GET', '/api/v1/notification-channels')
+    expect(
+      after.body.items.find((c: { kind: string }) => c.kind === 'heartbeat').lastDelivery,
+    ).toMatchObject({ status: 'failed', errorCode: 'http_4xx' })
+
+    // Settings of another kind are refused; disabling ends both.
+    const change = (id: string, body: Record<string, unknown>) =>
+      owner.browser.call('POST', `/api/v1/notification-channels/${id}/change-plans`, body)
+    await owner.reauth()
+    expect((await change(watcher.channelId, { mail })).body.code).toBe('VALIDATION_FAILED')
+    for (const kind of ['heartbeat', 'email']) {
+      const id = list.body.items.find((c: { kind: string }) => c.kind === kind).channelId
+      await owner.reauth()
+      const planned = await change(id, { state: 'disabled' })
+      expect(planned.status, planned.text).toBe(201)
+      await owner.reauth()
+      await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+      await drive()
+    }
+    expect(await beat(200)).toEqual({ called: 0, failed: 0 })
+    await deliver()
   })
 
   it('disables the channel through a planned operation, announced on the channel itself', async () => {

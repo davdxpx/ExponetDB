@@ -42,7 +42,7 @@ import { type ObservationTasks, workerObservation } from '../src/composition/reg
 import type { RoleServices } from '../src/composition/role.ts'
 import type { Runtime } from '../src/composition/runtime.ts'
 import { nextBackupDue, ranOutUnfetched, readWatchFacts } from '../src/composition/self-watch.ts'
-import { maintenanceLoop, WORKER_TASKS } from '../src/composition/worker-tasks.ts'
+import { alarmPathWorks, maintenanceLoop, WORKER_TASKS } from '../src/composition/worker-tasks.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
 import {
@@ -346,6 +346,8 @@ interface Alert {
   readonly nextStep: string
 }
 
+const noMail = () => Promise.reject(new Error('no mail channel in this test'))
+
 async function openAlerts(): Promise<readonly Alert[]> {
   const health = await owner.browser.call('GET', '/api/v1/installation/health')
   expect(health.status, health.text).toBe(200)
@@ -358,6 +360,7 @@ const openCodes = async () => (await openAlerts()).map((a) => a.code)
 async function deliver() {
   const bodies: { event: string; text: string; alert: { code: string } }[] = []
   await attemptDueDeliveries(worker(), keyring, {
+    mail: noMail,
     clock: systemClock,
     fetch: async (_url, init) => {
       bodies.push(JSON.parse(String(init.body)))
@@ -537,6 +540,7 @@ describe('the alarm path', () => {
   it('gives a receiver that does not answer one attempt per run', async () => {
     await raise(condition('one'), condition('two'), condition('three'))
     const run = await attemptDueDeliveries(worker(), keyring, {
+      mail: noMail,
       clock: systemClock,
       timeoutMs: 100,
       fetch: (_url, init) =>
@@ -567,6 +571,7 @@ describe('the alarm path', () => {
     const sent: string[] = []
     await expect(
       attemptDueDeliveries(unaudited, keyring, {
+        mail: noMail,
         clock: systemClock,
         fetch: async (_url, init) => {
           sent.push(String(init.body))
@@ -717,6 +722,34 @@ describe('the alarm path', () => {
     for (const words of [alert?.cause, alert?.consequence, alert?.nextStep]) {
       expect(words?.length).toBeGreaterThan(20)
     }
+  })
+
+  it('calls itself alive only while the watch and the delivery work', async () => {
+    const process = newId('prc', Date.now())
+    const ran = async (task: string, outcome: 'succeeded' | 'failed' | 'skipped') => {
+      await db.asSuperuser((c) =>
+        c.query('UPDATE control.maintenance_tasks SET next_run_at = now() WHERE task = $1', [task]),
+      )
+      expect(await claimDueTask(worker(), process, [task], 60)).toBe(task)
+      await finishTask(worker(), task, process, outcome, outcome === 'succeeded' ? null : 'test', 0)
+    }
+    await registerTasks(worker(), ['self.watch', 'notify.deliver'])
+    await ran('notify.deliver', 'succeeded')
+    // A watch that settles after a gap ends as skipped, with the end of the gap: it still works.
+    await ran('self.watch', 'skipped')
+    expect(await alarmPathWorks(worker())).toBe(true)
+    await ran('notify.deliver', 'failed')
+    expect(await alarmPathWorks(worker())).toBe(false)
+    await ran('notify.deliver', 'succeeded')
+    expect(await alarmPathWorks(worker())).toBe(true)
+    // It hangs: nothing finished for more than two minutes.
+    await db.asSuperuser((c) =>
+      c.query(
+        `UPDATE control.maintenance_tasks SET last_finished_at = now() - interval '121 seconds'
+          WHERE task = 'self.watch'`,
+      ),
+    )
+    expect(await alarmPathWorks(worker())).toBe(false)
   })
 })
 

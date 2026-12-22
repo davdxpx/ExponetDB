@@ -292,7 +292,19 @@ transaction that changes the alert:
   `policy.manage`; other callers get no such field;
 - on every enabled webhook channel: event `alert.opened`, `alert.escalated` or
   `alert.resolved`, with the whole message in `text` and the fields in `alert`,
-  signed and retried like every other delivery.
+  signed and retried like every other delivery;
+- by e-mail through every enabled e-mail channel: the title in the subject, then
+  what happened, what follows and the next step. Any SMTP server with TLS will do
+  (port 465, or 587 with STARTTLS). Without a valid certificate neither the
+  password nor the text is sent. The mail server should not run on the same host as
+  ExponetDB: when that host fails, the mail about it would fail too.
+
+A channel of each kind is added under Settings, Notifications, or with
+`POST /notification-channels`. Its settings are sealed in the secrets store. Adding
+one sends a first message, so a wrong address or password shows at once as the
+last delivery of the channel. The codes of a mail that failed are `mail_tls`,
+`mail_login`, `mail_refused`, `mail_later` (the server asks to try again),
+`timeout`, `unreachable` and `address_refused`.
 
 Alerts are **not audited** on purpose: an alert has to go out while the audit
 chain cannot be written. Names of servers and paths come from outside: characters
@@ -311,15 +323,33 @@ the sum of the intervals. So that the sum holds while other work goes on:
   one, which a backup or a restore keeps busy until it ends;
 - a receiver that does not answer costs one attempt per run, not one per message.
 
-### 8.4 Limits
+### 8.4 When ExponetDB itself is gone
+
+Nothing inside an installation can report that the installation is gone. A
+**heartbeat** channel turns this around: the task `notify.heartbeat` calls an address
+(HTTPS `GET`, no content) about once a minute, and a watching service outside
+raises the alarm when the calls stop. It does so by its own mail, so it needs
+nothing of ExponetDB.
+
+- ExponetDB calls only while its alarm path works: `self.watch` and
+  `notify.deliver` both ended without a failure within the last 2 minutes. A worker
+  that runs but no longer looks or sends is as silent as one that is gone.
+- Set the service to a period of 1 minute and 2 minutes of grace. A host that is gone
+  is then reported after about 3 minutes, a watch that hangs after at most 5. A
+  restart of the worker takes less than the grace.
+- Any service that expects regular calls will do. It must run on other machines.
+- A heartbeat carries no message. It does not count as an external channel for
+  break-glass.
+
+### 8.5 Limits
 
 - The self-watch cannot report its own failure: it shows as a failing task in the
   installation's health.
 - Refreshes of several clusters run one after the other. A server that is connected
   and never answers can delay the others by some minutes.
 - The self-watch is a task of the worker. When the worker, its Control Store or
-  the whole host is gone, **nothing raises an alert**. **[PLANNED]** a watcher
-  outside the installation.
+  the whole host is gone, only a watcher outside raises an alarm (§8.4). Without a
+  heartbeat channel nothing does.
 - `backup_too_old`, `backup_list_stale` and `backup_list_incomplete` need the
   time of their limit by nature; the five minutes count from that limit.
 - A failure of a job that people start (a backup, a restore) is shown on its
@@ -330,5 +360,5 @@ the sum of the intervals. So that the sum holds while other work goes on:
 - A request that waits for another one to give up a lock is not reported as stuck,
   also when that other one waits for a person (`needs_attention`).
 - Only file systems the agent is configured to report are watched.
-- **[PLANNED]** e-mail as a channel, quiet hours, a summary for alerts that come
+- **[PLANNED]** quiet hours, a summary for alerts that come
   and go, and a weekly message that all is well.

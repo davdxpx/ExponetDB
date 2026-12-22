@@ -18,7 +18,11 @@ export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(fun
   ref,
 ) {
   return (
-    <select ref={ref} {...props} className={cn(inputVariants({ size: 'small' }), className)}>
+    <select
+      ref={ref}
+      {...props}
+      className={cn(inputVariants({ size: 'small' }), 'py-0', className)}
+    >
       {options.map((option) => (
         <option key={option.value} value={option.value}>
           {option.label}

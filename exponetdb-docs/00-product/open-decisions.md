@@ -812,6 +812,12 @@ History:
   behind this decision as a second channel of the same outbox
   (`notify.channels.kind = 'email'`); the other notifications of this entry
   are unchanged.
+- **Partly implemented (2026-12-22).** Alerts and break-glass messages can go out
+  by e-mail through an SMTP server with TLS, as option (a) recommends
+  ([self-observability.md §8.3](../10-observability/self-observability.md)). The
+  installation has no such channel until an owner adds one, so the provider and
+  the sender domain stay the owner's decision. Invitations and the security
+  notifications of this entry still have no channel.
 
 ## OD-22. Authority needed to register a database whose intended tier is unknown
 

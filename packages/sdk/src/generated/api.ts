@@ -1937,6 +1937,15 @@ export type MachineGrantRequest = {
   readonly scopes: ReadonlyArray<"targets.read" | "schema.read" | "diagnostics.read" | "data.read:nonprod" | "data.read:prod" | "migrations.read" | "migrations.plan" | "migrations.apply:nonprod" | "migrations.apply:prod" | "connections.operate:nonprod" | "connections.operate:prod" | "backups.read" | "backups.run" | "restore.plan" | "nodes.read" | "nodes.plan" | "nodes.operate:nonprod" | "nodes.operate:prod" | "audit.read" | "api" | "registry.manage" | "access.read" | "access.manage" | "policy.manage" | "restore.execute" | "plans.approve" | "operations.recover" | "breakglass.activate" | "diagnostics.read_sensitive" | "data.read_sensitive" | "migrations.import" | "schema.manage">
 }
 
+export type MailSettings = {
+  readonly from: string
+  readonly password: string
+  readonly smtpHost: string
+  readonly smtpPort: 465 | 587
+  readonly to: readonly string[]
+  readonly username: string
+}
+
 export type ManagedScope = {
   readonly excludeSchemas: readonly string[]
   readonly includeSchemas: readonly string[] | null
@@ -2564,7 +2573,7 @@ export type NotificationChannel = {
   readonly changedByOperationId: string
   readonly channelId: string
   readonly endpointHost: string | null
-  readonly kind: "webhook" | "email"
+  readonly kind: "webhook" | "email" | "heartbeat"
   readonly lastDelivery: ({
     readonly at: string
     readonly errorCode: string | null
@@ -2576,17 +2585,27 @@ export type NotificationChannel = {
 }
 
 export type NotificationChannelChangeRequest = {
+  readonly heartbeatEndpoint?: string
+  readonly mail?: MailSettings
   readonly secret?: string
   readonly state?: "enabled" | "disabled"
   readonly webhookEndpoint?: string
 }
 
-export type NotificationChannelCreateRequest = {
+export type NotificationChannelCreateRequest = ({
   readonly kind: "webhook"
   readonly name: string
   readonly secret: string
   readonly webhookEndpoint: string
-}
+}) | ({
+  readonly kind: "email"
+  readonly mail: MailSettings
+  readonly name: string
+}) | ({
+  readonly heartbeatEndpoint: string
+  readonly kind: "heartbeat"
+  readonly name: string
+})
 
 export type NotificationChannelList = {
   readonly enabledExternal: number

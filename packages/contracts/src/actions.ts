@@ -2265,7 +2265,7 @@ export const ACTIONS = {
     basis: 'break-glass.md §8.2: the external channels of the outbox (no URL, no secret)',
   }),
   'notify.channel.create': adminOperation(
-    'Add a notification channel (webhook)',
+    'Add a notification channel (webhook, e-mail or heartbeat)',
     fixed('high'),
     'access',
     'policy.manage',
@@ -2274,11 +2274,11 @@ export const ACTIONS = {
       reauthWithinSeconds: 300,
       wave: 'M-BG',
       basis:
-        'break-glass.md §8.2: channel configuration changes only through a planned, audited operation; the signing secret is sealed in the secrets store',
+        'break-glass.md §8.2: channel configuration changes only through a planned, audited operation; its settings are sealed in the secrets store',
     },
   ),
   'notify.channel.change': adminOperation(
-    'Change a notification channel (state, URL or secret)',
+    'Change a notification channel (state or sealed settings)',
     fixed('high'),
     'access',
     'policy.manage',

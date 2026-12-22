@@ -1,47 +1,124 @@
+import type {
+  MailSettings,
+  NotificationChannelChangeRequest,
+  NotificationChannelCreateRequest,
+} from '@exponetdb/contracts'
 import type { Tx } from '@exponetdb/control-store'
-import { newId } from '@exponetdb/kernel'
+import { type JsonObject, newId } from '@exponetdb/kernel'
 import type { ChangedBinding, ExecutionContext, PlanRecord } from '@exponetdb/operations'
 import { createSecret, type Keyring } from '@exponetdb/secrets'
 import type { Body } from './content.ts'
 import { RegistryError } from './errors.ts'
 import { RegistryKind } from './kind-base.ts'
-import { WEBHOOK_SECRET_PURPOSE } from './notify.ts'
+import {
+  type ChannelKind,
+  EMAIL_SECRET_PURPOSE,
+  HEARTBEAT_SECRET_PURPOSE,
+  WEBHOOK_SECRET_PURPOSE,
+} from './notify.ts'
 import { type RegistryPlanContext, storeRegistryPlan } from './plans.ts'
 import type { RegistryActor } from './policy.ts'
 
 /**
  * The external channels of the notification outbox are changed only by their own operations
  * (break-glass.md §8.2): planned by an owner or admin re-authenticated within 300 s, audited, and
- * written by the worker under the channel guard of the `notification-outbox` bundle. The endpoint
- * and the signing secret are sealed into the secrets store (consumer `worker`) when the plan is
- * made, as one new secret; the plan holds only its id and the endpoint's host, so neither the
- * URL path (which may embed a token) nor the secret is ever in a plan, an audit event or a
+ * written by the worker under the channel guard of the `notification-outbox` bundle. What a channel
+ * needs to send (an endpoint and its signing secret, a mail server with its login and addresses, the
+ * address of an outside watcher) is sealed into the secrets store (consumer `worker`) when the
+ * plan is made, as one new secret; the plan holds only its id and the host, so neither a URL path
+ * (which may embed a token), an address nor a password is ever in a plan, an audit event or a
  * response. A changed channel is announced on every channel enabled before the change.
  */
 export const CHANNEL_CREATE_KIND = 'notify.channel.create'
 export const CHANNEL_CHANGE_KIND = 'notify.channel.change'
 
-async function sealEndpoint(
+/** What is sealed for a channel, and the host shown for it. */
+interface ChannelSettings {
+  readonly kind: ChannelKind
+  readonly purpose: string
+  readonly host: string
+  readonly plaintext: JsonObject
+}
+
+const hostOf = (endpoint: string) => new URL(endpoint).hostname.toLowerCase()
+
+const webhookSettings = (endpoint: string, secret: string): ChannelSettings => ({
+  kind: 'webhook',
+  purpose: WEBHOOK_SECRET_PURPOSE,
+  host: hostOf(endpoint),
+  plaintext: { endpoint, secret },
+})
+const mailSettings = (mail: MailSettings): ChannelSettings => ({
+  kind: 'email',
+  purpose: EMAIL_SECRET_PURPOSE,
+  host: mail.smtpHost,
+  plaintext: { ...mail },
+})
+const heartbeatSettings = (endpoint: string): ChannelSettings => ({
+  kind: 'heartbeat',
+  purpose: HEARTBEAT_SECRET_PURPOSE,
+  host: hostOf(endpoint),
+  plaintext: { endpoint },
+})
+
+function settingsOf(input: NotificationChannelCreateRequest): ChannelSettings {
+  switch (input.kind) {
+    case 'webhook':
+      return webhookSettings(input.webhookEndpoint, input.secret)
+    case 'email':
+      return mailSettings(input.mail)
+    case 'heartbeat':
+      return heartbeatSettings(input.heartbeatEndpoint)
+  }
+}
+
+/** The new settings a change names, or none; they must be those of the channel's own kind. */
+function changedSettings(
+  kind: ChannelKind,
+  input: NotificationChannelChangeRequest,
+): ChannelSettings | undefined {
+  const named: ChannelSettings[] = []
+  if (input.webhookEndpoint !== undefined && input.secret !== undefined) {
+    named.push(webhookSettings(input.webhookEndpoint, input.secret))
+  }
+  if (input.mail !== undefined) named.push(mailSettings(input.mail))
+  if (input.heartbeatEndpoint !== undefined) named.push(heartbeatSettings(input.heartbeatEndpoint))
+  const other = named.find((settings) => settings.kind !== kind)
+  if (other !== undefined) {
+    throw new RegistryError('VALIDATION_FAILED', {
+      errors: [
+        {
+          path: { webhook: '/webhookEndpoint', email: '/mail', heartbeat: '/heartbeatEndpoint' }[
+            other.kind
+          ],
+          code: 'other_channel_kind',
+          message: 'These settings belong to another kind of channel.',
+        },
+      ],
+    })
+  }
+  return named[0]
+}
+
+async function seal(
   tx: Tx,
   keyring: Keyring,
   context: RegistryPlanContext,
   channelId: string,
-  endpoint: string,
-  secret: string,
+  settings: ChannelSettings,
 ): Promise<{ secretId: string; host: string }> {
-  const host = new URL(endpoint).hostname.toLowerCase()
   const ref = await createSecret(
     tx,
     keyring,
     {
-      purpose: WEBHOOK_SECRET_PURPOSE,
+      purpose: settings.purpose,
       subjectId: channelId,
       consumer: 'worker',
-      plaintext: Buffer.from(JSON.stringify({ endpoint, secret }), 'utf8'),
+      plaintext: Buffer.from(JSON.stringify(settings.plaintext), 'utf8'),
     },
     { clock: context.policy.clock },
   )
-  return { secretId: ref.secretId, host }
+  return { secretId: ref.secretId, host: settings.host }
 }
 
 export async function planChannelCreate(
@@ -49,30 +126,23 @@ export async function planChannelCreate(
   context: RegistryPlanContext,
   keyring: Keyring,
   actor: RegistryActor,
-  input: { readonly name: string; readonly webhookEndpoint: string; readonly secret: string },
+  input: NotificationChannelCreateRequest,
 ): Promise<PlanRecord> {
   const channelId = newId('nch', context.policy.clock.nowMs())
-  const sealed = await sealEndpoint(
-    tx,
-    keyring,
-    context,
-    channelId,
-    input.webhookEndpoint,
-    input.secret,
-  )
+  const sealed = await seal(tx, keyring, context, channelId, settingsOf(input))
   return storeRegistryPlan(tx, context, actor, {
     kind: CHANNEL_CREATE_KIND,
     actionClass: 'high',
     subject: {},
     content: {
       channelId,
-      kind: 'webhook',
+      kind: input.kind,
       name: input.name,
       endpointHost: sealed.host,
       secretId: sealed.secretId,
     },
     expectedState: { exists: false },
-    analysis: { endpointHost: sealed.host, enabledAfter: true },
+    analysis: { kind: input.kind, endpointHost: sealed.host, enabledAfter: true },
   })
 }
 
@@ -82,11 +152,7 @@ export async function planChannelChange(
   keyring: Keyring,
   actor: RegistryActor,
   channelId: string,
-  input: {
-    readonly state?: 'enabled' | 'disabled' | undefined
-    readonly webhookEndpoint?: string | undefined
-    readonly secret?: string | undefined
-  },
+  input: NotificationChannelChangeRequest,
 ): Promise<PlanRecord> {
   const { rows } = await tx.query(
     'registry.notify.channel_for_change',
@@ -98,7 +164,7 @@ export async function planChannelChange(
   // The endpoint and the secret are sealed together: one is changed only with the other.
   if ((input.webhookEndpoint === undefined) !== (input.secret === undefined)) {
     throw new RegistryError('VALIDATION_FAILED', {
-      issues: [
+      errors: [
         {
           path: input.secret === undefined ? '/secret' : '/webhookEndpoint',
           code: 'required_together',
@@ -108,10 +174,9 @@ export async function planChannelChange(
     })
   }
   const state = input.state ?? (current.text('state') as 'enabled' | 'disabled')
+  const settings = changedSettings(current.text('kind') as ChannelKind, input)
   const sealed =
-    input.webhookEndpoint === undefined || input.secret === undefined
-      ? undefined
-      : await sealEndpoint(tx, keyring, context, channelId, input.webhookEndpoint, input.secret)
+    settings === undefined ? undefined : await seal(tx, keyring, context, channelId, settings)
   if (sealed === undefined && state === current.text('state')) {
     throw new RegistryError('REGISTRY_CONFLICT', { reason: 'no_change' })
   }
@@ -163,10 +228,11 @@ async function announce(
   }
 }
 
+/** The enabled channels that carry messages. */
 async function enabledChannelIds(tx: Tx): Promise<string[]> {
   const { rows } = await tx.query(
     'registry.notify.enabled_ids',
-    `SELECT channel_id FROM notify.channels WHERE state = 'enabled' AND kind = 'webhook' ORDER BY channel_id`,
+    `SELECT channel_id FROM notify.channels WHERE state = 'enabled' AND kind <> 'heartbeat' ORDER BY channel_id`,
   )
   return rows.map((r) => r.text('channel_id'))
 }
@@ -185,30 +251,32 @@ export class NotificationChannelCreateKind extends RegistryKind {
   }
 
   async run(ctx: ExecutionContext, c: Body) {
+    const kind = c.oneOf(['webhook', 'email', 'heartbeat'] as const, 'kind')
     return this.effect(async (tx) => {
-      const before = await enabledChannelIds(tx)
       const { rowCount } = await tx.query(
         'registry.kind.notify.channel_create',
         `INSERT INTO notify.channels (channel_id, kind, name, endpoint_host, secret_id, state, revision,
            created_by_operation_id, changed_by_operation_id)
-         VALUES ($1, 'webhook', $2, $3, $4, 'enabled', 1, $5, $5)`,
+         VALUES ($1, $6, $2, $3, $4, 'enabled', 1, $5, $5)`,
         [
           c.text('channelId'),
           c.text('name'),
           c.text('endpointHost'),
           c.text('secretId'),
           ctx.operationId,
+          kind,
         ],
       )
       if (rowCount !== 1) return false
-      await announce(tx, ctx, this.deps.clock, [...before, c.text('channelId')], {
+      const after = await enabledChannelIds(tx)
+      await announce(tx, ctx, this.deps.clock, after, {
         channelId: c.text('channelId'),
         change: 'created',
         endpointHost: c.text('endpointHost'),
       })
       await this.audit(tx, ctx, {
         channelId: c.text('channelId'),
-        kind: 'webhook',
+        kind,
         endpointHost: c.text('endpointHost'),
         state: 'enabled',
       })

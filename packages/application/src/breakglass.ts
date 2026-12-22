@@ -24,6 +24,8 @@ import {
   type BreakGlassTimelineEntry,
   type ErrorCode,
   errorDefinition,
+  type NotificationChannelChangeRequest,
+  type NotificationChannelCreateRequest,
   type NotificationChannelList,
   NotificationChannelListSchema,
   type NotificationList,
@@ -1443,7 +1445,7 @@ export class BreakGlassUseCases {
     return NotificationChannelListSchema.parse({
       items,
       enabledExternal:
-        items.filter((c) => c.state === 'enabled').length +
+        items.filter((c) => c.state === 'enabled' && c.kind !== 'heartbeat').length +
         (this.#d.notifier.channel === undefined ? 0 : 1),
       source: 'live',
       observedAt,
@@ -1452,7 +1454,7 @@ export class BreakGlassUseCases {
 
   planChannel(
     caller: CallerLike,
-    body: { readonly name: string; readonly webhookEndpoint: string; readonly secret: string },
+    body: NotificationChannelCreateRequest,
     idempotency?: Idempotency,
   ): Promise<PlanView> {
     const context = this.#h.services?.plans
@@ -1469,11 +1471,7 @@ export class BreakGlassUseCases {
   planChannelChange(
     caller: CallerLike,
     channelId: string,
-    body: {
-      readonly state?: 'enabled' | 'disabled' | undefined
-      readonly webhookEndpoint?: string | undefined
-      readonly secret?: string | undefined
-    },
+    body: NotificationChannelChangeRequest,
     idempotency?: Idempotency,
   ): Promise<PlanView> {
     const context = this.#h.services?.plans

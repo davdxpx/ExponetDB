@@ -124,6 +124,7 @@ export {
   projectDefaultRoles,
   projectExecutionRoles,
 } from './execution-roles.ts'
+export { callHeartbeats, type HeartbeatRun } from './heartbeat.ts'
 export { holdRows, RowHold } from './holds.ts'
 export { inspectDatabase, type ObservedDatabase } from './inspect.ts'
 export {
@@ -153,9 +154,11 @@ export {
   ServerRetireKind,
   TargetStateKind,
 } from './kinds.ts'
+export { createMailSender, MailRefused, type MailSender, sendMail } from './mail.ts'
 export {
   acknowledgeNotification,
   attemptDueDeliveries,
+  type ChannelKind,
   type ChannelView,
   DELIVERY_ABANDON_HOURS,
   DELIVERY_BACKOFF_SECONDS,

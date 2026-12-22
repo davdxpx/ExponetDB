@@ -235,7 +235,7 @@ export const breakGlassMessages = {
   'breakGlass.inbox.unread': '{n, plural, one {# not acknowledged} other {# not acknowledged}}',
   'breakGlass.channels.title': 'External channels',
   'breakGlass.channels.description':
-    'Signed webhooks that carry alerts and break-glass messages outside the product. A channel changes only through a plan; the URL path and the secret are never shown again.',
+    'They carry alerts and break-glass messages outside the product, by e-mail or signed webhook. A heartbeat tells a watcher outside that ExponetDB is alive, so its absence is noticed too. A channel changes only through a plan; addresses and secrets are never shown again.',
   'breakGlass.channels.what': 'Notification channels',
   'breakGlass.channels.empty.title': 'No external channel',
   'breakGlass.channels.empty.body':
@@ -245,10 +245,35 @@ export const breakGlassMessages = {
   'breakGlass.channels.host': 'Host',
   'breakGlass.channels.lastDelivery': 'Last delivery',
   'breakGlass.channels.lastDelivery.none': 'None yet',
-  'breakGlass.channels.add': 'Add a webhook channel…',
-  'breakGlass.channels.add.title': 'Plan a webhook channel',
+  'breakGlass.channels.lastCall': 'Last call',
+  'breakGlass.channels.kind': 'Kind',
+  'breakGlass.channels.kind.email': 'E-mail',
+  'breakGlass.channels.kind.email.hint':
+    'Through the mail server of any provider. Choose one that does not run on the same server as ExponetDB.',
+  'breakGlass.channels.kind.webhook': 'Webhook',
+  'breakGlass.channels.kind.webhook.hint': 'A signed POST to an address of yours.',
+  'breakGlass.channels.kind.heartbeat': 'Heartbeat',
+  'breakGlass.channels.kind.heartbeat.hint':
+    'ExponetDB calls this address about once a minute. A watching service behind it alarms you when the calls stop. Set it there to 1 minute and 2 minutes of grace.',
+  'breakGlass.channels.smtpHost': 'Mail server',
+  'breakGlass.channels.smtpHost.invalid':
+    'Use the public host name of the mail server in lower case, for example smtp.example.com.',
+  'breakGlass.channels.smtpPort': 'Port',
+  'breakGlass.channels.smtpPort.hint': 'Both are encrypted. Some hosting providers block 465.',
+  'breakGlass.channels.smtpPort.465': '465 (TLS)',
+  'breakGlass.channels.smtpPort.587': '587 (STARTTLS)',
+  'breakGlass.channels.username': 'User name',
+  'breakGlass.channels.password': 'Password or API key',
+  'breakGlass.channels.login.invalid': 'Enter the user name and the password of the mail server.',
+  'breakGlass.channels.from': 'Sender address',
+  'breakGlass.channels.to': 'Recipients',
+  'breakGlass.channels.to.hint': '1 to 10 addresses, separated by commas.',
+  'breakGlass.channels.addresses.invalid':
+    'Enter a sender address and 1 to 10 recipient addresses.',
+  'breakGlass.channels.add': 'Add a channel…',
+  'breakGlass.channels.add.title': 'Plan a notification channel',
   'breakGlass.channels.add.description':
-    'The plan seals the address and the signing secret in the secrets store. Apply it on its review page with a fresh proof.',
+    'The plan seals these settings in the secrets store. Apply it on its review page with a fresh proof.',
   'breakGlass.channels.name': 'Name',
   'breakGlass.channels.name.invalid':
     'Use 1 to 64 letters, digits, spaces and . _ -, starting with a letter or digit.',
