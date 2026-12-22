@@ -565,8 +565,11 @@ History:
 - **Recommendation.** (a) for the REOSA move, matching REOSA's own stage plan
   ("with a reason", for example a customer commitment); (b) as the next step.
 - **Blocks.** Stance for Wave 11; feature later.
-- **Decision.** RESOLVED 2026-12-22 by the owner: option (b), with a switchover
-  by hand and the way back. Automatic failover is only examined; the
+- **Decision.** RESOLVED 2026-12-22 under the owner's delegation, not by the
+  owner in person: option (b), with a switchover by hand and the way back. The
+  reason: one server is a single point of failure, a restore takes as long as
+  the database is large, and a standby by streaming replication adds no system
+  that writes depend on. Automatic failover is only examined; the
   recommendation is against it with two servers
   ([ADR-0043 §9](../01-architecture/adr/0043-second-server-and-switchover.md#9-automatic-failover-not-built-and-not-recommended-with-two-servers)).
 

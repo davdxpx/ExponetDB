@@ -43,6 +43,14 @@ export const ENTRIES: readonly Entry[] = [
     ci: 'node-pg',
   },
   {
+    what: 'Switchover lab: pairs of real servers under faults (tag pglab)',
+    paths: ['agent/node/internal/replica'],
+    needs: 'root, PostgreSQL 16, 17, 18 under /usr/lib/postgresql',
+    command:
+      'cd agent/node && sudo -E env "PATH=$PATH" EXDB_REPLICA_ROUNDS=100 go test -tags pglab -count=1 -run TestPglab -v ./internal/replica',
+    ci: 'node-pg',
+  },
+  {
     what: 'Backup and restore lab: the root helper against pgBackRest, restic and PostgreSQL 17 (tag pglab)',
     paths: ['agent/node/internal/helper/pglab_test.go'],
     needs: 'root, pgBackRest >= 2.59.3, restic, PostgreSQL 17 under /usr/lib/postgresql/17',

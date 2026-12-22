@@ -118,6 +118,49 @@ func (n *node) crash(ctx context.Context) error {
 	return n.start(ctx)
 }
 
+// agent runs the steps on a node. It can end around a stop or a start: the step
+// does not go on, whether or not the server heard of it.
+type agent struct {
+	Server
+	mu    sync.Mutex
+	rnd   *rand.Rand
+	odds  int    // one call in odds ends the agent; 0 is never
+	dies  string // the next call that ends it: "stop" or "start"
+	ended int
+}
+
+var errAgentEnded = errors.New("the agent ended here")
+
+func (a *agent) do(ctx context.Context, what string, f func(context.Context) error) error {
+	a.mu.Lock()
+	before, after := false, a.dies == what
+	if after {
+		a.dies = ""
+	} else if a.odds > 0 && a.rnd.Intn(a.odds) == 0 {
+		before = a.rnd.Intn(2) == 0
+		after = !before
+	}
+	if before || after {
+		a.ended++
+	}
+	a.mu.Unlock()
+	if before {
+		return errAgentEnded
+	}
+	if err := f(ctx); err != nil {
+		return err
+	}
+	if after {
+		return errAgentEnded
+	}
+	return nil
+}
+
+func (a *agent) Stop(ctx context.Context) error  { return a.do(ctx, "stop", a.Server.Stop) }
+func (a *agent) Start(ctx context.Context) error { return a.do(ctx, "start", a.Server.Start) }
+
+func (n *node) agent() *agent { return n.member.Server.(*agent) }
+
 func (n *node) connect(ctx context.Context) (*pgwire.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -338,7 +381,7 @@ func newPair(t *testing.T, bin string, seed int64) *pair {
 			t.Fatal(err)
 		}
 		n.member = &Member{DataDirectory: dir + "/data", ConnectionFile: dir + "/upstream.conf", EpochFile: epochs + "/epoch",
-			Server: n, Connect: n.connect}
+			Server: &agent{Server: n, rnd: rand.New(rand.NewSource(seed ^ int64(i+1)))}, Connect: n.connect}
 		p.nodes[i] = n
 	}
 	a, b := p.nodes[0], p.nodes[1]
@@ -372,7 +415,7 @@ func newPair(t *testing.T, bin string, seed int64) *pair {
 	st, err := a.member.Inspect(ctx)
 	must("", err)
 	// The first standby follows timeline 1, which has no parent.
-	must("", b.member.Follow(ctx, 1, p.upstream(a, b), Promotion{Timeline: st.Timeline, ParentTimeline: st.Timeline, SwitchLSN: 1<<64 - 1, LSN: st.LSN}))
+	must("", b.member.Follow(ctx, 1, p.upstream(a, b), Promotion{Timeline: st.Timeline, LSN: st.LSN}))
 	return p
 }
 
@@ -562,13 +605,16 @@ func (p *pair) switchover(from, to *node) (primary, standby *node) {
 		p.epoch++
 		e := p.epoch
 		// First make sure the standby is not and will not be promoted.
-		held := until(p, "hold "+to.name, func(ctx context.Context) (State, error) { return to.member.Hold(ctx, e) })
-		if !held.InRecovery {
+		held := until(p, "hold "+to.name, func(ctx context.Context) (Held, error) { return to.member.Hold(ctx, e) })
+		if held.Promoted {
 			p.log("%s had been promoted: only forward", to.name)
 			p.stats["given up too late"]++
 			return nil, nil
 		}
 		end := until(p, "fence "+from.name+" to release it", func(ctx context.Context) (Position, error) { return from.member.Fence(ctx, e) })
+		if held.LSN > end.LSN {
+			p.t.Fatalf("%s is at %s, past the end %s of %s", to.name, held.LSN, end.LSN, from.name)
+		}
 		p.epoch++
 		promo := until(p, "release "+from.name, func(ctx context.Context) (Promotion, error) { return from.member.Promote(ctx, e+1, end, slotOf(to)) })
 		p.finish(from, to, e+1, promo)
@@ -745,6 +791,7 @@ func TestPglabSwitchover(t *testing.T) {
 			primary, standby := p.nodes[0], p.nodes[1]
 			p.write(primary)
 			p.write(standby)
+			primary.agent().odds, standby.agent().odds = 12, 12
 			var stop sync.Once
 			halt := func() { stop.Do(func() { close(p.stopWriters); p.writers.Wait() }) }
 			t.Cleanup(halt)
@@ -771,6 +818,7 @@ func TestPglabSwitchover(t *testing.T) {
 			if err := p.same(); err != nil {
 				t.Fatal(err)
 			}
+			p.stats["agent ended"] = primary.agent().ended + standby.agent().ended
 			acked := len(p.ackedRows())
 			if acked == 0 || p.refused == 0 {
 				t.Fatalf("the writers proved nothing: %d confirmed, %d refused", acked, p.refused)
@@ -784,6 +832,7 @@ func TestPglabSwitchover(t *testing.T) {
 // The checks of the lab find what they are for: a standby promoted while the
 // old primary still accepts writes.
 func TestPglabFindsTwoPrimaries(t *testing.T) {
+	t.Parallel()
 	majors := labMajors(t)
 	p := newPair(t, "/usr/lib/postgresql/"+majors[len(majors)-1]+"/bin", 1)
 	a, b := p.nodes[0], p.nodes[1]
@@ -821,11 +870,11 @@ func TestPglabFindsTwoPrimaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent, at, err := lastSwitch(h)
+	ancestors, err := parseHistory(h)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = a.member.Follow(ctx, 2, p.upstream(b, a), Promotion{Timeline: s.Timeline, ParentTimeline: parent, SwitchLSN: at})
+	err = a.member.Follow(ctx, 2, p.upstream(b, a), Promotion{Timeline: s.Timeline, Ancestors: ancestors})
 	if !errors.Is(err, ErrDiverged) {
 		t.Fatalf("a diverged server was made to follow: %v", err)
 	}
@@ -834,6 +883,7 @@ func TestPglabFindsTwoPrimaries(t *testing.T) {
 // A standby that lacks WAL is not promoted, and gets the rest from the fenced
 // server once the link works again.
 func TestPglabWaitsForTheLastWrite(t *testing.T) {
+	t.Parallel()
 	majors := labMajors(t)
 	p := newPair(t, "/usr/lib/postgresql/"+majors[0]+"/bin", 1)
 	a, b := p.nodes[0], p.nodes[1]
@@ -880,6 +930,7 @@ func TestPglabWaitsForTheLastWrite(t *testing.T) {
 // A promotion that was asked for and not finished does not happen after Hold
 // has answered.
 func TestPglabHoldEndsAPendingPromotion(t *testing.T) {
+	t.Parallel()
 	majors := labMajors(t)
 	p := newPair(t, "/usr/lib/postgresql/"+majors[len(majors)-1]+"/bin", 1)
 	b := p.nodes[1]
@@ -925,6 +976,7 @@ func TestPglabHoldEndsAPendingPromotion(t *testing.T) {
 // A primary that crashes while it is being fenced comes back read-only, and
 // its end covers what it had confirmed.
 func TestPglabFenceAcrossACrash(t *testing.T) {
+	t.Parallel()
 	majors := labMajors(t)
 	p := newPair(t, "/usr/lib/postgresql/"+majors[0]+"/bin", 1)
 	a := p.nodes[0]
@@ -984,6 +1036,7 @@ func labContext(t *testing.T) context.Context {
 // Configuration that would undo the fence later is refused before anything
 // happens: the primary goes on, unfenced.
 func TestPglabRefusesConfiguration(t *testing.T) {
+	t.Parallel()
 	majors := labMajors(t)
 	p := newPair(t, "/usr/lib/postgresql/"+majors[0]+"/bin", 1)
 	a, b := p.nodes[0], p.nodes[1]
@@ -999,6 +1052,8 @@ func TestPglabRefusesConfiguration(t *testing.T) {
 		"recovery_target = 'immediate'",
 		"primary_conninfo = 'host=other'",
 		"recovery_target_timeline = 'latest'",
+		"primary_slot_name = 'other'",
+		"hot_standby = off",
 		"max_connections = 5",
 		"nonsense",
 	} {
@@ -1010,7 +1065,32 @@ func TestPglabRefusesConfiguration(t *testing.T) {
 			t.Fatalf("%s: the refused fence changed the primary: %v", line, err)
 		}
 	}
+	// Also when the server already runs with it.
+	auto(a, "hot_standby = off")
+	for _, f := range []func(context.Context) error{a.Stop, a.Start} {
+		if err := f(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c, err := a.member.ready(ctx); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = c.Close()
+	}
+	if _, err := a.member.Fence(ctx, 19); !errors.Is(err, ErrConfiguration) {
+		t.Fatalf("hot_standby is off: the fence said %v", err)
+	}
 	auto(a, "")
+	for _, f := range []func(context.Context) error{a.Stop, a.Start} {
+		if err := f(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c, err := a.member.ready(ctx); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = c.Close()
+	}
 	end, err := a.member.Fence(ctx, 20)
 	if err != nil {
 		t.Fatal(err)
@@ -1041,6 +1121,7 @@ func TestPglabRefusesConfiguration(t *testing.T) {
 // late the old one comes. And a standby that cannot get its WAL is never
 // reported as following.
 func TestPglabKeepsTheWALOfTheOldPrimary(t *testing.T) {
+	t.Parallel()
 	majors := labMajors(t)
 	for _, major := range []string{majors[0], majors[len(majors)-1]} {
 		p := newPair(t, "/usr/lib/postgresql/"+major+"/bin", 1)
@@ -1104,6 +1185,7 @@ func TestPglabKeepsTheWALOfTheOldPrimary(t *testing.T) {
 // A slot that lost its WAL is replaced; one still in use by a dead connection
 // does not stay behind.
 func TestPglabSlots(t *testing.T) {
+	t.Parallel()
 	majors := labMajors(t)
 	p := newPair(t, "/usr/lib/postgresql/"+majors[len(majors)-1]+"/bin", 0) // wal_sender_timeout 60 s
 	a, b := p.nodes[0], p.nodes[1]
@@ -1203,6 +1285,7 @@ func TestPglabSlots(t *testing.T) {
 // A second promotion that was given up leaves a server that was started to stay
 // on its own timeline. It follows all the same.
 func TestPglabFollowsAfterStayingOnItsTimeline(t *testing.T) {
+	t.Parallel()
 	majors := labMajors(t)
 	p := newPair(t, "/usr/lib/postgresql/"+majors[0]+"/bin", 0)
 	a, b := p.nodes[0], p.nodes[1]
@@ -1249,63 +1332,12 @@ func TestPglabCrashInsideThePromotion(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					// Everything a crash leaves: the step begun, the signal gone, a
-					// segment of the next timeline, with or without its history.
-					deadline, stop := context.WithTimeout(ctx, 20*time.Second)
-					for {
-						s, err := b.member.Inspect(deadline)
-						if err == nil && s.LSN >= end.LSN {
-							break
-						}
-						if err := pause(deadline); err != nil {
-							t.Fatal(err)
-						}
-					}
-					stop()
-					if err := b.member.enter(2, actionPromote); err != nil {
-						t.Fatal(err)
-					}
-					if err := b.Stop(ctx); err != nil {
-						t.Fatal(err)
-					}
-					data := b.dir + "/data/"
-					if err := os.Remove(data + signalFile); err != nil {
-						t.Fatal(err)
-					}
-					put := func(name string, content []byte) {
-						t.Helper()
-						if err := os.WriteFile(data+"pg_wal/"+name, content, 0o600); err != nil {
-							t.Fatal(err)
-						}
-						if err := os.Chown(data+"pg_wal/"+name, int(b.cred.Uid), int(b.cred.Gid)); err != nil {
-							t.Fatal(err)
-						}
-					}
-					segment := fmt.Sprintf("%08X%08X", uint64(end.LSN)>>32, uint32(end.LSN)>>24)
-					old, err := os.ReadFile(data + "pg_wal/00000001" + segment)
-					if err != nil {
-						t.Fatal(err)
-					}
-					put("00000002"+segment, old)
-					if history {
-						put("00000002.history", []byte("1\t"+end.LSN.String()+"\tno recovery target specified\n"))
-					}
-					if err := b.Start(ctx); err != nil {
-						t.Fatal(err)
-					}
-					c, err := b.member.ready(ctx)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err := c.Exec(ctx, `INSERT INTO public.w VALUES ('between', 'b')`); err != nil {
-						t.Fatalf("the lab did not make a primary: %v", err)
-					}
-					_ = c.Close()
+					crashInPromotion(t, ctx, b, end, history)
 					p.acked = []string{"between"}
 					e := int64(2)
 					if held {
 						s, err := b.member.Hold(ctx, 3)
-						if err != nil || s.InRecovery || s.Timeline != 1 {
+						if err != nil || !s.Promoted || s.Timeline != 1 {
 							t.Fatalf("held: %+v %v", s, err)
 						}
 						e = 4
@@ -1314,7 +1346,7 @@ func TestPglabCrashInsideThePromotion(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if promo.ParentTimeline != 1 || promo.Timeline < 2 {
+					if promo.Ancestors[len(promo.Ancestors)-1].Timeline != 1 || promo.Timeline < 2 {
 						t.Fatalf("%+v", promo)
 					}
 					p.finish(b, a, e, promo)

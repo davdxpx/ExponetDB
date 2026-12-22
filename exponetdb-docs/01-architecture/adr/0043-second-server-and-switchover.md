@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Accepted for development** (owner decision on OD-12, 2026-12-22: option (b)). Built: the host-side steps and their lab (§8, piece 1). Not built: everything else in §8 |
+| Status | **Accepted for development** (OD-12, 2026-12-22: option (b), decided under the owner's delegation). Built: the host-side steps and their lab (§8, piece 1). Not built: everything else in §8 |
 | Date | 2026-12-22 |
 | Builds on | [ADR-0014](./0014-node-agent-outbound-mtls.md) (outbound agent, no shell), [ADR-0024](./0024-node-trust-model.md) (signed jobs, sealed values), [ADR-0037](./0037-durable-long-running-node-capabilities.md) (supervised engine runs) |
 | Related | OD-12, [OD-103](../../00-product/open-decisions.md#od-103-an-old-primary-that-comes-back-after-a-forced-takeover), [`registry.md` §3](../../02-control-plane/registry.md#3-changing-where-a-target-lives) |
@@ -48,17 +48,23 @@ nothing.
 A server whose data directory holds `standby.signal` starts as a standby and
 refuses every write, whoever starts it and however. **Fencing** a primary is:
 
-1. check the server's configuration (below), empty the connection to an
-   upstream, and write `standby.signal` durably while the server still runs
-   (neither has an effect yet);
+1. check the server's configuration (below) and empty the connection to an
+   upstream (no effect on a primary);
 2. stop the server (a fast shutdown, which first sends the last WAL to a
-   connected standby);
-3. start it again. It is now a read-only server without a primary;
+   connected standby). If it did not end with a clean shutdown, let it recover
+   as the primary it still is, and stop it again;
+3. write `standby.signal` durably and start the server. It is now a read-only
+   server without a primary;
 4. wait until it has replayed all WAL it has, and report where its history
    ends: system identifier, timeline, position.
 
+The signal is written after the clean stop, not before: a server that crashed
+with a transaction of many subtransactions open and then started as a standby
+without a primary would wait for that transaction's end for ever.
+
 A crash or a reboot between any two of these steps leaves a server that is
-either still the only primary or already read-only. Because the fenced server
+either still the only primary or already read-only, because nobody is promoted
+before step 4 has answered. Because the fenced server
 runs, a standby that had lost the connection fetches the missing WAL from it.
 
 One thing ends the read-only state from inside: a **recovery target**
@@ -70,11 +76,17 @@ and the files the next start will read, and refuses, with nothing changed:
 - a recovery target;
 - `primary_conninfo`, `primary_slot_name` or `recovery_target_timeline` set
   anywhere but in ExponetDB's own file (`postgresql.auto.conf` would win);
+- the same three given on the server's command line, or a server that does not
+  read ExponetDB's file at all;
 - `hot_standby` off;
 - a line PostgreSQL refuses, or a setting that waits for a restart: the start
   could fail, or change more than the plan said.
 
-A recovery target written after the fence, by a person or another tool, is not
+A primary beside the history of a later timeline is refused too: its own
+promotion was cut short and has to be repeated first (§3).
+
+The fenced server is checked again before its end is reported. A recovery
+target written after that, by a person or another tool, is not
 caught until the next step.
 
 A lock of our own (a masked unit, a changed `pg_hba.conf`, a role without
@@ -95,7 +107,10 @@ If PostgreSQL crashes inside the promotion, it can come back as a primary that
 still writes on the old timeline, beside files of the timeline that never
 began. The old primary is fenced, so there is still only one writer. A repeated
 promotion finds this state, takes the server back into recovery on its own
-timeline and promotes it again; what was written meanwhile stays.
+timeline and promotes it again; what was written meanwhile stays. Before that
+server goes back into recovery its record says "promoted a second time". From
+then on Hold answers "promoted" whatever state the server is in, because the
+fenced server never had those writes.
 
 **The promotion is the point of no return.** Before it, a switchover can be
 given up (§5). After it, the only way back is another switchover.
@@ -113,6 +128,16 @@ So a step may be repeated without harm, and a step that arrives late, after
 the switchover went on or was given up, does nothing. A damaged epoch file
 refuses every step.
 
+A step may also end between stopping and starting a server. Its repetition
+starts the server again, but only one that comes up as a standby, one whose
+fence had begun, or one whose own promotion may be unfinished. Any other stopped
+server may be a primary, and no step starts it.
+
+The epoch file is read strictly. Under
+[ADR-0042 §6](./0042-agent-updates-through-exponetdb.md#6-what-has-to-hold-so-that-the-return-works)
+it is a state format: a new part or field needs a new format version, read by
+one release and written only by the next.
+
 ### 5. Giving up
 
 A switchover is given up in three steps, in this order:
@@ -121,12 +146,13 @@ A switchover is given up in three steps, in this order:
    then on. If a promotion had been asked for, the server is restarted:
    PostgreSQL forgets the request at a start, so what the server is afterwards
    is final. The slot made for the old primary is dropped. If it turns out to have been promoted, giving up is no longer
-   possible, and the switchover goes forward.
+   possible, and the switchover goes forward with Promote in a later epoch.
 2. Fence the old primary in the same epoch (it may never have been).
 3. Promote the old primary in the next epoch. It continues on a new timeline,
    and the standby follows it.
 
-The Control Plane starts step 3 only with the node-signed answer of step 1.
+The Control Plane starts step 3 only with the node-signed answer of step 1,
+and only if the held standby's position is not past the end reported in step 2.
 
 ### 6. A forced takeover when the old primary is gone
 
@@ -137,6 +163,9 @@ operation, for a person only, never retried and never automatic:
   of the standby, and so what may be lost;
 - the person states that the old server is switched off, and how they know;
 - the member is marked as not fenced until its agent has fenced it;
+- that fence writes the signal at once. It does not let an unclean server
+  recover as a primary first (§2 step 2), because another primary exists by then
+  and this server is built again anyway;
 - when it comes back it holds WAL the new primary never had. It is not made to
   follow; it is built again (§7).
 
@@ -167,8 +196,12 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   the primary).
 
 "Follows" is reported only when the server streams from the new primary, on
-its timeline and through its slot, and has replayed something the new primary
-wrote after the promotion. A slot that lost its WAL is replaced.
+its timeline and through its slot, over a connection made by this very step that
+holds, and has replayed something the new primary wrote after the promotion. A
+repeated Follow makes a new connection too. Whether a server can follow is
+decided from the new primary's whole timeline history: one that missed a
+promotion still follows, one that wrote past the end of its timeline does not
+and is built again. A slot that lost its WAL is replaced.
 
 The pre-check of a switchover refuses, among others: a standby that is not
 streaming or far behind, WAL archiving that would not work on the new primary,
@@ -177,6 +210,11 @@ list above that are too small, and everything the configuration check of §2
 refuses, on both servers, so that the operator learns it before the shutdown. A
 stalled connection would hold the shutdown until `wal_sender_timeout` (60 s by
 default); checking first keeps that pause out of the switchover.
+
+**Backups across a switchover.** The primary archives and is backed up. After
+a switchover that is the new primary, into the same repository, and the old one
+stops. The cluster's protection reads "unproven" until the new primary's
+archiving has been seen to work. Pieces 4 and 5 build this.
 
 ### 8. Pieces
 
@@ -212,11 +250,13 @@ The lab (`agent/node/internal/replica/lab_pglab_test.go`, build tag `pglab`)
 switches pairs of real PostgreSQL 16, 17 and 18 servers back and forth while
 clients write to **both** servers all the time. At random it cuts and stalls
 the replication link, crashes servers, loses orders, loses answers, delivers
-orders late, cuts steps short, and gives switchovers up. After every round:
+orders late, cuts steps short, ends the agent around a stop or a start, and gives
+switchovers up. After every round:
 exactly one primary, the other follows it, and every row a server had confirmed
 is on both. At the end both hold the same rows. Directed tests cover each
-refusal of §2, the crash inside the promotion, and slots that are lost or still
-in use.
+refusal of §2, a crash inside the promotion, a step cut short at every stop and
+start and then repeated, an unclean stop in a fence, a silent connection, WAL
+that is gone, and slots that are lost or still in use.
 
 On 2026-12-22, 400 rounds passed in two runs (seeds 20261222 and 77001): 341
 switchovers, 59 given up, and none of about 65,800 confirmed rows lost.
@@ -224,7 +264,10 @@ switchovers, 59 given up, and none of about 65,800 confirmed rows lost.
 The lab was checked against broken versions of the steps. It fails when any of
 these is taken out: the epoch rule, the promotion gate, `standby.signal`, the
 restart in Hold, the configuration check, the slot before the promotion, the
-second promotion after a crash, the replacement of a lost slot, the end of a
+second promotion after a crash, its record, the clean stop, the refusal beside
+an unfinished timeline, the check of the included file, the new connection in
+Follow and its second of steady streaming, reading the timeline that is really
+replayed, the replacement of a lost slot, the end of a
 sender that still holds a slot, the proof in Follow, and the restart of a
 server that was started to stay on its timeline. It does not fail without the
 wait in §2 step 4: PostgreSQL accepts connections only after it replayed its
@@ -236,8 +279,12 @@ local WAL, so that wait is a second safeguard.
   manager, and both servers share one host;
 - the Control Plane as the conductor: a test program follows this ADR. Piece 8
   closes this;
-- the agent's process killed inside a step: the lab ends a step early through
-  its deadline, at random points;
+- the agent's process killed at any instruction: the lab ends a step through its
+  deadline at random points, and directly before or after a stop or a start;
+- a real crash inside the promotion: the lab stages the files it leaves;
+- one case left open: somebody starts the server between the clean stop and the
+  signal, and it then crashes with such a transaction open. The fence then does
+  not finish, and a person has to recover the server on the host;
 - WAL archiving and `restore_command` on either server, prepared transactions,
   tablespaces and a second standby.
 

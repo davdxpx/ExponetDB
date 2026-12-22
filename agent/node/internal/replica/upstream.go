@@ -98,6 +98,8 @@ func (m *Member) checkConfiguration(ctx context.Context, c *pgwire.Conn) error {
 			AND setting <> ''
 		UNION SELECT 'another file than ExponetDB''s sets it', name FROM pg_catalog.pg_file_settings
 			WHERE name IN ('primary_conninfo', 'primary_slot_name', 'recovery_target_timeline') AND sourcefile <> $1
+		UNION SELECT 'the server was started with it', name FROM pg_catalog.pg_settings
+			WHERE name IN ('primary_conninfo', 'primary_slot_name', 'recovery_target_timeline') AND source NOT IN ('default', 'configuration file')
 		UNION SELECT 'it must be on', name FROM pg_catalog.pg_settings WHERE name = 'hot_standby' AND setting <> 'on'
 		UNION SELECT 'a line is refused or waits for a restart', COALESCE(name, 'the configuration files')
 			FROM pg_catalog.pg_file_settings WHERE error IS NOT NULL
@@ -112,4 +114,18 @@ func (m *Member) checkConfiguration(ctx context.Context, c *pgwire.Conn) error {
 		return nil
 	}
 	return fmt.Errorf("%w: %s: %s", ErrConfiguration, rows.Each()[0].Text("name"), rows.Each()[0].Text("why"))
+}
+
+// checkIncluded refuses a server that does not read ConnectionFile, which was
+// written just now: it would never follow anyone.
+func (m *Member) checkIncluded(ctx context.Context, c *pgwire.Conn) error {
+	rows, err := c.Query(ctx, `SELECT count(DISTINCT name) AS n FROM pg_catalog.pg_file_settings
+		WHERE name IN ('primary_conninfo', 'primary_slot_name', 'recovery_target_timeline') AND sourcefile = $1`, m.ConnectionFile)
+	if err != nil {
+		return err
+	}
+	if rows.Each()[0].Int("n") != 3 {
+		return fmt.Errorf("%w: the server does not read ExponetDB's connection file", ErrConfiguration)
+	}
+	return nil
 }

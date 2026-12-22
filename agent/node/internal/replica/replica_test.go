@@ -25,13 +25,15 @@ func TestLSN(t *testing.T) {
 	}
 }
 
-func TestLastSwitch(t *testing.T) {
-	tl, at, err := lastSwitch("1\t0/3000148\tno recovery target specified\n\n2\t0/50000A0\tno recovery target specified\n")
-	if err != nil || tl != 2 || at.String() != "0/50000A0" {
-		t.Fatalf("%d %s %v", tl, at, err)
+func TestParseHistory(t *testing.T) {
+	h, err := parseHistory("1\t0/3000148\tno recovery target specified\n\n2\t0/50000A0\tno recovery target specified\n")
+	if err != nil || len(h) != 2 || h[0] != (Switch{1, 0x3000148}) || h[1] != (Switch{2, 0x50000A0}) {
+		t.Fatalf("%v %v", h, err)
 	}
-	if _, _, err := lastSwitch("x\t0/1\n"); err == nil {
-		t.Fatal("a damaged history was accepted")
+	for _, bad := range []string{"x\t0/1\n", "1\n", "2\t0/1\n1\t0/2\n"} {
+		if _, err := parseHistory(bad); err == nil {
+			t.Fatalf("a damaged history was accepted: %q", bad)
+		}
 	}
 }
 

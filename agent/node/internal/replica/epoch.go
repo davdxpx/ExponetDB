@@ -20,6 +20,9 @@ const (
 	actionPromote action = "promote"
 	actionHold    action = "hold"
 	actionFollow  action = "follow"
+	// actionRepromote is a promotion that is being done a second time. The
+	// server accepted writes before it, so the switchover can only go forward.
+	actionRepromote action = "repromote"
 )
 
 type epochRecord struct {
@@ -45,7 +48,7 @@ func parseEpoch(data []byte) (epochRecord, error) {
 		return epochRecord{}, bad
 	}
 	switch r.Action {
-	case actionFence, actionPromote, actionHold, actionFollow:
+	case actionFence, actionPromote, actionRepromote, actionHold, actionFollow:
 		return r, nil
 	}
 	return epochRecord{}, bad
@@ -83,7 +86,8 @@ func (r epochRecord) admits(e int64, a action) bool {
 	if e > r.Epoch || a == r.Action {
 		return true
 	}
-	return a == actionFollow && (r.Action == actionFence || r.Action == actionHold)
+	return a == actionFollow && (r.Action == actionFence || r.Action == actionHold) ||
+		a == actionRepromote && r.Action == actionPromote || a == actionPromote && r.Action == actionRepromote
 }
 
 // known refuses a step the member may not do, and reports whether the step had

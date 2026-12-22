@@ -8,7 +8,8 @@
 //   - A fenced server is one whose data directory holds standby.signal.
 //     PostgreSQL itself then refuses every write, however the server is
 //     started: by the service manager after a crash, after a reboot, or by
-//     hand. The file is durable before the server is stopped. One thing would
+//     hand. The file is durable before the end of the primary's history is
+//     reported, and so before anybody else is promoted. One thing would
 //     end that state again, a recovery target in the configuration; a server
 //     that has one is refused before anything happens.
 //   - Every step carries the epoch of its switchover. A member keeps the
@@ -22,8 +23,10 @@ package replica
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,6 +51,9 @@ var (
 	ErrDiverged = errors.New("replica: the server wrote WAL the new primary does not have")
 	// ErrOtherHistory: the server belongs to another cluster or timeline.
 	ErrOtherHistory = errors.New("replica: the server has another history")
+	// ErrUnfinished: the primary's own promotion was cut short and has to be
+	// repeated before the server can be fenced.
+	ErrUnfinished = errors.New("replica: the server's last promotion is not finished")
 )
 
 const (
@@ -55,6 +61,9 @@ const (
 	// SlotPrefix starts the name of every replication slot ExponetDB creates.
 	SlotPrefix = "exponetdb_"
 	pollEvery  = 100 * time.Millisecond
+	// steady is how long one WAL receiver has to stream without an end. A
+	// connection whose WAL is gone ends at the first message.
+	steady = time.Second
 )
 
 // LSN is a write-ahead log position.
@@ -81,12 +90,18 @@ type Position struct {
 	LSN              LSN
 }
 
+// Switch is where a timeline ended: the next one left it at LSN.
+type Switch struct {
+	Timeline int64
+	LSN      LSN
+}
+
 // Promotion is the start of a new timeline.
 type Promotion struct {
-	Timeline       int64
-	ParentTimeline int64
-	// SwitchLSN is where the new timeline leaves its parent.
-	SwitchLSN LSN
+	Timeline int64
+	// Ancestors are the timelines before it, oldest first. A standby that
+	// missed a promotion is still on one of them.
+	Ancestors []Switch
 	// LSN is a position the new primary had already written on the new
 	// timeline: a standby that replayed it does follow.
 	LSN LSN
@@ -96,6 +111,14 @@ type Promotion struct {
 type State struct {
 	Position
 	InRecovery bool
+}
+
+// Held is what Hold found.
+type Held struct {
+	State
+	// Promoted: the server accepted writes of its own after the primary was
+	// fenced. The switchover can only go forward. The rest may be empty then.
+	Promoted bool
 }
 
 // Server starts and stops the PostgreSQL service of a member.
@@ -137,7 +160,7 @@ const stateSQL = `SELECT pg_catalog.pg_is_in_recovery() AS recovery,
 		(SELECT received_tli FROM pg_catalog.pg_stat_wal_receiver)) AS follows`
 
 // readState reads the member's role and position. The timeline of a standby
-// can be named late (after its next restart point), never too early.
+// can be named late (see nameTimeline), never too early.
 func readState(ctx context.Context, c *pgwire.Conn) (State, error) {
 	rows, err := c.Query(ctx, stateSQL)
 	if err != nil {
@@ -160,6 +183,19 @@ func readState(ctx context.Context, c *pgwire.Conn) (State, error) {
 		return State{}, err
 	}
 	return s, nil
+}
+
+// nameTimeline reads the state of a standby with the timeline it replays now.
+// After a crash and without a receiver the control file may name an earlier
+// one. A restart point writes the timeline of the last checkpoint it replayed;
+// a second one, which has nothing left to do, that of the last record.
+func nameTimeline(ctx context.Context, c *pgwire.Conn) (State, error) {
+	for range 2 {
+		if err := c.Exec(ctx, `CHECKPOINT`); err != nil {
+			return State{}, err
+		}
+	}
+	return readState(ctx, c)
 }
 
 // Inspect reads the member's state.
@@ -213,51 +249,172 @@ func (m *Member) Fence(ctx context.Context, epoch int64) (Position, error) {
 	if !rec.admits(epoch, actionFence) {
 		return Position{}, ErrSuperseded
 	}
-	if rec.Action != actionFence {
-		// Only a primary is fenced. A server that was already being fenced, in
-		// this epoch or an earlier one, may be read-only by now.
-		c, err := m.Connect(ctx)
-		if err != nil {
-			return Position{}, err
-		}
+	// Only a primary is fenced. A server that was already being fenced, in this
+	// epoch or an earlier one, may be read-only or down by now.
+	begun := rec.Action == actionFence
+	c, err := m.Connect(ctx)
+	if err != nil && !begun {
+		return Position{}, err
+	}
+	writable := false
+	if err == nil {
 		defer c.Close()
 		s, err := readState(ctx, c)
-		if err != nil {
+		if err != nil && !begun {
 			return Position{}, err
 		}
-		if s.InRecovery {
+		if err == nil && s.InRecovery && !begun {
 			return Position{}, ErrNotPrimary
 		}
-		if err := m.checkConfiguration(ctx, c); err != nil {
+		if writable = err == nil && !s.InRecovery; writable {
+			if err := m.checkConfiguration(ctx, c); err != nil {
+				return Position{}, err
+			}
+			if err := checkFinished(ctx, c, s.Timeline); err != nil {
+				return Position{}, err
+			}
+		}
+	}
+	// It must not turn to the server it followed in an earlier role.
+	if err := m.writeConnection(noUpstream("latest")); err != nil {
+		return Position{}, err
+	}
+	if writable {
+		if err := m.checkIncluded(ctx, c); err != nil {
 			return Position{}, err
 		}
 	}
 	if err := m.enter(epoch, actionFence); err != nil {
 		return Position{}, err
 	}
-	// It must not turn to the server it followed in an earlier role.
-	if err := m.writeConnection(noUpstream("latest")); err != nil {
-		return Position{}, err
-	}
-	if err := m.writeSignal(); err != nil {
-		return Position{}, err
-	}
-	// A server that cannot be asked is stopped too: only one seen in recovery
-	// is known to refuse writes.
-	if s, err := m.Inspect(ctx); err != nil || !s.InRecovery {
-		if err := m.Server.Stop(ctx); err != nil {
-			return Position{}, fmt.Errorf("replica: stop the primary: %w", err)
-		}
-	}
-	if err := m.Server.Start(ctx); err != nil {
-		return Position{}, fmt.Errorf("replica: start the fenced server: %w", err)
-	}
-	c, err := m.ready(ctx)
+	fenced, err := m.intoRecovery(ctx)
 	if err != nil {
 		return Position{}, err
 	}
-	defer c.Close()
-	return endOfHistory(ctx, c)
+	defer fenced.Close()
+	// Also what changed while the server was down: no end is reported for a
+	// server that could end its recovery by itself.
+	if err := m.checkConfiguration(ctx, fenced); err != nil {
+		return Position{}, err
+	}
+	if err := m.checkIncluded(ctx, fenced); err != nil {
+		return Position{}, err
+	}
+	return endOfHistory(ctx, fenced)
+}
+
+// checkFinished refuses a primary beside the history of a later timeline: a
+// promotion that was cut short left it. Started as a standby, the server would
+// look for its WAL on that timeline.
+func checkFinished(ctx context.Context, c *pgwire.Conn, timeline int64) error {
+	rows, err := c.Query(ctx, `SELECT count(*) AS n FROM pg_catalog.pg_ls_waldir()
+		WHERE name ~ '^[0-9A-F]{8}[.]history$' AND substr(name, 1, 8) COLLATE "C" > $1`, fmt.Sprintf("%08X", timeline))
+	if err != nil {
+		return err
+	}
+	if rows.Each()[0].Int("n") != 0 {
+		return ErrUnfinished
+	}
+	return nil
+}
+
+// intoRecovery restarts a primary as a standby. The signal is written between a
+// clean stop and the start: a server that crashed instead first recovers as the
+// primary it still is. As a standby without a primary it might wait for ever
+// for the end of a transaction that was open in the crash.
+func (m *Member) intoRecovery(ctx context.Context) (*pgwire.Conn, error) {
+	for {
+		signal, err := m.hasSignal()
+		if err != nil {
+			return nil, err
+		}
+		// A server that cannot be asked is stopped too: only one seen in
+		// recovery is known to refuse writes.
+		s, err := m.Inspect(ctx)
+		if err != nil || !s.InRecovery {
+			if err := m.Server.Stop(ctx); err != nil {
+				return nil, fmt.Errorf("replica: stop the primary: %w", err)
+			}
+			if !signal {
+				clean, err := m.shutDownCleanly()
+				if err != nil {
+					return nil, err
+				}
+				if !clean {
+					c, err := m.start(ctx)
+					if err != nil {
+						return nil, err
+					}
+					_ = c.Close()
+					continue
+				}
+			}
+		}
+		if !signal {
+			if err := m.writeSignal(); err != nil {
+				return nil, err
+			}
+		}
+		return m.start(ctx)
+	}
+}
+
+// start starts the server and waits until it accepts connections.
+func (m *Member) start(ctx context.Context) (*pgwire.Conn, error) {
+	if err := m.Server.Start(ctx); err != nil {
+		return nil, fmt.Errorf("replica: start the server: %w", err)
+	}
+	return m.ready(ctx)
+}
+
+// standing connects to the server, and starts it first when it can only come up
+// as a standby: a step that was cut short may have left it stopped. A server
+// without the signal is never started here, it might accept writes.
+func (m *Member) standing(ctx context.Context) (*pgwire.Conn, error) {
+	signal, err := m.hasSignal()
+	if err != nil {
+		return nil, err
+	}
+	if signal {
+		return m.start(ctx)
+	}
+	return m.ready(ctx)
+}
+
+func (m *Member) hasSignal() (bool, error) {
+	dir, err := fsafe.OpenDir(m.DataDirectory)
+	if err != nil {
+		return false, err
+	}
+	defer dir.Close()
+	info, err := dir.Lstat(signalFile)
+	return err == nil && info.Kind != fsafe.KindNone, err
+}
+
+// shutDownCleanly reads from the control file of a stopped server whether it
+// ended with a shutdown checkpoint. The state is the fifth 32-bit word, after
+// the system identifier and the two versions.
+func (m *Member) shutDownCleanly() (bool, error) {
+	data, err := fsafe.OpenDir(m.DataDirectory)
+	if err != nil {
+		return false, err
+	}
+	defer data.Close()
+	global, err := data.OpenDir("global")
+	if err != nil {
+		return false, err
+	}
+	defer global.Close()
+	control, _, err := global.ReadFile("pg_control", 1<<16)
+	if err != nil {
+		return false, err
+	}
+	if len(control) < 20 {
+		return false, errors.New("replica: the control file cannot be read")
+	}
+	const shutDown, shutDownInRecovery = 1, 2
+	state := binary.NativeEndian.Uint32(control[16:20])
+	return state == shutDown || state == shutDownInRecovery, nil
 }
 
 // endOfHistory waits until the server has replayed all WAL it has: its
@@ -328,7 +485,12 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 	if !rec.admits(epoch, actionPromote) {
 		return Promotion{}, ErrSuperseded
 	}
-	c, err := m.ready(ctx)
+	connect, step := m.standing, actionPromote
+	if rec.Action == actionRepromote {
+		// Cut short while it was taken back: it may be down without the signal.
+		connect, step = m.start, actionRepromote
+	}
+	c, err := connect(ctx)
 	if err != nil {
 		return Promotion{}, err
 	}
@@ -340,33 +502,30 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 	if s.SystemIdentifier != end.SystemIdentifier {
 		return Promotion{}, ErrOtherHistory
 	}
-	if !s.InRecovery && s.Timeline == end.Timeline && s.LSN >= end.LSN && (rec.Action == actionPromote || rec.Action == actionHold) {
+	if !s.InRecovery && s.Timeline == end.Timeline && s.LSN >= end.LSN &&
+		(rec.Action == actionPromote || rec.Action == actionRepromote || rec.Action == actionHold) {
 		// PostgreSQL crashed inside the promotion and came back as a primary
 		// without a new timeline. It has everything, but an unfinished timeline
 		// may lie beside it. Take it back into recovery on its own timeline and
 		// promote it properly; what it wrote meanwhile stays.
-		if err := m.enter(epoch, actionPromote); err != nil {
-			return Promotion{}, err
-		}
+		// From here on the server may be in recovery again and still have
+		// accepted writes: the record says so before anything else does.
 		if err := m.checkConfiguration(ctx, c); err != nil {
 			return Promotion{}, err
 		}
-		_ = c.Close()
+		step = actionRepromote
+		if err := m.enter(epoch, step); err != nil {
+			return Promotion{}, err
+		}
 		if err := m.writeConnection(noUpstream("current")); err != nil {
 			return Promotion{}, err
 		}
-		if err := m.writeSignal(); err != nil {
+		again, err := m.intoRecovery(ctx)
+		if err != nil {
 			return Promotion{}, err
 		}
-		if err := m.Server.Stop(ctx); err != nil {
-			return Promotion{}, fmt.Errorf("replica: stop the server for a second promotion: %w", err)
-		}
-		if err := m.Server.Start(ctx); err != nil {
-			return Promotion{}, fmt.Errorf("replica: start the server for a second promotion: %w", err)
-		}
-		if c, err = m.ready(ctx); err != nil {
-			return Promotion{}, err
-		}
+		_ = c.Close()
+		c = again
 		if _, err := endOfHistory(ctx, c); err != nil {
 			return Promotion{}, err
 		}
@@ -375,9 +534,12 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 		}
 	}
 	if !s.InRecovery {
-		return promoted(ctx, c, end)
+		return m.promoted(ctx, c, epoch, end, step)
 	}
 	if err := m.checkConfiguration(ctx, c); err != nil {
+		return Promotion{}, err
+	}
+	if err := m.checkIncluded(ctx, c); err != nil {
 		return Promotion{}, err
 	}
 	for s.LSN < end.LSN || s.Timeline != end.Timeline {
@@ -385,8 +547,8 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 			return Promotion{}, ErrOtherHistory
 		}
 		if s.LSN >= end.LSN {
-			// Only the name of the timeline is missing: a restart point writes it.
-			if err := c.Exec(ctx, `CHECKPOINT`); err != nil {
+			// Only the name of the timeline is missing.
+			if _, err := nameTimeline(ctx, c); err != nil {
 				return Promotion{}, err
 			}
 		}
@@ -397,7 +559,7 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 			return Promotion{}, err
 		}
 	}
-	if err := m.enter(epoch, actionPromote); err != nil {
+	if err := m.enter(epoch, step); err != nil {
 		return Promotion{}, err
 	}
 	if err := ensureSlot(ctx, c, slot); err != nil {
@@ -410,12 +572,21 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 	if len(rows.Each()) != 1 || !rows.Each()[0].Bool("done") {
 		return Promotion{}, errors.New("replica: the promotion did not finish in time")
 	}
-	return promoted(ctx, c, end)
+	return m.promoted(ctx, c, epoch, end, step)
 }
 
-// promoted reads from the server's own timeline history how it became the
+// promoted reads the promotion and closes a second one.
+func (m *Member) promoted(ctx context.Context, c *pgwire.Conn, epoch int64, end Position, step action) (Promotion, error) {
+	p, err := readPromotion(ctx, c, end)
+	if err == nil && step == actionRepromote {
+		err = m.enter(epoch, actionPromote)
+	}
+	return p, err
+}
+
+// readPromotion reads from the server's own timeline history how it became the
 // primary, and accepts it only as the continuation of end.
-func promoted(ctx context.Context, c *pgwire.Conn, end Position) (Promotion, error) {
+func readPromotion(ctx context.Context, c *pgwire.Conn, end Position) (Promotion, error) {
 	s, err := readState(ctx, c)
 	if err != nil {
 		return Promotion{}, err
@@ -430,57 +601,70 @@ func promoted(ctx context.Context, c *pgwire.Conn, end Position) (Promotion, err
 		return Promotion{}, err
 	}
 	if h := rows.Each()[0].TextOrNil("h"); h != nil {
-		p.ParentTimeline, p.SwitchLSN, err = lastSwitch(*h)
+		p.Ancestors, err = parseHistory(*h)
 	}
 	if err != nil {
 		return Promotion{}, err
 	}
-	if p.ParentTimeline != end.Timeline || p.SwitchLSN < end.LSN {
+	n := len(p.Ancestors)
+	if n == 0 || p.Ancestors[n-1].Timeline != end.Timeline || p.Ancestors[n-1].LSN < end.LSN {
 		return Promotion{}, ErrOtherHistory
 	}
 	return p, nil
 }
 
-// lastSwitch is the last entry of a timeline history file: the parent
-// timeline and where the new one left it.
-func lastSwitch(history string) (int64, LSN, error) {
-	var parent int64
-	var at LSN
+// parseHistory reads a timeline history file, oldest timeline first.
+func parseHistory(history string) ([]Switch, error) {
+	var out []Switch
 	for _, line := range strings.Split(history, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 2 || strings.HasPrefix(f[0], "#") {
+		if len(f) == 0 || strings.HasPrefix(f[0], "#") {
 			continue
 		}
+		bad := errors.New("replica: the timeline history cannot be read")
+		if len(f) < 2 {
+			return nil, bad
+		}
 		tl, err := strconv.ParseInt(f[0], 10, 64)
+		if err != nil || len(out) > 0 && tl <= out[len(out)-1].Timeline {
+			return nil, bad
+		}
+		at, err := ParseLSN(f[1])
 		if err != nil {
-			return 0, 0, errors.New("replica: the timeline history cannot be read")
+			return nil, err
 		}
-		if at, err = ParseLSN(f[1]); err != nil {
-			return 0, 0, err
-		}
-		parent = tl
+		out = append(out, Switch{Timeline: tl, LSN: at})
 	}
-	return parent, at, nil
+	return out, nil
 }
 
 // ----- hold -----
 
 // Hold makes sure that no earlier step promotes this standby any more, and
-// reports what the server is. InRecovery false means it had already been
-// promoted: the switchover can only go forward.
-func (m *Member) Hold(ctx context.Context, epoch int64) (State, error) {
+// reports what the server is. Promoted means it is too late: the switchover can
+// only go forward, with Promote in a later epoch.
+func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 	unlock, err := m.lock(ctx)
 	if err != nil {
-		return State{}, err
+		return Held{}, err
 	}
 	defer unlock()
 	rec, err := m.readEpoch()
 	if err != nil {
-		return State{}, err
+		return Held{}, err
+	}
+	if !rec.admits(epoch, actionHold) {
+		return Held{}, ErrSuperseded
+	}
+	if rec.Action == actionRepromote {
+		// In recovery or not, it accepted writes the fenced server never had.
+		// The record stays, so that every later step knows.
+		return Held{Promoted: true}, nil
 	}
 	if err := m.enter(epoch, actionHold); err != nil {
-		return State{}, err
+		return Held{}, err
 	}
+	connect := m.standing
 	if rec.Action == actionPromote || rec.Action == actionHold {
 		// A promotion may have been asked for and still be under way, also when
 		// an earlier hold did not get to its end.
@@ -488,24 +672,25 @@ func (m *Member) Hold(ctx context.Context, epoch int64) (State, error) {
 		// it is final.
 		if s, err := m.Inspect(ctx); err != nil || s.InRecovery {
 			if err := m.Server.Stop(ctx); err != nil {
-				return State{}, fmt.Errorf("replica: stop the standby: %w", err)
+				return Held{}, fmt.Errorf("replica: stop the standby: %w", err)
 			}
 		}
-		if err := m.Server.Start(ctx); err != nil {
-			return State{}, fmt.Errorf("replica: start the standby: %w", err)
-		}
+		connect = m.start
 	}
-	c, err := m.ready(ctx)
+	c, err := connect(ctx)
 	if err != nil {
-		return State{}, err
+		return Held{}, err
 	}
 	defer c.Close()
 	s, err := readState(ctx, c)
-	if err != nil || !s.InRecovery {
-		return s, err
+	if err != nil {
+		return Held{}, err
+	}
+	if !s.InRecovery {
+		return Held{State: s, Promoted: true}, nil
 	}
 	// The slot of the promotion that does not happen.
-	return s, dropSlots(ctx, c)
+	return Held{State: s}, dropSlots(ctx, c)
 }
 
 // ----- slots and follow -----
@@ -528,7 +713,7 @@ func (m *Member) EnsureSlot(ctx context.Context, epoch int64, slot string) error
 	if rec.Epoch > epoch {
 		return ErrSuperseded
 	}
-	c, err := m.ready(ctx)
+	c, err := m.standing(ctx)
 	if err != nil {
 		return err
 	}
@@ -590,7 +775,7 @@ func dropSlots(ctx context.Context, c *pgwire.Conn) error {
 
 // Follow makes a fenced or standing-by server follow the new primary. It
 // returns once the server has replayed what the new primary wrote after its
-// promotion; a connection alone proves nothing.
+// promotion and a connection made by this step streams steadily.
 func (m *Member) Follow(ctx context.Context, epoch int64, up Upstream, p Promotion) error {
 	unlock, err := m.lock(ctx)
 	if err != nil {
@@ -604,7 +789,7 @@ func (m *Member) Follow(ctx context.Context, epoch int64, up Upstream, p Promoti
 	if err != nil {
 		return err
 	}
-	c, err := m.ready(ctx)
+	c, err := m.standing(ctx)
 	if err != nil {
 		return err
 	}
@@ -613,27 +798,32 @@ func (m *Member) Follow(ctx context.Context, epoch int64, up Upstream, p Promoti
 	if err != nil {
 		return err
 	}
-	switch {
-	case !s.InRecovery:
-		return ErrWritable
-	case s.Timeline > p.Timeline || s.Timeline < p.ParentTimeline:
-		return ErrOtherHistory
-	case s.Timeline < p.Timeline && s.LSN > p.SwitchLSN:
-		// Past the switch: on the new timeline already, without having named it
-		// yet, or on a history of its own.
-		rows, err := c.Query(ctx, `SELECT count(*) AS n FROM pg_catalog.pg_ls_waldir() WHERE name ~ ('^' || $1 || '[0-9A-F]{16}$')`,
-			fmt.Sprintf("%08X", p.Timeline))
-		if err != nil {
+	if s.InRecovery && s.Timeline < p.Timeline {
+		if s, err = nameTimeline(ctx, c); err != nil {
 			return err
 		}
-		if rows.Each()[0].Int("n") == 0 {
-			return fmt.Errorf("%w: it is at %s, the new timeline began at %s", ErrDiverged, s.LSN, p.SwitchLSN)
+	}
+	if !s.InRecovery {
+		return ErrWritable
+	}
+	if s.Timeline != p.Timeline {
+		i := slices.IndexFunc(p.Ancestors, func(a Switch) bool { return a.Timeline == s.Timeline })
+		if i < 0 {
+			return ErrOtherHistory
+		}
+		if at := p.Ancestors[i].LSN; s.LSN > at {
+			return fmt.Errorf("%w: it is at %s, its timeline ended at %s", ErrDiverged, s.LSN, at)
 		}
 	}
 	if err := m.checkConfiguration(ctx, c); err != nil {
 		return err
 	}
 	if err := m.enter(epoch, actionFollow); err != nil {
+		return err
+	}
+	// Only a connection made now proves anything: an old one may have been
+	// silent for a while, and everything up to p.LSN replayed long ago.
+	if err := m.disconnect(ctx, c); err != nil {
 		return err
 	}
 	if err := m.writeConnection(content); err != nil {
@@ -652,30 +842,63 @@ func (m *Member) Follow(ctx context.Context, epoch int64, up Upstream, p Promoti
 		}
 	} else {
 		// It was started to stay on its own timeline; only a start changes that.
-		_ = c.Close()
 		if err := m.Server.Stop(ctx); err != nil {
 			return fmt.Errorf("replica: stop the standby: %w", err)
 		}
-		if err := m.Server.Start(ctx); err != nil {
-			return fmt.Errorf("replica: start the standby: %w", err)
-		}
-		if c, err = m.ready(ctx); err != nil {
+		again, err := m.start(ctx)
+		if err != nil {
 			return err
 		}
+		_ = c.Close()
+		c = again
 	}
+	var receiver int64
+	var since time.Time
 	for {
-		rows, err := c.Query(ctx, `SELECT count(*) AS n FROM pg_catalog.pg_stat_wal_receiver
+		rows, err := c.Query(ctx, `SELECT pid FROM pg_catalog.pg_stat_wal_receiver
 			WHERE status = 'streaming' AND received_tli = $1::int4 AND slot_name = $2 AND sender_host = $3 AND sender_port = $4::int4
 			AND pg_catalog.pg_last_wal_replay_lsn() >= $5::pg_lsn`,
 			strconv.FormatInt(p.Timeline, 10), up.Slot, up.Host, strconv.Itoa(up.Port), p.LSN.String())
 		if err != nil {
 			return err
 		}
-		if rows.Each()[0].Int("n") == 1 {
+		var pid int64
+		if len(rows.Each()) == 1 {
+			pid = rows.Each()[0].Int("pid")
+		}
+		if pid == 0 || pid != receiver {
+			receiver, since = pid, time.Now()
+		} else if time.Since(since) >= steady {
 			return nil
 		}
 		if err := pause(ctx); err != nil {
 			return fmt.Errorf("replica: the server does not get the new primary's WAL (its log names the reason): %w", err)
+		}
+	}
+}
+
+// disconnect ends the standby's connection to its primary. PostgreSQL ends a
+// WAL receiver only when its settings change.
+func (m *Member) disconnect(ctx context.Context, c *pgwire.Conn) error {
+	if err := m.writeConnection(noUpstream("latest")); err != nil {
+		return err
+	}
+	if err := m.checkIncluded(ctx, c); err != nil {
+		return err
+	}
+	if err := c.Exec(ctx, `SELECT pg_catalog.pg_reload_conf()`); err != nil {
+		return err
+	}
+	for {
+		rows, err := c.Query(ctx, `SELECT count(*) AS n FROM pg_catalog.pg_stat_wal_receiver`)
+		if err != nil {
+			return err
+		}
+		if rows.Each()[0].Int("n") == 0 {
+			return nil
+		}
+		if err := pause(ctx); err != nil {
+			return fmt.Errorf("replica: the standby's old connection does not end: %w", err)
 		}
 	}
 }

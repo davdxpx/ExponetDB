@@ -577,6 +577,10 @@ jobs:
           sudo -E env "PATH=$PATH" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
             go test -race -count=1 -tags pgit ./internal/pgwire ./internal/capabilities
 
+      # A short run; the log names the seed. By hand with more rounds: verify-host.ts.
+      - name: Switchovers between two servers under faults (pglab)
+        run: sudo -E env "PATH=$PATH" EXDB_REPLICA_ROUNDS=12 go test -tags pglab -count=1 -run TestPglab ./internal/replica
+
       # Capability operations end to end (control-plane.md §9): REST plans,
       # the gateway and worker roles, the e2e-built agent and helper, the
       # PostgreSQL 17 cluster above, including a restart through systemd.
