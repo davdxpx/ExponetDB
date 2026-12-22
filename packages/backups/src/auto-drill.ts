@@ -219,20 +219,23 @@ async function clearLeft(
       GROUP BY x.restore_id, x.created_at ORDER BY x.created_at`,
     [clusterId, new Date(nowMs - SCHEDULED_DRILL_MAX_MS - 15 * 60_000).toISOString()],
   )
-  const due = rows.find(
-    (r) =>
-      r.json('open') !== true && discardDue(r.int('attempts'), r.dateOrNull('last_attempt'), nowMs),
-  )
-  if (due === undefined) return false
-  const plan = await planRestoreDiscard(
-    tx,
-    context.plan,
-    'system',
-    clusterId,
-    due.text('restore_id'),
-  )
-  await accept(tx, context, plan)
-  return true
+  let refusal: BackupError | undefined
+  for (const r of rows) {
+    if (r.json('open') === true) continue
+    if (!discardDue(r.int('attempts'), r.dateOrNull('last_attempt'), nowMs)) continue
+    try {
+      const restoreId = r.text('restore_id')
+      const plan = await planRestoreDiscard(tx, context.plan, 'system', clusterId, restoreId)
+      await accept(tx, context, plan)
+      return true
+    } catch (error) {
+      // The planner refuses before it writes. A server that does not answer keeps no other copy waiting.
+      if (!(error instanceof BackupError)) throw error
+      refusal ??= error
+    }
+  }
+  if (refusal !== undefined) throw refusal
+  return false
 }
 
 async function lockSchedule(tx: Tx): Promise<void> {

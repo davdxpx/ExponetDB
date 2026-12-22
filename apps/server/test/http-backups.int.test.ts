@@ -2960,6 +2960,26 @@ describe('a drill on another machine (ADR-0044)', () => {
     // The copy may still be on that disk until someone says that the server is gone.
     expect(await left()).toBe(true)
     expect(other.host.calls.filter((call) => call === 'restore.discard@1')).toHaveLength(1)
+
+    // Enrolled again, that server does not answer; the newer copy at home goes all the same.
+    const again = await simulatedNode(
+      db,
+      keyring,
+      { ...w, serverId: other.serverId },
+      answer(other.host),
+      { holdsNoCluster: true },
+    )
+    await silence(again.nodeId)
+    await sql(
+      `UPDATE backups.restores SET state = 'ready', discarded_at = NULL WHERE cluster_id = $1`,
+      w.clusterId,
+    )
+    const discards = () => host.calls.filter((call) => call === 'restore.discard@1').length
+    const before = discards()
+    await age(w)
+    await drillPass(systemClock.nowMs())
+    await drive()
+    expect(discards()).toBe(before + 1)
     await sql(
       `UPDATE registry.servers SET state = 'retired', retired_at = now(),
               retired_by_operation_id = (SELECT max(operation_id) FROM operations.operations) WHERE server_id = $1`,
