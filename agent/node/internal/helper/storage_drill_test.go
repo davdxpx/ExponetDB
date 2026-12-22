@@ -22,6 +22,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -380,6 +381,14 @@ func (d *drillLab) backup() (string, canon.Object) {
 	return run, d.wait(run, nil, 4*time.Minute)
 }
 
+// verify checks one stored backup by its label.
+func (d *drillLab) verify(label string) canon.Object {
+	d.t.Helper()
+	run := d.nextRun()
+	return d.wait(run, d.must(OpBackupVerify, "backup.verify", canon.Object{{Name: "cluster", Value: d.target()}, {Name: "repository", Value: d.repo()},
+		{Name: "runId", Value: canon.String(run)}, {Name: "label", Value: canon.String(label)}, {Name: "snapshot", Value: canon.Null{}}}), 2*time.Minute)
+}
+
 func (d *drillLab) state(run string) string {
 	d.t.Helper()
 	data, err := os.ReadFile(d.dir + "/engine/runs/" + run + "/record.json")
@@ -639,11 +648,36 @@ func TestDrillStorage(t *testing.T) {
 		if str(st, "state") != "succeeded" {
 			t.Fatalf("ended %v", st)
 		}
-		d.s.set(func(s *storage) { s.objects = old })
-		// The backup that was reported as done is gone: the node says so at once.
-		after := d.expectReportIsTrue()
-		if strings.Join(after, " ") != strings.Join(before, " ") {
-			t.Fatalf("before %v, after %v", before, after)
+		stored := d.expectReportIsTrue()
+		label := stored[len(stored)-1]
+		if st := d.verify(label); str(st, "state") != "succeeded" {
+			t.Fatalf("the check of a stored backup ended %v", st)
+		}
+		// The old state from the middle of this backup: its files are there, its end is not.
+		halfway := maps.Clone(old)
+		for name, object := range d.s.copyOf() {
+			if strings.Contains(name, "/"+label+"/") && !strings.HasSuffix(name, "/backup.manifest") {
+				halfway[name] = object
+			}
+		}
+		// The old state from before it comes last: nothing of the backup is left, not even the
+		// interrupted one it may have continued under the same label.
+		maps.DeleteFunc(old, func(name string, _ storedObject) bool { return strings.Contains(name, "/"+label+"/") })
+		for _, state := range []map[string]storedObject{halfway, old} {
+			d.s.set(func(s *storage) { s.objects = state })
+			// The backup that was reported as done is gone: the node says so at once.
+			after := d.expectReportIsTrue()
+			if strings.Join(after, " ") != strings.Join(before, " ") {
+				t.Fatalf("before %v, after %v", before, after)
+			}
+			// A check of exactly this backup never passes.
+			st := d.verify(label)
+			result, _ := st.Get("outcome")
+			outcome, _ := result.(canon.Object)
+			counted, _ := outcome.Get("verifyErrors")
+			if errors, _ := counted.(canon.Number); str(st, "state") != "failed" || errors < 1 {
+				t.Fatalf("the check of a backup that is gone ended %v", st)
+			}
 		}
 		// A new backup closes the hole: everything comes back.
 		if _, st := d.backup(); str(st, "state") != "succeeded" {
