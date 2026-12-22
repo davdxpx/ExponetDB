@@ -64,7 +64,6 @@ const LOGIN_SETTINGS = [
   'session_replication_role',
   'session_preload_libraries',
   'local_preload_libraries',
-  'role',
 ]
   .map((name) => `'${name}'`)
   .join(', ')
@@ -102,9 +101,12 @@ const QUERIES: readonly string[] = [
     WHERE s.setdatabase IN (0, (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()))
       AND r.rolname NOT IN (${ROLES}) AND lower(split_part(c.value, '=', 1)) IN (${LOGIN_SETTINGS})`,
   // ALTER SYSTEM takes effect for every role at the next reload. `pg_dumpall` never writes it.
-  // The name only: a value may hold a password.
+  // Both what the file says and what the running server took from it: a reset leaves the second
+  // until the next reload. The name only: a value may hold a password.
   `SELECT 'server setting ' || f.name || ' stored with ALTER SYSTEM' AS line
-     FROM pg_catalog.pg_file_settings f WHERE f.sourcefile ~ 'postgresql\\.auto\\.conf$'`,
+     FROM (SELECT name, sourcefile FROM pg_catalog.pg_file_settings
+           UNION SELECT name, sourcefile FROM pg_catalog.pg_settings) f
+    WHERE f.sourcefile ~ 'postgresql\\.auto\\.conf$'`,
   // The right to change a setting only superusers may (it can switch off triggers).
   `SELECT 'parameter ' || p.parname || ' may be changed: ' || CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE ${ROLE('a.grantee')} END
           || ':' || a.privilege_type || CASE WHEN a.is_grantable THEN '*' ELSE '' END AS line
