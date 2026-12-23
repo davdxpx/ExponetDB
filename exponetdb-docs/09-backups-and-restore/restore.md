@@ -345,6 +345,14 @@ write ([`node-runbook.md` §11](../12-operations/node-runbook.md#11-a-machine-fo
 | Agent or host lost mid-restore | the run is a unit of its own and ends with its server stopped, whatever happens to the agent; a lost worker's operation is taken over and observed on, and one whose verification ended in an error is closed as above; a start nobody can confirm is `needs_attention` and asked again; scratch state is inspected by `restore.prepare` on re-plan |
 | Engine cannot read the backup (version) | caught at planning by `engineCanRead` |
 
+**[DECIDED]** (2026-12-23) After a failed drill or restore the operation names the
+next step itself: read its checks, correct the cause, discard the copy if it is
+still there, plan again. When the checks did not finish, a person first ends the
+operation (force-release); the copy can be discarded a few minutes later, once the
+worker has closed its record. The databases and the backup are unchanged. No migration is
+involved, so it never advises a resume or a forward fix
+([`operations-engine.md`](../02-control-plane/operations-engine.md)).
+
 ## 8. MCP and agents
 
 **[OBSERVED]** (2026-10-13, Wave 7; `packages/contracts/src/mcp/tools.ts`,

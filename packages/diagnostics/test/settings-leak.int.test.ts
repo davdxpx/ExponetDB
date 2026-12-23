@@ -15,6 +15,7 @@ import {
   superuserClient,
   type TestServer,
   testTargets,
+  withRolesHeld,
 } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { executeDataRead } from '../src/data-read/executor.ts'
@@ -112,15 +113,23 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         ...databaseBootstrapStatements(database),
         `ALTER DATABASE "${database}" SET "app.settings.jwt_secret" = '${DB_CANARY}'`,
         `ALTER ROLE ${ROLE_NAMES.reader} IN DATABASE "${database}" SET "app.role_secret" = '${ROLE_CANARY}'`,
-        `ALTER ROLE ${ROLE_NAMES.reader} SET "app.role_global_secret" = '${GLOBAL_CANARY}'`,
       ])
+      // Cluster-wide, on the shared reader: under the role lock, or a suite that runs the bootstrap
+      // SQL at the same moment fails with `tuple concurrently updated`.
+      await withRolesHeld(server, () =>
+        runAsSuperuser(server, database, [
+          `ALTER ROLE ${ROLE_NAMES.reader} SET "app.role_global_secret" = '${GLOBAL_CANARY}'`,
+        ]),
+      )
     }, 120_000)
 
     afterAll(async () => {
       // The global role setting is cluster-wide: leave the shared test server as it was.
-      await runAsSuperuser(server, database, [
-        `ALTER ROLE ${ROLE_NAMES.reader} RESET "app.role_global_secret"`,
-      ])
+      await withRolesHeld(server, () =>
+        runAsSuperuser(server, database, [
+          `ALTER ROLE ${ROLE_NAMES.reader} RESET "app.role_global_secret"`,
+        ]),
+      )
     })
 
     it('has both canaries in the reader session (the premise of the test)', async () => {

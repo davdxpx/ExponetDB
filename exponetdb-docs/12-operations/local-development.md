@@ -121,6 +121,7 @@ eval "$(bun run --silent dev:targets)"   # starts the containers, exports EXDB_T
 |---|---|---|
 | `exdb-target-pg16`, `-pg17`, `-pg18` | `pgvector/pgvector:pg16/17/18` (16.15, 17.11, 18.6 with pgvector 0.8 and `pg_trgm`) on `127.0.0.1:55516`, `55517`, `55518` | TLS only: `hostssl … scram-sha-256` and `hostnossl … reject`; the server certificate names `pg.exdb.test` and `localhost`; `max_connections = 200` |
 | `exdb-target-plain` | `pgvector/pgvector:pg17` on `127.0.0.1:55599` | without TLS: the plaintext-refusal tests |
+| `exdb-target-rotation` | `pgvector/pgvector:pg17` on `127.0.0.1:55527` | TLS only, as above; the one server on which a test gives ExponetDB's login roles other passwords |
 
 `EXDB_TEST_TARGETS` names `targets.json` in the output directory
 (`.exdb-dev-targets/`, git-ignored, mode 0600): the servers, the CA, an
@@ -153,6 +154,16 @@ state that would make another suite's correct check fail:
   `withRolesHeld`. A membership or setting a refusal test needs on a shared role is made in the
   same session and transaction as the refused statement and never committed (the observer
   credential check of every other suite would fail on it).
+- **Passwords of the shared roles** (2026-12-23). **[OBSERVED]** A role has one password for the
+  whole server, so a test that rotates one refuses the logins of every suite running at the same
+  time (`data-read.int` while `registry.int` rotated the reader). `withRolesHeld` does not prevent
+  that: a suite takes it to provision the roles, not to log in. A test that needs another password
+  on a shared role runs on `rotationServer()` and sets it with `setRolePassword`; a check
+  (`tooling/test/test-infrastructure.test.ts`) refuses the usual written forms of the statement
+  anywhere else. Only `registry.int` uses that server: a second file that rotates there needs a
+  lock between the two, and two runs against the same containers at once disturb each other. The
+  one exception is the verifier's rotation through a node: the integration suites against the
+  target servers hold the verifier-password lock for it (`vitest.target-setup.ts`).
 - **Statement statistics.** A suite that samples `pg_stat_statements` holds
   `withStatementStatistics(server, 'sampling')` for its window; a full reset takes it with
   `'reset'`. The target servers run with `pg_stat_statements.max=50000`, so one run's hundreds of

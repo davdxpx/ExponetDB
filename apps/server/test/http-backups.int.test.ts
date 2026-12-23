@@ -2602,6 +2602,12 @@ describe('backups through REST, the worker and a simulated node', () => {
         selection: { kind: 'latest' },
       })
       expect(short.operation.state).toBe('verification_failed')
+      // The advice of a failed drill is its own, never that of a migration.
+      expect(short.operation.nextAction).toBe('inspect')
+      expect(short.operation.failure?.remediation).toMatch(/plan a new drill/)
+      expect(JSON.stringify([short.operation.failure, short.operation.resolution])).not.toMatch(
+        /verify\.sql|migration|forward/,
+      )
       const restores = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/restores`)
       expect(restores.body.restores[0].checks).toEqual(
         expect.arrayContaining([

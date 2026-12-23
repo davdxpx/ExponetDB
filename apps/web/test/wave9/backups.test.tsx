@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import {
+  ago,
   BACKUP,
   CLUSTER,
   catalog,
@@ -263,6 +264,33 @@ describe('backups of a target', () => {
     expect(rpo).toHaveTextContent('Objective 15 min.')
     expect(view.querySelector('[data-fact="rto"]')).toHaveTextContent(
       'Not measured: no drill passed',
+    )
+  })
+
+  it('says what is missing after a passed drill and a passed check that do not count', async () => {
+    const w = world()
+    w.catalog = catalog({
+      protection: protection({
+        reasons: ['checked_not_off_host', 'drill_cadence_missing', 'no_verified_backup'],
+        lastVerifiedBackupAt: null,
+        drill: { state: 'overdue', lastPassedAt: ago(60_000), cadenceDays: null },
+      }),
+    })
+    mountWave9(PATH, w)
+    const fact = async (name: string) =>
+      await waitFor(() => {
+        const found = document.querySelector(`[data-fact="${name}"]`)
+        if (found === null) throw new Error('none')
+        return found
+      })
+    expect(await fact('drill')).toHaveTextContent('Passed, no cadence set')
+    expect(await fact('drill')).not.toHaveTextContent('Overdue')
+    expect(await fact('verified')).toHaveTextContent('None that counts')
+    expect(document.querySelector('[data-reason-code="checked_not_off_host"]')).toHaveTextContent(
+      'checked and passed. It does not count: its repository is a directory on a server',
+    )
+    expect(document.querySelector('[data-reason-code="drill_cadence_missing"]')).toHaveTextContent(
+      'No backup policy says how often a restore drill is due.',
     )
   })
 

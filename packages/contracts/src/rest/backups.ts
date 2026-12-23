@@ -52,7 +52,7 @@ export const StorageProviderSchema = z.enum(STORAGE_PROVIDERS).meta({
   id: 'StorageProvider',
   'x-extensible-enum': STORAGE_PROVIDERS,
   description:
-    'A label only: it proves no lock or durability (ADR-0036 §2). posix: a directory on a host, for labs; never off-host.',
+    'A label only: it proves no lock or durability. posix: a directory on a host, never off-host.',
 })
 
 export const REPOSITORY_OWNERSHIP = [
@@ -64,7 +64,7 @@ export const REPOSITORY_OWNERSHIP = [
 export const RepositoryOwnershipSchema = z.enum(REPOSITORY_OWNERSHIP).meta({
   id: 'RepositoryOwnership',
   description:
-    'external: known, not read; adopted_observed: read, and restored into scratch, never written; adopted_runs: also starts incremental backups and verifies with the host configuration, never changing configuration, schedules, keys or retention; owned: also writes configuration and schedules (not built, ADR-0036 §3).',
+    'external: known, not read; adopted_observed: read, and restored into scratch, never written; adopted_runs: also starts incremental backups and verifies, never changing configuration, schedules, keys or retention; owned: also writes configuration and schedules (not built).',
 })
 
 export const LockModeSchema = z
@@ -73,7 +73,7 @@ export const LockModeSchema = z
 export const LockCapabilitySchema = z.enum(['unknown', 'unsupported', 'unproven', 'proven']).meta({
   id: 'BackupLockCapability',
   description:
-    'proven only after a recorded delete and overwrite attempt with the writer credential failed (ADR-0036 §2).',
+    'proven only after a recorded delete and overwrite attempt with the writer credential failed.',
 })
 
 export const RepositoryStateSchema = z
@@ -443,8 +443,7 @@ export const BackupEntrySchema = z
       .meta({ description: 'passed: a drill restored it and counted its rows.' })
       .optional(),
     divergence: z.enum(['none', 'missing_in_engine']).meta({
-      description:
-        'missing_in_engine: the latest engine catalog did not list it; never counted as protection.',
+      description: 'missing_in_engine: the engine no longer lists it; never counts as protection.',
     }),
     firstSeenAt: TimestampSchema,
     lastSeenAt: TimestampSchema,
@@ -475,12 +474,19 @@ export const ProtectionReasonSchema = z
       'repository_unreadable',
       'catalog_stale',
       'no_verified_backup',
+      // Beside no_verified_backup: the newest backup that passed its check, and why it does not count.
+      'checked_not_off_host',
+      'checked_logical_only',
+      'checked_not_listed',
+      'checked_catalog_stale',
       'wal_archive_failing',
       'wal_gap',
       'rpo_above_objective',
       'rpo_unknown',
       'drill_never',
       'drill_overdue',
+      // A counted drill passed, and no backup policy says when the next one is due.
+      'drill_cadence_missing',
       'drill_failed',
       // Drills passed, but none counted what it restored.
       'drill_not_counted',
@@ -502,7 +508,7 @@ export const BackupProtectionSchema = z
     rpo: z.object({
       achievableSeconds: z.int().min(0).nullable().meta({
         description:
-          'Measured (C-30): now minus the latest archived WAL time of a healthy, reconciled repository, else the newest verified off-host backup; null when neither is known.',
+          'Measured: now minus the latest archived WAL time of a healthy repository, else the newest verified off-host backup; null when unknown.',
       }),
       uncertaintySeconds: z.int().min(0).nullable(),
       basis: z.enum(['wal_archive', 'verified_backup', 'none']),
@@ -519,7 +525,9 @@ export const BackupProtectionSchema = z
     pitrWindow: z.object({ from: TimestampSchema, to: TimestampSchema }).nullable(),
     lastVerifiedBackupAt: TimestampSchema.nullable(),
     drill: z.object({
-      state: z.enum(['passed_in_cadence', 'overdue', 'failed', 'never']),
+      state: z.enum(['passed_in_cadence', 'overdue', 'failed', 'never']).meta({
+        description: 'overdue with a null cadenceDays: a drill passed, but no cadence is set.',
+      }),
       lastPassedAt: TimestampSchema.nullable(),
       cadenceDays: z.int().min(1).nullable(),
     }),
