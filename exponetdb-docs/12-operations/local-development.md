@@ -267,8 +267,11 @@ as PID 1 and run in the CI job `node-host-scenarios` only (its scenario `capabil
 
 **[DECIDED]** (Wave 6, Part A §8 and §9.) The same flows also run as
 **independent host scenarios** in `apps/server/test/host/` (enrollment,
-config, hba, roles and TLS, job keys, crash points, partition, journal,
-identity, production, secrets, update). Each builds its own world
+config, hba, roles and TLS, job keys, crash points of the agent and of the
+helper, partition, journal, identity, production, secrets, update). The
+end-to-end test above does not repeat them; at its end it kills the agent
+once after a configuration change and once around a restart. Each builds its
+own world
 (`apps/server/test/support/host-world.ts`): its own Control Store database,
 agent and helper state, and a PostgreSQL 17 cluster recreated by
 `tooling/dev/node-clusters.sh` before it starts, so one scenario's leftovers
@@ -295,7 +298,8 @@ each scenario writes `<scenario>.json` (`running` with the process id while
 it runs, then `passed`, `failed` or `lab_unavailable` with the failed tests
 and lab problems): a record that says `running` for a process that is gone
 is an interrupted run, never a result. The CI job `node-host-scenarios` runs
-each scenario on its own runner with systemd as PID 1.
+the scenarios in groups, one after the other, on runners with systemd as
+PID 1.
 
 ## 6. What exists since Wave 3A
 
