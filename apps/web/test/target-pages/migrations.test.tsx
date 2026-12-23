@@ -240,7 +240,9 @@ describe('the migration centre: counters, views and history', () => {
       within(notice.parentElement as HTMLElement).getByRole('button', { name: /^Go to page/ }),
     )
     await waitFor(() =>
-      expect(deep.router.state.location.search).toMatchObject({ page: expect.stringMatching(/^\d+$/) }),
+      expect(deep.router.state.location.search).toMatchObject({
+        page: expect.stringMatching(/^\d+$/),
+      }),
     )
     expect(document.querySelector('[data-migration-elsewhere]')).toBeNull()
   })
