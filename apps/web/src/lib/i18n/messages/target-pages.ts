@@ -357,22 +357,9 @@ const driftMessages = {
 } as const
 
 const activityMessages = {
-  'activity.description':
-    'What was done to this target: the operations that ran and the audit events that recorded who asked for them.',
+  'activity.description': 'What happened to this database, and who asked for what.',
   'activity.loadMore': 'Load more',
   'activity.viewPlan': 'View plan',
-  'activity.operations.title': 'Operations',
-  'activity.operations.description':
-    'What ran, newest first. Applied and verified are kept apart: an applied change is not yet a verified one.',
-  'activity.operations.what': 'Operations',
-  'activity.operations.caption': 'Operations on this target, newest first',
-  'activity.operations.more': 'More operations exist than the pages read so far.',
-  'activity.operations.column.operation': 'Operation',
-  'activity.operations.column.state': 'State',
-  'activity.operations.column.applied': 'Applied',
-  'activity.operations.column.verified': 'Verified',
-  'activity.operations.column.actor': 'Actor',
-  'activity.operations.column.created': 'Created',
   'activity.audit.title': 'Audit events',
   'activity.audit.description':
     'Who asked for what, newest first. Actors are pseudonyms; a client name is what the client called itself.',
