@@ -176,6 +176,7 @@ const comparison = {
     items: [
       {
         name: 'archive',
+        differs: ['owner', 'usage'],
         left: { owner: 'app_owner' },
         right: { owner: 'boss' },
         usage: { onlyLeft: names(), onlyRight: names('web') },

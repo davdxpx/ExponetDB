@@ -118,7 +118,7 @@ reads as "nobody else":
 | `indirect_changes_not_followed` | a change through a view, a parent, a partition or a table that shares a child, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change |
 | `system_catalogs_not_covered` | grants on the tables of PostgreSQL itself (`pg_catalog`, `information_schema`), some of which hold samples of data |
 | `creating_not_covered` | whether a role may create schemas, tables or databases (CREATE on a schema or the database, CREATEDB) |
-| `other_rights_not_covered` | rights on functions that run with the rights of the caller (those of PostgreSQL itself included, `pg_read_file` for one), on sequences, large objects, types, foreign servers and server settings; whether a role may pass a right on (GRANT OPTION); what is set on the role itself (`ALTER ROLE … SET`, `VALID UNTIL`) |
+| `other_rights_not_covered` | rights on functions that run with the rights of the caller (those of PostgreSQL itself included, `pg_read_file` for one), on sequences, large objects, types, foreign servers and server settings; default privileges on anything but tables; whether a role may pass a right on (GRANT OPTION); what is set on the role itself (`ALTER ROLE … SET`, `VALID UNTIL`) |
 | `content_of_copies_not_known` | which rows a materialized view still holds, also of tables its query no longer names (only when there is one) |
 | `schemas_not_covered` | anything in the schemas outside the managed ones, ways that lead through them included |
 | `list_incomplete` | the catalog holds more than is read (2000 roles, 20,000 relations and similar caps in `ACCESS_CAPS`; over 1,000,000 entries in all access lists the answer is refused instead) |
@@ -256,7 +256,7 @@ Besides the limits of both answers (§3) it names its own:
 | Code | Not known |
 |---|---|
 | `matched_by_name` | whether something under another name on the other side is the same: it shows as missing there |
-| `ways_not_compared` | through which grant or membership a role got a right, only that it has it |
+| `ways_not_compared` | through which grant or membership a role got a right, only that it has it; for USAGE on a schema and EXECUTE on a function also not whether it takes SET ROLE |
 | `text_not_compared` | whether views and functions of the same name have the same query, code and settings (`search_path` of a SECURITY DEFINER function, for one); the schema comparison answers that |
 | `versions_differ` | MAINTAIN, and whether a policy differs only in how the two versions write it |
 

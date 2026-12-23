@@ -36,7 +36,8 @@ type Defaults = Role['newTables']['onlyLeft']
 export const COMPARISON_LIMIT = {
   matched_by_name:
     'whether something under another name on the other side is the same: it shows as missing there',
-  ways_not_compared: 'through which grant or membership a role got a right, only that it has it',
+  ways_not_compared:
+    'through which grant or membership a role got a right, only that it has it; for USAGE on a schema and EXECUTE on a function also not whether it takes SET ROLE',
   text_not_compared:
     'whether views and functions of the same name have the same query, code and settings',
   versions_differ:
@@ -137,8 +138,13 @@ const bothSides = (left: readonly string[], right: readonly string[], cut = fals
     ? []
     : cut
       ? ['  the difference is among those not shown here']
-      : ['  the names are the same, the roles are not: one belongs to a role of another name']),
+      : [SAME_NAMES]),
 ]
+
+const SAME_NAMES =
+  '  the names are the same, the roles are not: one belongs to a role of another name'
+
+const namesakes = (left: string, right: string): string[] => (left === right ? [SAME_NAMES] : [])
 
 const isCut = (l: { total: number }, shownOf: number): boolean => l.total > shownOf
 
@@ -250,7 +256,12 @@ function relationLines(r: Relation): string[] {
     ...r.differs.flatMap((d) =>
       d === 'policies'
         ? []
-        : [`  ${RELATION_DIFFERENCE[d]}: left ${value(r.left, d)}, right ${value(r.right, d)}`],
+        : [
+            `  ${RELATION_DIFFERENCE[d]}: left ${value(r.left, d)}, right ${value(r.right, d)}`,
+            ...(d === 'owner' || d === 'schema_owner'
+              ? namesakes(value(r.left, d), value(r.right, d))
+              : []),
+          ],
     ),
     ...(p.onlyLeft.length === 0 ? [] : [`  policies only on the left: ${p.onlyLeft.join(', ')}`]),
     ...(p.onlyRight.length === 0
@@ -285,9 +296,12 @@ const schemasBlock = ({ total, items }: Comparison['schemas']): Block[] =>
           'Different schemas:',
           ...items.flatMap((s) => [
             `- ${s.name}`,
-            ...(s.left.owner === s.right.owner
-              ? []
-              : [`  owner: left ${s.left.owner}, right ${s.right.owner}`]),
+            ...(s.differs.includes('owner')
+              ? [
+                  `  owner: left ${s.left.owner}, right ${s.right.owner}`,
+                  ...namesakes(s.left.owner, s.right.owner),
+                ]
+              : []),
             ...onlyOn('USAGE held by', s.usage),
           ]),
         ]),

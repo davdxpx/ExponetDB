@@ -674,6 +674,25 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           ])
         })
 
+        it('compares a role as itself, also when it can take on a superuser on both sides', async () => {
+          const boss = `${p}_boss`
+          const roles = [
+            `CREATE ROLE ${boss} SUPERUSER`,
+            `GRANT ${boss} TO ${app} WITH INHERIT FALSE, SET TRUE`,
+          ]
+          const answer = await compare(
+            await after(roles, [`DROP ROLE ${boss}`]),
+            await after(
+              [...roles, `GRANT ${team} TO ${app} WITH INHERIT TRUE`],
+              [`GRANT ${team} TO ${app} WITH INHERIT FALSE`, `DROP ROLE ${boss}`],
+            ),
+          )
+          only(answer, 'roles')
+          expect(answer.roles.items).toMatchObject([
+            { role: { left: app }, differs: ['uses_rights_of'] },
+          ])
+        })
+
         it('finds no new tables where a role reads every table anyway', async () => {
           const right = await build(server, [], () => [
             ...schema,

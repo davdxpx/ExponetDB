@@ -451,13 +451,21 @@ describe('the comparison of two environments', () => {
         comparison({
           schemasOnOneSide: { left: names(), right: names('drafts') },
           schemas: {
-            total: 1,
+            total: 2,
             items: [
               {
                 name: 'archive',
+                differs: ['owner', 'usage'],
                 left: { owner: 'owner' },
                 right: { owner: 'admin' },
                 usage: { onlyLeft: names(), onlyRight: names('app') },
+              },
+              {
+                name: 'paired',
+                differs: ['owner'],
+                left: { owner: 'x' },
+                right: { owner: 'x' },
+                usage: nobody,
               },
             ],
           },
@@ -496,6 +504,7 @@ describe('the comparison of two environments', () => {
     )
     const read = async (name: string) => (await list(name)).textContent ?? ''
     expect(await read('schemas')).toContain('Ownerstagingownerproductionadmin')
+    expect(await read('schemas')).toContain('stagingxproductionxThe names are the same')
     expect(await read('schemas')).toContain('stagingNothing moreproductionOnly here: app')
     expect(await read('one-side')).toContain('SchemasstagingNoneproductiondrafts')
     expect(await read('rights')).toContain('The names are the same, the roles are not')

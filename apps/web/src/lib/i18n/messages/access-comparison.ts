@@ -152,7 +152,7 @@ export const accessComparisonMessages = {
   'accessCompare.limits.matched_by_name':
     'Whether something under another name on the other side is the same: it shows as missing there',
   'accessCompare.limits.ways_not_compared':
-    'Through which grant or membership a role got a right, only that it has it',
+    'Through which grant or membership a role got a right, only that it has it; for USAGE on a schema and EXECUTE on a function also not whether it takes SET ROLE',
   'accessCompare.limits.text_not_compared':
     'Whether views and functions of the same name have the same query, code and settings',
   'accessCompare.limits.versions_differ':

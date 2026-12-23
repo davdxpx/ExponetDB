@@ -789,13 +789,19 @@ function ProtectedRelation({ relation }: { readonly relation: RelationItem }): R
             ))}
           </Fragment>
         ) : (
-          <Both
-            key={what}
-            label={t(`accessCompare.relations.${what}`)}
-            leads={leads}
-            left={value('left', what)}
-            right={value('right', what)}
-          />
+          <Fragment key={what}>
+            <Both
+              label={t(`accessCompare.relations.${what}`)}
+              leads={leads}
+              left={value('left', what)}
+              right={value('right', what)}
+            />
+            {(what === 'owner' && relation.left.owner === relation.right.owner) ||
+            (what === 'schema_owner' &&
+              relation.left.schemaOwner === relation.right.schemaOwner) ? (
+              <SameWords cut={false} />
+            ) : null}
+          </Fragment>
         ),
       )}
     </>
@@ -813,14 +819,17 @@ export function Schemas({ schemas }: { readonly schemas: D['schemas'] }): ReactN
         {(s) => (
           <>
             <p className="font-medium">{plainName(s.name)}</p>
-            {s.left.owner === s.right.owner ? null : (
+            {!s.differs.includes('owner') ? null : (
               <Both
                 label={t('accessCompare.schemas.owner')}
                 left={<Role side="left" name={s.left.owner} />}
                 right={<Role side="right" name={s.right.owner} />}
               />
             )}
-            {s.usage.onlyLeft.total + s.usage.onlyRight.total === 0 ? null : (
+            {s.differs.includes('owner') && s.left.owner === s.right.owner ? (
+              <SameWords cut={false} />
+            ) : null}
+            {!s.differs.includes('usage') ? null : (
               <Both
                 label={t('accessCompare.schemas.usage')}
                 left={<OnlyHere side="left" list={s.usage.onlyLeft} />}

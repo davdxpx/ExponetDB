@@ -1489,6 +1489,7 @@ export type DatabaseAccessComparison = {
   readonly same: boolean
   readonly schemas: {
     readonly items: ReadonlyArray<{
+      readonly differs: ReadonlyArray<"owner" | "usage">
       readonly left: {
         readonly owner: string
       }

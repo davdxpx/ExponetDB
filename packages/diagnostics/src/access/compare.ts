@@ -466,7 +466,6 @@ async function roleDiffers(
       connect: access.connects(role),
       standouts: access.standouts(role),
       createsRoles: access.createsRoles(role),
-      superuser: access.isSuperuser(role),
     }
   }
   const [left, right] = [await at(0), await at(1)]
@@ -488,7 +487,7 @@ async function roleDiffers(
   }
 
   // A superuser can do all of it, which is said where it stands out.
-  const superuser = left.superuser || right.superuser
+  const superuser = roles[0].superuser || roles[1].superuser
   const of = (list: (side: Side, role: RoleFact) => Iterable<RoleFact>) =>
     superuser
       ? ([[], []] as const)
@@ -655,13 +654,17 @@ async function schemasDiffer(
     }
     const owner = (i: 0 | 1, s: SchemaFact) => sides[i].shared.get(s.owner) ?? s.owner
     const same = owner(0, l) === owner(1, r)
-    if (same && usage.onlyLeft.total + usage.onlyRight.total === 0) continue
+    const differs: SchemaItem['differs'] = [
+      ...(same ? [] : (['owner'] as const)),
+      ...(usage.onlyLeft.total + usage.onlyRight.total === 0 ? [] : (['usage'] as const)),
+    ]
+    if (differs.length === 0) continue
     total++
     if (items.length === SCHEMA_ITEMS_SHOWN) continue
     const nameOf = (i: 0 | 1, s: SchemaFact) => ({
       owner: sides[i].facts.roles.get(s.owner)?.name ?? s.owner,
     })
-    items.push({ name: l.name, left: nameOf(0, l), right: nameOf(1, r), usage })
+    items.push({ name: l.name, differs, left: nameOf(0, l), right: nameOf(1, r), usage })
   }
   return { total, items }
 }
