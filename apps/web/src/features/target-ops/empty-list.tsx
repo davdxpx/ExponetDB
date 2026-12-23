@@ -1,22 +1,25 @@
 import { ListChecks } from '@exponetdb/icons'
 import { Button } from '@exponetdb/ui'
-import { EmptyState, type HeadingLevel } from '@exponetdb/ui-patterns'
+import { EmptyState, type HeadingLevel, ObservedTime } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 
 /**
- * A list that was read and holds nothing. The title says what there is none of; the line below it
- * says that a read succeeded (an older one under the banner of an old value), so it is never mistaken for a read that failed. The mark is
- * neutral: an empty list is a fact, not a good state. With `onReset` the filters left nothing,
- * and the way back stands below.
+ * A list that was read and holds nothing. The title says what there is none of, the line below it
+ * when the list was read, so it is never mistaken for a read that failed. The mark is neutral: an
+ * empty list is a fact, not a good state. With `onReset` the filters left nothing, and the way
+ * back stands below.
  */
 export function EmptyList({
   title,
+  checkedAt,
   onReset,
   headingLevel = 3,
   name,
 }: {
   readonly title: string
+  /** When the list was read (ISO 8601): the last read that succeeded. */
+  readonly checkedAt: string
   readonly onReset?: () => void
   readonly headingLevel?: HeadingLevel
   /** `data-empty`, for tests that name the list. */
@@ -28,7 +31,11 @@ export function EmptyList({
         icon={ListChecks}
         iconClassName="text-foreground-lighter"
         title={title}
-        description={t(onReset === undefined ? 'emptyList.read' : 'emptyList.filtered')}
+        description={
+          <>
+            {t('emptyList.read')} <ObservedTime observedAt={checkedAt} />
+          </>
+        }
         headingLevel={headingLevel}
       >
         {onReset === undefined ? null : (

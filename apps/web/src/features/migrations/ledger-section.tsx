@@ -124,7 +124,11 @@ export function PendingSection({ target }: { readonly target: Target }): ReactNo
         permission="migrations.read"
         ready={(status) => (
           <div className="flex flex-col gap-6">
-            <PendingBlock pending={status.pending} context={context} />
+            <PendingBlock
+              pending={status.pending}
+              checkedAt={status.observedAt}
+              context={context}
+            />
             <DiscardedBlock discarded={status.discarded ?? []} />
           </div>
         )}
@@ -237,7 +241,7 @@ function LedgerBody({
         />
       )}
       {status.applied.length === 0 ? (
-        <EmptyList title={t('migrations.ledger.empty')} />
+        <EmptyList title={t('migrations.ledger.empty')} checkedAt={status.observedAt} />
       ) : (
         <History entries={status.applied} context={context} search={search} change={change} />
       )}
@@ -685,9 +689,12 @@ const PENDING_PAGE_SIZE = 50
 
 function PendingBlock({
   pending,
+  checkedAt,
   context,
 }: {
   readonly pending: MigrationStatus['pending']
+  /** When the ledger was read. */
+  readonly checkedAt: string
   readonly context: LedgerContext
 }): ReactNode {
   const plannable = pending.filter((bundle) => isMigrationId(bundle.migrationId))
@@ -710,7 +717,7 @@ function PendingBlock({
         {discarded}
       </p>
       {pending.length === 0 ? (
-        <EmptyList title={t('migrations.pending.empty')} />
+        <EmptyList title={t('migrations.pending.empty')} checkedAt={checkedAt} />
       ) : (
         <>
           <Table>

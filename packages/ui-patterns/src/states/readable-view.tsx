@@ -36,8 +36,8 @@ export interface ReadableViewProps<T> {
    */
   empty?: {
     readonly isEmpty: (value: T) => boolean
-    /** Default: an `EmptyState` saying the read found nothing. */
-    readonly content?: ReactNode
+    /** Default: an `EmptyState` saying the read found nothing. A function gets the read's time. */
+    readonly content?: ReactNode | ((meta: ReadMeta) => ReactNode)
   }
   /** The skeleton, shaped like the final layout. Default: a few text lines. */
   loading?: ReactNode
@@ -81,8 +81,9 @@ export function ReadableView<T>({
 }: ReadableViewProps<T>): ReactNode {
   const body = (value: T, meta: ReadMeta, mayBeEmpty: boolean): ReactNode => {
     if (mayBeEmpty && empty?.isEmpty(value) === true) {
+      const content = typeof empty.content === 'function' ? empty.content(meta) : empty.content
       return (
-        empty.content ?? (
+        content ?? (
           <EmptyState
             title="Nothing to show"
             description={

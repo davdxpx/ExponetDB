@@ -4,8 +4,8 @@ import {
   conditionDetails,
   conditionGroup,
   gapCauseKey,
-  historyBreakdown,
   historyPoints,
+  historyTotals,
   incidentGroups,
   SERIES_KEYS,
   worstOf,
@@ -157,9 +157,8 @@ describe('the rest of the history model', () => {
     expect(worstOf(historyFixture({ buckets: [] }))).toBeNull()
   })
 
-  it('sums the samples of every state in one bar', () => {
-    const [bar] = historyBreakdown(historyFixture(), 'All')
-    expect(bar?.values).toMatchObject({ healthy: 55, degraded: 5, unknown: 0 })
+  it('sums the samples of every state ', () => {
+    expect(historyTotals(historyFixture())).toMatchObject({ healthy: 55, degraded: 5, unknown: 0 })
   })
 
   it('has words for the three causes and a fallback', () => {

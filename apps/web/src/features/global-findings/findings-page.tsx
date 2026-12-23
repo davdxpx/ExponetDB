@@ -143,9 +143,10 @@ export function GlobalFindingsPage({
           missing={(value) => (value.more ? [t('globalFindings.more')] : undefined)}
           empty={{
             isEmpty: (value) => value.items.length === 0,
-            content: (
+            content: (meta) => (
               <EmptyList
                 name="findings"
+                checkedAt={meta.observedAt}
                 headingLevel={2}
                 title={t(unfiltered ? 'globalFindings.empty' : 'globalFindings.emptyFiltered')}
                 {...(unfiltered ? {} : { onReset: reset })}

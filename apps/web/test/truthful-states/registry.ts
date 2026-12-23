@@ -276,6 +276,12 @@ export const COVERAGE: Record<string, Coverage> = {
     ],
   },
   'src/features/target-overview/activity-blocks.tsx': { tests: OVERVIEW },
+  'src/features/target-overview/answer.tsx': {
+    tests: ['target-overview/answer.test.ts', 'target-overview/hero.test.tsx'],
+  },
+  'src/features/target-overview/hero.tsx': {
+    tests: ['target-overview/answer.test.ts', 'target-overview/hero.test.tsx'],
+  },
   'src/features/target-overview/capacity-row.tsx': {
     tests: ['target-overview/capacity.test.tsx'],
     exempt: {

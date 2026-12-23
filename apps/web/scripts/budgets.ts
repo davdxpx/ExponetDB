@@ -62,6 +62,7 @@ export const BUDGETS: Budgets = {
     // banner copy (BG-UI, `breakGlassShell`) and the credentials hand-over copy (DBX).
     'catalog-app': 40_000,
     'catalog-changes': 10_000, // plans, operations, error codes: 8.3 kB
+    // Until 2026-12-23 with the overview, which now has `catalog-overview`; 16.8 kB without it.
     'catalog-data': 23_000, // schema, SQL, overview, connections, migrations: 19.6 kB
     'catalog-ops': 13_000, // backups, restores, infrastructure plans: 11.2 kB
     // The Performance pages of a target, 2.5 kB. Part of `catalog-ops` until 2026-12-23, when the
@@ -72,6 +73,9 @@ export const BUDGETS: Budgets = {
     // The break-glass pages: grants, activation, review, the inbox (BG-UI's page-only copy,
     // `breakGlass`): 4.2 kB on 2026-12-06. Its banner copy is in `catalog-app`.
     'catalog-break-glass': 5_000,
+    // The first page of a database and its history. Part of `catalog-data` until 2026-12-23, when
+    // the history and the new overview took that chunk to its ceiling: 5.8 kB, plus 15 percent.
+    'catalog-overview': 7_000,
   },
 }
 

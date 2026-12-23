@@ -5,6 +5,7 @@ import {
   formatCount,
   LinkCard,
   ObservedTime,
+  type Readable,
   TierChip,
   UntrustedName,
   useLinkComponent,
@@ -14,13 +15,17 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { clusterPath } from '../infrastructure/model.ts'
 import { lifecycleLabelKey } from '../target/environments.ts'
 import type { TargetRoute } from '../target/params.ts'
+import type { TargetHealth } from '../target/queries.ts'
 import { useTargetHref } from '../target-ops/links.ts'
 import { TargetBackupFact } from '../wave9/target-backup-fact.tsx'
+import { TargetAnswer } from './answer.tsx'
 import { useLedgerSummary } from './ledger-summary.ts'
+import type { Findings } from './queries.ts'
 
 /**
  * The top of a target's overview, as Studio's project home has one but in ExponetDB's model:
- * on the left who the target is (its path, tier and lifecycle) and the few facts a person asks
+ * on the left who the target is (its path, tier and lifecycle), whether it is all right in one
+ * sentence (`TargetAnswer`) and the few facts a person asks
  * first, each a link where it has a page (migrations, findings); on the right where it runs,
  * drawn as the layers the registry records (server, cluster, this database) and a link to the
  * cluster. Only recorded facts are drawn: no region, size or capacity the registry does not
@@ -30,9 +35,13 @@ import { useLedgerSummary } from './ledger-summary.ts'
 export function TargetHero({
   target,
   route,
+  health,
+  findings,
 }: {
   readonly target: Target
   readonly route: TargetRoute
+  readonly health: Readable<TargetHealth>
+  readonly findings: Readable<Findings>
 }): ReactNode {
   const lifecycle = lifecycleLabelKey(target.state)
   return (
@@ -56,6 +65,7 @@ export function TargetHero({
             )}
           </h2>
         </div>
+        <TargetAnswer health={health} findings={findings} />
         <Facts target={target} path={route.path} />
       </div>
       <Topology target={target} className="lg:col-span-2" />
