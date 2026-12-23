@@ -269,7 +269,7 @@ export const LINT_RULES = {
     'lock_held_across_slow_statement',
     'warn',
     'prod_large',
-    'A statement takes ACCESS EXCLUSIVE or SHARE ROW EXCLUSIVE on a table and a later, slower statement of the same transactional bundle (a backfill, a validation, an index build) runs while it is held until COMMIT.',
+    'A statement takes ACCESS EXCLUSIVE or SHARE ROW EXCLUSIVE (or LOCK TABLE SHARE or EXCLUSIVE) on a table and a later, slower statement of the same transactional bundle (a backfill, a validation, an index build) runs while it is held until COMMIT.',
     'Split the bundle: take the lock in one migration and run the slow statement in the next, or use the non-blocking form (NOT VALID then VALIDATE, CREATE INDEX CONCURRENTLY, batched backfill).',
   ),
   type_change_rewrite: rule(

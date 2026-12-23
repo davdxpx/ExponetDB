@@ -256,8 +256,9 @@ export class LiveTables {
   /** Ends the emptiness of every table the statement can have written to. */
   #noteWrites(s: StatementFacts, searchPath: readonly string[], uncertain: boolean): void {
     if (s.type === 'CreateTrigStmt' || s.type === 'RuleStmt') this.#writesSpread = true
+    // LOCK TABLE takes the mode of a write and writes nothing.
     const written = s.locks
-      .filter((l) => l.mode === 'ROW EXCLUSIVE')
+      .filter((l) => l.mode === 'ROW EXCLUSIVE' && s.type !== 'LockStmt')
       .map((l) => {
         const on = lockedRelation(l.on)
         return on === null ? null : this.id(on, searchPath)

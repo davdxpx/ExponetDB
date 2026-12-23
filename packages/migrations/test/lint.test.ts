@@ -594,6 +594,35 @@ describe('an exclusive lock held across a slow statement (VC-032)', () => {
     expect(finding(r, 'lock_held_across_slow_statement')?.message).toContain('public.lead')
   })
 
+  it('counts what LOCK TABLE names: every mode that keeps writers out, and no other', () => {
+    const held = (mode: string) =>
+      finding(
+        lint([bundle({ up: `LOCK TABLE public.lead${mode};\n${validate}` })], { catalog: large }),
+        'lock_held_across_slow_statement',
+      )?.blocking
+    for (const mode of [
+      '',
+      ...['SHARE', 'SHARE ROW EXCLUSIVE', 'EXCLUSIVE', 'ACCESS EXCLUSIVE'].map(
+        (m) => ` IN ${m} MODE`,
+      ),
+    ])
+      expect(held(mode), mode).toBe(true)
+    for (const mode of ['ACCESS SHARE', 'ROW SHARE', 'ROW EXCLUSIVE', 'SHARE UPDATE EXCLUSIVE'])
+      expect(held(` IN ${mode} MODE`), mode).toBeUndefined()
+  })
+
+  it('does not count a storage parameter that neither readers nor writers wait for', () => {
+    const after = (parameter: string) =>
+      finding(
+        lint([bundle({ up: `ALTER TABLE public.lead SET (${parameter});\n${backfill}` })], {
+          catalog: large,
+        }),
+        'lock_held_across_slow_statement',
+      )
+    expect(after('fillfactor = 90')).toBeUndefined()
+    expect(after('fillfactor = 90, user_catalog_table = true')).toBeDefined()
+  })
+
   it('stays clean when the statements are split into bundles, or the table is small', () => {
     expect(
       finding(
