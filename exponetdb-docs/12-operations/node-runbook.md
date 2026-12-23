@@ -69,6 +69,36 @@ As root on the host:
    `exponetdb-node version` prints the version and the commit it was built
    from.
 
+   **The layout for updates** ([ADR-0042 §1](../01-architecture/adr/0042-agent-updates-through-exponetdb.md)).
+   From layout 2 on (`layout` in the release's manifest) the package can put
+   itself into one directory per version with fixed links, in place of the
+   lines above that copy binaries, units and the runbook. The lines for
+   `sysusers.d`, `tmpfiles.d` and `/etc/exponetdb-node` stay. Files copied
+   earlier are replaced by links and not kept: have the package of the installed
+   version at hand before you start. In the unpacked archive:
+
+   ```sh
+   systemctl stop exponetdb-node.service exponetdb-node-helper.socket exponetdb-node-helper.service
+   ./exponetdb-node-helper-<version>-linux-amd64 install --from "$PWD" \
+     --manifest ../exponetdb-node-<version>.manifest.json \
+     --signature ../exponetdb-node-<version>.manifest.json.sig
+   systemctl start exponetdb-node-helper.socket exponetdb-node.service
+   ```
+
+   `--enable` also makes the agent and the socket start at boot; without it a
+   host keeps what it had. Leave `--signature` out for a release without one.
+   The command can be repeated after any interruption, and it replaces damaged
+   files of the same version. The way back by hand is the same command from the
+   unpacked package of the earlier version, if that has layout 2 too; to a
+   package without it, stop the units, remove
+   `/etc/systemd/system/exponetdb-node*` and the links to them in
+   `/etc/systemd/system/*.wants/`, copy as above (`install` replaces a link, it
+   does not write through it) and enable the units as in §3.
+   In this layout do not use `systemctl enable` or `disable` for these units
+   (use `--enable` here and plain `systemctl start` in §3) and do not copy files
+   over the links: that breaks them. **[PLANNED]** ExponetDB does not order updates
+   yet; until it does, the layout changes nothing else.
+
 2. PostgreSQL, for each cluster the agent manages (as `postgres`):
 
    ```sql
@@ -161,6 +191,9 @@ As root on the host:
    ```sh
    systemctl enable --now exponetdb-node-helper.socket exponetdb-node.service
    ```
+
+   In the layout for updates (§2) the boot links come from `install --enable`;
+   start with `systemctl start exponetdb-node-helper.socket exponetdb-node.service`.
 
    The helper's first start creates its effect ledger
    (`/var/lib/exponetdb-node-helper/effects.log`) and records that in
