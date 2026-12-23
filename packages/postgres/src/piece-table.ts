@@ -1,5 +1,5 @@
 import { lockedRelation, lockName } from './parser/lock-name.ts'
-import type { PieceForm, PieceTable } from './parser/pieces.ts'
+import type { PieceForm, PieceTable, PieceTrigger } from './parser/pieces.ts'
 import type { RelationLinks } from './parser/relation-links.ts'
 import type { CatalogReader } from './session.ts'
 import { sql } from './sql.ts'
@@ -43,7 +43,9 @@ const FIRED = sql`WITH asked AS (
   SELECT r.schema, r.name, r.command, r.columns
     FROM pg_catalog.json_to_recordset($1::json) AS r(schema text, name text, command text, columns text[]))
 SELECT 'trigger' AS kind, n.nspname::text AS schema, c.relname::text AS relation, t.tgname::text AS name,
-       pg_catalog.pg_get_triggerdef(t.oid) AS text, (t.tgtype & 1) <> 0 AS per_row, (t.tgtype & 2) <> 0 AS before,
+       pg_catalog.pg_get_triggerdef(t.oid) AS text, (t.tgtype & 1) <> 0 AND t.tgnewtable IS NULL AND t.tgoldtable IS NULL AS per_row,
+       CASE WHEN t.tginitdeferred THEN 'deferred' WHEN (t.tgtype & 2) <> 0 THEN 'row' ELSE 'end' END AS phase,
+       p.provolatile <> 'v' AS frozen,
        fn.nspname::text AS function_schema, p.proname::text AS function_name
   FROM asked a
   JOIN pg_catalog.pg_namespace n ON n.nspname = a.schema
@@ -57,7 +59,7 @@ SELECT 'trigger' AS kind, n.nspname::text AS schema, c.relname::text AS relation
          SELECT FROM pg_catalog.pg_attribute x
           WHERE x.attrelid = c.oid AND x.attnum = ANY (t.tgattr::int2[]) AND x.attname = ANY (a.columns)))
 UNION ALL
-SELECT 'rule', n.nspname::text, c.relname::text, w.rulename::text, NULL, false, false, NULL, NULL
+SELECT 'rule', n.nspname::text, c.relname::text, w.rulename::text, NULL, false, 'row', false, NULL, NULL
   FROM asked a
   JOIN pg_catalog.pg_namespace n ON n.nspname = a.schema
   JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = a.name
@@ -203,7 +205,13 @@ export async function pieceTable(
       ? null
       : { schema: r.text('function_schema'), name: r.text('function_name') },
     perRow: r.bool('per_row'),
-    before: r.bool('before'),
+    // Behind a foreign key everything runs for one row after the other, at the end.
+    phase:
+      r.text('phase') === 'row' &&
+      (r.text('schema') !== at.schema || r.text('relation') !== at.name)
+        ? 'end'
+        : (r.text('phase') as PieceTrigger['phase']),
+    frozen: r.bool('frozen'),
   }))
   return {
     ...at,

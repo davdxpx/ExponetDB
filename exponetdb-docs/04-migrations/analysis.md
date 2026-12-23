@@ -503,11 +503,14 @@ planning (`packages/postgres/src/piece-table.ts`), and an offline lint says that
   cascading foreign key) are judged like stored code (§2): not proven quiet is refused. So are the defaults of
   columns set to `DEFAULT`.
 - **What it reads.** The statement, and quiet code, are refused too when they read a table that the change itself
-  changes: its own table, one a foreign key carries it on to, or one its triggers add rows to. A trigger that runs after the
-  change may read what triggers like it add: it sees the same however the table is cut. Functions
+  changes: its own table, one a foreign key carries it on to, or one its triggers add rows to. A trigger may read what
+  triggers that run at the same time as itself add (all before the change, or all at its end): it sees the same however the table is cut.
+  A condition such as `NOT EXISTS` on a table whose rows a foreign key deletes along is refused too, although most of them would be
+  safe: nothing here can tell. Functions
   and views are followed however far they lead. Which expression sets off a cast, an operator or
   the check of a domain is not followed: one of them that reads such a table is enough.
-- **Row security** that holds for the execution role is refused: PostgreSQL would refuse every piece.
+- **Row security** that holds for the execution role is refused: PostgreSQL would refuse every piece. Row security of a table that is
+  only read is not looked at; there the first piece fails and changes nothing.
 - **Not refused, only told:** the current time (`now()`), which moves on from piece to piece. **Not noticed:** a trigger that gives
   a row another key (the test in the statement still keeps such a row from being changed twice), or that changes a column a
   foreign key points at, which the statement does not set.
