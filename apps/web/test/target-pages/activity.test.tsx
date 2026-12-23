@@ -212,6 +212,9 @@ describe('the activity page', () => {
       { timeout: 15_000 },
     )
     expect(once.textContent).not.toMatch(/Changes:|Problems:|Health:/)
+    const reason = once.querySelector('p')?.textContent ?? ''
+    expect(reason).not.toBe('')
+    expect(once.textContent?.split(reason)).toHaveLength(2)
     expect(once).toHaveTextContent('Error code INTERNAL_ERROR')
     cleanup()
     w.fail('GET', HEALTH, 403, 'PERMISSION_DENIED')

@@ -311,7 +311,10 @@ function readableOf(
     const same = errors.every((e) => e.code === error.code && e.message === error.message)
     return {
       state: 'failed',
-      error: same ? error : { code: error.code, message: missing.join('\n') },
+      // Its details only when they are the same too: a wait of one part is not that of all.
+      error: errors.every((e) => JSON.stringify(e) === JSON.stringify(error))
+        ? error
+        : { code: error.code, message: same ? error.message : missing.join('\n') },
     }
   }
   const observedAt = new Date(
