@@ -1888,6 +1888,44 @@ describe('backups through REST, the worker and a simulated node', () => {
       409,
       'PLAN_STALE',
     ])
+    // The archive went on under another timeline (a promotion, a switch to a restored copy): a plan
+    // to its end is stale, and a new one from the same backup is refused with what to do instead.
+    const planned = await plan()
+    const known = (n: number | null) =>
+      db.asSuperuser((c) =>
+        c.query('UPDATE backups.catalog SET timeline = $2 WHERE repository_id = $1', [
+          repositoryId,
+          n,
+        ]),
+      )
+    await known(null)
+    const plannedUnknown = await plan()
+    await known(1)
+    const timeline = (n: number) =>
+      db.asSuperuser((c) =>
+        c.query(
+          `UPDATE backups.wal_coverage SET max_segment = lpad($2::text, 8, '0') || substr(max_segment, 9)
+            WHERE repository_id = $1`,
+          [repositoryId, n],
+        ),
+      )
+    await timeline(3)
+    const changed = await owner.browser.call('POST', `/api/v1/plans/${planned}/apply`, {})
+    expect([changed.status, changed.body?.code]).toEqual([409, 'PLAN_STALE'])
+    expect(JSON.stringify(changed.body.details)).toContain('"timeline"')
+    const unknown = await owner.browser.call('POST', `/api/v1/plans/${plannedUnknown}/apply`, {})
+    expect([unknown.status, unknown.body?.code]).toEqual([409, 'PLAN_STALE'])
+    expect(JSON.stringify(unknown.body.details)).toContain('"timeline"')
+    const older = await owner.browser.call('POST', `/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId,
+      selection: { kind: 'latest' },
+    })
+    expect([older.status, older.body?.details?.reason]).toEqual([
+      409,
+      'backup_before_timeline_change',
+    ])
+    expect(older.body.remediation).toContain('take a new full backup')
+    await timeline(1)
     // Started by the earlier release (whose bindings knew no census), finished by this one.
     const running = await plan()
     await uncounted(running)

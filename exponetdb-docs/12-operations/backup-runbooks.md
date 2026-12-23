@@ -219,6 +219,29 @@ which come from the owner-held offline copy
 ([`../08-auth-and-security/secrets.md`](../08-auth-and-security/secrets.md)).
 The script restores into an empty `TARGET_DIR` and refuses a non-empty one.
 
+**[DECIDED]** (2026-12-23, ADR-0047 §6) The pgBackRest script compares the
+timeline of the backup with the highest one in the archive. When they differ,
+it stops before it restores, lists the backups and asks; answer and run it
+again:
+
+- `BACKUP_SET=<label>`: a backup of the timeline the server went on with. The
+  right answer whenever there is one before the point you want.
+- `TIMELINE=<number>` of the server, from an older backup. The script checks
+  that the archive holds the history file and the WAL segment of every change
+  on the way, and starts nothing otherwise. When WAL before the change is missing,
+  the replay never reaches the wanted timeline: the script stops the cluster and
+  says so. If it cannot read the timeline any more, it says that and leaves the
+  cluster running. WAL missing after the change ends the replay early: compare the
+  position it prints.
+- `TIMELINE=<number>` of the backup itself: the history before the change, or
+  a server that never changed while a copy archived into the repository too.
+
+With `time` or `lsn` and backups of several timelines or database versions it
+needs `BACKUP_SET`. A lab test shows the wrong result of the engine alone and
+the answers of the script
+(`packages/backups/test/runbook-history.lab.test.ts`). A script filed before
+this change does not ask: download it again.
+
 **[DECIDED]** (verification campaign fix VC-059, 2026-11-02) The restic
 (logical) script creates the roles before it restores a database: it applies
 the snapshot's `globals*.sql` (`pg_dumpall --globals-only --no-role-passwords`)

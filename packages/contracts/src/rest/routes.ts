@@ -846,6 +846,8 @@ export const ROUTES = [
       kind: z.string().max(64).optional(),
       state: OperationStateSchema.optional(),
       actor: z.enum(['self', 'any']).optional(),
+      // Additive: without the backup list reads the system starts by itself every few minutes.
+      routine: z.enum(['exclude']).optional(),
       // Maturation AGT, additive: the operation of one plan (at most one).
       planId: PlanIdSchema.optional(),
       // Maturation AGT (UXT-5 F7), additive: the operations requested through one client.
