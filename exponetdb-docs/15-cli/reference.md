@@ -95,6 +95,7 @@ exit codes are in [`README.md`](./README.md).
 | [`node postgres extensions`](#node-postgres-extensions) | remote | plan | Plan extension steps (from --file). |
 | [`node postgres tls`](#node-postgres-tls) | remote | plan | Plan rotating the server TLS certificate (from --file: names and validity). |
 | [`node job-keys`](#node-job-keys) | remote | plan | Plan adding or retiring job-signing keys a node trusts. |
+| [`node update-agent`](#node-update-agent) | remote | plan | Plan updating the agent of a node to the release this Control Plane carries. |
 | [`node revoke`](#node-revoke) | remote | plan | Plan revoking a node (the gateway refuses it at its next request). |
 | [`node decommission`](#node-decommission) | remote | plan | Plan decommissioning a node. |
 | [`node enrollment create`](#node-enrollment-create) | remote | mutation | Enroll a node for a server: plan, apply, reveal the token once into a new private file. |
@@ -176,6 +177,7 @@ exit codes are in [`README.md`](./README.md).
 | [`backup ownership`](#backup-ownership) | remote | plan | Plan what ExponetDB may do with an adopted repository (adopted_runs: start runs with the host configuration). |
 | [`backup retire-repository`](#backup-retire-repository) | remote | plan | Plan retiring a backup repository record: it is no longer observed or used; nothing in storage is deleted. |
 | [`backup attest-offline-key`](#backup-attest-offline-key) | remote | plan | Plan a person's attestation that an offline copy of a backup repository's key exists (an attestation, not a proof). |
+| [`backup record-check`](#backup-record-check) | remote | plan | Plan the record of a check you made by hand: the deletion lock or the encryption sub-keys of a backup repository. |
 | [`backup policy set`](#backup-policy-set) | remote | plan | Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication). |
 | [`backup refresh`](#backup-refresh) | remote | mutation | Read the engine catalog of every observed repository of a cluster through its node into the mirror. |
 | [`backup run`](#backup-run) | remote | plan | Plan a backup run into one repository (refused unless backup execution is activated and the repository allows runs). |
@@ -1729,6 +1731,26 @@ Runs: against the server; effect: plan; action: `node.config.update.plan`; scope
 | `--no-wait` | With --apply: return once the server accepted the operation. |
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
 
+### node update-agent
+
+Plan updating the agent of a node to the release this Control Plane carries.
+
+The host switches, waits up to 15 minutes for the confirmation ExponetDB sends once the new version answers, and returns to the installed version without it. An update that returns takes longer than the default wait: use --timeout-wait 40m with --apply to see its end.
+
+```text
+exponetdb node update-agent <node> [flags]
+```
+
+Runs: against the server; effect: plan; action: `node.agent.update.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `node` (required) | The node id. |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
 ### node revoke
 
 Plan revoking a node (the gateway refuses it at its next request).
@@ -3228,6 +3250,34 @@ Runs: against the server; effect: plan; action: `backup.repository.attest_offlin
 exponetdb backup attest-offline-key bkr_01J… --statement "Passphrase in the password manager, checked 2026-11-07"
 ```
 
+### backup record-check
+
+Plan the record of a check you made by hand: the deletion lock or the encryption sub-keys of a backup repository.
+
+High: a person applies it with a fresh re-authentication, and a production repository also needs an approval. Record a failed check too. The newest record counts; a lock is checked again within a year. ExponetDB reads no key and touches nothing in the bucket.
+
+```text
+exponetdb backup record-check <repository> [flags]
+```
+
+Runs: against the server; effect: plan; action: `backup.repository.record_check.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `repository` (required) | A backup repository id (bkr_…). |
+| `--subject <deletion_lock\|encryption_subkeys>` | deletion_lock: deleting and overwriting a protected object with the credential of the host were refused, rewriting backup.info was accepted, and that credential cannot change or bypass the lock; encryption_subkeys: the check published with pgBackRest 2.59.3. (required) |
+| `--outcome <passed\|failed>` | What the check showed. A check of the sub-keys that was not possible is recorded as failed. (required) |
+| `--checked-at <time>` | When it was made, with its zone, like 2026-11-04T21:15:00Z. (required) |
+| `--observed <text>` | What you did and saw. Everybody who may read the backups sees it: name no bucket or address, never a key. (required) |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
+```sh
+exponetdb backup record-check bkr_01J… --subject deletion_lock --outcome passed --checked-at 2026-11-04T21:15:00Z --observed "Delete and overwrite of a WAL file refused with the host key, backup.info rewritten"
+```
+
 ### backup policy set
 
 Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication).
@@ -3296,7 +3346,7 @@ Runs: against the server; effect: plan; action: `backup.run.plan`; scopes: `back
 
 Verify one backup with the engine’s verify command; its files count as checked only after the run passed.
 
-An inline operation (low). Waits by default; exit 0 only when the verify passed.
+An inline operation (low). A check of this backup that is already open is followed instead of a second one. Waits by default; exit 0 only when the verify passed.
 
 ```text
 exponetdb backup verify <cluster> <backup> [flags]

@@ -6,6 +6,7 @@ import {
   ClusterIdSchema,
   DrillIdSchema,
   EngineRunIdSchema,
+  IdentityIdSchema,
   MigrationIdSchema,
   NodeIdSchema,
   OperationIdSchema,
@@ -172,6 +173,30 @@ export const CatalogReadReasonSchema = z
       'Why the last catalog read is not complete; backups_over_limit and wal_gaps_over_limit: the node agent is older and answers with a capped list (update it).',
   })
 
+/** What a person checks by hand, because ExponetDB reads no key and deletes nothing to try it. */
+export const RepositoryCheckSubjectSchema = z.enum(['deletion_lock', 'encryption_subkeys'])
+
+export const RepositoryCheckSchema = z
+  .object({
+    subject: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{0,63}$/)
+      .meta({ 'x-extensible-enum': RepositoryCheckSubjectSchema.options }),
+    outcome: z.enum(['passed', 'failed']),
+    observed: untrustedText(500, 'What the person saw, in their words.'),
+    checkedAt: TimestampSchema,
+    recordedAt: TimestampSchema,
+    recordedBy: z.object({
+      identityId: IdentityIdSchema,
+      name: untrustedText(200, 'The name of the person who recorded it.').nullable(),
+    }),
+    operationId: OperationIdSchema,
+  })
+  .meta({
+    id: 'BackupRepositoryCheck',
+    description: "A person's record of a check made by hand (an attestation with its evidence).",
+  })
+
 export const BackupRepositorySchema = z
   .object({
     id: BackupRepositoryIdSchema,
@@ -219,6 +244,8 @@ export const BackupRepositorySchema = z
       })
       .nullable()
       .meta({ description: 'The last catalog reconciliation; null before the first.' }),
+    /** Additive: the newest record of each check made by hand. */
+    checks: z.array(RepositoryCheckSchema).max(8).optional(),
     createdAt: TimestampSchema,
     retiredAt: TimestampSchema.nullable(),
   })
@@ -338,6 +365,38 @@ export const BackupRepositoryOfflineKeyAttestRequestSchema = z
       "A person's statement that an offline copy of the repository's key exists (an attestation, not a proof; ADR-0036 §4). ExponetDB reads no key and nothing in the bucket or on the host.",
   })
 
+export const BackupRepositoryCheckRequestSchema = z
+  .strictObject({
+    subject: RepositoryCheckSubjectSchema.meta({
+      description:
+        "deletion_lock: with the host's own storage credential, deleting and overwriting a protected object were both refused, rewriting backup.info was accepted, and the credential cannot change the lock or bypass it. encryption_subkeys: the check pgBackRest publishes with release 2.59.3 found no weak sub-key.",
+    }),
+    outcome: z.enum(['passed', 'failed']).meta({
+      description:
+        'failed: an object could be deleted or overwritten, or a sub-key is weak or could not be checked.',
+    }),
+    checkedAt: TimestampSchema.meta({ description: 'When the check was made; not in the future.' }),
+    // Kept for good in the record, the plan and the append-only audit: a pasted key is refused.
+    observed: z
+      .string()
+      .min(1)
+      .max(500)
+      .regex(/\S/)
+      .refine((s) => !looksLikeKey(s), {
+        message: 'looks like a key or passphrase: say what was seen, never the key',
+      })
+      .meta({
+        untrusted: true,
+        description:
+          'What was done and seen, for example that the provider refused to delete a WAL file. Everybody who may read the backups or the plan sees it: name no bucket or address. Never a key: a run of 32 or more letters, digits and +/=_- with both letters and digits is refused as key-like.',
+      }),
+  })
+  .meta({
+    id: 'BackupRepositoryCheckRequest',
+    description:
+      'Record a check of a backup repository a person made by hand (ADR-0036 §2 and §5). ExponetDB reads no key and touches nothing in the bucket or on the host.',
+  })
+
 // ----- policies -----
 
 /** A five-field cron expression of digits, `*`, `,`, `-` and `/` only (UTC). */
@@ -404,6 +463,27 @@ export const BackupPolicyViewSchema = z
 
 export const BackupKindSchema = z.enum(['full', 'differential', 'incremental', 'logical'])
 
+/** The newest check of a backup's files, also one that still waits or runs. */
+export const BackupCheckSchema = z.object({
+  operationId: OperationIdSchema,
+  state: z.string().meta({
+    'x-extensible-enum': [
+      'waiting',
+      'running',
+      'needs_attention',
+      'passed',
+      'failed',
+      'not_finished',
+    ],
+    description:
+      'failed: the backup was read and a problem was found. not_finished: the check ended without an answer and says nothing about the backup. needs_attention: whether it still runs is not known; a person decides.',
+  }),
+  reason: z.string().max(64).nullable().meta({ description: 'Code, for failed and not_finished.' }),
+  requestedAt: TimestampSchema,
+  startedAt: TimestampSchema.nullable(),
+  finishedAt: TimestampSchema.nullable(),
+})
+
 /** A backup as the engine's catalog lists it, mirrored with ExponetDB facts (C-32). */
 export const BackupEntrySchema = z
   .object({
@@ -439,6 +519,8 @@ export const BackupEntrySchema = z
       })
       .meta({ description: 'passed: a drill restored it and counted its rows.' })
       .optional(),
+    /** Additive: absent when no check was asked for in the last 30 days. `verification` keeps the last run that ended by itself: `failed` also when it could not read the backup; a lost or canceled run changes nothing there. */
+    latestCheck: BackupCheckSchema.optional(),
     divergence: z.enum(['none', 'missing_in_engine']).meta({
       description: 'missing_in_engine: the engine no longer lists it; never counts as protection.',
     }),
@@ -493,8 +575,13 @@ export const ProtectionReasonSchema = z
       'lock_not_proven',
       'offline_key_unconfirmed',
       'engine_advisory',
+      // The sub-keys of an encrypted stanza were not checked, or a person found a weak one or could not check them.
+      'subkey_check_missing',
+      'subkeys_weak',
+      // The provider has no lock, or a recorded check could delete or overwrite an object.
+      'lock_ineffective',
       'not_off_host',
-      // Wave 9 Part B review (A-4): the archive's range is listed, not proven segment by segment.
+      // The archive is listed without a gap, but nothing read all of it (review A-4).
       'wal_continuity_unproven',
     ],
   })
@@ -1063,6 +1150,7 @@ export const RestoreRunbookSchema = z
 
 export type BackupRepository = z.infer<typeof BackupRepositorySchema>
 export type BackupEntry = z.infer<typeof BackupEntrySchema>
+export type BackupCheck = z.infer<typeof BackupCheckSchema>
 export type WalCoverage = z.infer<typeof WalCoverageSchema>
 export type EngineRun = z.infer<typeof EngineRunSchema>
 export type Restore = z.infer<typeof RestoreSchema>
@@ -1072,6 +1160,7 @@ export type BackupRepositoryOwnershipRequest = z.infer<
   typeof BackupRepositoryOwnershipRequestSchema
 >
 export type BackupRepositoryRetireRequest = z.infer<typeof BackupRepositoryRetireRequestSchema>
+export type BackupRepositoryCheckRequest = z.infer<typeof BackupRepositoryCheckRequestSchema>
 export type BackupRepositoryOfflineKeyAttestRequest = z.infer<
   typeof BackupRepositoryOfflineKeyAttestRequestSchema
 >

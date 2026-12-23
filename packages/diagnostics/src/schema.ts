@@ -15,6 +15,7 @@ import {
   type CanonicalEntry,
   diffDocuments,
   fingerprintOf,
+  type ManagedScope,
   securityRelevant,
   sql,
   type TargetRow,
@@ -43,8 +44,8 @@ import {
  * target's current generation, with its source and time. A document taken
  * within the last {@link SCHEMA_REUSE_MS} with the project's current scope
  * is reused (`cached`); otherwise a live snapshot is taken and stored
- * (`live`). The fingerprint read is always live. A schema that could not be
- * read completely says so (`complete: false` and the visibility report);
+ * (`live`), once for everybody who asks while it is under way. The fingerprint
+ * read is always live. A schema that could not be read completely says so (`complete: false` and the visibility report);
  * a failed read is an error, never an empty schema.
  *
  * Object names are untrusted catalog text: they are returned as data,
@@ -66,7 +67,19 @@ function readable(target: TargetRecord): void {
   }
 }
 
-/** The target's schema now, or as observed within `maxAgeMs` (0: always live). */
+/** The live reads under way, by the store they are kept in and what they read. */
+const underWay = new WeakMap<
+  SnapshotDeps['store'],
+  Map<string, { readonly since: number; readonly read: Promise<CurrentSchema> }>
+>()
+
+/**
+ * The target's schema now, or as observed within `maxAgeMs` (0: always live). Pages ask for several
+ * views at once: whoever may reuse a stored read also takes the result of one that is under way, so
+ * the catalog is read once, as a rule, and one snapshot is stored. Nobody who waits can end it for
+ * the others. An always live read never does, because the other one may have begun before a change
+ * that its caller just made.
+ */
 export async function currentSchema(
   deps: SnapshotDeps,
   target: TargetRecord,
@@ -83,6 +96,25 @@ export async function currentSchema(
       }
     }
   }
+  const reads = underWay.get(deps.store) ?? new Map()
+  underWay.set(deps.store, reads)
+  const what = JSON.stringify([target.targetId, target.generation, target.placement, scope])
+  const other = reads.get(what)
+  if (other !== undefined && performance.now() - other.since < maxAgeMs) return other.read
+  const mine = { since: performance.now(), read: readSchema(deps, target, scope) }
+  reads.set(what, mine)
+  try {
+    return await mine.read
+  } finally {
+    if (reads.get(what) === mine) reads.delete(what)
+  }
+}
+
+async function readSchema(
+  deps: SnapshotDeps,
+  target: TargetRecord,
+  scope: ManagedScope,
+): Promise<CurrentSchema> {
   const snapshot = await observeSchema(deps, target, 'read', scope)
   const stored = await deps.store.transaction('observation.schema.read', (tx) =>
     persistSnapshot(tx, target, snapshot, 'read', null),

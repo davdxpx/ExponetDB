@@ -8,7 +8,7 @@ import {
 } from '@exponetdb/contracts'
 import type { ControlStore } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
-import { type JsonObject, newId } from '@exponetdb/kernel'
+import { type EntityId, type JsonObject, newId } from '@exponetdb/kernel'
 import {
   b64u,
   bindProof,
@@ -577,6 +577,101 @@ describe('node agent control plane (control-plane.md)', () => {
     expect(await refused(gateway.complete(presented, job.jobId, withNul as never))).toBe(
       'VALIDATION_FAILED',
     )
+  })
+
+  it('serves the agent release only to a running update job of the asking node (ADR-0042 §3)', async () => {
+    const asked: string[] = []
+    const offering = new AgentGateway({
+      store: gatewayStore,
+      pki,
+      clock,
+      installationId: db.installationId,
+      agentPackage: {
+        version: '1.3.0',
+        commit: 'c'.repeat(40),
+        protocolMajors: [1],
+        manifestDigest: `sha256:${'5a'.repeat(32)}`,
+        read: async (r) => {
+          asked.push(r.part)
+          return r.part === 'manifest' ? { size: 3, data: 'Zm9v' } : undefined
+        },
+      },
+    })
+    const enrolled = async () => {
+      const e = await gateway.enroll(
+        enrollRequest((await (await revealedToken(await server())).reveal()).token, agentKeys()),
+      )
+      return {
+        nodeId: e.nodeId,
+        presented: {
+          nodeId: e.nodeId,
+          certificate: Buffer.from(e.certificateChain[0] ?? '', 'base64url'),
+        },
+      }
+    }
+    const [node, other] = [await enrolled(), await enrolled()]
+    await bindPendingNodes(worker, keyring, clock, db.installationId)
+    const args = { version: '1.3.0', manifestDigest: `sha256:${'5a'.repeat(32)}` }
+    const jobOf = async (capability: 'agent.update.start@1' | 'agent.diagnostics@2', of = node) => {
+      const operationId = await operation()
+      const { jobId } = await worker.transaction('test.job', (tx) =>
+        createJob(tx, keyring, clock, db.installationId, {
+          nodeId: of.nodeId,
+          operationId,
+          capability,
+          args: () => (capability === 'agent.update.start@1' ? args : {}),
+        }),
+      )
+      return jobId
+    }
+    const start = async (jobId: EntityId<'job'>, by = node) => {
+      const claimed = await gateway.claim(by.presented, { nodeId: by.nodeId, waitSeconds: 0 })
+      expect(claimed.job?.jobId).toBe(jobId)
+      await gateway.start(by.presented, jobId, {
+        jobId,
+        nodeId: by.nodeId,
+        startedAt: new Date().toISOString(),
+      })
+    }
+    const ask = (
+      jobId: EntityId<'job'>,
+      from = node,
+      part: 'manifest' | 'file' = 'manifest',
+      service = offering,
+    ) =>
+      service.package(from.presented, jobId, {
+        jobId,
+        nodeId: from.nodeId,
+        part,
+        digest: args.manifestDigest,
+        offset: 0,
+      })
+
+    const update = await jobOf('agent.update.start@1')
+    expect(await refused(ask(update))).toBe('CONFLICT')
+    await start(update)
+    expect(await refused(ask(update, other))).toBe('CONFLICT')
+    expect(await refused(ask(update, { ...node, presented: other.presented }))).toBe(
+      'NODE_CERTIFICATE_REFUSED',
+    )
+    expect(asked).toEqual([])
+    expect(await ask(update)).toEqual({ size: 3, data: 'Zm9v' })
+    expect(await refused(ask(update, node, 'file'))).toBe('NOT_FOUND')
+    // A Control Plane without a release.
+    expect(await refused(ask(update, node, 'manifest', gateway))).toBe('NOT_FOUND')
+    const row = await db.asSuperuser((c) =>
+      c.query('SELECT state, steps FROM nodes.jobs WHERE job_id = $1', [update]),
+    )
+    expect(row.rows[0]).toMatchObject({
+      state: 'running',
+      steps: [{ name: 'download', state: 'running' }],
+    })
+
+    // A running job of another kind gets nothing.
+    const read = await jobOf('agent.diagnostics@2', other)
+    await start(read, other)
+    expect(await refused(ask(read, other))).toBe('CONFLICT')
+    expect(asked).toEqual(['manifest', 'file'])
   })
 
   it('never stores a statement of a retired major that an earlier agent finishes after the update (F1)', async () => {

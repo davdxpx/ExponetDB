@@ -48,7 +48,9 @@ export function PartialBanner({
             <p>Missing:</p>
             <ul className="list-disc pl-5">
               {items.map((item) => (
-                <li key={item.key}>{item.text}</li>
+                <li key={item.key} className="wrap-anywhere">
+                  {item.text}
+                </li>
               ))}
             </ul>
           </>
