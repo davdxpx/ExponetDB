@@ -30,3 +30,8 @@ export const GROUP_TITLES: Record<Group, string> = {
 export function commandName(spec: Pick<CommandSpec, 'path'>): string {
   return spec.path.join(' ')
 }
+
+/** Every name a command answers to: its own first, then its aliases. */
+export function namesOf(spec: Pick<CommandSpec, 'path' | 'aliases'>): readonly string[] {
+  return [spec.path, ...(spec.aliases ?? [])].map((path) => path.join(' '))
+}

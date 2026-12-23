@@ -53,7 +53,9 @@ export function groupHelp(
   commands: readonly CommandSpec[],
   words: readonly string[],
 ): string | undefined {
-  const list = commands.filter((c) => words.every((w, i) => c.path[i] === w))
+  const list = commands.filter((c) =>
+    [c.path, ...(c.aliases ?? [])].some((path) => words.every((w, i) => path[i] === w)),
+  )
   if (list.length === 0) return undefined
   const lines = [`Usage: exponetdb ${words.join(' ')} <command> [flags]`, '', 'Commands:']
   for (const c of list) lines.push(`  ${commandName(c).padEnd(30)} ${c.summary}`)

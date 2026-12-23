@@ -94,7 +94,7 @@ holds every role's log.
 | remote `sql`, `exec`, `ssh` | no such command | no generic shell or SQL path (`dev sql` is the local lab only) |
 | change the target ledger by hand | the next plan: `LEDGER_DIVERGENCE` naming the rows | the ledger is compared with the mirror on every plan |
 | an operation's planner loses their role meanwhile | `GRANT_REVOKED`; what ran stays applied and verified | authority is re-checked before each migration (E27) |
-| a verification that could not run | `needs_attention`; `operation retry-verification` later | the change never runs again; only its verification |
+| a verification that could not run | `needs_attention`; `operation verify-again` later | the change never runs again; only its verification |
 
 ## 6. Open findings you should know about
 

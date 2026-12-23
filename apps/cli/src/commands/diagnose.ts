@@ -475,7 +475,8 @@ export const diagnoseCommands: readonly CommandSpec[] = [
     ],
   }),
   {
-    path: ['schema', 'diff'],
+    path: ['schema', 'compare'],
+    aliases: [['schema', 'diff']],
     summary: 'Compare two targets (or a target and a fingerprint) object by object.',
     group: 'diagnose',
     args: [
@@ -509,10 +510,10 @@ export const diagnoseCommands: readonly CommandSpec[] = [
         ]),
       ])
       return result({
-        command: 'schema diff',
+        command: 'schema compare',
         data: d,
         blocks: [
-          header('schema diff', remote.context),
+          header('schema compare', remote.context),
           {
             kind: 'fields',
             rows: [

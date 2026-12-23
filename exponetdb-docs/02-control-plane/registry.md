@@ -467,9 +467,9 @@ would be its own hosting operation and is not part of ExponetDB.
 |---|---|---|
 | 1 | `target.decommission` for each target placed on the cluster's databases (or a reviewed move, when one exists) | the target is not active, suspended or registered |
 | 2 | `registry.database.retire` for each registered database | it is a current placement (`database_in_use`) |
-| 3 | `registry.cluster.retire` (`POST /clusters/{id}/retire`, CLI `cluster retire`) | a database is registered on it, a credential submission is being verified, a node job on its host (agent-managed) or an operation naming it is open (`cluster_in_use`) |
+| 3 | `registry.cluster.retire` (`POST /clusters/{id}/retire`, CLI `cluster remove`) | a database is registered on it, a credential submission is being verified, a node job on its host (agent-managed) or an operation naming it is open (`cluster_in_use`) |
 | 4 | `node.revoke`, then `node.decommission`, for the server's node | the node's own transitions (revoked is not decommissioned) |
-| 5 | `registry.server.retire` (`POST /servers/{id}/retire`, CLI `server retire`) | a cluster on it is not retired, a node on it is live or revoked, an enrollment token for it can still be redeemed, a node job or an operation naming it is open (`server_in_use`) |
+| 5 | `registry.server.retire` (`POST /servers/{id}/retire`, CLI `server remove`) | a cluster on it is not retired, a node on it is live or revoked, an enrollment token for it can still be redeemed, a node job or an operation naming it is open (`server_in_use`) |
 
 - **What goes with a cluster.** Its active endpoint and credential records
   only say how to reach it: the cluster's retirement retires them in the

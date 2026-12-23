@@ -655,6 +655,7 @@ export const registryCommands: readonly CommandSpec[] = [
   // ----- targets -----
   listCommand({
     path: ['target', 'list'],
+    aliases: [['database', 'list']],
     summary: 'List targets with tier, state and health.',
     group: 'registry',
     flags: [
@@ -700,7 +701,10 @@ export const registryCommands: readonly CommandSpec[] = [
     path: ['target', 'show'],
     summary: 'Show a target: placement, ledger, health, findings.',
     group: 'registry',
-    aliases: [['target', 'resolve']],
+    aliases: [
+      ['target', 'resolve'],
+      ['database', 'show'],
+    ],
     args: [
       {
         name: 'target',
@@ -877,9 +881,10 @@ export const registryCommands: readonly CommandSpec[] = [
     next: (s) => [`exponetdb node enrollment create ${s.id}`],
   }),
   planCommand({
-    path: ['server', 'retire'],
+    path: ['server', 'remove'],
+    aliases: [['server', 'retire']],
     summary:
-      'Plan retiring a server record (registry.md §4.4): only when every cluster on it is retired, every node decommissioned and no job or token is open; the machine is not touched.',
+      'Plan removing a server from ExponetDB (registry.md §4.4): only when every cluster on it is removed, every node decommissioned and no job or token is open; the machine is not touched.',
     group: 'registry',
     args: [{ name: 'server', description: 'A server id (srv_…).', required: true }],
     flags: [{ name: 'reason', type: 'string', placeholder: 'text', description: 'Why.' }],
@@ -1342,9 +1347,10 @@ export const registryCommands: readonly CommandSpec[] = [
     file: false,
   }),
   planCommand({
-    path: ['cluster', 'retire'],
+    path: ['cluster', 'remove'],
+    aliases: [['cluster', 'retire']],
     summary:
-      'Plan retiring a cluster record with its endpoint and credential records (registry.md §4.4): only when no database is registered on it; nothing changes on the PostgreSQL cluster.',
+      'Plan removing a cluster from ExponetDB with its endpoint and credential records (registry.md §4.4): only when no database is registered on it; nothing changes on the PostgreSQL cluster.',
     group: 'registry',
     args: [{ name: 'cluster', description: 'A cluster id.', required: true }],
     flags: [{ name: 'reason', type: 'string', placeholder: 'text', description: 'Why.' }],

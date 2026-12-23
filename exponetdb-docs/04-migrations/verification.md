@@ -506,7 +506,7 @@ progress (that table names bundle migrations only); its result is the run in
 the target's history and the mirror, and the operation's verification
 outcome. A passed run makes the schema the drift reference. This is how a
 baseline whose verification failed is verified again: `verification_failed`
-is a final state, and `retry-verification` stays for `needs_attention`.
+is a final state, and `operation verify-again` stays for `needs_attention`.
 **[DECIDED]** (follow-up 4, 2026-10-24) After migrations applied on top of
 the baseline, the run accepts the live schema as the verified state of the
 last of them when they form a chain of verified migrations from the reviewed
@@ -531,7 +531,7 @@ errored or never finished: a lock or statement timeout, the target
 unreachable) keeps the target's schema domain, so no `migration.verify` and
 no other schema change starts on that target meanwhile. It is verified again
 on an operator's request: `POST /operations/{id}/retry-verification`
-(`exponetdb operation retry-verification <operation>`; anyone with the plan
+(`exponetdb operation verify-again <operation>`; anyone with the plan
 kind's apply permission on its subject; action
 `operation.retry_verification`, audited under that action with phase
 `requested`). serve records the request
@@ -565,8 +565,8 @@ a person who accepts it excuses it explicitly ([`legacy-import.md` Step
 | L1 fails (structure differs from intent) | applied, `failed` | Investigate. Remedy is a forward migration or a planned rollback. Target gets a finding. Schema plans on prod tier that depend on this migration require break-glass (rule `migration.dependencies-verified`, code `MIGRATION_DEPENDENCY_UNVERIFIED`), except a declared forward fix that names it directly (`forwardFixFor`, failure-and-recovery.md §3.1). |
 | L2 fails (verify.sql assertion false) | applied, `failed` | Either the data/logic is wrong (forward fix) or verify.sql is wrong (verify revision, then `migration.verify`). |
 | L2 errors because verify.sql is broken (syntax, missing column it references) | applied, `error` | Verify revision, then `migration.verify`. |
-| Verification timeout | applied, `error`; operation `needs_attention` (the schema domain held) | Once the cause is gone, `operation retry-verification` (above); with a broken `verify.sql`, a verify revision and `migration.verify` after that. |
-| Target unreachable after commit | applied (if reconciliation confirms), `pending` | The operation stays `needs_attention`; once the target is reachable, `operation retry-verification`. |
+| Verification timeout | applied, `error`; operation `needs_attention` (the schema domain held) | Once the cause is gone, `operation verify-again` (above); with a broken `verify.sql`, a verify revision and `migration.verify` after that. |
+| Target unreachable after commit | applied (if reconciliation confirms), `pending` | The operation stays `needs_attention`; once the target is reachable, `operation verify-again`. |
 
 ## 6. Tests
 

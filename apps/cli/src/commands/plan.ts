@@ -485,7 +485,8 @@ export const planCommands: readonly CommandSpec[] = [
     },
   },
   {
-    path: ['operation', 'retry-verification'],
+    path: ['operation', 'verify-again'],
+    aliases: [['operation', 'retry-verification']],
     summary: 'Verify again an operation that needs attention after an applied change.',
     description:
       'For an operation in needs_attention whose change was applied but whose verification errored or never finished (a timeout, the target unreachable). The change is never run again: the worker re-runs the read-only verification. Waits by default; exit 0 only when the verification passed.',
@@ -496,7 +497,7 @@ export const planCommands: readonly CommandSpec[] = [
     effect: 'mutation',
     action: 'operation.retry_verification',
     output: 'Operation',
-    examples: ['exponetdb operation retry-verification op_01… --wait'],
+    examples: ['exponetdb operation verify-again op_01… --wait'],
     async run(ctx, input) {
       const remote = await ctx.remote()
       const o = must(
@@ -506,12 +507,12 @@ export const planCommands: readonly CommandSpec[] = [
         }),
       )
       if (!waits(input.flags)) {
-        return watchOperation(ctx, remote, 'operation retry-verification', o, 0)
+        return watchOperation(ctx, remote, 'operation verify-again', o, 0)
       }
       return watchOperation(
         ctx,
         remote,
-        'operation retry-verification',
+        'operation verify-again',
         o,
         Number(input.flags['timeout-wait'] ?? 900_000),
       )

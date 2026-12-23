@@ -56,6 +56,19 @@ describe('the command registry', () => {
     }
   })
 
+  it('shows the help of a command under its other names too', async () => {
+    for (const c of COMMANDS) {
+      for (const alias of c.aliases ?? []) {
+        const help = await cli(['help', ...alias])
+        expect(help.code, alias.join(' ')).toBe(0)
+        expect(help.stdout).toContain(`Usage: exponetdb ${commandName(c)}`)
+      }
+    }
+    const group = await cli(['help', 'database'])
+    expect(group.code).toBe(0)
+    expect(group.stdout).toContain('target list')
+  })
+
   it('lists every command (and only them) in `commands --json`', async () => {
     const out = await cli(['commands', '--json'])
     expect(out.code).toBe(0)
