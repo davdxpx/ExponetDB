@@ -224,7 +224,7 @@ distinct states (§6); a failed read is never an empty list.
 | `/infrastructure/nodes`, `/nodes/$nodeId` | `features/infrastructure/` | Node agents, capabilities, jobs (never the job envelope), enrollment with a reveal-once token |
 | `/infrastructure/certificates` | `features/infrastructure/certificates-page.tsx` | Certificate authorities of the agent PKI and the PostgreSQL CA with expiry |
 | `/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) protection counts per state from `getBackupOverview`, each a link to the filtered list (`?state=`, contract values only), and a paged cluster list; **[OBSERVED]** (UXT-2 F3) a short "How a cluster gets backups" with a link to the servers for enrollment and the note that a repository is adopted, not created |
-| `/t/<product>/<project>/<environment>` | `features/target-overview/` | Target overview: whether the database is all right in one sentence, health in incident order, open findings, the newest five changes, migration head against the other environments, health history, facts; each block reads and fails on its own |
+| `/t/<product>/<project>/<environment>` | `features/target-overview/` | Target overview: whether the database is all right in one sentence, health in incident order, open findings, the newest five changes, migrations against the other environments, health history, facts; each block reads and fails on its own |
 | `…/schema`, `…/schema/$kind` | `features/schema/` | Schema browser (status, fingerprint, object lists by kind from `GET /targets/{id}/schema/objects` with an optional name filter, detail, a read-only row browser, visualizer with a table alternative; §2.4) |
 | `…/migrations` | `features/migrations/` | Ledger from the target, timeline across environments, plans, drift summary, legacy import; no "run now" |
 | `…/sql` | `features/sql/` | SQL workspace (§4) |
@@ -288,7 +288,7 @@ immutable, so URLs are stable; ids are used for API calls).
 
 | Section | Route suffix | Content |
 |---|---|---|
-| **Overview** | `` | whether the database is all right in one sentence, version, placement, health in incident order (path, answers, stuck; [`../10-observability/health.md`](../10-observability/health.md)), open findings, recent changes, migration head vs other environments, health history |
+| **Overview** | `` | whether the database is all right in one sentence, version, placement, health in incident order (path, answers, stuck; [`../10-observability/health.md`](../10-observability/health.md)), open findings, recent changes, migrations vs other environments, health history |
 | **Data** | `/data` | the rows of a table or materialized view, read-only: the list of tables, the first 100 rows of the chosen one, filters, sort, cancel (§2.4 "Data") |
 | **Schema** | `/schema/...` | schemas, tables, views, materialized views, functions, triggers, types, sequences, extensions, indexes, policies, privileges, visualizer; fingerprint and drift status |
 | **Migrations** | `/migrations` | ledger (applied, verified, by whom, checksum), pending bundles, plans, evidence from the evidence environment, drift findings, legacy import status |
@@ -524,7 +524,8 @@ else on this page still holds.
   (`planExecutionRoleBindings`, `planExecutionRoleException`,
   `planExecutionRoleExceptionRevocation`) and open its review page; they need
   `registry.manage` (the server checks the environment's tier).
-- **Target overview** opens with the target's path, tier and lifecycle, one
+- **Target overview** opens with the target's path, its lifecycle unless it is
+  active (the tier stands in the header, production also beside the page title, not a third time), one
   sentence that says whether the database is all right (`answer.tsx`): good only
   for a healthy sample and findings that were both read in full and at most a minute old,
   with no health question that has a problem and no open finding above "info".
@@ -534,7 +535,12 @@ else on this page still holds.
   first facts (PostgreSQL version, migrations applied and the last one, open
   findings, backups not observed yet) and a card drawing the recorded
   placement (server, cluster with its management mode, this database) that
-  is a link to the cluster.
+  is a link to the cluster; below the large width the card is one line with the
+  names of the cluster and the server. The count of open findings comes from the same read as the
+  sentence while that read holds them all. The page says "database" and
+  "migration" where a person reads and keeps "target", "bundle", "ledger" and
+  "head" for the pages that need the difference. The generations of the database
+  and of its placement are folded under "Numbers for support".
 - **Target health** asks three questions in incident order. One without a
   problem is a line that opens to its probes; what the sample notes beside it
   stays in sight. A question with a problem, not observed or of an unknown
@@ -718,7 +724,12 @@ to the environment named `production`, `staging` or `development` (`P` falls
 back to the single `prod`-tier sibling). A production target shows the
 tier chip in the header's path and in each page title; since 2026-10-21 no
 frame surrounds its pages (the reserved frame marks plans, design-system.md
-§4). `ContentWrapper` renders the first
+§4). The health chip in the header shows the health the page itself reads
+while it reads it (the chip listens and asks for nothing), so the header and the
+overview give one answer; on every other page it shows the newer sample of the
+target read and of the last health read. A sample older than a minute is out of date
+there, which the chip tells apart from a read that failed.
+`ContentWrapper` renders the first
 state that holds: the target read loading or failed; a suspended or
 decommissioned target for pages that show live target data (pages of stored
 data stay readable under a notice); OD-21 pages "not available

@@ -37,9 +37,9 @@ describe('the health chip of the context bar', () => {
   it('shows the state of the sample with its word, and where it came from and how old it is on focus', async () => {
     const user = userEvent.setup()
     mountApp(
-      `/t/${PATH}`,
+      `/t/${PATH}/findings`,
       worldWith({
-        health: { state: 'degraded', source: 'sampled', observedAt: ago(4 * 60_000 + 30_000) },
+        health: { state: 'degraded', source: 'sampled', observedAt: ago(35_000) },
       }),
     )
     const found = await chip()
@@ -49,7 +49,7 @@ describe('the health chip of the context bar', () => {
     // Tab reaches the chip after the controls before it; walk to it.
     for (let i = 0; i < 6 && document.activeElement !== found; i++) await user.tab()
     expect(found).toHaveFocus()
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('sampled, 4 min ago')
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('sampled, just now')
   })
 
   it.each([
@@ -61,7 +61,7 @@ describe('the health chip of the context bar', () => {
     ['unknown', 'Unknown'],
   ] as const)('names a %s sample with the word %s', async (state, word) => {
     mountApp(
-      `/t/${PATH}`,
+      `/t/${PATH}/findings`,
       worldWith({ health: { state, source: 'sampled', observedAt: ago(10_000) } }),
     )
     const found = await chip()
@@ -72,7 +72,7 @@ describe('the health chip of the context bar', () => {
 
   it('reads a state it does not know as unknown, in the neutral colors, never as healthy', async () => {
     mountApp(
-      `/t/${PATH}`,
+      `/t/${PATH}/findings`,
       worldWith({
         health: {
           state: '<script>healthy</script>' as unknown as 'healthy',
@@ -90,7 +90,7 @@ describe('the health chip of the context bar', () => {
 
   it('says "No health sample" for a target that was never sampled, in the neutral colors', async () => {
     const user = userEvent.setup()
-    mountApp(`/t/${PATH}`, worldWith({ health: null }))
+    mountApp(`/t/${PATH}/findings`, worldWith({ health: null }))
     const found = await chip()
     await waitFor(() => expect(found).toHaveAttribute('data-health', 'none'))
     expect(found).toHaveTextContent('No health sample')
@@ -108,7 +108,7 @@ describe('the health chip of the context bar', () => {
       status: 500,
       code: 'INTERNAL_ERROR',
     })
-    mountApp(`/t/${PATH}`, world)
+    mountApp(`/t/${PATH}/findings`, world)
     const found = await chip()
     await waitFor(() => expect(found).toHaveAttribute('data-health', 'notRead'))
     expect(found).toHaveTextContent('Health not read')
@@ -123,9 +123,9 @@ describe('the health chip of the context bar', () => {
   it('shows an earlier read as out of date, naming the last state and its age, never as current', async () => {
     const user = userEvent.setup()
     const world = worldWith({
-      health: { state: 'healthy', source: 'sampled', observedAt: ago(3 * 60_000 + 30_000) },
+      health: { state: 'healthy', source: 'sampled', observedAt: ago(35_000) },
     })
-    const { queryClient } = mountApp(`/t/${PATH}`, world)
+    const { queryClient } = mountApp(`/t/${PATH}/findings`, world)
     const found = await chip()
     await waitFor(() => expect(found).toHaveAttribute('data-health', 'healthy'))
     world.failures.set('/api/v1/targets/shop%2Fplatform%2Fstaging', {
@@ -138,7 +138,36 @@ describe('the health chip of the context bar', () => {
     expect(found.innerHTML).not.toMatch(HEALTHY)
     await user.hover(found)
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'The last health read was healthy, sampled, 3 min ago. It is not shown as current.',
+      'The latest read failed. The last health read was healthy, sampled, just now. It is not shown as current.',
+    )
+  })
+
+  it.each([
+    ['just past a minute', () => ago(60_500)],
+    ['with a time that cannot be read', () => 'nonsense'],
+  ])('does not show a sample %s as current', async (_, observedAt) => {
+    mountApp(
+      `/t/${PATH}/findings`,
+      worldWith({ health: { state: 'healthy', source: 'sampled', observedAt: observedAt() } }),
+    )
+    const found = await chip()
+    expect(found).toHaveAttribute('data-health', 'outdated')
+    expect(found.innerHTML).not.toMatch(HEALTHY)
+  })
+
+  it('does not say what an old sample found when the server only calls it unknown', async () => {
+    const user = userEvent.setup()
+    mountApp(
+      `/t/${PATH}/findings`,
+      worldWith({
+        health: { state: 'unknown', source: 'cached', observedAt: ago(3 * 60_000 + 30_000) },
+      }),
+    )
+    const found = await chip()
+    await waitFor(() => expect(found).toHaveAttribute('data-health', 'outdated'))
+    await user.hover(found)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'No newer sample has arrived, so the health is not known. The last one: cached, 3 min ago.',
     )
   })
 
@@ -151,7 +180,7 @@ describe('the health chip of the context bar', () => {
         release = resolve
       }),
     )
-    mountApp(`/t/${PATH}`, world)
+    mountApp(`/t/${PATH}/findings`, world)
     const bar = await screen.findByRole('navigation', { name: 'Target' })
     expect(bar).toBeInTheDocument()
     expect(document.querySelector('[data-slot="target-health"]')).toBeNull()
@@ -161,7 +190,7 @@ describe('the health chip of the context bar', () => {
 
   it('keeps only the glyph below lg, the word for assistive technology, and leaves a phone header', async () => {
     mountApp(
-      `/t/${PATH}`,
+      `/t/${PATH}/findings`,
       worldWith({ health: { state: 'healthy', source: 'sampled', observedAt: ago(10_000) } }),
     )
     const found = await chip()
@@ -173,7 +202,7 @@ describe('the health chip of the context bar', () => {
 
   it('has no accessibility violations', async () => {
     mountApp(
-      `/t/${PATH}`,
+      `/t/${PATH}/findings`,
       worldWith({ health: { state: 'unhealthy', source: 'sampled', observedAt: ago(10_000) } }),
     )
     const found = await chip()

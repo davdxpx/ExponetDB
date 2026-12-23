@@ -6,7 +6,6 @@ import {
   LinkCard,
   ObservedTime,
   type Readable,
-  TierChip,
   UntrustedName,
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
@@ -18,13 +17,14 @@ import type { TargetRoute } from '../target/params.ts'
 import type { TargetHealth } from '../target/queries.ts'
 import { useTargetHref } from '../target-ops/links.ts'
 import { TargetBackupFact } from '../wave9/target-backup-fact.tsx'
-import { TargetAnswer } from './answer.tsx'
+import { openCount, TargetAnswer } from './answer.tsx'
 import { useLedgerSummary } from './ledger-summary.ts'
 import type { Findings } from './queries.ts'
 
 /**
  * The top of a target's overview, as Studio's project home has one but in ExponetDB's model:
- * on the left who the target is (its path, tier and lifecycle), whether it is all right in one
+ * on the left who the target is (its path, and its lifecycle unless it is active; the tier stands
+ * in the bar and beside the title), whether it is all right in one
  * sentence (`TargetAnswer`) and the few facts a person asks
  * first, each a link where it has a page (migrations, findings); on the right where it runs,
  * drawn as the layers the registry records (server, cluster, this database) and a link to the
@@ -57,7 +57,6 @@ export function TargetHero({
           </span>
           <h2 id="target-hero" className="m-0 flex flex-wrap items-center gap-3 font-mono text-xl">
             <span className="min-w-0 break-all">{route.path}</span>
-            <TierChip tier={target.tier} />
             {lifecycle === undefined ? null : (
               <span className="rounded-md border px-2 py-0.5 font-sans text-xs text-foreground-light">
                 {t(lifecycle)}
@@ -66,17 +65,27 @@ export function TargetHero({
           </h2>
         </div>
         <TargetAnswer health={health} findings={findings} />
-        <Facts target={target} path={route.path} />
+        <Facts target={target} path={route.path} findings={findings} />
       </div>
       <Topology target={target} className="lg:col-span-2" />
     </section>
   )
 }
 
-function Facts({ target, path }: { readonly target: Target; readonly path: string }): ReactNode {
+function Facts({
+  target,
+  path,
+  findings,
+}: {
+  readonly target: Target
+  readonly path: string
+  readonly findings: Readable<Findings>
+}): ReactNode {
   const href = useTargetHref()
   const Link = useLinkComponent()
   const ledger = useLedgerSummary(target, path)
+  // The same read as the sentence above, so the two never count differently.
+  const open = openCount(findings) ?? target.openFindingCount
   return (
     <dl className="m-0 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
       <Fact label={t('overview.hero.version')}>
@@ -103,12 +112,9 @@ function Facts({ target, path }: { readonly target: Target; readonly path: strin
       <Fact label={t('overview.hero.findings')}>
         <Link
           href={href('/findings')}
-          className={cn(
-            'rounded-sm hover:underline focus-ring',
-            target.openFindingCount > 0 && 'text-warning-600',
-          )}
+          className={cn('rounded-sm hover:underline focus-ring', open > 0 && 'text-warning-600')}
         >
-          {t('overview.hero.open', { count: formatCount(target.openFindingCount) })}
+          {t('overview.hero.open', { count: formatCount(open) })}
         </Link>
       </Fact>
       <Fact label={t('overview.hero.backups')}>
@@ -196,31 +202,43 @@ function Topology({
   const href = clusterPath(placement.clusterId)
   const layers = (
     <span className="flex flex-col">
-      <span className="mb-2 pr-6 text-sm font-medium">{t('overview.hero.topology')}</span>
-      <Layer icon={Server} label={t('overview.health.fact.server')}>
-        {placement.serverName === null ? (
-          <span className="text-foreground-light">{t('overview.hero.noServer')}</span>
-        ) : (
-          <UntrustedName name={placement.serverName} expandable={false} maxCodePoints={48} />
+      <span className="pr-6 text-sm font-medium lg:mb-2">{t('overview.hero.topology')}</span>
+      {/* Narrow screens name the cluster in one line; the rest is in the details. */}
+      <span className="text-sm text-foreground-light lg:hidden" data-slot="topology-line">
+        <UntrustedName name={placement.clusterName} expandable={false} maxCodePoints={48} />
+        {placement.serverName === null ? null : (
+          <>
+            {', '}
+            <UntrustedName name={placement.serverName} expandable={false} maxCodePoints={48} />
+          </>
         )}
-      </Layer>
-      <Connector />
-      <Layer icon={Network} label={t('overview.health.fact.cluster')}>
-        <UntrustedName name={placement.clusterName} expandable={false} maxCodePoints={48} />{' '}
-        <span className="text-xs text-foreground-lighter">
-          {t(
-            placement.managementMode === 'agent'
-              ? 'project.infra.mode.agent'
-              : 'project.infra.mode.external',
+      </span>
+      <span className="flex flex-col max-lg:hidden" data-slot="topology-layers">
+        <Layer icon={Server} label={t('overview.health.fact.server')}>
+          {placement.serverName === null ? (
+            <span className="text-foreground-light">{t('overview.hero.noServer')}</span>
+          ) : (
+            <UntrustedName name={placement.serverName} expandable={false} maxCodePoints={48} />
           )}
+        </Layer>
+        <Connector />
+        <Layer icon={Network} label={t('overview.health.fact.cluster')}>
+          <UntrustedName name={placement.clusterName} expandable={false} maxCodePoints={48} />{' '}
+          <span className="text-xs text-foreground-lighter">
+            {t(
+              placement.managementMode === 'agent'
+                ? 'project.infra.mode.agent'
+                : 'project.infra.mode.external',
+            )}
+          </span>
+        </Layer>
+        <Connector />
+        <Layer icon={Database} label={t('overview.hero.database')} current>
+          {t('overview.hero.thisDatabase')}
+        </Layer>
+        <span className="mt-2 text-xs text-foreground-lighter">
+          {t('overview.hero.since')} <ObservedTime observedAt={placement.since} withDate />
         </span>
-      </Layer>
-      <Connector />
-      <Layer icon={Database} label={t('overview.hero.database')} current>
-        {t('overview.hero.thisDatabase')}
-      </Layer>
-      <span className="mt-2 text-xs text-foreground-lighter">
-        {t('overview.hero.since')} <ObservedTime observedAt={placement.since} withDate />
       </span>
     </span>
   )

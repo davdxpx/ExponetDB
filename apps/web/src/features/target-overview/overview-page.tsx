@@ -1,3 +1,4 @@
+import { ChevronRight } from '@exponetdb/icons'
 import type { Target } from '@exponetdb/sdk/operations'
 import {
   type KeyValueItem,
@@ -96,9 +97,9 @@ function FactsBlock({
             ),
           },
           {
-            id: 'clusterGeneration',
-            label: t('overview.health.fact.clusterGeneration'),
-            value: String(placement.generation),
+            id: 'since',
+            label: t('overview.hero.since'),
+            value: <ObservedTime observedAt={placement.since} withDate />,
           },
           {
             id: 'server',
@@ -130,7 +131,11 @@ function FactsBlock({
           {
             id: 'mode',
             label: t('overview.health.fact.mode'),
-            value: placement.managementMode,
+            value: t(
+              placement.managementMode === 'agent'
+                ? 'project.infra.mode.agent'
+                : 'project.infra.mode.external',
+            ),
           },
           {
             id: 'host',
@@ -143,11 +148,6 @@ function FactsBlock({
       id: 'slots',
       label: t('overview.health.fact.slots'),
       value: <CapacityValue health={health.readable} />,
-    },
-    {
-      id: 'generation',
-      label: t('overview.health.fact.generation'),
-      value: String(target.generation),
     },
     {
       id: 'ledger',
@@ -176,10 +176,38 @@ function FactsBlock({
         ),
     },
   )
+  const numbers: KeyValueItem[] = [
+    ...(placement === null
+      ? []
+      : [
+          {
+            id: 'placementGeneration',
+            label: t('overview.health.fact.placementGeneration'),
+            value: String(placement.generation),
+          },
+        ]),
+    {
+      id: 'generation',
+      label: t('overview.health.fact.generation'),
+      value: String(target.generation),
+    },
+  ]
   return (
     <Block id="facts" title={t('overview.health.facts.title')}>
       <KeyValueList items={items} />
-      <p className="text-sm text-foreground-light">{t('overview.health.fact.size')}</p>
+      <details className="group text-sm" data-slot="numbers">
+        <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm text-foreground-light hover:text-foreground focus-ring [&::-webkit-details-marker]:hidden">
+          <ChevronRight
+            aria-hidden="true"
+            className="size-4 shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none"
+          />
+          {t('overview.health.facts.numbers')}
+        </summary>
+        <div className="flex flex-col gap-3 pt-3">
+          <p className="m-0 text-foreground-light">{t('overview.health.facts.numbers.hint')}</p>
+          <KeyValueList items={numbers} />
+        </div>
+      </details>
     </Block>
   )
 }

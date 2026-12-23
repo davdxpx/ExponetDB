@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { onlineManager } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import {
@@ -53,6 +54,17 @@ function neverAnswered(): { readonly held: Promise<void>; readonly asked: () => 
     },
   }
   return { held: held as unknown as Promise<void>, asked: () => asked }
+}
+
+const HEALTH = '/api/v1/targets/shop%2Fplatform%2Fstaging/health'
+
+/** The health chip of the bar, once it shows the state. */
+function bar(state: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const chip = document.querySelector<HTMLElement>('[data-slot="target-health"]')
+    expect(chip).toHaveAttribute('data-health', state)
+    return chip as HTMLElement
+  })
 }
 
 async function hero(): Promise<HTMLElement> {
@@ -221,6 +233,150 @@ describe('the top of a target overview', () => {
     expect(within(block).getByText('It answers, but a critical finding is open')).toBeVisible()
   })
 
+  it('gives the bar the health this page reads, so the two never disagree', async () => {
+    const world = new World()
+    project(world)
+    world.update(STAGING, {
+      health: { state: 'healthy', source: 'sampled', observedAt: minutesAgo(0) },
+    })
+    world.sample(STAGING, { ...PASSED, state: 'unhealthy' })
+    mountApp(OVERVIEW, world)
+    await within(await hero()).findByText('This database has a problem')
+    // The answer names no agent, and the page draws no conclusion from that.
+    expect(document.querySelector('[data-block="health"]')).not.toHaveTextContent(/agent/i)
+    const bar = document.querySelector('[data-slot="target-health"]')
+    await waitFor(() => expect(bar).toHaveAttribute('data-health', 'unhealthy'))
+    // It listens only: the page's own read is the one request.
+    expect(world.requests.filter((request) => request.endsWith('staging/health'))).toHaveLength(1)
+  })
+
+  it.each([
+    {
+      name: 'an old sample is out of date, and no read is said to have failed',
+      sample: { ...PASSED, source: 'cached' as const, observedAt: minutesAgo(1.5) },
+      state: 'outdated',
+      says: 'No newer sample has arrived. The last one was healthy, cached, 1 min ago.',
+    },
+    {
+      name: 'a refused health read is not read, and the database is not said to be unread',
+      sample: undefined,
+      state: 'notRead',
+      says: 'The health could not be read, so ExponetDB cannot tell how this database is.',
+    },
+    {
+      name: 'a database that was never sampled has no sample, whatever time the answer carries',
+      sample: {
+        state: 'unknown' as const,
+        source: 'inferred' as const,
+        unknownBecause: 'never_sampled',
+      },
+      state: 'none',
+      says: 'The target has not been sampled yet, so its health is not known.',
+    },
+  ])('explains the health in the bar: $name', async ({ sample, state, says }) => {
+    const user = userEvent.setup()
+    const world = new World()
+    project(world)
+    world.update(STAGING, {
+      health: { state: 'healthy', source: 'sampled', observedAt: minutesAgo(0) },
+    })
+    if (sample === undefined) {
+      world.failuresExact.set(HEALTH, { status: 403, code: 'FORBIDDEN', message: 'No.' })
+    } else {
+      world.sample(STAGING, sample)
+    }
+    mountApp(OVERVIEW, world)
+    const chip = await bar(state)
+    await user.hover(chip)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(says)
+  })
+
+  it('shows what is newer in the bar once the page that read the health is left', async () => {
+    const world = new World()
+    project(world)
+    world.update(STAGING, {
+      health: { state: 'healthy', source: 'sampled', observedAt: minutesAgo(0.5) },
+    })
+    world.sample(STAGING, { ...PASSED, state: 'degraded', observedAt: minutesAgo(0.25) })
+    const { router, queryClient } = mountApp(OVERVIEW, world)
+    await bar('degraded')
+    await act(() => router.navigate({ href: `${OVERVIEW}/findings` }))
+    await screen.findByRole('heading', { level: 1, name: 'Findings' })
+    // The page's answer holds the newer sample until the target's own read has one.
+    await bar('degraded')
+    world.update(STAGING, {
+      health: { state: 'unreachable', source: 'sampled', observedAt: minutesAgo(0) },
+    })
+    await act(() => queryClient.refetchQueries({ queryKey: ['targets', 'detail', STAGING] }))
+    await bar('unreachable')
+  })
+
+  it('keeps an old sample out of date on every page, whichever read holds it', async () => {
+    const world = new World()
+    project(world)
+    const old = { source: 'cached' as const, observedAt: minutesAgo(1.5) }
+    world.update(STAGING, { health: { state: 'healthy', ...old } })
+    world.sample(STAGING, { ...PASSED, ...old })
+    const { router } = mountApp(OVERVIEW, world)
+    await bar('outdated')
+    await act(() => router.navigate({ href: `${OVERVIEW}/findings` }))
+    await screen.findByRole('heading', { level: 1, name: 'Findings' })
+    await bar('outdated')
+  })
+
+  it('does not carry a failed health read over to another database', async () => {
+    const world = new World()
+    project(world)
+    world.update('shop/platform/development', {
+      health: { state: 'healthy', source: 'sampled', observedAt: minutesAgo(0) },
+    })
+    world.failuresExact.set(HEALTH, { status: 500, code: 'INTERNAL_ERROR', message: 'Down.' })
+    const { held, asked } = neverAnswered()
+    world.delays.set('development/health', held)
+    const { router } = mountApp(OVERVIEW, world)
+    await bar('notRead')
+    await act(() => router.navigate({ href: '/t/shop/platform/development' }))
+    await waitFor(() => expect(asked()).toBe(true))
+    await bar('healthy')
+  })
+
+  it("shows the database's own health again once the page whose health read failed is left", async () => {
+    const world = new World()
+    project(world)
+    world.update(STAGING, {
+      health: { state: 'healthy', source: 'sampled', observedAt: minutesAgo(0) },
+    })
+    world.failuresExact.set(HEALTH, { status: 500, code: 'INTERNAL_ERROR', message: 'Down.' })
+    const { router } = mountApp(OVERVIEW, world)
+    await bar('notRead')
+    await act(() => router.navigate({ href: `${OVERVIEW}/findings` }))
+    await bar('healthy')
+  })
+
+  it("keeps the record's count of open findings while the list is not read", async () => {
+    const world = new World()
+    project(world)
+    world.update(STAGING, { openFindingCount: 3 })
+    world.sample(STAGING, PASSED)
+    world.failures.set('/findings', { status: 500, code: 'INTERNAL_ERROR', message: 'Down.' })
+    mountApp(OVERVIEW, world)
+    const block = await hero()
+    await within(block).findByText('Healthy in its last sample, open findings not known')
+    expect(within(block).getByRole('link', { name: '3 open' })).toBeInTheDocument()
+  })
+
+  it('counts the findings from the read the sentence uses', async () => {
+    const world = new World()
+    project(world)
+    world.update(STAGING, { openFindingCount: 0 })
+    world.sample(STAGING, PASSED)
+    world.findings = [findingFixture()]
+    mountApp(OVERVIEW, world)
+    const block = await hero()
+    await within(block).findByRole('link', { name: '1 open finding' })
+    expect(within(block).getByRole('link', { name: '1 open' })).toBeInTheDocument()
+  })
+
   it('draws where it runs as the recorded layers and links the cluster, nothing invented', async () => {
     const world = new World()
     project(world)
@@ -235,6 +391,11 @@ describe('the top of a target overview', () => {
     expect(topology).toHaveTextContent('db-01')
     expect(topology).toHaveTextContent('main')
     expect(topology).toHaveTextContent('Agent-managed')
+    // Below the large width one line names the cluster and the server.
+    const line = topology.querySelector('[data-slot="topology-line"]') as HTMLElement
+    expect(line).toHaveTextContent('main, db-01')
+    expect(line.className).toContain('lg:hidden')
+    expect(line.className).not.toMatch(/(^| )hidden/)
     expect(topology.querySelector('a a, a button')).toBeNull()
     expect(topology.textContent).not.toMatch(/region|vCPU|GB/i)
   })
@@ -246,7 +407,7 @@ describe('the top of a target overview', () => {
     mountApp(OVERVIEW, world)
     const block = await hero()
     expect(block.querySelector('[data-topology="none"]')).toHaveTextContent(
-      'No placement is recorded for this target.',
+      'It is not recorded where this database runs.',
     )
     expect(block.querySelector('[data-topology="placed"]')).toBeNull()
   })
