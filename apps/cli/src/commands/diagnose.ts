@@ -43,6 +43,9 @@ function pid(input: CommandInput): string {
   return v
 }
 
+/** A short form of a sha256 digest for a table (the JSON output keeps it whole). */
+const shortDigest = (d: string) => `${d.slice(0, 'sha256:'.length + 12)}…`
+
 const ABSENT = {
   not_placed: 'unknown (not recorded where the database runs)',
   external: 'none (external cluster)',
@@ -55,9 +58,6 @@ const ABSENT = {
 /** Why a part of the health answer is missing; without a reason (an older server) it is unknown. */
 const absent = (why: string | undefined): string | null =>
   why !== undefined && Object.hasOwn(ABSENT, why) ? ABSENT[why as keyof typeof ABSENT] : null
-
-/** A short form of a sha256 digest for a table (the JSON output keeps it whole). */
-const shortDigest = (d: string) => `${d.slice(0, 'sha256:'.length + 12)}…`
 
 const ms = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(2))
 
