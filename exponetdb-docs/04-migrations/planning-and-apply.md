@@ -64,6 +64,7 @@ target:
 expectedState:                           # bindings, re-checked at apply and under lock
   schemaFingerprint: fp1:17:…
   ledgerStateHash: sha256:ls1:…
+  givenUpSeq: "42"          # only when a migration was given up on the target: the last such event
   extensions: { vector: "0.8.1", pg_trgm: "1.6" }
 
 analysis:                                # see analysis.md
@@ -389,8 +390,8 @@ semantics must stay comprehensible.
    leave artifacts (for example `CREATE INDEX CONCURRENTLY` leaves an **INVALID**
    index); otherwise `not_applied`. The target receives a blocking finding
    `nontransactional_migration_incomplete`; further schema plans on the target
-   are denied until an operator resolves it through `migration.resume` or a
-   cleanup plan ([`failure-and-recovery.md`](./failure-and-recovery.md#2-non-transactional-migrations)).
+   are denied until an operator resolves it through `migration.resume` or
+   `migration.give_up` ([`failure-and-recovery.md`](./failure-and-recovery.md#2-non-transactional-migrations)).
 
 Non-transactional bundles on prod tier always require approval and
 re-authentication (policy rule `migration.nontransactional`).

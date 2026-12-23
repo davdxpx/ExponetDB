@@ -295,6 +295,40 @@ describe('migration rules', () => {
   })
 })
 
+describe('migration.give-up-production', () => {
+  const decideGiveUp = (tier: 'prod' | 'nonprod', client: 'web' | 'mcp') =>
+    engine.evaluate({
+      request: {
+        kind: 'migration.give_up',
+        principal: { kind: 'human', identityId: 'idn_01JB2Z6G8M4Q7R9T1V3W5X7Y9Z', client },
+        subject: { tier },
+        content: {},
+      },
+      settings: [],
+    })
+
+  it('needs an approval and a re-authentication on production, whoever asks', async () => {
+    for (const client of ['web', 'mcp'] as const) {
+      const d = await decideGiveUp('prod', client)
+      expect(d.decision, client).toBe('require')
+      expect(d.requirements, client).toContainEqual({ kind: 'reauth', withinSeconds: 300 })
+      expect(d.requirements, client).toContainEqual({
+        kind: 'approval',
+        count: 1,
+        permission: 'plans.approve',
+      })
+      expect(d.rules.find((r) => r.id === 'migration.give-up-production')).toMatchObject({
+        result: 'fail',
+        overridableByBreakGlass: false,
+      })
+    }
+  })
+
+  it('is free on a target that is not production', async () => {
+    expect((await decideGiveUp('nonprod', 'web')).decision).toBe('allow')
+  })
+})
+
 describe('migration.import-execution-role', () => {
   const replay = (content: JsonObject) =>
     engine.evaluate({

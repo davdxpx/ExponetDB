@@ -57,6 +57,23 @@ export interface ExpectedSchema {
     /** The schema the plan or the ledger recorded; undefined for a migration that stopped part-way. */
     readonly fingerprint?: string
   }): Promise<unknown>
+  /**
+   * What a migration that was given up left becomes expected, because the person who approved the
+   * plan accepted it, but only when it is proven that nothing else changed since it began.
+   */
+  recordGivenUp?(input: {
+    readonly targetId: string
+    readonly generation: number
+    readonly operationId: string
+    /** The operation that ran last for the migration. */
+    readonly lastAttempt: string
+    /** The index the give-up removed, if any: the only difference it explains. */
+    readonly removed: { readonly schema: string; readonly name: string } | null
+    /** The schema before the migration, the one the give-up found, and the one it left. */
+    readonly beforeMigration: string | null
+    readonly stoppedAt: string
+    readonly fingerprint: string
+  }): Promise<unknown>
 }
 
 /**

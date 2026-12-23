@@ -475,6 +475,34 @@ async function provenResumes(
   return new Set(rows.map((r) => r.text('root')))
 }
 
+/**
+ * Whether the schema `found` is what operation `lastAttempt`, the last that ran for a migration
+ * that stopped part-way, left there, and nothing else changed the target since the migration
+ * began: the snapshot taken at the stop, and for a resume the proof of {@link provenResumes}.
+ */
+export async function provenStop(
+  q: Queryable,
+  target: Pick<TargetRecord, 'targetId' | 'generation'>,
+  lastAttempt: string,
+  found: string,
+): Promise<boolean> {
+  const { rows } = await q.query(
+    'observation.expected.stop',
+    `SELECT o.kind FROM operations.operations o
+       JOIN operations.plans p ON p.plan_id = o.plan_id AND p.target_id = $1
+      WHERE o.operation_id = $3 AND o.kind IN ('migration.apply', 'migration.resume')
+        AND EXISTS (SELECT FROM observation.schema_snapshots x
+                     WHERE x.target_id = $1 AND x.generation = $2 AND x.purpose = 'migration'
+                       AND x.complete AND x.operation_id = $3 AND x.fingerprint = $4)`,
+    [target.targetId, target.generation, lastAttempt, found],
+  )
+  const kind = rows[0]?.text('kind')
+  if (kind === undefined) return false
+  return (
+    kind === 'migration.apply' || (await provenResumes(q, target, [lastAttempt])).has(lastAttempt)
+  )
+}
+
 /** The expected schema's chain of a target, or `undefined` without a baseline. */
 export async function expectedChain(
   q: Queryable,

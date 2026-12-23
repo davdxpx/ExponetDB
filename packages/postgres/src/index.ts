@@ -48,7 +48,10 @@ export {
   type ObservedValueDigest,
   pinSearchPath,
   readIndexByOid,
+  readIndexDefinition,
+  readIndexOn,
   readIndexState,
+  readTableOfIndex,
 } from './expectations.ts'
 export {
   CANONICALIZER,

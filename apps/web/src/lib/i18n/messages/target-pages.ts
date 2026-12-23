@@ -21,7 +21,7 @@ const migrationsMessages = {
     'The ledger in the target is the truth. The mirror is the copy the timeline and other pages use; it catches up after the next operation, or it shows a change made outside ExponetDB.',
   'migrations.ledger.incomplete.title': 'A non-transactional migration did not finish',
   'migrations.ledger.incomplete.body':
-    'It blocks schema plans for this target until it is resumed or cleaned up:',
+    'It blocks schema plans for this target until it is resumed or given up:',
   'migrations.ledger.column.migration': 'Migration',
   'migrations.ledger.column.checksum': 'Checksum',
   'migrations.ledger.column.origin': 'Origin',

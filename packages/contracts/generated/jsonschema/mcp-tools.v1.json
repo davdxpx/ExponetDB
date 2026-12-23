@@ -3754,7 +3754,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.status.get",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 5
       },
       "annotations": {
         "destructiveHint": false,
@@ -3917,7 +3917,7 @@
             ]
           },
           "incompleteNontransactional": {
-            "description": "Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.",
+            "description": "Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.",
             "items": {
               "description": "Migration ULID.",
               "type": "string"
@@ -15562,7 +15562,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.resume.plan",
-        "cloud.exponet.db/toolVersion": 6
+        "cloud.exponet.db/toolVersion": 7
       },
       "annotations": {
         "destructiveHint": false,
@@ -15571,12 +15571,16 @@
         "readOnlyHint": false,
         "title": "Plan resuming a migration"
       },
-      "description": "Plans continuing a non-transactional migration that stopped part-way, optionally cleaning an invalid concurrent index. Creates a plan; changes no database; apply with plan_apply.",
+      "description": "Plans continuing a non-transactional migration that stopped part-way, or giving it up. Creates a plan; changes no database; apply with plan_apply.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "cleanup": {
-            "description": "true: first remove the INVALID index a failed concurrent build left, then build it again.",
+            "description": "true: first remove the INVALID index a failed concurrent build left, then build it again. false with giveUp: keep it.",
+            "type": "boolean"
+          },
+          "giveUp": {
+            "description": "true: end the migration instead; it stays not applied, what finished stays, the INVALID index goes.",
             "type": "boolean"
           },
           "idempotencyKey": {

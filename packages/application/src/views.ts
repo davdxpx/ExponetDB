@@ -40,6 +40,7 @@ import { planBreakGlass, planGrantStatus } from '@exponetdb/registry'
 
 import {
   ENDED_BETWEEN_MIGRATIONS,
+  GIVE_UP_KIND,
   isMigrationKind,
   resumeFindingStep,
   type StoppedStatement,
@@ -312,6 +313,8 @@ function policyRulesOf(policy: JsonValue | undefined): PolicyRuleResult[] {
 export const VERIFICATION_RETRY_KINDS: ReadonlySet<string> = new Set([
   'migration.apply',
   'migration.resume',
+  // Its verification only reads the target.
+  'migration.give_up',
   'migration.baseline',
   'migration.verify',
   // Only reads: the run's end and the engine's list.
@@ -717,6 +720,8 @@ export function nextActionOf(
     case 'verification_failed':
       // Only a migration has a resume plan or a forward fix.
       if (!isMigrationKind(kind)) return 'inspect'
+      // Giving up has no resume plan of its own: the stopped migration is given up again.
+      if (kind === GIVE_UP_KIND) return apply === 'partially_applied' ? 'replan' : 'inspect'
       if (endedBetween) return 'replan'
       return errorCode === 'MIGRATION_INCOMPLETE' || apply === 'partially_applied'
         ? 'resume'
@@ -724,6 +729,7 @@ export function nextActionOf(
     case 'failed':
       if (apply === 'not_applied' || apply === 'not_started') return 'replan'
       if (!isMigrationKind(kind)) return 'inspect'
+      if (kind === GIVE_UP_KIND) return apply === 'partially_applied' ? 'replan' : 'inspect'
       if (apply === 'partially_applied') return 'resume'
       return verification === 'failed' ? 'forward_fix' : 'inspect'
   }
@@ -833,6 +839,7 @@ function l0Gate(value: unknown) {
 const NAMED_BY_PLAN: ReadonlySet<string> = new Set([
   'migration.apply',
   'migration.resume',
+  GIVE_UP_KIND,
   'migration.rollback',
 ])
 
@@ -1062,6 +1069,13 @@ async function blockingOf(
   return undefined
 }
 
+/** Giving up left the stopped migration as it was, or nobody could confirm that it did not. */
+const GIVE_UP_UNCONFIRMED: OperationResolution = {
+  kind: 'replan',
+  reason:
+    'It is not confirmed that the migration is given up; nothing runs again by itself. If migration_status still shows it as stopped part-way, plan giving it up again (migration_resume_plan with giveUp), or report it to your human.',
+}
+
 /**
  * The machine-oriented next step of an operation (maturation AGT): the same
  * `Resolution` refusals carry. `nextAction` stays what a person does; this
@@ -1144,9 +1158,11 @@ export function resolutionOfOperation(o: {
         ? {
             kind: 'ask_human',
             reason:
-              o.kind === 'backup.run'
-                ? 'The backup run started but its verification did not finish. A person can retry the verification (Web App or CLI); no second backup starts. Report the operation id to your human.'
-                : 'The change is applied but its verification did not finish. A person can retry the verification (Web App or CLI); you can run a new verification with migration_verify. Report the operation id to your human.',
+              o.kind === GIVE_UP_KIND
+                ? 'The check that the migration is given up did not finish. A person can retry the verification (Web App or CLI); it only reads. Report the operation id to your human.'
+                : o.kind === 'backup.run'
+                  ? 'The backup run started but its verification did not finish. A person can retry the verification (Web App or CLI); no second backup starts. Report the operation id to your human.'
+                  : 'The change is applied but its verification did not finish. A person can retry the verification (Web App or CLI); you can run a new verification with migration_verify. Report the operation id to your human.',
           }
         : {
             kind: 'ask_human',
@@ -1154,7 +1170,13 @@ export function resolutionOfOperation(o: {
               'It needs attention and holds its exclusivity domain; only a person can decide the recovery. Report the operation id to your human.',
           }
     case 'succeeded':
-      return { kind: 'none', reason: 'Applied and verified.' }
+      return {
+        kind: 'none',
+        reason:
+          o.kind === GIVE_UP_KIND
+            ? 'The migration is given up and that is verified: it is not applied, what its finished statements created stays, and the target takes migrations again.'
+            : 'Applied and verified.',
+      }
     case 'canceled':
       if (o.approval?.outcome === 'rejected') {
         return {
@@ -1201,6 +1223,7 @@ export function resolutionOfOperation(o: {
             'It ran, but the check afterwards did not pass; nothing is rolled back and nothing runs again by itself. failure.remediation names the next step. Report it to your human.',
         }
       }
+      if (o.kind === GIVE_UP_KIND) return GIVE_UP_UNCONFIRMED
       if (o.endedBetween === true) {
         return { kind: 'replan', reason: ENDED_BETWEEN_MIGRATIONS.remediation }
       }
@@ -1214,7 +1237,7 @@ export function resolutionOfOperation(o: {
         ? {
             kind: 'replan',
             reason:
-              'A non-transactional migration stopped part-way. Plan a resume (migration_resume_plan) or report it to your human; nothing is rolled back automatically.',
+              'A non-transactional migration stopped part-way. Plan a resume, or giving it up (migration_resume_plan, giveUp), or report it to your human; nothing is rolled back automatically.',
           }
         : {
             kind: 'ask_human',
@@ -1230,6 +1253,15 @@ export function resolutionOfOperation(o: {
             'Nothing ran and the plan is consumed. failure names the cause and what to do about it; once that is settled, plan again.',
         }
       }
+      if (o.kind === GIVE_UP_KIND) {
+        return o.applyOutcome === 'not_applied'
+          ? {
+              kind: 'replan',
+              reason:
+                'The migration was not given up and the plan is consumed. failure names the cause and the next step; then plan giving it up again.',
+            }
+          : GIVE_UP_UNCONFIRMED
+      }
       if (o.applyOutcome === 'not_applied') {
         return {
           kind: 'replan',
@@ -1242,7 +1274,7 @@ export function resolutionOfOperation(o: {
         return {
           kind: 'replan',
           reason:
-            'It stopped part-way. Plan a resume (migration_resume_plan) or report it to your human.',
+            'It stopped part-way. Plan a resume, or giving it up (migration_resume_plan, giveUp), or report it to your human.',
         }
       }
       return {
@@ -1512,10 +1544,14 @@ function cancelRemediation(
     case 'not_applied':
       return `${lost} Nothing was applied and the plan is consumed. Plan again if the change is still wanted.`
     case 'partially_applied':
+      if (context.kind === GIVE_UP_KIND)
+        return `${lost} The invalid index is gone, but the migration still counts as stopped part-way. Plan giving it up again.`
       if (other)
         return `${lost} Part of it was done and nothing was rolled back. Ask your human to look at what changed before anyone plans it again.`
-      return `${lost} Part of the change was applied and nothing was rolled back. Do not plan it again from the start: resume it (migration_resume_plan) or ask your human to reconcile it.`
+      return `${lost} Part of the change was applied and nothing was rolled back. Do not plan it again from the start: resume it or give it up (migration_resume_plan), or ask your human.`
     case 'applied':
+      if (context.kind === GIVE_UP_KIND)
+        return `${lost} The migration is given up; the check afterwards did not finish. A person can retry the verification.`
       if (other)
         return `${lost} It ran, but the check afterwards did not finish, so the result is not confirmed. Ask your human to look at what changed before anyone plans it again.`
       return `${lost} The change was applied; its verification did not finish. Check it with migration_verify, or fix forward; do not apply it again.`

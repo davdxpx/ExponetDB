@@ -16,6 +16,7 @@ import { ledgerDivergence } from './divergence.ts'
 import { MigrationError } from './errors.ts'
 import { projectAliases } from './execution-roles.ts'
 import { supersededImportedRows } from './legacy.ts'
+import { resumeLog } from './resume.ts'
 import { fileDigest, revisionsOf, storedStream, submissionInput } from './store.ts'
 import { incompleteStarts, readTargetState } from './target.ts'
 import type { Layer } from './verification.ts'
@@ -354,7 +355,7 @@ export async function migrationDetail(deps: ReadDeps, target: TargetRecord, migr
         const events = await readMigrationEvents(tx, { migrationId })
         const verifications = await readVerifications(tx, migrationId)
         const stream = await storedStream(deps.store, target.projectId)
-        const partial = row === undefined && events.some((e) => e.event === 'nontx_started')
+        const partial = row === undefined && resumeLog(events) !== null
         return {
           targetId: target.targetId,
           migrationId,

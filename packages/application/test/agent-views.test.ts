@@ -3,7 +3,11 @@ import type { PlanRead } from '@exponetdb/contracts'
 import { FAILURE_KINDS, remediationOf } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import { explainedDenial } from '../src/denials.ts'
-import { ENDED_BETWEEN_MIGRATIONS, stoppedAdvice } from '../src/operation-advice.ts'
+import {
+  ENDED_BETWEEN_MIGRATIONS,
+  stoppedAdvice,
+  verificationAdvice,
+} from '../src/operation-advice.ts'
 import {
   approvalOf,
   cancelReason,
@@ -211,6 +215,55 @@ describe('nextActionOf for canceled operations', () => {
     ).toBe('none')
     expect(nextActionOf('canceled', 'not_started', 'not_applicable', null, 'migration.apply')).toBe(
       'none',
+    )
+  })
+})
+
+describe('giving up a stopped migration', () => {
+  const facts = {
+    verificationOutcome: 'not_applicable' as const,
+    errorCode: null,
+    kind: 'migration.give_up',
+    approval: undefined,
+    blockedBy: undefined,
+    waitingFor: null,
+  }
+
+  it('is never told as applied, resumed or fixed forward', () => {
+    const done = resolutionOfOperation({
+      ...facts,
+      state: 'succeeded',
+      applyOutcome: 'applied',
+      verificationOutcome: 'passed',
+    })
+    expect(done).toMatchObject({ kind: 'none' })
+    expect(done.reason).toContain('it is not applied')
+    for (const applyOutcome of ['not_applied', 'partially_applied', 'unknown'] as const) {
+      const failed = resolutionOfOperation({ ...facts, state: 'failed', applyOutcome })
+      expect(failed.kind, applyOutcome).toBe('replan')
+      expect(failed.reason, applyOutcome).toContain('giving it up again')
+    }
+    for (const applyOutcome of ['applied', 'partially_applied', 'unknown'] as const) {
+      for (const state of ['failed', 'verification_failed'] as const) {
+        const next = nextActionOf(
+          state,
+          applyOutcome,
+          'failed',
+          'VERIFICATION_FAILED',
+          'migration.give_up',
+        )
+        expect(next).toBe(applyOutcome === 'partially_applied' ? 'replan' : 'inspect')
+      }
+    }
+    // Dropping the index is all it executes: no bundle is to be corrected.
+    for (const code of ['MIGRATION_EXECUTION_FAILED', 'MIGRATION_LOCK_TIMEOUT']) {
+      expect(verificationAdvice('migration.give_up', code, 'failed')).toMatch(
+        /nothing (else )?was changed.*plan.* giving it up again/i,
+      )
+      expect(verificationAdvice('migration.apply', code, 'failed')).toBeUndefined()
+    }
+    expect(verificationAdvice('migration.give_up', 'VERIFICATION_FAILED', 'failed')).not.toMatch(
+      /verify\.sql|forward/,
     )
   })
 })

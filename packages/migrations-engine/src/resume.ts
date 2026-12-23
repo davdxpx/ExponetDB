@@ -1,8 +1,14 @@
-import type { Tx } from '@exponetdb/control-store'
+import type { ControlStore, Tx } from '@exponetdb/control-store'
 import { canonicalBytes, isJsonObject, type JsonObject } from '@exponetdb/kernel'
 import { sha256Hex } from '@exponetdb/kernel/hash'
 import { normalizeSqlSource } from '@exponetdb/migrations/format'
-import { createPlan, type PlanRecord, readOperation, readPlan } from '@exponetdb/operations'
+import {
+  type ChangedBinding,
+  createPlan,
+  type PlanRecord,
+  readOperation,
+  readPlan,
+} from '@exponetdb/operations'
 import type { MigrationFacts } from '@exponetdb/policy'
 import {
   type CatalogReader,
@@ -11,9 +17,13 @@ import {
   type IndexState,
   type MigrationEventRecord,
   pinSearchPath,
+  readIndexByOid,
+  readIndexDefinition,
+  readIndexOn,
   readIndexState,
   readLedgerRows,
   readMigrationEvents,
+  type TargetSession,
 } from '@exponetdb/postgres'
 import {
   analyzeMigrationSql,
@@ -31,6 +41,7 @@ import {
   operationActor,
   type RegistryActor,
   RegistryError,
+  type TargetRecord,
 } from '@exponetdb/registry'
 import {
   type PlanContent,
@@ -43,10 +54,11 @@ import { projectRegistry } from './deps.ts'
 import { discardedIds, holdDiscardLockShared } from './discard.ts'
 import { MigrationError } from './errors.ts'
 import { executionRolesFor, roleUnder } from './execution-roles.ts'
+import { DUPLICATE_RELATION } from './executor.ts'
 import { type MigrationPlanContext, planGrant } from './planner.ts'
 import { lastAttemptOf, stuckOperationOf } from './recovery.ts'
-import { readRevision } from './store.ts'
-import { readTargetState } from './target.ts'
+import { readRevision, type StoredRevision } from './store.ts'
+import { readTargetState, type TargetState } from './target.ts'
 
 /**
  * `migration.resume` ([failure-and-recovery.md §2](../../../exponetdb-docs/04-migrations/failure-and-recovery.md#2-non-transactional-migrations),
@@ -86,6 +98,24 @@ export interface ResumeLog {
     readonly sqlstate: string | null
     readonly gate: JsonObject | null
   } | null
+  /** Who made `next` the next statement: the start, or the done event of the one before it. */
+  readonly nextBy: string
+  /**
+   * What the events say about the index that `next` creates (by OID): `before`, the one that
+   * already bore its name; `left`, the INVALID one its last recorded failure left. null: none;
+   * absent: the event says nothing (written by an earlier version, or another kind of statement).
+   * `leftAs`: the digest of its definition, by which it is known again after a repair.
+   */
+  readonly index: {
+    readonly before?: string | null
+    readonly left?: string | null
+    readonly leftAs?: string
+  }
+}
+
+const oidIn = (detail: JsonObject, key: string): string | null | undefined => {
+  const value = detail[key]
+  return value === null || typeof value === 'string' ? value : undefined
 }
 
 /**
@@ -103,12 +133,20 @@ export function resumeLog(events: readonly MigrationEventRecord[]): ResumeLog | 
   if (since.some((e) => e.event === 'ledger_reconciled' || e.event === 'applied')) return null
   let next = 0
   let failed: ResumeLog['failed'] = null
+  let nextBy = started.operationId
+  let before = oidIn(started.detail, 'indexBefore')
+  let left: string | null | undefined
+  let leftAs: string | null | undefined
   for (const e of since) {
     const index = e.detail['statementIndex']
     if (typeof index !== 'number') continue
     if (e.event === 'nontx_statement_done' && index + 1 > next) {
       next = index + 1
       failed = null
+      nextBy = e.operationId
+      before = oidIn(e.detail, 'indexBefore')
+      left = undefined
+      leftAs = undefined
     } else if (e.event === 'nontx_failed' && index === next) {
       const sqlstate = e.detail['sqlstate']
       const gate = e.detail['gate']
@@ -117,6 +155,8 @@ export function resumeLog(events: readonly MigrationEventRecord[]): ResumeLog | 
         sqlstate: typeof sqlstate === 'string' ? sqlstate : null,
         gate: isJsonObject(gate) ? gate : null,
       }
+      left = oidIn(e.detail, 'indexLeft')
+      leftAs = oidIn(e.detail, 'indexLeftAs')
     }
   }
   const bytes = canonicalBytes(
@@ -135,12 +175,63 @@ export function resumeLog(events: readonly MigrationEventRecord[]): ResumeLog | 
     digest,
     next,
     failed,
+    nextBy,
+    index: {
+      ...(before === undefined ? {} : { before }),
+      ...(left === undefined ? {} : { left }),
+      ...(leftAs == null ? {} : { leftAs }),
+    },
   }
+}
+
+/** The operation that ran last for the start, and what its plan read back when it was a resume. */
+export interface LastAttempt {
+  readonly operationId: string
+  readonly resume?: Pick<ResumeBinding, 'readback' | 'cleanup'> | undefined
+}
+
+/**
+ * Whether the stopped `CREATE INDEX CONCURRENTLY` made this index: only then is it the effect of
+ * the statement, and may an INVALID one be dropped as what it left. An index of that name can have
+ * been there before it. null: the events cannot tell. An index built by hand under the same name
+ * after a session was lost cannot be told apart from the statement's own.
+ */
+export function madeByStatement(
+  log: ResumeLog,
+  last: LastAttempt,
+  indexOid: string,
+): boolean | null {
+  if (log.index.left === indexOid) return true
+  if (log.index.before === indexOid) return false
+  // The last attempt read the catalog right after its failure.
+  if (log.failed?.operationId === last.operationId)
+    return log.index.left === undefined ? null : false
+  // The last attempt was lost. It made the index if the events say that none bore the name
+  // (another one than `before` can be that one after a repair) …
+  if (last.operationId === log.nextBy || last.resume?.readback === 'absent') {
+    return log.index.before === null ? true : null
+  }
+  // … or if the resume had the statement's own one dropped first. A plan of an earlier version
+  // does not say that it could not tell whose that was.
+  if (last.resume?.readback === 'invalid_index') {
+    const { cleanup } = last.resume
+    return cleanup === null || cleanup.unproven === true || log.index.before === undefined
+      ? null
+      : true
+  }
+  return null
+}
+
+export interface StoppedAt {
+  readonly state: Readback
+  readonly index: IndexState | null
+  /** The events cannot tell whether the statement made the INVALID index `index`. */
+  readonly unproven?: boolean
 }
 
 /**
  * The catalog readback of the first unfinished statement (runs inside a read-only transaction).
- * `lastAttempt` is the operation that ran last for the start ({@link lastAttemptOf}): a recorded
+ * `last` is the operation that ran last for the start ({@link lastAttemptOf}): a recorded
  * failure proves nothing about a later attempt, which may have run the statement and lost its
  * session before it could write that down.
  */
@@ -148,24 +239,38 @@ export async function readBack(
   reader: CatalogReader,
   statements: readonly StatementFacts[],
   log: ResumeLog,
-  lastAttempt: string,
+  last: LastAttempt,
   searchPath: readonly string[],
-): Promise<{ readonly state: Readback; readonly index: IndexState | null }> {
+): Promise<StoppedAt> {
   const s = statements[log.next]
   if (s === undefined) return { state: 'all_done', index: null }
   await pinSearchPath(reader, searchPath)
   const indexExpectation = s.expectations.find((e) => e.kind === 'index')
+  const f = log.failed !== null && log.failed.operationId === last.operationId ? log.failed : null
   if (s.autocommitOnly && s.type === 'IndexStmt') {
+    // The name was taken before the statement ran: whatever bears it is not the statement's.
+    if (f?.sqlstate === DUPLICATE_RELATION) return { state: 'failed_without_effect', index: null }
     if (indexExpectation?.kind !== 'index') return { state: 'ambiguous', index: null }
-    const index = await readIndexState(
-      reader,
-      indexExpectation.schema,
-      indexExpectation.name,
-      searchPath,
-    )
-    if (index === null) return { state: 'absent', index: null }
-    if (!index.valid || !index.ready) return { state: 'invalid_index', index }
-    return { state: 'present', index }
+    const index = await readIndexOn(reader, indexExpectation, searchPath)
+    // Not under that name any more: what the failure left is named, but not dropped.
+    const elsewhere = async () => {
+      const left = log.index.left == null ? null : await readIndexByOid(reader, log.index.left)
+      return left?.valid === false ? left : null
+    }
+    if (index === null) return { state: 'absent', index: await elsewhere() }
+    const made = madeByStatement(log, last, index.oid)
+    // Valid or not: what was there before the statement does not say that it ran.
+    const notRun = f === null ? 'absent' : 'failed_without_effect'
+    if (index.oid === log.index.before) return { state: notRun, index: await elsewhere() }
+    if (index.valid && index.ready) {
+      // Its own, or built like the one it left (repaired, or built anew by hand). Any other index
+      // of that name may be a different one: neither finished nor free to run again.
+      const { leftAs } = log.index
+      const same = made === true || (await readIndexDefinition(reader, index.oid)) === leftAs
+      return same ? { state: 'present', index } : { state: 'ambiguous', index: await elsewhere() }
+    }
+    if (made === false) return { state: notRun, index: await elsewhere() }
+    return { state: 'invalid_index', index, ...(made === null ? { unproven: true } : {}) }
   }
   if (s.autocommitOnly && s.type === 'DropStmt' && indexExpectation?.kind === 'index') {
     const index = await readIndexState(
@@ -181,8 +286,7 @@ export async function readBack(
   // leaves the partition pending (`pg_inherits.inhdetachpending`) and a rerun is refused. The
   // catalog read for that is not built, so a person decides (the review of group F).
   if (s.autocommitOnly && s.type === 'AlterTableStmt') return { state: 'ambiguous', index: null }
-  const f = log.failed
-  if (f !== null && f.operationId === lastAttempt) {
+  if (f !== null) {
     const guard = f.gate?.['guard']
     // An SQLSTATE: the autocommit statement rolled back. Neither SQLSTATE nor
     // guard: it never ran (cancelled before). A current_user guard: refused before it ran.
@@ -229,14 +333,14 @@ export function resumeStart(
 }
 
 /** Where the migration began: a resume's own expected state is the partial schema. */
-const fingerprintBefore = (content: PlanContent): string | null =>
+export const fingerprintBefore = (content: PlanContent): string | null =>
   content.resume === undefined
     ? content.expectedState.schemaFingerprint
     : content.resume.fingerprintBeforeMigration
 
 /** The plan of an operation that ran a non-transactional migration on this target. */
 async function planOf(
-  tx: Tx,
+  tx: Pick<Tx, 'query'>,
   { targetId, generation }: { readonly targetId: string; readonly generation: number },
   migrationId: string,
   operationId: string,
@@ -257,6 +361,161 @@ async function planOf(
   const item = content.migrations.find((m) => m.migrationId === migrationId)
   if (item === undefined || item.transactional) throw new MigrationError('NOT_FOUND')
   return { content, item }
+}
+
+/** A non-transactional migration that stopped part-way, as the target and the Control Store know it. */
+export interface StoppedRun {
+  readonly state: TargetState
+  readonly log: ResumeLog
+  /** The operation that ran last for the start. */
+  readonly continues: string
+  /** What that operation's plan bound, and its item. */
+  readonly before: PlanContent
+  readonly item: PlanItem
+  readonly revision: StoredRevision
+  /** The reviewed statements of `up.sql`; null when this version does not accept the text. */
+  readonly statements: readonly StatementFacts[] | null
+  readonly back: StoppedAt
+}
+
+/**
+ * Reads the stopped run a resume continues or a give-up closes; a refusal when there is none, or
+ * when the target's event log and the Control Store do not tell the same story.
+ */
+export async function readStoppedRun(
+  tx: Tx,
+  ctx: Pick<MigrationPlanContext, 'installationId'>,
+  target: TargetRecord,
+  project: Awaited<ReturnType<typeof projectRegistry>>,
+  migrationId: string,
+  session: TargetSession,
+): Promise<StoppedRun> {
+  const major = session.facts.major
+  await loadParser(major)
+  const read = await session.readOnly(
+    async (rtx) => {
+      const state = await readTargetState(
+        rtx,
+        {
+          installationId: ctx.installationId,
+          targetId: target.targetId,
+          generation: target.generation,
+          systemIdentifier: target.placement?.systemIdentifier ?? null,
+        },
+        project.scope,
+        { sizes: false },
+      )
+      const rows = await readLedgerRows(rtx)
+      const events = await readMigrationEvents(rtx, { migrationId })
+      return { state, rows, events }
+    },
+    { statementTimeoutMs: 60_000 },
+  )
+  if (read.rows.some((r) => r.migrationId === migrationId)) {
+    throw new MigrationError('MIGRATION_ALREADY_APPLIED')
+  }
+  const log = resumeLog(read.events)
+  if (log === null) throw new MigrationError('NOT_FOUND')
+  // VC-106: the operation id comes out of the target's own events, which are data of the managed
+  // database. It must be an operation of this target in the Control Store. Which one ran last,
+  // and so the item, comes from the Control Store alone, and nothing else may be stuck on it.
+  const started = await planOf(tx, target, migrationId, log.originalOperationId)
+  const continues = (await lastAttemptOf(tx, target, migrationId)) ?? log.originalOperationId
+  const stuck = await stuckOperationOf(tx, target.targetId, migrationId)
+  if (stuck !== undefined && stuck !== continues) throw new MigrationError('NOT_FOUND')
+  // The plan that ran last: its item (checksum, bundle digest, role, settings) and the fingerprint
+  // before the migration, which each resume carries on from the plan it continued. It must be
+  // the item the start was written with.
+  const { content: before, item } = await planOf(tx, target, migrationId, continues)
+  if (
+    item.revision !== started.item.revision ||
+    item.bundleDigest !== started.item.bundleDigest ||
+    item.executionRole !== started.item.executionRole ||
+    fingerprintBefore(before) !== fingerprintBefore(started.content)
+  ) {
+    throw new MigrationError('NOT_FOUND')
+  }
+  const revision = await readRevision(tx, target.projectId, migrationId, item.revision)
+  if (
+    revision === undefined ||
+    revision.bundleDigest !== item.bundleDigest ||
+    revision.checksum !== item.checksum
+  ) {
+    throw new MigrationError('PLAN_STALE')
+  }
+  const statements = statementsOfRevision(major, revision, project.trustedExtensions)
+  const back =
+    statements === null
+      ? ({ state: 'unreadable', index: null } as const)
+      : await session.readOnly(
+          (rtx) =>
+            readBack(
+              rtx,
+              statements,
+              log,
+              { operationId: continues, resume: before.resume },
+              item.searchPath,
+            ),
+          { statementTimeoutMs: 60_000 },
+        )
+  return { state: read.state, log, continues, before, item, revision, statements, back }
+}
+
+function statementsOfRevision(
+  major: TargetSession['facts']['major'],
+  revision: StoredRevision,
+  trustedExtensions: readonly string[],
+): readonly StatementFacts[] | null {
+  const up = normalizeSqlSource(revision.files['up.sql'])
+  const analysis = up.ok ? analyzeMigrationSql(major, up.value, { trustedExtensions }) : null
+  return analysis?.ok === true ? analysis.statements : null
+}
+
+/** The event log and the readback again, on the migrator session under the target lock. */
+export async function stoppedRunChanges(
+  store: ControlStore,
+  operationId: string,
+  session: TargetSession,
+  content: Pick<PlanContent, 'projectId' | 'migrations'> & {
+    readonly target: Pick<PlanContent['target'], 'targetId' | 'generation'>
+  },
+  bound: Pick<ResumeBinding, 'eventLogDigest' | 'originalOperationId' | 'readback' | 'cleanup'>,
+  trustedExtensions: readonly string[],
+): Promise<ChangedBinding[]> {
+  const item = content.migrations[0]
+  if (item === undefined) return [{ binding: 'content', actual: 'invalid' }]
+  const revision = await readRevision(store, content.projectId, item.migrationId, item.revision)
+  if (revision === undefined) return [{ binding: 'content', actual: 'invalid' }]
+  await loadParser(session.facts.major)
+  const statements = statementsOfRevision(session.facts.major, revision, trustedExtensions)
+  return session.readOnly(async (tx) => {
+    const log = resumeLog(await readMigrationEvents(tx, { migrationId: item.migrationId }))
+    if (log === null || log.digest !== bound.eventLogDigest) {
+      return [{ binding: 'event_log', actual: 'changed' }]
+    }
+    // Another resume may have run since and left no event: what this plan read back is void.
+    const last =
+      (await lastAttemptOf(store, content.target, item.migrationId, operationId)) ??
+      log.originalOperationId
+    if (last !== bound.originalOperationId) {
+      return [{ binding: 'event_log', actual: 'resumed_since' }]
+    }
+    const { content: ran } = await planOf(store, content.target, item.migrationId, last)
+    const attempt = { operationId: last, resume: ran.resume }
+    const back =
+      statements === null
+        ? ({ state: 'unreadable', index: null } as const)
+        : await readBack(tx, statements, log, attempt, item.searchPath)
+    if (
+      back.state !== bound.readback ||
+      (bound.cleanup !== null &&
+        (back.index?.oid !== bound.cleanup.indexOid ||
+          (back.unproven === true) !== (bound.cleanup.unproven === true)))
+    ) {
+      return [{ binding: 'readback', actual: back.state }]
+    }
+    return []
+  })
 }
 
 /** The plan of a resume. */
@@ -295,73 +554,12 @@ export async function planMigrationResume(
   }
   const opened = await ctx.connector.forTarget(target, 'observer', `resume-plan/${target.targetId}`)
   try {
-    const major = opened.session.facts.major
-    await loadParser(major)
-    const read = await opened.session.readOnly(
-      async (rtx) => {
-        const state = await readTargetState(
-          rtx,
-          {
-            installationId: ctx.installationId,
-            targetId: target.targetId,
-            generation: target.generation,
-            systemIdentifier: target.placement?.systemIdentifier ?? null,
-          },
-          project.scope,
-          { sizes: false },
-        )
-        const rows = await readLedgerRows(rtx)
-        const events = await readMigrationEvents(rtx, { migrationId })
-        return { state, rows, events }
-      },
-      { statementTimeoutMs: 60_000 },
-    )
-    if (read.rows.some((r) => r.migrationId === migrationId)) {
-      throw new MigrationError('MIGRATION_ALREADY_APPLIED')
-    }
-    const log = resumeLog(read.events)
-    if (log === null) throw new MigrationError('NOT_FOUND')
-    // VC-106: the operation id comes out of the target's own events, which are data of the managed
-    // database. It must be an operation of this target in the Control Store. Which one ran last,
-    // and so the item, comes from the Control Store alone, and nothing else may be stuck on it.
-    const started = await planOf(tx, target, migrationId, log.originalOperationId)
-    const continues = (await lastAttemptOf(tx, target, migrationId)) ?? log.originalOperationId
-    const stuck = await stuckOperationOf(tx, target.targetId, migrationId)
-    if (stuck !== undefined && stuck !== continues) throw new MigrationError('NOT_FOUND')
-    // The plan that ran last: its item (checksum, bundle digest, role, settings) and the fingerprint
-    // before the migration, which each resume carries on from the plan it continued. It must be
-    // the item the start was written with.
-    const { content: before, item } = await planOf(tx, target, migrationId, continues)
-    if (
-      item.revision !== started.item.revision ||
-      item.bundleDigest !== started.item.bundleDigest ||
-      item.executionRole !== started.item.executionRole ||
-      fingerprintBefore(before) !== fingerprintBefore(started.content)
-    ) {
-      throw new MigrationError('NOT_FOUND')
-    }
-    const revision = await readRevision(tx, target.projectId, migrationId, item.revision)
-    if (
-      revision === undefined ||
-      revision.bundleDigest !== item.bundleDigest ||
-      revision.checksum !== item.checksum
-    ) {
-      throw new MigrationError('PLAN_STALE')
-    }
-    const up = normalizeSqlSource(revision.files['up.sql'])
-    const analysis = up.ok
-      ? analyzeMigrationSql(major, up.value, { trustedExtensions: project.trustedExtensions })
-      : null
-    if (analysis === null || !analysis.ok) {
-      throw new MigrationError('MIGRATION_STATEMENT_FORBIDDEN')
-    }
-    const back = await opened.session.readOnly(
-      (rtx) => readBack(rtx, analysis.statements, log, continues, item.searchPath),
-      { statementTimeoutMs: 60_000 },
-    )
+    const { state, log, continues, item, before, revision, statements, back } =
+      await readStoppedRun(tx, ctx, target, project, migrationId, opened.session)
+    if (statements === null) throw new MigrationError('MIGRATION_STATEMENT_FORBIDDEN')
     const wantsCleanup = request.cleanup === true && back.state === 'invalid_index'
-    const from = resumeStart(log, back.state, analysis.statements.length, wantsCleanup)
-    const remaining = analysis.statements.slice(from ?? log.next)
+    const from = resumeStart(log, back.state, statements.length, wantsCleanup)
+    const remaining = statements.slice(from ?? log.next)
     const findings: JsonObject[] = []
     if (back.state === 'invalid_index' && !wantsCleanup) {
       findings.push({
@@ -415,12 +613,12 @@ export async function planMigrationResume(
       evidence: 'not_required',
       lineage: 'not_required',
       dependenciesVerified: true,
-      legacyProject: read.state.meta.baselineId !== null,
+      legacyProject: state.meta.baselineId !== null,
       executionRoleExceptions: Object.keys(resumeExceptions).length,
       executionRoleParity: 'not_required',
       // OD-55: the whole bundle, as at its apply (what already ran is procedural too).
-      procedural: proceduralReasons(analysis.statements).length > 0,
-      proceduralReasons: proceduralReasons(analysis.statements),
+      procedural: proceduralReasons(statements).length > 0,
+      proceduralReasons: proceduralReasons(statements),
     }
     const resume: ResumeBinding = {
       originalOperationId: continues,
@@ -428,11 +626,16 @@ export async function planMigrationResume(
       eventLogDigest: log.digest,
       nextStatement: log.next,
       fromStatement: from ?? log.next,
-      statements: analysis.statements.length,
+      statements: statements.length,
       readback: back.state,
       cleanup:
         wantsCleanup && back.index !== null
-          ? { indexOid: back.index.oid, schema: back.index.schema, name: back.index.name }
+          ? {
+              indexOid: back.index.oid,
+              schema: back.index.schema,
+              name: back.index.name,
+              ...(back.unproven === true ? { unproven: true } : {}),
+            }
           : null,
       fingerprintBeforeMigration: fingerprintBefore(before),
     }
@@ -446,14 +649,15 @@ export async function planMigrationResume(
         path: target.path,
         tier: target.tier,
         generation: target.generation,
-        clusterSystemIdentifier: read.state.systemIdentifier,
-        databaseOid: read.state.databaseOid,
-        serverVersionNum: read.state.serverVersionNum,
+        clusterSystemIdentifier: state.systemIdentifier,
+        databaseOid: state.databaseOid,
+        serverVersionNum: state.serverVersionNum,
       },
       expectedState: {
-        schemaFingerprint: read.state.fingerprint,
-        ledgerStateHash: read.state.ledgerStateHash,
-        extensions: { ...read.state.extensions },
+        schemaFingerprint: state.fingerprint,
+        ledgerStateHash: state.ledgerStateHash,
+        ...(state.givenUpSeq === null ? {} : { givenUpSeq: state.givenUpSeq }),
+        extensions: { ...state.extensions },
         executionRoles: { ...before.expectedState.executionRoles },
         ...(Object.keys(resumeExceptions).length === 0
           ? {}
@@ -499,7 +703,7 @@ export async function planMigrationResume(
           migrationId,
           nextStatement: log.next,
           fromStatement: resume.fromStatement,
-          statements: analysis.statements.length,
+          statements: statements.length,
           readback: back.state,
           cleanup:
             resume.cleanup === null ? null : `${resume.cleanup.schema}.${resume.cleanup.name}`,

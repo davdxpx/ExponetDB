@@ -129,6 +129,8 @@ export const changesMessages = {
     'The agent PKI of this installation is not initialized, so no enrollment token can be created.',
   'changes.reason.job_key_not_active': 'No job-signing key of the agent PKI is active.',
   'changes.reason.server_retired': 'The server was retired.',
+  'changes.operation.givenUp':
+    'The migration is given up. It is not applied, what its finished statements changed stays, and the target takes migrations again.',
   'changes.migrations.title': 'Migrations of this operation',
   'changes.migrations.migration': 'Migration',
   'changes.migrations.error': 'Error',

@@ -92,10 +92,11 @@ SELECT email, count(*) FROM public.customers GROUP BY email HAVING count(*) > 1 
 ```
 
 A concurrent build that fails leaves an INVALID index, and no other
-migration can be planned on the target until it is finished. Then nothing
-in ExponetDB can correct the rows either: the application or a person does.
-After that, `migration_resume_plan` with `cleanup: true` removes the
-INVALID index and builds it again.
+migration can be planned on the target until it is finished or given up.
+Then nothing in ExponetDB can correct the rows either: the application or a
+person does. After that, `migration_resume_plan` with `cleanup: true`
+removes the INVALID index and builds it again. With `giveUp: true` it ends
+the migration instead: not applied, and the INVALID index is removed.
 
 ## NOT NULL on a populated table
 

@@ -21,7 +21,6 @@ import {
   type TargetSession,
   takeTargetLock,
 } from '@exponetdb/postgres'
-import { loadParser } from '@exponetdb/postgres/parser'
 import { type Connector, findTarget, isObserved, type TargetRecord } from '@exponetdb/registry'
 import {
   type PlanContent,
@@ -42,7 +41,6 @@ import {
   runTransactional,
   type StepInput,
   type StepResult,
-  statementsOf,
 } from './executor.ts'
 import {
   type Fence,
@@ -54,8 +52,8 @@ import {
   writeProgress,
   writeVerificationMirror,
 } from './records.ts'
-import { lastAttemptOf, NOTHING_RAN } from './recovery.ts'
-import { readBack, resumeLog } from './resume.ts'
+import { NOTHING_RAN } from './recovery.ts'
+import { resumeLog, stoppedRunChanges } from './resume.ts'
 import { conditionOf } from './sqlstate.ts'
 import { appliedElsewhere, readRevision, type StoredRevision } from './store.ts'
 import { incompleteStarts, ledgerHashOf, readTargetState } from './target.ts'
@@ -466,12 +464,13 @@ export class MigrationApplyKind implements OperationKind {
       }
       if (changed.length === 0 && content.resume !== undefined) {
         changed.push(
-          ...(await this.#resumeChanges(
+          ...(await stoppedRunChanges(
+            this.#deps.store,
             ctx.operationId,
             session,
             content,
             content.resume,
-            project,
+            project.trustedExtensions,
           )),
         )
       }
@@ -525,51 +524,6 @@ export class MigrationApplyKind implements OperationKind {
           code: 'BREAK_GLASS_GRANT_ENDED',
           detail: { grantId: String(grant.expected), state: String(grant.actual) },
         }
-  }
-
-  /** The event log and the readback again, on the migrator session under the lock. */
-  async #resumeChanges(
-    operationId: string,
-    session: TargetSession,
-    content: PlanContent,
-    resume: ResumeBinding,
-    project: Awaited<ReturnType<typeof projectRegistry>>,
-  ): Promise<ChangedBinding[]> {
-    const item = content.migrations[0]
-    if (item === undefined) return [{ binding: 'content', actual: 'invalid' }]
-    const revision = await readRevision(
-      this.#deps.store,
-      content.projectId,
-      item.migrationId,
-      item.revision,
-    )
-    if (revision === undefined) return [{ binding: 'content', actual: 'invalid' }]
-    await loadParser(session.facts.major)
-    const reviewed = statementsOf(session, revision, project.trustedExtensions)
-    if (!reviewed.analysis.ok) return [{ binding: 'content', actual: 'invalid' }]
-    const statements = reviewed.analysis.statements
-    return session.readOnly(async (tx) => {
-      const events = await readMigrationEvents(tx, { migrationId: item.migrationId })
-      const log = resumeLog(events)
-      if (log === null || log.digest !== resume.eventLogDigest) {
-        return [{ binding: 'event_log', actual: 'changed' }]
-      }
-      // Another resume may have run since and left no event: what this plan read back is void.
-      const last =
-        (await lastAttemptOf(this.#deps.store, content.target, item.migrationId, operationId)) ??
-        log.originalOperationId
-      if (last !== resume.originalOperationId) {
-        return [{ binding: 'event_log', actual: 'resumed_since' }]
-      }
-      const back = await readBack(tx, statements, log, last, item.searchPath)
-      if (
-        back.state !== resume.readback ||
-        (resume.cleanup !== null && back.index?.oid !== resume.cleanup.indexOid)
-      ) {
-        return [{ binding: 'readback', actual: back.state }]
-      }
-      return []
-    })
   }
 
   async #run(
@@ -674,7 +628,7 @@ export class MigrationApplyKind implements OperationKind {
                   resume: {
                     of: resume.originalOperationId,
                     doneByReadback: resume.readback === 'present' ? resume.nextStatement : null,
-                    cleanup: resume.cleanup === null ? null : { indexOid: resume.cleanup.indexOid },
+                    cleanup: resume.cleanup,
                   },
                 },
           )
@@ -1211,6 +1165,7 @@ export function stateChanges(
   content: PlanContent,
   state: {
     readonly ledgerStateHash: string
+    readonly givenUpSeq: string | null
     readonly fingerprint: string
     readonly serverVersionNum: number
     readonly extensions: Readonly<Record<string, string>>
@@ -1224,6 +1179,9 @@ export function stateChanges(
       expected: content.expectedState.ledgerStateHash,
       actual: state.ledgerStateHash,
     })
+  }
+  if (state.givenUpSeq !== (content.expectedState.givenUpSeq ?? null)) {
+    changed.push({ binding: 'event_log', actual: 'given_up' })
   }
   if (state.fingerprint !== content.expectedState.schemaFingerprint) {
     changed.push({

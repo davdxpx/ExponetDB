@@ -60,6 +60,29 @@ export const didNothing = (o: string) => `(
               WHERE nr.operation_id = ${o}.operation_id
                 AND nr.gate @> '${JSON.stringify(NOTHING_RAN)}'::jsonb))`
 
+/** What the progress row of a `migration.give_up` carries (its `gate`) once the start is closed. */
+export const GIVEN_UP = { givenUp: true } as const
+
+/**
+ * SQL: whether migration `$2` was given up on target `t` after operation `o` ran it, so what `o`
+ * left half-done there no longer decides what the bundle may be. Either the engine wrote the row,
+ * once the target's own event log said so, or the give-up ended as applied, which a person may
+ * also state of one that nobody could look into.
+ */
+export const givenUpSince = (o: string, t: string) => `EXISTS (
+  SELECT FROM operations.operations g
+    JOIN operations.plans gp ON gp.plan_id = g.plan_id AND gp.target_id = ${t}
+    JOIN operations.plan_bodies gb ON gb.plan_id = g.plan_id
+   WHERE g.kind = 'migration.give_up' AND strpos(gb.body, '"migrationId":"' || $2 || '"') > 0
+     AND (g.apply_outcome = 'applied'
+          OR EXISTS (SELECT FROM migrations.operation_migrations gm
+                      WHERE gm.operation_id = g.operation_id AND gm.migration_id = $2
+                        AND gm.gate @> '${JSON.stringify(GIVEN_UP)}'::jsonb))
+     AND (SELECT max(e.event_id) FROM operations.operation_events e
+           WHERE e.operation_id = g.operation_id AND e.to_state = 'running')
+       > (SELECT max(e.event_id) FROM operations.operation_events e
+           WHERE e.operation_id = ${o}.operation_id AND e.to_state = 'running'))`
+
 /**
  * The operation that worked last on a non-transactional migration of a
  * target: the newest apply or resume of it that ran, in the order of the

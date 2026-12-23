@@ -396,6 +396,14 @@ refused as `drift_open`, and added its own objects to the findings.
   behind any other (registration, `drift.accept`) come the migrations whose
   operation started running after it was recorded. An accepted drift is
   therefore never undone by replaying older migrations.
+- **A migration that was given up** (`migration.give_up`, 2026-12-23) left the
+  statements that had finished. The person who approved the plan saw them, so
+  the schema after it becomes the baseline, but only when the expected schema
+  was exactly the one the migration started from, the give-up found exactly
+  what the last attempt recorded when it stopped, and since then nothing went
+  but the index that it removed. Otherwise the deviations stay open until a
+  person accepts them or undoes them. A change of another session while the
+  migration itself ran is not told apart from the migration's own.
 - The check computes this on each run and stores no baseline (`serve` runs
   checks too and may not write one). `baselineFingerprint` of a check is the
   state of the chain it started from. Findings that are explained this way resolve

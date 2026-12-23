@@ -751,6 +751,25 @@ export const migrationRollbackProduction: Rule = {
   },
 }
 
+export const migrationGiveUpProduction: Rule = {
+  id: 'migration.give-up-production',
+  version: 1,
+  description:
+    'Giving up a non-transactional migration that stopped part-way on production leaves what finished and drops the invalid index: a human approval and a fresh re-authentication.',
+  appliesTo: ['migration.give_up'],
+  severity: 'require',
+  overridableByBreakGlass: false,
+  facts: [],
+  defaults: { approvals: 1, reauthWithinSeconds: 300 },
+  requirements: (params) => approvals(params, 'reauth'),
+  evaluate({ request }) {
+    return prodOnly(request.subject.tier, () => ({
+      result: 'fail',
+      message: 'On production a migration is given up only after a human approval.',
+    }))
+  },
+}
+
 export const migrationBaselineProduction: Rule = {
   id: 'migration.baseline-production',
   version: 1,
@@ -1041,6 +1060,7 @@ export const MIGRATION_RULES: readonly Rule[] = [
   migrationVerifySupersedesProduction,
   migrationRollbackProduction,
   migrationBaselineProduction,
+  migrationGiveUpProduction,
   migrationLedgerReconcileProduction,
   migrationImportExecutionRole,
   migrationExecutionRoleException,

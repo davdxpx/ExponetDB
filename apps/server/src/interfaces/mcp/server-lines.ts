@@ -112,7 +112,31 @@ function operationLines(value: Json, id: string): string[] {
   if (state !== 'succeeded' && resolution['kind'] !== 'none' && typeof next === 'string') {
     lines.push(`Next step: ${next}`)
   }
+  // "apply applied" is about giving up: the migration itself is not applied.
+  if (state === 'succeeded' && value['kind'] === GIVE_UP && typeof next === 'string') {
+    lines.push(next)
+  }
   return lines
+}
+
+const GIVE_UP = 'migration.give_up'
+
+/** What giving a stopped migration up leaves and drops, from the plan's binding (ids and counts). */
+function giveUpLines(value: Json): string[] {
+  const content = record(record(value['change'])['content'])
+  const giveUp = record(content['giveUp'])
+  const [migration] = records(content['migrations']).map((m) => token(m['migrationId'], MIGRATION))
+  const finished = count(giveUp['finishedCount'])
+  if (migration === undefined || finished === undefined) return []
+  const stopped = record(giveUp['stopped'])
+  const statement = count(stopped['statementIndex'])
+  const unproven = giveUp['stopped'] !== null && stopped['nothingElseLeft'] !== true
+  const all = count(giveUp['statements'])
+  const never = all === undefined ? 0 : all - finished - (giveUp['stopped'] === null ? 0 : 1)
+  const kept = isRecord(stopped['invalidIndex'])
+  return [
+    `It ends migration ${migration} without completing it: it stays not applied, ${finished} finished statement(s) stay, ${never > 0 ? `${never} later statement(s) never ran, ` : ''}${isRecord(giveUp['cleanup']) ? 'the INVALID index it left is dropped' : kept ? 'an INVALID index stays and is named in the plan' : 'nothing is dropped'}.${unproven ? ` Whether statement ${statement ?? 'unknown'} (counted from 0) left something cannot be proven: have your human look at the target first.` : ''}`,
+  ]
 }
 
 /** What a migration plan does, from its stored analysis (enum values, counts and rule ids). */
@@ -172,7 +196,7 @@ function planLines(value: Json, id: string): string[] {
       `It requires: ${requirements.join(', ') || 'nothing that can be met'}${ids('require').length === 0 ? '' : ` (rules ${ids('require').join(', ')})`}; plan_explain ${id} says who can satisfy each.${person}`,
     )
   }
-  return [...lines, ...analysisLines(value)]
+  return [...lines, ...(value['kind'] === GIVE_UP ? giveUpLines(value) : analysisLines(value))]
 }
 
 /** The rules of the findings that block a plan: of its bundles, or of a resume. */
@@ -280,7 +304,7 @@ function migrationStatusLines(value: Json): string[] {
   }
   if (incomplete.length > 0) {
     lines.push(
-      `Migration ${some(incomplete)} started outside a transaction and is not finished: no other migration can be planned here until it is. operation_list for this target shows its operation. Still running: wait. Ended: operation_get says why; correct that cause, then migration_resume_plan.`,
+      `Migration ${some(incomplete)} started outside a transaction and is not finished: no other migration can be planned here until it is finished or given up. operation_list for this target shows its operation. Still running: wait. Ended: operation_get says why; correct that cause, then migration_resume_plan (giveUp: true ends it without completing it).`,
     )
   }
   return lines
