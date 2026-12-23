@@ -318,16 +318,17 @@ two rows are what step 1 put in. ExponetDB counts; it does not compare what the
 rows say.
 
 `backup list` still says `unprotected` at the top, and it is right. The lines
-above the table (`Last physical backup checked: never`, `WAL window: none`) speak
-only of backups that lie away from the server; the table shows yours. The reasons:
+above the table (`Last physical backup checked: none that counts`, `WAL window:
+none`) speak only of backups that lie away from the server; the table shows
+yours. The reasons:
 
 | Reason | Meaning |
 |---|---|
 | `not_off_host` | the only backup lies on the server it should save |
-| `no_verified_backup`, `rpo_unknown` | backups on the server itself do not count, not even checked ones |
+| `checked_not_off_host`, `no_verified_backup`, `rpo_unknown` | the check of your backup passed, but a backup on the server itself does not count |
 | `offline_key_unconfirmed` | nobody has stated yet that a copy of the encryption key exists elsewhere |
 | `engine_advisory` | Ubuntu 24.04 brings an old pgBackRest; use the one of the PostgreSQL project's package source |
-| `drill_overdue` | nobody has said yet how often drills must run (`exponetdb backup policy set "$CLUSTER" --file policy.json`) |
+| `drill_cadence_missing` | the drill passed; nobody has said yet how often drills must run (`exponetdb backup policy set "$CLUSTER" --file policy.json`) |
 
 ## When something is wrong
 
