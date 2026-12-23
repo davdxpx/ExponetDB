@@ -76,6 +76,7 @@ Someone changes what happened: the audit chain or the ledger of a target.
 | A superuser rewrites the whole chain so that it fits again | the copies outside the database tell | `packages/audit/test/archive.int.test.ts` "finds a rewritten chain, also after newer copies of it were exported" |
 | A superuser removes the newest events, or all | the copies tell | `packages/audit/test/archive.int.test.ts` "finds a chain whose newest events were removed, and one that was emptied" |
 | The finding is to disappear with the next passing check or a restart | it stays until it is settled | `apps/server/test/server.int.test.ts` "a rewritten chain stays reported, in the task, the readiness and the command" |
+| The next check fails to finish, or starts behind the finding | it stays until a full check passes | `apps/server/test/server.int.test.ts` "stays when the next check fails to finish or starts behind it, until a full check passes" |
 | A change is to happen without its event | both or none | `packages/audit/test/chain.int.test.ts` "fails the audited change when the audit append fails (same transaction)" |
 | A migration forges a ledger row | rolled back | `packages/migrations-engine/test/ledger-guard.int.test.ts` "refuses dynamic EXECUTE that forges an applied migration and changes the marker" |
 | Handwritten ledger rows are to pass as the proof from staging | no evidence | `packages/migrations-engine/test/ledger-integrity.int.test.ts` "does not take two hand-written rows that quote the genuine operation id as evidence" |

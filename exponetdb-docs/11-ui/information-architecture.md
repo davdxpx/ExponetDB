@@ -294,6 +294,7 @@ immutable, so URLs are stable; ids are used for API calls).
 | Section | Route suffix | Content |
 |---|---|---|
 | **Overview** | `` | whether the database is all right in one sentence, version, placement, health in incident order (path, answers, stuck; [`../10-observability/health.md`](../10-observability/health.md)), open findings, recent changes, migrations vs other environments, health history |
+| **Data** | `/data` | the rows of a table or materialized view, read-only: the list of tables, the first 100 rows of the chosen one, filters, sort, cancel (§2.4 "Data") |
 | **Schema** | `/schema/...` | schemas, tables, views, materialized views, functions, triggers, types, sequences, extensions, indexes, policies, privileges, visualizer; fingerprint and drift status |
 | **Migrations** | `/migrations` | ledger (applied, verified, by whom, checksum), pending bundles, plans, evidence from the evidence environment, drift findings, legacy import status |
 | **SQL** | `/sql` | read-only query workspace and migration drafting (§4) |
@@ -306,7 +307,7 @@ immutable, so URLs are stable; ids are used for API calls).
 | **Activity** | `/activity` | the timeline of the database (changes, problems, bad health; §3.2) and its audit events |
 
 **[DECIDED]** (owner, 2026-10-21) The target's rail groups its sections as
-Studio groups a project's: the work on the data (Overview, Schema, SQL), the
+Studio groups a project's: the work on the data (Overview, Data, Schema, SQL), the
 changes (Migrations, Compare, Drift), the running database (Connections,
 Locks, Performance, Activity, Findings, Advisors) and the target's settings
 (Backups, Configuration). The tabs above the target's pages are gone; the rail
@@ -416,7 +417,8 @@ else on this page still holds.
   placeholders; ExponetDB never holds application passwords.
 - **Schema.** Object lists by kind without a filter (an optional name filter,
   "N of total", a partial snapshot named), policies grouped by table; a
-  read-only row browser for tables, views and materialized views
+  read-only row browser for tables and materialized views (not for plain
+  views: the server refuses to read them, [`sql-execution-security.md` §2.1](../03-database-model/sql-execution-security.md))
   ([OD-42](../00-product/open-decisions.md#od-42-how-the-read-only-table-browser-reads-rows)):
   one `SELECT` per press through `POST /targets/{id}/queries` (admitted,
   masked, capped and audited by the server), identifiers from the schema read
@@ -428,11 +430,35 @@ else on this page still holds.
   because its value is often a value of a row and an address stays in the
   browser's history and in copied links: filters live in the page only, an
   older link loses its `filter` on opening, and "Open in SQL editor" hands
-  its text (with the filter values as literals) over in memory; copy name and link; key tokens and a foreign-key jump; "Query
+  its text (with the filter values as literals) over in memory, where it becomes a tab like any other; copy name and link; key tokens and a foreign-key jump; "Query
   this table", "Open definition in SQL editor" and "Draft a change" (opened,
   never run); a searchable schema selector; the visualizer finds a table with
   its neighbors and downloads an SVG built from the read (no
   `foreignObject`, remote font, script or style) or copies Markdown.
+- **Data.** **[DECIDED]** (2026-12-23) The rows of a table have a page of
+  their own beside Schema, because looking at rows is a task and not a detail
+  of a structure. It is the row browser of the schema pages with the same
+  statement, gate, limits and audit event (`data.read`); there is no second
+  read path. Choosing a table in the list is a press and reads its first page;
+  a link, a reload and the back button are none and read nothing. "Filter by
+  this value" makes a filter of the active cell (not of a masked, cut, JSON,
+  array or binary one; NULL becomes "is null"). A running read can be
+  canceled on the database; a cancel that is pressed before the read has
+  reached the server is held until it has, and a read that a new filter or sort replaces is
+  canceled by itself, as is one that is left behind for another table or page.
+  A person with `audit.read` gets a link to the reads of
+  this database in the audit. A schema change shows in the list after at most
+  30 seconds (the reuse of a schema read).
+- **What a read costs.** **[DECIDED]** (2026-12-23) "What does this read
+  cost?" on the row browser sends the same statement with the same values to
+  `/explain` (a plain `EXPLAIN`, never `ANALYZE`, so no row is read; an audited
+  `data.read` like the others) and says the plan in words: how each table is
+  read, whether the rows are sorted, about how many match, and whether the read
+  is light, noticeable (total cost from 1,000) or heavy (from 100,000). It is
+  called an estimate and never a time. When the read is not light, walks
+  through the table and no index starts with a filtered column, it names that
+  column. The Explain result of the SQL page opens with the same words
+  (`apps/web/src/features/sql/plan-words.ts`).
 - **Migrations and changes.** "Plan on <environment>" plans bundles that are
   already in the bundle store by their ids on another environment (the
   promotion of a migration verified on staging), after showing each bundle's
