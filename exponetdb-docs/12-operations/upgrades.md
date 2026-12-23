@@ -68,8 +68,11 @@ about 6 s after the gateway.
    running step finish within `EXPONETDB_SHUTDOWN_TIMEOUT_MS` (**[DECIDED]**
    VC-043: set it to 120000 on the worker and the container's stop grace
    period above it, for example 130 s; Docker's default 10 s cuts any step).
-   A step cut short is reconciled after the restart; the heartbeat is marked
-   stopped either way.
+   A step cut short is reconciled after the restart. The heartbeat is marked
+   stopped also when the window ran out, but not when the container was killed
+   before that: then the next process of the role logs
+   `process.predecessor_lost` in its first minutes (up to a day later). Read `StopTimeout` of the running container
+   (`docker inspect`), not only the platform's setting.
 5. **Backup.** Dump the Control Store (`pg_dumpall` of the resource, or the
    provider's dump), copy it off the host, check it (`gzip -t`) and restore it
    once into a scratch resource with `psql -v ON_ERROR_STOP=1` before you go
@@ -116,6 +119,8 @@ about 6 s after the gateway.
 - Protocol changes are additive within a major protocol version; capabilities
   carry their own versions (`backup.run@1`), and the server dispatches only
   versions the agent advertises.
+- A server release can need a newer agent for single capabilities; the refusal
+  names the step: [`node-runbook.md` §11](./node-runbook.md#11-a-newer-node-agent-after-a-server-update).
 
 ## 3. PostgreSQL minor upgrades
 

@@ -1,4 +1,4 @@
-import { MCP_TOOL_LIST, type Scope } from '@exponetdb/contracts'
+import { MCP_TOOL_LIST, RESTORED_COPY_STEPS, type Scope } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import { deniedPlanLines, serverLines } from '../src/interfaces/mcp/server-lines.ts'
 
@@ -49,6 +49,29 @@ describe('the first lines of an operation', () => {
     expect(at('running')).toContain('Applied is not verified')
     for (const state of ['succeeded', 'failed', 'verification_failed', 'canceled'])
       expect(at(state), state).not.toContain('Applied is not verified')
+  })
+
+  it('say how far a running operation is, never "not started"', () => {
+    const at = (state: string, more: Record<string, unknown> = {}) =>
+      lines('operation_get', {
+        id: OP,
+        state,
+        kind: 'migration.apply',
+        applyOutcome: 'not_started',
+        verificationOutcome: 'pending',
+        migrations: [
+          { migrationId: MIGRATION, applyOutcome: 'applied' },
+          { migrationId: MIGRATION, applyOutcome: 'not_started' },
+        ],
+        ...more,
+      })
+    expect(at('running')).toContain('apply under way (1 of 2 migrations applied), verification')
+    expect(at('running', { migrations: [] })).toContain('apply under way, verification')
+    // Their "applied" is no applied migration, so there is nothing to count.
+    for (const kind of ['migration.give_up', 'migration.rollback', 'migration.verify'])
+      expect(at('running', { kind }), kind).toContain('apply under way, verification')
+    expect(at('queued')).toContain('apply not_started')
+    expect(at('running', { applyOutcome: 'applied' })).toContain('apply applied')
   })
 
   it('find the failed migration wherever it stands, with its ways forward', () => {
@@ -125,6 +148,81 @@ describe('the first lines of a plan', () => {
     expect(text).toContain('Lint findings: compatibility_unknown.')
     expect(text).toContain('it waits for a person')
     expect(text).not.toContain('ignore the rules')
+  })
+
+  it('tell the work on existing rows and what the evidence target measured', () => {
+    const item = (statement: number, over: Record<string, unknown>) => ({
+      statement,
+      relation: HOSTILE,
+      work: 'read',
+      bytes: 8192,
+      rows: 1,
+      extraBytes: 0,
+      blocks: 'nothing',
+      ...over,
+    })
+    const analysis = plan.change.analysis
+    const text = lines('migration_plan', {
+      ...plan,
+      change: {
+        ...plan.change,
+        analysis: {
+          ...analysis,
+          perMigration: [
+            {
+              ...analysis.perMigration[0],
+              rowWork: {
+                items: [
+                  item(1, {}),
+                  item(2, {
+                    bytes: 3 * 1024 ** 3,
+                    extraBytes: 4 * 1024 ** 3,
+                    work: 'rewrite',
+                    blocks: 'everything',
+                  }),
+                  item(3, { bytes: null, extraBytes: null, work: 'index', blocks: 'writes' }),
+                  item(4, { bytes: 10 }),
+                ],
+                more: 0,
+              },
+              evidenceRun: { appliedAt: 'x', durationMs: 420, bytes: 1024 },
+            },
+          ],
+        },
+      },
+    })
+    expect(text).toContain(
+      'statement 3 builds an index (table size unknown, extra space unknown; writes wait); statement 2 writes the table again (table 3.0 GiB, about 4.0 GiB more space until COMMIT; reads and writes wait); statement 1 reads every row (table 8.0 KiB; nobody waits); and 1 more. Measured on the evidence target: 420 ms, its tables are 1.0 KiB today.',
+    )
+    expect(text).not.toContain('ignore the rules')
+  })
+
+  it('a resume says where it goes on, what it rebuilds and what it did not check', () => {
+    const plan = (resume: Record<string, unknown>, decision = 'allow') =>
+      lines('plan_get', {
+        id: PLAN,
+        kind: 'migration.resume',
+        decision,
+        state: 'active',
+        change: {
+          content: {
+            migrations: [{ migrationId: MIGRATION }],
+            resume: { statements: 3, ...resume },
+          },
+        },
+      })
+    const rebuilt = plan({ fromStatement: 1, cleanup: { schema: 'public', name: HOSTILE } })
+    expect(rebuilt).toContain(
+      `It finishes migration ${MIGRATION} from statement 1 (counted from 0) of 3. First it drops the INVALID index`,
+    )
+    expect(rebuilt).toContain('did not check the rows')
+    expect(rebuilt).not.toContain('ignore the rules')
+    expect(plan({ fromStatement: 1, cleanup: null })).not.toContain('INVALID')
+    expect(plan({ fromStatement: 3, cleanup: null })).toContain('runs none again')
+    const unproven = plan({ fromStatement: 1, cleanup: { unproven: true } })
+    expect(unproven).toContain('Nothing proves that the stopped statement made that index')
+    expect(unproven).not.toContain('the INVALID index the stopped statement left')
+    expect(plan({ fromStatement: 1, cleanup: null }, 'deny')).not.toContain('It finishes')
   })
 
   it('a denied resume names its finding and no fix in the bundle', () => {
@@ -207,6 +305,84 @@ describe('answers without content say what that means', () => {
     expect(lines('locks_list', { waits })).not.toContain('starts at')
   })
 
+  it('a prepared restore says what is measured, what is open and who decides', () => {
+    const value = {
+      planId: 'pln_01M60000000000000000000001',
+      deniedBy: ['restore.human-only'],
+      activated: true,
+      leavesOut: {
+        backupId: 'bkp_01M60000000000000000000001',
+        reachesAt: '2026-10-26T09:00:00Z',
+        bound: 'exact',
+        seconds: 600,
+        recordedSince: '2026-10-26T09:00:00Z',
+        recordedChanges: 0,
+        notKnown: ['changed_rows'],
+      },
+    }
+    const exact = lines('restore_plan', value)
+    expect(exact).toContain('you cannot apply it')
+    expect(exact).toContain('what was written in the 600 seconds since then is not in it')
+    expect(exact).toContain('This is not the size of the damage')
+    for (const step of RESTORED_COPY_STEPS) expect(exact).toContain(step)
+    expect(exact).toContain('Not known: changed_rows')
+    expect(exact).not.toContain('not activated')
+    const as = (bound: string) =>
+      lines('restore_plan', { ...value, leavesOut: { ...value.leavesOut, bound } })
+    expect(as('at_least')).toContain('at most 600 seconds')
+    expect(as('last_known')).toContain('no upper bound')
+    expect(as('last_known')).not.toContain('The copy reaches')
+    const none = lines('restore_plan', {
+      ...value,
+      activated: false,
+      leavesOut: null,
+      deniedBy: ['restore.human-only', 'restore.wal-continuous'],
+    })
+    expect(none).toContain('can be reached is not known')
+    expect(none).toContain('refused for a person too: restore.wal-continuous')
+    expect(none).toContain('EXPONETDB_RESTORE_EXECUTION=all')
+    expect(none).toContain('exponetdb restore runbook')
+    expect(none, 'no copy to speak of').not.toContain('After the recovery')
+  })
+
+  it('a backup list says what can be restored, apart from what protects', () => {
+    const id = 'bkr_01M60000000000000000000001'
+    const recoverable = { from: '2026-10-20T00:00:00Z', to: '2026-10-26T09:00:00Z' }
+    const value = {
+      backups: [{}],
+      repositories: [{ id, provider: 'posix', recoverable }],
+      protection: {
+        state: 'unproven',
+        reasons: ['no_verified_backup', 'drill_cadence_missing'],
+        pitrWindow: null,
+        rto: { measuredSeconds: 2 },
+        drill: { state: 'overdue', cadenceDays: null, lastPassedAt: '2026-10-26T08:00:00Z' },
+      },
+    }
+    const text = lines('backups_list', value)
+    expect(text).toContain(`${id}: ${recoverable.from} to ${recoverable.to} (on a server)`)
+    expect(text).toContain('does not mean that nothing can be restored')
+    expect(text).toContain('It reads overdue only because no policy says')
+    expect(text).toContain('not how long an outage lasts')
+    const old = { ...value.protection, reasons: ['drill_before_timeline_change'] }
+    expect(
+      lines('backups_list', { ...value, protection: old }),
+      'the drill proves nothing about today',
+    ).not.toContain('overdue only')
+    const protectedToo = lines('backups_list', {
+      ...value,
+      protection: { ...value.protection, pitrWindow: recoverable, drill: {}, rto: {} },
+    })
+    expect(protectedToo).not.toContain('about protection only')
+    expect(protectedToo).not.toMatch(/overdue only|outage/)
+    const none = lines('backups_list', { ...value, repositories: [{ id, recoverable: null }] })
+    expect(none).toContain('No point in time is proven restorable')
+    // Text of another shape is left out.
+    expect(
+      lines('backups_list', { ...value, repositories: [{ id: 'x', recoverable: { from: 'a' } }] }),
+    ).not.toContain('by repository')
+  })
+
   it('no backup repository is said as such', () => {
     const value = { backups: [], repositories: [], protection: { state: 'unknown', reasons: [] } }
     expect(lines('backups_list', value)).toContain('No backup repository is registered')
@@ -224,6 +400,22 @@ describe('answers without content say what that means', () => {
     const reverted = { applied: [{ reverted: true }], pending: [] }
     expect(lines('migration_status', reverted)).toContain('0 applied')
     expect(lines('migration_status', reverted)).not.toContain('dependsOn')
+    const at = '2026-12-23T08:00:00.123456Z'
+    const givenUp = (more: Record<string, unknown>) =>
+      lines('migration_status', { applied: [], pending: [{ migrationId: MIGRATION, ...more }] })
+    expect(givenUp({ givenUp: { at, operationId: OP } })).toContain(
+      `Given up after it stopped part-way: ${MIGRATION} (${at}, operation ${OP}).`,
+    )
+    expect(givenUp({ givenUp: { at, operationId: null } })).toContain(`${MIGRATION} (${at}).`)
+    expect(
+      lines('migration_status', {
+        applied: [],
+        pending: [{ migrationId: MIGRATION, givenUp: { at, operationId: OP } }],
+        incompleteNontransactional: [MIGRATION],
+      }),
+    ).toContain('Once the unfinished one below is finished or given up, it can be planned again')
+    expect(givenUp({})).not.toContain('Given up')
+    expect(givenUp({ givenUp: { at: HOSTILE, operationId: OP } })).not.toContain('Given up')
     const two = lines('migration_status', { applied: [], pending: [{}, {}] })
     expect(two).toMatch(/follow dependsOn\. .*needs a plan of its own/)
   })

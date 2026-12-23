@@ -6,10 +6,11 @@
 # production server. Images are pinned by digest, as in CI.
 set -euo pipefail
 pg_name="${EXDB_DEV_PG_CONTAINER:-exdb-control}"
-pg_port="${EXDB_DEV_PG_PORT:-55432}"
+# Below 32768: Linux lends the ports above it to outgoing connections, which can hold one of ours.
+pg_port="${EXDB_DEV_PG_PORT:-15432}"
 pg_image="postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f"
 s3_name="${EXDB_DEV_S3_CONTAINER:-exdb-s3}"
-s3_port="${EXDB_DEV_S3_PORT:-57070}"
+s3_port="${EXDB_DEV_S3_PORT:-17070}"
 s3_image="versity/versitygw:v1.8.0@sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499"
 umask 077
 random() { head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32; }
@@ -41,6 +42,9 @@ for _ in $(seq 1 30); do
   docker exec "$pg_name" pg_isready -U postgres >/dev/null 2>&1 && break
   sleep 1
 done
+# A container made earlier, or with another EXDB_DEV_*_PORT, keeps its port.
+pg_port="$(docker port "$pg_name" 5432/tcp | sed -n '1s/.*://p')"
+s3_port="$(docker port "$s3_name" 7070/tcp | sed -n '1s/.*://p')"
 cat <<VARS
 export EXDB_TEST_PG_URL="postgres://postgres:\$(cat .exdb-dev-superuser)@127.0.0.1:${pg_port}/postgres"
 export EXDB_TEST_S3_ENDPOINT="http://127.0.0.1:${s3_port}"

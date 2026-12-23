@@ -837,7 +837,8 @@ describe('the Web App in Chromium with a virtual passkey authenticator', () => {
     await page.evaluate(
       `document.cookie = '${SESSION}=exst_${'A'.repeat(43)}; Path=/; Secure; SameSite=Strict'`,
     )
-    expect(await sessionValue()).toBe(`exst_${'A'.repeat(43)}`)
+    // The browser stores it a moment after the page has set it.
+    await expect.poll(sessionValue).toBe(`exst_${'A'.repeat(43)}`)
     await page.click('#passkey-sign-in')
     await page.waitForURL(`${origin}/account`)
     const after = await sessionValue()

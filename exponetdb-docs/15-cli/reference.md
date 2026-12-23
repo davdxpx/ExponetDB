@@ -111,7 +111,7 @@ exit codes are in [`README.md`](./README.md).
 | [`migration ingest`](#migration-ingest) | remote | mutation | Store the local bundles on the server without planning (a corrected verify.sql becomes a new revision). |
 | [`migration apply`](#migration-apply) | remote | mutation | Plan and apply migrations, then wait until applied and verified (exit 0 only then). |
 | [`migration verify`](#migration-verify) | remote | mutation | Run a migration’s verification again on a target and wait for its result. |
-| [`migration resume`](#migration-resume) | remote | plan | Plan resuming a non-transactional migration that stopped part-way (an explicit new plan). |
+| [`migration resume`](#migration-resume) | remote | plan | Plan resuming a non-transactional migration that stopped part-way, or giving it up (an explicit new plan). |
 | [`migration rollback`](#migration-rollback) | remote | plan | Plan rolling back the latest migration with its down.sql (an explicit new plan; never automatic). |
 | [`migration import analyze`](#migration-import-analyze) | remote | plan | Plan a legacy import analysis: replay the legacy files on a scratch target and classify them. |
 | [`migration import scratch-reset-sql`](#migration-import-scratch-reset-sql) | remote | read | Print the SQL that resets a used scratch target in place (run it with psql -v ON_ERROR_STOP=1 as a superuser on that database): it keeps the database and its identity marker and recreates the managed schemas with their grants and extensions. |
@@ -2024,7 +2024,7 @@ Runs: against the server; effect: mutation; action: `migration.verify`; scopes: 
 
 ### migration resume
 
-Plan resuming a non-transactional migration that stopped part-way (an explicit new plan).
+Plan resuming a non-transactional migration that stopped part-way, or giving it up (an explicit new plan).
 
 ```text
 exponetdb migration resume <migration> [flags]
@@ -2037,6 +2037,8 @@ Runs: against the server; effect: plan; action: `migration.resume.plan`; scopes:
 | `migration` (required) | The migration id. |
 | `--target <target>` | A target id (tgt_…) or path (product/project/environment). (required) |
 | `--cleanup` | Drop the INVALID index the stopped statement left (by its OID). |
+| `--give-up` | Plan giving it up instead: it stays not applied, an INVALID index is dropped, what finished stays (not with --cleanup or --break-glass). |
+| `--keep-index` | With --give-up: leave the INVALID index; drop it with your next migration, until then verifications fail. |
 | `--break-glass <bgl_…>` | Plan under an active break-glass grant of yours. |
 | `--apply` | Apply the plan at once and wait. |
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |

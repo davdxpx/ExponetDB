@@ -163,6 +163,13 @@ the gateway listener, so enrollment can be exercised end to end there.
   certificate before it uses it and then sends every request over a new
   connection, so the renewed certificate is presented at once (an HTTP/2
   connection with a request in flight never becomes idle).
+- **[DECIDED]** (2026-12-23) Renewals are spaced, measured in the host's
+  monotonic time. After a renewal the agent rests one hour (less when the
+  new certificate has under three hours left), whatever its clock says: with a clock two days ahead every new certificate would count
+  as due again, and each renewal is a write and an audit event. After a
+  failed one, also when the new certificate could not be stored, it goes on
+  with the old certificate and tries again after 1 minute, then after 2, 4, 8 and at most
+  10 minutes.
 - If renewal fails repeatedly, the node becomes `degraded` with
   `certificate_expiring` and a finding; at expiry it is `offline`.
 
@@ -177,7 +184,8 @@ the gateway listener, so enrollment can be exercised end to end there.
   holds the server's node slot (I-6 counts only non-terminal nodes), so the
   server can enroll a new node.
 - `node.decommission`: the same for a node that is retired on purpose; the
-  host should then uninstall the package (runbook).
+  agent is then taken off the host
+  ([node-runbook.md §2.3](../12-operations/node-runbook.md#23-taking-the-agent-off)).
 - Re-installing a host creates a **new** node id; the old node remains in history.
 
 ## 6. Edge cases

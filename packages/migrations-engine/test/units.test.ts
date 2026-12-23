@@ -12,7 +12,7 @@ import {
   serverVersion,
   stateChanges,
 } from '../src/index.ts'
-import { readBack } from '../src/resume.ts'
+import { type LastAttempt, madeByStatement, type ResumeLog, readBack } from '../src/resume.ts'
 import { assertWritable } from '../src/target.ts'
 
 describe('version ranges of requires', () => {
@@ -122,6 +122,7 @@ describe('bindings against the target now', () => {
   } as unknown as PlanContent
   const same = {
     ledgerStateHash: `sha256:ls1:${'b'.repeat(64)}`,
+    givenUpSeq: null,
     fingerprint: `fp1:17:${'a'.repeat(64)}`,
     serverVersionNum: 170002,
     extensions: { vector: '0.8.0' },
@@ -327,10 +328,108 @@ describe('the readback of a failed DETACH PARTITION ... CONCURRENTLY (the review
       digest: 'sha256:x',
       next: 0,
       failed: { operationId: 'op_01M6EQRJQVZSSRPXN13CT3ZBS2', sqlstate: '57014', gate: null },
+      nextBy: 'op_01M6EQRJQVZSSRPXN13CT3ZBS2',
+      index: {},
     }
-    const back = await readBack(reader, analysis.statements, log, log.originalOperationId, [
-      'public',
-    ])
+    const last = { operationId: log.originalOperationId }
+    const back = await readBack(reader, analysis.statements, log, last, ['public'])
     expect(back.state).toBe('ambiguous')
+  })
+})
+
+describe('whose INVALID index it is (give-up and resume cleanup)', () => {
+  const A = 'op_01M6EQRJQVZSSRPXN13CT3ZBS2'
+  const B = 'op_01M6EQRJQVZSSRPXN13CT3ZBS3'
+  const log = (over: Partial<ResumeLog>): ResumeLog => ({
+    originalOperationId: A,
+    startedSeq: '1',
+    digest: 'sha256:x',
+    next: 1,
+    failed: null,
+    nextBy: A,
+    index: { before: null },
+    ...over,
+  })
+  const failedBy = (operationId: string) => ({ operationId, sqlstate: '55P03', gate: null })
+  const resumed = (
+    readback: 'absent' | 'invalid_index' | 'failed_without_effect',
+    oid?: string,
+  ) => ({
+    operationId: B,
+    resume: {
+      readback,
+      cleanup: oid === undefined ? null : { indexOid: oid, schema: 'public', name: 'i' },
+    },
+  })
+  it.each<[string, ResumeLog, LastAttempt, boolean | null]>([
+    [
+      'the failure names it',
+      log({ failed: failedBy(A), index: { before: null, left: '7' } }),
+      { operationId: A },
+      true,
+    ],
+    [
+      'the failure names none',
+      log({ failed: failedBy(A), index: { before: null, left: null } }),
+      { operationId: A },
+      false,
+    ],
+    [
+      'the failure is of an earlier version',
+      log({ failed: failedBy(A), index: {} }),
+      { operationId: A },
+      null,
+    ],
+    ['it was there before', log({ index: { before: '7' } }), { operationId: A }, false],
+    ['a lost attempt, none before', log({}), { operationId: A }, true],
+    ['a lost attempt of an earlier version', log({ index: {} }), { operationId: A }, null],
+    [
+      'a lost attempt, another one before',
+      log({ index: { before: '5' } }),
+      { operationId: A },
+      null,
+    ],
+    ['a lost resume that saw none', log({}), resumed('absent'), true],
+    ['a lost resume, another one before', log({ index: { before: '5' } }), resumed('absent'), null],
+    ['a lost resume that dropped another one first', log({}), resumed('invalid_index', '6'), true],
+    ['a lost resume that had not dropped it yet', log({}), resumed('invalid_index', '7'), true],
+    [
+      'a lost resume planned by an earlier version',
+      log({ index: {} }),
+      resumed('invalid_index', '7'),
+      null,
+    ],
+    [
+      'a lost resume after a failure that left none',
+      log({ failed: failedBy(A), index: { before: null, left: null } }),
+      resumed('failed_without_effect'),
+      null,
+    ],
+    [
+      'a lost resume that was to drop one of unknown origin',
+      log({ index: {} }),
+      {
+        operationId: B,
+        resume: {
+          readback: 'invalid_index',
+          cleanup: { indexOid: '7', schema: 'public', name: 'i', unproven: true },
+        },
+      },
+      null,
+    ],
+    [
+      'a lost resume that was to drop another one of unknown origin',
+      log({ index: {} }),
+      {
+        operationId: B,
+        resume: {
+          readback: 'invalid_index',
+          cleanup: { indexOid: '6', schema: 'public', name: 'i', unproven: true },
+        },
+      },
+      null,
+    ],
+  ])('%s', (_, events, last, made) => {
+    expect(madeByStatement(events, last, '7')).toBe(made)
   })
 })

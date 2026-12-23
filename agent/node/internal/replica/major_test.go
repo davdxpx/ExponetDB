@@ -108,6 +108,28 @@ func TestPrivateConfiguration(t *testing.T) {
 	}
 }
 
+// pg_upgrade and its programs run no event trigger: neither in the new server
+// nor in the old one, where it knows the setting.
+func TestUpgradeRunsNoEventTrigger(t *testing.T) {
+	u := fakeMajor(t)
+	for version, want := range map[string]bool{"160010": false, "170006": true, "": false} {
+		old := ""
+		for _, a := range u.upgradeArguments(facts{version: version}, 1) {
+			if strings.HasPrefix(a, "--old-options=") {
+				old = a
+			}
+		}
+		if !strings.Contains(old, "/old.conf") || strings.Contains(old, " -c event_triggers=off") != want {
+			t.Errorf("%q: %s", version, old)
+		}
+	}
+	limits := Limits{"max_connections": 30, "max_locks_per_transaction": 64, "max_prepared_transactions": 0, "max_wal_senders": 5, "max_worker_processes": 8}
+	conf, err := u.privateConfiguration(limits, nil, eventTriggersOff)
+	if err != nil || !strings.HasSuffix(string(conf), "\nevent_triggers = off\n") {
+		t.Fatalf("%v\n%s", err, conf)
+	}
+}
+
 // Once a change was given up, whatever still arrives for it does nothing. No
 // server is asked: there is none.
 func TestGiveUpBeforeAnythingIsThere(t *testing.T) {
