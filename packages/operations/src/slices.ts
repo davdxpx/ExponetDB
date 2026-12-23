@@ -27,10 +27,14 @@ export interface SliceRun {
 
 export const PAUSE_LIMIT_SECONDS = 24 * 3600
 
-/** The SQL test, over the slices row `s`, that a run given back is due. `$n` is the pause limit. */
-export const sliceDue = (limit: string) => `(s.stop_requested_at IS NOT NULL
-  OR (s.paused_at IS NULL AND s.next_at <= clock_timestamp())
-  OR coalesce(s.paused_at <= clock_timestamp() - make_interval(secs => ${limit}::double precision), false))`
+/**
+ * The SQL test, over the slices row `s`, that a run given back is due. `$n` is the pause limit. A stop
+ * asked for since it was given back is due at once; one that could not be carried out, because the
+ * target does not answer, waits for `next_at` like everything else.
+ */
+export const sliceDue = (limit: string) => `(coalesce(s.stop_requested_at >= s.returned_at, false)
+  OR (s.next_at <= clock_timestamp() AND (s.paused_at IS NULL OR s.stop_requested_at IS NOT NULL
+    OR s.paused_at <= clock_timestamp() - make_interval(secs => ${limit}::double precision))))`
 
 export async function readSliceRun(
   q: Queryable,
@@ -126,4 +130,18 @@ export async function takeSliceUp(tx: Tx, operationId: string): Promise<SliceRun
     [operationId],
   )
   return run
+}
+
+/** Keeps the copy for the screen up to date while the caller holds the lease (checked by it). */
+export async function noteSliceProgress(
+  tx: Tx,
+  operationId: string,
+  progress: JsonObject,
+): Promise<void> {
+  await tx.query(
+    'operations.slices.progress',
+    `UPDATE operations.operation_slices SET progress = $2::jsonb, updated_at = clock_timestamp()
+      WHERE operation_id = $1`,
+    [operationId, JSON.stringify(progress)],
+  )
 }

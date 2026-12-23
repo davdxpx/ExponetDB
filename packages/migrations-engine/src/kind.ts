@@ -6,8 +6,12 @@ import {
   type ExecutionContext,
   type ExecutionOutcome,
   leaseHeld,
+  noteSliceProgress,
   type OperationKind,
+  openSliceRun,
   type PlanRecord,
+  readSliceRun,
+  type SliceRun,
   unreadBinding,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
@@ -38,12 +42,12 @@ import { evidenceTrust, readEvidenceTarget } from './evidence.ts'
 import { boundExceptionsHold, executionRolesFor } from './execution-roles.ts'
 import {
   executionRolesChanged,
-  type NontxResult,
   runNontransactional,
   runTransactional,
   type StepInput,
   type StepResult,
 } from './executor.ts'
+import { endBetweenSlices, laterSlice, type PieceHost, type PieceResult } from './piece-runner.ts'
 import {
   type Fence,
   fenced,
@@ -341,12 +345,17 @@ export class MigrationApplyKind implements OperationKind {
       return { outcome: 'not_applied', errorCode: 'TARGET_OBSERVED_ONLY' }
     }
     const project = await projectRegistry(this.#deps.store, content.projectId)
+    // The next slice of a data change in pieces (ADR-0049 §5): the operation is under way, so what
+    // belongs to its start is not repeated, and what cannot begin is never "not applied".
+    const { slice } = ctx
+    const later = (reason: 'target_unavailable' | 'schema_locked', of: SliceRun) =>
+      continued(laterSlice(of, reason))
     // Progress rows first: the operation shows every planned migration from the start.
     // VC-080: the immutability of an applied id is checked here too, not only when the bundle was
     // stored. One id at a time (a Control Store lock held to the end of this transaction), so two
     // operations with other bytes under the same id cannot both pass: the second sees the progress
     // the first wrote, and nothing of it reaches a target.
-    const clash = await fenced(fence, 'migrations.kind.progress_init', async (tx) => {
+    const begin = async (tx: Tx) => {
       for (const m of [...content.migrations].sort((a, b) =>
         a.migrationId < b.migrationId ? -1 : 1,
       )) {
@@ -372,7 +381,9 @@ export class MigrationApplyKind implements OperationKind {
         })
       }
       return found
-    })
+    }
+    const clash =
+      slice === undefined ? await fenced(fence, 'migrations.kind.progress_init', begin) : undefined
     if (clash !== undefined) {
       return {
         outcome: 'not_applied',
@@ -388,7 +399,9 @@ export class MigrationApplyKind implements OperationKind {
     try {
       opened = await this.#deps.connector.forTarget(target, 'migrator', ctx.operationId)
     } catch (error) {
-      return { outcome: 'not_applied', errorCode: errorCodeOf(error) }
+      const errorCode = errorCodeOf(error)
+      if (slice === undefined) return { outcome: 'not_applied', errorCode }
+      return errorCode === 'TARGET_UNAVAILABLE' ? later('target_unavailable', slice) : 'unknown'
     }
     const session = opened.session
     let release: (() => Promise<void>) | undefined
@@ -410,25 +423,29 @@ export class MigrationApplyKind implements OperationKind {
         })
       } catch (error) {
         if (error instanceof LockUnavailable) {
-          return { outcome: 'not_applied', errorCode: 'MIGRATION_LOCK_TIMEOUT' }
+          return slice === undefined
+            ? { outcome: 'not_applied', errorCode: 'MIGRATION_LOCK_TIMEOUT' }
+            : later('schema_locked', slice)
         }
         throw error
       }
       // A change made outside since the last snapshot is told apart from this operation's own only
       // while the schema it starts from is known. Before the bindings: they see a change made since.
-      await this.#deps.expected
-        ?.observe?.({
-          targetId: target.targetId,
-          generation: content.target.generation,
-          operationId: ctx.operationId,
-          fingerprint: content.expectedState.schemaFingerprint,
-        })
-        .catch(() => undefined)
+      if (slice === undefined) {
+        await this.#deps.expected
+          ?.observe?.({
+            targetId: target.targetId,
+            generation: content.target.generation,
+            operationId: ctx.operationId,
+            fingerprint: content.expectedState.schemaFingerprint,
+          })
+          .catch(() => undefined)
+      }
       const readOthers = () =>
         schemaOfOthers(this.#deps.connector, target, opened, ctx.operationId, project.scope)
-      let others: CommittedSchema
+      let others: CommittedSchema | undefined
       try {
-        others = await readOthers()
+        others = slice === undefined ? await readOthers() : undefined
       } catch (error) {
         return { outcome: 'not_applied', errorCode: errorCodeOf(error) }
       }
@@ -450,6 +467,7 @@ export class MigrationApplyKind implements OperationKind {
       )
       // Before any statement: a standby takes no writes (VC-073); the database binding below names a copy.
       if (state.inRecovery) {
+        if (slice !== undefined) return 'unknown'
         return { outcome: 'not_applied', errorCode: 'TARGET_READ_ONLY' }
       }
       const changed = stateChanges(content, state)
@@ -469,10 +487,14 @@ export class MigrationApplyKind implements OperationKind {
       }
       // Another plan of this migration, or of any other, may have stopped part-way since. The
       // ledger does not show that, nor does the fingerprint when only data was changed.
-      if (content.resume === undefined && (await session.readOnly(incompleteStarts)).length > 0) {
+      if (
+        slice === undefined &&
+        content.resume === undefined &&
+        (await session.readOnly(incompleteStarts)).length > 0
+      ) {
         changed.push({ binding: 'event_log', actual: 'incomplete' })
       }
-      if (changed.length === 0 && content.resume !== undefined) {
+      if (slice === undefined && changed.length === 0 && content.resume !== undefined) {
         changed.push(
           ...(await stoppedRunChanges(
             this.#deps.store,
@@ -484,23 +506,10 @@ export class MigrationApplyKind implements OperationKind {
           )),
         )
       }
-      if (changed.some((b) => b.binding === 'authorization')) {
-        return { outcome: 'not_applied', errorCode: 'GRANT_REVOKED' }
-      }
-      const grantEnded = changed.find((b) => b.binding === 'break_glass')
-      if (grantEnded !== undefined) {
-        return {
-          outcome: 'not_applied',
-          errorCode: 'BREAK_GLASS_GRANT_ENDED',
-          detail: { grantId: String(grantEnded.expected), state: String(grantEnded.actual) },
-        }
-      }
-      if (changed.length > 0) {
-        return {
-          outcome: 'not_applied',
-          errorCode: 'PLAN_STALE',
-          detail: { changedBindings: changed.map((b) => b.binding) },
-        }
+      const refusal = refusalOf(changed)
+      if (refusal !== undefined) {
+        if (slice === undefined) return { outcome: 'not_applied', ...refusal }
+        return await this.#endBetweenSlices(ctx, fence, content, session, slice, refusal)
       }
       return await this.#run(ctx, fence, content, target, project, session, {
         before: others,
@@ -513,6 +522,76 @@ export class MigrationApplyKind implements OperationKind {
       await release?.().catch(() => undefined)
       await session.close()
     }
+  }
+
+  /** What a data change in pieces needs from its operation (ADR-0049). */
+  #pieceHost(ctx: ExecutionContext, fence: Fence, target: TargetRecord): PieceHost {
+    const { store } = this.#deps
+    return {
+      slice: ctx.slice,
+      ending: () => ctx.signal.aborted || ctx.stopping?.() === true,
+      observer: async () =>
+        (await this.#deps.connector.forTarget(target, 'observer', `pieces/${ctx.operationId}`))
+          .session,
+      asked: () => readSliceRun(store, ctx.operationId),
+      note: (progress) =>
+        fenced(fence, 'migrations.kind.pieces', async (tx) => {
+          await openSliceRun(tx, ctx.operationId)
+          await noteSliceProgress(tx, ctx.operationId, progress)
+        }),
+    }
+  }
+
+  /** The next slice may not begin: what is done stays, and the run ends where it is. */
+  async #endBetweenSlices(
+    ctx: ExecutionContext,
+    fence: Fence,
+    content: PlanContent,
+    session: TargetSession,
+    slice: SliceRun,
+    refusal: Refusal,
+  ): Promise<ExecutionOutcome> {
+    const item = content.migrations[0]
+    if (item === undefined) return 'unknown'
+    let ended: 'partially_applied' | 'not_applied' | 'unknown'
+    try {
+      ended = await endBetweenSlices(
+        session,
+        {
+          installationId: this.#deps.installationId,
+          targetId: content.target.targetId,
+          generation: content.target.generation,
+          systemIdentifier: content.target.clusterSystemIdentifier,
+        },
+        {
+          migrationId: item.migrationId,
+          operationId: ctx.operationId,
+          revision: item.revision,
+          resumes: content.resume?.originalOperationId,
+        },
+        slice,
+        refusal.errorCode,
+      )
+    } catch (error) {
+      // The target is no longer the one it was, or does not answer: a person looks.
+      if (!(error instanceof TargetError)) throw error
+      return 'unknown'
+    }
+    if (ended === 'unknown') return 'unknown'
+    const { errorCode } = refusal
+    await fenced(fence, 'migrations.kind.progress', async (tx) => {
+      await writeProgress(tx, ctx.operationId, {
+        ...initial(0, item),
+        applyOutcome: ended,
+        errorCode,
+      })
+      await this.#audit(tx, ctx, content, 'migration.failed', [item], {
+        status: 'failed',
+        errorCode,
+        applyOutcome: ended,
+      })
+    })
+    return ended === 'partially_applied' ? ended : { outcome: 'not_applied', ...refusal }
   }
 
   /**
@@ -546,7 +625,11 @@ export class MigrationApplyKind implements OperationKind {
     target: TargetRecord,
     project: Awaited<ReturnType<typeof projectRegistry>>,
     session: TargetSession,
-    others: NonNullable<StepInput['others']>,
+    others: {
+      /** null in a later slice: only a transactional migration compares with it. */
+      readonly before: CommittedSchema | undefined
+      readonly read: () => Promise<CommittedSchema>
+    },
   ): Promise<ExecutionOutcome> {
     let applied = 0
     const resume = content.resume
@@ -651,25 +734,31 @@ export class MigrationApplyKind implements OperationKind {
         trustedExtensions: project.trustedExtensions,
         fingerprintBefore: fingerprint,
         stillHolds: () => leaseHeld(this.#deps.store, ctx.operationId, ctx.leaseOwner),
-        others: {
-          before,
-          read: others.read,
-          followed: position + 1 < content.migrations.length,
-        },
+        ...(before === undefined
+          ? {}
+          : {
+              others: {
+                before,
+                read: others.read,
+                followed: position + 1 < content.migrations.length,
+              },
+            }),
       }
-      if (resume !== undefined) {
+      if (resume !== undefined && ctx.slice === undefined) {
         // From here on the resume may have done something to the target ({@link NOTHING_RAN}).
         await fenced(fence, 'migrations.kind.progress', (tx) =>
           writeProgress(tx, ctx.operationId, initial(position, item)),
         )
       }
-      const step: StepResult | NontxResult = item.transactional
+      const pieces = this.#pieceHost(ctx, fence, target)
+      const step: StepResult | PieceResult = item.transactional
         ? await runTransactional(input)
         : await runNontransactional(
             resume === undefined
-              ? input
+              ? { ...input, pieces }
               : {
                   ...input,
+                  pieces,
                   fromStatement: resume.fromStatement,
                   resume: {
                     of: resume.originalOperationId,
@@ -678,6 +767,8 @@ export class MigrationApplyKind implements OperationKind {
                   },
                 },
           )
+      // Not the end: the operation stays `running` and goes on with its next slice.
+      if (step.result === 'continue') return continued(step)
       if (step.result === 'unknown') {
         await fenced(fence, 'migrations.kind.progress', (tx) =>
           writeProgress(tx, ctx.operationId, {
@@ -787,6 +878,8 @@ export class MigrationApplyKind implements OperationKind {
     }
     if (applied === content.migrations.length) return 'applied'
     if (applied > 0) return 'partially_applied'
+    // Some of the rows may be changed: a slice that did not run is no proof that nothing did.
+    if (ctx.slice !== undefined) return 'unknown'
     return {
       outcome: 'not_applied',
       errorCode: firstError?.code ?? 'OPERATION_CANCELLED',
@@ -1206,6 +1299,33 @@ async function eventLogDigest(
   return (
     resumeLog(await readMigrationEvents(reader, { migrationId: item.migrationId }))?.digest ?? null
   )
+}
+
+interface Refusal {
+  readonly errorCode: string
+  readonly detail?: JsonObject
+}
+
+/** Why an operation may not start, or go on, with these changed bindings. */
+function refusalOf(changed: readonly ChangedBinding[]): Refusal | undefined {
+  if (changed.length === 0) return undefined
+  if (changed.some((b) => b.binding === 'authorization')) return { errorCode: 'GRANT_REVOKED' }
+  const grant = changed.find((b) => b.binding === 'break_glass')
+  return grant === undefined
+    ? {
+        errorCode: 'PLAN_STALE',
+        detail: { changedBindings: changed.map((b) => b.binding) },
+      }
+    : {
+        errorCode: 'BREAK_GLASS_GRANT_ENDED',
+        detail: { grantId: String(grant.expected), state: String(grant.actual) },
+      }
+}
+
+/** The end of a slice, as the driver takes it. */
+function continued(slice: Extract<PieceResult, { result: 'continue' }>): ExecutionOutcome {
+  const { afterMs, progress, pause } = slice
+  return { outcome: 'continue', afterMs, progress, pause }
 }
 
 function initial(position: number, item: PlanItem): Progress {

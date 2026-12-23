@@ -37,6 +37,8 @@ export type Readback =
   | 'absent'
   | 'present'
   | 'invalid_index'
+  /** A data change in pieces: the log itself says how far it came. */
+  | 'pieces'
   | 'ambiguous'
   | 'unreadable'
 

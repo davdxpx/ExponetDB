@@ -598,6 +598,7 @@ export const MigrationResumeBindingSchema = z
       'absent',
       'present',
       'invalid_index',
+      'pieces',
       'ambiguous',
       'unreadable',
     ]),

@@ -40,6 +40,7 @@ import {
   type ResolvedExecutionRoles,
   rolesStillUsable,
 } from './execution-roles.ts'
+import { type PieceHost, type PieceResult, runPieces } from './piece-runner.ts'
 import type { StoredRevision } from './store.ts'
 import type { ManagedScope } from './target.ts'
 
@@ -156,6 +157,8 @@ export function statementsOf(
   revision: StoredRevision,
   trustedExtensions: readonly string[],
   file: 'up.sql' | 'down.sql' = 'up.sql',
+  /** Whether the form of a data change in pieces is read (ADR-0049); everyone else refuses it. */
+  options: { readonly pieces?: boolean } = {},
 ): {
   readonly statements: ReviewedStatement[]
   readonly analysis: ReturnType<typeof analyzeMigrationSql>
@@ -164,7 +167,10 @@ export function statementsOf(
   if (bytes === null) throw new ReviewRefused('no_statements')
   const text = normalizeSqlSource(bytes)
   if (!text.ok) throw new ReviewRefused('parse_failed')
-  const analysis = analyzeMigrationSql(session.facts.major, text.value, { trustedExtensions })
+  const analysis = analyzeMigrationSql(session.facts.major, text.value, {
+    trustedExtensions,
+    ...options,
+  })
   return { statements: reviewedStatements(text.value, analysis), analysis }
 }
 
@@ -225,7 +231,7 @@ const XACT_ROW_CHANGES = sql`SELECT COALESCE(pg_catalog.sum(
  * rounds; a longer chain, or a failing trigger, fails the migration.
  * Null when nothing is left for COMMIT.
  */
-async function drainDeferredTriggers(
+export async function drainDeferredTriggers(
   session: TargetSession,
   reader: ReturnType<TargetSession['reader']>,
 ): Promise<StepResult | null> {
@@ -706,14 +712,21 @@ export interface ResumeStep {
 }
 
 export async function runNontransactional(
-  input: StepInput & { readonly fromStatement?: number; readonly resume?: ResumeStep },
-): Promise<NontxResult> {
+  input: StepInput & {
+    readonly fromStatement?: number
+    readonly resume?: ResumeStep
+    /** For a data change in pieces: what it needs from its operation. */
+    readonly pieces?: PieceHost
+  },
+): Promise<PieceResult> {
   const { session, item } = input
   const from = input.fromStatement ?? 0
   await loadParser(session.facts.major)
   let reviewed: ReturnType<typeof statementsOf>
   try {
-    reviewed = statementsOf(session, input.revision, input.trustedExtensions)
+    reviewed = statementsOf(session, input.revision, input.trustedExtensions, 'up.sql', {
+      pieces: input.pieces !== undefined,
+    })
   } catch (error) {
     if (error instanceof ReviewRefused) {
       return {
@@ -819,6 +832,112 @@ export async function runNontransactional(
       gate,
     }
   }
+  /** L0, fingerprint, ledger row and applied, in one transaction. */
+  const record = async (): Promise<NontxResult> => {
+    await session.query(sql`BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE`)
+    let commitSent = false
+    let committed = false
+    try {
+      await lockMarker(session, marker)
+      await pinSearchPath(reader, item.searchPath)
+      if (reviewed.analysis.ok) {
+        const results = await checkExpectations(
+          reader,
+          survivingExpectations(reviewed.analysis.statements),
+        )
+        const failing = results.filter((r) => !r.ok)
+        if (failing.length > 0) {
+          await session.query(sql`ROLLBACK`)
+          return fail(
+            reviewed.statements.length,
+            'VERIFICATION_FAILED',
+            null,
+            null,
+            {
+              layer: 'L0',
+              checks: results.length,
+              failed: failing.length,
+              first: (failing[0]?.description ?? '').slice(0, 200),
+            },
+            true,
+          )
+        }
+      }
+      const snapshot = await snapshotWithin(reader, {
+        ...(input.scope.includeSchemas === undefined
+          ? {}
+          : { includeSchemas: [...input.scope.includeSchemas] }),
+        excludeSchemas: [...(input.scope.excludeSchemas ?? [])],
+      })
+      await insertLedgerRow(session, {
+        migrationId: item.migrationId,
+        origin: 'exponetdb',
+        name: item.name,
+        checksum: item.checksum,
+        checksumProvenance: 'computed_at_apply',
+        sourceDigest: item.sourceDigest,
+        verifyDigest: item.verifyDigest,
+        rollbackDigest: item.rollbackDigest,
+        manifest: input.revision.manifest,
+        dependencies: item.dependsOn,
+        transactional: false,
+        source: item.source === null ? null : { ...item.source },
+        applyDurationMs: null,
+        planId: input.planId,
+        operationId: input.operationId,
+        actorRef: input.actorRef,
+        clientRef: input.clientRef,
+        engineVersion: input.engineVersion,
+        pgVersionNum: session.facts.serverVersionNum,
+        fingerprintBefore: input.fingerprintBefore,
+        fingerprintAfter: snapshot.fingerprint,
+      })
+      await insertMigrationEvent(session, {
+        migrationId: item.migrationId,
+        operationId: input.operationId,
+        event: 'applied',
+        detail: {
+          revision: item.revision,
+          statements: reviewed.statements.length,
+          transactional: false,
+        },
+      })
+      if (!(await input.stillHolds())) {
+        await session.query(sql`ROLLBACK`)
+        return { result: 'unknown', statementIndex: null }
+      }
+      commitSent = true
+      await session.query(sql`COMMIT`)
+      committed = true
+      return { result: 'applied', fingerprintAfter: snapshot.fingerprint }
+    } catch (error) {
+      if (commitSent && !committed) return { result: 'unknown', statementIndex: null }
+      if (error instanceof TargetError && error.code === 'TARGET_UNAVAILABLE') {
+        return { result: 'unknown', statementIndex: null }
+      }
+      throw error
+    } finally {
+      if (!committed && !commitSent && session.usable) {
+        await session.query(sql`ROLLBACK`).catch(() => undefined)
+      }
+    }
+  }
+  const limits = async () => {
+    await session.query(sql`SELECT pg_catalog.set_config('lock_timeout', $1, false)`, [
+      `${item.lockTimeoutMs}ms`,
+    ])
+    await session.query(sql`SELECT pg_catalog.set_config('statement_timeout', $1, false)`, [
+      `${item.statementTimeoutMs}ms`,
+    ])
+  }
+  const [only] = reviewed.statements
+  const form = reviewed.analysis.ok ? reviewed.analysis.statements[0]?.details.pieces : undefined
+  if (form !== undefined && only !== undefined && input.pieces !== undefined) {
+    return runPieces(input, form, only, input.pieces, async () => {
+      await limits()
+      return record()
+    })
+  }
   const cleanup = input.resume?.cleanup ?? null
   if (from === 0) {
     await event('nontx_started', {
@@ -832,12 +951,7 @@ export async function runNontransactional(
           : { indexBefore: null }),
     })
   }
-  await session.query(sql`SELECT pg_catalog.set_config('lock_timeout', $1, false)`, [
-    `${item.lockTimeoutMs}ms`,
-  ])
-  await session.query(sql`SELECT pg_catalog.set_config('statement_timeout', $1, false)`, [
-    `${item.statementTimeoutMs}ms`,
-  ])
+  await limits()
   const searchPath =
     item.searchPath.length === 0
       ? ''
@@ -919,94 +1033,7 @@ export async function runNontransactional(
       ...(await indexBefore(statement.index + 1)),
     })
   }
-  // The record: L0, fingerprint, ledger row and applied, in one transaction.
-  await session.query(sql`BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE`)
-  let commitSent = false
-  let committed = false
-  try {
-    await lockMarker(session, marker)
-    await pinSearchPath(reader, item.searchPath)
-    if (reviewed.analysis.ok) {
-      const results = await checkExpectations(
-        reader,
-        survivingExpectations(reviewed.analysis.statements),
-      )
-      const failing = results.filter((r) => !r.ok)
-      if (failing.length > 0) {
-        await session.query(sql`ROLLBACK`)
-        return fail(
-          reviewed.statements.length,
-          'VERIFICATION_FAILED',
-          null,
-          null,
-          {
-            layer: 'L0',
-            checks: results.length,
-            failed: failing.length,
-            first: (failing[0]?.description ?? '').slice(0, 200),
-          },
-          true,
-        )
-      }
-    }
-    const snapshot = await snapshotWithin(reader, {
-      ...(input.scope.includeSchemas === undefined
-        ? {}
-        : { includeSchemas: [...input.scope.includeSchemas] }),
-      excludeSchemas: [...(input.scope.excludeSchemas ?? [])],
-    })
-    await insertLedgerRow(session, {
-      migrationId: item.migrationId,
-      origin: 'exponetdb',
-      name: item.name,
-      checksum: item.checksum,
-      checksumProvenance: 'computed_at_apply',
-      sourceDigest: item.sourceDigest,
-      verifyDigest: item.verifyDigest,
-      rollbackDigest: item.rollbackDigest,
-      manifest: input.revision.manifest,
-      dependencies: item.dependsOn,
-      transactional: false,
-      source: item.source === null ? null : { ...item.source },
-      applyDurationMs: null,
-      planId: input.planId,
-      operationId: input.operationId,
-      actorRef: input.actorRef,
-      clientRef: input.clientRef,
-      engineVersion: input.engineVersion,
-      pgVersionNum: session.facts.serverVersionNum,
-      fingerprintBefore: input.fingerprintBefore,
-      fingerprintAfter: snapshot.fingerprint,
-    })
-    await insertMigrationEvent(session, {
-      migrationId: item.migrationId,
-      operationId: input.operationId,
-      event: 'applied',
-      detail: {
-        revision: item.revision,
-        statements: reviewed.statements.length,
-        transactional: false,
-      },
-    })
-    if (!(await input.stillHolds())) {
-      await session.query(sql`ROLLBACK`)
-      return { result: 'unknown', statementIndex: null }
-    }
-    commitSent = true
-    await session.query(sql`COMMIT`)
-    committed = true
-    return { result: 'applied', fingerprintAfter: snapshot.fingerprint }
-  } catch (error) {
-    if (commitSent && !committed) return { result: 'unknown', statementIndex: null }
-    if (error instanceof TargetError && error.code === 'TARGET_UNAVAILABLE') {
-      return { result: 'unknown', statementIndex: null }
-    }
-    throw error
-  } finally {
-    if (!committed && !commitSent && session.usable) {
-      await session.query(sql`ROLLBACK`).catch(() => undefined)
-    }
-  }
+  return record()
 }
 
 /**

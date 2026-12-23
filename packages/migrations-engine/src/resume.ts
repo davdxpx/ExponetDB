@@ -79,6 +79,7 @@ import { codeOrNull, readTargetState, type TargetState } from './target.ts'
  * - `invalid_index`: a `CREATE INDEX CONCURRENTLY` left an INVALID index;
  *   the plan continues only with an explicit cleanup (`DROP INDEX
  *   CONCURRENTLY` of exactly that index, by OID, as the execution role);
+ * - `pieces`: a data change in pieces (ADR-0049); it goes on after the last bound in the log;
  * - `ambiguous` / `unreadable`: neither provable; a blocking finding, a
  *   person decides on the target.
  *
@@ -247,6 +248,8 @@ export async function readBack(
 ): Promise<StoppedAt> {
   const s = statements[log.next]
   if (s === undefined) return { state: 'all_done', index: null }
+  // Every finished piece is in the log, written in its own transaction: nothing is left to prove.
+  if (s.details.pieces !== undefined) return { state: 'pieces', index: null }
   await pinSearchPath(reader, searchPath)
   const indexExpectation = s.expectations.find((e) => e.kind === 'index')
   const f = log.failed !== null && log.failed.operationId === last.operationId ? log.failed : null
@@ -327,6 +330,7 @@ export function resumeStart(
       return log.next + 1
     case 'absent':
     case 'failed_without_effect':
+    case 'pieces':
       return log.next
     case 'invalid_index':
       return cleanup ? log.next : null
@@ -490,7 +494,7 @@ function statementsOfRevision(
 ): readonly StatementFacts[] | null {
   const up = normalizeSqlSource(revision.files['up.sql'])
   const analysis = up.ok
-    ? analyzeMigrationSql(major, up.value, { trustedExtensions, ...live })
+    ? analyzeMigrationSql(major, up.value, { trustedExtensions, pieces: true, ...live })
     : null
   return analysis?.ok === true ? analysis.statements : null
 }

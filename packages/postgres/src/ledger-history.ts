@@ -110,7 +110,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb,
         $13::int, $14, $15, $16, $17, $18, $19::int, $20, $21)`
 
 const INSERT_EVENT = sql`INSERT INTO exponetdb.migration_events (migration_id, operation_id, event, detail)
-VALUES ($1, $2, $3, $4::jsonb)`
+VALUES ($1, $2, $3, $4::jsonb) RETURNING event_seq::text AS seq`
 
 const INSERT_VERIFICATION = sql`INSERT INTO exponetdb.migration_verifications
   (verification_id, migration_id, operation_id, verify_digest, started_at, finished_at, status, structural,
@@ -310,6 +310,7 @@ export type LedgerEvent =
   | 'baselined'
   | 'ledger_reconciled'
 
+/** Appends an event; its place in the log. */
 export async function insertMigrationEvent(
   session: TargetSession,
   event: {
@@ -318,13 +319,14 @@ export async function insertMigrationEvent(
     readonly event: LedgerEvent
     readonly detail?: JsonObject
   },
-): Promise<void> {
-  await session.query(INSERT_EVENT, [
+): Promise<string> {
+  const rows = await session.query(INSERT_EVENT, [
     event.migrationId,
     event.operationId,
     event.event,
     JSON.stringify(event.detail ?? {}),
   ])
+  return rows[0]?.text('seq') ?? ''
 }
 
 /** Appends a verification run (as the migrator; the ledger row must exist). */
