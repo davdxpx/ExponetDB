@@ -25,6 +25,15 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (USE_CLASS)',
   },
+  'src/features/activity/timeline-section.tsx': {
+    calls: 8,
+    reason:
+      'keys looked up in the literal key maps of this module (FILTERS, EMPTY, SEVERITY, ENDED, UNWELL), the names of the reads (key literals of use-timeline.ts) and helpers whose literal keys the analysis reaches (stateTextKey, outcomeKey, gapCauseKey)',
+  },
+  'src/features/activity/use-timeline.ts': {
+    calls: 1,
+    reason: 'the name of a source: key literals of the list of sources in this module',
+  },
   'src/features/approvals/approvals-page.tsx': {
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (CLIENTS)',
@@ -79,6 +88,10 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 1,
     reason:
       'a MessageKey parameter or field; the key literals are at its callers, which the analysis reaches',
+  },
+  'src/features/fleet/control-plane-parts.tsx': {
+    calls: 1,
+    reason: 'a key looked up in the literal key map of this module (SOURCES)',
   },
   'src/features/fleet/operation-words.ts': {
     calls: 2,
@@ -155,6 +168,10 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 7,
     reason:
       'a key looked up in a literal key map of this module (kindPlan, kindTitle, CLASS_LABEL)',
+  },
+  'src/features/search/search-menu.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (OBJECT_KINDS)',
   },
   'src/features/sql/side-panel.tsx': {
     calls: 2,

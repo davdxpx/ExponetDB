@@ -94,6 +94,7 @@ exit codes are in [`README.md`](./README.md).
 | [`node postgres extensions`](#node-postgres-extensions) | remote | plan | Plan extension steps (from --file). |
 | [`node postgres tls`](#node-postgres-tls) | remote | plan | Plan rotating the server TLS certificate (from --file: names and validity). |
 | [`node job-keys`](#node-job-keys) | remote | plan | Plan adding or retiring job-signing keys a node trusts. |
+| [`node update-agent`](#node-update-agent) | remote | plan | Plan updating the agent of a node to the release this Control Plane carries. |
 | [`node revoke`](#node-revoke) | remote | plan | Plan revoking a node (the gateway refuses it at its next request). |
 | [`node decommission`](#node-decommission) | remote | plan | Plan decommissioning a node. |
 | [`node enrollment create`](#node-enrollment-create) | remote | mutation | Enroll a node for a server: plan, apply, reveal the token once into a new private file. |
@@ -155,6 +156,7 @@ exit codes are in [`README.md`](./README.md).
 | [`drift check`](#drift-check) | remote | plan | Run a drift check of a target now (expected vs. live schema). |
 | [`diagnose query-stats`](#diagnose-query-stats) | remote | read | Normalized statements of a target with calls, time, rows and I/O over a window (pg_stat_statements). |
 | [`diagnose query-history`](#diagnose-query-history) | remote | read | One statement over time: calls and mean time per interval, and the migrations of the same time. |
+| [`diagnose query-advice`](#diagnose-query-advice) | remote | read | Proposals for one statement with their evidence, price and way back, or why there is none. |
 | [`diagnose table-stats`](#diagnose-table-stats) | remote | read | Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target. |
 | [`diagnose advisors`](#diagnose-advisors) | remote | read | Run the live advisors of a target (read-only): security, performance, operations, change safety. |
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
@@ -1698,6 +1700,26 @@ Runs: against the server; effect: plan; action: `node.config.update.plan`; scope
 | `--no-wait` | With --apply: return once the server accepted the operation. |
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
 
+### node update-agent
+
+Plan updating the agent of a node to the release this Control Plane carries.
+
+The host switches, waits up to 15 minutes for the confirmation ExponetDB sends once the new version answers, and returns to the installed version without it. An update that returns takes longer than the default wait: use --timeout-wait 40m with --apply to see its end.
+
+```text
+exponetdb node update-agent <node> [flags]
+```
+
+Runs: against the server; effect: plan; action: `node.agent.update.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `node` (required) | The node id. |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
 ### node revoke
 
 Plan revoking a node (the gateway refuses it at its next request).
@@ -2811,6 +2833,24 @@ Runs: against the server; effect: read; action: `query_stats.list`; scopes: `dia
 | `target` (required) | A target id or path. |
 | `query-id` (required) | The query id of pg_stat_statements. |
 | `--range <24h\|7d\|30d\|1y>` | How far back (default 7d). |
+| `--role <name>` | Only the calls of this database role. |
+
+### diagnose query-advice
+
+Proposals for one statement with their evidence, price and way back, or why there is none.
+
+The query id is the QUERY ID column of `diagnose query-stats`. Put `--` before an id that starts with a minus sign. The proposals rest on the last 7 days of samples and on the catalog and statistics of the tables, read now; the statement is not executed. Nothing is changed: take the SQL into a migration bundle and plan it.
+
+```text
+exponetdb diagnose query-advice <target> <query-id> [flags]
+```
+
+Runs: against the server; effect: read; action: `query_stats.list`; scopes: `diagnostics.read`; output: `StatementAdvice`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `query-id` (required) | The query id of pg_stat_statements. |
 | `--role <name>` | Only the calls of this database role. |
 
 ### diagnose table-stats

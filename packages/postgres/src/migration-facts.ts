@@ -297,22 +297,40 @@ export function changedGuards(before: EngineGuards, after: EngineGuards): string
 
 export interface RelationSize {
   readonly relkind: string
-  /** Heap and TOAST bytes; null when unknown. */
+  /** Heap and TOAST bytes, of a partitioned table those of its partitions; null when unknown. */
   readonly bytes: number | null
+  /** The bytes of its indexes; null when unknown. */
+  readonly indexBytes: number | null
   /** The planner's row estimate; null when the table was never analyzed. */
   readonly rows: number | null
 }
 
-const RELATION_SIZES = sql`SELECT n.nspname::text AS schema, c.relname::text AS name, c.relkind::text AS relkind,
-       pg_catalog.pg_table_size(c.oid)::text AS bytes,
-       CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint::text END AS rows
-  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
- WHERE c.relkind IN ('r', 'p', 'm') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+// pg_partition_tree would keep a lock on every partition until the transaction ends.
+const RELATION_SIZES = sql`WITH RECURSIVE members(root, relid) AS (
+    SELECT c.oid, c.oid FROM pg_catalog.pg_class c WHERE c.relkind = 'p'
+    UNION ALL
+    SELECT m.root, i.inhrelid FROM members m JOIN pg_catalog.pg_inherits i ON i.inhparent = m.relid),
+ tables AS MATERIALIZED (
+    SELECT c.oid, pg_catalog.pg_table_size(c.oid) AS bytes, pg_catalog.pg_indexes_size(c.oid) AS index_bytes,
+           CASE WHEN c.reltuples >= 0 THEN c.reltuples::float8 END AS rows
+      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+     WHERE c.relkind IN ('r', 'm', 'f') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'),
+ sizes AS (
+    SELECT * FROM tables
+    UNION ALL
+    SELECT m.root, coalesce(sum(t.bytes), 0), coalesce(sum(t.index_bytes), 0),
+           CASE WHEN count(t.oid) = count(t.rows) THEN coalesce(sum(t.rows), 0) END
+      FROM members m LEFT JOIN tables t ON t.oid = m.relid GROUP BY m.root)
+SELECT n.nspname::text AS schema, c.relname::text AS name, c.relkind::text AS relkind,
+       s.bytes::text AS bytes, s.index_bytes::text AS index_bytes, s.rows::bigint::text AS rows
+  FROM sizes s JOIN pg_catalog.pg_class c ON c.oid = s.oid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+ WHERE c.relkind <> 'f' AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
    AND n.nspname <> 'exponetdb'
  ORDER BY 1, 2 LIMIT 50000`
 
 /**
- * Sizes and row estimates of the tables, partitioned tables and
+ * Sizes and row estimates of the tables, partitioned tables (their partitions together) and
  * materialized views (`schema.name` → facts), for the analysis of rewrite
  * and lock risk ([analysis.md §3](../../../exponetdb-docs/04-migrations/analysis.md)).
  * Estimates, labeled as such where shown; never a duration.
@@ -322,10 +340,12 @@ export async function relationSizes(reader: CatalogReader): Promise<Map<string, 
   const out = new Map<string, RelationSize>()
   for (const r of rows) {
     const bytes = r.textOrNull('bytes')
+    const indexBytes = r.textOrNull('index_bytes')
     const estimate = r.textOrNull('rows')
     out.set(`${r.text('schema')}.${r.text('name')}`, {
       relkind: r.text('relkind'),
       bytes: bytes === null ? null : Number(bytes),
+      indexBytes: indexBytes === null ? null : Number(indexBytes),
       rows: estimate === null ? null : Number(estimate),
     })
   }
@@ -333,7 +353,8 @@ export async function relationSizes(reader: CatalogReader): Promise<Map<string, 
 }
 
 // A validated CHECK (column IS NOT NULL) lets SET NOT NULL skip its scan (PostgreSQL 12 and later).
-const PROVEN_NOT_NULL = sql`SELECT n.nspname::text AS schema, c.relname::text AS name, a.attname::text AS column_name
+const PROVEN_NOT_NULL = sql`SELECT n.nspname::text AS schema, c.relname::text AS name, a.attname::text AS column_name,
+       con.conname::text AS constraint_name
   FROM pg_catalog.pg_constraint con
   JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -344,15 +365,23 @@ const PROVEN_NOT_NULL = sql`SELECT n.nspname::text AS schema, c.relname::text AS
          pg_catalog.format('CHECK ((%I IS NOT NULL))', a.attname),
          pg_catalog.format('CHECK (%I IS NOT NULL)', a.attname))
    AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND n.nspname <> 'exponetdb'
- ORDER BY 1, 2, 3 LIMIT 50000`
+ ORDER BY 1, 2, 3, 4 LIMIT 50000`
 
 /**
- * The columns (`schema.table.column`) with a validated `CHECK (column IS NOT NULL)`: the planner
+ * The columns (`schema.table.column`) with a validated `CHECK (column IS NOT NULL)`, and the names
+ * of these constraints: the planner
  * hands them to the lint as proof, so the documented NOT NULL recipe (VC-030) passes.
  */
-export async function provenNotNullColumns(reader: CatalogReader): Promise<Set<string>> {
+export async function provenNotNullColumns(
+  reader: CatalogReader,
+): Promise<Map<string, readonly string[]>> {
   const rows = await reader.query(PROVEN_NOT_NULL)
-  return new Set(rows.map((r) => `${r.text('schema')}.${r.text('name')}.${r.text('column_name')}`))
+  const out = new Map<string, string[]>()
+  for (const r of rows) {
+    const column = `${r.text('schema')}.${r.text('name')}.${r.text('column_name')}`
+    out.set(column, [...(out.get(column) ?? []), r.text('constraint_name')])
+  }
+  return out
 }
 
 const LINKS_LIMIT = 50_000
@@ -363,13 +392,23 @@ const FOREIGN_KEYS = sql`SELECT n.nspname::text AS from_schema, c.relname::text 
        pg_catalog.to_json(ARRAY(SELECT a.attname::text FROM pg_catalog.pg_attribute a
               WHERE a.attrelid = con.conrelid AND a.attnum = ANY (con.conkey)))::text AS columns,
        pg_catalog.to_json(ARRAY(SELECT a.attname::text FROM pg_catalog.pg_attribute a
-              WHERE a.attrelid = con.confrelid AND a.attnum = ANY (con.confkey)))::text AS referenced
+              WHERE a.attrelid = con.confrelid AND a.attnum = ANY (con.confkey)))::text AS referenced,
+       con.convalidated AS valid, coalesce(x.indisprimary, false) AS is_primary,
+       con.confmatchtype::text || con.confupdtype::text || con.confdeltype::text
+         || CASE WHEN con.condeferrable THEN 't' ELSE 'f' END
+         || CASE WHEN con.condeferred THEN 't' ELSE 'f' END
+         || CASE WHEN con.confdelsetcols IS NULL THEN '' ELSE ' columns' END AS rule,
+       pg_catalog.to_json(ARRAY(SELECT a.attname::text || '=' || b.attname::text
+               FROM ROWS FROM (pg_catalog.unnest(con.conkey), pg_catalog.unnest(con.confkey)) k(own, other)
+               JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.own
+               JOIN pg_catalog.pg_attribute b ON b.attrelid = con.confrelid AND b.attnum = k.other))::text AS pairs
   FROM pg_catalog.pg_constraint con
   JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
   JOIN pg_catalog.pg_class r ON r.oid = con.confrelid
   JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace
   LEFT JOIN pg_catalog.pg_class i ON i.oid = con.conindid
+  LEFT JOIN pg_catalog.pg_index x ON x.indexrelid = con.conindid
  WHERE con.contype = 'f'
  ORDER BY 1, 2, 5, 3, 4 LIMIT 50001`
 
@@ -390,8 +429,57 @@ const VIEWS = sql`SELECT n.nspname::text AS schema, c.relname::text AS name
  WHERE c.relkind = 'v' AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
  ORDER BY 1, 2 LIMIT 50001`
 
+// Why PostgreSQL writes a table again for a new column of the domain: a constraint, also of its
+// base type, or a default with a volatile function, unless the column has a default of its own.
+const DOMAINS = sql`WITH RECURSIVE checked(oid) AS (
+    SELECT t.oid FROM pg_catalog.pg_type t
+     WHERE t.typtype = 'd'
+       AND (t.typnotnull OR EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.contypid = t.oid))
+    UNION
+    SELECT t.oid FROM pg_catalog.pg_type t JOIN checked d ON t.typbasetype = d.oid WHERE t.typtype = 'd'),
+ domains AS (
+    SELECT t.oid, t.typnamespace, t.typname, EXISTS (SELECT 1 FROM checked c WHERE c.oid = t.oid) AS checked,
+           EXISTS (SELECT 1
+              FROM pg_catalog.regexp_matches(t.typdefaultbin::text, ':(?:op)?funcid ([0-9]+)', 'g') m(id)
+              JOIN pg_catalog.pg_proc p ON p.oid = m.id[1]::oid AND p.provolatile = 'v') AS computed
+      FROM pg_catalog.pg_type t WHERE t.typtype = 'd')
+SELECT n.nspname::text AS schema, d.typname::text AS name, d.checked, d.computed
+  FROM domains d JOIN pg_catalog.pg_namespace n ON n.oid = d.typnamespace
+ WHERE d.checked OR d.computed
+ ORDER BY 1, 2 LIMIT 50001`
+
+const DERIVED_DOMAINS = sql`SELECT n.nspname::text AS schema, t.typname::text AS name,
+       bn.nspname::text AS base_schema, b.typname::text AS base_name
+  FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+  JOIN pg_catalog.pg_type b ON b.oid = t.typbasetype AND b.typtype = 'd'
+  JOIN pg_catalog.pg_namespace bn ON bn.oid = b.typnamespace
+ WHERE t.typtype = 'd' ORDER BY 1, 2 LIMIT 50001`
+
+const TYPES = sql`SELECT n.nspname::text AS schema, t.typname::text AS name,
+       CASE t.typtype WHEN 'd' THEN 'domain' WHEN 'c' THEN 'row' ELSE 'plain' END AS kind
+  FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+ WHERE t.typtype IN ('b', 'c', 'd', 'e', 'm', 'r') AND n.nspname !~ '^pg_'
+   AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_type e WHERE e.typarray = t.oid)
+   AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.oid = t.typrelid AND c.relkind <> 'c')
+ ORDER BY 1, 2 LIMIT 50001`
+
+// For a row, IS NOT NULL asks for every field: PostgreSQL does not take it for NOT NULL.
+const ROW_COLUMNS = sql`WITH RECURSIVE types(oid) AS (
+    SELECT t.oid FROM pg_catalog.pg_type t
+     WHERE t.typtype = 'c' AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.atttypid = t.oid)
+        OR t.oid = 'pg_catalog.record'::regtype
+    UNION
+    SELECT t.oid FROM pg_catalog.pg_type t JOIN types b ON t.typbasetype = b.oid WHERE t.typtype = 'd')
+SELECT n.nspname::text AS schema, c.relname::text AS name, a.attname::text AS column_name
+  FROM pg_catalog.pg_attribute a JOIN types t ON t.oid = a.atttypid
+  JOIN pg_catalog.pg_class c ON c.oid = a.attrelid AND c.relkind IN ('r', 'p')
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+ WHERE a.attnum > 0 AND NOT a.attisdropped
+   AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+ ORDER BY 1, 2, 3 LIMIT 50001`
+
 /**
- * The foreign keys, partitions and views of the target, for the locks a statement takes on
+ * The foreign keys, partitions, views and domains of the target, for the locks a statement takes on
  * tables it does not name ([analysis.md §3](../../../exponetdb-docs/04-migrations/analysis.md)).
  * Null when there are more than 50,000 of a kind: a part of them would look like all.
  */
@@ -403,7 +491,16 @@ export async function relationLinks(reader: CatalogReader): Promise<RelationLink
   const keys = await reader.query(FOREIGN_KEYS)
   const children = await reader.query(CHILDREN)
   const views = await reader.query(VIEWS)
-  if ([keys, children, views].some((rows) => rows.length > LINKS_LIMIT)) return null
+  const domains = await reader.query(DOMAINS)
+  const derived = await reader.query(DERIVED_DOMAINS)
+  const rowColumns = await reader.query(ROW_COLUMNS)
+  const types = await reader.query(TYPES)
+  if (
+    [keys, children, views, domains, derived, rowColumns, types].some(
+      (rows) => rows.length > LINKS_LIMIT,
+    )
+  )
+    return null
   return {
     foreignKeys: keys.map((r) => ({
       from: lockName({ schema: r.text('from_schema'), name: r.text('from_name') }),
@@ -413,6 +510,12 @@ export async function relationLinks(reader: CatalogReader): Promise<RelationLink
       key: r.text('key'),
       columns: strings(r.text('columns')),
       referenced: strings(r.text('referenced')),
+      takenOver: {
+        valid: r.bool('valid'),
+        primary: r.bool('is_primary'),
+        pairs: strings(r.text('pairs')),
+        rule: r.text('rule'),
+      },
     })),
     partitions: children
       .filter((r) => r.bool('is_partition'))
@@ -424,6 +527,16 @@ export async function relationLinks(reader: CatalogReader): Promise<RelationLink
     inheritors: children
       .filter((r) => !r.bool('is_partition'))
       .map((r) => ({ parent: parentOf(r), child: nameOf(r) })),
-    views: new Set(views.map((r) => lockName({ schema: r.text('schema'), name: r.text('name') }))),
+    views: new Set(views.map(nameOf)),
+    checkedDomains: new Set(domains.filter((r) => r.bool('checked')).map(nameOf)),
+    derivedDomains: derived.map((r) => ({
+      domain: nameOf(r),
+      base: lockName({ schema: r.text('base_schema'), name: r.text('base_name') }),
+    })),
+    types: new Map(types.map((r) => [nameOf(r), r.text('kind') as 'plain' | 'row' | 'domain'])),
+    rowColumns: new Set(
+      rowColumns.map((r) => `${r.text('schema')}.${r.text('name')}.${r.text('column_name')}`),
+    ),
+    computedDomains: new Set(domains.filter((r) => r.bool('computed')).map(nameOf)),
   }
 }

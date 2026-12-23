@@ -9,6 +9,8 @@ import type {
   HelloResponse,
   JobCompleteRequest,
   JobCompleteResponse,
+  JobPackageRequest,
+  JobPackageResponse,
   JobProgressRequest,
   JobProgressResponse,
   JobStartRequest,
@@ -46,6 +48,12 @@ export interface AgentApi {
     request: JobCompleteRequest,
     received?: JsonValue,
   ): Promise<JobCompleteResponse>
+  /** One piece of the agent release a running update job installs (ADR-0042 §3). */
+  package(
+    presented: Presented,
+    jobId: string,
+    request: JobPackageRequest,
+  ): Promise<JobPackageResponse>
   renew(presented: Presented, request: RenewRequest): Promise<RenewResponse>
 }
 
@@ -60,6 +68,7 @@ export function agentApi(gateway: AgentGateway): AgentApi {
     progress: (presented, jobId, request) => gateway.progress(presented, jobId, request),
     complete: (presented, jobId, request, received) =>
       gateway.complete(presented, jobId, request, received),
+    package: (presented, jobId, request) => gateway.package(presented, jobId, request),
     renew: (presented, request) => gateway.renew(presented, request),
   }
 }

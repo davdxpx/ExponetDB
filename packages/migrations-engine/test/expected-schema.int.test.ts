@@ -1,3 +1,4 @@
+import { MigrationPlanAnalysisSchema } from '@exponetdb/contracts'
 import {
   type DriftResult,
   driftCheckView,
@@ -1188,6 +1189,53 @@ describe('a production plan after a change by hand', () => {
     (plan.body['policy'] as { rules: { id: string; message: string }[] }).rules.find(
       (r) => r.id === 'migration.fingerprint-lineage',
     )?.message
+
+  it('tells the work on the rows there, and how long the evidence target took', async () => {
+    const staging = await w.registerTarget('exp-w-stg', 'nonprod')
+    const production = await w.registerTarget('exp-w-prd', 'prod', 'exp-w-stg')
+    await apply(staging, 'w_one')
+    await byHand(
+      production,
+      'CREATE TABLE public.w_one (id int)',
+      'INSERT INTO public.w_one SELECT generate_series(1, 50000)',
+      'ANALYZE public.w_one',
+    )
+    const second = w.ulid()
+    const plan = await w.plan(staging, {
+      bundles: [
+        w.bundle({
+          id: second,
+          name: 'w-two',
+          up: 'ALTER TABLE public.w_one ADD COLUMN n bigserial;\n',
+          declared: 'data_rewrite',
+          verify: checks('w_one', true),
+        }),
+      ],
+    })
+    expect(plan.body['analysis']).toMatchObject({
+      perMigration: [{ rowWork: { items: [{ work: 'rewrite', extraBytes: 0 }], more: 0 } }],
+    })
+    expect(JSON.stringify(plan.body['analysis'])).not.toContain('evidenceRun')
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+
+    const analysis = MigrationPlanAnalysisSchema.parse(
+      (await w.plan(production, { migrationIds: [second] })).body['analysis'],
+    )
+    const [migration] = analysis.perMigration
+    const [work] = migration?.rowWork?.items ?? []
+    expect(work).toMatchObject({
+      statement: 1,
+      relation: 'public.w_one',
+      work: 'rewrite',
+      rows: 50_000,
+      blocks: 'everything',
+    })
+    expect(work?.bytes).toBeGreaterThan(1_000_000)
+    expect(work?.extraBytes).toBe(work?.bytes)
+    expect(migration?.evidenceRun?.durationMs).toBeGreaterThan(0)
+    // The table is empty there: the time says little about this one, and the sizes show it.
+    expect(migration?.evidenceRun?.bytes).toBeLessThan(100_000)
+  })
 
   it('names the changed objects of production, and how many the evidence target has', async () => {
     const staging = await w.registerTarget('exp-l-stg', 'nonprod')

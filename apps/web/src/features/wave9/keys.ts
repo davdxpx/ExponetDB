@@ -31,6 +31,8 @@ export const wave9Keys = {
     ['wave9', 'query-stats', path, window, order, limit] as const,
   statementHistory: (path: string, queryId: string, range: HistoryRange, role?: string) =>
     ['wave9', 'statement-history', path, queryId, range, role ?? null] as const,
+  statementAdvice: (path: string, queryId: string, role?: string) =>
+    ['wave9', 'statement-advice', path, queryId, role ?? null] as const,
   tableStats: (path: string, schema: string | undefined) =>
     ['wave9', 'table-stats', path, schema ?? null] as const,
   advisorFindings: (path: string) => ['wave9', 'advisor-findings', path] as const,
@@ -109,6 +111,26 @@ export function statementHistoryQuery(
       }),
     enabled: isTargetPath(path) && isPgQueryId(queryId),
     refetchInterval: poll(5 * STATS_POLL_MS),
+  })
+}
+
+/** Read once per visit: it reads the target live, and an answer changes slowly. */
+export function statementAdviceQuery(
+  client: ApiClient,
+  path: string,
+  queryId: string,
+  role: string | undefined,
+) {
+  return queryOptions({
+    queryKey: wave9Keys.statementAdvice(path, queryId, role),
+    queryFn: ({ signal }) =>
+      client.operation('getStatementAdvice', {
+        params: { target: path, pgQueryId: queryId },
+        query: role === undefined ? {} : { role },
+        signal,
+      }),
+    enabled: isTargetPath(path) && isPgQueryId(queryId),
+    staleTime: 5 * STATS_POLL_MS,
   })
 }
 

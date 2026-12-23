@@ -199,6 +199,8 @@ describe('Wave 4 registry contracts', () => {
     // Everything else is production authority: installation-wide, spanning tiers, or a
     // declared tier (whichever value).
     expect(by('production')).toEqual([
+      'node.agent.update',
+      'node.agent.update.plan',
       'node.config.update',
       'node.config.update.plan',
       'node.decommission',

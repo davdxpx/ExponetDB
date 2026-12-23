@@ -44,6 +44,7 @@ import {
   type RegistryPolicyContext,
   registryKinds,
   suspendForIdentityMismatch,
+  verifyNewCredentials,
   verifyPendingCredentials,
 } from '@exponetdb/registry'
 import type { Keyring } from '@exponetdb/secrets'
@@ -200,6 +201,8 @@ export function registryPolicy(
 export interface ObservationTasks {
   /** Verifies pending credentials by logging in with them. */
   verifyCredentials(): Promise<string | undefined>
+  /** The first login with a role's first password entered just now. */
+  verifyNewCredentials(): Promise<string | undefined>
   /** One health sample of every active or suspended target (bounded concurrency). */
   sampleHealth(): Promise<string | undefined>
   /** Scheduled drift checks of the targets that are due. */
@@ -303,18 +306,23 @@ export function observationTasks(
   const operations = connectorFor(rt, 'worker', { breaker: true })
   const probes = connectorFor(rt, 'worker', { breaker: false })
   const deps = { store: rt.store, connector: operations, installationId: rt.installationId }
+  const credentialDeps = {
+    store: rt.store,
+    connector: operations,
+    clock: rt.clock,
+    owned: rotationOwner,
+  }
+  const tried = new Set<string>()
   return {
+    async verifyNewCredentials() {
+      settleCredentialRound(await verifyNewCredentials(credentialDeps, tried), logger)
+      return undefined
+    },
     async verifyCredentials() {
       // A credential a rotation set through the node is the rotation's to
       // decide: activated only in place of the approved one, never failed
       // on a login that proves nothing (Wave 5 correction F4).
-      const round = await verifyPendingCredentials({
-        store: rt.store,
-        connector: operations,
-        clock: rt.clock,
-        owned: rotationOwner,
-      })
-      settleCredentialRound(round, logger)
+      settleCredentialRound(await verifyPendingCredentials(credentialDeps), logger)
       return undefined
     },
     async sampleHealth() {

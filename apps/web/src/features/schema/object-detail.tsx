@@ -69,7 +69,7 @@ export function ObjectDetail(props: {
 }): ReactNode {
   const read = useSchemaObject(props.target.path, props.object)
   // The rows the browser has read belong here, above the read state of the object (see `BrowseSession`).
-  const session = useBrowseSession()
+  const session = useBrowseSession(props.target.path)
   return (
     <ObjectDetailView
       read={read}
@@ -159,7 +159,7 @@ function ObjectBody(props: {
   readonly onState: OnPanelState
 }): ReactNode {
   const { object, target, state, onState } = props
-  // The rows of a table, view or materialized view can be browsed when the read lists its columns.
+  // The rows of a table or materialized view can be browsed when the read lists its columns.
   const browsable = isBrowsableKind(object.ref.kind) && object.columns !== null
   return (
     <div className="flex flex-col gap-4" data-slot="object-detail" data-kind={object.ref.kind}>

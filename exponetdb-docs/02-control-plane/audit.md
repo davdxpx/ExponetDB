@@ -158,6 +158,13 @@ existing members) **Who did what to whom in access changes.**
   `serviceAccountLabel`), the key's `label` and its `scopes`, `tiers`,
   `targets` and `lifetimeDays`; `api_key.revoked` names the key, the
   account and the label.
+- **[DECIDED]** (2026-12-23) When a person is disabled, one event each says what
+  became of what they left behind, beside `access.identity.disable`:
+  `service_account.responsible_changed` (account, `fromIdentityId`,
+  `toIdentityId`), `service_account.ended` (account, keys and grants ended),
+  `service_account.credential_ended` and `service_account.credential_kept`
+  (`credentialId`, `kind`, account, `setUpByIdentityId`). A kept credential is
+  recorded because somebody decided to keep it. Never a secret.
 - **A changed rule for an existing action** (REV-ACC R-4): before this change
   the completion events of these access kinds named `system:worker` as actor;
   from the ACC change on they name the applier. Consumers that count human

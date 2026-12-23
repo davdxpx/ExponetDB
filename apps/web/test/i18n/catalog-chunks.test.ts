@@ -14,6 +14,7 @@ import { DYNAMIC_KEY_CALLS } from './dynamic-keys.ts'
 import {
   classifiable,
   keysUsedBy,
+  loadedSpecifiers,
   outsideRoutes,
   reachable,
   relativeToWeb,
@@ -57,6 +58,40 @@ describe('the catalog chunks', () => {
       )
       expect(Object.keys(messages).sort(), name).toEqual(expected.sort())
     }
+  })
+
+  it('follow what a module loads, not what it only takes types from', () => {
+    const text = [
+      "import type { A } from './type-only.ts'",
+      "import type B from './type-default.ts'",
+      "import type * as C from './type-namespace.ts'",
+      "import type {\n  D,\n  E,\n} from './type-lines.ts'",
+      "export type { F } from './type-export.ts'",
+      "export type * from './type-export-all.ts'",
+      "import { type G, h } from './mixed.ts'",
+      "import { type I } from './inline.ts'",
+      "import type from './named-type.ts'",
+      "import typed from './typed.ts'",
+      "export type J = string\nexport { k } from './after-a-type.ts'",
+      "export type N = string; export { o } from './same-line.ts'",
+      "export type P = string\n/* c */ import { q } from './after-a-comment.ts'",
+      "import type { R } from './import-rows.ts'",
+      "export { l } from './export.ts'",
+      "import './effect.ts'",
+      "const m = () => import('./lazy.ts')",
+    ].join('\n')
+    expect(loadedSpecifiers(text)).toEqual([
+      './mixed.ts',
+      './inline.ts',
+      './named-type.ts',
+      './typed.ts',
+      './after-a-type.ts',
+      './same-line.ts',
+      './after-a-comment.ts',
+      './export.ts',
+      './effect.ts',
+      './lazy.ts',
+    ])
   })
 
   it('give every route the keys of everything it can render', () => {

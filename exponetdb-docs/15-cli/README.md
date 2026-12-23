@@ -405,7 +405,9 @@ fake server only, not yet against a running installation.)
 - **Diagnostics:** `diagnose query-stats` (CAPABILITY_UNAVAILABLE without
   pg_stat_statements), `diagnose query-history` (one statement over time by
   its QUERY ID; an interval without a value says why, and an id that starts
-  with a minus sign goes after `--`), `diagnose table-stats` (bloat labeled an
+  with a minus sign goes after `--`), `diagnose query-advice` (proposals for
+  that statement with evidence, price and way back, or why there is none;
+  nothing is applied), `diagnose table-stats` (bloat labeled an
   estimate), `diagnose advisors --category …` (rules that did not run are
   listed with their reason, never a pass), `finding summary`, and
   `finding list`, which now reads the findings across the targets you may
