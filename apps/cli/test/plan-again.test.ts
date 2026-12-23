@@ -90,9 +90,11 @@ describe('plan again', () => {
     expect(refused.code).toBe(EXIT.usage)
     expect(refused.stdout + refused.stderr).toContain(`operation show ${OP}`)
     expect(sent()).toEqual([])
-    // The first of its migrations ran.
-    api.on('GET', `/operations/${OP}`, operation('replan', 'partially_applied'))
-    expect((await again()).code).toBe(EXIT.usage)
+    // The first of its migrations ran, or a statement ran and failed.
+    for (const outcome of ['partially_applied', 'not_applied']) {
+      api.on('GET', `/operations/${OP}`, operation('replan', outcome))
+      expect((await again()).code).toBe(EXIT.usage)
+    }
     api.on('GET', `/operations/${OP}`, operation('replan'))
     expect((await again()).code).toBe(0)
     expect(sent()).toHaveLength(1)

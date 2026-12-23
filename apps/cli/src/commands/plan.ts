@@ -333,8 +333,9 @@ export const planCommands: readonly CommandSpec[] = [
                 }),
               )
         if (
+          // As in the Web App: a statement that ran and failed needs its text changed first.
           operation?.nextAction !== 'replan' ||
-          (operation.applyOutcome !== 'not_started' && operation.applyOutcome !== 'not_applied')
+          operation.applyOutcome !== 'not_started'
         ) {
           throw new UsageError(
             `The plan was used. See what its operation did and what fits next: exponetdb ${operation === undefined ? 'operation list --mine' : `operation show ${operation.id}`}`,
