@@ -755,6 +755,14 @@ describe('D-8: one CLI step-up for a set of plans (step-up binding v2)', () => {
     )
     for (const item of shown.body.plans.items) {
       expect(item.summary.sentence.length).toBeGreaterThan(0)
+      // What can go wrong and how it is undone travel with it, in the same words as on the plan.
+      const read = await w.owner.browser.call('GET', `/api/v1/plans/${item.planId}`)
+      expect(item.summary).toEqual(read.body.confirmation.summary)
+      expect(item.summary.risks.length).toBeGreaterThan(0)
+      expect(item.summary.wayBack.possible).toMatch(/^(yes|partly|no|not_needed|unknown)$/)
+      expect(
+        preview.body.items.find((i: { planId: string }) => i.planId === item.planId).summary,
+      ).toEqual(item.summary)
       expect(item.planHash).toMatch(/^sha256:/)
       expect(item.state).toBe('active')
     }
@@ -1120,7 +1128,8 @@ describe('the plan in words and its real subject (walkthroughs UXT-2 F5/F10, UXT
     expect(read.body.confirmation.summary.sentence).not.toMatch(/target/i)
     expect(read.body.confirmation.summary.facts).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ name: 'displayName', value: 'words host', data: true }),
+        // Once, as the subject: the display name does not repeat it (approval words).
+        expect.objectContaining({ name: 'subject', value: 'words host', data: true }),
       ]),
     )
     const prod = await productionTargetPlan()

@@ -3023,7 +3023,27 @@ export type PlanSummary = {
     readonly name: string
     readonly value: string
   }>
+  readonly risks?: ReadonlyArray<{
+    readonly facts: ReadonlyArray<{
+      readonly data: boolean
+      readonly label: string
+      readonly name: string
+      readonly value: string
+    }>
+    readonly sentence: string
+    readonly severity: "danger" | "warning" | "info"
+  }>
   readonly sentence: string
+  readonly wayBack?: {
+    readonly facts: ReadonlyArray<{
+      readonly data: boolean
+      readonly label: string
+      readonly name: string
+      readonly value: string
+    }>
+    readonly possible: "yes" | "partly" | "no" | "not_needed" | "unknown"
+    readonly sentence: string
+  }
 }
 
 export type PlanView = {

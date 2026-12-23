@@ -1411,6 +1411,21 @@ export const SubjectRefSchema = z
 
 // ----- maturation P4 (workstream APR): server-computed confirmation requirements -----
 
+const PlanFactSchema = z.object({
+  name: z.string().max(64),
+  label: z.string().max(64),
+  value: z.string().max(200),
+  data: z.boolean().meta({
+    description:
+      'The value is registry or person data (or a value from the plan): render it as untrusted text.',
+  }),
+})
+
+const planNoteText = z.string().max(300).meta({
+  description:
+    "ExponetDB's own text with `{name}` placeholders for `facts`; never contains a name itself.",
+})
+
 /** A plan's change in one sentence with placeholders and its facts (maturation UXT findings). */
 export const PlanSummarySchema = z
   .object({
@@ -1418,19 +1433,34 @@ export const PlanSummarySchema = z
       description:
         "The change in one sentence, ExponetDB's own text with `{name}` placeholders for the facts; never contains a name itself.",
     }),
-    facts: z
+    facts: z.array(PlanFactSchema).max(12),
+    risks: z
       .array(
         z.object({
-          name: z.string().max(64),
-          label: z.string().max(64),
-          value: z.string().max(200),
-          data: z.boolean().meta({
-            description:
-              'The value is registry or person data (or a value from the plan): render it as untrusted text.',
+          severity: z.enum(['danger', 'warning', 'info']).meta({
+            description: '`info` is a reassurance (what is not touched), not a risk.',
           }),
+          sentence: planNoteText,
+          facts: z.array(PlanFactSchema).max(4),
         }),
       )
-      .max(12),
+      .max(12)
+      .optional()
+      .meta({
+        description:
+          'What can go wrong, the most severe first, from the stored plan and its kind. Absent from a server that does not say it.',
+      }),
+    wayBack: z
+      .object({
+        possible: z.enum(['yes', 'partly', 'no', 'not_needed', 'unknown']),
+        sentence: planNoteText,
+        facts: z.array(PlanFactSchema).max(4),
+      })
+      .optional()
+      .meta({
+        description:
+          'Whether and how the change can be undone. Nothing is ever undone by itself. Absent from a server that does not say it.',
+      }),
   })
   .meta({ id: 'PlanSummary' })
 export type PlanSummary = z.infer<typeof PlanSummarySchema>

@@ -9,6 +9,19 @@ import {
 import type { Queryable } from '@exponetdb/control-store'
 import { isId, isJsonArray, isJsonObject, type JsonObject, type JsonValue } from '@exponetdb/kernel'
 import type { PlanRecord } from '@exponetdb/operations'
+import {
+  cut,
+  type Fact,
+  fact,
+  listText,
+  MAX_FACTS,
+  type PlanFacts,
+  paramsText,
+  planNotes,
+  statementsText,
+  wordsOf,
+} from './plan-words.ts'
+import { withoutLocation } from './views.ts'
 
 /**
  * The readable side of a stored plan (maturation walkthroughs UXT-2 F5, F10
@@ -21,11 +34,7 @@ import type { PlanRecord } from '@exponetdb/operations'
  * inertly; the sentence itself is ExponetDB's own text.
  */
 type Summary = ConfirmationRequirements['summary']
-type Fact = Summary['facts'][number]
 type Subject = ConfirmationRequirements['subject']
-
-const MAX_FACTS = 12
-const MAX_VALUE = 200
 
 function text(value: JsonValue | undefined): string | undefined {
   return typeof value === 'string' ? value : undefined
@@ -80,11 +89,12 @@ async function nameOf(q: Queryable, id: string): Promise<string> {
   return found ?? id
 }
 
-function cut(value: string): string {
-  return value.length > MAX_VALUE ? `${value.slice(0, MAX_VALUE - 1)}…` : value
-}
+/** Names of members that read badly when only split into words. */
+const LABELS: Readonly<Record<string, string>> = { caBundle: 'Certificate' }
 
 function humanize(key: string): string {
+  const label = Object.hasOwn(LABELS, key) ? LABELS[key] : undefined
+  if (label !== undefined) return label
   const words = key
     .replace(/Id$/, '')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -161,56 +171,95 @@ async function bindingOf(
   }
 }
 
-/** One line of compact parameters (`mode=humans_only, approvals=1`). */
-function paramsText(params: JsonValue | undefined): string {
-  if (!isJsonObject(params)) return ''
-  return cut(
-    Object.entries(params)
-      .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`)
-      .join(', '),
-  )
-}
+/** Members that only repeat the plan's subject, bind it technically or are a second id of it. */
+const TECHNICAL = new Set([
+  'argsHash',
+  'generation',
+  'localName',
+  'revision',
+  'systemIdentifier',
+  'verifierId',
+  'secretId',
+])
 
-/** The top-level scalar members of the content as facts, ids resolved to names. */
-async function genericFacts(q: Queryable, content: JsonObject): Promise<Fact[]> {
+/**
+ * The top-level members of the content as facts, ids resolved to names. What is not shown (a
+ * nested member, or one beyond the limit) is named in a last fact, never dropped silently.
+ */
+async function contentFacts(
+  q: Queryable,
+  content: JsonObject,
+  known: { readonly keys: ReadonlySet<string>; readonly values: ReadonlySet<string> },
+  room: number,
+): Promise<Fact[]> {
   const facts: Fact[] = []
+  const hidden: string[] = []
   for (const [key, value] of Object.entries(content)) {
-    if (facts.length >= MAX_FACTS) break
-    if (typeof value === 'string') {
-      facts.push({
-        name: key,
-        label: humanize(key),
-        value: cut(/Id$/.test(key) ? await nameOf(q, value) : value),
-        data: true,
-      })
+    if (value === null || known.keys.has(key)) continue
+    if (isJsonObject(value) && Object.keys(value).length === 0) continue
+    if (TECHNICAL.has(key) || isJsonObject(value)) {
+      hidden.push(humanize(key).toLowerCase())
+    } else if (typeof value === 'string') {
+      const id = /Id$/.test(key)
+      const name = id ? await nameOf(q, value) : value
+      // The subject again: its id, or the display name of a record this plan creates. Any other
+      // member that happens to be named like the subject (a role, a database) is shown.
+      if ((id || key === 'displayName') && (known.values.has(name) || known.values.has(value)))
+        continue
+      facts.push(fact(key, `${humanize(key)}${id && name === value ? ' id' : ''}`, name))
     } else if (typeof value === 'number' || typeof value === 'boolean') {
-      facts.push({ name: key, label: humanize(key), value: String(value), data: false })
+      facts.push(fact(key, humanize(key), String(value), false))
     } else if (isJsonArray(value)) {
-      facts.push({
-        name: key,
-        label: humanize(key),
-        value: `${value.length} item${value.length === 1 ? '' : 's'}`,
-        data: false,
-      })
+      const texts = value.filter((v): v is string => typeof v === 'string')
+      facts.push(
+        texts.length === value.length && texts.length > 0 && !texts.some((v) => isIdText(v))
+          ? fact(key, humanize(key), listText(texts))
+          : fact(key, humanize(key), `${value.length} item${value.length === 1 ? '' : 's'}`, false),
+      )
     }
   }
-  return facts
+  const over = facts.length + (hidden.length > 0 ? 1 : 0) > room
+  const shown = over ? facts.slice(0, Math.max(0, room - 1)) : facts
+  const rest = [...facts.slice(shown.length).map((f) => f.label.toLowerCase()), ...hidden]
+  return rest.length === 0
+    ? shown
+    : [...shown, fact('notShown', 'Only in the full plan', listText(rest), false)]
 }
+
+const isIdText = (value: string): boolean => /^[a-z]{3}_[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(value)
 
 function titleOf(kind: string): string {
   return isActionId(kind) ? actionDefinition(kind).title : 'A change'
 }
 
-/** The plan's change in one sentence with placeholders and its key facts. */
+/** The members a summary may read: a backup repository's location is withheld as in every read. */
+function readable(plan: PlanRecord): PlanFacts {
+  const raw = plan.body['content']
+  const content = plan.kind.startsWith('backup.') && raw !== undefined ? withoutLocation(raw) : raw
+  const analysis = plan.body['analysis']
+  const subject = plan.body['subject']
+  return {
+    content: isJsonObject(content) ? content : {},
+    analysis: isJsonObject(analysis) ? analysis : {},
+    production: !(isJsonObject(subject) && subject['tier'] === 'nonprod'),
+  }
+}
+
+/** What a plan changes, what can go wrong and how it is undone, for the person who approves it. */
 export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summary> {
-  const content = isJsonObject(plan.body['content']) ? plan.body['content'] : {}
+  const facts = readable(plan)
+  return {
+    ...(await planChange(q, plan, facts)),
+    ...planNotes(plan.kind, facts, plan.body['policy']),
+  }
+}
+
+/** The plan's change in one sentence with placeholders and its key facts. */
+async function planChange(q: Queryable, plan: PlanRecord, read: PlanFacts): Promise<Summary> {
+  const { content } = read
+  const words = wordsOf(plan.kind)
+  const what = typeof words.what === 'function' ? words.what(read) : words.what
   const subject = isJsonObject(plan.body['subject']) ? plan.body['subject'] : {}
-  const fact = (name: string, label: string, value: string, untrusted = true): Fact => ({
-    name,
-    label,
-    value: cut(value),
-    data: untrusted,
-  })
   switch (plan.kind) {
     case 'access.role_binding.create': {
       // Maturation round 2 (UXT-3 N-1, N-2): what the role allows there, until when, and why.
@@ -287,12 +336,12 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
     const identity = text(content['identityId'])
     if (identity !== undefined) {
       return {
-        sentence: `${titleOf(plan.kind)}: {person}.`,
+        sentence: what ?? `${titleOf(plan.kind)}: {person}.`,
         facts: [fact('person', 'Person', await nameOf(q, identity))],
       }
     }
   }
-  if (plan.kind.startsWith('migration.')) {
+  if (plan.kind.startsWith('migration.') && plan.kind !== 'migration.revisions.purge') {
     // The migrations a plan runs (maturation round 2, UXT-5 N3): by name, so two waiting
     // production changes differ on the queue without opening them. Names are bundle data.
     const items = isJsonArray(content['migrations']) ? content['migrations'] : undefined
@@ -303,34 +352,77 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
     const ids = isJsonArray(content['migrationIds']) ? content['migrationIds'].length : undefined
     const count = items?.length ?? bundles ?? ids
     const where = text(subject['targetPath'])
+    const analysis = plan.body['analysis']
+    const statements = statementsText(isJsonObject(analysis) ? analysis : {})
     const shown = names.slice(0, 5).join(', ')
     const more = names.length > 5 ? ` and ${names.length - 5} more` : ''
     const facts = [
       ...(names.length === 0 ? [] : [fact('migrations', 'Migrations', `${shown}${more}`)]),
+      ...(statements === '' ? [] : [fact('statements', 'What it runs', statements)]),
       ...(where === undefined ? [] : [fact('target', 'Target', where)]),
       ...(count === undefined ? [] : [fact('count', 'Number of migrations', String(count), false)]),
     ]
-    const what =
+    const which =
       names.length > 0 ? ': {migrations}' : count === undefined ? '' : ' ({count} migrations)'
     return {
-      sentence: `${titleOf(plan.kind)}${what}${where === undefined ? '' : ' on {target}'}.`,
+      sentence:
+        what !== undefined && where !== undefined
+          ? what.replace('{subject}', '{target}')
+          : `${titleOf(plan.kind)}${which}${where === undefined ? '' : ' on {target}'}.${statements === '' ? '' : ' It runs: {statements}.'}`,
       facts,
     }
   }
-  // Every other kind: the catalog's title, its subject and the content's own members.
+  // Every other kind: its own sentence (or the catalog's title), its subject and its members.
   const label = await subjectLabel(q, plan)
-  const facts = await genericFacts(q, content)
+  const own = (words.facts?.(read) ?? []).map((f) => ({ ...f }))
+  if (plan.kind === 'registry.environment.update') {
+    // Its changes name the environment to try migrations in by id.
+    const id = text(
+      isJsonObject(content['changes']) ? content['changes']['evidenceFrom'] : undefined,
+    )
+    const name = id === undefined ? undefined : await nameOf(q, id)
+    for (const f of own)
+      if (id !== undefined && name !== undefined) f.value = cut(f.value.replace(id, name))
+  }
+  const first =
+    label.kind === 'installation' ? [] : [fact('subject', SUBJECT_LABELS[label.kind], label.label)]
+  const raw = plan.body['content']
+  // A member taken out on purpose (where a backup store lies) is named, never missing silently.
+  const withheld =
+    isJsonObject(raw) &&
+    Object.entries(raw).some(([key, value]) => value !== null && !(key in content))
+  const members = await contentFacts(
+    q,
+    content,
+    {
+      keys: new Set(words.shows ?? []),
+      // Only what the label itself says is no news; every other id of the subject is shown by name.
+      values: new Set(
+        label.kind === 'installation'
+          ? []
+          : [label.label, ...(label.id === undefined ? [] : [label.id])],
+      ),
+    },
+    MAX_FACTS - first.length - own.length - (withheld ? 1 : 0),
+  )
+  const facts = [
+    ...first,
+    ...own,
+    ...members,
+    ...(withheld ? [fact('withheld', 'Not shown', 'where the backups are stored', false)] : []),
+  ]
+  const title = titleOf(plan.kind)
+  const named = new Set(facts.map((f) => f.name))
+  // A sentence whose fact this plan does not carry falls back to the title: never a gap in it.
+  const complete =
+    what !== undefined && [...what.matchAll(/\{([A-Za-z]+)\}/g)].every((m) => named.has(m[1] ?? ''))
   return {
-    sentence:
-      label.kind === 'installation'
-        ? `${titleOf(plan.kind)}.`
-        : `${titleOf(plan.kind)}: {subject}.`,
-    facts: [
-      ...(label.kind === 'installation'
-        ? []
-        : [fact('subject', SUBJECT_LABELS[label.kind], label.label)]),
-      ...facts,
-    ].slice(0, MAX_FACTS),
+    sentence: complete
+      ? what
+      : label.kind === 'installation'
+        ? `${title}.`
+        : `${title}: {subject}.`,
+    facts,
   }
 }
 
@@ -363,36 +455,37 @@ const TYPED_NAMES: Readonly<Record<Subject['kind'], string>> = {
 async function subjectLabel(
   q: Queryable,
   plan: PlanRecord,
-): Promise<{ kind: Subject['kind']; label: string }> {
+): Promise<{ kind: Subject['kind']; label: string; id?: string }> {
   const subject = isJsonObject(plan.body['subject']) ? plan.body['subject'] : {}
   const content = isJsonObject(plan.body['content']) ? plan.body['content'] : {}
   const path = text(subject['targetPath'])
-  if (path !== undefined) return { kind: 'target', label: path }
   const target = text(subject['targetId'])
-  if (target !== undefined) return { kind: 'target', label: await nameOf(q, target) }
+  if (path !== undefined) return { kind: 'target', label: path, ...(target && { id: target }) }
+  if (target !== undefined) return { kind: 'target', label: await nameOf(q, target), id: target }
   // A record this plan creates has no name in the registry yet: its own display name then.
   const named = async (id: string) => {
     const name = await nameOf(q, id)
     return name === id ? (text(content['displayName']) ?? id) : name
   }
   const cluster = text(subject['clusterId']) ?? text(content['clusterId'])
-  if (cluster !== undefined) return { kind: 'cluster', label: await named(cluster) }
+  if (cluster !== undefined) return { kind: 'cluster', label: await named(cluster), id: cluster }
   const node = text(subject['nodeId']) ?? text(content['nodeId'])
-  if (node !== undefined) return { kind: 'node', label: node }
+  if (node !== undefined) return { kind: 'node', label: node, id: node }
   const server = text(subject['serverId']) ?? text(content['serverId'])
-  if (server !== undefined) return { kind: 'server', label: await named(server) }
+  if (server !== undefined) return { kind: 'server', label: await named(server), id: server }
   if (plan.kind === 'access.policy_settings.update') {
     return { kind: 'policy_rule', label: text(content['ruleId']) ?? 'policy rule' }
   }
   const identity = text(content['identityId'])
-  if (identity !== undefined) return { kind: 'person', label: await nameOf(q, identity) }
+  if (identity !== undefined)
+    return { kind: 'person', label: await nameOf(q, identity), id: identity }
   for (const [key, kind] of [
     ['environmentId', 'environment'],
     ['projectId', 'project'],
     ['productId', 'product'],
   ] as const) {
     const id = text(subject[key]) ?? text(content[key])
-    if (id !== undefined) return { kind, label: await nameOf(q, id) }
+    if (id !== undefined) return { kind, label: await named(id), id }
   }
   return { kind: 'installation', label: titleOf(plan.kind) }
 }

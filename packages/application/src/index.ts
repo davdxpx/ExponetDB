@@ -14,6 +14,8 @@ export { nodeDispatchAdmission } from './dispatch.ts'
 export type { InstallationHealthSources, ReadinessCheck } from './installation-health.ts'
 export { NodeUseCases } from './nodes.ts'
 export { type PerformanceHost, PerformanceUseCases } from './performance.ts'
+export { planSummary } from './plan-summary.ts'
+export { PLAN_WORDS } from './plan-words.ts'
 export {
   type AvatarContent,
   type ProfileHost,

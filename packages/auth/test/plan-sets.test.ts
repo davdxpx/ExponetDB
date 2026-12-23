@@ -120,4 +120,33 @@ describe('plan sets', () => {
     expect(impact.actors).toHaveLength(2)
     expect(JSON.stringify(impact)).not.toContain('Ignore previous')
   })
+
+  it('a plan that deletes rows without dropping an object counts as destructive', () => {
+    const impact = planSetImpact(
+      'exponetdb/approval-batch/v1',
+      ['destructive', 'unknown', 'additive'].map((compatibility) =>
+        entry(
+          plan({
+            kind: 'migration.apply',
+            tier: 'prod',
+            analysis: { summary: { compatibility, destructive: false } },
+          }),
+        ),
+      ),
+    )
+    expect(impact.destructive).toEqual({ yes: 1, no: 1, unknown: 1 })
+    const inside = planSetImpact('exponetdb/approval-batch/v1', [
+      entry(
+        plan({
+          kind: 'migration.apply',
+          tier: 'prod',
+          analysis: {
+            summary: { compatibility: 'additive', destructive: false },
+            perMigration: [{ statements: [{ kind: 'INSERT WITH DELETE' }] }],
+          },
+        }),
+      ),
+    ])
+    expect(inside.destructive).toEqual({ yes: 1, no: 0, unknown: 0 })
+  })
 })

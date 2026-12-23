@@ -1,3 +1,4 @@
+import { PLAN_WORDS } from '@exponetdb/application'
 import { actionDefinition, isActionId } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import {
@@ -42,6 +43,12 @@ describe('the dispatch admission covers every kind the worker runs (STB-05)', ()
       expect(names).toContain(name)
       expect(covered.has(name), name).toBe(true)
     }
+  })
+
+  // Approval words (design-system.md §4): whoever approves a plan reads what can go wrong and how it
+  // is undone. A kind without its words would say that ExponetDB does not know.
+  it('has the approval words of every kind it runs, and of no other', () => {
+    expect(Object.keys(PLAN_WORDS).sort()).toEqual([...names].sort())
   })
 
   it('covers the kinds the stability report named', () => {
