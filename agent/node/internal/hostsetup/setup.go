@@ -197,6 +197,17 @@ func (h *Host) agentUser(ctx context.Context, r *Record) (osUser, error) {
 	return osUser{User: u, there: true, ours: ours, shell: fields[6]}, nil
 }
 
+// groupThere reports whether a group of the user's name exists. getent ends
+// with 2 when it does not; anything else is no answer.
+func (h *Host) groupThere(ctx context.Context) (bool, error) {
+	_, err := h.Run(ctx, Command{Path: getent, Args: []string{"group", agentUser}})
+	var exit interface{ ExitCode() int }
+	if errors.As(err, &exit) && exit.ExitCode() == 2 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // fits refuses a user a person can sign in as: it will be a superuser of the
 // databases.
 func (u osUser) fits() error {
@@ -714,8 +725,10 @@ func (h *Host) files(ctx context.Context, p *Plan, r *Record) error {
 	// Any run of systemd-sysusers makes the user once its file is there.
 	if _, err := h.LookupUser(agentUser); isUnknownUser(err) {
 		if !r.User {
-			_, err := h.Run(ctx, Command{Path: getent, Args: []string{"group", agentUser}})
-			r.GroupThere = err == nil
+			var err error
+			if r.GroupThere, err = h.groupThere(ctx); err != nil {
+				return err
+			}
 		}
 		r.User, r.UID = true, -1
 		if err := h.saveRecord(r); err != nil {

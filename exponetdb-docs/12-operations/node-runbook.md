@@ -285,7 +285,8 @@ the setup with its copies of the two files.
   archive is not seen: its role goes with the one here.)
   While it can sign in, the rules that keep it off the network stay, too;
 - a cluster that has nothing of the setup and does not let its owner sign in
-  without a password. Only its files are read, not its settings in use;
+  without a password. Only its files are read, not its settings in use. When they
+  name the agent or other files, the command refuses instead;
 - a group `exponetdb-node` that was there before the setup;
 - the agent's entries in the system's log.
 
@@ -305,8 +306,8 @@ the setup with its copies of the two files.
   directory that would be deleted.
 
 **Afterwards,** on your computer: `exponetdb node decommission <node> --apply`;
-the command prints the node's id, or how to find it when the setup never got
-that far. Until then the node reads `offline` and the server cannot be enrolled
+the command prints the node's id before its first change and at the end, or how to
+find it when it is not known on this server. Until then the node reads `offline` and the server cannot be enrolled
 again. A new setup (§2.1) then works on the same host.
 
 **When it breaks off,** run the same command again. When the installed program

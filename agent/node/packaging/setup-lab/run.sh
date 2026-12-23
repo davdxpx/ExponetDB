@@ -18,7 +18,7 @@ steps=(record install files user configuration postgres ident-$pg/main hba-$pg/m
 all=(fresh check terminal refusals broken-file early held renamed changed enrolling clusters)
 for step in "${steps[@]}"; do all+=("cut-$step"); done
 all+=(removed remove-refusals remove-kept remove-by-hand remove-enrolling remove-beside remove-restart)
-for step in stop record postgres "role-$pg/main" "hba-$pg/main" "ident-$pg/main" "reload-$pg/main" units files data user record-gone programs versions; do
+for step in stop stopped record postgres "role-$pg/main" "hba-$pg/main" "ident-$pg/main" "reload-$pg/main" units files data user record-gone programs versions; do
   all+=("remove-cut-$step")
 done
 
@@ -330,6 +330,7 @@ case "$scenario" in
     with_token || fail "the setup"
     set_up="$(picture)"
     remove --check || fail "the check"
+    says "Its node at ExponetDB: nod_"
     says "drop the role exponetdb_node"
     [ "$(picture)" == "$set_up" ] || fail "a check changed something"
     if remove; then fail "it did not ask"; fi
@@ -460,6 +461,7 @@ case "$scenario" in
     on sh -c 'echo "setup install crash" > /run/lab-fault'
     if with_token --cluster "$pg/main"; then fail "it did not stop"; fi
     remove --yes || fail "the removal of an interrupted setup"
+    says "Its server at ExponetDB: srv_"
     says "exponetdb node enrollment status srv_"
     unchanged "an interrupted setup and its removal"
     with_token --cluster "$pg/main" || fail "the setup"
@@ -476,21 +478,29 @@ case "$scenario" in
     on sed -i '$d' "/etc/postgresql/$pg/two/postgresql.conf"
     remove --yes || fail "the second removal"
     says "extra.conf has rules for it that the setup did not write"
-    [ "$(sql "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'exponetdb_node'")" == t ] || fail "the role somebody uses is gone" ;;
+    [ "$(sql "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'exponetdb_node'")" == t ] || fail "the role somebody uses is gone"
+    for database in 'dbname=postgres' 'replication=true dbname=postgres'; do
+      if on runuser -u nobody -- psql -h 127.0.0.1 -XAtqc 'SELECT 1' "$database user=exponetdb_node" > "$work/$host.net" 2>&1; then fail "the role got in over the network"; fi
+      grep -q 'pg_hba.conf rejects' "$work/$host.net" || fail "refused for another reason: $(cat "$work/$host.net")"
+    done ;;
   remove-restart)
     # Something breaks while the person thinks about it: the agent goes on.
     with_token || fail "the setup"
+    set_up="$(picture)"
     f="/etc/postgresql/$pg/main/postgresql.conf"
     on cp -a "$f" /root/kept
-    on sh -c 'echo "remove stop hold" > /run/lab-fault'
+    on sh -c 'echo "remove stopped hold" > /run/lab-fault'
     remove --yes & pid=$!
-    until_true 30 grep -q 'Stopping the agent' "$work/$host.out" || fail "it did not get there"
-    on sh -c "echo 'nonsense = 1' >> $f"; set_up="$(picture | grep -v linux-amd64)"
+    until_true 30 on sh -c '! systemctl is-active exponetdb-node.service exponetdb-node-helper.socket' || fail "it did not get there"
+    on sh -c "echo 'nonsense = 1' >> $f"; before_break="$(on sha256sum "$f")"
     on rm /run/lab-fault
     if wait "$pid"; then fail "it went on with broken settings"; fi
     says "have an error, so it would not load them again"
-    [ "$(picture)" == "$set_up" ] || { diff <(echo "$set_up") <(picture) >&2 || true; fail "a late refusal changed something"; }
+    [ "$(on sha256sum "$f")" == "$before_break" ] || fail "a late refusal changed the settings"
     on cp -a /root/kept "$f"
+    until_true 30 on systemctl is-active exponetdb-node.service exponetdb-node-helper.socket || fail "the agent was not started again"
+    until_true 30 on systemctl is-active exponetdb-node-helper.service || on systemctl start exponetdb-node-helper.service
+    [ "$(picture | grep -v '/etc/postgresql\|linux-amd64\|exponetdb-node/journal' | grep -v '^[0-9]* ')" == "$(echo "$set_up" | grep -v '/etc/postgresql\|exponetdb-node/journal' | grep -v '^[0-9]* ')" ] || { diff <(echo "$set_up") <(picture) >&2 || true; fail "a late refusal changed something"; }
     works
     # Killed before its units are gone, a restart of the host brings the agent back.
     on sh -c 'echo "remove units crash" > /run/lab-fault'
@@ -509,7 +519,7 @@ case "$scenario" in
     if remove --yes; then fail "it did not stop"; fi
     on test ! -e /run/lab-fault || fail "the step was not reached"
     case "$scenario" in
-      remove-cut-record | remove-cut-stop | remove-cut-record-gone | remove-cut-programs | remove-cut-versions) ;;
+      remove-cut-record | remove-cut-stop | remove-cut-stopped | remove-cut-record-gone | remove-cut-programs | remove-cut-versions) ;;
       *)
         if with_token; then fail "a setup in the middle of a removal"; fi
         says "a removal of the agent from this server was interrupted" ;;

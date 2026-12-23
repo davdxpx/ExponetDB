@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -276,6 +277,68 @@ func TestAClusterThatCannotBeAskedIsNeverPassedOver(t *testing.T) {
 	h.lookElsewhere(p, nil)
 	if len(p.Kept) != 1 || !strings.Contains(p.Kept[0], "renamed or dropped") {
 		t.Errorf("gone: %q", p.Kept)
+	}
+}
+
+// A cluster that lets nobody in is passed over only when nothing of the agent
+// can be in it.
+func TestAClosedClusterIsUnrelatedOnlyWithoutAnyTrace(t *testing.T) {
+	for name, c := range map[string]struct {
+		hba, listed string
+		want        bool
+	}{
+		"plain":                       {"# include @authcomment@ exponetdb_node\nlocal all all scram-sha-256\n", "16/main", true},
+		"the role":                    {"local all exponetdb_node peer\n", "16/main", false},
+		"another file":                {"include access.conf\n", "16/main", false},
+		"a list of users in a file":   {"local all admins,@users peer\n", "16/main", false},
+		"one of the setup is missing": {"local all all scram-sha-256\n", "16/other", false},
+	} {
+		h := removalHost(t)
+		const hba, ident = "/etc/postgresql/16/two/pg_hba.conf", "/etc/postgresql/16/two/pg_ident.conf"
+		write(t, h, lsclusters, "")
+		write(t, h, hba, c.hba)
+		write(t, h, ident, "")
+		h.LookupUser = func(string) (User, error) { return User{UID: 26, GID: 26}, nil }
+		h.Run = func(_ context.Context, r Command) (string, error) {
+			switch last := r.Args[len(r.Args)-1]; {
+			case r.Path == lsclusters:
+				version, cluster, _ := strings.Cut(c.listed, "/")
+				return version + " " + cluster + " 5432 online postgres /var/lib/postgresql/" + c.listed + " /var/log/x\n", nil
+			case last == "hba_file":
+				return hba + "\n", nil
+			case last == "ident_file":
+				return ident + "\n", nil
+			}
+			return "", errors.New("no password supplied")
+		}
+		p := &Removal{Record: testRecord()}
+		skip, err := h.outOfReach(context.Background(), p, &Cluster{LocalName: "16/two", Owner: "postgres", Online: true})
+		if err != nil || skip != c.want || (len(p.Kept) == 1) != c.want {
+			t.Errorf("%s: %v %v %q", name, skip, err, p.Kept)
+		}
+	}
+}
+
+type exitCode int
+
+func (e exitCode) Error() string { return "exit" }
+func (e exitCode) ExitCode() int { return int(e) }
+
+func TestOnlyAClearAnswerSaysThatTheGroupIsNotThere(t *testing.T) {
+	h := testHost(t)
+	for _, c := range []struct {
+		err          error
+		there, fails bool
+	}{{nil, true, false}, {exitCode(2), false, false}, {exitCode(1), false, true}, {errors.New("no answer"), false, true}} {
+		h.Run = func(context.Context, Command) (string, error) {
+			if c.err != nil {
+				return "", fmt.Errorf("getent: %w", c.err)
+			}
+			return "", nil
+		}
+		if there, err := h.groupThere(context.Background()); there != c.there || (err != nil) != c.fails {
+			t.Errorf("%v: %v %v", c.err, there, err)
+		}
 	}
 }
 

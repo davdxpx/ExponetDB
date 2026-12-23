@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -52,6 +53,8 @@ type Removal struct {
 	does []string
 	// unasked are stopped clusters whose settings could not be read.
 	unasked []string
+	// loses are clusters whose role is dropped.
+	loses []*Cluster
 }
 
 // RemovalOptions are what a person decided beforehand.
@@ -126,6 +129,9 @@ func (h *Host) examine(ctx context.Context, p *Removal, o RemovalOptions) error 
 		if err != nil {
 			return err
 		}
+		if a.drop {
+			p.loses = append(p.loses, c)
+		}
 		p.does = append(p.does, a.does()...)
 		p.Kept = append(p.Kept, a.kept...)
 	}
@@ -167,18 +173,43 @@ func namesRole(data []byte) bool {
 	return false
 }
 
+// includesRE finds the ways of an access file to name another one.
+var includesRE = regexp.MustCompile(`^\s*include|(^|[\s,"])@`)
+
+func includes(data []byte) bool {
+	for line := range bytes.Lines(data) {
+		rule, _, _ := bytes.Cut(line, []byte("#"))
+		if includesRE.Match(rule) {
+			return true
+		}
+	}
+	return false
+}
+
 // unrelated reports whether nothing points to the agent in a cluster that does
-// not let its owner in: no record, and no line in its access files.
+// not let its owner in: no line in its access files, no other files they
+// name, and it cannot be one of the setup that has another name now.
 func (h *Host) unrelated(ctx context.Context, p *Removal, c *Cluster) bool {
 	if p.Record != nil && p.Record.cluster(c.LocalName) != nil {
 		return false
+	}
+	if p.Record != nil {
+		now, err := h.clusters(ctx)
+		if err != nil {
+			return false
+		}
+		for _, r := range p.Record.Clusters {
+			if !slices.ContainsFunc(now, func(c Cluster) bool { return c.LocalName == r.LocalName }) {
+				return false
+			}
+		}
 	}
 	files, err := h.fileSettings(ctx, c, "hba_file", "ident_file")
 	if err != nil {
 		return false
 	}
 	for _, file := range files {
-		if data, _, err := h.readFile(strings.TrimSpace(file)); err != nil || namesRole(data) {
+		if data, _, err := h.readFile(strings.TrimSpace(file)); err != nil || namesRole(data) || includes(data) {
 			return false
 		}
 	}
@@ -252,6 +283,12 @@ func (p *Removal) Describe() []string {
 	out := []string{"Take the ExponetDB node agent off this server:"}
 	for _, d := range p.does {
 		out = append(out, "  "+d)
+	}
+	// Said before the first change: a run that dies late takes them along.
+	if p.NodeID != "" {
+		out = append(out, "", "Its node at ExponetDB: "+p.NodeID)
+	} else if p.Record != nil {
+		out = append(out, "", "Its server at ExponetDB: "+p.Record.Node.ServerID)
 	}
 	if len(p.Unfinished) > 0 {
 		out = append(out, "", "Given up: ExponetDB will not learn how these jobs ended: "+strings.Join(p.Unfinished, ", "))
@@ -907,9 +944,10 @@ func (h *Host) Remove(ctx context.Context, p *Removal, o RemovalOptions) error {
 // stop ends the agent for good. The person was asked in between and a job may
 // have begun: everything is looked at again, before and after, and a refusal
 // leaves the agent running.
-func (h *Host) stop(ctx context.Context, p *Removal, o RemovalOptions) error {
+func (h *Host) stop(ctx context.Context, p *Removal, o RemovalOptions) (err error) {
+	var now *Removal
 	look := func() error {
-		now := &Removal{Record: p.Record}
+		now = &Removal{Record: p.Record}
 		err := h.examine(ctx, now, o)
 		p.Unfinished, p.unasked = now.Unfinished, now.unasked
 		return err
@@ -921,18 +959,25 @@ func (h *Host) stop(ctx context.Context, p *Removal, o RemovalOptions) error {
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil && before.AgentActive {
+			err = errors.Join(err, h.Updater.Units.Start())
+		}
+	}()
 	if err := h.Updater.Units.Stop(); err != nil {
 		return err
 	}
-	err = look()
-	if err == nil {
-		err = h.nobodyRuns(ctx, p.Record)
-	}
-	if err != nil {
-		if before.AgentActive {
-			err = errors.Join(err, h.Updater.Units.Start())
-		}
+	h.step("stopped")
+	if err := look(); err != nil {
 		return err
+	}
+	if err := h.nobodyRuns(ctx, p.Record); err != nil {
+		return err
+	}
+	for _, c := range now.loses {
+		if err := h.nobodyIn(ctx, c); err != nil {
+			return err
+		}
 	}
 	// Units an earlier run took out are not loaded any more.
 	for _, unit := range guardUnits {
