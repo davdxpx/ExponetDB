@@ -16,6 +16,12 @@ import { invalidateLinks, issueLink } from '../links.ts'
 import { type PendingDelivery, recordNotification } from '../notifications.ts'
 import { insertInvitedIdentity } from '../operator.ts'
 import { revokeIdentitySessions, type SessionContext } from '../sessions.ts'
+import {
+  lockForDisabling,
+  type ResponsibilityChoices,
+  recordDecided,
+  settleResponsibilities,
+} from './responsibilities.ts'
 
 /**
  * Identity administration with inline plans (C-6): invite, re-issue an
@@ -28,6 +34,9 @@ import { revokeIdentitySessions, type SessionContext } from '../sessions.ts'
  * - Disabling ends every session and link of the identity at once (the
  *   session epoch moves) and is refused by the Control Store when it would
  *   leave no active owner. Only an owner may disable an owner.
+ * - It needs a choice for every service account and credential the person
+ *   leaves behind (responsibilities.ts), or `endEverything`, which may be
+ *   repeated for a person who is disabled already.
  */
 export async function identityView(q: Queryable, identity: IdentityRecord): Promise<IdentityView> {
   const factors = summarizeFactors(await readFactors(q, identity.identityId))
@@ -210,16 +219,28 @@ export async function disableIdentity(
   request: AuditRequest,
   identityId: IdentityId,
   reason: string | undefined,
+  choices: ResponsibilityChoices = {},
 ): Promise<{ readonly identity: IdentityView; readonly delivery: PendingDelivery | undefined }> {
+  await lockForDisabling(tx, identityId, actor.identityId, choices)
   const identity = await readIdentity(tx, identityId, { forUpdate: true })
   if (identity === undefined) {
     throw new AuthError('NOT_FOUND')
   }
-  if (identity.state !== 'invited' && identity.state !== 'active') {
+  const live = identity.state === 'invited' || identity.state === 'active'
+  const decides =
+    choices.endEverything === true ||
+    (choices.serviceAccounts?.length ?? 0) + (choices.credentials?.length ?? 0) > 0
+  // Somebody who left already: what they left behind can still be decided, nothing else changes.
+  if (!live && !decides) {
     throw new AuthError('IDENTITY_STATE_INVALID')
   }
   if ((await hasOwnerRole(tx, identityId)) && !(await hasOwnerRole(tx, actor.identityId))) {
     throw new AuthError('PERMISSION_DENIED')
+  }
+  const settled = await settleResponsibilities(tx, actor, identityId, choices)
+  if (!live) {
+    await recordDecided(tx, deps, actor, request, settled.decided, reason)
+    return { identity: await identityView(tx, identity), delivery: undefined }
   }
   try {
     await tx.savepoint((sp) =>
@@ -243,6 +264,7 @@ export async function disableIdentity(
     recipientIdentityId: identityId,
     to: identity.email,
   })
+  await recordDecided(tx, deps, actor, request, settled.decided, reason)
   await appendAudit(
     tx,
     {
@@ -252,7 +274,15 @@ export async function disableIdentity(
       client: webClient(actor.sessionId),
       request,
       ...(reason === undefined || reason.length === 0 ? {} : { reason }),
-      changes: { identityId, from: identity.state, to: 'disabled', sessionsEnded, linksEnded },
+      changes: {
+        identityId,
+        from: identity.state,
+        to: 'disabled',
+        sessionsEnded,
+        linksEnded,
+        serviceAccountsEnded: settled.accountsEnded,
+        credentialsEnded: settled.credentialsEnded,
+      },
       result: { status: 'succeeded' },
     },
     deps.clock,

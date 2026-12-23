@@ -110,6 +110,16 @@ export async function readGrant(
   grantId: GrantId,
   options: { readonly forUpdate?: boolean } = {},
 ): Promise<GrantRecord | undefined> {
+  if (options.forUpdate === true) {
+    // The identity first: disabling it locks the identity and then ends its grants. A grant never
+    // changes its identity.
+    await q.query(
+      'oauth.grant.hold_identity',
+      `SELECT 1 FROM auth.identities
+        WHERE identity_id = (SELECT g.identity_id FROM oauth.grants g WHERE g.grant_id = $1) FOR KEY SHARE`,
+      [grantId],
+    )
+  }
   const { rows } = await q.query(
     'oauth.grant.read',
     `SELECT ${GRANT_COLUMNS} FROM oauth.grants g WHERE g.grant_id = $1${options.forUpdate === true ? ' FOR UPDATE' : ''}`,
