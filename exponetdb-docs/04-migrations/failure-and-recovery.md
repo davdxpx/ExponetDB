@@ -26,7 +26,7 @@ automatically, nothing in the ledger is edited
 | E9 | New migration depends on an imported legacy migration | DAG validation | n/a | Not allowed: bundles depend on the baseline or on bundles (legacy files are not graph nodes) |
 | E10 | `verify.sql` times out | statement or lock timeout | `applied`, `error`; operation `needs_attention`, the target's schema domain held | `operation retry-verification` once the cause is gone (the worker re-runs only the verification); with a broken `verify.sql`, a verify revision, then `migration.verify`, whose plan names the operation and closes it as `verification_failed` (TC-005) |
 | E11 | Migration requires a non-transactional statement | parser classification | n/a | `transactional: false`; plan alone; approval on prod; §2 |
-| E12 | `CREATE INDEX CONCURRENTLY` fails or is interrupted | error / reconciliation | `partially_applied`; an **INVALID** index may exist (still adds write overhead; an invalid unique index still enforces uniqueness) | Cleanup plan (`DROP INDEX CONCURRENTLY IF EXISTS`), then re-plan; or `migration.resume` which re-runs from the failed statement after the engine verified the cleanup (§2) |
+| E12 | `CREATE INDEX CONCURRENTLY` fails or is interrupted | error / reconciliation | `partially_applied`; an **INVALID** index may exist (still adds write overhead; an invalid unique index still enforces uniqueness) | `migration.resume` with cleanup: it drops exactly the INVALID index and runs the failed statement again (§2) |
 | E13 | Required extension missing | plan-time requirement check | n/a | `postgres.extensions.apply` operation (node capability), then re-plan |
 | E14 | PostgreSQL version differs from `requires.postgres` | plan-time check | n/a | Denied; upgrade or change the bundle |
 | E15 | Staging schema differs from production before the migration | lineage check | n/a | Shown in plan; warn or require approval per OD-14; reconcile environments over time |
@@ -124,10 +124,16 @@ For `transactional: false`:
     failed statement, bound to the event log and to a fingerprint that shows the
     expected partial state (and, for `CREATE INDEX CONCURRENTLY`, to the absence
     of a leftover invalid index, which the plan can include as a cleanup step);
-  - or a cleanup migration plus a fresh plan of the original bundle (only if the
-    bundle never wrote an `applied` row).
-  Planning any schema change on such a target is refused with
-  `MIGRATION_INCOMPLETE` (`details.migrationId`). A failure before any
+  - **[PLANNED]** giving the migration up: a plan of its own that removes only
+    what the stopped statement left and closes the start. Until it is built, a
+    resume is the only way out, and where none can be planned (see the limit
+    below) there is none. A cleanup migration is refused like any other.
+  Planning an apply or a rollback on such a target is refused with
+  `MIGRATION_INCOMPLETE` (`details.migrationId`), and the bundle cannot be
+  discarded. An apply or rollback plan made before the stop is refused under the target lock (`PLAN_STALE`, binding
+  `event_log`): when only rows were changed, neither the ledger nor the
+  fingerprint shows it, and the same bundle would run from its start again.
+  A failure before any
   statement took effect (statement 0, and not a `CONCURRENTLY` statement that
   can leave an INVALID index) is closed at once with a `ledger_reconciled`
   event (`not_applied`) and blocks nothing **[DECIDED]**.
@@ -156,11 +162,14 @@ For `transactional: false`:
     retries only the record step.
   - **[DECIDED]** (verification campaign VC-106, 2026-11-02) The event log is
     data of the managed database, so the operation it names is not trusted: the
-    plan accepts it only when the Control Store knows it as an apply of **this**
-    target whose plan lists the migration, and, when an operation of the target
-    is stuck on this migration (`needs_attention`), only when it is that one.
-    Anything else is `NOT_FOUND`; the plan never closes another operation.
-  - The plan binds the original apply plan's item (checksum, bundle digest,
+    plan accepts it only when the Control Store knows it as an apply or a
+    resume of **this** target whose plan lists the migration. Which operation
+    ran last for the migration, and with it the bundle revision, comes from
+    the Control Store alone; the revision must be the one of the operation in
+    the event log, and an operation stuck on this migration
+    (`needs_attention`) must be the one that ran last. Anything else is
+    `NOT_FOUND`; the plan never closes another operation.
+  - The plan binds the item of the plan that ran last (checksum, bundle digest,
     execution role, timeouts, search path), the live partial fingerprint and
     ledger hash, the digest of the event log since the start, the statement
     index, the readback, the cleanup (index OID, schema, name) and the
@@ -177,6 +186,24 @@ For `transactional: false`:
     plan; L1 to L3 follow. A resume that fails again stays incomplete
     (another resume plan), except a failure at statement 0 without an
     artifact, which closes the start with `ledger_reconciled`.
+  - **[DECIDED]** (2026-12-23) A resume may follow a resume, however often it
+    stops: for example a `CREATE UNIQUE INDEX CONCURRENTLY` while duplicate
+    rows are still there. The plan continues the operation that ran last
+    (`resume.originalOperationId`), also when that one lost its session before
+    it wrote an event, and closes it when it holds the target. (One that ran
+    nothing and could not be reconciled yet holds the target until its
+    reconciliation reaches the target.) The bundle, its settings and the fingerprint before the migration are carried on from plan
+    to plan.
+    A recorded failure counts only when the operation that ran last wrote it.
+    A later resume may have run the statement and lost its session before the
+    done event; then only the catalog decides. A resume that ran nothing is
+    passed over: one the engine refused, or one lost before its first action
+    (its progress in the Control Store says so until then). Apply checks the
+    same again under the target lock (`event_log`).
+    **Limit**: when a session is lost while the statements run and the
+    catalog cannot prove the effect of the next one (an `UPDATE`, for
+    example), the readback is `ambiguous` and no resume is planned, because it
+    could run the statement twice.
   - Reconciliation never reads a missing row of a started, unclosed
     non-transactional migration as `not_applied`: the operation goes to
     `needs_attention` (`MIGRATION_INCOMPLETE` in its progress) and the

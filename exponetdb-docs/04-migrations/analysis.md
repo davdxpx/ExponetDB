@@ -41,9 +41,23 @@ machine-readable.
 |---|---|---|
 | `additive` | Adds things old code does not see or tolerates. | `CREATE TABLE`, `ADD COLUMN` nullable or with a non-volatile default, `CREATE INDEX`, new function, new policy that only *grants* access (permissive, new role), `GRANT` |
 | `potentially_breaking` | Old code may fail or behave differently. | `RENAME` (table, column), `SET NOT NULL`, type narrowing, CHECK added or narrowed (`DROP CONSTRAINT` + `ADD CONSTRAINT` with a different expression), `REVOKE`, policy change or restrictive policy, `ENABLE`/`FORCE ROW LEVEL SECURITY` on a table that had none, function signature or return type change, dropping a default |
-| `data_rewrite` | Rewrites or bulk-modifies existing rows. | `ALTER COLUMN TYPE` with rewrite, `ADD COLUMN` with a volatile default, `UPDATE`/`DELETE` without a selective predicate, `VACUUM FULL`, `CLUSTER` |
-| `destructive` | Removes data or objects irreversibly. | `DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, `DELETE`, `DROP SCHEMA … CASCADE`, `DROP` of a type in use |
-| `unknown` | Not derivable. | `DO` blocks, dynamic SQL, statements the analyzer has no rule for |
+| `data_rewrite` | Rewrites or bulk-modifies existing rows. | `ALTER COLUMN TYPE` with rewrite, `ADD COLUMN` with a volatile default, `UPDATE`, an upsert that overwrites, `VACUUM FULL`, `CLUSTER` |
+| `destructive` | Removes data or objects irreversibly. | `DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, `DELETE`, also inside `WITH`, `MERGE`, `EXPLAIN ANALYZE` or the action of a rule, any `DROP … CASCADE`, `DROP` of a type in use |
+| `unknown` | Not derivable. | `DO` blocks, dynamic SQL, a statement that runs a function the analyzer does not know, statements it has no rule for |
+
+**[DECIDED]** A statement is classed by everything it does, not by its verb. A
+member of `WITH`, an action of `MERGE` or of a rule, and the statement `EXPLAIN
+ANALYZE` runs count like the statement alone. A function counts as known only
+when it is a built-in one listed as harmless; a statement that evaluates any
+other one (in a query, a default for existing rows, a check, a `USING`, an index
+key or predicate, a partition bound) is `unknown`, unless it is known to delete:
+then it is `destructive`. A statement is `unknown` too once the same file stored
+code that can run with it: for an `INSERT` an insert trigger or rule, or a
+default, check, view or policy that calls such a function, for a query a view or
+policy, for attaching a partition a partition key, and for whatever evaluates a
+value a domain that does. An update, a merge and a delete keep their own class. The class comes from
+the text of the file; what the objects of the database do by themselves is not
+part of it.
 
 A migration's **observed class** is the most severe class over its statements,
 ordered `additive < potentially_breaking < data_rewrite < destructive`, with
@@ -58,7 +72,7 @@ The manifest's `compatibility.declared` is compared with the observed class:
 | equal | ok |
 | declared stricter than observed | ok (lint info `declared_stricter_than_needed`) |
 | declared less strict than observed | blocking lint `compatibility_understated` |
-| observed `unknown` | the declared class stands for display, but gating uses `unknown`; prod tier requires approval |
+| observed `unknown` | the declared class stands for display, but gating uses `unknown`; prod tier requires approval. Where only a function call or `EXPLAIN` makes it `unknown`, the declared class is still compared with the classes of the statements |
 
 The engine does **not** know the consumer's application code. It cannot prove
 that a new `NOT NULL` column with a default is harmless to a particular build; it

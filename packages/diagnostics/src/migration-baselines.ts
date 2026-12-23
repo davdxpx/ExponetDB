@@ -2,7 +2,12 @@ import { diffDocuments, type Snapshot } from '@exponetdb/postgres'
 import { findTarget, type TargetRecord } from '@exponetdb/registry'
 import { documentHead } from './documents.ts'
 import { DocumentCorrupt } from './errors.ts'
-import { expectedChain, expectedDocument, expectedState } from './expected-schema.ts'
+import {
+  type ExpectedChain,
+  expectedChain,
+  expectedDocument,
+  expectedState,
+} from './expected-schema.ts'
 import {
   insertBaseline,
   observeSchema,
@@ -66,13 +71,15 @@ export class MigrationBaselineStore {
     if (snapshot.fingerprint !== input.fingerprint) return 'differs'
     // A document that does not check out decides against it; the snapshot is stored all the same.
     const past = await this.#matchesPastGaps(target, snapshot).catch((error: unknown) => {
-      if (error instanceof DocumentCorrupt) return false
+      if (error instanceof DocumentCorrupt) return undefined
       throw error
     })
     return this.#deps.store.transaction('observation.migration_baseline', async (tx) => {
       // Kept either way: a later drift check compares with this schema once the chain reaches it.
       const stored = await persistSnapshot(tx, target, snapshot, 'migration', input.operationId)
       const chain = await expectedChain(tx, target)
+      // Operations on a schema exclude each other, so the chain is the one that was compared.
+      const compared = past !== undefined && JSON.stringify(past) === JSON.stringify(chain)
       const expected = chain === undefined ? undefined : expectedState(chain).fingerprint
       // Either the chain already leads here (its own migrations are in the ledger) or the
       // operation started at its end (a rollback). Behind a gap neither says anything about the
@@ -80,7 +87,7 @@ export class MigrationBaselineStore {
       // change made outside was undone.
       const follows =
         chain !== undefined && chain.behind.length > 0
-          ? past
+          ? compared
           : expected === undefined ||
             // What a resumed migration without proof left is expected, but not known.
             (chain?.unknown !== true &&
@@ -95,18 +102,24 @@ export class MigrationBaselineStore {
     })
   }
 
-  /** Whether a schema is exactly what the baseline and all verified migrations after it led to. */
-  async #matchesPastGaps(target: TargetRecord, snapshot: Snapshot): Promise<boolean> {
+  /**
+   * The chain, when it has a gap and the schema is exactly what the baseline and all verified
+   * migrations after it led to.
+   */
+  async #matchesPastGaps(
+    target: TargetRecord,
+    snapshot: Snapshot,
+  ): Promise<ExpectedChain | undefined> {
     const chain = await expectedChain(this.#deps.store, target)
-    if (chain === undefined || chain.behind.length === 0) return false
+    if (chain === undefined || chain.behind.length === 0) return undefined
     const { document, whole, conflicts } = await expectedDocument(this.#deps.store, chain, snapshot)
     const diff = diffDocuments(document, snapshot.document)
-    return (
+    const same =
       whole &&
       conflicts.length === 0 &&
       diff.comparable &&
       diff.added.length + diff.removed.length + diff.changed.length === 0
-    )
+    return same ? chain : undefined
   }
 
   /**
