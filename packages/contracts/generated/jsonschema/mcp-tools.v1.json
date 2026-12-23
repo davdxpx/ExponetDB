@@ -12760,11 +12760,6 @@
             "pattern": "^bkp_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
-          "idempotencyKey": {
-            "description": "Optional (kept 24 h): the same key and arguments return the first answer; other arguments: IDEMPOTENCY_KEY_REUSED.",
-            "pattern": "^[!-~]{1,255}$",
-            "type": "string"
-          },
           "nodeId": {
             "description": "nod_ id (ULID).",
             "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
@@ -12844,8 +12839,11 @@
                     "type": "string"
                   },
                   "recordedChanges": {
-                    "description": "By ExponetDB since; not rows.",
+                    "description": "By ExponetDB after recordedSince, not rows; unless exact, the copy may hold some.",
                     "type": "number"
+                  },
+                  "recordedSince": {
+                    "type": "string"
                   },
                   "seconds": {
                     "description": "From reachesAt to now.",
@@ -12857,6 +12855,7 @@
                   "reachesAt",
                   "bound",
                   "seconds",
+                  "recordedSince",
                   "recordedChanges",
                   "notKnown"
                 ],

@@ -289,6 +289,6 @@ Agents may plan recoveries (`restore_plan`) and read the results (`backups_list`
 `restore.human-only`, [`../02-control-plane/policy-engine.md`](../02-control-plane/policy-engine.md)).
 An agent can therefore prepare a full recovery plan during an incident: the
 agent's plan is stored with decision `deny` (rule `restore.human-only`) but
-contains the complete analysis. Plans are bound to their creator, so a human uses
-"Re-plan as me" in the Web App, which creates a new plan from the same inputs,
-reviews it and applies it.
+contains the complete analysis. Plans are bound to their creator, so a person makes the
+same plan again in the Web App or the CLI, reviews it and applies it. (A button that takes
+over the agent's inputs is **[PLANNED]**.)

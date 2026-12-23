@@ -160,7 +160,7 @@ function planLines(value: Json, id: string): string[] {
     const blocking = ids('deny')
     const resume = value['kind'] === 'migration.resume'
     lines.push(
-      `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. ${resume ? findingsText(value) : 'Resolution fix_input: change the bundle or the order of work and plan again; '}plan_explain ${id} gives each rule's remediation.`,
+      `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. ${resume ? findingsText(value) : value['kind'] === 'restore.execute' ? 'Only a person can plan this restore again and apply it; ' : 'Resolution fix_input: change the bundle or the order of work and plan again; '}plan_explain ${id} gives each rule's remediation.`,
     )
   } else if (decision === 'require') {
     const requirements = unique(records(value['requirements']).map((r) => token(r['kind'], WORD)))
@@ -342,8 +342,8 @@ function restoreLines(value: Json, plan: string): string[] {
   const lines = [
     `Prepared as plan ${plan}: nothing was restored or changed, and you cannot apply it. Give your human these facts and the id; a person plans the same restore again in the Web App or the CLI, where it needs an approval.`,
     at === undefined || missing === undefined
-      ? 'What the copy would hold cannot be said: WAL is missing before the requested time.'
-      : `The copy reaches ${at} (${bound ?? 'unknown'}); ${bound === 'exact' ? `changes of the ${missing} seconds since then would be missing` : bound === 'at_least' ? `changes of at most ${missing} seconds would be missing` : `${missing} seconds have passed since then; that is no upper bound of what would be missing`}.${unknown.length === 0 ? '' : ` Not known: ${some(unknown)}. Say so, do not guess.`}`,
+      ? 'WAL after the backup is missing or could not be listed, so whether the requested time can be reached is not known.'
+      : `${bound === 'last_known' ? `The last known WAL copy is of ${at}, and its data can be older` : `The copy reaches ${bound === 'at_least' ? 'at least ' : ''}${at}`}; ${bound === 'exact' ? `changes of the ${missing} seconds since then would be missing` : bound === 'at_least' ? `changes of at most ${missing} seconds would be missing` : `${missing} seconds have passed since then; that is no upper bound of what would be missing`}.${unknown.length === 0 ? '' : ` Not known: ${some(unknown)}. Say so, do not guess.`}`,
   ]
   if (others.length > 0) lines.push(`It would be refused for a person too: ${some(others)}.`)
   if (value['activated'] === false) {

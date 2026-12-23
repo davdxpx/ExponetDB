@@ -202,6 +202,7 @@ describe('answers without content say what that means', () => {
         reachesAt: '2026-10-26T09:00:00Z',
         bound: 'exact',
         seconds: 600,
+        recordedSince: '2026-10-26T09:00:00Z',
         recordedChanges: 0,
         notKnown: ['changed_rows'],
       },
@@ -215,13 +216,14 @@ describe('answers without content say what that means', () => {
       lines('restore_plan', { ...value, leavesOut: { ...value.leavesOut, bound } })
     expect(as('at_least')).toContain('at most 600 seconds')
     expect(as('last_known')).toContain('no upper bound')
+    expect(as('last_known')).not.toContain('The copy reaches')
     const none = lines('restore_plan', {
       ...value,
       activated: false,
       leavesOut: null,
       deniedBy: ['restore.human-only', 'restore.wal-continuous'],
     })
-    expect(none).toContain('cannot be said')
+    expect(none).toContain('can be reached is not known')
     expect(none).toContain('refused for a person too: restore.wal-continuous')
     expect(none).toContain('not activated')
   })

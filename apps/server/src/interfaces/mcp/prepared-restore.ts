@@ -13,7 +13,7 @@ const AnalysisSchema = z.object({
  * plan (`restore.human-only`); that is the tool's normal answer, not a refusal.
  */
 export function preparedRestore(plan: PlanView) {
-  // Absent when WAL is missing before the requested time: there is no copy to describe.
+  // Absent when WAL after the backup is missing or could not be listed: no point is promised.
   const analysis = AnalysisSchema.parse(plan.change?.analysis)
   const { preview } = analysis
   return {
@@ -30,6 +30,7 @@ export function preparedRestore(plan: PlanView) {
             reachesAt: preview.reaches.at,
             bound: preview.reaches.bound,
             seconds: preview.missing.seconds,
+            recordedSince: preview.recorded.since,
             recordedChanges:
               preview.recorded.migrations.total +
               preview.recorded.otherMigrations.total +

@@ -41,7 +41,7 @@ the current commit is in the [G7 record](../14-roadmap/gates/7.md).
 contract `MCP_TOOL_LIST` holds 30 tools, each with `wave` and `status`: the
 26 above are `served` with wave 7 (`MCP_SERVED_TOOL_LIST`); `query_stats`,
 `table_stats`, `advisors_run` and `backups_list` are `planned` with wave 9.
-`session_cancel`, `session_terminate` and `backup_run` (then also `restore_plan`) are
+`session_cancel`, `session_terminate`, `backup_run` and, until 2026-12-23, `restore_plan` are
 designed here for Wave 9 and have no contract yet (they are added to the
 catalog additively). The column **Wave** of every table below shows this:
 `7, served`, `9, planned`, `9, no contract yet`, or `not offered`.
@@ -255,7 +255,7 @@ would read production data through `verify.sql` without the approval
 |---|---|---|---|---|---|---|
 | `backups_list` | `backups.read` (a target instead of the cluster id also needs `targets.read`) | RO | `cluster`: its id, or a target (path or id) that runs on it | backups, verification state, WAL/PITR window, RPO status, last drill | `GET /clusters/{id}/backups` | 9, served |
 | `backup_run` | `backups.run` | I | cluster or target, kind | operation | `POST /clusters/{id}/backups` | 9, no contract yet |
-| `restore_plan` | `restore.plan` | — | `target`, `repositoryId`, `nodeId` (the destination is named, never assumed), `backupId` or `pointInTime` (neither: the latest point), `reason` | what the copy would leave out (point reached and how surely, seconds since, changes ExponetDB recorded, what is not known) and the id of the stored plan. **Execution is human-only**: the plan is stored with decision `deny` by rule `restore.human-only`, `plan_apply` refuses it for every MCP client (`PERMISSION_DENIED`, reason `client_kind`), and a person plans it again in the Web App or the CLI. `deniedBy` names the rules that would stop a person too. That is the tool's normal answer, not an error | `POST /targets/{id}/restore-plans` | 9, served |
+| `restore_plan` | `restore.plan` | — | `target`, `repositoryId`, `nodeId` (the destination is named, never assumed), `backupId` or `pointInTime` (neither: the latest point), `reason` | what the copy would leave out (point reached and how surely, seconds since, changes ExponetDB recorded and since when, what is not known) and the id of the stored plan. **Execution is human-only**: the plan is stored with decision `deny` by rule `restore.human-only`, `plan_apply` refuses it for every MCP client (`PERMISSION_DENIED`, reason `client_kind`), and a person plans it again in the Web App or the CLI. `deniedBy` names the rules that would stop a person too. That is the tool's normal answer, not an error | `POST /targets/{id}/restore-plans` | 9, served |
 
 ## 9. Nodes and clusters
 

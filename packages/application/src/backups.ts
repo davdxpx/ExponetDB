@@ -614,7 +614,10 @@ export class BackupUseCases {
   ): Promise<PlanView> {
     const context = this.#context()
     await this.#h.admit(this.#h.store, 'restore.plan', caller)
-    const target = await this.#recoverable(targetRef)
+    // Before anything is said about the target: a hidden one answers as one that does not exist.
+    const target = await this.#recoverable(targetRef, (id) =>
+      this.#h.authorize(this.#h.store, 'restore.plan', caller, { kind: 'target', targetId: id }),
+    )
     return this.#h.plan(
       caller,
       'restore.plan',

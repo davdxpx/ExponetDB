@@ -380,23 +380,18 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
     app.backups.catalog(caller, await clusterOf(app, caller, a.cluster), { limit: a.limit }),
   restore_plan: async (app, caller, a) =>
     preparedRestore(
-      await app.backups.planRecovery(
-        caller,
-        a.target,
-        {
-          purpose: 'recovery',
-          repositoryId: a.repositoryId,
-          source:
-            a.backupId !== undefined
-              ? { backupId: a.backupId }
-              : a.pointInTime !== undefined
-                ? { pointInTime: a.pointInTime }
-                : { latest: true },
-          destination: { kind: 'new_cluster', nodeId: a.nodeId },
-          reason: a.reason,
-        },
-        idempotency('restore_plan', a),
-      ),
+      await app.backups.planRecovery(caller, a.target, {
+        purpose: 'recovery',
+        repositoryId: a.repositoryId,
+        source:
+          a.backupId !== undefined
+            ? { backupId: a.backupId }
+            : a.pointInTime !== undefined
+              ? { pointInTime: a.pointInTime }
+              : { latest: true },
+        destination: { kind: 'new_cluster', nodeId: a.nodeId },
+        reason: a.reason,
+      }),
     ),
   nodes_list: (app, caller, a) => app.nodes.nodes(caller, page(a)),
   node_status: (app, caller, a) => app.nodes.node(caller, a.node),

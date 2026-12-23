@@ -940,7 +940,6 @@ export const MCP_TOOLS = [
           .optional()
           .meta({ description: 'RFC 3339, UTC (Z).' }),
         reason: z.string().min(1).max(1000),
-        idempotencyKey,
       })
       .refine((a) => a.backupId === undefined || a.pointInTime === undefined, {
         path: ['pointInTime'],
@@ -960,8 +959,10 @@ export const MCP_TOOLS = [
             description: 'exact; last_known bounds nothing; at_least: the backup end.',
           }),
           seconds: z.number().meta({ description: 'From reachesAt to now.' }),
+          recordedSince: z.string(),
           recordedChanges: z.number().meta({
-            description: 'By ExponetDB since; not rows.',
+            description:
+              'By ExponetDB after recordedSince, not rows; unless exact, the copy may hold some.',
           }),
           notKnown: z.array(z.string()),
         })

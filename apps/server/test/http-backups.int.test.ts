@@ -1229,6 +1229,7 @@ describe('backups through REST, the worker and a simulated node', () => {
         backupId: backup.id,
         reachesAt: at,
         bound: 'exact',
+        recordedSince: at,
         recordedChanges: 3,
         notKnown: preview.body.notKnown,
       },
@@ -1255,6 +1256,20 @@ describe('backups through REST, the worker and a simulated node', () => {
     expect(await operations()).toBe(0)
     const two = await mcp.call('restore_plan', { ...ask, pointInTime: at, backupId: backup.id })
     expect(JSON.stringify(two.content)).toContain('VALIDATION_FAILED')
+    // The end of the archive is no certain point: what is counted starts at the backup, and says so.
+    const newest = await mcp.call('restore_plan', ask)
+    expect(newest.structuredContent?.['leavesOut']).toMatchObject({
+      bound: 'last_known',
+      recordedSince: backup.finishedAt,
+    })
+    // A target the grant does not cover answers as an unknown one, whatever its own state.
+    const hidden = await placeTarget(db, await registryWorld(db), 'prod')
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query('DELETE FROM registry.placements WHERE target_id = $1', [hidden])
+    })
+    const concealed = await mcp.call('restore_plan', { ...ask, target: hidden })
+    expect(concealed.content[0]?.text).toMatch(/^Refused: TARGET_NOT_FOUND\./)
     const early2020 = await mcp.call('restore_plan', {
       ...ask,
       pointInTime: '2020-01-01T00:00:00Z',
