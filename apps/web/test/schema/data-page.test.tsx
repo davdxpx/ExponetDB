@@ -320,6 +320,17 @@ describe('the data page', () => {
     expect(screen.queryByRole('list', { name: 'Tables of this database' })).toBeNull()
   })
 
+  it('still leads to the structure of a linked table when its rows may not be read', async () => {
+    const w = world()
+    w.permissions = []
+    mountBrowse(`${PAGE}${ORDERS}`, w)
+    expect(await screen.findByText(/data\.read:nonprod/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'See its structure' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/schema/tables?object='),
+    )
+  })
+
   it('has no accessibility violation with rows shown', async () => {
     const w = world()
     mountBrowse(PAGE, w)

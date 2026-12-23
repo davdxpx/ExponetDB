@@ -35,7 +35,7 @@ async function openPalette(user: ReturnType<typeof userEvent.setup>): Promise<HT
 
 describe('the commands for the sections of a database', () => {
   it('builds one command for every section of the navigation, the schema kinds and the two ways into SQL', () => {
-    const commands = buildSectionCommands(TARGET)
+    const commands = buildSectionCommands(TARGET, true)
     const byId = new Map(commands.map((command) => [command.id, command]))
     for (const item of TARGET_NAV) {
       expect(byId.get(`target.section.${item.id}`)?.href, item.id).toBe(
@@ -53,7 +53,7 @@ describe('the commands for the sections of a database', () => {
   })
 
   it('gives every section keys of its own, whose words say the same as the command', () => {
-    const commands = buildSectionCommands(TARGET)
+    const commands = buildSectionCommands(TARGET, true)
     for (const item of TARGET_NAV) {
       const command = commands.find((entry) => entry.id === `target.section.${item.id}`)
       const shortcut = command?.shortcut
@@ -63,7 +63,7 @@ describe('the commands for the sections of a database', () => {
         expect(SHORTCUT_DEFINITIONS[shortcut].group).toBe('In this database')
       }
     }
-    expect(Object.keys(TARGET_SHORTCUTS)).toHaveLength(14)
+    expect(Object.keys(TARGET_SHORTCUTS)).toHaveLength(15)
   })
 
   it('goes to another page of the database by its keys, and not from another page', async () => {
@@ -82,8 +82,30 @@ describe('the commands for the sections of a database', () => {
     expect(router.state.location.pathname).toBe('/targets')
   })
 
+  it('has keys for the data page only for a person who may read data there', async () => {
+    const without = buildSectionCommands(TARGET, false)
+    expect(without.find((c) => c.id === 'target.section.data')?.shortcut).toBeUndefined()
+    expect(without.find((c) => c.id === 'target.section.schema')?.shortcut).toBe('db.schema')
+
+    const user = userEvent.setup()
+    const refused = mountApp('/t/shop/platform/staging', worldWithProject())
+    await screen.findByRole('heading', { level: 1 })
+    await user.keyboard('dt')
+    expect(refused.router.state.location.pathname).toBe('/t/shop/platform/staging')
+    cleanup()
+
+    const world = worldWithProject()
+    world.permissions = ['data.read']
+    const { router } = mountApp('/t/shop/platform/staging', world)
+    await screen.findByRole('heading', { level: 1 })
+    await waitFor(async () => {
+      await user.keyboard('dt')
+      expect(router.state.location.pathname).toBe('/t/shop/platform/staging/data')
+    })
+  })
+
   it('names them as commands, with "SQL" kept and the rest in sentence case', () => {
-    const names = buildSectionCommands(TARGET).map((command) => command.name)
+    const names = buildSectionCommands(TARGET, true).map((command) => command.name)
     expect(names).toContain('Go to overview')
     expect(names).toContain('Go to schema')
     expect(names).toContain('Go to SQL')
@@ -95,7 +117,7 @@ describe('the commands for the sections of a database', () => {
   })
 
   it('marks the pages that wait for a later wave, and only those (none since Wave 9)', () => {
-    const commands = buildSectionCommands(TARGET)
+    const commands = buildSectionCommands(TARGET, true)
     const marked = commands.filter((command) => command.badge !== undefined).map((c) => c.id)
     expect(marked.sort()).toEqual(
       TARGET_NAV.filter((item) => item.wave !== undefined)

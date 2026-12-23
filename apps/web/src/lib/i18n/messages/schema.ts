@@ -238,6 +238,7 @@ export const schemaMessages = {
   'schema.actions.copiedLink': 'Copied the link.',
   'schema.actions.copyFailed':
     'Could not copy to the clipboard. Select the text and copy it yourself.',
+  'schema.actions.rows': 'See its rows',
   'schema.actions.queryTable': 'Query this table',
   'schema.actions.queryMaterializedView': 'Query this materialized view',
   'schema.actions.openDefinition': 'Open definition in SQL editor',
