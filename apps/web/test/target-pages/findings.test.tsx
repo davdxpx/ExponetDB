@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
@@ -135,14 +135,15 @@ describe('the findings page', () => {
     expect(document.querySelector('[data-empty="findings"]')).toBeNull()
     cleanup()
     mountOps(PAGE, world([]))
-    expect(
-      await screen.findByText('The read succeeded: this target has no open finding.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('No open finding')).toBeInTheDocument()
+    expect(screen.getByText('The read succeeded and found none.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reset filters' })).toBeNull()
     cleanup()
     mountOps(`${PAGE}?severity=info`, world([]))
-    expect(
-      await screen.findByText('The read succeeded: no finding matches these filters.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('No finding matches')).toBeInTheDocument()
+    // The way back: without the filter the list says there is none at all.
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
+    expect(await screen.findByText('No open finding')).toBeInTheDocument()
   })
 
   it('links a drift finding to the drift page and offers accept drift only for open drift', async () => {
@@ -190,7 +191,7 @@ describe('the findings page', () => {
     withDefaults(w, 'shop/platform/production')
     w.on('GET', FINDINGS, { items: [], nextCursor: null })
     mountOps('/t/shop/platform/production/findings', w)
-    await screen.findByText(/no open finding/)
+    await screen.findByText('No open finding')
     await waitFor(() =>
       expect(document.querySelector('[data-slot="page-header-production-cue"]')).not.toBeNull(),
     )

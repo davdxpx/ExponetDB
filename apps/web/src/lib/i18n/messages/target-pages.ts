@@ -15,7 +15,7 @@ const migrationsMessages = {
   'migrations.ledger.observed': 'Observed',
   'migrations.ledger.baseline': 'Baseline',
   'migrations.ledger.hash': 'Ledger state hash',
-  'migrations.ledger.empty': 'The read succeeded: no migration is applied to this target yet.',
+  'migrations.ledger.empty': 'No migration is applied yet',
   'migrations.ledger.mirrorDiffers.title': 'The Control Store mirror differs from the ledger',
   'migrations.ledger.mirrorDiffers.body':
     'The ledger in the target is the truth. The mirror is the copy the timeline and other pages use; it catches up after the next operation, or it shows a change made outside ExponetDB.',
@@ -93,7 +93,7 @@ const migrationsMessages = {
   'migrations.history.note':
     '{shown} of {total} entries match; all come from one live read of the ledger, which the server does not page yet.',
   'migrations.pending.caption': 'Bundles of the project not yet applied to this target',
-  'migrations.pending.empty': 'The read succeeded: no bundle is pending for this target.',
+  'migrations.pending.empty': 'No bundle is pending',
   'migrations.timeline.title': 'Across environments',
   'migrations.timeline.description':
     'Each bundle in dependency order, one column per environment. A cell with no record reads unknown, never not applied.',
@@ -227,8 +227,8 @@ const findingsMessages = {
   'findings.kind.health': 'Health',
   'findings.kind.advisor': 'Advisor',
   'findings.kind.statements': 'Statements',
-  'findings.empty': 'The read succeeded: this target has no open finding.',
-  'findings.emptyFiltered': 'The read succeeded: no finding matches these filters.',
+  'findings.empty': 'No open finding',
+  'findings.emptyFiltered': 'No finding matches',
   'findings.more': 'More findings exist than the pages read so far.',
   'findings.loadMore': 'Load more findings',
   'findings.column.severity': 'Severity',

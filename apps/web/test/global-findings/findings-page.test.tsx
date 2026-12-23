@@ -267,16 +267,14 @@ describe('the findings list is a truthful read', () => {
   it('says there is no open finding only after a read that succeeded', async () => {
     mountApp('/findings', worldWithFindings([]))
     expect(
-      await screen.findByText('The read succeeded: no open finding on the databases you may read.'),
+      await screen.findByText('No open finding on the databases you may read'),
     ).toBeInTheDocument()
     expect(screen.queryByRole('table')).toBeNull()
   })
 
   it('says no finding matches the filters when a filtered read is empty', async () => {
     mountApp('/findings?severity=critical', worldWithFindings([]))
-    expect(
-      await screen.findByText('The read succeeded: no finding matches these filters.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('No finding matches')).toBeInTheDocument()
   })
 
   it('shows a loading state while the list is read', async () => {

@@ -16,6 +16,7 @@ import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { AcceptDrift } from '../drift/accept-drift.tsx'
 import { nounPhrase } from '../target/phrases.ts'
 import type { Target } from '../target/queries.ts'
+import { EmptyList } from '../target-ops/empty-list.tsx'
 import { findingsQuery } from '../target-ops/keys.ts'
 import { useTargetHref, useTargetPath } from '../target-ops/links.ts'
 import { LoadMore, pagedQuery, SeverityBadge } from '../target-ops/paged.tsx'
@@ -121,9 +122,11 @@ function FindingsBody({
         empty={{
           isEmpty: (value) => value.items.length === 0,
           content: (
-            <p className="m-0 text-sm text-foreground-light" data-empty="findings">
-              {unfiltered ? t('findings.empty') : t('findings.emptyFiltered')}
-            </p>
+            <EmptyList
+              name="findings"
+              title={t(unfiltered ? 'findings.empty' : 'findings.emptyFiltered')}
+              {...(unfiltered ? {} : { onReset: () => go({}) })}
+            />
           ),
         }}
         ready={(value) => (

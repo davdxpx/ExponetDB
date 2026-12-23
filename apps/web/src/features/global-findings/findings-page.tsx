@@ -27,6 +27,7 @@ import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { targetHref } from '../../shell/navigation.ts'
 import { splitTargetPath } from '../target/params.ts'
 import { nounPhrase } from '../target/phrases.ts'
+import { EmptyList } from '../target-ops/empty-list.tsx'
 import { LoadMore, pagedQuery, SeverityBadge } from '../target-ops/paged.tsx'
 import { ReadSection } from '../target-ops/read-section.tsx'
 import { globalFindingsQuery } from './keys.ts'
@@ -136,9 +137,11 @@ export function GlobalFindingsPage({
           empty={{
             isEmpty: (value) => value.items.length === 0,
             content: (
-              <p className="m-0 text-sm text-foreground-light" data-empty="findings">
-                {unfiltered ? t('globalFindings.empty') : t('globalFindings.emptyFiltered')}
-              </p>
+              <EmptyList
+                name="findings"
+                title={t(unfiltered ? 'globalFindings.empty' : 'globalFindings.emptyFiltered')}
+                {...(unfiltered ? {} : { onReset: () => go({}) })}
+              />
             ),
           }}
           ready={(value) => (

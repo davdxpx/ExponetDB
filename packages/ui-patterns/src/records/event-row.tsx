@@ -104,7 +104,7 @@ export function EventRow({
         className,
       )}
     >
-      <span className="w-full shrink-0 text-foreground-lighter sm:w-48">
+      <span className="w-full shrink-0 text-foreground-lighter sm:w-56">
         <ObservedTime observedAt={occurredAt} withDate now={now} />
       </span>
       {/* A line of its own on a phone: beside the outcome and the links it had a letter's width. */}

@@ -1,3 +1,4 @@
+import { cn } from '@exponetdb/ui'
 import type { ReactNode } from 'react'
 
 import { formatAge, formatUntil, formatUtc, type NowInput, toIso } from './format.ts'
@@ -35,7 +36,7 @@ export function ObservedTime({
     return <span className={className}>time unknown</span>
   }
   return (
-    <time dateTime={iso} className={className}>
+    <time dateTime={iso} className={cn(withDate && 'whitespace-nowrap', className)}>
       {withDate && utc !== undefined ? `${age} (${utc})` : age}
     </time>
   )
@@ -70,7 +71,7 @@ export function DeadlineTime({
     return <span className={className}>time unknown</span>
   }
   return (
-    <time dateTime={iso} className={className}>
+    <time dateTime={iso} className={cn(withDate && 'whitespace-nowrap', className)}>
       {withDate && utc !== undefined ? `${until} (${utc})` : until}
     </time>
   )

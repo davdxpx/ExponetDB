@@ -39,6 +39,7 @@ import { pagerText } from '../../lib/ui/pager-text.ts'
 import { TOOLBAR_CONTROL, ToolbarField } from '../../lib/ui/toolbar.tsx'
 import { projectHref } from '../../shell/navigation.ts'
 import { HealthChip } from '../fleet/health.tsx'
+import { EmptyList } from '../target-ops/empty-list.tsx'
 import {
   productsQuery,
   projectsQuery,
@@ -124,7 +125,7 @@ export function ProjectsPage({
           headingLevel={2}
           empty={{
             isEmpty: (value) => value.items.length === 0,
-            content: <p className="m-0 text-sm text-foreground-light">{t('projects.empty')}</p>,
+            content: <EmptyList title={t('projects.empty')} headingLevel={2} />,
           }}
           ready={(value) => {
             const rows = projectRows(

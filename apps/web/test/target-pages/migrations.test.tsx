@@ -105,14 +105,10 @@ describe('the migrations page: ledger', () => {
     const w = world()
     w.on('GET', LEDGER, ledgerStatus({ applied: [], pending: [] }))
     mountOps(PAGE, w)
-    expect(
-      await screen.findByText('The read succeeded: no migration is applied to this target yet.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('No migration is applied yet')).toBeInTheDocument()
     cleanup()
     mountOps(`${PAGE}?view=pending`, w)
-    expect(
-      await screen.findByText('The read succeeded: no bundle is pending for this target.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('No bundle is pending')).toBeInTheDocument()
   })
 
   it('shows a failed read as failed, never as an empty ledger', async () => {
