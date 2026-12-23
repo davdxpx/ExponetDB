@@ -456,3 +456,13 @@ output (§4) shows the new name, also when the old one was typed.
 
 `database list` and `database show` are aliases of `target list` and `target
 show`: the Web App says "Databases".
+
+**One database.** **[OBSERVED]** (`apps/cli/src/commands/database.ts`,
+`apps/cli/test/database.test.ts`, `apps/server/test/cli-import.int.test.ts`)
+`lock list`, `health history`, `schema list`, `drift list`, `target settings`
+and `target roles` show what the pages of a database show, each with source
+and time. A list the server cut says so. `health history` shows a time without
+samples as a gap, never as healthy; a setting that can carry a secret is listed
+without its values. `drift accept <finding> --reason "…"` plans the acceptance
+of a target's open drift like the Web App does: the plan is applied, and
+approved where the policy asks for it, like every other plan.

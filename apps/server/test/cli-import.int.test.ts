@@ -39,6 +39,9 @@ import { type McpWorld, mcpWorld, OWNER_ROLE } from './support/mcp-int-world.ts'
  *   history; the observer reads the ledger only through the bootstrap
  *   SQL's grant.
  *
+ * It then reads the imported database with the commands for one database (README §11) and accepts
+ * a change made outside ExponetDB.
+ *
  * The CLI talks REST only; the test reads the databases as a superuser only
  * to check independently. EXDB_CLI_BIN runs it against an installed CLI.
  */
@@ -205,7 +208,9 @@ beforeAll(async () => {
   const scope = [
     'targets.read',
     'nodes.read',
+    'diagnostics.read',
     'schema.read',
+    'schema.manage',
     'migrations.read',
     'migrations.plan',
     'migrations.import',
@@ -550,4 +555,55 @@ describe('the CLI for an external cluster and a legacy import', () => {
       expect(r.stdout + r.stderr).not.toMatch(/ex(at|rt)_/)
     }
   }, 300_000)
+
+  it('reads one database: settings, roles, objects, locks, health over time and past drift checks', async () => {
+    const read = async (...args: string[]) => {
+      const r = await cli([...args, '--json'])
+      expect(r.code, args.join(' ') + r.stdout + r.stderr).toBe(0)
+      return json(r).data
+    }
+    const settings = await read('target', 'settings', paths.imported, '--search', 'server_version')
+    expect(settings.settings).toContainEqual(
+      expect.objectContaining({ name: 'server_version', value: expect.stringMatching(/^17/) }),
+    )
+    const roles = await read('target', 'roles', paths.imported)
+    expect(roles.roles.map((r: { name: string }) => r.name)).toContain(OWNER_ROLE)
+    const objects = await read(
+      ...['schema', 'list', paths.imported, '--kinds', 'table', '--name', 'acme_after'],
+    )
+    expect(objects.items).toMatchObject([
+      { kind: 'table', schema: 'public', name: 'acme_after_registration' },
+    ])
+    expect(await read('lock', 'list', paths.imported)).toMatchObject({ waits: [], source: 'live' })
+    expect(await read('health', 'history', paths.imported)).toMatchObject({
+      buckets: expect.any(Array),
+    })
+    const checks = await cli(['drift', 'list', paths.imported])
+    expect(checks.code, checks.stderr).toBe(0)
+    expect(checks.stdout).toMatch(/clean/)
+    expect(checks.stdout).toMatch(/drifted/)
+  }, 60_000)
+
+  it('accepts a change made outside ExponetDB: a plan, applied only when it is asked for', async () => {
+    await runAsSuperuser(pg17, importedDb, ['CREATE TABLE public.acme_by_hand (id int)'])
+    const drift = await cli(['drift', 'check', paths.imported, '--json'])
+    expect(json(drift).data.status).toBe('drifted')
+    const finding = json(drift).data.findings[0].id
+    const planned = await cli(
+      ['drift', 'accept', finding, '--reason', 'Added by hand on purpose', '--json'],
+      { drive: true },
+    )
+    expect(planned.code, planned.stdout + planned.stderr).toBe(0)
+    expect(json(planned).data).toMatchObject({ kind: 'drift.accept' })
+    expect(json(await cli(['drift', 'check', paths.imported, '--json'])).data.status).toBe(
+      'drifted',
+    )
+    const applied = await cli(['plan', 'apply', json(planned).planId, '--yes', '--json'], {
+      drive: true,
+      confirmStepUp: true,
+    })
+    expect(applied.code, applied.stdout + applied.stderr).toBe(0)
+    expect(json(applied).data).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
+    expect(json(await cli(['drift', 'check', paths.imported, '--json'])).data.status).toBe('clean')
+  }, 120_000)
 })

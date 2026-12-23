@@ -159,6 +159,13 @@ exit codes are in [`README.md`](./README.md).
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
 | [`session cancel`](#session-cancel) | remote | mutation | Cancel a session’s running query (inline, low): only while the same backend runs the same query. |
 | [`session terminate`](#session-terminate) | remote | plan | Plan terminating a session, bound to its pid and backend start; the condition is re-checked when it is terminated. |
+| [`health history`](#health-history) | remote | read | A target’s health over time: stretches of one state, and when nobody looked. |
+| [`lock list`](#lock-list) | remote | read | Sessions of a target that wait for a lock, and the sessions that block them. |
+| [`target settings`](#target-settings) | remote | read | The PostgreSQL settings of a target’s cluster, read live. |
+| [`target roles`](#target-roles) | remote | read | The PostgreSQL roles of a target’s cluster: attributes and memberships, no password. |
+| [`schema list`](#schema-list) | remote | read | The objects of a target’s schema, by schema, kind and name. |
+| [`drift list`](#drift-list) | remote | read | Past drift checks of a target, newest first. |
+| [`drift accept`](#drift-accept) | remote | plan | Plan accepting the drift of a target: its current schema becomes the expected one, nothing in the database changes. |
 | [`backup overview`](#backup-overview) | remote | read | Backup protection of every cluster you may read: state, measured RPO, last physical backup checked and drills. |
 | [`backup list`](#backup-list) | remote | read | A cluster’s backups from the catalog mirror, with its protection, repositories and WAL coverage. |
 | [`backup repositories`](#backup-repositories) | remote | read | The backup repositories of a cluster: ownership, lock capability, engine advisory and reconciliation. |
@@ -2898,6 +2905,133 @@ Runs: against the server; effect: plan; action: `connections.terminate.plan`; sc
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
 | `--no-wait` | With --apply: return once the server accepted the operation. |
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
+### health history
+
+A target’s health over time: stretches of one state, and when nobody looked.
+
+Without --from and --to, the range the server chooses. A stretch shows the worst state of its samples. A gap is a time without samples, not a healthy one.
+
+```text
+exponetdb health history <target> [flags]
+```
+
+Runs: against the server; effect: read; action: `target.health.history.get`; scopes: `diagnostics.read`; output: `TargetHealthHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `--from <time>` | Range start (RFC 3339). |
+| `--to <time>` | Range end (RFC 3339). |
+
+### lock list
+
+Sessions of a target that wait for a lock, and the sessions that block them.
+
+```text
+exponetdb lock list <target>
+```
+
+Runs: against the server; effect: read; action: `lock.list`; scopes: `diagnostics.read`; output: `LockGraph`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+
+### target settings
+
+The PostgreSQL settings of a target’s cluster, read live.
+
+A setting that can carry a secret is listed without its values. --search and --changed narrow the answer after it was read; the JSON output then holds only those settings.
+
+```text
+exponetdb target settings <target> [flags]
+```
+
+Runs: against the server; effect: read; action: `pg_setting.list`; scopes: `diagnostics.read`; output: `PgSettingList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `--search <text>` | Only settings whose name or category contains this text. |
+| `--changed` | Only settings whose value does not come from PostgreSQL’s defaults. |
+
+### target roles
+
+The PostgreSQL roles of a target’s cluster: attributes and memberships, no password.
+
+```text
+exponetdb target roles <target>
+```
+
+Runs: against the server; effect: read; action: `pg_role.list`; scopes: `diagnostics.read`; output: `PgRoleList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+
+### schema list
+
+The objects of a target’s schema, by schema, kind and name.
+
+```text
+exponetdb schema list <target> [flags]
+```
+
+Runs: against the server; effect: read; action: `schema.search`; scopes: `schema.read`; output: `SchemaObjectList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `--kinds <table,view>` | Only these object kinds. |
+| `--schema <name>` | Only this schema. |
+| `--parent <name>` | Only what belongs to this table, view or type. |
+| `--name <text>` | Only names that contain this text. |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
+
+### drift list
+
+Past drift checks of a target, newest first.
+
+```text
+exponetdb drift list <target> [flags]
+```
+
+Runs: against the server; effect: read; action: `target.finding.list`; scopes: `diagnostics.read`; output: `DriftCheckSummaryList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
+
+### drift accept
+
+Plan accepting the drift of a target: its current schema becomes the expected one, nothing in the database changes.
+
+Takes one open drift finding; the plan covers every open drift finding of that target. A reason is required when one of them is critical or security-relevant, and it is kept for good.
+
+```text
+exponetdb drift accept <finding> [flags]
+```
+
+Runs: against the server; effect: plan; action: `drift.accept.plan`; scopes: `schema.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `finding` (required) | An open drift finding (`finding list --kind drift`). |
+| `--reason <text>` | Why the schema is right as it is (10 to 1000 characters). |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
+```sh
+exponetdb drift accept fnd_01… --reason "Index added by hand during the incident"
+```
 
 ## Backups and restores
 

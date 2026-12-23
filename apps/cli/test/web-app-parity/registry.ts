@@ -51,15 +51,6 @@ export const WEB_APP_ONLY: Readonly<Record<string, Difference>> = {
     'Checks a draft of the SQL editor; `migration plan` sends the local bundles through the same check.',
   ),
 
-  // One database.
-  getTargetHealthHistory: NOT_BUILT,
-  listSchemaObjects: NOT_BUILT,
-  listDriftChecks: NOT_BUILT,
-  planDriftAcceptance: NOT_BUILT,
-  getLockGraph: NOT_BUILT,
-  listTargetSettings: NOT_BUILT,
-  listTargetRoles: NOT_BUILT,
-
   // Migrations.
   getMigrationStream: NOT_BUILT,
   getBundle: NOT_BUILT,
@@ -172,19 +163,19 @@ export const PAGES: Readonly<Record<string, readonly string[] | Difference>> = {
 
 /** The same for the pages of one database; the keys are the suffixes of `/t/<path>`. */
 export const DATABASE_PAGES: Readonly<Record<string, readonly string[] | Difference>> = {
-  ' Overview': ['target show', 'health'],
+  ' Overview': ['target show', 'health', 'health history'],
   '/data Data': NO_REMOTE_SQL,
-  '/schema Schema': ['schema overview', 'schema show'],
+  '/schema Schema': ['schema overview', 'schema list', 'schema show'],
   '/sql SQL': NO_REMOTE_SQL,
   '/migrations Migrations': ['migration status'],
   '/compare Compare environments': ['schema compare'],
-  '/drift Drift': ['drift check'],
+  '/drift Drift': ['drift check', 'drift list', 'drift accept'],
   '/connections Connections': ['session list'],
-  '/locks Locks': NOT_BUILT,
+  '/locks Locks': ['lock list'],
   '/performance Performance': ['diagnose query-stats', 'diagnose table-stats'],
   '/activity Activity': ['operation list', 'audit list'],
   '/findings Findings': ['finding list'],
   '/advisors Advisors': ['diagnose advisors'],
   '/backups Backups': ['backup list'],
-  '/configuration Configuration': NOT_BUILT,
+  '/configuration Configuration': ['target settings', 'target roles'],
 }
