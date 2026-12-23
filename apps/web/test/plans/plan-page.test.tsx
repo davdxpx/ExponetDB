@@ -530,9 +530,17 @@ describe('the plan review page', () => {
           { name: 'migrations', label: 'Migrations', value: 'add-order-note', data: true },
           { name: 'target', label: 'Target', value: 'shop/platform/production', data: true },
         ],
+        risks: [{ severity: 'danger', sentence: 'Deletes for good.', facts: [] }],
+        wayBack: { possible: 'no', sentence: 'There is no prepared way back.', facts: [] },
       },
     } as ApprovalQueueItem)
-    const { header } = await openReview(world)
+    const { header, card } = await openReview(world)
+    // The page says it before the checks, though the queue's plan view has no confirmation.
+    const words = within(card).getByRole('region', { name: 'What happens' })
+    expect(words.querySelector('[data-risk="danger"]')).toHaveTextContent('Deletes for good.')
+    expect(words.querySelector('[data-way-back="no"]')).toHaveTextContent('Cannot be undone.')
+    const checks = card.querySelector('[data-plan-checklist]') as HTMLElement
+    expect(words.compareDocumentPosition(checks) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
     await user.click(within(header).getByRole('button', { name: 'Approve' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Approve this plan?' })
     const summary = dialog.querySelector('[data-approve-summary] [data-summary-sentence]')
@@ -1130,7 +1138,7 @@ describe('the plan review page', () => {
     mountApp(`/changes/plans/${PLAN}`, world)
     const header = await pageHeader()
     // The change in words: names inert, never markup.
-    const words = await screen.findByRole('region', { name: 'In words' })
+    const words = await screen.findByRole('region', { name: 'What happens' })
     expect(words.querySelector('[data-summary-sentence]')?.textContent).toMatch(
       /Give .*Dana .*Ops.* the role .*operator.* on .*shop\/platform\/production/,
     )

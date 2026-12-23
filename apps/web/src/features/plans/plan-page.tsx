@@ -517,6 +517,8 @@ function PlanReview({
   // Production unless the server says otherwise, or the tier is exactly `nonprod` (fails closed).
   const production = productionOf(plan)
   const confirmation = plan.confirmation
+  // The queue's plan view carries no confirmation; its item carries the words.
+  const summary = item?.summary ?? confirmation?.summary
   const read = toReadable(operationRead)
   const operation = readableValue(read)
   return (
@@ -528,6 +530,19 @@ function PlanReview({
         <PlanFrame production={production} notice={productionNotice(plan)}>
           <div className="review flex min-w-0 flex-col gap-6">
             <div className="computed flex min-w-0 flex-col gap-4" data-review-part="computed">
+              {/* First, in words: what happens, what can go wrong, how it is undone. */}
+              {summary === undefined ? null : (
+                <PlanChangeSummary
+                  sentence={summary.sentence}
+                  facts={summary.facts.map((f) => ({ ...f, untrusted: f.data }))}
+                  title={t('plans.summary.title')}
+                  headingLevel={2}
+                  risks={summary.risks}
+                  wayBack={summary.wayBack}
+                  // Production is said by the frame around it; not production is said here.
+                  tier={production ? undefined : 'nonprod'}
+                />
+              )}
               <PlanChecks
                 plan={plan}
                 item={item}
@@ -586,7 +601,6 @@ function WhatChanges({
   // Without the queue's review (not an approver, nothing waiting, the queue unreadable), every
   // reader of the plan sees the files it runs from the bundle store, matched by its digest.
   const stored = useStoredFiles(plan, isMigration && files === undefined)
-  const summary = plan.confirmation?.summary
   return (
     <section
       aria-labelledby={headingId}
@@ -596,14 +610,6 @@ function WhatChanges({
       <h2 id={headingId} className="text-lg font-medium text-foreground">
         {t('plans.changes.title')}
       </h2>
-      {summary === undefined ? null : (
-        <PlanChangeSummary
-          sentence={summary.sentence}
-          facts={summary.facts.map((f) => ({ ...f, untrusted: f.data }))}
-          title={t('plans.summary.title')}
-          headingLevel={3}
-        />
-      )}
       {!isMigration ? (
         <StoredChange plan={plan} />
       ) : (

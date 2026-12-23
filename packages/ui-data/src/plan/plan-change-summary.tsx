@@ -1,12 +1,21 @@
-import { type HeadingLevel, UntrustedName, UntrustedText } from '@exponetdb/ui-patterns'
+import { type HeadingLevel, TierChip, UntrustedText } from '@exponetdb/ui-patterns'
 import { Fragment, type ReactNode } from 'react'
+
+import {
+  type ApprovalRisk,
+  type ApprovalWayBack,
+  ApprovalWords,
+  PlanFactValue,
+  PlanSentence,
+} from './approval-words.tsx'
 
 /**
  * The change in words (`PlanRead.confirmation.summary`, maturation walkthroughs
  * UXT-2 F10, UXT-3 F-4d): ExponetDB's own sentence with `{name}` placeholders,
  * each filled with its fact. A fact the server marks untrusted (a person, a
  * target path, a value from the plan) is rendered as untrusted text, never
- * as markup; the raw stored change stays in the technical details.
+ * as markup; the raw stored change stays in the technical details. What can go
+ * wrong and how it is undone follow the sentence; the single facts come after.
  */
 export interface PlanSummaryFact {
   readonly name: string
@@ -20,14 +29,15 @@ export interface PlanChangeSummaryProps {
   readonly facts: readonly PlanSummaryFact[]
   readonly title?: string
   readonly headingLevel?: HeadingLevel
-}
-
-function FactValue({ fact }: { readonly fact: PlanSummaryFact }): ReactNode {
-  return fact.untrusted ? (
-    <UntrustedName name={fact.value} label={fact.label} maxCodePoints={200} />
-  ) : (
-    <span>{fact.value}</span>
-  )
+  /** What can go wrong, the most severe first (`summary.risks`). */
+  readonly risks?: readonly ApprovalRisk[] | undefined
+  /** Whether and how it can be undone (`summary.wayBack`). */
+  readonly wayBack?: ApprovalWayBack | undefined
+  /**
+   * Shows where the change happens before the sentence: the plan's tier, `null` when it is not
+   * known (treated as production). Left out where the page already says it.
+   */
+  readonly tier?: string | null
 }
 
 const PEM = /^-----BEGIN [A-Z0-9 ]+-----\r?\n/
@@ -42,7 +52,7 @@ const isCertificate = (fact: PlanSummaryFact): boolean =>
  * value a line break is marked, so a value never looks like a second fact.
  */
 function ListedValue({ fact }: { readonly fact: PlanSummaryFact }): ReactNode {
-  if (!isCertificate(fact)) return <FactValue fact={fact} />
+  if (!isCertificate(fact)) return <PlanFactValue fact={{ ...fact, data: fact.untrusted }} />
   // The server ends a value it shortened with an ellipsis, which no certificate contains.
   const shortened = fact.value.endsWith('…')
   return (
@@ -69,31 +79,38 @@ export function PlanChangeSummary({
   facts,
   title = 'In words',
   headingLevel = 3,
+  risks,
+  wayBack,
+  tier,
 }: PlanChangeSummaryProps): ReactNode {
   const Heading = `h${headingLevel}` as 'h3'
-  const byName = new Map(facts.map((f) => [f.name, f]))
-  const parts = sentence.split(/(\{[A-Za-z][A-Za-z0-9_]*\})/)
   return (
     <section
       aria-label={title}
       data-plan-block="summary"
-      className="flex flex-col gap-2 rounded-lg border border-default bg-surface-100 p-4 text-sm"
+      className="@container flex min-w-0 flex-col gap-3 rounded-lg border border-default bg-surface-100 p-4 text-sm"
     >
-      <Heading className="m-0 text-sm font-medium">{title}</Heading>
-      <p className="m-0 text-base" data-summary-sentence="">
-        {parts.map((part, i) => {
-          const match = /^\{(.+)\}$/.exec(part)
-          const fact = match === null ? undefined : byName.get(match[1] ?? '')
-          return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed sentence
-            <Fragment key={i}>
-              {fact === undefined ? match === null ? part : '…' : <FactValue fact={fact} />}
-            </Fragment>
-          )
-        })}
+      <Heading className="m-0 text-sm font-medium break-words">{title}</Heading>
+      {tier === undefined ? null : tier === null ? (
+        <p className="m-0 font-medium" data-tier="production">
+          It is not known whether this is production. Treat it as production.
+        </p>
+      ) : (
+        <p className="m-0">
+          <TierChip tier={tier} />
+        </p>
+      )}
+      <p className="m-0 text-base">
+        <PlanSentence sentence={sentence} facts={facts.map((f) => ({ ...f, data: f.untrusted }))} />
       </p>
+      <ApprovalWords
+        risks={risks}
+        wayBack={wayBack}
+        headingLevel={headingLevel === 6 ? 6 : ((headingLevel + 1) as 4)}
+      />
       {facts.length === 0 ? null : (
-        <dl className="m-0 grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]">
+        // Two columns by the width of the card, not of the window: the card is narrow on every page.
+        <dl className="m-0 grid grid-cols-1 gap-x-4 gap-y-1 @lg:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] [&_dd]:pb-1.5 @lg:[&_dd]:pb-0">
           {facts.map((fact) => (
             <Fragment key={fact.name}>
               <dt className="text-foreground-lighter">{fact.label}</dt>

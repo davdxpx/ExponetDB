@@ -138,7 +138,7 @@ const PageHeaderTitle = ({
   const heading = (
     <h1
       data-slot="page-header-title"
-      className={cn('scroll-m-20 text-2xl tracking-tight', className)}
+      className={cn('min-w-0 scroll-m-20 text-2xl tracking-tight wrap-anywhere', className)}
       {...props}
     >
       {children}

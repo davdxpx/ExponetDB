@@ -248,6 +248,33 @@ component with a demo page and states.
   present, and the operation's `nextAction` in words. The catalog of known
   codes (`messages/error-codes.ts`) holds every code of the contract's error
   catalog; `test/i18n/error-codes.test.ts` compares the two lists.
+- **Approval words** **[DECIDED]** (2026-12-23; `ApprovalWords`, `PlanSentence`,
+  `PlanChangeSummary` in `ui-data`): wherever a person confirms or approves a
+  plan (approvals queue, plan page, approve and apply dialogs, the step-up page,
+  a batch or a window, the terminal before a production apply), the first thing
+  they read is what happens, what can go wrong and how it is undone, in this
+  order, on a phone without a tap. Codes, counts, hashes and the binding follow
+  below; none is removed or folded away for it. The words are the server's
+  (`packages/application/src/plan-words.ts`, one entry for every kind the worker
+  runs, enforced by a test), derived from the stored plan alone:
+  - The tier comes before the sentence where the page does not already show it;
+    an unknown tier says so and is treated as production.
+  - A sentence is ExponetDB's own text. A value in it is a fact: untrusted text
+    with its hidden characters marked, quoted in the terminal, so it never reads
+    as a second statement. A cut value says that it is cut; a list says how many
+    are missing; facts that do not fit are named as "Only in the full plan".
+  - "Cannot be undone" is said when there is no way back, "Partly" when
+    something is lost, and "Not known" when the plan does not say. A severity or
+    a way back this build does not know counts as danger and as not known.
+  - A migration is read statement by statement: a deletion or overwrite inside
+    another statement (`WITH`, `MERGE`, an upsert, `EXPLAIN ANALYZE`), a cascade,
+    a change of owner, row security or view security, and a function or rule
+    ExponetDB does not look into are said. The compatibility class is unchanged
+    by this.
+  - A severity is a word (Danger, Caution, Good to know) beside its icon, never
+    a color alone.
+- **Lists in a card** (label and value) take two columns by the width of the
+  card (`@container`), never of the window: a card is narrow on a wide page too.
 - **Times** **[DECIDED, UXT-2 round 2 F-N2]**: a time in the past is shown
   as its age with the UTC time (`ObservedTime`: "4 min ago (2026-12-06 19:56
   UTC)"); a time that lies ahead (an expiry, a deadline, an end) as how long

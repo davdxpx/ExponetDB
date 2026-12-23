@@ -317,15 +317,36 @@ describe('the step-up page', () => {
       name: 'The 2 plans this confirmation authorizes',
     })
     expect(
-      screen.getByText(/Authorize the apply of the plans below for up to 15 minutes/),
+      screen.getByText(/Authorize the apply of the plans shown here for up to 15 minutes/),
     ).toBeInTheDocument()
-    expect(within(set).getAllByRole('region', { name: /^Plan pln_/ })).toHaveLength(2)
+    expect(within(set).getAllByRole('region', { name: /^Plan [12] of 2$/ })).toHaveLength(2)
     expect(within(set).getByText(/2 production, 0 non-production/)).toBeInTheDocument()
     // Names stay inert: never markup.
     expect(set.querySelector('b')).toBeNull()
     expect(document.getElementById('step-up')?.textContent).toContain(`sha256:${'aa'.repeat(32)}`)
     expect(screen.getByRole('button', { name: 'Confirm command' })).toBeEnabled()
     expect(await axeViolations(document.body)).toEqual([])
+  })
+
+  it('says what happens before who asks and before any hash, and keeps every hash above the button', async () => {
+    const w = world()
+    await open(w)
+    const words = await screen.findByRole('region', { name: 'What happens' })
+    const section = document.getElementById('step-up') as HTMLElement
+    const order = [
+      words,
+      document.getElementById('step-up-client') as HTMLElement,
+      within(section).getByText('Bound to'),
+      document.getElementById('step-up-code') as HTMLElement,
+    ]
+    for (const [i, node] of order.slice(0, -1).entries()) {
+      const next = order[i + 1] as HTMLElement
+      expect(
+        node.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING,
+        `${i}`,
+      ).not.toBe(0)
+    }
+    expect(within(words).getByText('Production')).toBeInTheDocument()
   })
 
   it('never offers a confirmation that authorizes plans it cannot show', async () => {

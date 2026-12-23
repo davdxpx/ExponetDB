@@ -79,6 +79,7 @@ export {
   Table2,
   Terminal,
   Trash2,
+  Undo2,
   Unlink,
   Users,
   Waypoints,
