@@ -452,7 +452,7 @@ export function healthHistory(over: Record<string, unknown> = {}): Record<string
     targetId: 'tgt_00000000000000000000000002',
     from: AGO(14 * 86_400_000),
     to: NOW(),
-    bucketSeconds: 2_400,
+    bucketSeconds: 3_600,
     samplePeriodSeconds: 15,
     gapThresholdSeconds: 30,
     firstSampleAt: AGO(3 * 86_400_000),

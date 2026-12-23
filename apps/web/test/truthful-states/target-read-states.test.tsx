@@ -77,9 +77,9 @@ describe('the activity page', () => {
     w.on('GET', OPERATIONS, { items: [operation(1)], nextCursor: 'c2' })
     mountOps(`/t/${TARGET}/activity`, w)
     expect(
-      await screen.findByText(/The list is complete back to .* Older entries exist/),
+      await screen.findByText(/The list ends at .* Older entries are not read yet/),
     ).toBeInTheDocument()
-    expect(screen.queryByText('Nothing has happened yet')).toBeNull()
+    expect(screen.queryByText('No entry to show')).toBeNull()
   })
 
   it('names what is missing when more audit events exist than the pages read, never as empty', async () => {

@@ -26,9 +26,9 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason: 'a key looked up in a literal key map of this module (USE_CLASS)',
   },
   'src/features/activity/timeline-section.tsx': {
-    calls: 6,
+    calls: 8,
     reason:
-      'keys looked up in the literal key maps of this module (FILTERS, EMPTY, SEVERITY, UNWELL) and helpers whose literal keys the analysis reaches (stateTextKey, outcomeKey, gapCauseKey)',
+      'keys looked up in the literal key maps of this module (FILTERS, EMPTY, SEVERITY, ENDED, UNWELL), the names of the reads (key literals of use-timeline.ts) and helpers whose literal keys the analysis reaches (stateTextKey, outcomeKey, gapCauseKey)',
   },
   'src/features/activity/use-timeline.ts': {
     calls: 1,

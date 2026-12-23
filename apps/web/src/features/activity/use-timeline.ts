@@ -1,9 +1,9 @@
-import type { Readable } from '@exponetdb/ui-patterns'
+import { formatUtc, type Readable } from '@exponetdb/ui-patterns'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
-import { readFailureOf } from '../../lib/query/readable.ts'
+import { type QueryLike, readFailureOf } from '../../lib/query/readable.ts'
 import { useSettled } from '../fleet/settled.ts'
 import { isTargetPath } from '../target/params.ts'
 import type { Target } from '../target/queries.ts'
@@ -14,40 +14,59 @@ import { historyQuery } from '../target-overview/keys.ts'
 import {
   changeEntries,
   healthEntries,
-  LISTED_GAP_SECONDS,
   mergeTimeline,
   problemEntries,
   type Show,
+  shortPauses,
   type Timeline,
   type TimelinePart,
 } from './timeline.ts'
 
 export interface TimelineRead extends Timeline {
-  /** Problems that began before the list ends are not all read: one that ended since may be missing. */
-  readonly olderProblems: boolean
-  /** The first health sample kept, `null` when there is none, absent when health was not read. */
-  readonly healthSince?: string | null
-  /** Pauses of the sampling that are too short to be listed. */
-  readonly shortGaps: number
+  /** What ends the list: the parts whose older pages are not read yet. */
+  readonly endedBy: readonly MessageKey[]
+  /** Problems found before this time are not read: one that ended since may be missing. */
+  readonly problemsBackToMs?: number | undefined
+  readonly health?: {
+    /** The first health sample kept, `null` when there is none. */
+    readonly since: string | null
+    readonly bucketSeconds: number
+    /** Pauses of the sampling that are too short to be listed. */
+    readonly shortPauses: number
+  }
 }
 
-export interface TimelineState {
-  readonly readable: Readable<TimelineRead>
+export interface OlderEntries {
+  readonly load: () => void
+  readonly loading: boolean
+  /** Why the last older page could not be read. */
+  readonly failure?: string
+}
+
+export type TimelineState = {
   readonly busy: boolean
   readonly refetch: () => void
   /** Reads the next page of whatever ends the list; absent when everything was read. */
-  readonly loadOlder?: () => void
-  readonly loadingOlder: boolean
-}
+  readonly older?: OlderEntries
+} & (
+  | { readonly readable: Readable<TimelineRead> }
+  /** Every read was refused for lack of this permission. */
+  | { readonly denied: string }
+)
 
-/** One read, and what is said when it does not answer. */
+/** One read, the permission it takes, and what it is called when it does not answer. */
 interface Source {
   readonly what: MessageKey
-  readonly query: ReturnType<typeof useSettled<unknown>>
+  readonly permission: string
+  readonly query: QueryLike<unknown>
 }
 
 /** The slowest of the reads is asked again every minute; two missed turns make the list old. */
 const STALE_AFTER_MS = 3 * 60_000
+
+const CHANGES = { what: 'timeline.what.changes', permission: 'targets.read' } as const
+const PROBLEMS = { what: 'timeline.what.problems', permission: 'diagnostics.read' } as const
+const HEALTH = { what: 'timeline.what.health', permission: 'diagnostics.read' } as const
 
 const HISTORY = { kind: 'preset', range: '14d' } as const
 
@@ -73,8 +92,8 @@ export function useTimeline(target: Target, show: Show | undefined): TimelineSta
     ...historyQuery(client, path, HISTORY),
     enabled: wantsProblems && isTargetPath(path),
   })
-  const settledOperations = useSettled(operations)
-  const settledFindings = useSettled(findings)
+  const settledOperations = useSettled(newestRead(operations))
+  const settledFindings = useSettled(newestRead(findings))
   const settledHealth = useSettled(health)
 
   const queries = [
@@ -82,11 +101,11 @@ export function useTimeline(target: Target, show: Show | undefined): TimelineSta
     ...(wantsProblems ? [findings, health] : []),
   ]
   const sources: readonly Source[] = [
-    ...(wantsChanges ? [{ what: 'timeline.what.changes', query: settledOperations } as const] : []),
+    ...(wantsChanges ? [{ ...CHANGES, query: settledOperations }] : []),
     ...(wantsProblems
       ? [
-          { what: 'timeline.what.problems', query: settledFindings } as const,
-          { what: 'timeline.what.health', query: settledHealth } as const,
+          { ...PROBLEMS, query: settledFindings },
+          { ...HEALTH, query: settledHealth },
         ]
       : []),
   ]
@@ -116,21 +135,13 @@ export function useTimeline(target: Target, show: Show | undefined): TimelineSta
 
   // The pages that end the list: loading any other one would not make it longer.
   const ends = [
-    { part: changes, query: operations },
-    { part: problems, query: findings },
+    { part: changes, query: operations, what: CHANGES.what },
+    { part: problems, query: findings, what: PROBLEMS.what },
   ].filter(
-    ({ part }) =>
-      part?.completeFromMs !== undefined && part.completeFromMs === timeline.completeFromMs,
+    ({ part }) => part?.readBackToMs !== undefined && part.readBackToMs === timeline.readBackToMs,
   )
-  return {
-    readable: readableOf(sources, {
-      ...timeline,
-      olderProblems: problems?.completeFromMs !== undefined,
-      ...(history === undefined ? {} : { healthSince: history.firstSampleAt }),
-      shortGaps:
-        history?.gaps.filter((gap) => gap.durationSeconds < LISTED_GAP_SECONDS).length ?? 0,
-      ...(history?.gapsTruncated === true ? { gapsTruncated: true } : {}),
-    }),
+  const pageFailure = ends.find(({ query }) => query.isFetchNextPageError)?.query.error
+  const state = {
     busy: queries.some((query) => query.isFetching),
     refetch: () => {
       for (const query of queries) void query.refetch()
@@ -138,12 +149,68 @@ export function useTimeline(target: Target, show: Show | undefined): TimelineSta
     ...(ends.length === 0
       ? {}
       : {
-          loadOlder: () => {
-            for (const { query } of ends) void query.fetchNextPage()
+          older: {
+            load: () => {
+              for (const { query } of ends) void readOlder(query)
+            },
+            loading: ends.some(({ query }) => query.isFetchingNextPage),
+            ...(pageFailure == null ? {} : { failure: classifyFailure(pageFailure).message }),
           },
         }),
-    loadingOlder: ends.some(({ query }) => query.isFetchingNextPage),
   }
+  const denied = deniedAll(sources)
+  if (denied !== undefined) return { ...state, denied }
+  return {
+    ...state,
+    readable: readableOf(
+      sources,
+      {
+        ...timeline,
+        endedBy: ends.map(({ what }) => what),
+        problemsBackToMs: problems?.readBackToMs,
+        ...(history === undefined
+          ? {}
+          : {
+              health: {
+                since: history.firstSampleAt,
+                bucketSeconds: history.bucketSeconds,
+                shortPauses: shortPauses(history),
+              },
+            }),
+      },
+      history?.gapsTruncated === true
+        ? [
+            t('timeline.missing.pauses', {
+              time: formatUtc(history.gaps.at(-1)?.to ?? history.from) ?? '',
+            }),
+          ]
+        : [],
+    ),
+  }
+}
+
+/** A failed older page says nothing about what is shown: it is told at the button that asked. */
+function newestRead<T>(query: QueryLike<T> & { readonly isFetchNextPageError: boolean }) {
+  return {
+    data: query.data,
+    dataUpdatedAt: query.dataUpdatedAt,
+    isError: query.isError && !query.isFetchNextPageError,
+    error: query.isFetchNextPageError ? null : query.error,
+  }
+}
+
+/**
+ * An older page counts as an answer of the whole read, so it would clear the word that the newest
+ * page could not be read again. After such a failure the newest page is read first.
+ */
+async function readOlder(query: {
+  readonly isError: boolean
+  readonly isFetchNextPageError: boolean
+  readonly refetch: () => Promise<{ readonly isError: boolean }>
+  readonly fetchNextPage: () => Promise<unknown>
+}): Promise<void> {
+  if (query.isError && !query.isFetchNextPageError && (await query.refetch()).isError) return
+  await query.fetchNextPage()
 }
 
 /**
@@ -162,40 +229,55 @@ function pagedPart<I>(
 ): TimelinePart | undefined {
   if (query.data === undefined) return undefined
   const items = query.data.pages.flatMap((page) => page.items)
-  const last = items.at(-1)
+  const last = items.findLast((item) => !Number.isNaN(Date.parse(time(item))))
   return {
     entries: entries(items),
     ...(more
-      ? { completeFromMs: last === undefined ? query.dataUpdatedAt : Date.parse(time(last)) }
+      ? { readBackToMs: last === undefined ? query.dataUpdatedAt : Date.parse(time(last)) }
       : {}),
   }
 }
 
+/** The permission every read was refused for, when all of them were. */
+function deniedAll(sources: readonly Source[]): string | undefined {
+  const refused = sources.every(
+    ({ query }) =>
+      query.data === undefined &&
+      query.isError &&
+      classifyFailure(query.error).kind === 'not_permitted',
+  )
+  return refused ? [...new Set(sources.map(({ permission }) => permission))].join(', ') : undefined
+}
+
 function readableOf(
   sources: readonly Source[],
-  value: TimelineRead & { readonly gapsTruncated?: boolean },
+  value: TimelineRead,
+  cut: readonly string[],
 ): Readable<TimelineRead> {
   if (sources.some(({ query }) => query.data === undefined && !query.isError)) {
     return { state: 'loading' }
   }
   const answered = sources.filter(({ query }) => query.data !== undefined)
-  const first = sources[0]
-  if (answered.length === 0 && first !== undefined) {
-    return { state: 'failed', error: readFailureOf(first.query.error) }
-  }
-  const incomplete = answered.length < sources.length || value.gapsTruncated === true
+  const incomplete = answered.length < sources.length || cut.length > 0
   const missing = [
-    ...sources.flatMap(({ what, query }) => {
+    ...sources.flatMap(({ what, permission, query }) => {
       if (!query.isError || (query.data !== undefined && !incomplete)) return []
       const failure = classifyFailure(query.error)
       const words = { what: t(what), reason: failure.message }
       if (query.data !== undefined) return [t('timeline.missing.old', words)]
       return failure.kind === 'not_permitted'
-        ? [t('timeline.missing.denied', { what: words.what })]
+        ? [t('timeline.missing.denied', { what: words.what, permission })]
         : [t('timeline.missing.failed', words)]
     }),
-    ...(value.gapsTruncated === true ? [t('timeline.missing.gaps')] : []),
+    ...cut,
   ]
+  if (answered.length === 0) {
+    const error = readFailureOf(sources[0]?.query.error)
+    return {
+      state: 'failed',
+      error: sources.length === 1 ? error : { code: error.code, message: missing.join(' ') },
+    }
+  }
   const observedAt = new Date(
     Math.min(...answered.map(({ query }) => query.dataUpdatedAt)),
   ).toISOString()

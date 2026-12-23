@@ -10,6 +10,7 @@ import {
   HOSTILE,
   healthHistory,
   mountOps,
+  NOW,
   OpsWorld,
   operation,
   PROD_TARGET,
@@ -160,10 +161,10 @@ describe('the activity page', () => {
       'Problem ended',
     )
     expect(row(root, '[data-unwell="unreachable"]').textContent).toContain(
-      'The worst of 6 bad health samples',
+      '6 of 160 health samples between',
     )
-    expect(row(root, '[data-gap]').textContent).toContain('ExponetDB was down')
-    expect(root.querySelectorAll('[data-gap]')).toHaveLength(1)
+    expect(row(root, '[data-pause]').textContent).toContain('ExponetDB was down')
+    expect(root.querySelectorAll('[data-pause]')).toHaveLength(1)
     expect(root.textContent).toContain('1 pause of less than 10 minutes')
   })
 
@@ -175,8 +176,10 @@ describe('the activity page', () => {
     mountOps(PAGE, w)
     const root = await timeline()
     expect(within(root).getByText(/^Problems: could not be read\./)).toBeInTheDocument()
-    expect(within(root).getByText(/^Health: you may not see them/)).toBeInTheDocument()
-    expect(within(root).queryByText('Nothing has happened yet')).toBeNull()
+    expect(
+      within(root).getByText('Health: you do not have the permission diagnostics.read.'),
+    ).toBeInTheDocument()
+    expect(root.querySelector('[data-state="partial"]')).not.toBeNull()
   })
 
   it('asks only for what the chosen part shows', async () => {
@@ -211,22 +214,128 @@ describe('the activity page', () => {
     mountOps(PAGE, w)
     const root = await timeline()
     expect(root.querySelector('[data-problem]')).toBeNull()
-    expect(within(root).getByText(/complete back to .* Older entries exist/)).toBeInTheDocument()
+    expect(
+      within(root).getByText(/^The list ends at .* not read yet \(changes\)/),
+    ).toBeInTheDocument()
     const { default: userEvent } = await import('@testing-library/user-event')
     await userEvent.setup().click(within(root).getByRole('button', { name: 'Show older entries' }))
     await waitFor(() => expect(root.querySelector('[data-problem]')).not.toBeNull())
     expect(root.querySelectorAll('[data-operation]')).toHaveLength(2)
-    expect(within(root).queryByText(/Older entries exist/)).toBeNull()
+    expect(within(root).queryByText(/^The list ends at/)).toBeNull()
     expect(within(root).queryByRole('button', { name: 'Show older entries' })).toBeNull()
+    // The button is gone; the focus is on the line that says why, not lost.
+    expect(document.activeElement).toBe(within(root).getByText('There are no older pages.'))
   })
 
-  it('does not call the list empty when the server has more to look through', async () => {
+  it('says what was not read below an empty list', async () => {
     const w = world()
     w.on('GET', OPERATIONS, { items: [], nextCursor: 'c2' })
+    w.on(
+      'GET',
+      HEALTH,
+      healthHistory({
+        firstSampleAt: null,
+        gaps: [
+          {
+            from: AGO(1e8),
+            to: AGO(99_940_000),
+            durationSeconds: 60,
+            cause: 'unknown',
+            reason: null,
+          },
+        ],
+      }),
+    )
     mountOps(PAGE, w)
     const root = await timeline()
-    expect(within(root).getByText(/^Nothing in the time read so far/)).toBeInTheDocument()
-    expect(within(root).queryByText('Nothing has happened yet')).toBeNull()
+    expect(within(root).getByText('No entry to show')).toBeInTheDocument()
+    expect(within(root).getByText(/^The list ends at/)).toBeInTheDocument()
+    expect(within(root).getByText(/^No health sample of this database is kept/)).toBeInTheDocument()
+    expect(within(root).getByText(/^1 pause of less than 10 minutes/)).toBeInTheDocument()
+    expect(within(root).getByText(/Changes you may not see are left out/)).toBeInTheDocument()
+  })
+
+  it('shows an outage that goes on, though the changes read so far began after it', async () => {
+    const w = world()
+    const to = NOW()
+    w.on('GET', OPERATIONS, {
+      items: [operation(2, { createdAt: AGO(60_000) })],
+      nextCursor: 'c2',
+    })
+    w.on(
+      'GET',
+      HEALTH,
+      healthHistory({
+        to,
+        buckets: [
+          {
+            start: AGO(3_000_000),
+            worst: 'unreachable',
+            samples: 200,
+            counts: { healthy: 0, unreachable: 200 },
+          },
+        ],
+        gaps: [
+          { from: AGO(2_000_000), to, durationSeconds: 2_000, cause: 'unknown', reason: null },
+        ],
+      }),
+    )
+    mountOps(PAGE, w)
+    const root = await timeline()
+    expect(within(row(root, '[data-unwell="unreachable"]')).getByText('Now')).toBeInTheDocument()
+    const pause = row(root, '[data-pause]')
+    expect(within(pause).getByText('Now')).toBeInTheDocument()
+    expect(pause.textContent).toMatch(/No health sample since \d/)
+  })
+
+  it('names the time from which pauses are missing when the server cut them', async () => {
+    const w = world()
+    w.on(
+      'GET',
+      HEALTH,
+      healthHistory({
+        gapsTruncated: true,
+        gaps: [
+          {
+            from: '2026-12-01T10:00:00.000Z',
+            to: '2026-12-01T11:00:00.000Z',
+            durationSeconds: 3_600,
+            cause: 'unknown',
+            reason: null,
+          },
+        ],
+      }),
+    )
+    mountOps(PAGE, w)
+    expect(
+      within(await timeline()).getByText(/after 2026-12-01 11:00 UTC are too many to be listed/),
+    ).toBeInTheDocument()
+  })
+
+  it('says at the button that an older page could not be read, not that the list is old', async () => {
+    const w = world()
+    w.on('GET', OPERATIONS, (request) =>
+      request.url.includes('cursor=c2')
+        ? { status: 400, code: 'VALIDATION_FAILED' }
+        : { status: 200, body: { items: [operation(2)], nextCursor: 'c2' } },
+    )
+    mountOps(PAGE, w)
+    const root = await timeline()
+    const { default: userEvent } = await import('@testing-library/user-event')
+    await userEvent.setup().click(within(root).getByRole('button', { name: 'Show older entries' }))
+    expect(await within(root).findByText(/^Older entries could not be read\./)).toBeInTheDocument()
+    expect(root.querySelector('[data-state="stale"], [data-state="partial"]')).toBeNull()
+    expect(within(root).getByRole('button', { name: 'Show older entries' })).toBeInTheDocument()
+  })
+
+  it('names the permission when every read of a part is refused', async () => {
+    const w = world()
+    w.fail('GET', FINDINGS, 403, 'PERMISSION_DENIED')
+    w.fail('GET', HEALTH, 403, 'PERMISSION_DENIED')
+    mountOps(`${PAGE}?show=problems`, w)
+    const root = await section('What happened')
+    expect(await within(root).findByText('diagnostics.read')).toBeInTheDocument()
+    expect(within(root).queryByText('No problem to show')).toBeNull()
   })
 
   it('shows an audit event with actor, client marked unverified, action, outcome and links', async () => {
@@ -277,7 +386,7 @@ describe('the activity page', () => {
     w.on('GET', OPERATIONS, { items: [], nextCursor: null })
     mountOps(PAGE, w)
     expect(await screen.findByText(/found no audit events/)).toBeInTheDocument()
-    expect(await screen.findByText('Nothing has happened yet')).toBeInTheDocument()
+    expect(await screen.findByText('No entry to show')).toBeInTheDocument()
   })
 
   it('says more pages exist and loads them with the cursor', async () => {

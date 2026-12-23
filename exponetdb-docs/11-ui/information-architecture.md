@@ -717,26 +717,30 @@ above the commands in the same list, so arrow keys and Enter work alike.
 list, newest first, grouped by UTC day. It is put together in the browser from
 three reads that exist for other pages, so it adds no endpoint:
 
-| Entry | Read | Time |
+| Entry | Read | Listed at |
 |---|---|---|
-| a change: its kind in words, the first migration's name, who started it, its state, and applied and verified as two statements | `GET /operations?target=` | when it was started |
-| a problem found, and the same problem ended, accepted or replaced | `GET /findings?target=&state=all` | first seen; resolved |
-| a time of bad health: neighboring history buckets that hold a sample that was not healthy, named by the worst state, with the number of such samples | `GET /targets/{t}/health/history`, the last 14 days | start of the first bucket |
-| a pause of 10 minutes or more without a health sample, with its cause | the same | start of the pause |
+| a change: its kind in words, the first migration's name, who asked for it, its state, and applied and verified as two statements | `GET /operations?target=` | when it was asked for; the time it ran is added when that was a minute or more later |
+| a problem found, and the same problem ended, accepted, replaced or closed | `GET /findings?target=&state=all` | first seen; resolved |
+| a time of bad health: neighboring history buckets that hold a sample that was not healthy, named by the worst state, with the number of such samples | `GET /targets/{t}/health/history`, the last 14 days | where it ends; "Now" when it reaches the time of the read |
+| a pause of 10 minutes or more without a health sample, with its causes (parts with different causes that follow each other are one pause) | the same | where it ends; "Now" when it reaches the time of the read |
 
 Rules:
 
 - **The list claims only what was read.** Operations and findings come in pages.
-  The list ends at the latest point to which every paged read is complete, says so
-  ("complete back to …") and "Show older entries" reads the page that ends it. A
-  problem that began before the findings read so far may have ended since; the page
-  says that too.
-- **A read that failed or is not permitted is named** and the others are shown. The
-  list is called empty only when every read answered in full. An earlier answer whose
-  refresh failed is shown as an earlier read with its age.
-- **Limits are said, not hidden:** since when health samples are kept, how many
-  shorter pauses are left out, that work on the whole cluster or its server is listed
-  under Operations, and that changes the person may not see are left out.
+  The list ends at the latest point to which a paged read with older pages goes, says
+  so and names that part; "Show older entries" reads the page that ends it. A stretch
+  of time that reaches past that point stays in the list, so an outage that goes on is
+  always shown. A problem that began before the findings read so far may have ended
+  since; the page says that too.
+- **A read that failed, is not permitted or was cut is named** and the others are
+  shown. An earlier answer whose refresh failed is shown as an earlier read with its
+  age; an older page that failed is told at the button. When every read is refused,
+  the page names the permission.
+- **Limits are said, not hidden,** below an empty list as below a long one: the 14
+  days and the steps health is read in, since when samples are kept, how many shorter
+  pauses are left out, that a problem is shown with its latest text and severity, that
+  work on the whole cluster or its server is listed under Operations, and that changes
+  the person may not see are left out.
 - "Applied and verified" is said only when both are true; every other pair of
   outcomes is written out (C-28).
 - Migration names and problem texts are untrusted text (C-26).

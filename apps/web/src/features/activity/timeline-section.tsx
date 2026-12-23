@@ -4,6 +4,7 @@ import { Button, cn } from '@exponetdb/ui'
 import {
   EmptyState,
   formatUtc,
+  NotPermittedState,
   ReadableView,
   ROW_LINK_ABOVE,
   ROW_LINK_ROW,
@@ -11,7 +12,7 @@ import {
   UntrustedName,
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { APPLY_TEXT, outcomeKey, stateTextKey, VERIFICATION_TEXT } from '../changes/model.ts'
@@ -28,6 +29,7 @@ import { gapCauseKey } from '../target-overview/health-model.ts'
 import {
   byDay,
   dayName,
+  type Pause,
   relativeDay,
   type Show,
   type TimelineDay,
@@ -36,7 +38,7 @@ import {
   utcClock,
   utcDay,
 } from './timeline.ts'
-import { type TimelineRead, useTimeline } from './use-timeline.ts'
+import { type OlderEntries, type TimelineRead, useTimeline } from './use-timeline.ts'
 
 const RED = 'bg-destructive/10 text-destructive'
 const AMBER = 'bg-warning/10 text-warning-600'
@@ -87,47 +89,37 @@ export function TimelineSection(props: {
           )
         })}
       </nav>
-      <ReadableView
-        readable={timeline.readable}
-        what={nounPhrase('timeline.what')}
-        onRetry={timeline.refetch}
-        onRefresh={timeline.refetch}
-        busy={timeline.busy}
-        headingLevel={3}
-        empty={{
-          // A list that ends before the beginning is not empty, whatever it shows.
-          isEmpty: (value) => value.entries.length === 0 && value.completeFromMs === undefined,
-          content: (
-            <EmptyState
-              title={t(EMPTY[show ?? 'all'])}
-              description={t('timeline.empty.description')}
-              headingLevel={3}
-            />
-          ),
-        }}
-        ready={(value) => (
-          <div className="flex min-w-0 flex-col gap-6">
-            {value.entries.length === 0 ? (
-              <p className="m-0 text-sm text-foreground-light">{t('timeline.nothingYet')}</p>
-            ) : (
-              byDay(value.entries).map((day) => <Day key={day.day ?? 'unknown'} day={day} />)
-            )}
-            <Notes read={value} show={show} />
-            {timeline.loadOlder === undefined ? null : (
-              <div>
-                <Button
-                  variant="default"
-                  size="small"
-                  loading={timeline.loadingOlder}
-                  onClick={timeline.loadOlder}
-                >
-                  {t('timeline.older')}
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
-      />
+      {'denied' in timeline ? (
+        <NotPermittedState
+          what={nounPhrase('timeline.what')}
+          permission={timeline.denied}
+          headingLevel={3}
+        />
+      ) : (
+        <ReadableView
+          readable={timeline.readable}
+          what={nounPhrase('timeline.what')}
+          onRetry={timeline.refetch}
+          onRefresh={timeline.refetch}
+          busy={timeline.busy}
+          headingLevel={3}
+          ready={(value) => (
+            <div className="flex min-w-0 flex-col gap-6">
+              {value.entries.length > 0 ? (
+                byDay(value.entries).map((day) => <Day key={day.day ?? 'unknown'} day={day} />)
+              ) : (
+                <EmptyState
+                  title={t(EMPTY[show ?? 'all'])}
+                  description={t('timeline.empty.description')}
+                  headingLevel={3}
+                />
+              )}
+              <Notes read={value} show={show} />
+              <Older key={show ?? 'all'} older={timeline.older} />
+            </div>
+          )}
+        />
+      )}
     </Section>
   )
 }
@@ -138,31 +130,97 @@ const EMPTY: Readonly<Record<Show | 'all', MessageKey>> = {
   problems: 'timeline.empty.problems',
 }
 
-/** How far the list reaches, in words: nothing below its end is claimed. */
+/** What the list does not say, in words; an empty list needs it as much as a long one. */
 function Notes(props: { readonly read: TimelineRead; readonly show: Show | undefined }): ReactNode {
-  const { read } = props
-  const until =
-    read.completeFromMs === undefined
-      ? undefined
-      : formatUtc(new Date(read.completeFromMs).toISOString())
+  const { read, show } = props
+  const { health } = read
+  const ends = read.readBackToMs
+  const problems = read.problemsBackToMs
+  const notes = [
+    ...(ends === undefined
+      ? []
+      : [
+          t('timeline.until', {
+            time: utcTime(ends),
+            what: read.endedBy.map((what) => t(what).toLowerCase()).join(', '),
+          }),
+        ]),
+    ...(problems === undefined ? [] : [t('timeline.olderProblems', { time: utcTime(problems) })]),
+    ...(health === undefined
+      ? []
+      : health.since === null
+        ? [t('timeline.health.none')]
+        : [
+            t('timeline.health.since', {
+              time: formatUtc(health.since) ?? health.since,
+              minutes: Math.round(health.bucketSeconds / 60),
+            }),
+          ]),
+    ...(health === undefined || health.shortPauses === 0
+      ? []
+      : [t('timeline.health.shortPauses', { count: health.shortPauses })]),
+    ...(show === 'changes' ? [] : [t('timeline.problem.latest')]),
+    ...(show === 'problems' ? [] : [t('timeline.scope')]),
+  ]
   return (
-    <div className="flex flex-col gap-1 text-xs text-foreground-light" data-slot="timeline-notes">
-      {until === undefined ? null : <p className="m-0">{t('timeline.until', { time: until })}</p>}
-      {read.olderProblems ? <p className="m-0">{t('timeline.olderProblems')}</p> : null}
-      {read.healthSince === undefined ? null : (
-        <p className="m-0">
-          {read.healthSince === null
-            ? t('timeline.health.none')
-            : t('timeline.health.since', { time: formatUtc(read.healthSince) ?? read.healthSince })}
-        </p>
+    <ul
+      aria-label={t('timeline.notes')}
+      className="m-0 flex list-none flex-col gap-1 p-0 text-xs text-foreground-light"
+      data-slot="timeline-notes"
+    >
+      {notes.map((note) => (
+        <li key={note}>{note}</li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * "Show older entries". What came of it is said in a live line that stays in the page, and that
+ * takes the focus when the button goes because the beginning is reached.
+ */
+function Older({ older }: { readonly older: OlderEntries | undefined }): ReactNode {
+  const status = useRef<HTMLParagraphElement>(null)
+  const [asked, setAsked] = useState(false)
+  const loading = older?.loading === true
+  const gone = older === undefined
+  useEffect(() => {
+    if (asked && gone) status.current?.focus()
+  }, [asked, gone])
+  const words =
+    older?.failure !== undefined
+      ? t('timeline.older.failed', { reason: older.failure })
+      : !asked || loading
+        ? ''
+        : t(gone ? 'timeline.older.all' : 'timeline.older.added')
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      {older === undefined ? null : (
+        <Button
+          variant="default"
+          size="small"
+          loading={loading}
+          onClick={() => {
+            setAsked(true)
+            older.load()
+          }}
+        >
+          {t('timeline.older')}
+        </Button>
       )}
-      {read.shortGaps === 0 ? null : (
-        <p className="m-0">{t('timeline.health.shortGaps', { count: read.shortGaps })}</p>
-      )}
-      {props.show === 'problems' ? null : <p className="m-0">{t('timeline.scope')}</p>}
+      <p
+        ref={status}
+        role="status"
+        tabIndex={-1}
+        className="m-0 text-xs text-foreground-light outline-hidden"
+      >
+        {words}
+      </p>
     </div>
   )
 }
+
+const utcTime = (ms: number): string => formatUtc(new Date(ms).toISOString()) ?? ''
 
 function Day({ day }: { readonly day: TimelineDay }): ReactNode {
   const id = `timeline-${day.day ?? 'unknown'}`
@@ -193,8 +251,11 @@ function entryKey(entry: TimelineEntry): string {
     case 'problem_found':
     case 'problem_ended':
       return `${entry.kind}-${entry.finding.id}`
-    default:
-      return `${entry.kind}-${entry.atMs}`
+    // The start of the range moves with every read, so such an entry is named by being the first.
+    case 'unwell':
+      return `unwell-${entry.stretch.fromStart ? 'first' : entry.stretch.fromMs}`
+    case 'pause':
+      return `pause-${entry.pause.fromStart ? 'first' : entry.pause.fromMs}`
   }
 }
 
@@ -207,20 +268,9 @@ function Entry({ entry }: { readonly entry: TimelineEntry }): ReactNode {
     case 'problem_ended':
       return <Problem atMs={entry.atMs} finding={entry.finding} ended />
     case 'unwell':
-      return <UnwellRow atMs={entry.atMs} stretch={entry.stretch} />
-    case 'gap':
-      return (
-        <Row
-          atMs={entry.atMs}
-          data={{ 'data-gap': '' }}
-          mark={<RoundMark icon={CircleHelp} tint={QUIET} />}
-          title={t('timeline.gap.title')}
-          detail={t('timeline.gap.detail', {
-            until: moment(Date.parse(entry.gap.to), entry.atMs),
-            cause: t(gapCauseKey(entry.gap.cause)),
-          })}
-        />
-      )
+      return <UnwellRow stretch={entry.stretch} />
+    case 'pause':
+      return <PauseRow pause={entry.pause} />
   }
 }
 
@@ -231,6 +281,8 @@ function Row(props: {
   readonly detail?: ReactNode
   readonly aside?: ReactNode
   readonly linked?: boolean
+  /** A stretch of time stands where it ends: "to 14:03", or "now" while nothing says it is over. */
+  readonly ends?: 'then' | 'now'
   readonly data: Readonly<Record<`data-${string}`, string>>
 }): ReactNode {
   const known = !Number.isNaN(props.atMs)
@@ -259,7 +311,11 @@ function Row(props: {
           dateTime={new Date(props.atMs).toISOString()}
           className="shrink-0 pt-px font-mono text-xs text-foreground-light tabular-nums"
         >
-          {utcClock(props.atMs)}
+          {props.ends === 'now'
+            ? t('timeline.now')
+            : props.ends === 'then'
+              ? t('timeline.to', { time: utcClock(props.atMs) })
+              : utcClock(props.atMs)}
         </time>
       ) : (
         <span className="shrink-0 text-xs text-foreground-light">{t('timeline.unknownTime')}</span>
@@ -285,6 +341,17 @@ function outcomeWords(operation: OperationRead): string | undefined {
           : t(apply),
     verified: verification === undefined ? operation.verificationOutcome : t(verification),
   })
+}
+
+/** When a change began to run, if that was a minute or more after it was asked for. */
+function ranLater(operation: OperationRead): number | undefined {
+  const started = operation.steps
+    .flatMap((step) => (step.startedAt === null ? [] : [Date.parse(step.startedAt)]))
+    .filter((ms) => !Number.isNaN(ms))
+  const first = started.length === 0 ? undefined : Math.min(...started)
+  return first !== undefined && first - Date.parse(operation.createdAt) >= 60_000
+    ? first
+    : undefined
 }
 
 /** The kind in words and the first migration it runs, as text: names are data, never markup. */
@@ -323,6 +390,7 @@ function Change(props: { readonly atMs: number; readonly operation: OperationRea
   const plan = planPath(operation.planId)
   const state = stateTextKey(operation.state)
   const outcome = outcomeWords(operation)
+  const ran = ranLater(operation)
   const title = <ChangeTitle operation={operation} />
   return (
     <Row
@@ -353,8 +421,11 @@ function Change(props: { readonly atMs: number; readonly operation: OperationRea
             {state === undefined ? operation.state : t(state)}
           </span>
           {outcome === undefined ? null : <span>{outcome}</span>}
+          {ran === undefined ? null : (
+            <span>{t('timeline.change.ran', { time: moment(ran, props.atMs) })}</span>
+          )}
           {operation.errorCode === null ? null : (
-            <span className="font-mono">{operation.errorCode}</span>
+            <span className="font-mono break-all">{operation.errorCode}</span>
           )}
         </span>
       }
@@ -373,10 +444,13 @@ const SEVERITY: Readonly<Record<string, MessageKey>> = {
   info: 'findings.severity.info',
 }
 
-function endedKey(resolution: string | null): MessageKey {
-  if (resolution === 'accepted') return 'timeline.problem.accepted'
-  return resolution === 'superseded' ? 'timeline.problem.superseded' : 'timeline.problem.ended'
+const ENDED: Readonly<Record<string, readonly [MessageKey, string]>> = {
+  cleared: ['timeline.problem.ended', GREEN],
+  accepted: ['timeline.problem.accepted', QUIET],
+  superseded: ['timeline.problem.superseded', QUIET],
 }
+/** Closed for a reason this page does not know: not called solved. */
+const CLOSED = ['timeline.problem.closed', QUIET] as const
 
 function Problem(props: {
   readonly atMs: number
@@ -385,11 +459,14 @@ function Problem(props: {
 }): ReactNode {
   const { finding, ended } = props
   const href = useTargetHref()
-  const mark: readonly [LucideIcon, string] = !ended
-    ? problemMark(finding)
-    : finding.resolution === 'accepted' || finding.resolution === 'superseded'
-      ? [Check, QUIET]
-      : [Check, GREEN]
+  const [endedKey, endedTint] =
+    (finding.resolution !== null && Object.hasOwn(ENDED, finding.resolution)
+      ? ENDED[finding.resolution]
+      : undefined) ?? CLOSED
+  const mark: readonly [LucideIcon, string] = ended ? [Check, endedTint] : problemMark(finding)
+  const what = ended
+    ? t(endedKey)
+    : t(finding.severity === 'info' ? 'timeline.problem.noted' : 'timeline.problem.found')
   const severity = Object.hasOwn(SEVERITY, finding.severity)
     ? SEVERITY[finding.severity]
     : undefined
@@ -407,13 +484,11 @@ function Problem(props: {
             expandable={false}
             label={t('findings.column.finding')}
           />
+          {/* The found and the ended row of a problem have the same text: the link says which. */}
+          <span className="sr-only">{` (${what})`}</span>
         </RowLink>
       }
-      detail={
-        ended
-          ? t(endedKey(finding.resolution))
-          : t(finding.severity === 'info' ? 'timeline.problem.noted' : 'timeline.problem.found')
-      }
+      detail={<span aria-hidden="true">{what}</span>}
       aside={
         ended ? undefined : (
           <span className="flex flex-col">
@@ -432,26 +507,54 @@ const UNWELL: Readonly<Record<string, readonly [MessageKey, LucideIcon, string]>
   unreachable: ['timeline.unwell.unreachable', Unlink, RED],
   unhealthy: ['timeline.unwell.unhealthy', CircleAlert, RED],
   degraded: ['timeline.unwell.degraded', CircleAlert, AMBER],
-  suspended: ['timeline.unwell.suspended', Info, QUIET],
+  // Set by a person, or by ExponetDB when the database is not the one it knows.
+  suspended: ['timeline.unwell.suspended', CircleAlert, AMBER],
 }
 const UNWELL_UNKNOWN = ['timeline.unwell.unknown', CircleHelp, QUIET] as const
 
-function UnwellRow(props: { readonly atMs: number; readonly stretch: Unwell }): ReactNode {
-  const { stretch } = props
+function UnwellRow({ stretch }: { readonly stretch: Unwell }): ReactNode {
   const [key, icon, tint] =
     (Object.hasOwn(UNWELL, stretch.worst) ? UNWELL[stretch.worst] : undefined) ?? UNWELL_UNKNOWN
   return (
     <Row
-      atMs={props.atMs}
+      atMs={stretch.toMs}
+      ends={stretch.toNow ? 'now' : 'then'}
       data={{ 'data-unwell': stretch.worst }}
       mark={<RoundMark icon={icon} tint={tint} />}
       title={t(key)}
-      detail={t('timeline.unwell.detail', {
-        count: stretch.notHealthy,
-        samples: stretch.samples,
-        from: moment(stretch.fromMs, stretch.fromMs),
-        until: moment(stretch.toMs, stretch.fromMs),
-      })}
+      detail={
+        <>
+          {t('timeline.unwell.detail', {
+            count: stretch.notHealthy,
+            samples: stretch.samples,
+            from: moment(stretch.fromMs, stretch.toMs),
+            until: stretch.toNow ? t('timeline.now').toLowerCase() : utcClock(stretch.toMs),
+          })}
+          {stretch.fromStart ? ` ${t('timeline.fromStart')}` : ''}
+        </>
+      }
+    />
+  )
+}
+
+function PauseRow({ pause }: { readonly pause: Pause }): ReactNode {
+  const from = moment(pause.fromMs, pause.toMs)
+  return (
+    <Row
+      atMs={pause.toMs}
+      ends={pause.toNow ? 'now' : 'then'}
+      data={{ 'data-pause': '' }}
+      mark={<RoundMark icon={CircleHelp} tint={QUIET} />}
+      title={t('timeline.pause.title')}
+      detail={
+        <>
+          {pause.toNow
+            ? t('timeline.pause.now', { from })
+            : t('timeline.pause.over', { from, until: utcClock(pause.toMs) })}
+          {pause.causes.map((cause) => ` ${t(gapCauseKey(cause))}.`)}
+          {pause.fromStart ? ` ${t('timeline.fromStart')}` : ''}
+        </>
+      }
     />
   )
 }

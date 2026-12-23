@@ -6,8 +6,10 @@ import {
   dayName,
   healthEntries,
   mergeTimeline,
+  pauses,
   problemEntries,
   relativeDay,
+  shortPauses,
   timelineSearch,
   unwellStretches,
 } from '../../src/features/activity/timeline.ts'
@@ -41,7 +43,7 @@ function history(
 
 describe('the timeline of a database', () => {
   it('puts changes, problems and their ends in one list, newest first', () => {
-    const { entries, completeFromMs } = mergeTimeline([
+    const { entries, readBackToMs } = mergeTimeline([
       { entries: changeEntries([change('b', at('10:00')), change('a', at('08:00'))]) },
       { entries: problemEntries([finding('f', at('07:00'), at('09:00'))]) },
     ])
@@ -51,27 +53,27 @@ describe('the timeline of a database', () => {
       ['change', ms('08:00')],
       ['problem_found', ms('07:00')],
     ])
-    expect(completeFromMs).toBeUndefined()
+    expect(readBackToMs).toBeUndefined()
   })
 
   it('ends where the read that reaches least far back ends', () => {
-    const { entries, completeFromMs } = mergeTimeline([
-      { entries: changeEntries([change('b', at('10:00'))]), completeFromMs: ms('10:00') },
+    const { entries, readBackToMs } = mergeTimeline([
+      { entries: changeEntries([change('b', at('10:00'))]), readBackToMs: ms('10:00') },
       {
         entries: problemEntries([finding('f', at('07:00'), at('11:00'))]),
-        completeFromMs: ms('07:00'),
+        readBackToMs: ms('07:00'),
       },
     ])
     // The problem of 07:00 is known, but the changes between 07:00 and 10:00 are not.
     expect(entries.map((entry) => entry.kind)).toEqual(['problem_ended', 'change'])
-    expect(completeFromMs).toBe(ms('10:00'))
+    expect(readBackToMs).toBe(ms('10:00'))
   })
 
   it('keeps an entry whose time cannot be read, apart from the days', () => {
     const { entries } = mergeTimeline([
       {
         entries: changeEntries([change('x', 'not a time'), change('a', at('08:00'))]),
-        completeFromMs: ms('08:00'),
+        readBackToMs: ms('08:00'),
       },
     ])
     expect(byDay(entries).map((day) => [day.day, day.entries.length])).toEqual([
@@ -120,6 +122,8 @@ describe('times of bad health', () => {
         worst: 'unreachable',
         fromMs: ms('01:10'),
         toMs: ms('01:40'),
+        fromStart: false,
+        toNow: false,
         notHealthy: 55,
         samples: 120,
       },
@@ -139,21 +143,64 @@ describe('times of bad health', () => {
     ])
   })
 
-  it('stays within the range the server served', () => {
-    const [stretch] = unwellStretches(history([['11:55', 'degraded', 1]]))
-    expect(stretch?.toMs).toBe(ms('12:00'))
+  it('stays within the range the server served, and says where it touches its ends', () => {
+    const [first, last] = unwellStretches(
+      history([
+        ['00:00', 'degraded', 1],
+        ['11:55', 'degraded', 1],
+      ]),
+    )
+    expect(first).toMatchObject({ fromStart: true, toNow: false })
+    expect(last).toMatchObject({ toMs: ms('12:00'), fromStart: false, toNow: true })
   })
 
-  it('lists a pause of ten minutes and more, not a restart', () => {
-    const gap = (from: string, durationSeconds: number) => ({
-      from: at(from),
-      to: at(from),
-      durationSeconds,
-      cause: 'unknown' as const,
-      reason: null,
-    })
-    const entries = healthEntries(history([], [gap('02:00', 599), gap('03:00', 600)]))
-    expect(entries.map((entry) => entry.atMs)).toEqual([ms('03:00')])
+  const gap = (from: string, to: string, cause = 'unknown') => ({
+    from: at(from),
+    to: at(to),
+    durationSeconds: (ms(to) - ms(from)) / 1_000,
+    cause: cause as 'unknown',
+    reason: null,
+  })
+
+  it('lists a pause of ten minutes and more and counts the others', () => {
+    const read = history([], [gap('02:00', '02:09'), gap('03:00', '03:10')])
+    expect(healthEntries(read).map((entry) => entry.atMs)).toEqual([ms('03:10')])
+    expect(shortPauses(read)).toBe(1)
+  })
+
+  it('takes parts with different causes for the one pause they are', () => {
+    const read = history(
+      [],
+      [gap('11:42', '11:51', 'sampler_lagging'), gap('11:51', '12:00', 'control_plane_down')],
+    )
+    expect(pauses(read)).toEqual([
+      {
+        fromMs: ms('11:42'),
+        toMs: ms('12:00'),
+        fromStart: false,
+        toNow: true,
+        causes: ['sampler_lagging', 'control_plane_down'],
+      },
+    ])
+    expect(healthEntries(read)).toHaveLength(1)
+    expect(shortPauses(read)).toBe(0)
+  })
+
+  it('keeps an outage that began before the end of the list and reaches into it', () => {
+    const read = history(
+      [
+        ['01:00', 'degraded', 0],
+        ['11:40', 'unreachable', 0],
+        ['11:50', 'unreachable', 0],
+      ],
+      [gap('02:00', '02:30')],
+    )
+    const { entries } = mergeTimeline([
+      { entries: changeEntries([change('b', at('11:59'))]), readBackToMs: ms('11:59') },
+      { entries: healthEntries(read) },
+    ])
+    // Listed where it ends, so an outage that nothing says is over stands first.
+    expect(entries.map((entry) => entry.kind)).toEqual(['unwell', 'change'])
   })
 })
 
