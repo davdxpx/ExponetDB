@@ -21823,10 +21823,127 @@
             "maxItems": 12,
             "type": "array"
           },
+          "risks": {
+            "description": "What can go wrong, the most severe first, from the stored plan and its kind. Absent from a server that does not say it.",
+            "items": {
+              "properties": {
+                "facts": {
+                  "items": {
+                    "properties": {
+                      "data": {
+                        "description": "The value is registry or person data (or a value from the plan): render it as untrusted text.",
+                        "type": "boolean"
+                      },
+                      "label": {
+                        "maxLength": 64,
+                        "type": "string"
+                      },
+                      "name": {
+                        "maxLength": 64,
+                        "type": "string"
+                      },
+                      "value": {
+                        "maxLength": 200,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "label",
+                      "value",
+                      "data"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 4,
+                  "type": "array"
+                },
+                "sentence": {
+                  "description": "ExponetDB's own text with `{name}` placeholders for `facts`; never contains a name itself.",
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                "severity": {
+                  "description": "`info` is a reassurance (what is not touched), not a risk.",
+                  "enum": [
+                    "danger",
+                    "warning",
+                    "info"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "severity",
+                "sentence",
+                "facts"
+              ],
+              "type": "object"
+            },
+            "maxItems": 12,
+            "type": "array"
+          },
           "sentence": {
             "description": "The change in one sentence, ExponetDB's own text with `{name}` placeholders for the facts; never contains a name itself.",
             "maxLength": 300,
             "type": "string"
+          },
+          "wayBack": {
+            "description": "Whether and how the change can be undone. Nothing is ever undone by itself. Absent from a server that does not say it.",
+            "properties": {
+              "facts": {
+                "items": {
+                  "properties": {
+                    "data": {
+                      "description": "The value is registry or person data (or a value from the plan): render it as untrusted text.",
+                      "type": "boolean"
+                    },
+                    "label": {
+                      "maxLength": 64,
+                      "type": "string"
+                    },
+                    "name": {
+                      "maxLength": 64,
+                      "type": "string"
+                    },
+                    "value": {
+                      "maxLength": 200,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "label",
+                    "value",
+                    "data"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              "possible": {
+                "enum": [
+                  "yes",
+                  "partly",
+                  "no",
+                  "not_needed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "sentence": {
+                "description": "ExponetDB's own text with `{name}` placeholders for `facts`; never contains a name itself.",
+                "maxLength": 300,
+                "type": "string"
+              }
+            },
+            "required": [
+              "possible",
+              "sentence",
+              "facts"
+            ],
+            "type": "object"
           }
         },
         "required": [

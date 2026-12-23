@@ -474,6 +474,56 @@ function ownRolesReach(observed: JsonObject): Set<string> {
 }
 
 /**
+ * What each step replaces, from the observation and the steps before it: whoever approves reads
+ * "connection limit from 7 to 12". A value the host withholds is said to be withheld; one of a role
+ * the observation does not know is left out.
+ */
+function roleValuesBefore(observed: JsonObject): (step: JsonObject) => { before?: JsonObject } {
+  const roles = new Map<string, JsonObject>()
+  for (const r of list(observed['roles'])) {
+    const name = str(r, 'name')
+    if (isJsonObject(r) && name !== null) roles.set(name, r)
+  }
+  const settingKey = (role: string | null, database: string | null, name: string | null) =>
+    JSON.stringify([role, database, name?.toLowerCase() ?? null])
+  const settings = new Map<string, JsonValue>()
+  for (const s of list(observed['settings'])) {
+    if (isJsonObject(s)) {
+      settings.set(
+        settingKey(str(s, 'role'), str(s, 'database'), str(s, 'name')),
+        s['value'] ?? null,
+      )
+    }
+  }
+  return (step) => {
+    const role = str(step, 'role')
+    const op = str(step, 'op')
+    if (role === null) return {}
+    const attributes = step['attributes']
+    if ((op === 'create_role' || op === 'alter_role') && isJsonObject(attributes)) {
+      const now = roles.get(role)
+      const set = Object.fromEntries(Object.entries(attributes).filter(([, v]) => v !== null))
+      if (now !== undefined || op === 'create_role') roles.set(role, { ...now, ...set })
+      if (now === undefined || op === 'create_role') return {}
+      const before = Object.fromEntries(
+        Object.keys(set).flatMap((k) => (now[k] === undefined ? [] : [[k, now[k]]])),
+      )
+      return Object.keys(before).length === 0 ? {} : { before }
+    }
+    if (op === 'set_role_setting' || op === 'reset_role_setting') {
+      const key = settingKey(role, str(step, 'database'), str(step, 'setting'))
+      const now = settings.get(key)
+      if (op === 'reset_role_setting') settings.delete(key)
+      else settings.set(key, str(step, 'value'))
+      if (typeof now === 'string') return { before: { value: now } }
+      // The host names a value it withholds, never the value.
+      return isJsonObject(now) ? { before: { withheld: true } } : {}
+    }
+    return {}
+  }
+}
+
+/**
  * A step's class (§9.3), from the step and the observation: critical for a
  * `createrole`, `replication` or `bypassrls` attribute, and for a membership
  * in a predefined role or in a role that has, or reaches through its own
@@ -609,10 +659,12 @@ function analyze(kind: NodePlanKind, change: JsonObject, result: JsonObject): Js
           throw invalid('/steps', 'A grant to a predefined role widens every holder of that role.')
         }
       }
+      const before = roleValuesBefore(result)
       const classified = steps.map((s) => ({
         op: str(s, 'op'),
         role: str(s, 'role'),
         classification: isJsonObject(s) ? roleStepClass(s, result) : 'high',
+        ...(isJsonObject(s) ? before(s) : {}),
       }))
       return { steps: classified }
     }

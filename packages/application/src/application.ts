@@ -2314,7 +2314,7 @@ export class Application {
       }
       entries.push({ plan, operationId: null, operationState: null })
     }
-    return planSetImpact('exponetdb/authorization-window/v1', entries)
+    return inWords(q, planSetImpact('exponetdb/authorization-window/v1', entries), entries)
   }
 
   /** Whether the plan is the caller's own, made through the caller's own client kind. */
@@ -2735,17 +2735,12 @@ export class Application {
       [entries.map((e) => e.plan.planId)],
     )
     const stateOf = new Map(states.rows.map((r) => [r.text('plan_id'), r.text('state')]))
-    const items: PlanSetImpact['items'][number][] = []
-    for (const [i, item] of impact.items.entries()) {
-      const entry = entries[i]
+    const worded = await inWords(q, impact, entries)
+    const items = worded.items.map((item) => {
       const state = stateOf.get(item.planId)
-      items.push({
-        ...item,
-        ...(entry === undefined ? {} : { summary: await planSummary(q, entry.plan) }),
-        ...(state === undefined ? {} : { state: state as PlanState }),
-      })
-    }
-    return { ...view, plans: { ...impact, items } }
+      return state === undefined ? item : { ...item, state: state as PlanState }
+    })
+    return { ...view, plans: { ...worded, items } }
   }
 
   async stepUp(caller: Caller, stepUpId: string): Promise<StepUpWithPlans> {
@@ -3819,7 +3814,7 @@ export class Application {
       if (!decision.allowed) throw new AuthError('NOT_FOUND')
       entries.push({ plan, operationId: operation.operationId, operationState: operation.state })
     }
-    return planSetImpact('exponetdb/approval-batch/v1', entries)
+    return inWords(q, planSetImpact('exponetdb/approval-batch/v1', entries), entries)
   }
 
   /** Approves an alike set of operations in one decision, all or nothing (D-9). */
@@ -4723,4 +4718,19 @@ export function installationVersions(build: string): { version: string; releaseV
   const four = FOUR_PART_VERSION.exec(build)
   if (four === null) return { version: build }
   return { version: `${four[1]}.${four[2]}.${four[3]}`, releaseVersion: build }
+}
+
+/** A set's impact with each plan in words: whoever confirms a set reads what every plan does. */
+async function inWords(
+  q: Queryable,
+  impact: PlanSetImpact,
+  entries: readonly PlanSetEntry[],
+): Promise<PlanSetImpact> {
+  const plans = new Map(entries.map((e) => [e.plan.planId, e.plan]))
+  const items: PlanSetImpact['items'][number][] = []
+  for (const item of impact.items) {
+    const plan = plans.get(item.planId)
+    items.push(plan === undefined ? item : { ...item, summary: await planSummary(q, plan) })
+  }
+  return { ...impact, items }
 }

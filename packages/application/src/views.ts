@@ -76,7 +76,7 @@ function cls(value: string): ActionClass {
  * a plan is readable by more people than may see where the backups are (`registry.manage`).
  */
 const LOCATION_MEMBERS = new Set(['endpointHost', 'region', 'bucket', 'prefix', 'location'])
-function withoutLocation(content: JsonValue): JsonValue {
+export function withoutLocation(content: JsonValue): JsonValue {
   if (!isJsonObject(content)) return content
   return Object.fromEntries(
     Object.entries(content)
