@@ -2085,7 +2085,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       ),
     )
   },
-  // Wave 8 completion: the objects of the snapshot without a search term (REST only).
+  // Wave 8 completion: the objects of the snapshot without a search term.
   listSchemaObjects: async (app, call) => {
     const kinds = field(call.query, 'kinds')
     const limit = field(call.query, 'limit')
