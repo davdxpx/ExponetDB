@@ -23,6 +23,7 @@ import {
   human,
   newPlan,
   serveActor,
+  sleep,
   stores,
   syntheticKind,
   target,
@@ -358,6 +359,51 @@ describe('the worker loop', () => {
     })
     expect(kind.calls).toEqual({ execute: 0, verify: 1, reconcile: 1 })
     expect(await events(id)).toContain('transition:needs_reconciliation')
+  })
+
+  it('a verification stopped with its lease is verified again, not left for a person', async () => {
+    let outage = true
+    const kind = syntheticKind('synthetic.verifylease', {
+      verify: async (ctx) => {
+        if (!outage) return 'passed'
+        await new Promise((stopped) => ctx.signal.addEventListener('abort', stopped))
+        return 'error'
+      },
+    })
+    const id = await queue(kind)
+    const options = {
+      workerId: newId('prc', Date.now()),
+      kinds: new KindRegistry([kind]),
+      clock: systemClock,
+      leaseMs: 600,
+      // No renewal reaches the store before the lease runs out.
+      renewMs: 500,
+    }
+    const store = as('exdb_worker')
+    const cut = new Proxy(store, {
+      get: (of, name) => {
+        if (name === 'query') {
+          return async (label: string, ...rest: unknown[]) => {
+            if (label === 'operations.lease.renew') throw new Error('the store is down')
+            return (of.query as (...a: unknown[]) => unknown).call(of, label, ...rest)
+          }
+        }
+        const value = Reflect.get(of, name, of)
+        return typeof value === 'function' ? value.bind(of) : value
+      },
+    })
+    expect(await processNextOperation(cut, options)).toEqual({
+      status: 'lease_lost',
+      operationId: id,
+    })
+    outage = false
+    await sleep(700)
+    expect(await run(kind)).toMatchObject({
+      status: 'done',
+      takenOver: true,
+      operation: { operationId: id, state: 'succeeded', verificationOutcome: 'passed' },
+    })
+    expect(kind.calls.execute).toBe(1)
   })
 })
 

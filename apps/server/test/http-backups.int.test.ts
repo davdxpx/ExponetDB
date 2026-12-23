@@ -110,6 +110,9 @@ interface Host {
   verifyErrors?: number | null
   /** Every run still runs. */
   busy?: boolean
+  /** A backup verification runs without an end until it is canceled. */
+  verifyHangs?: boolean
+  canceled?: boolean
 }
 
 const walSegment = (n: number) => `0000000100000000${n.toString(16).toUpperCase().padStart(8, '0')}`
@@ -307,6 +310,11 @@ function answer(host: Host) {
         startedRowCounts = args['rowCounts']
         host.runs.set(runId, { purpose: 'restore', startJobId: job.jobId, label: null })
         return started(args)
+      case 'run.cancel@1':
+        if (host.verifyHangs !== true || host.canceled === true)
+          return { runId, state: 'already_finished' }
+        host.canceled = true
+        return { runId, state: 'stopping' }
       case 'restore.discard@1':
         return { runId, removed: true, wasRunning: true }
       case 'run.status@1':
@@ -319,7 +327,10 @@ function answer(host: Host) {
           host.labels.push(run.label)
         }
         const status = forMajor(capability, statusOf(runId, run, 'succeeded', args))
-        if (host.busy === true) {
+        if (run.purpose === 'verify' && host.verifyHangs === true && host.canceled === true) {
+          return { ...status, state: 'failed', exitCode: 1 }
+        }
+        if (host.busy === true || (run.purpose === 'verify' && host.verifyHangs === true)) {
           return { ...status, state: 'running', finishedAt: null, exitCode: null, outcome: null }
         }
         if (host.verifyErrors === undefined || host.verifyErrors === 0) return status
@@ -635,10 +646,54 @@ async function verifyBackup(clusterId: string, backupId: string): Promise<void> 
 }
 
 /** One run of the worker's own task (VC-038): the generator had no caller outside this test. */
-async function findingsPass() {
+async function findingsPass(execution?: BackupExecutionConfig) {
   const task = WORKER_TASKS.find((t) => t.name === 'backups.findings')
   if (task === undefined) throw new Error('the worker has no task backups.findings')
-  await task.run({ store: storeOf(db, 'exdb_worker'), runtime: { clock: systemClock } } as never)
+  await task.run({
+    store: storeOf(db, 'exdb_worker'),
+    runtime: { clock: systemClock },
+    ...(execution === undefined ? {} : { observation: { backupExecution: execution.backups } }),
+  } as never)
+}
+
+/** Takes every other cluster out of the schedule: those of the other tests have no node any more. */
+async function scheduleOnly(w: World): Promise<void> {
+  await db.asSuperuser(async (c) => {
+    await c.query('SET session_replication_role = replica')
+    await c.query(
+      `UPDATE registry.clusters SET state = 'pending', system_identifier = NULL, confirmed_at = NULL
+        WHERE cluster_id <> $1`,
+      [w.clusterId],
+    )
+  })
+}
+
+function observationAt(at: number, execution = EXECUTION) {
+  // The hour of the schedule is moved, not the day: plans live by the database's clock.
+  const clock = { ...systemClock, nowMs: () => at }
+  return {
+    clock,
+    observation: workerObservation(
+      { store: storeOf(db, 'exdb_worker'), keyring, clock, installationId: db.installationId },
+      kinds,
+      POLICY_RULES,
+      '0.0.0-test',
+      createLogger({ role: 'worker', level: 'warn', write: (line) => logLines.push(line) }),
+      execution,
+    ),
+  }
+}
+
+/** One pass of the nightly checks at `at`, composed as `runWorker` composes it. */
+async function checkPass(at: number, execution = EXECUTION): Promise<string | undefined> {
+  const task = WORKER_TASKS.find((t) => t.name === 'backups.scheduled_checks')
+  if (task === undefined) throw new Error('the worker has no task backups.scheduled_checks')
+  const { clock, observation } = observationAt(at, execution)
+  return task.run({
+    store: storeOf(db, 'exdb_worker'),
+    runtime: { clock },
+    observation,
+  } as never)
 }
 
 async function openFindings(clusterId: string): Promise<string[]> {
@@ -2698,5 +2753,169 @@ describe("the worker's dispatch re-check", () => {
     }
     // A kind outside the list is not re-checked here (its own apply checks hold).
     expect(await decide('registry.test')).toEqual([])
+  })
+})
+
+describe('the nightly check of new backups (architecture.md §6)', () => {
+  const DAY = 86_400_000
+  const HOUR = 3_600_000
+  /** The last night that is over: 01:00 UTC of a day whose 05:00 has passed. */
+  const night = Math.floor((systemClock.nowMs() - 5 * HOUR) / DAY) * DAY + HOUR
+
+  const systemChecks = async (clusterId: string) => {
+    const { rows } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT o.operation_id AS id, o.state FROM operations.operations o
+           JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
+          WHERE o.kind = 'backup.verify' AND o.actor_kind = 'system'
+            AND b.body::jsonb #>> '{content,clusterId}' = $1 ORDER BY o.created_at`,
+        [clusterId],
+      ),
+    )
+    return rows as { id: string; state: string }[]
+  }
+  const only = async (w: World) =>
+    (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)).body.backups[0]
+  /** The backup becomes one of this night, made at `madeAt`. */
+  const madeAt = (backupId: string, at: number) =>
+    db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE backups.catalog SET started_at = $2, finished_at = $2::timestamptz + interval '1 minute'
+          WHERE backup_id = $1`,
+        [backupId, new Date(at).toISOString()],
+      )
+    })
+  const aged = (hours: number) =>
+    db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE operations.operations SET created_at = created_at - make_interval(hours => $1)
+          WHERE kind = 'backup.verify' AND actor_kind = 'system'`,
+        [hours],
+      )
+    })
+  const ready = async () => {
+    const world = await setup('nonprod')
+    await scheduleOnly(world.w)
+    await adopt(world.w)
+    await refresh(world.w)
+    return world
+  }
+
+  it('checks a backup nobody has checked, once, at night, where runs are activated', async () => {
+    const { w, node, host } = await ready()
+    expect(await checkPass(night + 5 * HOUR)).toBe('none_due')
+    expect(await checkPass(night, { ...EXECUTION, backups: 'disabled' })).toBe('none_due')
+    expect(await systemChecks(w.clusterId)).toEqual([])
+
+    expect(await checkPass(night)).toBeUndefined()
+    // It waits for the worker; the next pass starts no second one.
+    expect(await checkPass(night)).toBe('none_due')
+    await aged(30)
+    expect(await checkPass(night)).toBe('refused')
+    expect(await systemChecks(w.clusterId)).toMatchObject([{ state: 'queued' }])
+    await drive()
+    expect(await systemChecks(w.clusterId)).toMatchObject([{ state: 'succeeded' }])
+    expect((await only(w)).verification.state).toBe('passed')
+    expect((await only(w)).latestCheck).toMatchObject({ state: 'passed' })
+    expect(await checkPass(night)).toBe('none_due')
+    expect(host.calls.filter((c) => c === 'backup.verify@1')).toHaveLength(1)
+    await node.stop()
+  })
+
+  it('keeps away from the time of a backup, and is stopped when that time comes', async () => {
+    const { w, node, host } = await ready()
+    const { id } = await only(w)
+    await madeAt(id, night - DAY + 20 * 60_000)
+    expect(await checkPass(night)).toBe('refused')
+    expect(await systemChecks(w.clusterId)).toEqual([])
+
+    // The next backup is due an hour and a half after the start; by now that is long over.
+    await madeAt(id, night - DAY + 90 * 60_000)
+    host.verifyHangs = true
+    expect(await checkPass(night)).toBeUndefined()
+    await drive()
+    const [stopped] = await systemChecks(w.clusterId)
+    expect(stopped?.state).toBe('verification_failed')
+    expect((await errorDetail(stopped?.id ?? ''))?.['reason']).toBe('gave_way')
+    // That says nothing about the backup: it is still unchecked, and no fault is reported.
+    expect((await only(w)).verification.state).toBe('pending')
+    expect((await only(w)).latestCheck).toMatchObject({ state: 'not_finished', reason: 'gave_way' })
+
+    // It is tried again after an hour, three times at most; then somebody hears of it.
+    host.verifyHangs = false
+    host.canceled = false
+    host.verifyErrors = null
+    for (const tries of [2, 3]) {
+      expect(await checkPass(night)).toBe('none_due')
+      await aged(30)
+      await madeAt(id, night - DAY + 5 * HOUR)
+      expect(await checkPass(night)).toBeUndefined()
+      await drive()
+      expect(await systemChecks(w.clusterId)).toHaveLength(tries)
+    }
+    await aged(30)
+    expect(await checkPass(night)).toBe('none_due')
+    await madeAt(id, systemClock.nowMs() - 3 * DAY)
+    await findingsPass()
+    expect(await openFindings(w.clusterId)).not.toContain('backup_check_overdue')
+    await findingsPass(EXECUTION)
+    expect(await openFindings(w.clusterId)).toContain('backup_check_overdue')
+    host.verifyErrors = 0
+    await verifyBackup(w.clusterId, id)
+    await findingsPass(EXECUTION)
+    expect(await openFindings(w.clusterId)).not.toContain('backup_check_overdue')
+    await node.stop()
+  })
+
+  it('gives way to an operation on the same backups, and to no other', async () => {
+    const { w, node, host } = await ready()
+    const { id, repositoryId } = await only(w)
+    await planAndApply(`/api/v1/backup-repositories/${repositoryId}/ownership`, {
+      to: 'adopted_runs',
+      acknowledge: { hostConfigurationUnchanged: true },
+    })
+    const kind = kinds.find((k) => k.kind === 'backup.verify') as unknown as { d: object }
+    const deps = kind.d
+    kind.d = { ...deps, statusPollMs: 100 }
+    try {
+      host.verifyHangs = true
+      expect(await checkPass(night)).toBeUndefined()
+      const checking = drive()
+      // A second lane of the worker: a refresh does not touch the check.
+      await vi.waitFor(() => expect(host.calls).toContain('run.status@1'), 10_000)
+      expect((await refresh(w)).state).toBe('succeeded')
+      expect(await systemChecks(w.clusterId)).toMatchObject([{ state: 'verifying' }])
+      const { operation } = await planAndApply(`/api/v1/clusters/${w.clusterId}/backup-runs`, {
+        repositoryId,
+        kind: 'incremental',
+      })
+      await checking
+      await drive()
+      expect((await view(operation.id)).state).toBe('succeeded')
+      const [check] = await systemChecks(w.clusterId)
+      expect((await errorDetail(check?.id ?? ''))?.['reason']).toBe('gave_way')
+      const checked = (
+        await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+      ).body.backups.find((b: { id: string }) => b.id === id)
+      expect(checked.verification.state).toBe('pending')
+      await findingsPass(EXECUTION)
+      expect(await openFindings(w.clusterId)).not.toContain('backup_check_failed')
+    } finally {
+      kind.d = deps
+    }
+    await node.stop()
+  })
+
+  it('reports a backup whose newest check failed', async () => {
+    const { w, node, host } = await ready()
+    host.verifyErrors = 2
+    expect(await checkPass(night)).toBeUndefined()
+    await drive()
+    expect((await only(w)).verification.state).toBe('failed')
+    await findingsPass(EXECUTION)
+    expect(await openFindings(w.clusterId)).toContain('backup_check_failed')
+    await node.stop()
   })
 })

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (maturation workstream STAB, 2026-12-05); nothing here is built; the owner decides [OD-83](../../00-product/open-decisions.md#od-83-worker-concurrency-lanes) and [OD-84](../../00-product/open-decisions.md#od-84-retention-of-system-refresh-operations) |
+| Status | **Proposed** (maturation workstream STAB, 2026-12-05); built is only the lane for backup checks (see the end); the owner decides [OD-83](../../00-product/open-decisions.md#od-83-worker-concurrency-lanes) and [OD-84](../../00-product/open-decisions.md#od-84-retention-of-system-refresh-operations) |
 | Date | 2026-12-05 |
 | Builds on | [`operations-engine.md` §4.2](../../02-control-plane/operations-engine.md#42-workers-and-leases), [`data-retention.md`](../../02-control-plane/data-retention.md), OD-73 |
 | Findings | STB-07 and STB-10 of the [stability discovery](../../14-roadmap/maturation/discovery/stability.md) |
@@ -84,6 +84,7 @@ Either way the operation progress read gets a `LIMIT` and a cursor.
 
 | Piece | State |
 |---|---|
-| Lanes | PLANNED (OD-83) |
+| A lane of its own for `backup.verify` | **[DECIDED]** 2026-12-23 under the owner's delegation, built: ExponetDB checks new backups by itself, which can take hours for a large backup and must not hold up a migration. The kind only reads, it is claimed by this lane alone, and its exclusivity domain still keeps backups and restores of the cluster apart. Two lanes hold at most four Control Store connections of the pool's ten |
+| More lanes, other kinds | PLANNED (OD-83) |
 | Retention of system refreshes | PLANNED (OD-84); not built because no retention rule allows deleting these records |
 | `LIMIT` on the progress read | PLANNED |

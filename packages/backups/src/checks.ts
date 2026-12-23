@@ -27,6 +27,13 @@ const OPEN_CHECKS = `SELECT operation_id, state, created_at, updated_at, plan_id
                SELECT operation_id, state, created_at, updated_at, plan_id FROM operations.operations
                 WHERE kind = 'backup.verify' AND state IN ('needs_attention', 'awaiting_approval')`
 
+/**
+ * SQL: nobody knows yet whether the files of catalog row `b` are whole. The catalog also says
+ * `failed` when a check ended without having read the backup, which proves nothing about it.
+ */
+export const UNREAD = `(b.verification_state = 'pending' OR b.verification_state = 'failed' AND NOT EXISTS (
+  SELECT 1 FROM backups.runs v WHERE v.run_id = b.verification_run_id AND (v.outcome ->> 'verifyErrors')::float8 > 0))`
+
 /** The reasons of a check that read the backup and found a problem; any other proves nothing. */
 const FOUND = new Set(['backup_damaged', 'backup_check_failed'])
 

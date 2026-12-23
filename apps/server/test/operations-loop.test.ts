@@ -14,7 +14,11 @@ import type { Runtime } from '../src/composition/runtime.ts'
  */
 const KIND = { kind: 'synthetic.loop' } as unknown as OperationKind
 
-async function world(schema: 'pass' | 'fail') {
+async function world(
+  schema: 'pass' | 'fail',
+  kinds: readonly OperationKind[] = [KIND],
+  claim: (kinds: readonly string[]) => Promise<undefined> = async () => undefined,
+) {
   const readiness = new Readiness(systemClock)
   readiness.register({
     name: 'schema',
@@ -24,9 +28,17 @@ async function world(schema: 'pass' | 'fail') {
   await readiness.evaluate()
   let claims = 0
   const store = {
-    transaction: async () => {
+    transaction: async (_label: string, fn: (tx: unknown) => Promise<unknown>) => {
       claims += 1
-      return undefined
+      let asked: readonly string[] = []
+      // The claim names its kinds in its first statement; no row means nothing to do.
+      await fn({
+        query: async (_name: string, _sql: string, args: readonly unknown[]) => {
+          asked = args[0] as readonly string[]
+          return { rows: [], rowCount: 0 }
+        },
+      })
+      return claim(asked)
     },
   } as unknown as ControlStore
   const lines: string[] = []
@@ -40,7 +52,7 @@ async function world(schema: 'pass' | 'fail') {
     processId: 'prc_01M6DV2NQJDYWP4GXT46DTRK2S',
     readiness,
   } as unknown as RoleServices
-  const loop = operationsLoop(services, runtime, [KIND], async () => [], 5)
+  const loop = operationsLoop(services, runtime, kinds, async () => [], 5)
   return { loop, lines, claims: () => claims }
 }
 
@@ -61,5 +73,29 @@ describe('the operations loop and the schema', () => {
     await new Promise((resolve) => setTimeout(resolve, 60))
     await w.loop.stop()
     expect(w.claims()).toBeGreaterThan(0)
+  })
+  it('a check of a backup that takes long keeps nothing else waiting', async () => {
+    const seen: string[] = []
+    let end: () => void = () => {}
+    const long = new Promise<void>((resolve) => {
+      end = resolve
+    })
+    const w = await world(
+      'pass',
+      [KIND, { kind: 'backup.verify' } as unknown as OperationKind],
+      async (kinds) => {
+        seen.push(kinds.join(','))
+        if (kinds.includes('backup.verify')) await long
+        return undefined
+      },
+    )
+    w.loop.start()
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    // One check at a time, and no lane ever claims what is the other's.
+    expect(seen.filter((k) => k === 'backup.verify')).toHaveLength(1)
+    expect(seen.filter((k) => k === 'synthetic.loop').length).toBeGreaterThan(2)
+    expect(new Set(seen)).toEqual(new Set(['backup.verify', 'synthetic.loop']))
+    end()
+    await w.loop.stop()
   })
 })

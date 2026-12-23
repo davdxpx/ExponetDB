@@ -428,6 +428,7 @@ const CHECK_REASONS = {
   backup_damaged: 'wave9.check.reason.damaged',
   backup_check_failed: 'wave9.check.reason.problem',
   backup_not_read: 'wave9.check.reason.notRead',
+  gave_way: 'wave9.check.reason.gaveWay',
 } as const
 
 /**

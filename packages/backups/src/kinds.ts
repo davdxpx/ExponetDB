@@ -506,6 +506,40 @@ const RUNTIME_MAX_MS: Readonly<Record<string, number>> = {
   reverify: 3_600_000,
 }
 
+/** A failure that passes by itself; a refused or wrong statement does not. */
+function isOutage(error: unknown): boolean {
+  return (
+    error instanceof ControlStoreError &&
+    [
+      'control_store_unavailable',
+      'control_store_serialization_failure',
+      'control_store_timeout',
+    ].includes(error.code)
+  )
+}
+
+/**
+ * Repeats a verification that a Control Store failure interrupted. A verification that ends in an
+ * error waits for a person and holds the cluster meanwhile; these only read, record and discard
+ * again, so nothing is lost by repeating them. Four minutes of pauses, then the error stands. When
+ * the whole store is away the lease ends first, and the next worker verifies.
+ */
+export async function throughOutage<T>(
+  ctx: Pick<ExecutionContext, 'signal'>,
+  verify: () => Promise<T>,
+  pauseMs = 1000,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await verify()
+    } catch (error) {
+      if (!isOutage(error) || attempt >= 9 || ctx.signal.aborted) throw error
+      await sleep(Math.min(pauseMs * 2 ** attempt, 60 * pauseMs), ctx.signal)
+      if (ctx.signal.aborted) throw error
+    }
+  }
+}
+
 const TERMINAL = new Set(['succeeded', 'failed', 'canceled', 'lost', 'not_found'])
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -769,7 +803,10 @@ abstract class RunKind implements OperationKind {
   protected async observe(
     ctx: ExecutionContext,
     c: Body,
-  ): Promise<JsonObject | 'aborted' | 'gone'> {
+    limit: number = this.observeLimit(ctx, c),
+    /** What the system started by itself gives way to what somebody asked for. */
+    yields: boolean = ctx.plan.actor.kind === 'system',
+  ): Promise<JsonObject | 'aborted' | 'gone' | 'wanted'> {
     const runId = c.text('runId')
     const { rows } = await this.d.store.query(
       'backups.kind.run.read',
@@ -780,9 +817,6 @@ abstract class RunKind implements OperationKind {
     const startJobId = row?.textOrNull('start_job_id') ?? null
     const startArgsHash = row?.textOrNull('start_args_hash') ?? null
     if (startJobId === null || startArgsHash === null) return 'gone'
-    const { purpose } = this.start(c)
-    const limit =
-      this.d.observeLimitMs?.(purpose) ?? (RUNTIME_MAX_MS[purpose] ?? 3_600_000) + 10 * 60_000
     const startedAt = row?.dateOrNull('started_at')?.getTime() ?? this.d.clock.nowMs()
     let pause = this.d.statusPollMs ?? 30_000
     for (;;) {
@@ -790,9 +824,94 @@ abstract class RunKind implements OperationKind {
       const status = await this.statusOnce(ctx, runId, startJobId, startArgsHash)
       if (status !== undefined && TERMINAL.has(String(status['state']))) return status
       if (this.d.clock.nowMs() - startedAt > limit) return 'gone'
+      if (yields && (this.#untilPassed(c) || (await this.#othersWait(ctx)))) return 'wanted'
       await sleep(pause, ctx.signal)
-      pause = Math.min(pause * 2, 5 * 60_000)
+      pause = Math.min(pause * 2, yields ? 30_000 : 5 * 60_000)
     }
+  }
+
+  /** The time by which a run of the schedule is over, because the host then has other work. */
+  #untilPassed(c: Body): boolean {
+    const until = c.textOrNull('until')
+    return until !== null && this.d.clock.nowMs() >= Date.parse(until)
+  }
+
+  /** Whether an operation somebody asked for waits for this one to leave the cluster's backups. */
+  async #othersWait(ctx: ExecutionContext): Promise<boolean> {
+    const { rows } = await this.d.store.query(
+      'backups.kind.run.others_wait',
+      `SELECT 1 AS one FROM operations.operations o
+         JOIN operations.operation_events w
+           ON w.event_id = (SELECT max(e.event_id) FROM operations.operation_events e
+                             WHERE e.operation_id = o.operation_id AND e.kind IN ('locks_waiting', 'locks_acquired'))
+        WHERE o.state = 'queued' AND o.actor_kind <> 'system'
+          AND w.kind = 'locks_waiting' AND w.detail ->> 'blockingOperationId' = $1
+        LIMIT 1`,
+      [ctx.operationId],
+    )
+    return rows.length > 0
+  }
+
+  /** Cancels the run and waits for its end; the engine gets 90 seconds, then its unit is killed. */
+  protected async cancelRun(
+    ctx: ExecutionContext,
+    c: Body,
+  ): Promise<JsonObject | 'aborted' | 'gone'> {
+    const canceled = await this.job(ctx, 'run.cancel@1', { runId: c.text('runId') })
+    // Without an answer one more look: the run may have ended, by the cancel or by itself.
+    if (canceled.end !== 'succeeded') {
+      const end = ctx.signal.aborted ? 'aborted' : await this.observe(ctx, c, -1, false)
+      return end === 'wanted' ? 'gone' : end
+    }
+    const { rows } = await this.d.store.query(
+      'backups.kind.run.running_for',
+      `SELECT (extract(epoch FROM clock_timestamp() - started_at) * 1000)::float8 AS ms FROM backups.runs WHERE run_id = $1`,
+      [c.text('runId')],
+    )
+    const end = await this.observe(ctx, c, Number(rows[0]?.json('ms') ?? 0) + 5 * 60_000, false)
+    return end === 'wanted' ? 'gone' : end
+  }
+
+  /**
+   * Whether this operation asked its own run to stop before its limit, for something that waited:
+   * how the run ended then says nothing about the backup. A cancel whose answer was lost
+   * counts, because it may have stopped the run; one the node never got or refused did not, so a
+   * run that ended as failed beside it failed by itself. Read from the records, so that a worker that
+   * takes the verification over sees it too. The engine reports such a run as failed.
+   */
+  protected async gaveWay(
+    ctx: ExecutionContext,
+    c: Body,
+    status: JsonObject | 'gone',
+  ): Promise<boolean> {
+    if (ctx.plan.actor.kind !== 'system') return false
+    if (status !== 'gone' && status['state'] === 'succeeded') return false
+    const { rows } = await this.d.store.query(
+      'backups.kind.run.gave_way',
+      `SELECT j.job_id, j.first_dispatched_at IS NOT NULL AS sent FROM nodes.jobs j JOIN backups.runs r ON r.run_id = $2
+        WHERE j.operation_id = $1 AND j.capability = 'run.cancel@1'
+          AND j.created_at < r.started_at + $3::float8 * interval '1 millisecond'
+        ORDER BY j.created_at`,
+      [ctx.operationId, c.text('runId'), this.observeLimit(ctx, c)],
+    )
+    // Nobody saw the run end.
+    if (status === 'gone') return rows.length > 0
+    // The first one that may have reached the run decides: a later one finds it ended by the first.
+    for (const row of rows) {
+      if (!row.bool('sent')) continue
+      const end = await judgedEnd(this.d, row.text('job_id'), 'run.cancel@1')
+      if (end?.end === 'rejected') continue
+      return !(
+        end?.end === 'succeeded' &&
+        ['already_finished', 'not_found'].includes(String(end.result['state']))
+      )
+    }
+    return false
+  }
+
+  protected observeLimit(_ctx: ExecutionContext, c: Body): number {
+    const { purpose } = this.start(c)
+    return this.d.observeLimitMs?.(purpose) ?? (RUNTIME_MAX_MS[purpose] ?? 3_600_000) + 10 * 60_000
   }
 
   /** One status read; undefined when the node could not be asked. */
@@ -970,7 +1089,10 @@ export class BackupRunKind extends RunKind {
     const c = Body.content(ctx.plan)
     // A run already recorded as succeeded is not asked for again: a retry days later must not
     // fail a good backup because the node is silent or no longer holds the run's record.
-    const status = (await this.succeeded(c.text('runId'))) ?? (await this.observe(ctx, c))
+    // A backup never gives way, whoever started it.
+    const seen =
+      (await this.succeeded(c.text('runId'))) ?? (await this.observe(ctx, c, undefined, false))
+    const status: JsonObject | 'aborted' | 'gone' = seen === 'wanted' ? 'gone' : seen
     if (status === 'aborted') return 'error'
     // On a retry the time to observe is long over: a silent node proves nothing about the run.
     if (status === 'gone') return ctx.verificationRetry === true ? 'error' : 'failed'
@@ -1061,10 +1183,17 @@ export class BackupVerifyKind extends RunKind {
     }
   }
 
-  async verify(ctx: ExecutionContext): Promise<VerificationResult> {
+  verify(ctx: ExecutionContext): Promise<VerificationResult> {
+    return throughOutage(ctx, () => this.#verified(ctx))
+  }
+
+  async #verified(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
-    const status = await this.observe(ctx, c)
+    const seen = await this.observe(ctx, c)
+    const status: JsonObject | 'aborted' | 'gone' =
+      seen === 'wanted' ? await this.cancelRun(ctx, c) : seen
     if (status === 'aborted') return 'error'
+    if (await this.gaveWay(ctx, c, status)) return { outcome: 'failed', reason: 'gave_way' }
     const errors = status === 'gone' ? null : obj(status['outcome'])['verifyErrors']
     const passed = status !== 'gone' && status['state'] === 'succeeded' && errors === 0
     const finished =
@@ -1667,7 +1796,8 @@ abstract class RestoreRunKind extends RunKind {
 
   async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
     const c = Body.content(ctx.plan)
-    const status = await this.observe(ctx, c)
+    const seen = await this.observe(ctx, c, undefined, false)
+    const status: JsonObject | 'aborted' | 'gone' = seen === 'wanted' ? 'gone' : seen
     if (status === 'aborted') return 'error'
     const out = status === 'gone' ? {} : obj(status['outcome'])
     const nodeChecks = (Array.isArray(out['checks']) ? out['checks'] : []).filter(isJsonObject)

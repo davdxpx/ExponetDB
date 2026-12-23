@@ -459,7 +459,11 @@ export async function planBackupRun(
   )
   const open = await tx.query(
     'backups.plans.open_run',
-    `SELECT 1 FROM backups.runs r WHERE r.cluster_id = $1 AND ${RUN_OPEN}`,
+    // A check the system started gives way to this backup, so it refuses nothing.
+    `SELECT 1 FROM backups.runs r WHERE r.cluster_id = $1 AND ${RUN_OPEN}
+        AND NOT EXISTS (SELECT 1 FROM operations.operations s
+                         WHERE s.operation_id = r.operation_id AND s.kind = 'backup.verify'
+                           AND s.actor_kind = 'system' AND s.state IN ('queued', 'running', 'verifying'))`,
     [clusterId],
   )
   if (open.rows.length > 0) throw conflict('run_active')
@@ -851,9 +855,12 @@ export async function planCatalogRefresh(
 export async function planBackupVerify(
   tx: Tx,
   context: BackupPlanContext,
-  actor: RegistryActor,
+  /** A person or client, or `system` for the nightly check. */
+  actor: RegistryActor | 'system',
   clusterId: string,
   backupId: string,
+  /** A check the system starts: it can be stopped, and is by then. */
+  scheduled?: { readonly until: Date | null },
 ): Promise<PlanRecord> {
   const cluster = await liveCluster(tx, clusterId)
   const { rows } = await tx.query(
@@ -873,12 +880,10 @@ export async function planBackupVerify(
   const r = await getRepository(tx, row.text('repository_id'))
   if (r === undefined) throw new BackupError('NOT_FOUND')
   const pgbackrest = r.engine === 'pgbackrest'
-  const { mapping, node } = await nodeFor(
-    tx,
-    clusterId,
-    nowOf(context),
-    pgbackrest ? (RUN_CAPABILITIES['backup.verify'] ?? []) : SNAPSHOT_VERIFY_CAPABILITIES,
-  )
+  const { mapping, node } = await nodeFor(tx, clusterId, nowOf(context), [
+    ...(pgbackrest ? (RUN_CAPABILITIES['backup.verify'] ?? []) : SNAPSHOT_VERIFY_CAPABILITIES),
+    ...(scheduled === undefined ? [] : ['run.cancel@1' as const]),
+  ])
   // Engine text from the catalog: the node takes only its own label or snapshot form.
   if (!(pgbackrest ? PGBACKREST_LABEL : RESTIC_SNAPSHOT).test(row.text('engine_label'))) {
     throw conflict('backup_not_found')
@@ -898,6 +903,7 @@ export async function planBackupVerify(
       nodeId: node.nodeId,
       localName: mapping.localName,
       systemIdentifier: mapping.systemIdentifier,
+      ...(scheduled === undefined ? {} : { until: scheduled.until?.toISOString() ?? null }),
     },
     expectedState: {
       nodeId: node.nodeId,

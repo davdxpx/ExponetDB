@@ -196,7 +196,7 @@ their own ([`../13-integrations/reosa-integration.md`](../13-integrations/reosa-
 |---|---|---|---|
 | Scheduled backup | `standard`, pre-approved by the backup policy | system (scheduler) | policy change is the reviewed step |
 | `backup.run` (manual) | `standard` | human or agent with `backups.run` | non-destructive; exclusivity domain `cluster:<id>:backup` |
-| `backup.verify` | `low` | human or agent | engine verify + checksum + size floor |
+| `backup.verify` | `low` | human, agent or system (every night, §6) | engine verify + checksum + size floor |
 | Retention expiry | `standard`, part of the policy | system | never deletes the last verified backup of a kind; never deletes inside the lock window |
 | Ad-hoc deletion of a backup | `high`, approval | human | refused while it is the newest verified backup or inside the lock window |
 | Repository or policy change | `high` | human with `registry.manage` | shows the effect on RPO, PITR window and retention |
@@ -220,7 +220,7 @@ node is offline or lacks the capability is skipped with the warning
 of one cluster (a refused acceptance, the store) is logged as `backups.system_refresh_failed`,
 never stops the other clusters, and marks the task run failed. The cluster still reads
 `catalog_stale` after 30 minutes without a successful refresh; the worker task
-`backups.findings` (every 5 minutes) computes the drill and scratch findings.
+`backups.findings` (every 5 minutes) computes the drill, scratch and check findings.
 
 ## 6. Backup run outcome
 
@@ -252,6 +252,31 @@ after a reload and for a check somebody else started. While a check of a backup
 is open, another request for the same backup starts nothing: the open operation
 is the answer, decided in the server under a lock per backup. MCP leaves
 `latestCheck` out, because its tool list is close to the size limit.
+
+**[DECIDED]** (2026-12-23) **New backups are checked without anyone asking.** Where
+backup runs are activated ([`adoption.md` §5](./adoption.md#5-activation)), the worker
+task `backups.scheduled_checks` starts `backup.verify` as the system actor for
+backups no check has read yet, in every repository that is neither retired nor `external`:
+
+| Aspect | Rule |
+|---|---|
+| Which backups | those of the last three days, the newest first, and always the newest one of each repository. A backup whose check found a fault is not checked again by itself |
+| When | checks start between 00:00 and 05:00 UTC, one at a time in the whole installation |
+| Not beside a backup | the catalog says at which times of day the host made its backups in the last 40 days, whoever started them. A check starts only when it will be over half an hour before the next such time, judged by how long the last checks of that repository ran (30 minutes when nothing was measured), and is stopped when that time comes. A host whose backups leave no gap that long is checked in the gap there is |
+| Not beside other work on the backups | nothing starts while a backup, check, restore, drill or discard of the cluster is queued or runs, or needs attention |
+| Gives way | a check the system started is canceled (`run.cancel@1`) as soon as an operation of a person or a client waits for the same cluster's backups; it ends with the reason `gave_way`, which says nothing about the backup, and sets no `verification`. It never stops a person's `backup.run` from being planned |
+| Again | a check that gave no result is repeated after an hour, three times at most |
+| Findings | `backup_check_overdue`: a backup has waited more than 48 hours for its check and none newer passed (warning, critical after a week); `backup_check_failed`: the newest backup that a check read has missing or damaged files (critical, also where checks do not run by themselves) |
+
+A check of one backup reads that backup's files and the WAL it needs to become
+consistent, not the WAL between two backups, and it proves no restore. The
+engine run has half the usual share of processor time and disk time
+(`CPUWeight`, `IOWeight`); the second has no effect with every I/O scheduler, so
+it is no fixed limit. A check of a repository in object storage reads over the
+network and hardly touches the disk.
+
+While a check runs, the worker goes on with everything else
+([ADR-0041](../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md)).
 
 **[DECIDED]** (2026-12-22) A logical backup is verified by reading its whole
 snapshot (`backup.verify@2`): every file the engine lists arrives, every stored

@@ -92,8 +92,9 @@ ExponetDB start runs either.
 5. **Check what the record says**: `exponetdb backup list <cluster>` shows
    the protection state with its reasons. A newly adopted repository is
    at best `unproven` until a backup was verified and a drill passed.
-6. **Verify and drill** (when activated, §5): `exponetdb backup verify
-   <cluster> <backup>`, then `exponetdb drill plan <cluster> --repository
+6. **Verify and drill** (when activated, §5): new backups are checked every
+   night by themselves; to check one now, `exponetdb backup verify
+   <cluster> <backup>`. Then `exponetdb drill plan <cluster> --repository
    <id> --selection latest`. Only a passed drill gives a measured RTO.
 
 ## 3. Encryption and the 2026-10-04 advisory
@@ -222,6 +223,11 @@ turned on per installation:
 
 A refused plan or run answers `FEATURE_NOT_ACTIVATED` with the setting's
 name. Catalog refreshes (`backup.list@1`) are reads and need no activation.
+
+`EXPONETDB_BACKUP_EXECUTION` also turns on the nightly check of new backups
+([`architecture.md` §6](./architecture.md#6-backup-run-outcome)), in every
+observed repository. The ownership of a repository has nothing to do with it:
+`adopted_runs` starts no backup and no check by itself.
 
 ## 6. Retiring a repository record
 
