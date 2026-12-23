@@ -206,6 +206,7 @@ export function WaitsForBlock({ operationId }: { readonly operationId: string })
           </p>
           <RunFacts run={run} />
           <p className="m-0 text-sm">{t('changes.waits.free')}</p>
+          <p className="m-0 text-sm text-foreground-light">{t('changes.waits.replan')}</p>
         </>
       )}
     </PlanBlock>

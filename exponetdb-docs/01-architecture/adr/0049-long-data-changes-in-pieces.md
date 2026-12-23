@@ -268,7 +268,7 @@ row stays locked and how much is written at a time.
 - **Continue**: the same approved plan goes on with the next piece. It exists only for a run that
   paused **between** pieces, never after a statement that failed or an outcome that is unknown. Who may apply may continue.
   On production it is offered to persons only. After 24 hours of pause the
-  worker stops the run and frees the database for other migrations. What is left needs a resume plan with its own
+  worker stops the run. Other migrations can be planned again once the rest is resumed or given up. What is left needs a resume plan with its own
   approval, because the approval was given for the state of that day.
 - **Stop**: ends the operation at the last bound as `partially_applied`,
   which is the state a non-transactional migration has today when it breaks
@@ -286,7 +286,7 @@ not affected. Reads, diagnostics and backups go on; a restore into this database
 **What a person sees.** The plan says before the approval: "While this runs or is paused, no other
 migration of this database starts", with the expected duration. An operation that waits
 names the run, its migration, since when it runs or who paused it and why, how
-far it is, and the two ways to free the database (let it finish, or stop it) with a link to
+far it is, and the two ways to free the database (let it finish, or stop it and then resume or give up its migration) with a link to
 each. The page of the run lists what waits for it.
 
 This is strict on purpose. A schema change between two pieces could drop the

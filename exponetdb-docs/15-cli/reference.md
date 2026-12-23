@@ -2492,7 +2492,7 @@ Runs: against the server; effect: mutation; action: `operation.continue`; output
 
 Stop a data change that runs in pieces for good, after the piece at work.
 
-Finished pieces stay committed and the database is free for other changes. `migration resume` plans the rest, `migration resume --give-up` ends it.
+Finished pieces stay committed. `migration resume` plans the rest, `migration resume --give-up` ends the migration; until one of them is applied, no other migration of this database can be planned.
 
 ```text
 exponetdb operation stop <operation>

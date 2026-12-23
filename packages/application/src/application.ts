@@ -2999,7 +2999,7 @@ export class Application {
       const subject = subjectOf(plan)
       await this.#authorize(tx, action, caller, { kind: 'plan', subject }, plan.kind)
       const actor = actorFor(caller, action)
-      const person = actor.kind === 'human' && (actor.client === 'web' || actor.client === 'cli')
+      const person = caller.kind === 'session' || (actor.kind === 'human' && actor.client === 'cli')
       if (wish === 'continue' && !person && subject.tier !== 'nonprod') {
         throw new AuthError('PERMISSION_DENIED')
       }

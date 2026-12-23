@@ -100,12 +100,14 @@ describe('operation show: a data change in pieces', () => {
     ])
   })
 
-  it('tells the one that waits which migration runs and that only a stop frees the database', () => {
+  it('tells the one that waits which migration runs and how it can be ended early', () => {
     const shown = text(
       waitsForRunBlocks(inPieces({ state: 'waiting', waitsFor: ['schema_locked'] })),
     )
     expect(shown).toContain(`It waits for ${ID}, which runs 01M61YZHRC4XMS29N5NTJ2HK8A_fill-region`)
-    expect(shown).toContain(`exponetdb operation stop ${ID}. A pause does not free it.`)
+    expect(shown).toContain(
+      `exponetdb operation stop ${ID}, then resume its migration or give it up.`,
+    )
     expect(waitsForRunBlocks(inPieces(undefined))).toEqual([])
   })
 })

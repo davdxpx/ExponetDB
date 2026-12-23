@@ -226,7 +226,9 @@ export const changesMessages = {
   'changes.waits.runs': 'It runs in pieces:',
   'changes.waits.since': 'Requested',
   'changes.waits.free':
-    'To free the database, open that operation and stop it. A pause does not free it.',
+    'To end it early, open that operation and stop it, then resume its migration or give it up: until then no other migration of this database can be planned. A pause does not free the database.',
+  'changes.waits.replan':
+    'If this operation is a migration, it has to be planned again afterwards, because its plan is bound to the state before that change.',
   'changes.pause.button': 'Pause',
   'changes.pause.title': 'Pause this change?',
   'changes.pause.description':
@@ -242,7 +244,7 @@ export const changesMessages = {
   'changes.stop.button': 'Stop',
   'changes.stop.title': 'Stop this change for good?',
   'changes.stop.description':
-    'The piece at work finishes first. Finished pieces stay and are not undone, and other changes of this database can start. The rest needs a new plan: resume it or give the migration up.',
+    'The piece at work finishes first. Finished pieces stay and are not undone. The rest needs a new plan: resume the migration or give it up. Until then no other migration of this database can be planned.',
   'changes.stop.action': 'Stop change',
   'changes.stop.done': 'Operation {id} stops after the piece at work.',
   // The promotion view.

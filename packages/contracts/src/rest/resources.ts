@@ -1679,7 +1679,7 @@ const PIECE_WAITS = [
   'schema_locked',
 ] as const
 
-/** ADR-0049, additive: how far a data change in pieces is, and how to free the database. Not in MCP. */
+/** ADR-0049, additive: how far a data change in pieces is, and what waits for it. Not in MCP. */
 export const OperationRunSchema = z
   .object({
     state: z.enum(['running', 'waiting', 'paused', 'stopping']).meta({

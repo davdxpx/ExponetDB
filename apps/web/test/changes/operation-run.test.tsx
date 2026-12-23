@@ -191,7 +191,7 @@ describe('an operation that waits for a run in pieces', () => {
       `/changes/operations/${OP2}`,
     )
     expect(box).toHaveTextContent('Paused by human #3')
-    expect(box).toHaveTextContent('open that operation and stop it. A pause does not free it.')
+    expect(box).toHaveTextContent('then resume its migration or give it up')
     // The run belongs to the other operation: nothing of it is steered from here.
     expect(actions()).toEqual(['Cancel operation'])
     expect(await axeViolations(frame)).toEqual([])
@@ -216,7 +216,7 @@ describe('an operation that waits for a run in pieces', () => {
   it('says nothing about pieces when the other operation has none', async () => {
     await open(waits, operationFor(OP2, { state: 'running', approvalUrl: null }))
     await waitFor(() => expect(block('waits-for')).not.toBeNull())
-    expect(block('waits-for')).not.toHaveTextContent('A pause does not free it')
+    expect(block('waits-for')).not.toHaveTextContent('A pause does not free')
   })
 
   it('marks hidden characters in the name of the migration', async () => {

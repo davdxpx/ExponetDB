@@ -538,7 +538,9 @@ export function waitsForRunBlocks(blocker: Operation): Block[] {
       lines: [
         `It waits for ${blocker.id}${names.length === 0 ? '' : `, which runs ${names.join(', ')}`} (requested at ${blocker.createdAt}).`,
         ...runFacts(blocker.run),
-        `To free the database, stop that run: exponetdb operation stop ${blocker.id}. A pause does not free it.`,
+        `To end it early: exponetdb operation stop ${blocker.id}, then resume its migration or give it up.`,
+        'Until then no other migration of this database can be planned. A pause does not free it.',
+        'A migration that waits has to be planned again afterwards: its plan is bound to the state before.',
       ],
       tone: 'warn',
     },
