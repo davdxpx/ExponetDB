@@ -24,8 +24,8 @@ All drills run in throwaway containers or on throwaway test runners, never on a 
   before or after one exact statement, or show an expired certificate.
 - **The object storage of the backup drills is a stand-in** that speaks the part of S3 that pgBackRest
   uses. pgBackRest, PostgreSQL and the node helper are real. The helper runs without systemd there.
-- **The last two groups test the agent without a host**: against a stand-in gateway, and its journal
-  alone. The host scenarios before them run the real agent under systemd.
+- **The groups of the agent alone run without a host**: against a stand-in gateway, or only its journal.
+  The host scenarios run the real agent under systemd.
 
 After a drill that ended "not applied", another change must go through: nothing may stay blocked.
 
@@ -234,3 +234,25 @@ until it is explained: it is never repeated until it is green, and never switche
   clock from the test; its connection is tested with certificates that are not valid now, which is what a
   wrong clock sees.
 - A state directory copied to another host is not detected ([`enrollment.md` §6](../07-node-agent/enrollment.md#6-edge-cases)).
+
+## 5. Other nightly runs
+
+**Old and new versions together.** The server is updated by itself and an agent by hand, so a host runs an
+older agent for a while, and after a way back the server is the older one. Every night the scenarios of
+`apps/server/test/host` run three more times, with systemd: this commit with the agents of the two
+newest agent releases, and the newest server release with the agent of this commit. The scenarios are
+those of the server's side, so the last pair runs the ones that release had. `tooling/dev/mixed-versions.sh` makes such a checkout from the release tags.
+A scenario may expect less of an older agent only where that agent has no way to say something, up to a
+named version, and then it checks that nothing is claimed (`EXDB_NODE_AGENT_RELEASE` is set for it). Not in this run:
+`agent-capabilities.host.test.ts`, and updating an agent in place.
+
+**PostgreSQL servers that start late.** The switchover lab (`agent/node/internal/replica`) runs with every
+server up 3 s later than usual, in PostgreSQL 16, 17 and 18. That shows time limits that are too short, and steps
+that go on beside a start that is still under way. The time passes before the server writes its lock
+file, so a server that is there but does not answer yet is not what this run shows. `tooling/dev/slow-postgres.sh` does that for
+any command; nothing outside of it sees the difference. The databases are real; the service manager is `pg_ctl`.
+
+```bash
+tooling/dev/mixed-versions.sh old-agent 1 /srv/mixed   # run what it prints, bun install there, then a host scenario
+cd agent/node && sudo ../../tooling/dev/slow-postgres.sh 3 go test -tags pglab -run TestPglab ./internal/replica
+```

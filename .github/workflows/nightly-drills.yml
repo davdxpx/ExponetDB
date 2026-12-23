@@ -24,6 +24,9 @@ on:
       - agent/node/internal/agent/**
       - agent/node/internal/journal/**
       - agent/node/internal/testdisk/**
+      - agent/node/internal/replica/**
+      - tooling/dev/mixed-versions.sh
+      - tooling/dev/slow-postgres.sh
 
 permissions:
   contents: read
@@ -207,6 +210,128 @@ jobs:
           sudo -E env "PATH=$PATH" "EXDB_TEST_PG_URL=$EXDB_TEST_PG_URL" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
             EXDB_NODE_E2E_AGENT_USER=exdbagent "EXDB_LAB_RUN_DIR=$RUNNER_TEMP/lab-runs" \
             bun run test:host "test/host/$SCENARIO.host.test.ts"
+
+      - name: Run record
+        if: always()
+        run: sudo cat "$RUNNER_TEMP"/lab-runs/*.json || echo "no run record written"
+
+  slow-servers:
+    # The switchover lab of ci.yml, with every PostgreSQL server up 3 s later than usual: a time limit
+    # that is too short for that fails here and not on a loaded host.
+    name: Drills switchover with servers that start late
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: agent/node/go.mod
+          cache: false
+
+      - name: PostgreSQL 16, 17 and 18 from PGDG
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -q postgresql-16 postgresql-17 postgresql-18
+
+      - name: Switchovers and new major versions, each server 3 s late
+        working-directory: agent/node
+        run: |
+          sudo -E env "PATH=$PATH" EXDB_REPLICA_ROUNDS=12 ../../tooling/dev/slow-postgres.sh 3 \
+            go test -tags pglab -count=1 -parallel 8 -timeout 50m -run TestPglab ./internal/replica
+
+  mixed-versions:
+    # A host keeps its agent when the server is updated, and the other way round.
+    name: Drills mixed versions (${{ matrix.mix }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        mix:
+          - old-agent 1
+          - old-agent 2
+          - old-server 1
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          # The releases are read from their tags.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: agent/node/go.mod
+          cache: false
+
+      - name: PostgreSQL 17 from PGDG
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -q postgresql-17
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24.22.1
+
+      - name: Start PostgreSQL 17 for the Control Store
+        run: |
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
+            -p 127.0.0.1:15432:5432 \
+            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+            -c max_connections=400
+          for _ in $(seq 1 90); do
+            docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
+            sleep 1
+          done
+          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:15432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
+
+      # Download cache only; --frozen-lockfile verifies every package.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
+      - name: Put the two versions together
+        env:
+          MIX: ${{ matrix.mix }}
+        run: |
+          read -r side nth <<<"$MIX"
+          mixed="$(tooling/dev/mixed-versions.sh "$side" "$nth" "$RUNNER_TEMP/mixed")"
+          printf '%s\n' "$mixed" | tee "$RUNNER_TEMP/mixed.env"
+          cd "$RUNNER_TEMP/mixed"
+          bun install --frozen-lockfile
+
+      # The scenarios recreate the cluster with their own release's script and expect the same one.
+      - name: Disposable cluster
+        run: |
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin exdbagent
+          sudo EXDB_NODE_PG_VERSIONS=17 EXDB_NODE_AGENT_USER="root exdbagent" "$RUNNER_TEMP/mixed/tooling/dev/node-clusters.sh" "$RUNNER_TEMP/exdb-node" | tee "$RUNNER_TEMP/clusters.env"
+
+      - name: Every host scenario, one after the other
+        run: |
+          eval "$(cat "$RUNNER_TEMP/clusters.env" "$RUNNER_TEMP/mixed.env")"
+          test -d /run/systemd/system
+          cd "$RUNNER_TEMP/mixed/apps/server"
+          failed=""
+          for scenario in test/host/*.host.test.ts; do
+            sudo -E env "PATH=$PATH" "EXDB_TEST_PG_URL=$EXDB_TEST_PG_URL" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
+              EXDB_NODE_E2E_AGENT_USER=exdbagent "EXDB_LAB_RUN_DIR=$RUNNER_TEMP/lab-runs" \
+              ${EXDB_NODE_AGENT_RELEASE:+"EXDB_NODE_AGENT_RELEASE=$EXDB_NODE_AGENT_RELEASE"} \
+              bun run test:host "$scenario" || failed="$failed $scenario"
+          done
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
 
       - name: Run record
         if: always()
