@@ -41,7 +41,7 @@ import (
 // that cannot be trusted stops every change until the operator resolves it
 // (node-runbook.md §7); nothing is guessed.
 const (
-	pairRecordName = "tls-install.json"
+	PairRecordName = "tls-install.json"
 	// PairRecordSchema is the schema of the installation record.
 	PairRecordSchema = "exponetdb.helper-tls-install/v1"
 	maxPairRecord    = 16 * 1024
@@ -245,7 +245,7 @@ func (h *Helper) stateDirectory() string {
 	return ""
 }
 
-func (h *Helper) recordPath() string { return filepath.Join(h.stateDirectory(), pairRecordName) }
+func (h *Helper) recordPath() string { return filepath.Join(h.stateDirectory(), PairRecordName) }
 
 func (h *Helper) corruptRecord(reason string) *pairBlocked {
 	return &pairBlocked{corrupt: true, detail: fmt.Sprintf(
@@ -280,7 +280,7 @@ func writePairRecord(dir *fsafe.Dir, o fsafe.Owner, r *pairRecord) error {
 	if err != nil {
 		return err
 	}
-	return dir.Install(pairRecordName, data, fsafe.Owner{UID: o.UID, GID: o.GID, Mode: 0o600})
+	return dir.Install(PairRecordName, data, fsafe.Owner{UID: o.UID, GID: o.GID, Mode: 0o600})
 }
 
 // pairSettled is what settling found: the record (nil without one), its
@@ -313,8 +313,8 @@ func (h *Helper) settlePair() (pairSettled, *pairBlocked) {
 			"; every change is refused until the operator resolves it (node-runbook.md §7)"}
 	}
 	defer dir.Close()
-	_ = dir.RemoveTemporaries(pairRecordName) // a record write a crash cut short
-	data, st, err := dir.ReadFile(pairRecordName, maxPairRecord)
+	_ = dir.RemoveTemporaries(PairRecordName) // a record write a crash cut short
+	data, st, err := dir.ReadFile(PairRecordName, maxPairRecord)
 	if errors.Is(err, fsafe.ErrNotExist) {
 		return pairSettled{}, nil
 	}
@@ -338,7 +338,7 @@ func (h *Helper) settlePair() (pairSettled, *pairBlocked) {
 	}
 	// A settled record has done its work; one whose removal fails is
 	// settled already and stops nothing (the next installation replaces it).
-	_ = dir.Remove(pairRecordName)
+	_ = dir.Remove(PairRecordName)
 	return out, nil
 }
 
