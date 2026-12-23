@@ -230,7 +230,8 @@ again:
   that the archive holds the history file and the WAL segment of every change
   on the way, and starts nothing otherwise. When WAL before the change is missing,
   the replay never reaches the wanted timeline: the script stops the cluster and
-  says so. WAL missing after the change ends the replay early: compare the
+  says so. If it cannot read the timeline any more, it says that and leaves the
+  cluster running. WAL missing after the change ends the replay early: compare the
   position it prints.
 - `TIMELINE=<number>` of the backup itself: the history before the change, or
   a server that never changed while a copy archived into the repository too.
