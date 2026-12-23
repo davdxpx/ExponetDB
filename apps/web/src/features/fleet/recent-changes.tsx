@@ -27,6 +27,7 @@ import { recentChangesQuery } from './keys.ts'
 import { OPERATIONS_PATH } from './links.ts'
 import { kindWords } from './operation-words.ts'
 import { SectionHeading } from './section-heading.tsx'
+import { useSettled } from './settled.ts'
 
 /** Each state has a shape of its own, so the color is never the only signal. */
 const MARKS: Readonly<Record<string, readonly [LucideIcon, string]>> = {
@@ -47,6 +48,7 @@ const UNKNOWN_MARK = [CircleHelp, 'bg-surface-200 text-foreground-light'] as con
 export function RecentChanges(): ReactNode {
   const { client } = useApi()
   const recent = useQuery(recentChangesQuery(client))
+  const settled = useSettled(recent)
   return (
     <section aria-labelledby="fleet-recent" className="flex min-w-0 flex-col gap-3">
       <SectionHeading
@@ -56,7 +58,7 @@ export function RecentChanges(): ReactNode {
         link={t('fleet.recent.all')}
       />
       <ReadableView
-        readable={toReadable(recent)}
+        readable={toReadable(settled)}
         what={t('fleet.recent.what')}
         onRetry={() => void recent.refetch()}
         onRefresh={() => void recent.refetch()}

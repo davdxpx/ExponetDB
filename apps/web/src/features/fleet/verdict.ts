@@ -1,5 +1,5 @@
 import type { BackupOverview, Fleet, InstallationHealth } from '@exponetdb/sdk/operations'
-import { formatCount, type Readable } from '@exponetdb/ui-patterns'
+import type { Readable } from '@exponetdb/ui-patterns'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { inlineName } from '../consent/inline-name.ts'
 import { APPROVALS_PATH, FINDINGS_PATH, OPERATIONS_PATH } from './links.ts'
@@ -11,7 +11,7 @@ import { partStale } from './model.ts'
  *
  * "All right" is said only when every area was measured now and every one of them is good
  * (C-28). An area that failed to load, is not permitted, is old or was counted only in part is
- * `unknown`, never good; a deliberate suspension is not a problem. Nothing here decides anything:
+ * `unknown`, never good. Nothing here decides anything:
  * the counts and states are the server's.
  */
 export type Level = 'problem' | 'attention' | 'unknown' | 'loading' | 'ok'
@@ -130,13 +130,7 @@ function databases(fleet: Readable<Fleet>, now: number): Check {
   const { targets } = fleet.value
   const by = targets.byHealth
   const at = (state: string) => `/targets?health=${state}`
-  const good =
-    by.suspended > 0
-      ? t('verdict.databases.okSuspended', {
-          healthy: formatCount(by.healthy),
-          suspended: formatCount(by.suspended),
-        })
-      : t('verdict.databases.ok', { count: targets.total })
+  const good = t('verdict.databases.ok', { count: targets.total })
   return judged(
     'databases',
     { state: fleet.state, observedAt: targets.observedAt },
@@ -147,15 +141,9 @@ function databases(fleet: Readable<Fleet>, now: number): Check {
       // The count holds databases with an old sample and with none; the list has a filter for
       // each, so the link sorts instead: whichever they are, they are near the top.
       ...counted('unknown', 'verdict.databases.unknown', by.unknown, '/targets?sort=health'),
-      // Nothing is left that works: not a fault by itself, but not "good" either.
-      ...(by.healthy === 0
-        ? counted(
-            'attention',
-            'verdict.databases.allSuspended',
-            by.suspended === targets.total ? by.suspended : 0,
-            at('suspended'),
-          )
-        : []),
+      // The list cannot tell a deliberate suspension from the system's own after a wrong identity,
+      // and a suspended database takes no change either way.
+      ...counted('attention', 'verdict.databases.suspended', by.suspended, at('suspended')),
       ...(targets.lowerBound
         ? [{ level: 'unknown' as const, text: t('verdict.partly'), href: '/targets', count: 1 }]
         : []),
@@ -340,6 +328,18 @@ const REASONS: Readonly<Record<string, MessageKey>> = {
   installation_missing: 'component.reason.installation',
   installation_mismatch: 'component.reason.installation',
   checkpoint_copies_unreadable: 'component.reason.checkpoint_copies_unreadable',
+  anchor_missing: 'component.reason.chain_broken',
+  checkpoint_mismatch: 'component.reason.chain_broken',
+  sequence_gap: 'component.reason.chain_broken',
+  prev_hash_mismatch: 'component.reason.chain_broken',
+  not_canonical: 'component.reason.chain_broken',
+  invalid_event: 'component.reason.chain_broken',
+  columns_mismatch: 'component.reason.chain_broken',
+  hash_mismatch: 'component.reason.chain_broken',
+  checkpoint_copy_missing: 'component.reason.chain_broken',
+  check_timeout: 'component.reason.check_unanswered',
+  check_error: 'component.reason.check_unanswered',
+  not_evaluated: 'component.reason.check_unanswered',
   lease_lost: 'component.reason.task_interrupted',
   task_failed: 'component.reason.task_interrupted',
   never_registered: 'component.reason.never_registered',
@@ -358,15 +358,31 @@ const BROKEN: ReadonlySet<string> = new Set([
   'ingest_refused',
 ])
 
-/** With one of these the check of the audit log did not finish; it did not find anything. */
-const UNFINISHED = ['checkpoint_copies_unreadable', 'lease_lost', 'task_failed'] as const
+/** With one of these a check of the audit log did not finish; it did not find anything. */
+const UNFINISHED: ReadonlySet<string> = new Set([
+  'checkpoint_copies_unreadable',
+  'lease_lost',
+  'task_failed',
+])
+/** Reasons of the audit log that say nothing about what a check found. */
+const NOT_A_RESULT = /^(no_checkpoint|checkpoint_stale|export_\w+|\w+_verification_not_recorded)$/
 
-/** The reasons of a part, with a check that did not finish named so instead of failed. */
+/**
+ * The reasons of a part, with a check that did not finish named so instead of failed. The server
+ * sends the reasons of both checks in one list, so this holds only where every failed check has
+ * such a reason and no other reason is there: one that may be a finding keeps the word "failed".
+ */
 function honestReasons(reasons: readonly string[]): readonly string[] {
-  return UNFINISHED.some((reason) => reasons.includes(reason))
-    ? reasons.map((reason) =>
-        reason.endsWith('_verification_failed') ? 'verification_unfinished' : reason,
-      )
+  const failed = reasons.filter((reason) => reason.endsWith('_verification_failed'))
+  const rest = reasons.filter(
+    (reason) => !reason.endsWith('_verification_failed') && !NOT_A_RESULT.test(reason),
+  )
+  const unfinished =
+    failed.length > 0 &&
+    rest.length >= failed.length &&
+    rest.every((reason) => UNFINISHED.has(reason))
+  return unfinished
+    ? reasons.map((reason) => (failed.includes(reason) ? 'verification_unfinished' : reason))
     : reasons
 }
 

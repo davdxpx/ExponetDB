@@ -4958,7 +4958,7 @@ export interface Operations {
   }
   listOperations: {
     readonly params: Record<string, never>
-    readonly query: { readonly actor?: "self" | "any" | "people"; readonly client?: string; readonly cursor?: string; readonly kind?: string; readonly limit?: number; readonly planId?: string; readonly state?: OperationState; readonly target?: string }
+    readonly query: { readonly actor?: "self" | "any"; readonly client?: string; readonly cursor?: string; readonly kind?: string; readonly limit?: number; readonly planId?: string; readonly routine?: "exclude"; readonly state?: OperationState; readonly target?: string }
     readonly body: never
     readonly response: {
       readonly items: readonly OperationRead[]

@@ -161,6 +161,7 @@ import {
   isJsonObject,
   type JsonObject,
   type JsonValue,
+  newId,
   type OAuthClientId,
   type OperationId,
   type RequestId,
@@ -1327,37 +1328,46 @@ export class Application {
         [FLEET_OPERATION_SCAN + 1],
       )
       await count(open.rows)
-      // What a person started and what did not end well, or does not move. A worker renews its
-      // lease on the row while it verifies, so the start of the check is read from the events. An
-      // operation that a recovery closed ends the same way; its event names the recovery.
+      // What did not end well, or does not move. The regular backup list read is left out: one per
+      // cluster every five minutes would drown the rest, and its result shows as protection. The
+      // start of a state is its transition event: a worker renews its lease on the row while it
+      // verifies, and a takeover writes an event of another kind. An operation that a recovery
+      // closed ends the same way as one that failed; its event names the recovery. Ended ones are
+      // found through the primary key (ids carry the time an operation was made), open ones
+      // through the index of claimable operations.
+      const madeSince = newId(
+        'op',
+        this.#d.policy.clock.nowMs() - FLEET_MADE_MS,
+        (size) => new Uint8Array(size),
+      )
       const loose = await tx.query(
         'application.fleet.loose_operations',
-        `SELECT o.operation_id, o.kind, o.plan_id,
-                CASE o.state
-                  WHEN 'needs_reconciliation' THEN 'needs_reconciliation'
-                  WHEN 'failed' THEN 'failed_recently'
-                  WHEN 'verification_failed' THEN 'verification_failed_recently'
-                  ELSE 'slow'
-                END AS counter,
+        `SELECT o.operation_id, o.kind, o.plan_id, o.counter,
                 replace(b.body, '\\u0000', '\\ufffd')::jsonb -> 'subject' AS subject
-           FROM operations.operations o
+           FROM (SELECT operation_id, kind, plan_id, actor_kind,
+                        CASE state WHEN 'needs_reconciliation' THEN state ELSE 'slow' END AS counter
+                   FROM operations.operations q
+                  WHERE state = 'needs_reconciliation'
+                     OR (state IN ('queued', 'verifying') AND NOT EXISTS (
+                          SELECT 1 FROM operations.operation_events e
+                           WHERE e.operation_id = q.operation_id AND e.to_state = q.state
+                             AND e.kind IN ('created', 'transition')
+                             AND e.at >= clock_timestamp() - $2 * interval '1 second'))
+                 UNION ALL
+                 SELECT operation_id, kind, plan_id, actor_kind, state || '_recently'
+                   FROM operations.operations q
+                  WHERE operation_id >= $4
+                    AND state IN ('failed', 'verification_failed')
+                    AND updated_at >= clock_timestamp() - $3 * interval '1 second'
+                    AND NOT EXISTS (
+                          SELECT 1 FROM operations.operation_events e
+                           WHERE e.operation_id = q.operation_id AND e.to_state = q.state
+                             AND e.detail ? 'supersededBy')) o
            LEFT JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
-          WHERE o.actor_kind <> 'system'
-            AND (o.state = 'needs_reconciliation'
-              OR (o.state = 'queued' AND o.updated_at < clock_timestamp() - $2 * interval '1 second')
-              OR (o.state = 'verifying' AND NOT EXISTS (
-                    SELECT 1 FROM operations.operation_events e
-                     WHERE e.operation_id = o.operation_id AND e.to_state = 'verifying'
-                       AND e.at >= clock_timestamp() - $2 * interval '1 second'))
-              OR (o.state IN ('failed', 'verification_failed')
-                  AND o.updated_at >= clock_timestamp() - $3 * interval '1 second'
-                  AND NOT EXISTS (
-                    SELECT 1 FROM operations.operation_events e
-                     WHERE e.operation_id = o.operation_id AND e.to_state = o.state
-                       AND e.detail ? 'supersededBy')))
+          WHERE NOT (o.actor_kind = 'system' AND o.kind = '${ROUTINE_KIND}')
           ORDER BY o.operation_id DESC
           LIMIT $1`,
-        [FLEET_OPERATION_SCAN + 1, FLEET_SLOW_SECONDS, FLEET_ENDED_SECONDS],
+        [FLEET_OPERATION_SCAN + 1, FLEET_SLOW_SECONDS, FLEET_ENDED_SECONDS, madeSince],
       )
       await count(loose.rows)
     })
@@ -1974,8 +1984,9 @@ export class Application {
       readonly target?: string | undefined
       readonly kind?: string | undefined
       readonly state?: string | undefined
-      /** `people`: without the operations the system starts by itself. */
-      readonly actor?: 'self' | 'any' | 'people' | undefined
+      readonly actor?: 'self' | 'any' | undefined
+      /** `exclude`: without the backup list reads the system starts by itself every few minutes. */
+      readonly routine?: 'exclude' | undefined
       readonly planId?: string | undefined
       readonly client?: string | undefined
       readonly limit?: number | undefined
@@ -2007,7 +2018,7 @@ export class Application {
             AND ($5::text IS NULL OR o.operation_id < $5)
             AND ($7::text IS NULL OR o.plan_id = $7)
             AND ($8::text IS NULL OR o.client_id = $8)
-            AND (NOT $9::boolean OR o.actor_kind <> 'system')
+            AND (NOT $9::boolean OR NOT (o.actor_kind = 'system' AND o.kind = '${ROUTINE_KIND}'))
           ORDER BY o.operation_id DESC
           LIMIT $6`,
         [
@@ -2019,7 +2030,7 @@ export class Application {
           SCAN_LIMIT + 1,
           query.planId ?? null,
           query.client ?? null,
-          query.actor === 'people',
+          query.routine === 'exclude',
         ],
       )
       let scanned = 0
@@ -4444,6 +4455,10 @@ const FLEET_OPERATION_SCAN = 500
 const FLEET_SLOW_SECONDS = 30 * 60
 /** How long an operation that did not end well stays in the fleet's counts. */
 const FLEET_ENDED_SECONDS = 48 * 3600
+/** An operation made longer ago than this that only now ends badly is not counted. */
+const FLEET_MADE_MS = 30 * 24 * 3600 * 1000
+/** What the system starts by itself all the time (OD-73), and lists of changes may leave out. */
+const ROUTINE_KIND = 'backup.catalog.refresh' satisfies ActionId
 
 export function isGrantId(value: unknown): value is GrantId {
   return isId('grt', value)

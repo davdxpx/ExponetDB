@@ -174,10 +174,10 @@ describe('the answer to "is everything all right?"', () => {
       '1 change did not pass the check in the last two days.',
     )
     expect(row('changes')).toHaveTextContent('for over half an hour')
-    // The list below asks for what people started, not for the system's own regular reads.
+    // The list below leaves out the system's own regular reads.
     const lists = world.gets('/api/v1/operations').map((r) => r.path)
     expect(lists).toHaveLength(1)
-    expect(lists[0]).toContain('actor=people')
+    expect(lists[0]).toContain('routine=exclude')
   })
 
   it('stays with its answer while a failed read is asked again', async () => {
@@ -278,7 +278,7 @@ describe('the recent changes', () => {
   const world = (over: Record<string, unknown> = {}): World => {
     const w = goodWorld()
     w.handlers.push(({ path }) =>
-      path.startsWith('/api/v1/operations') && path.includes('actor=people')
+      path.startsWith('/api/v1/operations') && path.includes('routine=exclude')
         ? json(200, {
             items: [operationFixture({ state: 'succeeded', ...over })],
             nextCursor: null,

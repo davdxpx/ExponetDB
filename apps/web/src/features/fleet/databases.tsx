@@ -16,6 +16,7 @@ import { targetHrefOf, targetPathParts } from '../targets/model.ts'
 import { HealthChip } from './health.tsx'
 import { DATABASE_CARDS, databasesByNeed } from './model.ts'
 import { SectionHeading } from './section-heading.tsx'
+import { useSettled } from './settled.ts'
 
 /**
  * The databases as cards, the one that needs a person most first (`databasesByNeed`), from the
@@ -25,6 +26,7 @@ import { SectionHeading } from './section-heading.tsx'
 export function Databases(): ReactNode {
   const { client } = useApi()
   const list = useQuery(targetListQuery(client))
+  const settled = useSettled(list)
   const count = list.data === undefined ? 0 : databasesByNeed(list.data.items).length
   return (
     <section aria-labelledby="fleet-databases" className="flex min-w-0 flex-col gap-3">
@@ -39,7 +41,7 @@ export function Databases(): ReactNode {
         }
       />
       <ReadableView
-        readable={toReadable(list, {
+        readable={toReadable(settled, {
           missing: (value) =>
             value.more
               ? [t('fleet.databases.more', { count: TARGET_PAGE_LIMIT * TARGET_MAX_PAGES })]

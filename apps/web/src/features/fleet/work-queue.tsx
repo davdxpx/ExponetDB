@@ -32,6 +32,7 @@ export function WorkQueue(): ReactNode {
   const none = part?.available === true && part.needs_attention === 0 && !part.lowerBound
   const hidden = none || (counts.data === undefined && !counts.isError)
   const work = useQuery({ ...workQueueQuery(client), enabled: !hidden })
+  const settled = useSettled(work)
   if (hidden) return null
   return (
     <section aria-labelledby="fleet-work" className="flex min-w-0 flex-col gap-3">
@@ -42,7 +43,7 @@ export function WorkQueue(): ReactNode {
         link={t('fleet.work.all')}
       />
       <ReadableView
-        readable={toReadable(work, {
+        readable={toReadable(settled, {
           missing: (value) => (value.nextCursor === null ? undefined : [t('fleet.work.more')]),
         })}
         what={t('fleet.work.what')}

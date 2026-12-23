@@ -57,13 +57,13 @@ export function workQueueQuery(client: ApiClient) {
   })
 }
 
-/** The newest changes people started: the system's own regular reads would fill the list. */
+/** The newest changes. The system's own backup list reads are left out: they would fill it. */
 export function recentChangesQuery(client: ApiClient) {
   return queryOptions({
     queryKey: fleetKeys.recent,
     queryFn: ({ signal }) =>
       client.operation('listOperations', {
-        query: { actor: 'people', limit: RECENT_LIMIT },
+        query: { routine: 'exclude', limit: RECENT_LIMIT },
         signal,
       }),
     refetchInterval: FLEET_POLL_MS,

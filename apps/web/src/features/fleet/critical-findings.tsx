@@ -35,6 +35,7 @@ export function CriticalFindings(): ReactNode {
       : part?.reason === 'permission_denied'
   const hidden = none || (counts.data === undefined && !counts.isError)
   const findings = useQuery({ ...criticalFindingsQuery(client), enabled: !hidden })
+  const settled = useSettled(findings)
   if (hidden) return null
   return (
     <section aria-labelledby="fleet-critical" className="flex min-w-0 flex-col gap-3">
@@ -45,7 +46,7 @@ export function CriticalFindings(): ReactNode {
         link={t('fleet.critical.all')}
       />
       <ReadableView
-        readable={toReadable(findings, {
+        readable={toReadable(settled, {
           missing: (value) => (value.nextCursor === null ? undefined : [t('fleet.critical.more')]),
         })}
         what={t('fleet.critical.what')}

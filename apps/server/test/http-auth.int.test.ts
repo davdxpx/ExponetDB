@@ -615,16 +615,28 @@ describe('access management over HTTP', () => {
       { identityId: null, kind: 'system', via: 'system' },
     ])
     const listed = await owner.browser.call('GET', '/api/v1/operations?state=canceled')
-    // `actor=people` leaves the system's own operations out, and nothing else.
-    const everyId = (await owner.browser.call('GET', '/api/v1/operations')).body.items.map(
-      (o: { id: string }) => o.id,
-    )
-    const people = await owner.browser.call('GET', '/api/v1/operations?actor=people')
-    expect(everyId).toContain(system)
-    expect(people.body.items.map((o: { id: string }) => o.id)).toEqual(
-      everyId.filter((id: string) => id !== system),
-    )
     expect(listed.body.items.map((o: { id: string }) => o.id)).toContain(system)
+    // `routine=exclude` leaves out the system's own backup list reads, and nothing else: a
+    // suspension the system started stays in the list.
+    const routine = newId('op', Date.now())
+    await db.asSuperuser(async (c) => {
+      await c.query(
+        `INSERT INTO operations.operations (operation_id, kind, kind_version, state, apply_outcome,
+                                            verification_outcome, actor_kind, client_kind)
+         VALUES ($1, 'backup.catalog.refresh', 1, 'queued', 'not_started', 'not_applicable', 'system', 'system')`,
+        [routine],
+      )
+      await c.query(`UPDATE operations.operations SET state = 'canceled' WHERE operation_id = $1`, [
+        routine,
+      ])
+    })
+    const idsOf = async (path: string): Promise<string[]> =>
+      (await owner.browser.call('GET', path)).body.items.map((o: { id: string }) => o.id)
+    const everyId = await idsOf('/api/v1/operations')
+    expect(everyId).toEqual(expect.arrayContaining([system, routine]))
+    expect(await idsOf('/api/v1/operations?routine=exclude')).toEqual(
+      everyId.filter((id) => id !== routine),
+    )
     expect((await invitee.browser.call('GET', `/api/v1/operations/${system}`)).status).toBe(404)
   })
 

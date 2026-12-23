@@ -218,10 +218,14 @@ describe('what needs a person', () => {
     })
   })
 
-  it('does not call it good when every database is suspended', () => {
-    const fleet = ready(goodFleet({ targets: { byHealth: byHealth({ suspended: 3 }) } }))
+  it('does not call a suspended database good: the system suspends one by itself too', () => {
+    const fleet = ready(
+      goodFleet({ targets: { byHealth: byHealth({ healthy: 2, suspended: 1 }) } }),
+    )
     expect(answer({ fleet })).toMatchObject({ level: 'attention' })
-    expect(area('databases', { fleet }).lines[0]?.text).toBe('All 3 databases are suspended.')
+    expect(area('databases', { fleet }).lines[0]?.text).toBe(
+      '1 database is suspended and takes no changes.',
+    )
   })
 
   it('leads each line to the list that explains it', () => {
@@ -242,16 +246,14 @@ describe('what needs a person', () => {
     expect(hrefs('findings')).toEqual(['/findings?severity=critical', '/findings?severity=warning'])
   })
 
-  it('does not call a suspended database, a running change or a note a problem', () => {
+  it('does not call a running change or a note a problem', () => {
     const fleet = ready(
       goodFleet({
-        targets: { byHealth: byHealth({ healthy: 2, suspended: 1 }) },
         operations: { running: 1 },
         findings: { bySeverity: { critical: 0, warning: 0, info: 2 } },
       }),
     )
     expect(answer({ fleet }).level).toBe('ok')
-    expect(area('databases', { fleet }).lines[0]?.text).toBe('2 healthy, 1 suspended.')
     expect(area('changes', { fleet }).lines[0]?.text).toBe('1 change is running. Nothing is stuck.')
     expect(area('findings', { fleet }).lines[0]?.text).toBe('No warning is open, only 2 notes.')
   })
@@ -310,6 +312,25 @@ describe('ExponetDB itself', () => {
         text: 'Audit log: It could not be checked for tampering. The task did not finish.',
       },
     ])
+  })
+
+  it('keeps a proven break of the audit log red, whatever else its checks report', () => {
+    const level = (...reasons: string[]) =>
+      area('exponetdb', {
+        controlPlane: health({
+          state: 'degraded',
+          components: [component('audit_chain', 'degraded', reasons)],
+        }),
+      }).level
+    const [full, incremental] = ['full_verification_failed', 'incremental_verification_failed']
+    expect(level(full, 'hash_mismatch')).toBe('problem')
+    expect(level(full, 'hash_mismatch', incremental, 'lease_lost')).toBe('problem')
+    expect(level(full, 'a_reason_of_a_newer_server', incremental, 'lease_lost')).toBe('problem')
+    // Two failed checks and one reason: the other may have found something.
+    expect(level(full, incremental, 'lease_lost')).toBe('problem')
+    expect(level(full, incremental, 'lease_lost', 'task_failed', 'export_failing')).toBe(
+      'attention',
+    )
   })
 
   it('never says better than the overall state of the server', () => {

@@ -652,11 +652,7 @@ describe('the fleet operations that did not end well or do not move', () => {
   async function add(
     state: string,
     ageMinutes: number,
-    options: {
-      actor?: 'human' | 'system'
-      event?: Record<string, unknown>
-      renewed?: boolean
-    } = {},
+    options: { routine?: boolean; event?: Record<string, unknown>; renewed?: boolean } = {},
   ) {
     const [apply, verification] = {
       queued: ['not_started', 'pending'],
@@ -672,17 +668,18 @@ describe('the fleet operations that did not end well or do not move', () => {
       await c.query(
         `INSERT INTO operations.operations (operation_id, kind, kind_version, state, apply_outcome,
            verification_outcome, actor_kind, actor_id, client_kind, created_at, updated_at)
-         VALUES ($1, 'migration.apply', 1, $2, $3, $4, $5, $8, 'web',
+         VALUES ($1, $9, 1, $2, $3, $4, $5, $8, 'web',
            now() - $6 * interval '1 minute', now() - $7 * interval '1 minute')`,
         [
           id,
           state,
           apply,
           verification,
-          options.actor ?? 'human',
+          options.routine === true ? 'system' : 'human',
           ageMinutes,
           options.renewed === true ? 0 : ageMinutes,
-          options.actor === 'system' ? null : SQL_ID('idn'),
+          options.routine === true ? null : SQL_ID('idn'),
+          options.routine === true ? 'backup.catalog.refresh' : 'migration.apply',
         ],
       )
       await c.query(
@@ -690,6 +687,14 @@ describe('the fleet operations that did not end well or do not move', () => {
          VALUES ($1, now() - $2 * interval '1 minute', 'transition', $3, $4)`,
         [id, ageMinutes, state, JSON.stringify(options.event ?? {})],
       )
+      if (options.renewed === true) {
+        // Another worker took over a moment ago: its event names the state, which did not change.
+        await c.query(
+          `INSERT INTO operations.operation_events (operation_id, kind, to_state)
+           VALUES ($1, 'lease_taken_over', $2)`,
+          [id, state],
+        )
+      }
       await c.query('COMMIT')
     })
   }
@@ -711,7 +716,7 @@ describe('the fleet operations that did not end well or do not move', () => {
     verification_failed_recently: 0,
   }
 
-  it('leaves out what is young, old, closed by a recovery or started by the system', async () => {
+  it('leaves out what is young, old, closed by a recovery or a regular backup list read', async () => {
     expect(await read()).toEqual(NONE)
     await add('queued', 5)
     await add('verifying', 5)
@@ -720,14 +725,14 @@ describe('the fleet operations that did not end well or do not move', () => {
     await add('failed', 5, { event: { supersededBy: SQL_ID('op') } })
     await add('verification_failed', 5, { event: { supersededBy: SQL_ID('op') } })
     for (const state of ['queued', 'needs_reconciliation', 'failed', 'verification_failed']) {
-      await add(state, 60, { actor: 'system' })
+      await add(state, 60, { routine: true })
     }
     expect(await read()).toEqual(NONE)
   })
 
-  it('counts each other one once, a check from its start and not from the last lease renewal', async () => {
+  it('counts each other one once, a state from its start and not from the last lease or takeover', async () => {
     await add('needs_reconciliation', 1)
-    await add('queued', 45)
+    await add('queued', 45, { renewed: true })
     await add('verifying', 45, { renewed: true })
     await add('failed', 47 * 60)
     await add('failed', 5)

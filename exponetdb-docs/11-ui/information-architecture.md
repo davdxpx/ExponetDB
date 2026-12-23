@@ -443,13 +443,13 @@ else on this page still holds.
     migrations).
   - "Worth a look" is what is open or did not work: a warning, a plan that
     waits for approval, a change that failed or did not pass its check in the last
-    48 hours, one that waited to start or was checked for over half an hour, a backup no restore has proven, a degraded part, and
-    databases that are all suspended. A running change, a suspended database
-    beside healthy ones and an info finding are not.
+    48 hours, one that waited to start or was checked for over half an hour, a backup no restore has proven, a degraded part, and a
+    suspended database (the system suspends one by itself when its identity does
+    not match). A running change and an info finding are not.
   - The server counts the changes (`GET /fleet`,
     [`health.md` §10](../10-observability/health.md#10-fleet-overview-and-findings-across-targets)):
-    one that a recovery closed is not counted, nor are the operations the system
-    starts by itself, whose results show through the backups. A finished change
+    one that a recovery closed is not counted, nor are the regular backup list
+    reads of the system, whose results show through the backups. A finished change
     keeps its state for good, so after 48 hours it is no longer named here.
     Findings are those of databases; what concerns a whole cluster shows through
     its protection.

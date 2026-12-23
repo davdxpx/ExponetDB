@@ -10944,7 +10944,7 @@
                 "type": "integer"
               },
               "needs_reconciliation": {
-                "description": "Operations whose outcome is not known yet. Like the three counts below, without the operations the system starts by itself.",
+                "description": "Operations whose outcome is not known yet. Like the three counts below, without the backup list reads the system starts by itself.",
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
@@ -41416,8 +41416,18 @@
             "schema": {
               "enum": [
                 "self",
-                "any",
-                "people"
+                "any"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "routine",
+            "required": false,
+            "schema": {
+              "enum": [
+                "exclude"
               ],
               "type": "string"
             }

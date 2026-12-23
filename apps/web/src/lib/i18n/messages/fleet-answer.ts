@@ -32,7 +32,6 @@ export const fleetAnswerMessages = {
   'verdict.stale': 'The last answer is old. Refresh to check again.',
   'verdict.partly': 'Only part of it could be counted.',
   'verdict.databases.ok': '{count, plural, one {The database is} other {All # are}} healthy.',
-  'verdict.databases.okSuspended': '{healthy} healthy, {suspended} suspended.',
   'verdict.databases.unreachable':
     '{count, plural, one {# database does} other {# databases do}} not answer.',
   'verdict.databases.unhealthy':
@@ -41,8 +40,8 @@ export const fleetAnswerMessages = {
     '{count, plural, one {# database works} other {# databases work}} with a warning.',
   'verdict.databases.unknown':
     '{count, plural, one {# database has} other {# databases have}} no current measurement.',
-  'verdict.databases.allSuspended':
-    '{count, plural, one {The database is} other {All # databases are}} suspended.',
+  'verdict.databases.suspended':
+    '{count, plural, one {# database is suspended and takes} other {# databases are suspended and take}} no changes.',
   'verdict.backups.ok':
     '{count, plural, one {The cluster is} other {All # clusters are}} protected.',
   'verdict.backups.unprotected':
@@ -122,6 +121,8 @@ export const fleetAnswerMessages = {
   'component.reason.schema_newer': 'A newer version of ExponetDB has already changed it.',
   'component.reason.installation': 'It does not belong to this installation.',
   'component.reason.checkpoint_copies_unreadable': 'The copies to compare with could not be read.',
+  'component.reason.chain_broken': 'An entry was changed or is missing.',
+  'component.reason.check_unanswered': 'It did not answer the last check in time.',
   'component.reason.task_interrupted': 'The task did not finish.',
   'component.reason.verification_unfinished': 'It could not be checked for tampering.',
   'component.reason.role_credential': 'ExponetDB’s own sign-in to it has a problem.',
