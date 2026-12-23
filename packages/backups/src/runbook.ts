@@ -102,6 +102,30 @@ mkdir -p "$CONF_DIR"
 chmod 700 "$CONF_DIR"
 `
 
+// The new history file names the timeline that was asked for, not the one the replay ended on;
+// the checkpoint at the end of recovery names the latter, until the next checkpoint. So only another
+// timeline that was really read is a reason to stop; not knowing is said and stops nothing.
+const WHICH_HISTORY = `ENDED_ON="$("$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SELECT prev_timeline_id FROM pg_control_checkpoint() WHERE prev_timeline_id <> timeline_id' || :)"
+if [ -z "$ENDED_ON" ]; then
+  printf 'the timeline the replay ended on could not be read: compare the position above\\n'
+else
+  printf 'the replay ended on timeline %s\\n' "$ENDED_ON"
+fi
+if [ "$RESTORE_TYPE" = default ] && [ -n "$ENDED_ON" ] && [ "$ENDED_ON" != "$TIMELINE" ]; then
+  # It looks like a restore and is another history: it never keeps running.
+  if "$PG_BIN/pg_ctl" -D "$TARGET_DIR" -m fast -w stop >/dev/null 2>&1; then
+    STOPPED="The cluster was stopped"
+  else
+    STOPPED="The cluster could not be stopped, see $CONF_DIR/restore.log: never use it"
+  fi
+  fail "the replay ended on timeline $ENDED_ON and never reached timeline $TIMELINE: the archive lacks WAL before the change. $STOPPED; $TARGET_DIR holds the history only up to the position above. Restore from a later backup into another directory"
+fi
+
+cat <<NEXT
+The cluster runs and its recovery has ended. Compare the replayed position above with the
+newest archived WAL the engine listed at the start: a replay that stops well before it lost data.
+`
+
 const START_AND_CHECK = `
 # Start the restored cluster with a configuration of its own: localhost only, its own socket,
 # client authentication by the OS user only, no archiving. A restored data directory may hold
@@ -109,7 +133,8 @@ const START_AND_CHECK = `
 # override what the restored postgresql.auto.conf says (it is read after the configuration file,
 # so only the command line wins over it): no preloaded library and no logical
 # replication worker runs restored code, so a restored subscription never connects to its
-# publisher and never moves its replication slot.
+# publisher and never moves its replication slot. No timed checkpoint either: the next one
+# overwrites which timeline the replay ended on.
 mkdir -p "$CONF_DIR/socket"
 printf 'local all all peer\\n' > "$CONF_DIR/pg_hba.conf"
 : > "$CONF_DIR/pg_ident.conf"
@@ -122,22 +147,21 @@ ident_file = '$CONF_DIR/pg_ident.conf'
 archive_mode = off
 CONF
 "$PG_BIN/pg_ctl" -D "$TARGET_DIR" -l "$CONF_DIR/restore.log" -w -t "$RECOVERY_WAIT_SECONDS" \\
-  -o "-c config_file=$CONF_DIR/postgresql.conf -c port=$PORT -c listen_addresses=localhost -c unix_socket_directories=$CONF_DIR/socket -c hba_file=$CONF_DIR/pg_hba.conf -c ident_file=$CONF_DIR/pg_ident.conf -c archive_mode=off -c hot_standby=off -c shared_preload_libraries= -c session_preload_libraries= -c local_preload_libraries= -c max_logical_replication_workers=0 -c max_wal_senders=0" start
+  -o "-c config_file=$CONF_DIR/postgresql.conf -c port=$PORT -c listen_addresses=localhost -c unix_socket_directories=$CONF_DIR/socket -c hba_file=$CONF_DIR/pg_hba.conf -c ident_file=$CONF_DIR/pg_ident.conf -c archive_mode=off -c hot_standby=off -c checkpoint_timeout=86400 -c shared_preload_libraries= -c session_preload_libraries= -c local_preload_libraries= -c max_logical_replication_workers=0 -c max_wal_senders=0" start
 
 # Without hot standby the server accepts no connection before recovery has ended (and PostgreSQL
 # does not compare these settings with the source's). Wait until it is promoted, so nothing this
 # script set up is gone while it still needs it.
 waited=0
 until [ "$("$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SELECT pg_is_in_recovery()' 2>/dev/null)" = f ]; do
-  waited=$((waited + 5))
+  waited=$((waited + 1))
   [ "$waited" -le "$RECOVERY_WAIT_SECONDS" ] || fail "recovery has not ended after $RECOVERY_WAIT_SECONDS seconds; the cluster still runs, see $CONF_DIR/restore.log"
-  sleep 5
+  sleep 1
 done
-"$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc "SELECT 'recovery ended; replayed to ' || coalesce(pg_last_wal_replay_lsn()::text, 'no WAL') || ' on timeline ' || (SELECT timeline_id FROM pg_control_checkpoint())"
+"$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc "SELECT 'recovery ended; replayed to ' || coalesce(pg_last_wal_replay_lsn()::text, 'no WAL')"
 
 cat <<NEXT
-The cluster runs and its recovery has ended. Compare the replayed position above with the
-newest archived WAL the engine listed at the start: a replay that stops well before it lost data.
+The cluster runs.
 Check it before you trust it (restore.md §3):
   1. index integrity:  CREATE EXTENSION IF NOT EXISTS amcheck; SELECT bt_index_check(c.oid) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am a ON a.oid = c.relam WHERE a.amname = 'btree';
   2. data:             row counts of the tables you know, and your application's own checks.
@@ -177,7 +201,16 @@ function pgbackrest(r: RunbookRepository): {
       name: 'RESTORE_TARGET',
       meaning: 'With time or lsn: the target ("2026-10-26 09:30:00+00" or an LSN).',
     },
-    { name: 'BACKUP_SET', meaning: 'Optional: a backup label to restore instead of the newest.' },
+    {
+      name: 'BACKUP_SET',
+      meaning:
+        'Optional: a backup label to restore instead of the newest. Required with time or lsn when the backups are of several timelines or database versions.',
+    },
+    {
+      name: 'TIMELINE',
+      meaning:
+        "Only for a backup older than a change of timeline (a promotion, a switch to a restored copy): the history to restore, from the backup's own timeline (before the change) to the highest in the archive.",
+    },
   ]
   let lines = `${TARGET_CHECKS}`
   lines += `
@@ -189,6 +222,11 @@ command -v pgbackrest >/dev/null 2>&1 || fail "pgbackrest is not installed"
 `
   }
   lines += `CONF="$CONF_DIR/pgbackrest.conf"
+# Until the restore begins, whatever stops the script leaves nothing behind: answer and run it again.
+trap 'rm -f "$CONF"; rmdir "$CONF_DIR" 2>/dev/null || :' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 {
   printf '[global]\\n'
 `
@@ -253,18 +291,121 @@ PGBACKREST_REPO${repo}_CIPHER_PASS="$(cat "$CIPHER_PASS_FILE")"; export PGBACKRE
   }
   lines += `
 pgbackrest --config="$CONF" --stanza=${stanza} --repo=${repo} info
-mkdir -p "$TARGET_DIR"
-set -- --config="$CONF" --stanza=${stanza} --repo=${repo} --pg1-path="$TARGET_DIR"
-case "\${RESTORE_TYPE:-default}" in
-  default) ;;
-  immediate) set -- "$@" --type=immediate --target-action=promote ;;
-  time|lsn) : "\${RESTORE_TARGET:?set RESTORE_TARGET (see the header)}"; set -- "$@" --type="$RESTORE_TYPE" --target="$RESTORE_TARGET" --target-action=promote ;;
+RESTORE_TYPE="\${RESTORE_TYPE:-default}"
+case "$RESTORE_TYPE" in
+  default|immediate) ;;
+  time|lsn) : "\${RESTORE_TARGET:?set RESTORE_TARGET (see the header)}" ;;
   *) fail "RESTORE_TYPE must be default, time, lsn or immediate" ;;
 esac
-if [ -n "\${BACKUP_SET:-}" ]; then set -- "$@" --set="$BACKUP_SET"; fi
+case "\${TIMELINE:-}" in *[!0-9]*|0*|??????????*) fail "TIMELINE must be a number" ;; esac
+
+# Which history: every promotion, also of a restored copy, starts a new timeline. A backup older
+# than such a change can bring back rows that were given up, or miss the newer ones, and neither
+# pgBackRest nor PostgreSQL reports an error. So it is compared here, and a person decides.
+JSON="$(pgbackrest --config="$CONF" --stanza=${stanza} --repo=${repo} --output=json info)"
+# One line per backup, the oldest first: label, timeline (hexadecimal), database id.
+SETS="$(printf '%s\\n' "$JSON" | tr ',{}[]' '\\n\\n\\n\\n\\n' | awk -F'"' '
+  $2 == "start" && length($4) == 24 { tl = substr($4, 1, 8) }
+  $2 == "id" && $4 == "" { db = substr($3, 2) }
+  $2 == "label" { print $4, (tl == "" ? "unknown" : tl), db; tl = "" }')"
+[ -n "$SETS" ] || fail "the repository lists no backup"
+if [ "\${BACKUP_SET:-latest}" = latest ]; then BACKUP_SET=''; fi
+if [ -n "$BACKUP_SET" ]; then
+  CHOSEN="$(printf '%s\\n' "$SETS" | awk -v l="$BACKUP_SET" '$1 == l')"
+  [ -n "$CHOSEN" ] || fail "the repository lists no backup named by BACKUP_SET"
+else
+  CHOSEN="$(printf '%s\\n' "$SETS" | tail -n 1)"
+fi
+CHECK_BRANCH=no
+if [ "$RESTORE_TYPE" = immediate ]; then
+  [ -z "\${TIMELINE:-}" ] || fail "TIMELINE does not go with RESTORE_TYPE=immediate: it stops at the end of the backup"
+else
+  DB_ID="\${CHOSEN##* }"
+  SET_TL="\${CHOSEN#* }"; SET_TL="\${SET_TL%% *}"
+  ARCHIVE_ID="$(printf '%s\\n' "$JSON" | tr ',{}[]' '\\n\\n\\n\\n\\n' | awk -F'"' -v e="-$DB_ID" '
+    $2 == "id" && length($4) > length(e) && substr($4, length($4) - length(e) + 1) == e { print $4; exit }')"
+  { [ "$SET_TL" != unknown ] && [ -n "$ARCHIVE_ID" ]; } || fail "the timeline of the backup cannot be read; RESTORE_TYPE=immediate restores the backup alone"
+  NAMES="$(pgbackrest --config="$CONF" --stanza=${stanza} --repo=${repo} repo-ls "archive/${stanza}/$ARCHIVE_ID")"
+  TOP_TL="$( { printf '%s\\n' "$SETS" | awk -v d="$DB_ID" '$3 == d && $2 != "unknown" { print $2 }'
+    printf '%s\\n' "$NAMES" | awk '/^[0-9A-F]+$/ && length($0) == 16 || /^[0-9A-F]+\\.history$/ && length($0) == 16 { print substr($0, 1, 8) }'
+  } | sort | tail -n 1)"
+  SET_NO=$((0x$SET_TL)); TOP_NO=$((0x$TOP_TL))
+  list_sets() {
+    printf 'runbook: backups (label, timeline in hexadecimal, database id):\\n' >&2
+    printf '%s\\n' "$SETS" | sed 's/^/  /' >&2
+  }
+  if [ "$RESTORE_TYPE" != default ] && [ -z "$BACKUP_SET" ] && [ "$(printf '%s\\n' "$SETS" | awk '{ print $2, $3 }' | sort -u | wc -l)" -gt 1 ]; then
+    list_sets
+    fail "the backups are of several timelines or database versions: name the one to start from with BACKUP_SET, the last one before the point you want"
+  fi
+  if [ -z "\${TIMELINE:-}" ] && [ "$SET_NO" -lt "$TOP_NO" ]; then
+    list_sets
+    printf '%s\\n' \\
+      "runbook: the backup is of timeline $SET_NO, and the archive also holds timeline $TOP_NO, which began after it." \\
+      "  A server was promoted, or somebody switched to a restored copy: use a backup of the timeline the" \\
+      "    server went on with (BACKUP_SET). Without one, or for a point before that backup, set" \\
+      "    TIMELINE=$TOP_NO (or one between); the script then checks that the archive holds the change." \\
+      "  You want what was there before the change, or the server never left timeline $SET_NO and somebody" \\
+      "    only opened a copy that archived too: set TIMELINE=$SET_NO." >&2
+    fail "say which history you mean with TIMELINE or BACKUP_SET, then run it again"
+  fi
+  TIMELINE="\${TIMELINE:-$SET_NO}"
+  if [ "$TIMELINE" -lt "$SET_NO" ] || [ "$TIMELINE" -gt "$TOP_NO" ]; then
+    fail "TIMELINE must be from $SET_NO, the timeline of the backup, to $TOP_NO, the highest in the archive"
+  fi
+  # What can be known before hours of restoring.
+  if [ "$TIMELINE" -gt "$SET_NO" ]; then
+    CHECK_BRANCH=yes
+    WANT_TL="$(printf '%08X' "$TIMELINE")"
+    OWN="or TIMELINE=$SET_NO for the end of the history before the change"
+    [ -x "$PG_BIN/pg_controldata" ] || fail "PG_BIN does not contain pg_controldata"
+    printf '%s\\n' "$NAMES" | grep -qxF "$WANT_TL.history" || fail "the archive has no history file of timeline $TIMELINE, so it cannot be reached from this backup. Use a backup of timeline $TIMELINE, $OWN"
+  fi
+fi
+trap - EXIT HUP INT TERM
+mkdir -p "$TARGET_DIR"
+set -- --config="$CONF" --stanza=${stanza} --repo=${repo} --pg1-path="$TARGET_DIR"
+case "$RESTORE_TYPE" in
+  immediate) set -- "$@" --type=immediate --target-action=promote ;;
+  time|lsn) set -- "$@" --type="$RESTORE_TYPE" --target="$RESTORE_TARGET" --target-action=promote --target-timeline="$TIMELINE" ;;
+  *) set -- "$@" --type=default --target-timeline="$TIMELINE" ;;
+esac
+if [ -n "$BACKUP_SET" ]; then set -- "$@" --set="$BACKUP_SET"; fi
 pgbackrest "$@" restore
+
+# Following a newer timeline: PostgreSQL branches off only where the archive holds the segment of the
+# change on the new timeline. Without it, it goes on with the old history and says nothing.
+wal() { pgbackrest --config="$CONF" --stanza=${stanza} --repo=${repo} --pg1-path="$TARGET_DIR" archive-get "$1" "$CONF_DIR/branch" >/dev/null; }
+if [ "$CHECK_BRANCH" = yes ]; then
+  END="Nothing was started. With a new TARGET_DIR, use a backup of timeline $TIMELINE, $OWN"
+  SEGMENT_BYTES="$(LC_ALL=C "$PG_BIN/pg_controldata" "$TARGET_DIR" | sed -n 's/^Bytes per WAL segment: *//p')"
+  case "$SEGMENT_BYTES" in ''|*[!0-9]*) fail "the WAL segment size cannot be read. $END" ;; esac
+  wal "$WANT_TL.history" || fail "the history file of timeline $TIMELINE cannot be read. $END"
+  mv "$CONF_DIR/branch" "$CONF_DIR/history"
+  # Each line names a timeline and where it was left; the next line, or the wanted one, goes on
+  # there. Of several changes in one segment only the last timeline archives it whole, and
+  # PostgreSQL reads that one, so a later step replaces an earlier one of the same segment.
+  STEPS=''; LEFT=''; FOUND=no; HELD=''; HELD_SEGMENT=''
+  step() {
+    SEGMENT="$(printf '%08X%08X' "$((0x\${2%/*}))" "$((0x\${2#*/} / SEGMENT_BYTES))")"
+    if [ -n "$HELD" ] && [ "$SEGMENT" != "$HELD_SEGMENT" ]; then STEPS="$STEPS $HELD"; fi
+    HELD_SEGMENT="$SEGMENT"; HELD="$(printf '%08X' "$1")$SEGMENT"
+  }
+  while read -r PARENT LSN REST || [ -n "$PARENT" ]; do
+    case "$PARENT" in ''|*[!0-9]*) continue ;; esac
+    if [ -n "$LEFT" ]; then step "$PARENT" "$LEFT"; fi
+    if [ "$PARENT" -eq "$SET_NO" ]; then FOUND=yes; fi
+    if [ "$FOUND" = yes ]; then LEFT="$LSN"; fi
+  done < "$CONF_DIR/history"
+  [ -n "$LEFT" ] || fail "timeline $TIMELINE does not come from timeline $SET_NO. $END"
+  step "$TIMELINE" "$LEFT"
+  for NAME in $STEPS "$HELD"; do
+    wal "$NAME" || fail "the archive lacks $NAME, the WAL of the change to another timeline: the restore would go on with the old history without an error. $END"
+    rm -f "$CONF_DIR/branch"
+  done
+fi
 `
-  lines += START_AND_CHECK
+  lines += START_AND_CHECK.replace('cat <<NEXT\nThe cluster runs.\n', () => WHICH_HISTORY)
   return { script: lines, placeholders }
 }
 
@@ -329,6 +470,9 @@ AWS_SECRET_ACCESS_KEY="$(cat "$AWS_SECRET_ACCESS_KEY_FILE")"; export AWS_SECRET_
   }
   lines += `WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 restic snapshots --tag exponetdb
 restic restore "\${SNAPSHOT:-latest}" --tag exponetdb --target "$WORK/dump"
 ls "$WORK/dump" >/dev/null
