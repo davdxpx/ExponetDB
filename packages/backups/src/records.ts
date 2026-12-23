@@ -639,13 +639,19 @@ export async function protectionFacts(
   const repositories = await listRepositories(q, clusterId, { includeRetired: false })
   const { rows: backupRows } = await q.query(
     'backups.protection.backups',
-    `SELECT c.repository_id, c.kind, c.state, c.started_at, c.finished_at, c.verification_state, c.divergence,
+    // Each observed list is unpacked once, not once per backup: a long history has thousands of both.
+    `WITH observed AS MATERIALIZED (
+       SELECT DISTINCT ON (r.repository_id, b.item ->> 'label')
+              r.repository_id, b.item ->> 'label' AS label, b.item ->> 'walStart' AS wal_start
+         FROM backups.repositories r
+        CROSS JOIN LATERAL jsonb_array_elements(coalesce(r.observed -> 'backups', '[]'::jsonb))
+              WITH ORDINALITY AS b(item, place)
+        WHERE r.cluster_id = $1 AND r.state <> 'retired'
+        ORDER BY r.repository_id, b.item ->> 'label', b.place)
+     SELECT c.repository_id, c.kind, c.state, c.started_at, c.finished_at, c.verification_state, c.divergence,
             c.pg_major, c.timeline, o.wal_start
        FROM backups.catalog c JOIN backups.repositories r USING (repository_id)
-       LEFT JOIN LATERAL (
-         SELECT b ->> 'walStart' AS wal_start
-           FROM jsonb_array_elements(coalesce(r.observed -> 'backups', '[]'::jsonb)) b
-          WHERE b ->> 'label' = c.engine_label LIMIT 1) o ON true
+       LEFT JOIN observed o ON o.repository_id = c.repository_id AND o.label = c.engine_label
       WHERE r.cluster_id = $1 AND r.state <> 'retired'
       ORDER BY c.started_at DESC LIMIT 2000`,
     [clusterId],
