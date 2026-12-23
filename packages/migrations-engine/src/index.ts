@@ -26,9 +26,7 @@ export {
   readEvidenceTarget,
 } from './evidence.ts'
 export {
-  DEFERRED_TRIGGER_ROUNDS,
   runTransactional,
-  type StepResult,
   statementsOf,
 } from './executor.ts'
 export { MigrationGiveUpKind, planMigrationGiveUp } from './give-up.ts'
@@ -106,6 +104,7 @@ export { MigrationVerifyKind, planMigrationVerify } from './reverify.ts'
 export { MigrationRollbackKind, planMigrationRollback } from './rollback.ts'
 export { type ScratchCheckDeps, scratchCheck } from './scratch-check.ts'
 export { conditionOf, type FailureKind, failureKindOf, KIND_BY_CLASS } from './sqlstate.ts'
+export { DEFERRED_TRIGGER_ROUNDS, type StepResult } from './step.ts'
 export {
   fileDigest,
   type IngestedItem,

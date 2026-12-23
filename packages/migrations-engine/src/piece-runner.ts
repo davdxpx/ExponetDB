@@ -33,7 +33,6 @@ import {
   writersOf,
 } from '@exponetdb/postgres'
 import { PIECE_KEY_TYPES, type PieceForm, pieceConstant } from '@exponetdb/postgres/parser'
-import { drainDeferredTriggers, type NontxResult, type StepInput } from './executor.ts'
 import {
   afterPiece,
   afterRefusal,
@@ -46,6 +45,7 @@ import {
   START,
   smallestPiece,
 } from './piece-pace.ts'
+import { drainDeferredTriggers, type NontxResult, type StepInput, sqlstateOf } from './step.ts'
 
 /**
  * A data change in pieces
@@ -124,9 +124,6 @@ export type PieceResult =
     }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
-
-const sqlstateOf = (error: unknown): string | null =>
-  error instanceof TargetError ? (error.sqlstate ?? null) : null
 
 /** The copy of a run for the screen and for its next slice. */
 export function pieceProgress(
