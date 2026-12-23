@@ -2285,7 +2285,7 @@ export const StorageHistorySchema = z
           }),
           unusedSince: HISTORY_DAY.nullable().meta({
             description:
-              'The first measured day since which the scan counter of this server did not move, without a break until the last one; null unless `use` is unread.',
+              'The first measured day since which the scan counter of this server did not move, without a break until the last one, followed back for up to a year whatever the range; null unless `use` is unread.',
           }),
         }),
       )
@@ -2298,7 +2298,7 @@ export const StorageHistorySchema = z
       .object({ afterDays: z.int().min(1), count: HISTORY_COUNT, bytes: HISTORY_COUNT })
       .meta({
         description:
-          'The indexes of the latest sample that nobody read for `afterDays` days and that enforce nothing, also those the list leaves out, whatever the range; null while no index was counted for that long.',
+          'The indexes of the latest sample that nobody read for `afterDays` days and that enforce nothing, also those the list leaves out, whatever the range; null without a sample in the range, or while no index was counted for that long.',
       }),
     measuredTruncated: z.boolean().meta({
       description: 'The target has more tables or indexes than the 200 and 400 that are measured.',

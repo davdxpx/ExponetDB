@@ -457,14 +457,22 @@ describe('the history of written samples', () => {
     for (const range of ['30d', '1y'] as const) {
       const other = await storageHistory(h.serve, target, { range }, TODAY + 3 * DAY)
       expect(other.unusedIndexes, range).toEqual(history.unusedIndexes)
-      expect(other.indexes.find((i) => i.index === 'never')).toMatchObject({ current: true })
+      expect(other.indexes.find((i) => i.index === 'never')).toMatchObject({
+        current: true,
+        unusedSince: dayOf(noon(80)),
+      })
       expect(other.indexes.every((i) => i.firstDay >= other.window.from)).toBe(true)
     }
     // Dropped on the same day: the next sample does not hold it, so it no longer counts.
     await wroteDay(noon(0) + 60_000, [{ table: 'busy', index: 'later', size: 1, scans: 0, since }])
     const after = await storageHistory(h.serve, target, { range: '90d' }, TODAY + 3600_000)
     expect(after.indexes.find((i) => i.index === 'never')).toMatchObject({ current: false })
+    // The only one left is new, so it is not known yet.
     expect(after.unusedIndexes).toEqual({ afterDays: 28, count: null, bytes: null })
+    await wroteDay(noon(0) + 120_000, [{ table: 'lonely', size: 1, scans: 0, since }])
+    // No index is left: none is unused, though older days hold some.
+    const none = await storageHistory(h.serve, target, { range: '90d' }, TODAY + 3600_000)
+    expect(none.unusedIndexes).toEqual({ afterDays: 28, count: 0, bytes: 0 })
   })
 
   it('takes its tables in the order of the partition task, so the two never wait for each other', async () => {

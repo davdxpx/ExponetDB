@@ -29605,7 +29605,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "The first measured day since which the scan counter of this server did not move, without a break until the last one; null unless `use` is unread."
+                  "description": "The first measured day since which the scan counter of this server did not move, without a break until the last one, followed back for up to a year whatever the range; null unless `use` is unread."
                 },
                 "use": {
                   "description": "read: scanned since the measured day before the last; unread: see unusedSince; not_known: nothing to compare with, because the index is new, was created again, or its counter began again. Scans on a standby are not counted here.",
@@ -29887,7 +29887,7 @@
             "type": "string"
           },
           "unusedIndexes": {
-            "description": "The indexes of the latest sample that nobody read for `afterDays` days and that enforce nothing, also those the list leaves out, whatever the range; null while no index was counted for that long.",
+            "description": "The indexes of the latest sample that nobody read for `afterDays` days and that enforce nothing, also those the list leaves out, whatever the range; null without a sample in the range, or while no index was counted for that long.",
             "properties": {
               "afterDays": {
                 "maximum": 9007199254740991,

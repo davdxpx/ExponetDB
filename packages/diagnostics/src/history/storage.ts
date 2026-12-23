@@ -239,8 +239,8 @@ export const STORAGE_LIST_MAX = 50
 const TABLE_INDEXES_MAX = 30
 /** Days without a scan before an index counts as unused: a report may run once a month. */
 export const UNUSED_AFTER_DAYS = 28
-/** How far back an unread run is followed at least, whatever range is shown. */
-const UNREAD_LOOK_BACK_DAYS = 60
+/** How far back an unread run is followed, whatever range is shown: as far as the longest one. */
+const UNREAD_LOOK_BACK_DAYS = STORAGE_RANGES['1y'] - 1
 const DAY_MS = 86_400_000
 
 const num = (r: Row, column: string): number =>
@@ -291,7 +291,9 @@ function unusedOf(
   first: Row | undefined,
   measured: boolean,
 ): { readonly count: number | null; readonly bytes: number | null } {
-  if (first === undefined) return measured ? { count: 0, bytes: 0 } : { count: null, bytes: null }
+  if (!measured) return { count: null, bytes: null }
+  // Those of the latest sample come first: without one there is no index that could be unused.
+  if (first === undefined || !first.bool('current')) return { count: 0, bytes: 0 }
   return first.bool('any_known')
     ? { count: num(first, 'unused_count'), bytes: num(first, 'unused_bytes') }
     : { count: null, bytes: null }
@@ -385,7 +387,7 @@ async function readStorageHistory(
            ON r.target_id = $1 AND r.generation = $2 AND r.schema_name = l.schema_name AND r.table_name = l.table_name
           AND r.index_name = l.index_name
           -- the same span whatever range is shown, so that the count of unused ones is the same too
-          AND r.day BETWEEN least($3::date, $4::date - ${UNREAD_LOOK_BACK_DAYS}) AND l.day
+          AND r.day BETWEEN $4::date - ${UNREAD_LOOK_BACK_DAYS} AND l.day
         GROUP BY l.schema_name, l.table_name, l.index_name, l.day, l.enforces, l.size_bytes, l.sample_id
      ), q AS (
        SELECT j.*, (SELECT min(d) FROM unnest(days) AS d WHERE differs IS NULL OR d > differs) AS quiet_since,

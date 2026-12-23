@@ -489,7 +489,8 @@ statistics; else they are `null`.
 
 **Unused is a statement about this server and a time.** Per index `use` says
 `read`, `unread` or `not_known`, and `unusedSince` the first day from which the
-scan counter did not move, without a break until the last measured day. A run
+scan counter did not move, without a break until the last measured day; it is
+followed back for up to a year, whatever range is shown. A run
 ends where counting began again: at a reset of the statistics, a crash of the
 server (PostgreSQL empties the counters and says so only in
 `pg_stat_bgwriter.stats_reset`), or another object id behind the same name (the
@@ -536,5 +537,5 @@ of the Control Store holds a drop back, that task fails with its reason and runs
 again, and sampling goes on. A monthly partition goes when
 its last day is past the retention, so storage rows live up to a month longer.
 
-Reading a history took 0.1 to 0.6 s for `24h` to `90d` of activity, and up to
-0.9 s for a year of growth with 600 relations.
+Reading a history took 0.1 to 0.6 s for `24h` to `90d` of activity, and about
+1.1 s for the growth page with a full year of 600 relations, whatever the range.
