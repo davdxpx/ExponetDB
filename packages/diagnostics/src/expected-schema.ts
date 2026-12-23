@@ -294,7 +294,7 @@ function carryAttributes(
   }
 }
 
-function sameValue(a: JsonValue | undefined, b: JsonValue | undefined): boolean {
+export function sameValue(a: JsonValue | undefined, b: JsonValue | undefined): boolean {
   if (a === undefined || b === undefined) return a === b
   const [x, y] = [canonicalize(a), canonicalize(b)]
   return x.ok && y.ok && x.value === y.value
@@ -407,7 +407,7 @@ export function chainSeen(
 }
 
 /** Taken with the same canonicalizer, PostgreSQL major and managed scope. */
-const sameKind = (a: CanonicalDocument, b: CanonicalDocument) =>
+export const sameKind = (a: CanonicalDocument, b: CanonicalDocument) =>
   a.header.canonicalizer === b.header.canonicalizer &&
   a.header.pgMajor === b.header.pgMajor &&
   sameScope(scopeOfHeader(a.header), scopeOfHeader(b.header))
