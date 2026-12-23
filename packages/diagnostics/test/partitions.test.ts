@@ -9,8 +9,8 @@ import {
 import { describe, expect, it } from 'vitest'
 import { newPartitions } from '../src/index.ts'
 import {
-  mixedPartitions,
   type ObjectRef,
+  suspectTables,
   unknownPartitions,
   withoutPartitions,
   withPartitions,
@@ -205,7 +205,7 @@ describe('new partitions', () => {
   it('takes a proven partition along for a migration, and out again whatever became of it', () => {
     const doc = (...entries: CanonicalEntry[]) => makeDocument(header, entries)
     const seen = doc(...base, partition('p2'), at('p2'))
-    const taken = withPartitions(doc(...base), seen, [])
+    const taken = withPartitions(doc(...base), seen, [], new Set())
     expect(taken.partitions).toEqual([['public', 'p2']])
     expect(taken.document.entries.map(entryId)).toEqual(seen.entries.map(entryId))
     const changed = doc(...base, partition('p2', { acl: 'x' }), at('p2'), key('people', 'k', 'p2'))
@@ -213,7 +213,7 @@ describe('new partitions', () => {
       doc(...base).entries.map(entryId),
     )
     const other = doc(...base, partition('p2', { owner: 'other' }))
-    expect(withPartitions(doc(...base), other, []).partitions).toEqual([])
+    expect(withPartitions(doc(...base), other, [], new Set()).partitions).toEqual([])
     expect(unknownPartitions(doc(...base), other)).toEqual([['public', 'p2']])
   })
 
@@ -281,32 +281,77 @@ describe('new partitions', () => {
     expect(names(base, [...base, partition('p2', open), at('p2')])).toEqual([])
   })
 
-  it('knows when a migration may have moved a change made by hand to another partition', () => {
+  it('suspects what a migration made or moved while a table was changed by hand', () => {
     const doc = (...entries: CanonicalEntry[]) => makeDocument(header, entries)
     const known = [...base, partition('p2')]
     const byHand = [parent(), partition('p1', { acl: 'x' }), at('p1'), partition('p2')]
     const bound = (name: string, of: string, over: Record<string, unknown> = {}) =>
       partition(name, { partitionBound: partition(of).attributes['partitionBound'], ...over })
-    const mixed = (after: CanonicalEntry[], unsure: ObjectRef[] = [], before = byHand) =>
-      mixedPartitions(doc(...known), doc(...before), doc(...after), unsure)
-    // Renamed, and the names of two swapped.
-    expect(mixed([parent(), bound('old', 'p1', { acl: 'x' }), partition('p2')])).toBe(true)
-    expect(mixed([parent(), bound('p2', 'p1', { acl: 'x' }), bound('p1', 'p2')])).toBe(true)
-    // Dropped, left alone, or another one renamed.
-    expect(mixed([parent(), partition('p2')])).toBe(false)
-    expect(mixed([...byHand, partition('p3')])).toBe(false)
-    expect(mixed([parent(), partition('p1', { acl: 'x' }), at('p1'), bound('p9', 'p2')])).toBe(
-      false,
-    )
-    // What an earlier migration already mixed up counts as changed by hand.
+    const plain = (name: string) => makeEntry('table', ['public', name], { owner: 'app' })
+    const suspect = (
+      after: CanonicalEntry[],
+      { before = byHand, unsure = [] as ObjectRef[], earlier = [] as string[] } = {},
+    ) =>
+      [
+        ...suspectTables(
+          doc(...known),
+          doc(...before),
+          doc(...after),
+          unsure,
+          new Set(earlier.map((name) => JSON.stringify(['public', name]))),
+        ),
+      ].map((id) => (JSON.parse(id) as string[])[1])
+    // Renamed; detached under another name; the names of two swapped.
+    expect(suspect([parent(), bound('old', 'p1', { acl: 'x' }), partition('p2')])).toEqual(['old'])
+    expect(suspect([parent(), plain('old'), partition('p2')])).toEqual(['old'])
+    expect(suspect([parent(), bound('p1', 'p2'), bound('p2', 'p1', { acl: 'x' })])).toEqual([
+      'p1',
+      'p2',
+    ])
+    // Its place taken by another one, and itself elsewhere.
+    expect(suspect([...known, plain('old')])).toEqual(['old'])
+    // Gone, and another one is changed where it was.
+    expect(suspect([parent(), partition('p2', { acl: 'x' })])).toEqual(['p2'])
+    // A table from before stays what it was; without a change by hand nothing is suspect.
+    expect(suspect([...byHand, partition('p3')])).toEqual(['p3'])
+    expect(suspect([...known, partition('p3')], { before: known })).toEqual([])
+    // What an earlier migration left unsure or suspect counts as changed by hand.
     const renamed = [parent(), bound('old', 'p1'), partition('p2')]
-    expect(mixed(renamed, [], known)).toBe(false)
-    expect(mixed(renamed, [index('p1', 'a_idx', 'x')], known)).toBe(true)
+    const unsure = [index('p1', 'a_idx', 'x')]
+    expect(suspect(renamed, { before: known, unsure })).toEqual(['old'])
+    expect(suspect(renamed, { before: known, earlier: ['p1'] })).toEqual(['p1', 'old'])
+  })
+
+  it('follows no suspect partition, and no partition of a suspect parent', () => {
+    const e = makeDocument(header, base)
+    const c = makeDocument(header, [...base, partition('p2'), at('p2')])
+    const proven = (...suspects: string[]) =>
+      newPartitions(
+        e,
+        c,
+        diffDocuments(e, c),
+        [],
+        new Set(suspects.map((name) => JSON.stringify(['public', name]))),
+      )
+    expect(proven()).toHaveLength(1)
+    expect(proven('other')).toHaveLength(1)
+    expect(proven('p1')).toEqual([])
+    expect(proven('events')).toEqual([])
   })
 
   it('touches the table an unsure index was on, also when its name is used elsewhere', () => {
     const elsewhere = [...base, index('events', 'a_idx', 'CREATE INDEX a_idx ON public.x USING a')]
     const now = [...elsewhere, partition('p2'), at('p2')]
     expect(names(elsewhere, now, [index('p1', 'a_idx', 'x')])).toEqual([])
+    const twice = [index('p1', 'a_idx', 'x'), index('events_x', 'a_idx', 'x')]
+    expect(names(elsewhere, now, twice)).toEqual([])
+    const stats = (table: string) =>
+      makeEntry('statistics', ['public', 's1'], {
+        definition: `CREATE STATISTICS public.s1 ON a, b FROM public.${table}`,
+      })
+    const reused = [...base, stats('people')]
+    const grown = [...reused, partition('p2'), at('p2')]
+    expect(names(reused, grown)).toEqual(['p2'])
+    expect(names(reused, grown, [stats('p1')])).toEqual([])
   })
 })

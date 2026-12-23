@@ -10,8 +10,8 @@ import {
 import type { TargetRecord } from '@exponetdb/registry'
 import { loadDocument } from './documents.ts'
 import {
-  mixedPartitions,
   type ObjectRef,
+  suspectTables,
   unknownPartitions,
   withoutPartitions,
   withPartitions,
@@ -323,8 +323,8 @@ export interface ExpectedDocument {
   readonly whole: boolean
   /** The objects of which that is so, although the rest is known. */
   readonly conflicts: readonly ObjectRef[]
-  /** false: an expected partition may hold a change made by hand under a new name ({@link mixedPartitions}). */
-  readonly patterns: boolean
+  /** Tables that may hold a change made by hand ({@link suspectTables}). */
+  readonly suspects: ReadonlySet<string>
 }
 
 /**
@@ -352,7 +352,7 @@ export async function expectedDocument(
     !chain.unknown
   let conflicts: readonly ObjectRef[] = []
   const moved: ObjectRef[] = []
-  let lost = false
+  let suspects: ReadonlySet<string> = new Set()
   for (const run of chain.behind.slice(0, MAX_RUNS)) {
     const known = run.filter((s) => stored.has(s.fingerprint))
     const from = known[0]
@@ -367,13 +367,11 @@ export async function expectedDocument(
     }
     // A partition an application added before the run is no deviation (`partitions.ts`): what the
     // run did to it is carried like what it did to the partition's siblings.
-    const adopted = lost
-      ? { document, partitions: [] }
-      : withPartitions(document, before, [...conflicts, ...moved])
+    const adopted = withPartitions(document, before, [...conflicts, ...moved], suspects)
     const carried = carryForward(adopted.document, before, after, new Set(conflicts.map(entryId)))
     moved.push(...carried.moved)
     conflicts = [...conflicts.filter((c) => !carried.gone.has(entryId(c))), ...carried.conflicts]
-    lost ||= mixedPartitions(adopted.document, before, after, [...conflicts, ...moved])
+    suspects = suspectTables(adopted.document, before, after, [...conflicts, ...moved], suspects)
     document = withoutPartitions(carried.document, [
       ...adopted.partitions,
       ...unknownPartitions(adopted.document, before),
@@ -384,7 +382,7 @@ export async function expectedDocument(
     fingerprint: start.fingerprint,
     whole,
     conflicts: [...conflicts, ...moved],
-    patterns: !lost,
+    suspects,
   }
 }
 

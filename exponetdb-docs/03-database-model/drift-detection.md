@@ -443,8 +443,11 @@ refused as `drift_open`, and added its own objects to the findings.
   - When a migration changes an object of the partition that already deviated, nobody can tell
     the two changes apart, and the partition stays a deviation until a person accepts it. That holds
     for every object changed by hand.
-  - When a migration renames, detaches or replaces a table that was changed by hand, and partitions
-    are new after it, no partition is a pattern any longer until a person accepts the schema.
+  - A migration can rename, move or copy a table that was changed by hand, and the names do not show
+    it. So a partition that a migration made while any table of the database deviated is no pattern
+    for a new one, until a person accepts the schema; the partitions from before stay patterns.
+  - When a migration drops the last expected partition of a parent, there is no pattern left, and the
+    ones the application made are deviations until a person accepts them.
   - Each of them leaves a gap in the chain of migrations above; after 20 such gaps the expected
     schema is not known completely until a person accepts the drift.
 - The check computes this on each run and stores no baseline (`serve` runs

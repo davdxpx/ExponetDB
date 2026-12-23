@@ -238,6 +238,8 @@ export function newPartitions(
   current: CanonicalDocument,
   diff: DocumentDiff,
   unsure: readonly ObjectRef[] = [],
+  /** Expected tables that are no pattern ({@link suspectTables}). */
+  suspects: ReadonlySet<string> = new Set(),
 ): NewPartition[] {
   const candidates = new Map<string, { table: CanonicalEntry; parent: RelationName }>()
   for (const table of diff.added) {
@@ -303,17 +305,17 @@ export function newPartitions(
   touch(diff.removed)
   touch(diff.changed.flatMap((change) => [change.before, change.after]))
   if (unsure.length > 0) {
-    const ids = new Map(unsure.map((entry) => [entryId(entry), entry]))
+    const ids = new Set(unsure.map(entryId))
     const seen = [...expected.entries, ...current.entries].filter((e) => ids.has(entryId(e)))
-    touch(seen)
+    // Also the table each one was on itself: another table can have an object of that name now.
+    const own = unsure.map((entry) => ({ attributes: {}, ...entry }) as CanonicalEntry)
+    touch([...seen, ...own])
     const there = new Set(seen.map(entryId))
-    for (const [id, entry] of ids) {
-      // Its own table, also when another table has an object of that name now.
-      const relation = relationOf({ attributes: {}, ...entry } as CanonicalEntry)
-      if (relation !== undefined) touched.add(idOf(relation))
-      else if (there.has(id)) continue
+    for (const entry of own) {
       // Its key does not name the table, and nothing else does any more.
-      else if (entry.class === 'index' || entry.class === 'statistics') return []
+      const placed = entry.class === 'index' ? relationOf(entry) !== undefined : false
+      const nameless = entry.class === 'index' || entry.class === 'statistics'
+      if (nameless && !placed && !there.has(entryId(entry))) return []
     }
   }
   const partitioned = new Set(
@@ -382,7 +384,8 @@ export function newPartitions(
   for (const [parent, list] of siblings) {
     const first = new Map<string, RelationName>()
     for (const sibling of list) {
-      const shape = touched.has(idOf(sibling)) ? undefined : shapeOf(sibling)
+      const shape =
+        touched.has(idOf(sibling)) || suspects.has(idOf(sibling)) ? undefined : shapeOf(sibling)
       if (shape !== undefined && !first.has(shape)) first.set(shape, sibling)
     }
     patterns.set(parent, first)
@@ -392,6 +395,7 @@ export function newPartitions(
   const proven: NewPartition[] = []
   for (const [id, { table, parent }] of candidates) {
     if (touched.has(id) || touched.has(idOf(parent)) || !partitioned.has(idOf(parent))) continue
+    if (suspects.has(idOf(parent))) continue
     if (!agree.has(idOf(parent))) continue
     const shape = shapeOf(relationOf(table) as RelationName)
     if (shape === undefined) continue
@@ -408,8 +412,9 @@ export function withPartitions(
   document: CanonicalDocument,
   seen: CanonicalDocument,
   unsure: readonly ObjectRef[],
+  suspects: ReadonlySet<string>,
 ): { readonly document: CanonicalDocument; readonly partitions: readonly RelationName[] } {
-  const proven = newPartitions(document, seen, diffDocuments(document, seen), unsure)
+  const proven = newPartitions(document, seen, diffDocuments(document, seen), unsure, suspects)
   if (proven.length === 0) return { document, partitions: [] }
   const covers = new Set(proven.flatMap((p) => [...p.covers]))
   const entries = [...document.entries, ...seen.entries.filter((e) => covers.has(entryId(e)))]
@@ -468,42 +473,53 @@ const placeOf = (entry: CanonicalEntry): string =>
   ])
 
 /**
- * Whether a migration may have given a table that was changed by hand another
- * name or place among the partitions: such a table was there before and is not
- * where it was any more, and a partition is there afterwards that was not. The
- * new one can then hold the change made by hand and look expected, so no
- * partition is a pattern any longer, until a person accepts the schema.
+ * Tables that may hold a change made by hand although they are expected: a
+ * migration can rename such a table, move it to another place or copy it, and
+ * the names do not show it. So while any table was not as expected before a run of migrations
+ * (or was `suspect` before it), every table that is new or in another place after it is
+ * suspect; and when one of those tables left its place, every table the run changed. A
+ * suspect partition is no pattern for a new one. The names are {@link RelationName}s as text.
  */
-export function mixedPartitions(
+export function suspectTables(
   document: CanonicalDocument,
   before: CanonicalDocument,
   after: CanonicalDocument,
   unsure: readonly ObjectRef[],
-): boolean {
-  const tables = (entries: readonly CanonicalEntry[]) => entries.filter((e) => e.class === 'table')
-  const [was, is] = [tables(before.entries), tables(after.entries)]
-  const [old, now] = [new Set(was.map(placeOf)), new Set(is.map(placeOf))]
-  const inside = (e: CanonicalEntry) =>
-    typeof e.attributes['partitionBound'] === 'string' || e.attributes['partitioned'] === true
-  if (!is.some((e) => inside(e) && !old.has(placeOf(e)))) return false
-  const away = was.filter((e) => !now.has(placeOf(e)))
-  if (away.length === 0) return false
+  suspects: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const tables = (d: CanonicalDocument) => d.entries.filter((e) => e.class === 'table')
+  const nameOf = (e: CanonicalEntry) => idOf(relationOf(e) as RelationName)
   const diff = diffDocuments(document, before)
-  const changed = [
+  const odd = [
     ...diff.added,
     ...diff.removed,
     ...diff.changed.flatMap((c) => [c.before, c.after]),
     ...unsure.map((entry) => ({ attributes: {}, ...entry }) as CanonicalEntry),
   ]
-  const byHand = new Set(
-    changed.flatMap((e) => [relationOf(e), referenced(e)]).flatMap((r) => (r ? [idOf(r)] : [])),
-  )
-  const statistics = statisticsOf(
-    changed,
-    away.map((e) => relationOf(e) as RelationName),
-  )
-  for (const relation of statistics.values()) byHand.add(idOf(relation))
-  return away.some((e) => byHand.has(idOf(relationOf(e) as RelationName)))
+  const was = tables(before)
+  const statistics = odd.some((e) => e.class === 'statistics')
+    ? statisticsOf(
+        odd,
+        was.map((e) => relationOf(e) as RelationName),
+      )
+    : new Map<string, RelationName>()
+  const byHand = new Set([
+    ...suspects,
+    ...odd
+      .flatMap((e) => [relationOf(e), referenced(e), statistics.get(entryId(e))])
+      .flatMap((r) => (r === undefined ? [] : [idOf(r)])),
+  ])
+  const handled = was.filter((e) => byHand.has(nameOf(e)))
+  if (handled.length === 0) return suspects
+  const old = new Map(was.map((e) => [placeOf(e), e.hash]))
+  const now = tables(after)
+  const places = new Set(now.map(placeOf))
+  const left = handled.some((e) => !places.has(placeOf(e)))
+  const more = now.filter((e) => {
+    const hash = old.get(placeOf(e))
+    return hash === undefined || (left && hash !== e.hash)
+  })
+  return new Set([...suspects, ...more.map(nameOf)])
 }
 
 /** The table that the definition of extended statistics names, as text. */

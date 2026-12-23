@@ -113,7 +113,12 @@ async function rollback(t: Target, migrationId: string) {
 async function apply(
   t: Target,
   name: string,
-  options: { verified?: boolean; down?: boolean; up?: string; breaking?: boolean } = {},
+  options: {
+    verified?: boolean
+    down?: boolean
+    up?: string
+    declared?: 'potentially_breaking' | 'destructive'
+  } = {},
 ) {
   const id = w.ulid()
   const verified = options.verified !== false
@@ -124,7 +129,7 @@ async function apply(
           id,
           name: name.replaceAll('_', '-'),
           up: options.up ?? table(name),
-          ...(options.breaking === true ? { declared: 'potentially_breaking' as const } : {}),
+          ...(options.declared === undefined ? {} : { declared: options.declared }),
           verify: checks(name, verified),
           ...(options.down === true ? { down: `DROP TABLE public.${name};\n` } : {}),
         }),
@@ -1343,7 +1348,7 @@ describe('partitions an application adds between migrations', () => {
     await add(t, 3)
     expect((await check(t)).check).toMatchObject({ status: 'clean', opened: 1 })
     await apply(t, 'secured', {
-      breaking: true,
+      declared: 'potentially_breaking',
       up: 'CREATE TABLE public.secured (id int);\nALTER TABLE public.log_1 ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.log_2 ENABLE ROW LEVEL SECURITY;\n',
     })
     expect(drifted(await check(t))).toEqual(['public.log_3'])
@@ -1409,7 +1414,7 @@ describe('partitions an application adds between migrations', () => {
     await byHand(t, 'GRANT SELECT ON public.log_4 TO pg_monitor')
     expect((await check(t)).partitions).toHaveLength(1)
     await apply(t, 'replaced', {
-      breaking: true,
+      declared: 'potentially_breaking',
       up: 'CREATE TABLE public.replaced (id int);\nDROP INDEX public.log_note_idx;\nCREATE INDEX log_note_idx ON public.log (lower(note));\n',
     })
     const after = await check(t)
@@ -1436,7 +1441,7 @@ describe('partitions an application adds between migrations', () => {
     await apply(t, 'log', { up: START.replace(`${part(2)};\n`, '') })
     await byHand(t, 'GRANT SELECT ON public.log_1 TO pg_monitor')
     await apply(t, 'renamed', {
-      breaking: true,
+      declared: 'potentially_breaking',
       up: 'CREATE TABLE public.renamed (id int);\nALTER TABLE public.log_1 RENAME TO log_old;\n',
     })
     await add(t, 5)
@@ -1444,5 +1449,25 @@ describe('partitions an application adds between migrations', () => {
     const r = await check(t)
     expect(r.partitions).toEqual([])
     expect(drifted(r)).toContain('public.log_5')
+  })
+
+  it('follow no partition that went out and in again with a change made by hand', async () => {
+    const t = await w.registerTarget('exp-parts-again', 'nonprod')
+    await apply(t, 'log', { up: START.replace(`${part(2)};\n`, '') })
+    await byHand(t, "ALTER TABLE public.log_1 ALTER note SET DEFAULT 'x'")
+    await apply(t, 'out_1', {
+      declared: 'destructive',
+      up: 'CREATE TABLE public.out_1 (id int);\nALTER TABLE public.log DETACH PARTITION public.log_1;\nALTER TABLE public.log_1 RENAME TO log_old;\n',
+    })
+    await add(t, 5)
+    await apply(t, 'in_1', {
+      declared: 'potentially_breaking',
+      up: 'CREATE TABLE public.in_1 (id int);\nALTER TABLE public.log ATTACH PARTITION public.log_old FOR VALUES FROM (1) TO (2);\n',
+    })
+    await add(t, 6)
+    await byHand(t, "ALTER TABLE public.log_6 ALTER note SET DEFAULT 'x'")
+    const r = await check(t)
+    expect(r.partitions).toEqual([])
+    expect(drifted(r)).toContain('public.log_6')
   })
 })

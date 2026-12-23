@@ -557,7 +557,7 @@ export async function runDriftCheck(
     if (!(error instanceof DocumentCorrupt)) throw error
     return failedCheck(expectedState(chain).fingerprint, 'INTERNAL')
   }
-  const { fingerprint: compared, whole, conflicts, patterns } = expected
+  const { fingerprint: compared, whole, conflicts, suspects } = expected
   const diff = diffDocuments(expected.document, snapshot.document)
   const matched = diff.matched
   // Not all of the expected schema is known: a deviation could be there that nobody can name.
@@ -581,9 +581,7 @@ export async function runDriftCheck(
       snapshot,
     )
   }
-  const partitions = patterns
-    ? newPartitions(expected.document, snapshot.document, diff, conflicts)
-    : []
+  const partitions = newPartitions(expected.document, snapshot.document, diff, conflicts, suspects)
   const covered = new Set(partitions.flatMap((p) => [...p.covers]))
   const calm = new Set(diff.added.filter((e) => covered.has(entryId(e))).map(objectKey))
   const calmTables = new Set(partitions.map((p) => JSON.stringify(p.table.key)))
