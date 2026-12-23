@@ -467,12 +467,26 @@ describe('registry over REST', () => {
     expectNoConnectionMaterial(target.text)
     expect(target.text).not.toContain(String(pg17.port))
     ids.target = target.body.id
+    // The cluster says no more than its targets do: nothing is sampled on it yet.
+    const clusterHealth = async () => {
+      const one = await owner.browser.call('GET', `/api/v1/clusters/${ids.cluster}`)
+      const list = await owner.browser.call('GET', '/api/v1/clusters?limit=200')
+      const listed = list.body.items.find((c: { id: string }) => c.id === ids.cluster)
+      expect(listed.health).toEqual(one.body.health)
+      return one.body.health
+    }
+    expect(await clusterHealth()).toBeNull()
 
     // The activity probe reads the whole shared server: sample while no other suite's session is
     // near a condition, or this target is degraded by sessions that are not its own.
     await withQuietServer(pg17, () => observation.sampleHealth())
     const health = await owner.browser.call('GET', `/api/v1/targets/${ids.target}/health`)
     expect(health.body).toMatchObject({ state: 'healthy', source: 'sampled', lifecycle: 'active' })
+    expect(await clusterHealth()).toEqual({
+      state: 'healthy',
+      source: 'sampled',
+      observedAt: health.body.observedAt,
+    })
     expect(health.body.probes.filter((p: { probe: string }) => p.probe === 'extended')).toEqual([
       expect.objectContaining({ outcome: 'ok', tls: 'verified' }),
     ])

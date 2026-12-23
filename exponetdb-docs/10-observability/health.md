@@ -28,6 +28,12 @@ the database that is down?**
 | **Control Plane** | `operational`, `degraded`, `down` (as seen by clients) | Control Store reachability, worker heartbeats, gateway status, sampler lag |
 | **Backups** (per cluster) | `protected`, `at_risk`, `unprotected`, `unproven`, `unknown` | [`../09-backups-and-restore/architecture.md` §4](../09-backups-and-restore/architecture.md#4-freshness-rpo-and-rto-as-measured-values) |
 
+**[OBSERVED]** (2026-12-23) The health of a cluster in `GET /clusters` is the worst
+health among its active targets, with the source and time of that sample
+(`unreachable`, `unhealthy`, `degraded`, `unknown`, `healthy`). An active target
+that was never sampled makes a cluster without a known problem `unknown`. It is
+`null` while nothing on the cluster is sampled. The state names no target.
+
 Every state carries: `source` (`live`, `sampled`, `cached`, `agent_reported`,
 `inferred`; one enum for every observed state, see
 [`../06-rest-api/architecture.md` §2](../06-rest-api/architecture.md#2-resource-conventions)), `observedAt`, the **reasons** (list of named conditions below) and,

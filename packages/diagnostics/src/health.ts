@@ -626,6 +626,67 @@ export function healthSummary(status: StatusRecord | undefined): HealthSummary |
   }
 }
 
+/** Worst first. What is not known is worse than healthy and never hides a known problem. */
+const WORST_FIRST: readonly HealthSummary['state'][] = [
+  'unreachable',
+  'unhealthy',
+  'degraded',
+  'unknown',
+]
+
+/**
+ * The health of clusters: the worst health among their active targets, with that sample's source and
+ * time (health.md §1). An active target without a sample makes a cluster that has no known problem
+ * `unknown`. A cluster is absent when nothing is sampled on it: no active target, or none sampled yet.
+ */
+export async function clusterHealth(
+  q: Queryable,
+  clusterIds: readonly string[],
+): Promise<Map<string, HealthSummary>> {
+  if (clusterIds.length === 0) return new Map()
+  const { rows } = await q.query(
+    'observation.health.cluster_targets',
+    `SELECT d.cluster_id, t.target_id
+       FROM registry.databases d
+       JOIN registry.placements p ON p.database_id = d.database_id AND p.valid_to IS NULL
+       JOIN registry.targets t ON t.target_id = p.target_id AND t.state = 'active'
+      WHERE d.cluster_id = ANY($1::text[])`,
+    [[...clusterIds]],
+  )
+  const statuses = await readStatuses(
+    q,
+    rows.map((r) => r.text('target_id')),
+  )
+  const byCluster = new Map<string, (HealthSummary | null)[]>()
+  for (const r of rows) {
+    const clusterId = r.text('cluster_id')
+    const list = byCluster.get(clusterId) ?? []
+    list.push(healthSummary(statuses.get(r.text('target_id'))))
+    byCluster.set(clusterId, list)
+  }
+  const out = new Map<string, HealthSummary>()
+  for (const [clusterId, summaries] of byCluster) {
+    const worst = worstHealth(summaries)
+    if (worst !== null) out.set(clusterId, worst)
+  }
+  return out
+}
+
+/** The worst of several healths (`null`: never sampled); the oldest sample among equally bad ones. */
+export function worstHealth(summaries: readonly (HealthSummary | null)[]): HealthSummary | null {
+  const sampled = summaries
+    .filter((s) => s !== null)
+    .sort((a, b) => (a.observedAt < b.observedAt ? -1 : a.observedAt > b.observedAt ? 1 : 0))
+  for (const state of WORST_FIRST) {
+    const found = sampled.find((s) => s.state === state)
+    if (found !== undefined) return found
+    if (state === 'unknown' && sampled.length > 0 && sampled.length < summaries.length) {
+      return { ...(sampled[0] as HealthSummary), state: 'unknown' }
+    }
+  }
+  return sampled[0] ?? null
+}
+
 /**
  * The health of a target as the latest sample shows it (health.md §1, §9).
  * The REST view adds `capacity` (the MCP tool's schema drops it): present

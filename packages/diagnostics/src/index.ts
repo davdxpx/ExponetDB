@@ -176,6 +176,7 @@ export {
   fleetTargetCounts,
 } from './fleet.ts'
 export {
+  clusterHealth,
   type HealthDeps,
   type HealthObservation,
   healthSummary,
@@ -189,6 +190,7 @@ export {
   takeHealthSample,
   targetHealthView,
   targetsToSample,
+  worstHealth,
 } from './health.ts'
 export {
   type AliveInterval,
