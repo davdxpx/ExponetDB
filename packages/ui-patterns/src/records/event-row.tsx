@@ -116,7 +116,7 @@ export function EventRow({
             <UntrustedName name={client} unverified label="client name" />
           </>
         )}{' '}
-        <code className="font-mono break-all text-foreground">{action}</code>
+        <code className="font-mono wrap-anywhere text-foreground">{action}</code>
         {subject !== undefined && (
           <>
             {' on '}

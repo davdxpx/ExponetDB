@@ -289,7 +289,7 @@ describe('the findings list is a truthful read', () => {
     mountApp('/findings', world)
     await screen.findByRole('heading', { level: 1, name: 'Findings' })
     expect(screen.queryByRole('table')).toBeNull()
-    expect(screen.queryByText(/The read succeeded/)).toBeNull()
+    expect(document.querySelector('[data-empty="findings"]')).toBeNull()
     release()
     await table()
   })

@@ -131,6 +131,7 @@ function FindingsBody({
           content: (
             <EmptyList
               name="findings"
+              headingLevel={2}
               title={t(unfiltered ? 'findings.empty' : 'findings.emptyFiltered')}
               {...(unfiltered ? {} : { onReset: reset })}
             />
