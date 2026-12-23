@@ -95,6 +95,7 @@ Initial kinds (owning wave in brackets):
 | `drift.accept` (adopt the target's current schema as its baseline; resolves the covered drift findings `accepted`; no DDL) | standard / high | 8 |
 | `operation.force_release` (release a lock domain held by a lost worker) | high | 6 |
 | `node.decommission` | high | 5 |
+| `node.agent.update` (the agent of one node to the signed release of the Control Plane's image; [`../07-node-agent/control-plane.md` §9.10](../07-node-agent/control-plane.md#910-updating-the-agent-nodeagentupdate)) | high | 5 |
 | `node.config.update` (job-signing key rotation through the node's `config.update@1`; the gateway address is OD-27) | high | 5 |
 | `node.inspect` (one read or plan capability through a node; its node-signed result becomes an observation, [`../07-node-agent/control-plane.md` §9.2](../07-node-agent/control-plane.md#92-observations-nodeinspect)) | low | 5 |
 
@@ -382,7 +383,8 @@ re-runs only its verification. Kinds: `migration.apply` and
 read-only run ([`verification.md`](../04-migrations/verification.md#retrying-verification)),
 and since 2026-12-22 `backup.run`: the finished run is observed and looked up
 in the engine's list again, no second backup starts. Since 2026-12-23 also
-`migration.give_up`, whose verification only reads the target.
+`migration.give_up`, whose verification only reads the target, and
+`node.agent.update`, which only reads the node's statement again.
 **[DECIDED]** (test campaign TC-005, MIG-01; [OD-58](../00-product/open-decisions.md#od-58-how-an-operation-in-needs_attention-is-closed))
 An operation in `needs_attention` is closed by the recovery plan that names
 it. `migration.resume` and `migration.give_up` name the operation that ran last
@@ -629,9 +631,19 @@ are specified in [`../07-node-agent/protocol.md`](../07-node-agent/protocol.md).
 3. **Idempotency keys** (other REST mutations: registry writes, access
    management, plan creation). Header `Idempotency-Key` (1 to 255 visible ASCII
    characters). Stored per principal for 24 h with a hash of the request. Same
-   key, same request hash: the stored response is replayed. Same key, different
+   key, same request hash: the first answer is replayed (a plan: see below). Same key, different
    hash: `IDEMPOTENCY_KEY_REUSED`. MCP tools that create plans accept an optional
    `idempotencyKey` argument with the same semantics.
+   **[DECIDED]** (2026-12-23) A repeated **plan** request answers with the
+   same plan **as it is now**: withdrawn, applied or expired since, it says
+   so; a new plan needs a new key. For a plan that was accepted, the MCP
+   answer names its operation; over REST `GET /plans/{id}` does. The caller's
+   right to plan is checked again first. The key's record needs only the plan's id, so a plan of any size can
+   be repeated (a record holds at most 64 KiB, and a plan of many statements
+   is larger). A plan of at most 32 KiB is stored whole all the same: the
+   builds before this change answer from the stored response, so after a
+   rollback only repeats of larger plans fail there. An emergency stop
+   (`revoke-all`) stores the number of revoked grants, never the list.
    **[DECIDED]** (maturation round 2, UXT-5 N7, 2026-12-06) A refusal binds
    no key: a request that fails rolls the key back with its transaction, and
    a plan that is created but **denied** (`decision: deny`, `PLAN_DENIED`)
@@ -728,7 +740,7 @@ then, for target domains, as PostgreSQL advisory locks in the target
 | `target:<id>:maintenance` | restore, placement move, decommission | everything on that target |
 | `cluster:<id>:config` | config apply, reload, restart, TLS rotate, roles, extensions, hba | itself, `node:<id>:packages`, cluster restart affects all targets: restart also takes `target:*:schema` of placed targets |
 | `cluster:<id>:backup` | backup run on that cluster | itself |
-| `node:<id>:packages` | package update; the node's job-key changes (`node.config.update`, [control-plane.md §9.8](../07-node-agent/control-plane.md#98-job-key-rotation-nodeconfigupdate)) | itself, `cluster:*:config` on that node |
+| `node:<id>:packages` | package update; an update of the agent (`node.agent.update`, which also takes `config` and `backup` of every cluster of the server); the node's job-key changes (`node.config.update`, [control-plane.md §9.8](../07-node-agent/control-plane.md#98-job-key-rotation-nodeconfigupdate)) | itself, `cluster:*:config` on that node |
 
 Reads never take exclusivity domains.
 

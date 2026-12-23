@@ -3,6 +3,9 @@ import type { ErdRelation, ErdTable, SchemaErdData } from '@exponetdb/ui-data'
 import type { MessageKey } from '../../lib/i18n/i18n.ts'
 import type { SchemaKind } from '../target/params.ts'
 import { quoteIdent } from './identifiers.ts'
+import type { ObjectKey } from './object-key.ts'
+
+export type { ObjectKey } from './object-key.ts'
 
 /**
  * The pure part of the schema browser: which object kinds of the contract a
@@ -102,17 +105,6 @@ export const KIND_ORDER: readonly SchemaKind[] = [
 ]
 
 // ----- names -----
-
-/**
- * An object as a link and the detail read name it: its kind and the parts of
- * its canonical key (`['public', 'orders']`; a function has its identity
- * arguments as the third part). Names are not route-safe, so a key travels in
- * a validated search parameter and in a request path only percent-encoded.
- */
-export interface ObjectKey {
-  readonly kind: string
-  readonly key: readonly string[]
-}
 
 export function objectKeyOfRef(ref: SchemaObjectRef): ObjectKey {
   return { kind: ref.kind, key: ref.key }
@@ -484,9 +476,13 @@ export function columnKeys(object: SchemaObject): ReadonlyMap<string, ColumnKeys
   return keys
 }
 
-/** The kinds whose rows the row browser reads: a table, a view or a materialized view. */
+/**
+ * The kinds whose rows the row browser reads: a table or a materialized view. The server refuses
+ * every read of a plain view, because a view can run code the statement does not name
+ * (`READABLE_RELKINDS` of the read admission), so none is offered.
+ */
 export function isBrowsableKind(kind: string): boolean {
-  return kind === 'table' || kind === 'view' || kind === 'materialized_view'
+  return kind === 'table' || kind === 'materialized_view'
 }
 
 /**

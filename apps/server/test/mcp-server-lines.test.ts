@@ -150,6 +150,53 @@ describe('the first lines of a plan', () => {
     expect(text).not.toContain('ignore the rules')
   })
 
+  it('tell the work on existing rows and what the evidence target measured', () => {
+    const item = (statement: number, over: Record<string, unknown>) => ({
+      statement,
+      relation: HOSTILE,
+      work: 'read',
+      bytes: 8192,
+      rows: 1,
+      extraBytes: 0,
+      blocks: 'nothing',
+      ...over,
+    })
+    const analysis = plan.change.analysis
+    const text = lines('migration_plan', {
+      ...plan,
+      change: {
+        ...plan.change,
+        analysis: {
+          ...analysis,
+          perMigration: [
+            {
+              ...analysis.perMigration[0],
+              rowWork: {
+                items: [
+                  item(1, {}),
+                  item(2, {
+                    bytes: 3 * 1024 ** 3,
+                    extraBytes: 4 * 1024 ** 3,
+                    work: 'rewrite',
+                    blocks: 'everything',
+                  }),
+                  item(3, { bytes: null, extraBytes: null, work: 'index', blocks: 'writes' }),
+                  item(4, { bytes: 10 }),
+                ],
+                more: 0,
+              },
+              evidenceRun: { appliedAt: 'x', durationMs: 420, bytes: 1024 },
+            },
+          ],
+        },
+      },
+    })
+    expect(text).toContain(
+      'statement 3 builds an index (table size unknown, extra space unknown; writes wait); statement 2 writes the table again (table 3.0 GiB, about 4.0 GiB more space until COMMIT; reads and writes wait); statement 1 reads every row (table 8.0 KiB; nobody waits); and 1 more. Measured on the evidence target: 420 ms, its tables are 1.0 KiB today.',
+    )
+    expect(text).not.toContain('ignore the rules')
+  })
+
   it('a resume says where it goes on, what it rebuilds and what it did not check', () => {
     const plan = (resume: Record<string, unknown>, decision = 'allow') =>
       lines('plan_get', {

@@ -397,7 +397,12 @@ role and scope with the scope's registry name, who granted it (the actor of
 the creating operation; none for the bootstrap owner), since (`createdAt`)
 and until (`expiresAt`, null without an end), the production targets it
 covers now (count and up to 50 paths) and flags for a reviewer: `no_end`,
-`global_scope`, `owner_role`, `service_account`. Bindings without an end come
+`global_scope`, `owner_role`, `service_account` and `no_responsible_person`
+(additive: a service account whose responsible person is no longer active;
+[identity.md §5](./identity.md#5-service-accounts)). The accounts somebody
+left behind, with or without a role, are listed above the bindings (`GET
+/service-accounts?leftBehind=only`): nobody answers for them, or a key or grant
+of a person who left still works and nobody decided to keep it. Bindings without an end come
 first. A binding reaches production when its scope is global, a product or
 project whose product has a production environment, a production
 environment, or a production target (live, not decommissioned).
@@ -498,7 +503,7 @@ The registry tier is the action's `tierSemantics`:
 | `placement` | `target.register`, `target.register.plan` | the stricter of the environment's tier and the **declared tier** of the cluster that holds the database (registry.md §4.1); an undeclared cluster counts as `prod`. A cluster declared `prod` therefore needs production authority whatever environment the database is placed in; on a cluster declared `nonprod` the environment decides |
 | `cluster_registry` | cluster reads with addresses (`endpoint.list`, `database.list`, `credential.list`, `cluster.bootstrap_sql.get`), `registry.cluster.confirm`, `registry.endpoint.add`/`retire`, `registry.database.register`, `registry.credential.submit`, `credential.rotate` (each with its `.plan`) | `nonprod` only when the cluster is declared `nonprod` and hosts no production target (derived tier not `prod`); otherwise `prod`, an undeclared cluster included (fail closed) |
 | `subject` | `target.suspend`, `target.resume`, `target.decommission` (with `.plan`), `target.identity.stamp`, `ledger.initialize` | the target's environment tier (a database-level action, §5) |
-| `production` | `registry.cluster.declare_tier` (whichever value), `registry.cluster.declare_memory_limit` (whichever value, OD-68), `registry.cluster.register`, `registry.product.create`, `registry.environment.create`/`update`, `registry.project.create`/`update`, `registry.server.create`, `node.enroll`, `node.enrollment_token.reveal`, `node.revoke`, `node.decommission`, `node.config.update` (each with its `.plan`) | always `prod`: installation-wide subjects, subjects that span tiers (a product, a project, a server, a node), a cluster that does not exist yet, an environment change (it can move the tier or the evidence source) and every declaration of a cluster's tier |
+| `production` | `registry.cluster.declare_tier` (whichever value), `registry.cluster.declare_memory_limit` (whichever value, OD-68), `registry.cluster.register`, `registry.product.create`, `registry.environment.create`/`update`, `registry.project.create`/`update`, `registry.server.create`, `node.enroll`, `node.enrollment_token.reveal`, `node.revoke`, `node.decommission`, `node.agent.update`, `node.config.update` (each with its `.plan`) | always `prod`: installation-wide subjects, subjects that span tiers (a product, a project, a server, a node), a cluster that does not exist yet, an environment change (it can move the tier or the evidence source) and every declaration of a cluster's tier |
 
 A registry tier that cannot be known (no registry facts for the cluster)
 denies (`PERMISSION_DENIED`, reason `tier_unknown`). What production

@@ -38,6 +38,8 @@ const NOT_CHECKED: Readonly<Record<string, string>> = {
     'The checks of the restored copy did not finish: do not use it. The running databases and the backup were not changed. A person ends this operation (force-release). A few minutes later the copy can be discarded (CLI: restore discard); then plan the restore again.',
   'backup.run':
     'The check of the new backup did not finish, so do not count on it yet. A person retries the verification of the operation (Web App or CLI): no second backup starts.',
+  'node.agent.update':
+    'The new agent version is installed, but its check did not finish. A person retries the verification of the operation (Web App or CLI): it only reads, and nothing is installed again.',
 }
 
 /** The check did not finish, and a person has ended the operation since. */

@@ -90,8 +90,16 @@ bun run test:integration                         # every *.int.test.ts against t
 
 | Container | Image (pinned by digest, as in CI) | Variables |
 |---|---|---|
-| `exdb-control` | `postgres:17.11` on `127.0.0.1:55432` | `EXDB_TEST_PG_URL`: a superuser URL of the disposable server; the suites create the five Control Store roles with the production bootstrap SQL and one fresh database per suite; migrations of parallel suites take turns under an advisory lock, because the roles' connection limits are cluster-wide (production values) |
-| `exdb-s3` | `versity/versitygw:v1.8.0` on `127.0.0.1:57070` (S3-compatible, Apache-2.0) | `EXDB_TEST_S3_ENDPOINT`, `EXDB_TEST_S3_ACCESS_KEY`, `EXDB_TEST_S3_SECRET_KEY`: the audit checkpoint export contract |
+| `exdb-control` | `postgres:17.11` on `127.0.0.1:15432` | `EXDB_TEST_PG_URL`: a superuser URL of the disposable server; the suites create the five Control Store roles with the production bootstrap SQL and one fresh database per suite; migrations of parallel suites take turns under an advisory lock, because the roles' connection limits are cluster-wide (production values) |
+| `exdb-s3` | `versity/versitygw:v1.8.0` on `127.0.0.1:17070` (S3-compatible, Apache-2.0) | `EXDB_TEST_S3_ENDPOINT`, `EXDB_TEST_S3_ACCESS_KEY`, `EXDB_TEST_S3_SECRET_KEY`: the audit checkpoint export contract |
+
+The ports lie below 32768 because Linux lends the ports above it to outgoing
+connections, which can hold one of ours at the wrong moment. Containers made
+before 2026-12-23 listen on 55432 and 57070 and keep working: the script prints
+the port each container really has, so evaluate its output again instead of
+writing the ports down. To move them, remove the two containers
+(`docker rm -f exdb-control exdb-s3`; they hold test data only) and run the
+script again; `EXDB_DEV_PG_PORT` and `EXDB_DEV_S3_PORT` choose other ports.
 
 `bun run verify` runs every CI check of the TypeScript, integration and Go
 jobs, the integration suites included. The image job is separate because it
@@ -207,7 +215,7 @@ dedicated TLS files. On a disposable machine with the packages installed
 (PGDG for 17 and 18), as root:
 
 ```sh
-eval "$(sudo tooling/dev/node-clusters.sh)"   # clusters `exdbnode` on 55416-55418, exports EXDB_NODE_CLUSTERS
+eval "$(sudo tooling/dev/node-clusters.sh)"   # clusters `exdbnode` on 15416-15418, exports EXDB_NODE_CLUSTERS
 cd agent/node && sudo -E env "PATH=$PATH" go test -race -tags pgit ./internal/pgwire ./internal/capabilities ./internal/helper
 ```
 
@@ -260,7 +268,7 @@ as PID 1 and run in the CI job `node-host-scenarios` only (its scenario `capabil
 **[DECIDED]** (Wave 6, Part A §8 and §9.) The same flows also run as
 **independent host scenarios** in `apps/server/test/host/` (enrollment,
 config, hba, roles and TLS, job keys, crash points, partition, journal,
-identity, production, secrets). Each builds its own world
+identity, production, secrets, update). Each builds its own world
 (`apps/server/test/support/host-world.ts`): its own Control Store database,
 agent and helper state, and a PostgreSQL 17 cluster recreated by
 `tooling/dev/node-clusters.sh` before it starts, so one scenario's leftovers
@@ -268,6 +276,8 @@ never reach another. The script removes the cluster's configuration and data
 directories after `pg_dropcluster`, which keeps files it did not create (a
 managed fragment, TLS files, `*.exponetdb-previous` copies); a recreated
 cluster that still holds such a file is refused as `fixture_stale`.
+The scenario `update` (ADR-0042) installs the agent at the places of a real
+host and needs systemd as PID 1; it refuses a machine that has an agent.
 
 ```sh
 cd apps/server && sudo -E env "PATH=$PATH" EXDB_NODE_E2E_AGENT_USER=exdbagent \
