@@ -27,6 +27,7 @@ export function ShortcutHelpDialog(): ReactNode {
     <Dialog open={help.open} onOpenChange={help.setOpen}>
       <DialogContent
         size="xlarge"
+        className="sm:max-w-lg md:max-w-3xl"
         onCloseAutoFocus={(event) => {
           // The dialog has no trigger button: focus goes back to where it was when it opened.
           event.preventDefault()

@@ -66,10 +66,10 @@ export function HeaderPath({
           return (
             <Fragment key={`${step.href ?? ''}|${step.label}`}>
               <Separator className={cn(index === idStep ? 'max-lg:hidden' : hidden)} />
-              {/* The way back stays readable: a long name at the end gives way before it. */}
+              {/* The way back stays readable; only a long name in it (a project) gives way. */}
               <BreadcrumbItem
                 className={cn(
-                  index === last ? 'min-w-0' : 'max-w-32 shrink-0 md:max-w-64',
+                  index === last ? LAST_STEP : parentStep(step.label),
                   index === idStep ? 'max-lg:hidden' : hidden,
                 )}
               >
@@ -82,6 +82,12 @@ export function HeaderPath({
     </Breadcrumb>
   )
 }
+
+const LAST_STEP = 'min-w-0 md:min-w-28'
+/** The names of the navigation are shorter than this; a project's `product/project` may not be. */
+const LONG_NAME = 24
+const parentStep = (label: string): string =>
+  cn('max-md:max-w-32 max-md:shrink-0', label.length > LONG_NAME ? 'min-w-24' : 'shrink-0')
 
 const STEP = 'block truncate rounded-md px-1 text-sm focus-ring'
 
