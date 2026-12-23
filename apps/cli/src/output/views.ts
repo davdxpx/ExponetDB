@@ -575,8 +575,8 @@ export function operationNext(o: Operation & { readonly retryable?: boolean }): 
       return ['Review the failing check and create a forward-fix migration and plan.', inspect]
     case 'replan':
       return [
-        o.kind === 'migration.apply' && o.planId !== null
-          ? `Fix the cause, then plan the stored migrations again: exponetdb plan again ${o.planId}`
+        o.kind === 'migration.apply' && o.planId !== null && o.applyOutcome === 'not_started'
+          ? `Nothing ran. Plan the same stored migrations again: exponetdb plan again ${o.planId}`
           : 'Fix the cause, then plan again.',
         inspect,
       ]

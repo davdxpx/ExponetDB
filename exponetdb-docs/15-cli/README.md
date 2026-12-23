@@ -108,7 +108,7 @@ stop with exit 5 until `exponetdb profile add --force` records the new one.
 
 A planned mutation always shows server, profile, target or cluster, tier
 and plan id. `plan again <plan>` makes a new plan of the same stored migrations when one ended
-before anything ran (expired, stale, denied, withdrawn, approval too old); it applies nothing. `plan apply` applies the stored plan; current defaults never
+before anything ran (expired, stale, denied, withdrawn, rejected, approval too old); it applies nothing. `plan apply` applies the stored plan; current defaults never
 change its target.
 
 ### Sign-in scopes and presets

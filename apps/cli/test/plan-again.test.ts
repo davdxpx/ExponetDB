@@ -30,18 +30,22 @@ const plan = (name: string, id: string, extra: Record<string, unknown> = {}): An
     overriddenRules: [],
     approvals: { required: 0, given: 0 },
     change: {
-      content: { migrations: [{ migrationId: MIGRATION }], facts: { forwardFixFor: [MIGRATION] } },
+      content: {
+        migrations: [{ migrationId: MIGRATION }],
+        facts: { forwardFixFor: [MIGRATION] },
+        execution: { lockWaitSeconds: 90 },
+      },
       analysis: {},
     },
     ...extra,
   })
-const operation = (nextAction: string): Answer =>
+const operation = (nextAction: string, applyOutcome = 'not_started'): Answer =>
   ok('getOperation', {
     id: OP,
     kind: 'migration.apply',
     planId: OLD,
     state: 'canceled',
-    applyOutcome: 'not_started',
+    applyOutcome,
     verificationOutcome: 'not_applicable',
     subject,
     actor,
@@ -73,7 +77,7 @@ describe('plan again', () => {
       const r = await again()
       expect(r.code, r.stderr).toBe(0)
       expect(sent()).toMatchObject([
-        { body: { migrationIds: [MIGRATION], forwardFixFor: [MIGRATION] } },
+        { body: { migrationIds: [MIGRATION], forwardFixFor: [MIGRATION], lockWaitSeconds: 90 } },
       ])
       expect(JSON.parse(r.stdout).planId).toBe(NEW)
     },
@@ -86,6 +90,9 @@ describe('plan again', () => {
     expect(refused.code).toBe(EXIT.usage)
     expect(refused.stdout + refused.stderr).toContain(`operation show ${OP}`)
     expect(sent()).toEqual([])
+    // The first of its migrations ran.
+    api.on('GET', `/operations/${OP}`, operation('replan', 'partially_applied'))
+    expect((await again()).code).toBe(EXIT.usage)
     api.on('GET', `/operations/${OP}`, operation('replan'))
     expect((await again()).code).toBe(0)
     expect(sent()).toHaveLength(1)

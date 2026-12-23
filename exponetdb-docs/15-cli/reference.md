@@ -124,7 +124,7 @@ exit codes are in [`README.md`](./README.md).
 | [`plan list`](#plan-list) | remote | read | List plans you may read, newest first (filter by target, kind, state). |
 | [`plan export`](#plan-export) | remote | read | Write a plan as JSON (to stdout, or to a new private file with --file). |
 | [`plan apply`](#plan-apply) | remote | mutation | Apply a stored plan and wait until it is applied and verified. |
-| [`plan again`](#plan-again) | remote | plan | Plan the migrations of an ended plan again (expired, stale, denied, or not started). |
+| [`plan again`](#plan-again) | remote | plan | Plan the migrations of an ended plan again (expired, stale, denied, or never started). |
 | [`plan authorize`](#plan-authorize) | remote | mutation | Authorize the apply of several of your own active plans with one browser confirmation (at most 25 plans, 15 minutes). |
 | [`plan withdraw`](#plan-withdraw) | remote | mutation | Withdraw your own active plan (it can no longer be applied). |
 | [`operation list`](#operation-list) | remote | read | List operations you may read, newest first. |
@@ -2266,9 +2266,9 @@ exponetdb plan apply pln_01… --no-wait --json
 
 ### plan again
 
-Plan the migrations of an ended plan again (expired, stale, denied, or not started).
+Plan the migrations of an ended plan again (expired, stale, denied, or never started).
 
-Makes a new plan of the same stored migrations on the same target. Every check runs anew and the new plan needs its own approval; nothing is applied. It uses the latest stored revision of each migration, and no lint settings or invariants of a project file: with those, run `migration plan` in the project. Only for a plan of migrations of which nothing ran.
+Makes a new plan of the same stored migrations on the same target. Every check runs anew and the new plan needs its own approval; nothing is applied. It uses the latest stored revision of each migration; lint settings and invariants of a project file and a break-glass grant are not carried over: with those, run `migration plan` in the project. Only for a plan of migrations of which nothing ran.
 
 ```text
 exponetdb plan again <plan>
