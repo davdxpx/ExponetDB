@@ -24,6 +24,16 @@ describe('the end of a data change in pieces before its last piece', () => {
     })
   })
 
+  it('says that nothing is broken when somebody else held what it needed', () => {
+    const { message, remediation } = endedPiecesAdvice({
+      why: 'other',
+      code: 'MIGRATION_LOCK_TIMEOUT',
+      partial: true,
+    })
+    expect(message).toMatch(/ended between two pieces\. Nothing is broken\.$/)
+    expect(remediation).toMatch(/^The finished pieces stay.*Plan a resume/)
+  })
+
   it('does not send to a resume what cannot be resumed', () => {
     const told = (why: 'other' | 'schema_changed', code: string, partial: boolean) =>
       endedPiecesAdvice({ why, code, partial }).remediation

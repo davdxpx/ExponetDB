@@ -199,7 +199,9 @@ export function endedPiecesAdvice(e: EndedPieces): {
           ? `It was paused for more than 24 hours, so it ended ${where}.`
           : e.why === 'too_many'
             ? 'It reached the largest number of pieces of one run, and ended between two pieces. Nothing is wrong with the change.'
-            : `It could not go on (${e.code}) and ended ${where}.`,
+            : e.code === 'MIGRATION_LOCK_TIMEOUT'
+              ? `Somebody else held a row or a table that it needed, so it ended ${where}. Nothing is broken.`
+              : `It could not go on (${e.code}) and ended ${where}.`,
     remediation: !e.partial
       ? 'Nothing was changed, and nothing is left to resume. Plan it again if it is still wanted.'
       : e.code === 'MIGRATION_STATEMENT_FORBIDDEN'
