@@ -25,10 +25,15 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (USE_CLASS)',
   },
-  'src/features/activity/timeline-section.tsx': {
-    calls: 8,
+  'src/features/activity/change-row.tsx': {
+    calls: 3,
     reason:
-      'keys looked up in the literal key maps of this module (FILTERS, EMPTY, SEVERITY, ENDED, UNWELL), the names of the reads (key literals of use-timeline.ts) and helpers whose literal keys the analysis reaches (stateTextKey, outcomeKey, gapCauseKey)',
+      'keys from the key maps of changes/model.ts (APPLY_TEXT, VERIFICATION_TEXT, stateTextKey)',
+  },
+  'src/features/activity/timeline-section.tsx': {
+    calls: 5,
+    reason:
+      'keys looked up in the literal key maps of this module (FILTERS, EMPTY, SEVERITY, ENDED, UNWELL), the names of the reads (key literals of use-timeline.ts) and a helper whose literal keys the analysis reaches (gapCauseKey)',
   },
   'src/features/activity/use-timeline.ts': {
     calls: 1,
@@ -180,6 +185,10 @@ export const DYNAMIC_KEY_CALLS: Readonly<
   'src/features/step-up/step-up-page.tsx': {
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (ACTIONS)',
+  },
+  'src/features/target-overview/answer.tsx': {
+    calls: 1,
+    reason: 'the key of the answer, one of the literals of this module (BY_STATE, answerOf)',
   },
   'src/features/target-overview/health-block.tsx': {
     calls: 1,

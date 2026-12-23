@@ -222,7 +222,7 @@ distinct states (§6); a failed read is never an empty list.
 | `/infrastructure/nodes`, `/nodes/$nodeId` | `features/infrastructure/` | Node agents, capabilities, jobs (never the job envelope), enrollment with a reveal-once token |
 | `/infrastructure/certificates` | `features/infrastructure/certificates-page.tsx` | Certificate authorities of the agent PKI and the PostgreSQL CA with expiry |
 | `/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) protection counts per state from `getBackupOverview`, each a link to the filtered list (`?state=`, contract values only), and a paged cluster list; **[OBSERVED]** (UXT-2 F3) a short "How a cluster gets backups" with a link to the servers for enrollment and the note that a repository is adopted, not created |
-| `/t/<product>/<project>/<environment>` | `features/target-overview/` | Target overview: health in incident order, health history, migration head against the other environments, recent operations, open findings; each block reads and fails on its own |
+| `/t/<product>/<project>/<environment>` | `features/target-overview/` | Target overview: whether the database is all right in one sentence, health in incident order, open findings, the newest five changes, migration head against the other environments, health history, facts; each block reads and fails on its own |
 | `…/schema`, `…/schema/$kind` | `features/schema/` | Schema browser (status, fingerprint, object lists by kind from `GET /targets/{id}/schema/objects` with an optional name filter, detail, a read-only row browser, visualizer with a table alternative; §2.4) |
 | `…/migrations` | `features/migrations/` | Ledger from the target, timeline across environments, plans, drift summary, legacy import; no "run now" |
 | `…/sql` | `features/sql/` | SQL workspace (§4) |
@@ -484,11 +484,22 @@ else on this page still holds.
   (`planExecutionRoleBindings`, `planExecutionRoleException`,
   `planExecutionRoleExceptionRevocation`) and open its review page; they need
   `registry.manage` (the server checks the environment's tier).
-- **Target overview** opens with the target's path, tier and lifecycle, the
+- **Target overview** opens with the target's path, tier and lifecycle, one
+  sentence that says whether the database is all right (`answer.tsx`: good only
+  for a healthy sample that was read in full and is not old, with no open
+  finding; a read that failed, is old or unknown says so), the
   first facts (PostgreSQL version, migrations applied and the last one, open
   findings, backups not observed yet) and a card drawing the recorded
   placement (server, cluster with its management mode, this database) that
   is a link to the cluster.
+- **Target health** asks three questions in incident order. One without a
+  problem is a line that opens to its probes; what the sample notes beside it
+  stays in sight. A question with a problem, not observed or of an unknown
+  sample is always open. The changes below are the rows of the history (kind in
+  words, who, applied and verified apart), newest five, with a link to all.
+- **History** keeps in sight what the read left out (where the list ends, held
+  back entries, no health sample); how the list is made is folded behind one
+  line, open under an empty list.
 - **Connect** (`?connect=<mode>` on target pages, `&environment=` on a
   project's home): a wide right sheet with five modes (direct connection,
   application templates for `.env`, node-postgres, psycopg and pgx, the

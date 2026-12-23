@@ -4,7 +4,7 @@ import type {
   TargetHealth,
   TargetHealthHistory,
 } from '@exponetdb/sdk/operations'
-import type { BreakdownBar, TimeSeriesPoint } from '@exponetdb/ui-patterns'
+import type { TimeSeriesPoint } from '@exponetdb/ui-patterns'
 import type { MessageKey } from '../../lib/i18n/i18n.ts'
 
 /**
@@ -267,16 +267,16 @@ export function historyPoints(
   return points
 }
 
-/** One bar with the samples of the whole range, split by the worst state of the sample. */
-export function historyBreakdown(
+/** The samples of the whole range by their state. */
+export function historyTotals(
   history: TargetHealthHistory,
-  label: string,
-): readonly BreakdownBar[] {
-  const totals: Record<string, number> = Object.fromEntries(SERIES_KEYS.map((key) => [key, 0]))
+): Readonly<Record<TargetHealthStateName, number>> {
+  const totals = Object.fromEntries(SERIES_KEYS.map((key) => [key, 0])) as Record<
+    TargetHealthStateName,
+    number
+  >
   for (const bucket of history.buckets) {
-    for (const key of SERIES_KEYS) {
-      totals[key] = (totals[key] ?? 0) + bucket.counts[key]
-    }
+    for (const key of SERIES_KEYS) totals[key] += bucket.counts[key]
   }
-  return [{ id: 'range', label, values: totals }]
+  return totals
 }

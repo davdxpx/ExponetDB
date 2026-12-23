@@ -125,7 +125,9 @@ export function ProjectsPage({
           headingLevel={2}
           empty={{
             isEmpty: (value) => value.items.length === 0,
-            content: <EmptyList title={t('projects.empty')} headingLevel={2} />,
+            content: (meta) => (
+              <EmptyList title={t('projects.empty')} checkedAt={meta.observedAt} headingLevel={2} />
+            ),
           }}
           ready={(value) => {
             const rows = projectRows(

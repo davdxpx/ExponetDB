@@ -128,9 +128,10 @@ function FindingsBody({
         missing={(value) => (value.more ? [t('findings.more')] : undefined)}
         empty={{
           isEmpty: (value) => value.items.length === 0,
-          content: (
+          content: (meta) => (
             <EmptyList
               name="findings"
+              checkedAt={meta.observedAt}
               headingLevel={2}
               title={t(unfiltered ? 'findings.empty' : 'findings.emptyFiltered')}
               {...(unfiltered ? {} : { onReset: reset })}

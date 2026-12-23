@@ -22,10 +22,11 @@ export const timelineMessages = {
   'timeline.empty.changes': 'No change to show',
   'timeline.empty.problems': 'No problem to show',
   'timeline.empty.description':
-    'What was read holds no entry you may see. The lines below say what was not read.',
+    'What was read holds no entry you may see. The lines below say how far it goes.',
   'timeline.empty.heldBack':
     'The part of the list read so far holds no entry. Entries from before it were read and show once the older entries are read.',
   'timeline.notes': 'What the list leaves out',
+  'timeline.about': 'How this list is made',
   'timeline.until': 'The list ends at {time}. Older entries are not read yet ({what}).',
   'timeline.older': 'Show older entries',
   'timeline.heldBack':

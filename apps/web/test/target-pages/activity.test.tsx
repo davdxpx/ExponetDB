@@ -71,6 +71,23 @@ describe('the activity page', () => {
     }
   })
 
+  it('folds how the list is made behind one line, and opens it under an empty list', async () => {
+    mountOps(PAGE, world())
+    const notes = (await timeline()).querySelector('[data-slot="timeline-notes"]') as HTMLElement
+    const fold = notes.querySelector('details') as HTMLDetailsElement
+    expect(fold.open).toBe(false)
+    expect(fold.querySelector('summary')).toHaveTextContent('How this list is made')
+    expect(fold).toHaveTextContent('A change stands at the time it was asked for.')
+    cleanup()
+    const w = world()
+    w.on('GET', OPERATIONS, { items: [], nextCursor: null })
+    w.on('GET', FINDINGS, { items: [], nextCursor: null })
+    mountOps(`${PAGE}?show=changes`, w)
+    const root = await timeline()
+    expect(await within(root).findByText('No change to show')).toBeInTheDocument()
+    expect((root.querySelector('details') as HTMLDetailsElement).open).toBe(true)
+  })
+
   it('keeps applied and verified apart in a change and links the operation and plan', async () => {
     mountOps(PAGE, world())
     const change = row(await timeline(), `[data-operation="op_${ulid(1)}"]`)

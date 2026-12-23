@@ -18,6 +18,19 @@ export const targetOverviewMessages = {
   'overview.hero.database': 'Database',
   'overview.hero.thisDatabase': 'This target',
   'overview.hero.since': 'Placed since',
+  // The answer at the top.
+  'overview.answer.healthy': 'This database is healthy',
+  'overview.answer.healthyFindings': 'Healthy, but something needs a look',
+  'overview.answer.degraded': 'It works, but not as it should',
+  'overview.answer.unhealthy': 'This database has a problem',
+  'overview.answer.unreachable': 'This database cannot be reached',
+  'overview.answer.suspended': 'Suspended, or not the database ExponetDB knows',
+  'overview.answer.unknown': 'It is not known how this database is doing',
+  'overview.answer.failed': 'Its health could not be read',
+  'overview.answer.stale': 'Its health is out of date',
+  'overview.answer.loading': 'Reading its health',
+  'overview.answer.sampled': 'Last sample',
+  'overview.answer.findings': '{count, plural, one {# open finding} other {# open findings}}',
   // Health, in incident order.
   'overview.health.title': 'Health',
   'overview.health.what': 'Target health',
@@ -157,8 +170,8 @@ export const targetOverviewMessages = {
   'overview.history.series.unreachable': 'Unreachable',
   'overview.history.series.unknown': 'Unknown',
   'overview.history.series.suspended': 'Suspended',
-  'overview.history.breakdown.name': 'Share of samples by worst state',
-  'overview.history.breakdown.bar': 'All samples in range',
+  'overview.history.samples': 'Samples by worst state: {counts}.',
+  'overview.history.samples.part': '{count} {state}',
   'overview.history.bucket':
     'Each point is {seconds} seconds. A point exists only where a sample landed.',
   'overview.history.worst': 'Worst state of the range:',
@@ -224,20 +237,13 @@ export const targetOverviewMessages = {
   'overview.migrations.link': 'Open migrations',
 
   // Recent operations.
-  'overview.operations.title': 'Recent operations',
+  'overview.operations.title': 'Recent changes',
   'overview.operations.what': 'Recent operations on this target',
-  'overview.operations.description':
-    'The newest operations that name this target, from the operations the signed-in person may see.',
+  'overview.operations.description': 'The newest changes to this database that you may see.',
   'overview.operations.caption': 'Recent operations on this target',
-  'overview.operations.column.operation': 'Operation',
-  'overview.operations.column.kind': 'Kind',
-  'overview.operations.column.state': 'State',
-  'overview.operations.column.applied': 'Applied',
-  'overview.operations.column.verified': 'Verified',
-  'overview.operations.column.updated': 'Updated',
   'overview.operations.more': 'More operations exist than one read returns. The newest are shown.',
-  'overview.operations.link': 'Open all plans',
-  'overview.operations.empty': 'The read succeeded and found no operation on this target.',
+  'overview.operations.link': 'Open the whole history',
+  'overview.operations.empty': 'No change to this database.',
 
   // Findings.
   'overview.findings.title': 'Open findings',
@@ -254,7 +260,7 @@ export const targetOverviewMessages = {
   'overview.findings.security': 'Security relevant',
   'overview.findings.more': 'More findings exist than one read returns. The first are shown.',
   'overview.findings.link': 'Open findings',
-  'overview.findings.empty': 'The read succeeded and found no open finding.',
+  'overview.findings.empty': 'No open finding.',
   // The connection slots of the facts.
   'overview.capacity.locating': 'Reading the latest sample',
   'overview.capacity.healthFailed':

@@ -136,7 +136,7 @@ describe('the findings page', () => {
     cleanup()
     mountOps(PAGE, world([]))
     expect(await screen.findByText('No open finding')).toBeInTheDocument()
-    expect(screen.getByText('The last successful read found none.')).toBeInTheDocument()
+    expect(document.querySelector('[data-empty="findings"]')).toHaveTextContent(/Checked just now/)
     expect(screen.queryByRole('button', { name: 'Reset filters' })).toBeNull()
     cleanup()
     mountOps(`${PAGE}?severity=info`, world([]))
