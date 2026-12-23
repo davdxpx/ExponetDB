@@ -142,6 +142,19 @@ describe('the health chip of the context bar', () => {
     )
   })
 
+  it.each([
+    ['just past a minute', () => ago(60_500)],
+    ['with a time that cannot be read', () => 'nonsense'],
+  ])('does not show a sample %s as current', async (_, observedAt) => {
+    mountApp(
+      `/t/${PATH}/findings`,
+      worldWith({ health: { state: 'healthy', source: 'sampled', observedAt: observedAt() } }),
+    )
+    const found = await chip()
+    expect(found).toHaveAttribute('data-health', 'outdated')
+    expect(found.innerHTML).not.toMatch(HEALTHY)
+  })
+
   it('does not say what an old sample found when the server only calls it unknown', async () => {
     const user = userEvent.setup()
     mountApp(

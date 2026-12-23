@@ -202,9 +202,10 @@ function sampledAt(read: HealthRead): number | undefined {
 }
 
 /** The target's own health: a fresh read can hold an old sample, and that is not current. */
-function ownHealth(read: Readable<Target>, now: number): HealthRead {
+function ownHealth(read: Readable<Target>): HealthRead {
   const health = read.state === 'ready' || read.state === 'partial' ? read.value.health : null
-  if (health === null || !(now - Date.parse(health.observedAt) > CURRENT_MS)) return read
+  // The exact time, as `toReadable` takes it; a time that cannot be read counts as old.
+  if (health === null || Date.now() - Date.parse(health.observedAt) <= CURRENT_MS) return read
   return {
     state: 'stale',
     value: { health },
@@ -230,7 +231,8 @@ function usePageReads(queryKey: QueryKey): boolean {
 function useShownHealth(read: Readable<Target>, path: string): HealthRead {
   const { client } = useApi()
   // Whether a sample is current is decided when this renders, so it renders with the clock.
-  const own = ownHealth(read, useResolvedNow())
+  useResolvedNow()
+  const own = ownHealth(read)
   const options = targetHealthQuery(client, path, false)
   const pageReads = usePageReads(options.queryKey)
   const page = pageHealth(toReadable(useSettled(useQuery(options))))
