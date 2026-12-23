@@ -183,9 +183,11 @@ function DataReadSection({
             {t('settings.policies.dataRead.targets.none')}
           </p>
         ) : (
-          <ul className="flex flex-col gap-1 text-sm">
+          <ul className="flex flex-col gap-3 text-sm">
             {targetSettings.map((setting) => {
               const own = modeOf(setting.params)
+              const masks = Object.hasOwn(setting.params, 'sensitiveColumns')
+              const columns = columnsOf(setting.params['sensitiveColumns'])
               return (
                 <li key={setting.scopeId} className="flex flex-wrap items-baseline gap-x-2">
                   <code className="font-mono text-xs">{setting.scopeId}</code>
@@ -195,6 +197,21 @@ function DataReadSection({
                   <span className="text-foreground-lighter">
                     {t('settings.policies.revision', { revision: setting.revision })}
                   </span>
+                  {masks ? (
+                    <div className="flex w-full min-w-0 flex-col gap-0.5 text-foreground-light">
+                      <span>{t('settings.policies.dataRead.masked')}</span>
+                      {columns.length === 0 ? (
+                        <span>{t('settings.policies.dataRead.masked.none')}</span>
+                      ) : (
+                        <UntrustedText
+                          text={columns.join('\n')}
+                          mono
+                          maxLines={6}
+                          label={t('settings.policies.dataRead.masked')}
+                        />
+                      )}
+                    </div>
+                  ) : null}
                 </li>
               )
             })}

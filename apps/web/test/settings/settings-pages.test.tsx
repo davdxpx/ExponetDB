@@ -356,6 +356,43 @@ describe('the policies page', () => {
     expect(await axeViolations(container)).toEqual([])
   })
 
+  it.each([
+    [{ mode: 'disabled' }, null],
+    [{ sensitiveColumns: [] }, 'None. Values show to whoever may read rows.'],
+    [{ sensitiveColumns: ['public.users.email'] }, 'public.users.email'],
+  ])(
+    'shows the masked columns a target sets itself, and only those (%j)',
+    async (params, shown) => {
+      const world = settingsWorld()
+      world.on('GET', '/api/v1/policy-settings', {
+        rules: [
+          dataReadRule({
+            settings: [
+              {
+                createdAt: T0,
+                operationId: null,
+                params,
+                revision: 1,
+                scopeId: TARGET,
+                scopeKind: 'target',
+              },
+            ],
+          }),
+        ],
+      })
+      mountApp('/settings/policies', world)
+      const row = await waitFor(() => {
+        const found = [...document.querySelectorAll('#data-read-policy li')].find((li) =>
+          li.textContent?.includes(TARGET),
+        )
+        if (found === undefined) throw new Error('no target')
+        return found
+      })
+      if (shown === null) expect(row.textContent).not.toContain('Masked columns')
+      else expect(row.textContent).toContain(shown)
+    },
+  )
+
   it('plans a data-read change for one production target and refuses a malformed column', async () => {
     const user = userEvent.setup()
     const world = settingsWorld()
