@@ -109,6 +109,7 @@ describe('the breadcrumbs of detail pages', () => {
     const line = screen.getByRole('main').querySelector('[data-slot="page-id"]')
     expect(line).toHaveTextContent(`pln_${ULID}`)
     expect(line).toHaveClass('md:hidden')
+    expect(line).toHaveAttribute('aria-current', 'page')
     const step = (name: string) => within(nav).getByText(name).closest('li')
     expect(step(`pln_${ULID}`)).toHaveClass('max-md:hidden')
     expect(step('Changes')).not.toHaveClass('max-md:hidden')

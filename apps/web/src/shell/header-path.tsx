@@ -67,7 +67,9 @@ export function HeaderPath({
               {/* The way back stays readable: a long name at the end gives way before it. */}
               <BreadcrumbItem
                 className={cn(
-                  index === last ? 'min-w-0' : 'min-w-0 max-md:max-w-32 max-md:shrink-0',
+                  index === last
+                    ? 'min-w-0 shrink-[100]'
+                    : 'min-w-0 max-md:max-w-32 max-md:shrink-0',
                   hidden,
                 )}
               >

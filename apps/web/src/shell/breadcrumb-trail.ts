@@ -148,7 +148,7 @@ export function breadcrumbTrail(
     return withoutRepeatedLinks([idTrail.section, idTrail.list, { label: id }])
   }
   if (routeId === REGISTER_ROUTE) {
-    return [{ label: sectionLabel('targets'), href: '/targets' }, { label: 'Register target' }]
+    return [{ label: sectionLabel('targets'), href: '/targets' }, { label: t('register.title') }]
   }
   if (routeId === PROJECT_ROUTE || routeId === EXECUTION_ROLES_ROUTE) {
     const product = params['product']
