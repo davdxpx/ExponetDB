@@ -116,7 +116,7 @@ derived from them. Thresholds are defaults, configurable per environment.
 | `xid_age_high` | `age(datfrozenxid)` ≥ 500 M (warning) / ≥ 1.2 B (critical) | `degraded` / `unhealthy` |
 | `replication_lag` | lag over threshold, or inactive slot retaining WAL > threshold | `degraded` |
 | `wal_archive_failing` | `pg_stat_archiver.failed_count` rising or `last_archived_time` older than 2× `archive_timeout` | `degraded`; backups `at_risk` |
-| `disk_high` | node reports data/WAL filesystem ≥ 80 % (warning) / ≥ 90 % (critical) | `degraded` / `unhealthy` |
+| `disk_high` | the node reports the filesystem of the data directory (bytes or inodes) ≥ 80 % (warning) / ≥ 90 % (critical) | `degraded` / `unhealthy` |
 | `pending_restart` | settings changed that need a restart | informational |
 | `tls_expiring` | server certificate expires within 30 days (warning) / 7 days (critical) | `degraded` |
 | `plaintext_connections` | `pg_stat_ssl.ssl = false` for client backends from non-local addresses | finding (security) |
@@ -132,8 +132,9 @@ every target on that server. Whether they should count only the target's databas
 ([OD-101](../00-product/open-decisions.md#od-101-scope-of-the-session-conditions-of-target-health));
 nothing changes until the owner decides.
 
-**[OBSERVED]** (2026-12-23) `disk_high` is judged in every sample that is taken,
-also when the database does not answer, from the last heartbeat of the node
+**[OBSERVED]** (2026-12-23) `disk_high` is judged in every sample that probes an
+endpoint, also when the database does not answer (not when nothing can be
+probed, for example without an observer credential), from the last heartbeat of the node
 agent on the cluster's server: the filesystem of the data directory in the
 agent's configuration, its bytes or its inodes, whichever is fuller. `values`
 carries `usedPercent`, `inodesUsedPercent` and `reportAgeSeconds`, the age of
@@ -142,7 +143,8 @@ that heartbeat. Without an enrolled agent nothing is said about the disk.
 60 seconds (`agentSilent`), when it did not report that filesystem, when
 PostgreSQL did not answer it at its last connection (only then does it list the
 cluster), and when it lists two data directories with the cluster's system
-identifier.
+identifier. One gap remains: when only a copy with the same identifier answered
+at that moment, its filesystem is judged.
 
 What these numbers do not contain: a WAL directory or a tablespace on a
 filesystem of its own, which the agent does not report; and the blocks that the
