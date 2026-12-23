@@ -31,7 +31,8 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 entries=()
 for v in $versions; do
-  port="554$v"
+  # Below 32768: Linux lends the ports above it to outgoing connections.
+  port="154$v"
   etc="/etc/postgresql/$v/$name"
   data="/var/lib/postgresql/$v/$name"
   if pg_lsclusters -h | awk '{print $1"/"$2}' | grep -qx "$v/$name"; then
