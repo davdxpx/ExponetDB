@@ -300,9 +300,11 @@ describe('the readback of a failed DETACH PARTITION ... CONCURRENTLY (the review
       startedSeq: '1',
       digest: 'sha256:x',
       next: 0,
-      failed: { sqlstate: '57014', gate: null },
+      failed: { operationId: 'op_01M6EQRJQVZSSRPXN13CT3ZBS2', sqlstate: '57014', gate: null },
     }
-    const back = await readBack(reader, analysis.statements, log, ['public'])
+    const back = await readBack(reader, analysis.statements, log, log.originalOperationId, [
+      'public',
+    ])
     expect(back.state).toBe('ambiguous')
   })
 })
