@@ -171,22 +171,30 @@ without ExponetDB (§3.2) is the recovery path.
    PGBIN=/usr/lib/postgresql/<major>/bin
    export PGHOST="$COPY" PGPORT=55999
    export PGOPTIONS="-c session_preload_libraries= -c local_preload_libraries= \
-     -c role=none -c default_transaction_read_only=on -c row_security=off \
+     -c search_path=pg_catalog -c role=none -c statement_timeout=0 \
+     -c lock_timeout=0 -c idle_session_timeout=0 -c idle_in_transaction_session_timeout=0 \
+     -c default_transaction_read_only=on -c row_security=off \
      -c zero_damaged_pages=off -c ignore_checksum_failure=off"
-   # PostgreSQL 17 and later: no login trigger of the copy runs.
-   [ "$(cat "$COPY/PG_VERSION")" -ge 17 ] && PGOPTIONS="$PGOPTIONS -c event_triggers=off"
+   # PostgreSQL 17 and later: no login trigger of the copy runs, no stored time limit applies.
+   [ "$(cat "$COPY/PG_VERSION")" -ge 17 ] && PGOPTIONS="$PGOPTIONS -c event_triggers=off -c transaction_timeout=0"
    "$PGBIN/pg_ctl" -D "$COPY" -w -l "$COPY/exponetdb-manual.log" start -o "\
      -c config_file=$COPY/exponetdb-scratch.conf -c port=55999 \
      -c unix_socket_permissions=0700 -c autovacuum=off -c jit=off \
      -c max_logical_replication_workers=0 -c max_worker_processes=0"
-   "$PGBIN/psql" -d <database>                       # look
-   "$PGBIN/pg_dump" -d <database> -t <table> >rows.sql  # take single tables out
+   "$PGBIN/psql" -X -d <database>                    # look
+   "$PGBIN/pg_dump" -d <database> -t <schema>.<table> >rows.sql  # take single tables out
    "$PGBIN/pg_ctl" -D "$COPY" -m fast stop
    ```
 
    Keep these settings: without them, restored subscriptions, scheduled jobs
-   and triggers can start and reach the systems of the running database. Even
-   so, a function or view stored in the copy runs when it is called. A person
+   and triggers can start and reach the systems of the running database, and
+   settings stored in a database choose which functions your own queries call.
+   Write table names with their schema: no other schema is searched. Even
+   so, a function stored in the copy runs when it is called, and a `SELECT` calls
+   the functions behind a view or an index of the table it reads. `pg_dump -t`
+   does not, nor does `\copy <schema>.<table> TO /dev/null` in `psql`, which
+   prints the number of rows. Of a partitioned table, or one that
+   others inherit from, name each. A person
    can bring lost rows back into the running database this way, without
    replacing it.
 7. Switch, only when single tables are not enough: it takes **every** database
@@ -284,6 +292,20 @@ key `id` (an identity column) and the columns `customer` and `total`.
 6. Count, let the application check, then discard the copy (step 8 above).
 
 ### 3.2 Without ExponetDB (C-35)
+
+**[DECIDED]** (2026-12-23) Code stored in a restored database can run with the
+rights of whoever connects. The script and the commands it prints therefore
+bring their own settings: only the system catalog is searched, and event
+triggers stay off (from PostgreSQL 17 on; on 16 those enabled `ALWAYS` or for a
+replica cannot be turned off this way, and the script names the databases that
+have one). Connect with those settings until you trust the copy; they do not stop
+the functions behind a view or an index of a table that a `SELECT` reads. The
+index check refuses an `amcheck` that belongs to a role without superuser rights
+or was changed, and moves it to `pg_catalog` first, so that only the functions
+of the extension are called. Loading a
+logical dump runs functions stored in it as the superuser of the new cluster:
+use a host and an OS user that hold nothing else. A script that was filed
+before this change is replaced by generating it again.
 
 The generated offline runbook restores without the Control Plane:
 `exponetdb restore runbook <cluster> --repository <id> --out recover.sh`

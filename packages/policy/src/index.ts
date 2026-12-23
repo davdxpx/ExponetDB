@@ -9,6 +9,7 @@ export {
   approvalSelfApproval,
   authorizationWindowLimits,
   lowersSafety,
+  selfApprovalOf,
 } from './catalog/access.ts'
 export {
   BACKUP_CHANGE_KINDS,
@@ -115,6 +116,7 @@ export {
   RuleRegistry,
   RuleRegistryError,
 } from './rules.ts'
+export { takesTargetSettings } from './target-settings.ts'
 export {
   type EffectiveConfig,
   POLICY_VERSION,

@@ -42,7 +42,7 @@ export const HEALTH_STATES = [
 export type HistoryState = (typeof HEALTH_STATES)[number]
 
 /** Higher is worse. An `unknown` sample is never `healthy`; a known problem outranks not knowing. */
-const SEVERITY: Readonly<Record<HistoryState, number>> = {
+export const STATE_SEVERITY: Readonly<Record<HistoryState, number>> = {
   healthy: 0,
   unknown: 1,
   suspended: 2,
@@ -56,7 +56,7 @@ export type StateCounts = Readonly<Record<HistoryState, number>>
 export function worstState(counts: StateCounts): HistoryState {
   let worst: HistoryState = 'healthy'
   for (const state of HEALTH_STATES) {
-    if (counts[state] > 0 && SEVERITY[state] > SEVERITY[worst]) worst = state
+    if (counts[state] > 0 && STATE_SEVERITY[state] > STATE_SEVERITY[worst]) worst = state
   }
   return worst
 }

@@ -1538,7 +1538,7 @@
                   "type": "string"
                 },
                 "targetOverrides": {
-                  "description": "Targets with their own setting of this rule (may require more or fewer).",
+                  "description": "Targets with their own setting of this rule (may require more or fewer); 0 for a rule that takes none.",
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
@@ -12313,6 +12313,7 @@
           "postgres.roles.inspect@2",
           "postgres.roles.plan@2",
           "postgres.extensions.inspect@1",
+          "postgres.extensions.inspect@2",
           "system.health@1",
           "system.reboot_required@1",
           "disk.stats@1",
@@ -22491,6 +22492,10 @@
             ],
             "type": "string"
           },
+          "takesTargetSettings": {
+            "description": "Whether a setting of one target can change what this rule decides. When false, a plan for such a setting is refused and an existing one has no effect.",
+            "type": "boolean"
+          },
           "version": {
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -22815,6 +22820,7 @@
               "NODE_CERTIFICATE_REFUSED",
               "NODE_CAPABILITY_FAILED",
               "HBA_WOULD_LOCK_OUT",
+              "EVENT_TRIGGERS_ENABLED",
               "NODE_OBSERVATION_STALE",
               "BACKUP_FAILED",
               "BACKUP_REPOSITORY_UNAVAILABLE",
@@ -41194,7 +41200,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CAPABILITY_UNAVAILABLE, HBA_WOULD_LOCK_OUT, NODE_OBSERVATION_STALE, NODE_REVOKED, REGISTRY_CONFLICT."
+            "description": "Error codes: CAPABILITY_UNAVAILABLE, EVENT_TRIGGERS_ENABLED, HBA_WOULD_LOCK_OUT, NODE_OBSERVATION_STALE, NODE_REVOKED, REGISTRY_CONFLICT."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -41236,6 +41242,7 @@
           "CAPABILITY_UNAVAILABLE",
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",
+          "EVENT_TRIGGERS_ENABLED",
           "GRANT_REVOKED",
           "HBA_WOULD_LOCK_OUT",
           "IDEMPOTENCY_KEY_REUSED",

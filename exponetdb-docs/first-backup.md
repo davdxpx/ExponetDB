@@ -230,9 +230,9 @@ chmod 0644 /etc/exponetdb-node/config.json
 
 cd /etc/postgresql/16/main
 echo 'exponetdb exponetdb-node exponetdb_node' >> pg_ident.conf
-sed -i '1i local all exponetdb_node peer map=exponetdb' pg_hba.conf
-runuser -u postgres -- psql -qXc 'CREATE ROLE exponetdb_node SUPERUSER LOGIN'
+sed -i '1i local all,replication exponetdb_node peer map=exponetdb\nhost all,replication exponetdb_node all reject' pg_hba.conf
 systemctl reload postgresql@16-main
+runuser -u postgres -- psql -qXc 'CREATE ROLE exponetdb_node SUPERUSER LOGIN'
 HOST
 ```
 

@@ -1580,7 +1580,7 @@ describe('node plans create their own basis observation (TC-002)', () => {
         'postgres.restart@1',
         'postgres.config.apply@2',
         'postgres.roles.apply@2',
-        'postgres.extensions.apply@1',
+        'postgres.extensions.apply@2',
       ]),
     )
     on('GET', `/nodes/${NOD}/observations`, (req) =>
