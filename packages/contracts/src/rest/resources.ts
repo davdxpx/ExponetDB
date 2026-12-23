@@ -187,6 +187,7 @@ export const HealthConditionNameSchema = openEnum(
     'identity_unverified',
     'settings_unreadable',
     'activity_unreadable',
+    'disk_unreadable',
   ],
   'Named health condition (health.md §3).',
 )

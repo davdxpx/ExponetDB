@@ -70,10 +70,28 @@ export interface HealthSample {
   readonly identity: IdentitySample
   readonly settings: ReadSample<CapacitySettings>
   readonly activity: ReadSample<ActivitySummary>
+  /**
+   * How full the filesystem of the data directory is, as the node agent last
+   * reported it; `null` when no node agent is enrolled on the cluster's server.
+   */
+  readonly disk: DiskReading | null
   readonly observedAt: string
 }
 
+/** `unknown`: an agent is enrolled, but its last report does not say it. Never read as "fine". */
+export type DiskReading =
+  | { readonly status: 'unknown'; readonly agentSilent: boolean }
+  | ({ readonly status: 'ok'; readonly reportAgeSeconds: number } & DiskUsage)
+
+export interface DiskUsage {
+  readonly usedPercent: number
+  /** A filesystem without free inodes takes no new file either. */
+  readonly inodesUsedPercent: number | null
+}
+
 export interface Thresholds {
+  readonly diskHighPercent: number
+  readonly diskCriticalPercent: number
   readonly connectionsHigh: number
   readonly connectionsCritical: number
   readonly idleInTransactionCriticalSeconds: number
@@ -85,6 +103,8 @@ export interface Thresholds {
 }
 
 export const DEFAULT_THRESHOLDS: Thresholds = {
+  diskHighPercent: 80,
+  diskCriticalPercent: 90,
   connectionsHigh: 0.75,
   connectionsCritical: 0.9,
   idleInTransactionCriticalSeconds: 300,
@@ -397,6 +417,25 @@ export function reduceHealth(
     }
     if (a.plaintextRemote > 0) {
       add('plaintext_connections', 'warning', 'none', { count: a.plaintextRemote })
+    }
+  }
+
+  if (sample.disk?.status === 'unknown') {
+    add('disk_unreadable', 'info', 'none', { values: { agentSilent: sample.disk.agentSilent } })
+  } else if (sample.disk !== null) {
+    const { usedPercent, inodesUsedPercent, reportAgeSeconds } = sample.disk
+    const fullest = Math.max(usedPercent, inodesUsedPercent ?? 0)
+    if (fullest >= thresholds.diskHighPercent) {
+      const critical = fullest >= thresholds.diskCriticalPercent
+      // Rounded down: 89.96 is not shown as the 90 it was not judged to be.
+      const shown = (percent: number) => Math.floor(percent * 10) / 10
+      add('disk_high', critical ? 'critical' : 'warning', critical ? 'unhealthy' : 'degraded', {
+        values: {
+          usedPercent: shown(usedPercent),
+          inodesUsedPercent: inodesUsedPercent === null ? null : shown(inodesUsedPercent),
+          reportAgeSeconds,
+        },
+      })
     }
   }
 

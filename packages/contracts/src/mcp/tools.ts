@@ -359,7 +359,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'target_health',
-    toolVersion: 4,
+    toolVersion: 5,
     title: 'Target health',
     description:
       'Health state of a target with named conditions, probes, node and backup state, each with its source and time. A failed read is an error, never a healthy state.' +

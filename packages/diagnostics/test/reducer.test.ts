@@ -104,6 +104,7 @@ const sample = (over: Partial<HealthSample> = {}): HealthSample => ({
   identity: { status: 'match' },
   settings: { status: 'ok', value: settings },
   activity: { status: 'ok', value: activity() },
+  disk: null,
   observedAt: AT,
   ...over,
 })
@@ -125,6 +126,54 @@ describe('state and conditions', () => {
       `identity@${DIRECT}`,
       `settings@${DIRECT}`,
       `activity@${DIRECT}`,
+    ])
+  })
+
+  it.each([
+    [79.99, 0, 'healthy', null],
+    [80, 0, 'degraded', 'warning'],
+    [89.99, 10, 'degraded', 'warning'],
+    [90, 10, 'unhealthy', 'critical'],
+    // Free bytes do not help when no file can be created.
+    [12, 80, 'degraded', 'warning'],
+    [12, 100, 'unhealthy', 'critical'],
+    [91, null, 'unhealthy', 'critical'],
+  ] as const)(
+    'a disk at %s %% of its bytes and %s %% of its inodes: %s',
+    (used, inodes, state, severity) => {
+      const r = reduceHealth(
+        sample({
+          disk: { status: 'ok', reportAgeSeconds: 7, usedPercent: used, inodesUsedPercent: inodes },
+        }),
+      )
+      expect(r.state).toBe(state)
+      expect(r.conditions.map((c) => [c.condition, c.severity])).toEqual(
+        severity === null ? [] : [['disk_high', severity]],
+      )
+    },
+  )
+
+  it('shows the measured percentages rounded down, and says so beside a database that is down', () => {
+    const down = direct({ connect: { ok: false, code: 'TARGET_UNAVAILABLE', reason: 'refused' } })
+    const r = reduceHealth(
+      sample({
+        endpoints: [down],
+        disk: { status: 'ok', reportAgeSeconds: 7, usedPercent: 99.96, inodesUsedPercent: 3.21 },
+      }),
+    )
+    expect(r.state).toBe('unreachable')
+    expect(r.conditions.find((c) => c.condition === 'disk_high')?.values).toEqual({
+      usedPercent: 99.9,
+      inodesUsedPercent: 3.2,
+      reportAgeSeconds: 7,
+    })
+  })
+
+  it('says when an enrolled agent does not report the disk, and does not call the database ill for it', () => {
+    const r = reduceHealth(sample({ disk: { status: 'unknown', agentSilent: true } }))
+    expect(r.state).toBe('healthy')
+    expect(r.conditions).toMatchObject([
+      { condition: 'disk_unreadable', severity: 'info', values: { agentSilent: true } },
     ])
   })
 
