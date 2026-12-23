@@ -3,6 +3,30 @@
 Written by the release train (exponetdb-docs/12-operations/versioning.md); newest first.
 Every entry is the title of a merged pull request.
 
+## 0.10.0 (2026-12-23)
+
+### Features
+
+- **mcp:** answers name the cause and the next step first ([#178](https://github.com/davdxpx/ExponetDB/pull/178))
+- **backups:** show what a recovery would leave out before anyone plans it ([#177](https://github.com/davdxpx/ExponetDB/pull/177))
+- **web:** answer "is everything all right?" on the start page ([#171](https://github.com/davdxpx/ExponetDB/pull/171))
+- **cli:** a guide to the first verified backup, and the two commands it lacked ([#167](https://github.com/davdxpx/ExponetDB/pull/167))
+- **cli:** register a target by names, and say what a sign-in is missing ([#156](https://github.com/davdxpx/ExponetDB/pull/156))
+- **backups:** verify a logical backup, file by file and row by row ([#149](https://github.com/davdxpx/ExponetDB/pull/149))
+- **backups:** a backup is proven only once it was restored and counted ([#124](https://github.com/davdxpx/ExponetDB/pull/124))
+
+### Fixes
+
+- **backups:** keep one WAL range for every timeline ([#180](https://github.com/davdxpx/ExponetDB/pull/180))
+- **backups:** refuse a restore that would follow the wrong history ([#179](https://github.com/davdxpx/ExponetDB/pull/179))
+- **migrations:** class a statement by everything it deletes ([#170](https://github.com/davdxpx/ExponetDB/pull/170))
+- **backups:** say what is missing instead of overdue, never checked and a forward fix ([#165](https://github.com/davdxpx/ExponetDB/pull/165))
+- **nodes:** reading a cluster through a node asks for the cluster's own authority ([#144](https://github.com/davdxpx/ExponetDB/pull/144))
+- **operations:** a database that cannot be reached at the start of a change is named as the cause ([#138](https://github.com/davdxpx/ExponetDB/pull/138))
+- **operations:** the unknown outcome of a migration is looked into after 30 seconds ([#134](https://github.com/davdxpx/ExponetDB/pull/134))
+- **backups:** a released run never holds back later backups ([#126](https://github.com/davdxpx/ExponetDB/pull/126))
+- **backups:** read the whole backup list and say why when it is incomplete ([#121](https://github.com/davdxpx/ExponetDB/pull/121))
+
 ## 0.9.0 (2026-12-22)
 
 ### Features

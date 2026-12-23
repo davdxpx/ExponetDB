@@ -109,7 +109,7 @@ func TestVerifyRefusesDamagedSignatureFiles(t *testing.T) {
 		"duplicate member": strings.Replace(good, "{", `{"keyId":"x",`, 1),
 		"short signature":  string(signatureFile(v.KeyID, v.Signature[:80])),
 		"padding":          string(signatureFile(v.KeyID, v.Signature+"==")),
-		"too large":        good + strings.Repeat(" ", maxSignatureBytes),
+		"too large":        good + strings.Repeat(" ", MaxSignatureBytes),
 	} {
 		if _, err := Verify(manifest, []byte(sig), keys); !errors.Is(err, ErrSignature) {
 			t.Errorf("%s: %v", name, err)

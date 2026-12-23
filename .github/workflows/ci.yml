@@ -14,7 +14,7 @@
 # Required check: `ci-ok` (pull-requests.md §5) is the single job a ruleset
 # requires. It always runs and is green only when every job succeeded, or
 # when a heavy job was skipped because `changes` found a documentation-only
-# pull request. A failed, cancelled or unexpectedly skipped job makes it red.
+# pull request, or the update lab because nothing of the node agent changed. A failed, cancelled or unexpectedly skipped job makes it red.
 # A push to main always runs every job.
 #
 # Caching: only Bun's download cache, keyed on bun.lock; `bun install
@@ -61,6 +61,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.classify.outputs.heavy }}
+      agent: ${{ steps.classify.outputs.agent }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
@@ -689,6 +690,29 @@ jobs:
           # and mode are checked (the unprivileged run only reads the configuration back).
           sudo bash packaging/verify-units.sh
 
+  update-lab:
+    needs: changes
+    if: needs.changes.outputs.agent == 'true'
+    # The node agent's switch to another version and its way back (ADR-0042) on containers with
+    # a real systemd: crashes, power cuts and broken versions. Only for changes the agent sees.
+    name: Node agent update lab (switch and return under systemd)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        timeout-minutes: 5
+        with:
+          go-version-file: agent/node/go.mod
+          cache: false
+
+      - name: Every scenario
+        run: bash agent/node/packaging/update-lab/run.sh
+
   node-pg:
     needs: changes
     if: needs.changes.outputs.heavy == 'true'
@@ -904,7 +928,7 @@ jobs:
     # missing check.
     name: ci-ok
     if: always()
-    needs: [changes, workflows, typescript, unit, postgres, browser, image, mcp-lab, go, node-pg, backup-lab, node-host-scenarios]
+    needs: [changes, workflows, typescript, unit, postgres, browser, image, mcp-lab, go, update-lab, node-pg, backup-lab, node-host-scenarios]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -913,12 +937,14 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           heavy="$(jq -r '.changes.outputs.heavy // "true"' <<<"$RESULTS")"
+          agent="$(jq -r '.changes.outputs.agent // "true"' <<<"$RESULTS")"
           fail=0
           for job in $(jq -r 'keys[]' <<<"$RESULTS"); do
             result="$(jq -r --arg j "$job" '.[$j].result' <<<"$RESULTS")"
             may_skip=false
             case "$job" in
               changes|workflows|typescript|unit) ;;
+              update-lab) if [ "$agent" = false ]; then may_skip=true; fi ;;
               *) if [ "$heavy" = false ]; then may_skip=true; fi ;;
             esac
             if [ "$result" = success ] || { [ "$result" = skipped ] && [ "$may_skip" = true ]; }; then

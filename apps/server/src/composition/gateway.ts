@@ -3,6 +3,7 @@ import {
   AgentGateway,
   certificatePem,
   type GatewayPki,
+  gatewayIdentityDue,
   loadGatewayPki,
   mintGatewayIdentity,
 } from '@exponetdb/nodes'
@@ -17,11 +18,13 @@ import type { Runtime } from './runtime.ts'
  * Without `EXPONETDB_GATEWAY_LISTEN` nothing listens. With it, the gateway
  * waits for the agent PKI (`exponetdb node-pki init`), then opens the
  * HTTP/2 mTLS listener with a TLS identity it mints in memory from the
- * server CA and replaces daily. Readiness says whether agents can connect.
+ * server CA and replaces daily, or within a minute when it is not valid yet
+ * because the clock was ahead. Readiness says whether agents can connect.
  */
 
 const PKI_RETRY_MS = 30_000
-const IDENTITY_REFRESH_MS = 24 * 3_600_000
+/** How often the gateway looks whether its identity is still right for the time it is now. */
+const IDENTITY_CHECK_MS = 60_000
 
 export interface GatewayComposition {
   readonly check: HealthCheck
@@ -33,6 +36,7 @@ export function composeGateway(
   config: GatewayConfig,
   services: Pick<RoleServices, 'store' | 'keyring'>,
   runtime: Runtime,
+  options: { readonly identityCheckMs?: number } = {},
 ): GatewayComposition {
   const log = runtime.logger
   let listener: AgentListener | undefined
@@ -48,29 +52,29 @@ export function composeGateway(
       clock: runtime.clock,
       installationId: config.installationId,
     })
+    let identity = mintGatewayIdentity(pki, runtime.clock)
     listener = await listenAgentApi({
       host: endpoint.host,
       port: endpoint.port,
-      identity: mintGatewayIdentity(pki, runtime.clock),
+      identity,
       clientRootPem: certificatePem(pki.rootCertificate),
       api: agentApi(gateway),
       logger: log.child({ component: 'agent_listener' }),
     })
     state = 'listening'
     log.info('gateway.agent_listener.open', { port: listener.port })
-    const refresh = () => {
-      timer = setTimeout(() => {
-        try {
-          listener?.setIdentity(mintGatewayIdentity(pki, runtime.clock))
-          log.info('gateway.identity.renewed')
-        } catch (error) {
-          log.error('gateway.identity.renew_failed', { err: error })
-        }
-        refresh()
-      }, IDENTITY_REFRESH_MS)
-      timer.unref()
-    }
-    refresh()
+    timer = setInterval(() => {
+      if (!gatewayIdentityDue(identity, runtime.clock.nowMs())) return
+      try {
+        const next = mintGatewayIdentity(pki, runtime.clock)
+        listener?.setIdentity(next)
+        identity = next
+        log.info('gateway.identity.renewed')
+      } catch (error) {
+        log.error('gateway.identity.renew_failed', { err: error })
+      }
+    }, options.identityCheckMs ?? IDENTITY_CHECK_MS)
+    timer.unref()
   }
 
   const attempt = async (): Promise<void> => {

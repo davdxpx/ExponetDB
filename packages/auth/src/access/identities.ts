@@ -45,10 +45,23 @@ export async function identityView(q: Queryable, identity: IdentityRecord): Prom
   }
 }
 
-export async function listIdentities(q: Queryable): Promise<IdentityView[]> {
+/** Identities in the order of their labels, at most `limit` behind the label number `after`. */
+export async function listIdentities(
+  q: Queryable,
+  filter: {
+    readonly state?: IdentityView['state'] | undefined
+    readonly limit: number
+    readonly after?: number | undefined
+  },
+): Promise<IdentityView[]> {
   const { rows } = await q.query(
     'auth.identity.list',
-    `SELECT ${IDENTITY_COLUMNS} FROM auth.identities i ORDER BY i.label_number`,
+    `SELECT ${IDENTITY_COLUMNS} FROM auth.identities i
+      WHERE ($1::text IS NULL OR i.state = $1)
+        AND ($2::bigint IS NULL OR i.label_number > $2)
+      ORDER BY i.label_number
+      LIMIT $3`,
+    [filter.state ?? null, filter.after ?? null, filter.limit],
   )
   const views: IdentityView[] = []
   for (const row of rows) {
