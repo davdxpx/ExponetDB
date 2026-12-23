@@ -28386,6 +28386,290 @@
         ],
         "type": "object"
       },
+      "StatementAdvice": {
+        "properties": {
+          "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "measured": {
+            "anyOf": [
+              {
+                "properties": {
+                  "calls": {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "from": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "meanTimeMs": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "pagesPerCall": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "rowsPerCall": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "to": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "totalTimeMs": {
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "calls",
+                  "totalTimeMs",
+                  "meanTimeMs",
+                  "rowsPerCall",
+                  "pagesPerCall"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the statement cost in the last 7 days (sampled); the proposals rest on it. null: no sample of it, so nothing is proposed."
+          },
+          "notes": {
+            "items": {
+              "properties": {
+                "code": {
+                  "enum": [
+                    "little_time",
+                    "not_run_recently",
+                    "text_unavailable",
+                    "statement_unsupported",
+                    "table_unresolved",
+                    "small_table",
+                    "reads_little",
+                    "reads_most_rows",
+                    "index_exists",
+                    "partial_index",
+                    "value_converted",
+                    "no_usable_condition",
+                    "or_condition",
+                    "row_security",
+                    "too_much"
+                  ],
+                  "type": "string"
+                },
+                "message": {
+                  "description": "Why nothing is proposed, or what limits a proposal.",
+                  "maxLength": 1024,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "object": {
+                  "anyOf": [
+                    {
+                      "description": "The table or column, quoted for display.",
+                      "maxLength": 512,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "object",
+                "message"
+              ],
+              "type": "object"
+            },
+            "maxItems": 40,
+            "type": "array"
+          },
+          "observedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "proposals": {
+            "items": {
+              "properties": {
+                "confidence": {
+                  "description": "likely: the numbers and the text agree; possible: something the rules cannot see decides. Neither was tried out.",
+                  "enum": [
+                    "likely",
+                    "possible"
+                  ],
+                  "type": "string"
+                },
+                "evidence": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "maxLength": 512,
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "propertyNames": {
+                    "maxLength": 64,
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "message": {
+                  "description": "What was found; may quote catalog names.",
+                  "maxLength": 1024,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "object": {
+                  "anyOf": [
+                    {
+                      "description": "The table or column, quoted for display.",
+                      "maxLength": 512,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "price": {
+                  "items": {
+                    "description": "What it costs.",
+                    "maxLength": 512,
+                    "type": "string",
+                    "x-untrusted": true
+                  },
+                  "maxItems": 5,
+                  "type": "array"
+                },
+                "remediation": {
+                  "description": "What to do; may quote catalog names.",
+                  "maxLength": 1024,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "rollbackSql": {
+                  "anyOf": [
+                    {
+                      "description": "The SQL that takes the change back.",
+                      "maxLength": 1024,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "rule": {
+                  "enum": [
+                    "missing_index",
+                    "expression_index",
+                    "stale_statistics",
+                    "dead_rows",
+                    "function_on_column",
+                    "pattern_search",
+                    "large_offset",
+                    "many_rows",
+                    "many_calls"
+                  ],
+                  "type": "string"
+                },
+                "sql": {
+                  "anyOf": [
+                    {
+                      "description": "The change as SQL for a migration draft; never executed as it is.",
+                      "maxLength": 2048,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The change as SQL for a migration draft, or null when it is not one SQL change. It goes through plan, approval, apply and verify like every migration."
+                }
+              },
+              "required": [
+                "rule",
+                "confidence",
+                "object",
+                "message",
+                "remediation",
+                "evidence",
+                "price",
+                "sql",
+                "rollbackSql"
+              ],
+              "type": "object"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "queryId": {
+            "pattern": "^-?[0-9]{1,20}$",
+            "type": "string"
+          },
+          "source": {
+            "description": "live, sampled, cached, agent_reported or inferred.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_.:-]*$",
+            "type": "string",
+            "x-extensible-enum": [
+              "live",
+              "sampled",
+              "cached",
+              "agent_reported",
+              "inferred"
+            ]
+          },
+          "targetId": {
+            "description": "tgt_ id (ULID).",
+            "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetId",
+          "queryId",
+          "digest",
+          "measured",
+          "proposals",
+          "notes",
+          "source",
+          "observedAt"
+        ],
+        "type": "object"
+      },
       "StatementHistory": {
         "properties": {
           "bucketSeconds": {
@@ -53640,6 +53924,126 @@
           "TARGET_TLS_FAILED",
           "TARGET_UNAVAILABLE",
           "TIER_NOT_PERMITTED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "9"
+      }
+    },
+    "/targets/{target}/query-stats/{pgQueryId}/advice": {
+      "get": {
+        "operationId": "getStatementAdvice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "tgt_ id (ULID).",
+                  "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "<product>/<project>/<environment>",
+                  "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                  "type": "string"
+                }
+              ],
+              "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+            }
+          },
+          {
+            "in": "path",
+            "name": "pgQueryId",
+            "required": true,
+            "schema": {
+              "pattern": "^-?[0-9]{1,20}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "maxLength": 63,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementAdvice"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND, TARGET_NOT_FOUND."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED, TARGET_UNAVAILABLE."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "diagnostics.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Proposals for one statement, each with its evidence, its price and the way back, or the reason why there is none. Reads the catalog and statistics of its tables live; executes nothing of the statement and changes nothing.",
+        "tags": [
+          "targets"
+        ],
+        "x-exponetdb-action": "query_stats.list",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TARGET_NOT_FOUND",
+          "TARGET_UNAVAILABLE",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"

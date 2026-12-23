@@ -4025,6 +4025,41 @@ export type SqlReadRefusal = {
   readonly reason: string
 }
 
+export type StatementAdvice = {
+  readonly digest: string
+  readonly measured: ({
+    readonly calls: number
+    readonly from: string
+    readonly meanTimeMs: number
+    readonly pagesPerCall: number
+    readonly rowsPerCall: number
+    readonly to: string
+    readonly totalTimeMs: number
+  }) | null
+  readonly notes: ReadonlyArray<{
+    readonly code: "little_time" | "not_run_recently" | "text_unavailable" | "statement_unsupported" | "table_unresolved" | "small_table" | "reads_little" | "reads_most_rows" | "index_exists" | "partial_index" | "value_converted" | "no_usable_condition" | "or_condition" | "row_security" | "too_much"
+    readonly message: string
+    readonly object: string | null
+  }>
+  readonly observedAt: string
+  readonly proposals: ReadonlyArray<{
+    readonly confidence: "likely" | "possible"
+    readonly evidence: {
+      readonly [key: string]: string | number | boolean | null
+    }
+    readonly message: string
+    readonly object: string | null
+    readonly price: readonly string[]
+    readonly remediation: string
+    readonly rollbackSql: string | null
+    readonly rule: "missing_index" | "expression_index" | "stale_statistics" | "dead_rows" | "function_on_column" | "pattern_search" | "large_offset" | "many_rows" | "many_calls"
+    readonly sql: string | null
+  }>
+  readonly queryId: string
+  readonly source: string
+  readonly targetId: string
+}
+
 export type StatementHistory = {
   readonly bucketSeconds: number
   readonly database: string | null
@@ -4842,6 +4877,12 @@ export interface Operations {
     readonly query: Record<string, never>
     readonly body: never
     readonly response: ServiceAccount
+  }
+  getStatementAdvice: {
+    readonly params: { readonly pgQueryId: string; readonly target: string }
+    readonly query: { readonly role?: string }
+    readonly body: never
+    readonly response: StatementAdvice
   }
   getStatementHistory: {
     readonly params: { readonly pgQueryId: string; readonly target: string }
@@ -5962,6 +6003,7 @@ export const OPERATIONS = {
   getServer: { method: "GET", path: "/servers/{serverId}", status: 200, wave: "4", action: "server.get", shape: "object" },
   getServerRetirement: { method: "GET", path: "/servers/{serverId}/retirement", status: 200, wave: "9", action: "registry.server.retirement.get", shape: "object" },
   getServiceAccount: { method: "GET", path: "/service-accounts/{identityId}", status: 200, wave: "3B", action: "service_account.get", shape: "object" },
+  getStatementAdvice: { method: "GET", path: "/targets/{target}/query-stats/{pgQueryId}/advice", status: 200, wave: "9", action: "query_stats.list", shape: "object" },
   getStatementHistory: { method: "GET", path: "/targets/{target}/query-stats/{pgQueryId}/history", status: 200, wave: "9", action: "query_stats.list", shape: "object" },
   getStepUp: { method: "GET", path: "/step-ups/{stepUpId}", status: 200, wave: "6", action: "step_up.get", shape: "object" },
   getTableStats: { method: "GET", path: "/targets/{target}/table-stats", status: 200, wave: "9", action: "table_stats.list", shape: "object" },
