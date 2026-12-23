@@ -24675,7 +24675,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "When the last WAL copy the node reported was made; the repository can hold later WAL. Null when never measured."
+                "description": "When the last WAL copy the node reported was made; the repository can hold later WAL. Null when no reported copy matches the listing of this repository."
               },
               "listedAt": {
                 "anyOf": [

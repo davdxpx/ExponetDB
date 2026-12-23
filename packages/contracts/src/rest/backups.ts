@@ -636,9 +636,9 @@ export const RESTORE_NOT_KNOWN = [
   'changed_rows',
   // Anything done to the database without ExponetDB: tables, extensions, roles, databases.
   'changes_outside_exponetdb',
-  // Measured is when the newest WAL file was copied; after a backlog the data in it is older.
+  // Known is when the last WAL file the node reported was copied; after a backlog its data is older.
   'archive_backlog',
-  // The time of the newest archived WAL was never measured.
+  // No copy the node reported could be matched to the listing of this repository.
   'archive_end_time',
   // WAL is missing after the backup began: how far the replay gets is open.
   'replay_past_gap',
@@ -684,7 +684,7 @@ export const RestorePreviewSchema = z
     archive: z.object({
       lastCopyAt: TimestampSchema.nullable().meta({
         description:
-          'When the last WAL copy the node reported was made; the repository can hold later WAL. Null when never measured.',
+          'When the last WAL copy the node reported was made; the repository can hold later WAL. Null when no reported copy matches the listing of this repository.',
       }),
       listedAt: TimestampSchema.nullable(),
       continuous: z.boolean().nullable().meta({
