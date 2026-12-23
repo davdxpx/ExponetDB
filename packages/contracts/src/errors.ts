@@ -2,6 +2,7 @@ import * as z from 'zod'
 import {
   ApplyChecksumSchema,
   BreakGlassGrantIdSchema,
+  IdentityIdSchema,
   MigrationIdSchema,
   OperationIdSchema,
   PlanIdSchema,
@@ -1243,6 +1244,32 @@ export const ERRORS = {
     retryable: false,
     title: 'Owner invariant',
     message: 'The change would leave the installation without an active owner.',
+  },
+  RESPONSIBILITIES_OPEN: {
+    group: 'authentication_and_authorization',
+    status: 409,
+    retryable: false,
+    title: 'Responsibilities open',
+    message:
+      'Somebody who leaves or has left is responsible for service accounts, or set up keys, that would go on without them. Nothing was changed.',
+    details: z.strictObject({
+      serviceAccounts: z.int().min(0),
+      credentials: z.int().min(0),
+      serviceAccountIds: z.array(IdentityIdSchema).max(64),
+      credentialIds: z.array(z.string().max(64)).max(64),
+    }),
+  },
+  RESPONSIBLE_NOT_ELIGIBLE: {
+    group: 'authentication_and_authorization',
+    status: 409,
+    retryable: false,
+    title: 'Responsible person not eligible',
+    message: 'This person cannot take over the service account.',
+    details: z.strictObject({
+      serviceAccountId: IdentityIdSchema,
+      reason: z.enum(['not_active', 'same_person', 'missing_permissions']),
+      permissions: z.array(z.string().max(64)).max(64),
+    }),
   },
   // ----- Targets, clusters, nodes -----
   TARGET_NOT_FOUND: {

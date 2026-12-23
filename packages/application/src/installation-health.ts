@@ -1,4 +1,5 @@
 import { chainHead, exportSinks, latestCheckpoints } from '@exponetdb/audit'
+import { countAccountsLeftBehind } from '@exponetdb/auth'
 import type { InstallationHealth } from '@exponetdb/contracts'
 import {
   HEARTBEAT_STALE_SECONDS,
@@ -379,5 +380,6 @@ export async function readInstallationHealth(
     components,
     ...(unobserved.length === 0 ? {} : { unobserved }),
     observedAt: iso(nowMs),
+    accountsLeftBehind: await countAccountsLeftBehind(q),
   }
 }
