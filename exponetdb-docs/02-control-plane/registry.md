@@ -306,6 +306,9 @@ the adoption is applied, node capabilities stay unavailable for it.
 
 ## 3. Changing where a target lives
 
+A switch of a whole server to a copy restored from its own backup keeps the
+cluster and follows [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md).
+
 **[PLANNED]** (Wave 9/11) A **placement move** is a `critical` operation with
 steps:
 

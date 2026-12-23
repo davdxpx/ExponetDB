@@ -1,0 +1,421 @@
+import { MCP_TOOLS, type Scope } from '@exponetdb/contracts'
+
+/**
+ * The first lines of a tool result (tool-catalog.md §10a): what the call found
+ * and what comes next, before the JSON. Long answers are read from the top, so
+ * the facts that decide the next step stand here.
+ *
+ * Only server facts: ids, states, codes, rule ids, counts, enum values, the
+ * registered target path and fixed text of the server. Never a name, a
+ * message or a value a database, a bundle or a client supplied: every value
+ * taken from the result passes `token`, `ident` or `count` first, so a value
+ * of another shape is left out instead of shown.
+ */
+
+type Json = Record<string, unknown>
+
+/** The part of a tool contract the lines depend on. */
+interface LineTool {
+  readonly name: string
+  readonly title: string
+  readonly output: unknown
+}
+
+const isRecord = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
+const record = (v: unknown): Json => (isRecord(v) ? v : {})
+const records = (v: unknown): Json[] => (Array.isArray(v) ? v.filter(isRecord) : [])
+const count = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isInteger(v) ? v : undefined
+const token = (v: unknown, shape: RegExp): string | undefined =>
+  typeof v === 'string' && shape.test(v) ? v : undefined
+
+const WORD = /^[a-z][a-z0-9_]{0,63}$/
+const CODE = /^[A-Z][A-Z0-9_]{1,63}$/
+const IDENT = /^[a-z]{2,5}_[0-9A-HJKMNP-TV-Z]{26}$/
+const MIGRATION = /^[0-9A-HJKMNP-TV-Z]{26}$/
+const RULE = /^[a-z][a-z0-9_]*(\.[a-z0-9-]+)+$/
+const PATH = /^[a-z][a-z0-9-]{0,38}(\/[a-z][a-z0-9-]{0,38}){2}$/
+const TIME = /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/
+const LOCK = /^[A-Za-z][A-Za-z ]{1,39}$/
+
+const ident = (v: unknown): string | undefined => token(v, IDENT)
+const unique = (values: readonly (string | undefined)[]): string[] => [
+  ...new Set(values.filter((v): v is string => v !== undefined)),
+]
+/** At most `max` values, and how many were left out. */
+const some = (values: readonly string[], max = 8): string =>
+  values.length <= max
+    ? values.join(', ')
+    : `${values.slice(0, max).join(', ')} and ${values.length - max} more`
+
+/** The output schemas of the tools that return one operation (operation_get adds its verification results). */
+const OPERATION_OUTPUTS: ReadonlySet<unknown> = new Set(
+  MCP_TOOLS.filter((t) => t.name === 'operation_get' || t.name === 'plan_apply').map(
+    (t) => t.output,
+  ),
+)
+
+/**
+ * The plan schemas of the MCP tools (round 2: `plan_get` carries the approval round, the
+ * other plan tools the plan without it); a result of either reads as a plan.
+ */
+const PLAN_OUTPUTS: ReadonlySet<unknown> = new Set(
+  MCP_TOOLS.filter((t) => t.name === 'plan_get' || t.name === 'migration_plan').map(
+    (t) => t.output,
+  ),
+)
+
+const ENDED: ReadonlySet<string> = new Set([
+  'succeeded',
+  'failed',
+  'verification_failed',
+  'canceled',
+])
+
+function operationLines(value: Json, id: string): string[] {
+  const state = String(value['state'])
+  const path = token(record(value['subject'])['targetPath'], PATH)
+  const lines = [
+    `Operation ${id}: state ${state}, apply ${String(value['applyOutcome'])}, verification ${String(value['verificationOutcome'])}.${path === undefined ? '' : ` Target ${path}.`}${ENDED.has(state) ? '' : ' Applied is not verified; observe it with operation_get.'}`,
+  ]
+  const approval = value['approvalUrl']
+  if (state === 'awaiting_approval' && typeof approval === 'string') {
+    lines.push(
+      `It waits for a human approval. Give this link to your human; you cannot approve it yourself: ${approval}`,
+    )
+    return lines
+  }
+  const failed = records(value['migrations']).flatMap((m) => {
+    const code = token(m['errorCode'], CODE)
+    const migration = token(m['migrationId'], MIGRATION)
+    return code === undefined || migration === undefined ? [] : [{ m, code, migration }]
+  })
+  for (const { m, code, migration } of failed.slice(0, 4)) {
+    const statement = count(m['statementIndex'])
+    const condition = token(m['condition'], WORD)
+    const ways = Array.isArray(m['nextSteps'])
+      ? unique(m['nextSteps'].map((step) => token(step, WORD)))
+      : []
+    lines.push(
+      `Migration ${migration}: ${code}${statement === undefined ? '' : ` at statement ${statement} (counted from 0)`}${condition === undefined ? '' : `, ${condition}`}.${ways.length === 0 ? '' : ` Ways forward: ${some(ways)}.`}`,
+    )
+  }
+  const resolution = record(value['resolution'])
+  const remediation = record(value['failure'])['remediation']
+  // Both are the server's own text. The failure's names the cause, so it goes first; the general
+  // text of a failed statement asks for a new revision, which the ways forward may not offer.
+  const statementFailed = failed.some(
+    (f) => f.code === value['errorCode'] && Array.isArray(f.m['nextSteps']),
+  )
+  const next =
+    typeof remediation === 'string' && !statementFailed ? remediation : resolution['reason']
+  if (state !== 'succeeded' && resolution['kind'] !== 'none' && typeof next === 'string') {
+    lines.push(`Next step: ${next}`)
+  }
+  return lines
+}
+
+/** What a migration plan does, from its stored analysis (enum values, counts and rule ids). */
+function analysisLines(value: Json): string[] {
+  const analysis = record(record(value['change'])['analysis'])
+  const summary = record(analysis['summary'])
+  const compatibility = token(summary['compatibility'], WORD)
+  if (compatibility === undefined) return []
+  const migrations = records(analysis['perMigration'])
+  const strongest = record(summary['strongestLock'])
+  const mode = token(strongest['mode'], LOCK)
+  const severity = token(summary['lockSeverity'], WORD)
+  const statement = count(strongest['statement'])
+  const lock =
+    mode === undefined
+      ? `lock severity ${severity}`
+      : `strongest lock ${mode}${statement === undefined ? '' : ` (statement ${statement}, counted from 1)`}${strongest['onNewTable'] === true ? ' on a table it creates' : ''}, lock severity ${severity}`
+  const lint = unique(
+    migrations.flatMap((m) => records(m['lint']).map((f) => token(f['rule'], WORD))),
+  )
+  return [
+    `It holds ${migrations.length} migration(s): compatibility ${compatibility}, ${lock}${summary['destructive'] === true ? ', destructive' : ''}${summary['nontransactional'] === true ? ', outside a transaction (a failure can leave a part behind)' : ''}.${lint.length === 0 ? '' : ` Lint findings: ${some(lint)}.`}`,
+  ]
+}
+
+function planLines(value: Json, id: string): string[] {
+  const state = String(value['state'])
+  const decision = value['decision']
+  const path = token(record(value['subject'])['targetPath'], PATH)
+  const expires = token(value['expiresAt'], TIME)
+  // The class an agent never applies (HUMAN_APPLY_REQUIRED).
+  const critical = value['class'] === 'critical'
+  const lines = [
+    `Plan ${id} (${String(value['kind'])}): decision ${String(decision)}, state ${state}, plan hash ${String(value['planHash'])}.${path === undefined ? '' : ` Target ${path}.`}${decision === 'deny' ? ' The policy denies it; it cannot be applied.' : state === 'active' && critical ? ' It is critical: a person applies it in the Web App, you cannot.' : state === 'active' ? ` Apply it with plan_apply${expires === undefined ? '' : ` before ${expires}`}.` : ` It is ${state} and can no longer be applied.`}`,
+  ]
+  // Maturation AGT (UXT-5 F2): a denied plan is a result, not a refusal; its blockers go on top.
+  // Rule ids and requirement kinds are catalog values, never database or caller text.
+  const ids = (severity: string) =>
+    unique(
+      records(value['policyRules'])
+        .filter((r) => r['severity'] === severity)
+        .map((r) => token(r['id'], RULE)),
+    ).slice(0, 16)
+  if (decision === 'deny') {
+    const blocking = ids('deny')
+    const resume = value['kind'] === 'migration.resume'
+    lines.push(
+      `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. ${resume ? findingsText(value) : 'Resolution fix_input: change the bundle or the order of work and plan again; '}plan_explain ${id} gives each rule's remediation.`,
+    )
+  } else if (decision === 'require') {
+    const requirements = unique(records(value['requirements']).map((r) => token(r['kind'], WORD)))
+    const person =
+      state !== 'active' || critical || !requirements.includes('approval')
+        ? ''
+        : ' After plan_apply it waits for a person: you get a link for your human.'
+    lines.push(
+      `It requires: ${requirements.join(', ') || 'nothing that can be met'}${ids('require').length === 0 ? '' : ` (rules ${ids('require').join(', ')})`}; plan_explain ${id} says who can satisfy each.${person}`,
+    )
+  }
+  return [...lines, ...analysisLines(value)]
+}
+
+/** The rules of the findings that block a plan: of its bundles, or of a resume. */
+export function blockingFindingRules(value: Json): string[] {
+  const analysis = record(record(value['change'])['analysis'])
+  return unique(
+    [
+      ...records(analysis['findings']),
+      ...records(analysis['perMigration']).flatMap((m) =>
+        records(m['lint']).filter((f) => f['blocking'] === true),
+      ),
+    ].map((f) => token(f['rule'], WORD)),
+  )
+}
+
+function findingsText(value: Json): string {
+  const findings = blockingFindingRules(value)
+  return findings.length === 0 ? '' : `Findings: ${some(findings)}. `
+}
+
+/** A plan a tool just created and the policy denies: the blockers, and the findings behind them. */
+export function deniedPlanLines(value: Json, id: string, rules: readonly string[]): string[] {
+  return [
+    `Plan ${id} is stored and denied. Blocked by: ${rules.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : rules.join(', ')}. ${findingsText(value)}plan_explain ${id} gives each rule's remediation.`,
+  ]
+}
+
+/** What an empty list means, where "0 item(s)" alone misleads. */
+const EMPTY: Readonly<Record<string, string>> = {
+  operation_list: 'No operation this grant can see matches the filters.',
+  plan_list: 'No plan this grant can see matches the filters.',
+  bundles_list:
+    'No bundle is stored for this target’s project, or none matches. Store one with bundle_ingest.',
+  nodes_list:
+    'No server with a node agent is registered or visible to this grant. Databases whose server is not managed work without one.',
+  findings_list:
+    'No finding matches. That says nothing about changes made since the last check: run drift_check or advisors_run for the state now.',
+  drift_checks_list: 'No drift check is recorded. Run drift_check.',
+  audit_search:
+    'No event matches. Audit holds changes, data reads and high-risk refusals made through ExponetDB; a change made directly in the database is not in it (drift_check finds those of the schema).',
+  schema_search:
+    'No object matches. q is a part of the name of an object, not of a value in a row; without q every object of the given kinds is listed.',
+}
+
+function listLines(
+  tool: LineTool,
+  value: Json,
+  items: unknown[],
+  scopes: ReadonlySet<Scope>,
+): string[] {
+  const more = typeof value['nextCursor'] === 'string'
+  const lines = [
+    `${tool.title}: ${items.length} item(s)${more ? '; more with the cursor in nextCursor' : ''}.`,
+  ]
+  if (tool.name === 'schema_search' && value['complete'] === false) {
+    lines.push(
+      'Part of the schema could not be read, so objects may be missing: schema_inspect without an object says what.',
+    )
+  }
+  if (items.length > 0 || more) return lines
+  if (tool.name === 'targets_list') {
+    // Says nothing about what exists: the same line for "none registered" and "none visible".
+    lines.push(
+      `No target is visible to this grant: none is registered, none matches the filters, or neither the person's roles nor this consent cover one. This grant holds the scopes: ${[...scopes].sort().join(' ')}.`,
+    )
+  }
+  const empty = Object.hasOwn(EMPTY, tool.name) ? EMPTY[tool.name] : undefined
+  if (empty !== undefined) lines.push(empty)
+  return lines
+}
+
+/** The lint result's blocking rules, for the two tools that lint bundles. */
+function lintLines(title: string, lint: Json): string[] {
+  const bundles = records(lint['bundles'])
+  const findings = bundles.flatMap((b) => records(b['findings']))
+  const blocking = findings.filter((f) => f['blocking'] === true)
+  const graph = record(lint['graph'])
+  const errors = unique(records(graph['errors']).map((e) => token(e['code'], CODE)))
+  const rules = unique(blocking.map((f) => token(f['rule'], WORD)))
+  if (blocking.length === 0 && graph['valid'] === true) {
+    const others = unique(findings.map((f) => token(f['rule'], WORD)))
+    return [
+      `${title}: ${bundles.length} bundle(s), nothing blocks them${others.length === 0 ? '' : `; to read: ${some(others)}`}. Next: migration_plan with them.`,
+    ]
+  }
+  return [
+    `${title}: ${bundles.length} bundle(s), ${blocking.length} blocking finding(s)${rules.length === 0 ? '' : ` (${some(rules)})`}${errors.length === 0 ? '' : `, order of the bundles: ${some(errors)}`}. Correct them, then call it again; each finding names its file and statement.`,
+  ]
+}
+
+function migrationStatusLines(value: Json): string[] {
+  const pending = records(value['pending'])
+  const applied = records(value['applied']).filter((m) => m['reverted'] !== true)
+  const unverified = applied.filter((m) => record(m['verification'])['status'] === 'failed')
+  const incomplete = Array.isArray(value['incompleteNontransactional'])
+    ? unique(value['incompleteNontransactional'].map((m) => token(m, MIGRATION)))
+    : []
+  const lines = [
+    `Migration status: ${applied.length} applied, ${pending.length} pending${unverified.length === 0 ? '' : `, ${unverified.length} with a failed verification`}.`,
+  ]
+  if (pending.length > 1) {
+    lines.push(
+      'Pending ones follow dependsOn. One with execution.transactional: false needs a plan of its own, so this can take several plans, each applied before the next is made. bundles_list shows both.',
+    )
+  }
+  if (incomplete.length > 0) {
+    lines.push(
+      `Migration ${some(incomplete)} started outside a transaction and is not finished: no other migration can be planned here until it is. operation_list for this target shows its operation. Still running: wait. Ended: operation_get says why; correct that cause, then migration_resume_plan.`,
+    )
+  }
+  return lines
+}
+
+const LOCKS_NEXT =
+  'This is the moment of the call only: past waits are not kept. If something is slow now, look at sessions_list and call again while it is slow.'
+
+function locksLines(value: Json): string[] {
+  const waits = records(value['waits'])
+  if (waits.length === 0) {
+    return [`No session is seen waiting for the lock of another session right now. ${LOCKS_NEXT}`]
+  }
+  const pids = (v: unknown) =>
+    Array.isArray(v) ? v.map(count).filter((n): n is number => n !== undefined) : []
+  const waiting = new Set(waits.map((w) => count(w['waitingPid'])))
+  // The start of a chain: it blocks others and waits for nobody.
+  const roots = [...new Set(waits.flatMap((w) => pids(w['blockingPids'])))].filter(
+    (p) => !waiting.has(p),
+  )
+  // Of a cut list the start is not known: the session that seems to block may wait itself.
+  const cut = value['truncated'] === true
+  const start =
+    cut || roots.length === 0
+      ? 'waits[] names who waits for whom.'
+      : `The wait starts at pid ${some(roots.map(String))}: sessions_list shows what it runs and since when, if it is a client of this database.`
+  return [
+    `${cut ? 'At least ' : ''}${waits.length} session(s) wait for a lock. ${start} No tool here ends a session of the database: tell your human the pid. The owner of that session commits or closes it; otherwise a database administrator ends it (pg_terminate_backend). If sessions_list shows an exponetdbOperationId for it, it is a running operation: leave it and read operation_get.`,
+  ]
+}
+
+function backupsLines(value: Json): string[] {
+  const protection = record(value['protection'])
+  const reasons = Array.isArray(protection['reasons'])
+    ? unique(protection['reasons'].map((r) => token(r, WORD)))
+    : []
+  const lines = [
+    `Backups: ${records(value['backups']).length} listed, protection ${token(protection['state'], WORD) ?? 'unknown'}${reasons.length === 0 ? '' : ` (${some(reasons)})`}.`,
+  ]
+  if (records(value['repositories']).length === 0) {
+    lines.push(
+      'No backup repository is registered for this cluster, so ExponetDB knows of no backup of it. Backups made another way are not visible here. Tell your human: a person registers a repository.',
+    )
+  }
+  return lines
+}
+
+function healthLines(value: Json): string[] {
+  const state = token(value['state'], WORD) ?? 'unknown'
+  const because = token(value['unknownBecause'], WORD)
+  const conditions = unique(
+    records(value['conditions']).map((c) => token(c['condition'], /^[a-z][a-z0-9_.-]{0,63}$/)),
+  )
+  return [
+    `Health ${state}${because === undefined ? '' : ` (${because}: ExponetDB could not observe it, the database may be fine)`}${conditions.length === 0 ? '' : `, conditions: ${some(conditions)}`}. It covers connections, identity, settings and sessions of the last sample, not slow queries (query_stats, sql_explain), waits right now (locks_list) or backups (backups_list with this target).`,
+  ]
+}
+
+function driftLines(value: Json): string[] {
+  const status = token(value['status'], WORD) ?? 'unknown'
+  const code = token(value['errorCode'], CODE)
+  const counts = record(value['counts'])
+  // Without a comparison (no baseline, a failure) the stored count is 0 and says nothing.
+  const compared = status === 'clean' || status === 'drifted'
+  const drifted = compared ? count(counts['drifted']) : undefined
+  return [
+    `Drift check: ${status}${code === undefined ? '' : ` (${code})`}${drifted === undefined ? '' : `, ${drifted} object(s) differ from the expected schema`}.${status === 'drifted' ? ' Nothing was changed. Ask your human about each finding. To take a change back, write a migration. To keep it, write it into a migration that also runs where it is there already (IF NOT EXISTS); the finding then stays open until a person accepts it in the Web App.' : ''}`,
+  ]
+}
+
+function explanationLines(value: Json, id: string): string[] {
+  const denials = unique(records(value['denials']).map((d) => token(d['rule'], RULE)))
+  const findings = unique(records(value['findings']).map((f) => token(f['rule'], WORD)))
+  const requirements = records(value['requirements'])
+  const who = unique(
+    requirements.map((r) => {
+      const kind = token(r['kind'], WORD)
+      const by = token(r['satisfiedBy'], WORD)
+      return kind === undefined || by === undefined ? undefined : `${kind} (by ${by})`
+    }),
+  )
+  const reason = record(value['resolution'])['reason']
+  return [
+    `Plan ${id}: decision ${String(value['decision'])}, state ${String(value['state'])}.${denials.length === 0 ? '' : ` Denied by ${some(denials)}.`}${findings.length === 0 ? '' : ` Findings: ${some(findings)}.`}${who.length === 0 ? '' : ` Requires ${some(who)}.`}`,
+    ...(typeof reason === 'string' ? [`Next step: ${reason}`] : []),
+  ]
+}
+
+function rowsLine(value: Json): string[] {
+  const rows = count(value['rowCount']) ?? 0
+  return [
+    `Read-only query: ${rows} row(s)${value['truncated'] === true ? ', cut at a limit: there are more. Narrow the query, or ask for a count' : ''}.`,
+  ]
+}
+
+/** Lines of the text block written from server facts only (ids, states, codes, links, the grant's scopes). */
+export function serverLines(
+  tool: LineTool,
+  value: Json,
+  scopes: ReadonlySet<Scope>,
+): readonly string[] {
+  const id = typeof value['id'] === 'string' ? value['id'] : undefined
+  if (OPERATION_OUTPUTS.has(tool.output) && id !== undefined) return operationLines(value, id)
+  if (PLAN_OUTPUTS.has(tool.output) && id !== undefined) return planLines(value, id)
+  if (Array.isArray(value['items'])) return listLines(tool, value, value['items'], scopes)
+  switch (tool.name) {
+    case 'migration_lint':
+      return lintLines(tool.title, value)
+    case 'migration_validate':
+      return isRecord(value['lint'])
+        ? lintLines(tool.title, value['lint'])
+        : [
+            `${tool.title}: no bundles were sent, so nothing was checked; executionRoleAliases names the roles a bundle may use here.`,
+          ]
+    case 'migration_status':
+      return migrationStatusLines(value)
+    case 'locks_list':
+      return locksLines(value)
+    case 'sessions_list':
+      return [
+        `Sessions: ${records(value['sessions']).length} match at the moment of the call${value['truncated'] === true ? ' (cut at the cap)' : ''}. ExponetDB keeps no history of sessions; locks_list shows who blocks whom.`,
+      ]
+    case 'backups_list':
+      return backupsLines(value)
+    case 'target_health':
+      return healthLines(value)
+    case 'drift_check':
+      return driftLines(value)
+    case 'plan_explain': {
+      const plan = ident(value['planId'])
+      return plan === undefined ? [`${tool.title}: done.`] : explanationLines(value, plan)
+    }
+    case 'sql_query':
+      return rowsLine(value)
+    default:
+      return [`${tool.title}: done.`]
+  }
+}

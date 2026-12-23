@@ -134,7 +134,7 @@ error catalog (`Next step:` in the text;
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
 | `schema_inspect` | `schema.read` | RO | `target`, optional `kind` and `object` (`schema.name`, a function with the arguments `schema_search` returns), optional `include` (`definition`, `policy_expressions`) | overview (schemas, counts) or object detail (columns, types, constraints, indexes, policies, grants, RLS, triggers, sizes); untrusted-text fields marked; function bodies, view definitions and policy expressions withheld unless included, then capped; `omitted` and `truncated` name what was withheld or cut ([schema-fingerprints.md §9](../03-database-model/schema-fingerprints.md#9-hostile-metadata)) | `GET /targets/{id}/schema[...]` | 7, served |
-| `schema_search` | `schema.read` | RO | `target`, name pattern, kinds | matching objects. **[OBSERVED]** (Wave 8 completion) Listing objects without a search term is REST only (`GET /targets/{id}/schema/objects`); the tool still requires the pattern | `GET /targets/{id}/schema/search` | 7, served |
+| `schema_search` | `schema.read` | RO | `target`, optional name pattern `q`, kinds | matching objects; without `q` all objects of the kinds | `GET /targets/{id}/schema/search`, without `q` `GET /targets/{id}/schema/objects` | 7, served |
 | `schema_diff` | `schema.read` | RO | `left`, `right`: each a target (a bare `tgt_` id or path, or `{target}`) or `{fingerprint}`; a wrong shape names the three accepted ones (UXT-5 F13) | structural diff grouped by object class, read from left to right: `added` only on right, `removed` only on left, `changed` differs | `POST /schema-diffs` | 7, served |
 | `drift_check` | `schema.read` | — | `target` | drift findings by kind (A-E) with triage buckets. It changes **no database** but writes records in the Control Store (a drift check, a schema snapshot and the findings, in one transaction) and is not an audit event today ([OD-34](../00-product/open-decisions.md)). **[OBSERVED]** (Wave 8 completion) Reading the history of past checks is REST only (`GET /targets/{id}/drift-checks`) | `POST /targets/{id}/drift-checks` | 7, served |
 
@@ -183,7 +183,7 @@ cancels one by the `queryId` the agent chose. Every read is audited as
 | `plan_apply` | depends on plan kind and tier: `migrations.apply:nonprod` / `migrations.apply:prod` for the plans of `migration_plan` and `migration_rollback_plan`, the only plans an MCP client creates (a plan is bound to its creator and client; no node plans, OD-29: the engine refuses an MCP client every node kind, SEC-02) | D, I | `planId` | operation handle: state (`queued`, `awaiting_approval` + `approvalUrl`, …) | `POST /plans/{id}/apply` | 7, served |
 | `plan_withdraw` | the identity and client that created the plan, with the plan kind's permission | I | `planId` | withdrawn plan | `POST /plans/{id}/withdraw` | 7, served |
 | `operation_get` | read scope of the kind | RO | `operationId` | state, per-step outcomes (apply/verification), per-migration outcomes (with the L0 `gate` of a migration the pre-commit gate rolled back), events | `GET /operations/{id}` | 7, served |
-| `operation_list` | read scope | RO | filters: target, kind, state, actor (`self` or `any`; absent = any, as REST) | the operations this grant can see, each decided by the engine; items carry no per-migration detail (`migrations`, `verifications`; `operation_get` has it, UXT-5 F16) | `GET /operations` | 7, served |
+| `operation_list` | read scope | RO | filters: target, kind, state, actor (`self` or `any`; absent = any, as REST) | the operations this grant can see, each decided by the engine; items name their migrations and how each ended, without gates, next steps and verifications (`operation_get` has them, UXT-5 F16) | `GET /operations` | 7, served |
 | `operation_cancel` | the identity that applied the plan, through the same client kind and the same registered client (another client of the same person is `PLAN_BINDING_ACTOR`), with the plan kind's apply permission (as REST) | I | `operationId` | canceled operation, or the refusal for one that started | `POST /operations/{id}/cancel` | 7, served |
 
 `plan_apply` is idempotent with respect to `planId`. It never accepts parameters
@@ -220,6 +220,12 @@ and the CLI). Their `toolVersion` was raised (`migration_plan`,
 4). The budget of the Wave 7 tool list was raised from 150 000 to 175 000
 characters (the baseline stood at 148 023), and the whole served list is
 now bounded at 220 000 (`packages/contracts/test/mcp-tools.test.ts`).
+**[OBSERVED]** (2026-12-23) The served list had grown to 219 986 of its
+220 000 characters. Descriptions of shared result fields were shortened
+(references to our own documents and wave names, repetitions), which brings
+it to about 215 000; no input, output shape, limit or safety statement
+changed. A tool that adds fields saves characters elsewhere or uses this
+room; the bound stays.
 Verification retry (`POST /operations/{id}/retry-verification`) stays REST
 and CLI only: it is not a plan but a direct action, and on production it
 would read production data through `verify.sql` without the approval
@@ -246,7 +252,7 @@ would read production data through `verify.sql` without the approval
 
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
-| `backups_list` | `backups.read` | RO | `target` or cluster | backups, verification state, WAL/PITR window, RPO status, last drill | `GET /clusters/{id}/backups` | 9, served |
+| `backups_list` | `backups.read` (a target instead of the cluster id also needs `targets.read`) | RO | `cluster`: its id, or a target (path or id) that runs on it | backups, verification state, WAL/PITR window, RPO status, last drill | `GET /clusters/{id}/backups` | 9, served |
 | `backup_run` | `backups.run` | I | cluster or target, kind | operation | `POST /clusters/{id}/backups` | 9, no contract yet |
 | `restore_plan` | `restore.plan` | — | source (backup id or point in time), destination (target path, must be explicit) | restore plan; **execution is human-only in V1** (the plan is stored with decision `deny` by rule `restore.human-only`; `plan_apply` returns `PLAN_DENIED`; a human re-plans it in the Web App) | `POST /restores/plans` | 9, no contract yet |
 
@@ -262,7 +268,7 @@ would read production data through `verify.sql` without the approval
 
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
-| `audit_search` | `audit.read` | RO | filters (time, target, action, actor `self` or `any` (absent = any, as REST), result, `client` (`cli_…`), `grant` (`grt_…`), Wave 7 for runbook RB-11), cursor | audit events (pseudonymized actors; `denial` names the action, reason and tool of an `authz.denied`); a restricted grant without a target sees the events of the targets it covers, never installation-wide ones. **[OBSERVED]** (Wave 8 completion) The REST route also filters by `identity` (an `idn_…` id); the tool has no such input (REST only) | `GET /audit-events` | 7, served |
+| `audit_search` | `audit.read` | RO | filters (time, target (an id, or a path, which also needs `targets.read`), action, actor `self` or `any` (absent = any, as REST), result, `client` (`cli_…`), `grant` (`grt_…`), Wave 7 for runbook RB-11), cursor | audit events (pseudonymized actors; `denial` names the action, reason and tool of an `authz.denied`); a restricted grant without a target sees the events of the targets it covers, never installation-wide ones. **[OBSERVED]** (Wave 8 completion) The REST route also filters by `identity` (an `idn_…` id); the tool has no such input (REST only) | `GET /audit-events` | 7, served |
 
 ## 10a. Agent orientation (maturation AGT)
 
@@ -275,7 +281,7 @@ found, and the [UXT-5 walkthrough](../14-roadmap/maturation/walkthroughs/UXT-5.m
 |---|---|---|---|---|---|---|
 | `whoami` | `targets.read` | RO | none | identity id and kind, client kind and id, grant id, resource, scopes, tier and target restriction, own operations awaiting approval; no secret | `GET /me/credential` | M, served |
 | `plan_explain` | as `plan_get` | RO | `planId` | why the stored decision is allow, require or deny: each requirement with the rules that impose it, who satisfies it (person, admin, agent) and how; denying rules with remediation; warnings; the blocking lint findings of a denial (`findings`: migration, rule, message, remediation, file, statement; at most 20; untrusted text; UXT-5 N9, file and statement merged from MIG round 2); `resolution`. From the plan's stored evaluation; evaluates and stores nothing | `GET /plans/{id}` | M, served |
-| `plan_list` | as `plan_get` | RO | filters: `target`, `kind`, `state`, `actor` (`self`: the person behind the grant, through every client and the Web App), `client` (`cli_`, one client), `limit`, `cursor` | plans without change and rule texts, each with `operationId` once applied; finds a plan whose id was lost (UXT-5 F6) | `GET /plans` | M, served |
+| `plan_list` | as `plan_get` | RO | filters: `target`, `kind`, `state`, `actor` (`self`: the person behind the grant, through every client and the Web App), `client` (`cli_`, one client), `limit`, `cursor` | plans without change and rule texts, each with the migrations it holds (id and name) and with `operationId` once applied; finds a plan whose id was lost (UXT-5 F6) | `GET /plans` | M, served |
 | `migration_validate` | `migrations.read` | RO | `target`, optional `bundles[]` (≤ 50), `defaults`, `postgresMajor` | the execution role aliases the target resolves and, with bundles, every lint finding at once, including the plan's `execution_role` finding for an alias the target does not resolve, with the known aliases (round 2, UXT-5 N1; the output shape is unchanged); decided on the target, so a restricted grant can use it (UXT-5 F1; [decision AGT-7](../14-roadmap/maturation/decisions.md), owner check); lint messages are untrusted | `POST /targets/{id}/migrations/validate` | M, served |
 | `bundle_ingest` | `migrations.plan` | I | `project` (path or `prj_`), `bundles[]`, optional `defaults`, `source` (claimed) | per bundle: migration id, name, apply checksum, revision, `stored`/`unchanged`/… (the same ingest as REST and the CLI: validation, hashing, the 64 MiB daily quota, the audit event `migration.bundle.ingested`) | `POST /projects/{id}/bundles` | M, served |
 | `bundles_list` | `migrations.read` | RO | `project` (path or `prj_`), `limit`, `cursor` | stored bundles, newest revision each, newest id first; no file text | `GET /projects/{id}/bundles` | M, served |
@@ -344,6 +350,16 @@ shortened so the served list keeps headroom under its bound (208 484 of
 220 000 characters; the Wave 7 subset 147 825, under its old 150 000); the
 tools whose definitions changed were re-versioned.
 
+**[DECIDED]** The first lines of a result (`server-lines.ts`) say what the call
+found and what comes next, before the JSON: the failed statement and its
+condition of an operation, the lock, the lint rules and the end of a plan, the
+session at the start of a lock wait, a migration that stopped part-way, and
+what an empty list means (a snapshot, no repository registered, nothing
+stored). They hold only server facts (ids, states, codes, rule ids, counts,
+fixed text), never a name, a message or a value from a bundle, a database or a
+client, and they are not part of the tool definitions: a change needs no new
+`toolVersion`.
+
 **[DECIDED]** (maturation AGT, REV-AGT round 2 P3-2 and P3-3, 2026-12-06) The
 remaining hints, stated as rules:
 
@@ -371,8 +387,10 @@ such a tool `recordsHistory` and the annotation test reads
 targets, the same text for a hidden and an unknown target (F4). The actor of
 a plan and an operation carries `agent` (true unless a person acted through
 the Web App or the CLI: the policy's own fact, F8). `operation_list` items
-leave out `migrations` (the per-migration detail stays on
-`operation_get`, F16). `OPERATION_NOT_CANCELABLE` guides by the
+name their migrations (id, name, outcome, failed statement) without gates,
+next steps and verifications, which stay on `operation_get` (F16; since
+version 10, before that they left `migrations` out and a list did not say what
+an operation changes). `OPERATION_NOT_CANCELABLE` guides by the
 operation's state (an already canceled or finished one is not "started",
 N5); a failure `OPERATION_CANCELLED` that no approver decided says it was its
 requester's own cancel (N6); an active plan past its `expiresAt` reads
@@ -400,7 +418,8 @@ MCP **resources** expose reference material agents need to use the tools well
 |---|---|---|---|
 | `exponetdb://guides/migration-authoring` | the authoring guide (expand/contract, concurrent indexes, NOT NULL pattern, `verify.sql` contract, the workflow; data is never an instruction). Text in the contracts (`MIGRATION_AUTHORING_GUIDE`), also generated into [`resources/migration-authoring.md`](./resources/migration-authoring.md) | every authenticated MCP client | `public`, 1 h |
 | `exponetdb://schemas/migration-manifest/v1` | JSON Schema of `migration.yaml`; the same document is served without authentication at its `$id`, `https://db.exponet.cloud/schemas/migration-manifest/v1` (and the project schema at `/schemas/project-config/v1`) | every authenticated MCP client | `public`, 1 h |
-| `exponetdb://guides/error-codes` | the error catalog: code, retryability, message, remediation and resolution class (maturation AGT, [error-model.md §3.1](../02-control-plane/error-model.md)) | every authenticated MCP client | `public`, 1 h |
+| `exponetdb://guides/error-codes` | every error code with its message, retryability and resolution class (maturation AGT, [error-model.md §3.1](../02-control-plane/error-model.md)). A refusal carries its own remediation, so the list leaves them out: 24 000 characters instead of 87 000 | every authenticated MCP client | `public`, 1 h |
+| `exponetdb://guides/error-codes/<CODE>` | one code with its remediation, also per reason; not listed one by one, an unknown code is "not found" | every authenticated MCP client | `public`, 1 h |
 | `exponetdb://targets/<tgt_id>/summary` | target summary: the same data as `target_get`, through the same use case | whoever `target_get` allows; any other target is "not found" | `private`, 60 s |
 
 `resources/list` lists the three static resources, then the summaries of the

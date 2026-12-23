@@ -32,7 +32,7 @@
           "items": {
             "anyOf": [
               {
-                "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "Migration ULID.",
                 "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -91,7 +91,7 @@
           "type": "object"
         },
         "id": {
-          "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "Migration ULID.",
           "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },

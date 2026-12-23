@@ -63,7 +63,11 @@ export const BUDGETS: Budgets = {
     'catalog-app': 40_000,
     'catalog-changes': 10_000, // plans, operations, error codes: 8.3 kB
     'catalog-data': 23_000, // schema, SQL, overview, connections, migrations: 19.6 kB
-    'catalog-ops': 13_000, // backups, restores, infrastructure plans: 11.0 kB
+    'catalog-ops': 13_000, // backups, restores, infrastructure plans: 11.2 kB
+    // The Performance pages of a target, 2.5 kB. Part of `catalog-ops` until 2026-12-23, when the
+    // history of one statement and other new copy took that chunk past its ceiling. 2.9 kB with
+    // the proposals for a statement.
+    'catalog-performance': 4_000,
     'catalog-admin': 20_000, // access, settings, audit: 17.0 kB
     // The break-glass pages: grants, activation, review, the inbox (BG-UI's page-only copy,
     // `breakGlass`): 4.2 kB on 2026-12-06. Its banner copy is in `catalog-app`.

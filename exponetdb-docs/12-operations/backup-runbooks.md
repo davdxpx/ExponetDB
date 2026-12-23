@@ -13,8 +13,8 @@ with `exponetdb` are the CLI ([`../15-cli/reference.md`](../15-cli/reference.md)
 the same reads are on the Web App's **Backups** pages and in the REST API.
 
 **[DECIDED]** Nothing in these runbooks deletes WAL, backups or data
-files by hand, and none of them switches a production target: a switch is
-a placement move after a recovery (RB-08 step 7), a separate critical plan.
+files by hand, and none of them switches a production target: the switch
+after a recovery (RB-08 step 7) is not built.
 REOSA production stays outside every step until Wave 11 (OD-7b).
 
 ## 1. RB-06 WAL archive failing
@@ -123,8 +123,8 @@ gone.
 
 **[DECIDED]** The recovery path is the one of
 [`restore.md` §5](../09-backups-and-restore/restore.md#5-recovery-runbook-production):
-always into a **new cluster**, never in place; the old cluster stays
-(stopped) until a person discards it. A recovery restore is planned and
+always into a **new directory**, never in place; the running cluster and its
+data stay as they are until a person changes them. A recovery restore is planned and
 applied by a person only (`restore.human-only`), needs a human approval and
 a fresh re-authentication on every tier (`restore.recovery-approval`), and
 starts only from a verified backup with a continuous WAL range
@@ -144,27 +144,67 @@ without ExponetDB (§3.2) is the recovery path.
 3. Choose the point: `exponetdb backup list <cluster>` shows the backups,
    their verification, the WAL coverage and the PITR window. A point outside
    the window is refused (`point_in_time_outside_window`).
-4. Plan: `exponetdb restore plan <target> --file recovery.json` (purpose
-   `recovery`, destination `new_cluster`, the source as `backup`, `latest` or
-   `pitr`). The plan shows the data-loss window, the source backup, its
-   verification, the WAL range, the node and the activation state. The CLI
-   never applies a recovery; a person applies it with
-   `exponetdb plan apply <plan>` (step-up) after the approval.
+   `exponetdb restore preview <target> --repository <id> --at <time>` says
+   what that point would leave out, and what cannot be known
+   ([`restore.md` §2.1](../09-backups-and-restore/restore.md#21-what-a-recovery-would-leave-out)).
+4. Plan: `exponetdb restore plan <target> --repository <id> --at <time>
+   --node <node> --reason "<incident>"` (`--backup <id>` for a named backup,
+   neither for the latest point; `--file` takes the whole request instead).
+   The plan stores the preview, the source backup, its verification, the WAL
+   range, the node and the activation state. The CLI never applies a
+   recovery; a person applies it with `exponetdb plan apply <plan>` (step-up)
+   after the approval.
 5. The node prepares a new directory named by the run, restores into it and
-   starts it on a localhost port (`restore.prepare@1`, `restore.execute@1`; a drill uses `restore.execute@2`,
-   ADR-0037). The operation reports `applied` once the run started and
-   verifies by observing it: recovery target reached, simple and extended
-   probes, `amcheck` where installed.
-6. Check the restored data with the consumer's own probes on the localhost
-   port (through the host).
-7. Switch: a placement move of the target to the new cluster, a separate
-   critical plan, bumps the target generation and stamps the identity
-   marker. **[PLANNED]** The placement move to a restored cluster is not
-   built in Wave 9 (the new cluster must first be registered and
-   confirmed); until it is, step 7 is the registration of the new cluster
-   and a placement change through the registry by a person.
-8. Keep the old cluster stopped; discard it only by an explicit plan after
-   the incident review.
+   starts it for the checks, on a Unix socket in that directory and without a
+   network listener (`restore.prepare@1`, `restore.execute@1`; a drill uses
+   `restore.execute@2`, ADR-0037): recovery target reached, simple and
+   extended probes, `amcheck` where installed. Then it **stops the copy**. The
+   operation reports `applied` once the run started and verifies by observing
+   it. The running cluster is not touched.
+6. Look at the copy on the host, as the system user the cluster runs as. The
+   directory is `scratch/<run id>` below the node's engine directory
+   (`/var/lib/exponetdb-node-engine` unless the host mounts it elsewhere); the
+   run id is the restore run of `exponetdb backup runs <cluster>`:
+
+   ```sh
+   COPY=/var/lib/exponetdb-node-engine/scratch/<run id>
+   PGBIN=/usr/lib/postgresql/<major>/bin
+   export PGHOST="$COPY" PGPORT=55999
+   export PGOPTIONS="-c session_preload_libraries= -c local_preload_libraries= \
+     -c role=none -c default_transaction_read_only=on -c row_security=off \
+     -c zero_damaged_pages=off -c ignore_checksum_failure=off"
+   # PostgreSQL 17 and later: no login trigger of the copy runs.
+   [ "$(cat "$COPY/PG_VERSION")" -ge 17 ] && PGOPTIONS="$PGOPTIONS -c event_triggers=off"
+   "$PGBIN/pg_ctl" -D "$COPY" -w -l "$COPY/exponetdb-manual.log" start -o "\
+     -c config_file=$COPY/exponetdb-scratch.conf -c port=55999 \
+     -c unix_socket_permissions=0700 -c autovacuum=off -c jit=off \
+     -c max_logical_replication_workers=0 -c max_worker_processes=0"
+   "$PGBIN/psql" -d <database>                       # look
+   "$PGBIN/pg_dump" -d <database> -t <table> >rows.sql  # take single tables out
+   "$PGBIN/pg_ctl" -D "$COPY" -m fast stop
+   ```
+
+   Keep these settings: without them, restored subscriptions, scheduled jobs
+   and triggers can start and reach the systems of the running database. Even
+   so, a function or view stored in the copy runs when it is called. A person
+   can bring lost rows back into the running database this way, without
+   replacing it.
+7. Switch, only when single tables are not enough: it takes **every** database
+   of the cluster back. **[PLANNED]** ExponetDB has no operation for it. The
+   copy has the identifier of its source and cannot be registered beside it;
+   [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md) decides
+   how it takes the place of the old data. Until that is built, a person
+   switches on the host, with this copy or with one from the offline script
+   (§3.2):
+   - stop the old server first and make sure that it cannot start again;
+   - keep its data directory until the incident review;
+   - **take a new full backup at once**, and restore any later point only from
+     a backup taken after the switch. From an older one PostgreSQL can bring
+     back the old data or a mixture without an error, also when the restore
+     names the new timeline.
+8. Discard the copy (`exponetdb restore discard`) when nobody needs it any
+   more, after the incident review. Never discard a copy that a server runs
+   from: the command removes its directory.
 
 ### 3.2 Without ExponetDB (C-35)
 
@@ -178,6 +218,29 @@ read from files the operator names in environment variables at run time
 which come from the owner-held offline copy
 ([`../08-auth-and-security/secrets.md`](../08-auth-and-security/secrets.md)).
 The script restores into an empty `TARGET_DIR` and refuses a non-empty one.
+
+**[DECIDED]** (2026-12-23, ADR-0047 §6) The pgBackRest script compares the
+timeline of the backup with the highest one in the archive. When they differ,
+it stops before it restores, lists the backups and asks; answer and run it
+again:
+
+- `BACKUP_SET=<label>`: a backup of the timeline the server went on with. The
+  right answer whenever there is one before the point you want.
+- `TIMELINE=<number>` of the server, from an older backup. The script checks
+  that the archive holds the history file and the WAL segment of every change
+  on the way, and starts nothing otherwise. When WAL before the change is missing,
+  the replay never reaches the wanted timeline: the script stops the cluster and
+  says so. If it cannot read the timeline any more, it says that and leaves the
+  cluster running. WAL missing after the change ends the replay early: compare the
+  position it prints.
+- `TIMELINE=<number>` of the backup itself: the history before the change, or
+  a server that never changed while a copy archived into the repository too.
+
+With `time` or `lsn` and backups of several timelines or database versions it
+needs `BACKUP_SET`. A lab test shows the wrong result of the engine alone and
+the answers of the script
+(`packages/backups/test/runbook-history.lab.test.ts`). A script filed before
+this change does not ask: download it again.
 
 **[DECIDED]** (verification campaign fix VC-059, 2026-11-02) The restic
 (logical) script creates the roles before it restores a database: it applies
@@ -204,11 +267,11 @@ runs this script with the Control Plane stopped and is recorded afterwards
 with `exponetdb drill record-offline` (an attestation by a person; ExponetDB
 cannot check it).
 
-**Verification.** The consumer's probes pass against the new cluster; the
-target's health is green after the switch; the migration ledger head of the
-restored database matches the Control Store mirror up to the recovery
-point (a newer mirror entry means a migration is lost with the recovery and
-must be re-planned; never re-run automatically).
+**Verification.** The consumer's probes pass against the copy; the migration
+ledger head of the restored database matches the Control Store mirror up to
+the recovery point (a newer mirror entry means a migration is lost with the recovery and
+must be re-planned; never re-run automatically). After a switch the target's
+health is green and a backup taken after it is verified.
 
 **Follow-up.** A drill from the same repository within the next cadence;
 the incident note with the data-loss window.

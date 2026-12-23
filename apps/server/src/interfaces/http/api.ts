@@ -147,6 +147,7 @@ import {
   RegistrationCredentialSchema,
   RestoreIdSchema,
   RestorePlanRequestSchema,
+  RestorePreviewQuerySchema,
   RevokeRequestSchema,
   ROUTE_LIST,
   RoleBindingIdSchema,
@@ -776,6 +777,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         kind: optionalText(call.query, 'kind'),
         state: optional(call.query, 'state', (v) => OperationStateSchema.parse(v)),
         actor: actor === 'self' || actor === 'any' ? actor : undefined,
+        routine: field(call.query, 'routine') === 'exclude' ? 'exclude' : undefined,
         planId: optional(call.query, 'planId', (v) => PlanIdSchema.parse(v)),
         client: optional(call.query, 'client', (v) => OAuthClientIdSchema.parse(v)),
         ...pageOf(call.query),
@@ -1949,6 +1951,26 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         idempotency(call),
       ),
     ),
+  previewRestore: async (app, call) => {
+    const query = RestorePreviewQuerySchema.parse(call.query)
+    if (query.backup !== undefined && query.at !== undefined) {
+      throw new HttpRefusal('VALIDATION_FAILED', {
+        errors: [{ path: '/at', code: 'invalid', message: 'Give a backup or a time, not both.' }],
+      })
+    }
+    return value(
+      await app.backups.previewRecovery(
+        caller(call),
+        target(call),
+        query.repository,
+        query.backup !== undefined
+          ? { backupId: query.backup }
+          : query.at !== undefined
+            ? { pointInTime: query.at }
+            : { latest: true },
+      ),
+    )
+  },
   planRestore: async (app, call) =>
     value(
       await app.backups.planRecovery(
@@ -2064,7 +2086,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       ),
     )
   },
-  // Wave 8 completion: the objects of the snapshot without a search term (REST only).
+  // Wave 8 completion: the objects of the snapshot without a search term.
   listSchemaObjects: async (app, call) => {
     const kinds = field(call.query, 'kinds')
     const limit = field(call.query, 'limit')

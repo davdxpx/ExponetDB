@@ -1,7 +1,8 @@
 /**
- * Messages of the Wave 9 pages (`src/features/wave9/`): performance, advisors,
- * backups of a target, the global backups page, the overview's backup slot,
- * the target overview's backup fact and the session actions of Connections.
+ * Messages of the Wave 9 pages (`src/features/wave9/`): advisors, backups of a
+ * target, the global backups page, the overview's backup slot, the target
+ * overview's backup fact and the session actions of Connections. The
+ * Performance pages have theirs in `performance.ts`.
  * Words for states never claim more than the server said: unknown and
  * unproven are said as such, an attestation is called one.
  */
@@ -14,190 +15,6 @@ export const wave9Messages = {
   'wave9.list.loadMore': 'Load more',
   'wave9.list.started': 'Started',
   'wave9.list.finished': 'Finished',
-
-  // ----- performance -----
-  'wave9.performance.description':
-    'Statement statistics over a sampled window and the health of tables and indexes.',
-  'wave9.performance.tab.statements': 'Statements',
-  'wave9.performance.tab.tables': 'Tables and indexes',
-  'wave9.statements.title': 'Statements',
-  'wave9.statements.description':
-    'Normalized statements from pg_stat_statements, as the sampler recorded them in the window.',
-  'wave9.statements.what': 'Statement statistics',
-  'wave9.statements.controls': 'Statement window and order',
-  'wave9.statements.window': 'Window',
-  'wave9.statements.window.1h': 'Last hour',
-  'wave9.statements.window.24h': 'Last 24 hours',
-  'wave9.statements.window.7d': 'Last 7 days',
-  'wave9.statements.order': 'Order by',
-  'wave9.statements.order.total': 'Total time',
-  'wave9.statements.order.mean': 'Mean time',
-  'wave9.statements.order.calls': 'Calls',
-  'wave9.statements.order.io': 'Blocks read',
-  'wave9.statements.limit': 'Show up to',
-  'wave9.statements.limitValue': '{count} statements',
-  'wave9.statements.truncated': 'Only the top {limit} statements of the window are shown',
-  'wave9.statements.empty': 'No statement ran in this window.',
-  'wave9.statements.windowRange': 'Window',
-  'wave9.statements.caption': 'Statements of the window',
-  'wave9.statements.column.statement': 'Statement',
-  'wave9.statements.column.calls': 'Calls',
-  'wave9.statements.column.total': 'Total',
-  'wave9.statements.column.mean': 'Mean',
-  'wave9.statements.column.rows': 'Rows',
-  'wave9.statements.column.blocks': 'Blocks',
-  'wave9.statements.hit': '{count} hit',
-  'wave9.statements.read': '{count} read',
-  'wave9.statements.database': 'Database',
-  'wave9.statements.role': 'Role',
-  'wave9.statements.redacted': 'Redacted',
-  'wave9.statements.redacted.note': 'The text was replaced because it could carry a secret.',
-  'wave9.statements.sampling.active': 'Sampled every {seconds} s.',
-  'wave9.statements.sampling.last': 'Last sample',
-  'wave9.statements.sampling.unreported':
-    'The server did not report the sampler state for this window.',
-  'wave9.statements.sampling.lastError': 'Last error: {code}.',
-  'wave9.statements.sampling.missing.title': 'The pg_stat_statements extension is not available',
-  'wave9.statements.sampling.missing.body':
-    'The extension is not installed or not preloaded on this target, so no statement statistics are recorded. This does not mean no statements ran.',
-  'wave9.statements.sampling.notPermitted.title': 'Statements of other roles cannot be read',
-  'wave9.statements.sampling.notPermitted.body':
-    'The observer role lacks pg_read_all_stats, so the statistics of other roles are missing. The list is incomplete.',
-  'wave9.statements.sampling.failing.title': 'Sampling is failing',
-  'wave9.statements.sampling.failing.body':
-    'The last samples failed, so the window has holes. The numbers below cover only what was sampled.',
-  'wave9.statements.sampling.notYet.title': 'Not sampled yet',
-  'wave9.statements.sampling.notYet.body':
-    'The sampler has not recorded this target yet. Statistics appear after the first samples.',
-  'wave9.statements.reset.stats': 'Statistics were reset at',
-  'wave9.statements.reset.restart': 'The server restarted at',
-  'wave9.statements.reset.deallocated': 'Statement entries were deallocated at',
-  'wave9.statements.reset.note': 'No value is counted across it.',
-  'wave9.statements.gap': 'No sample',
-  'wave9.statements.history': 'Show history and proposals',
-  'wave9.statement.description': 'One statement over time.',
-  'wave9.statement.back': 'All statements',
-  'wave9.statement.title': 'Statement history',
-  'wave9.statement.what': 'Statement history',
-  'wave9.statement.range': 'Time range',
-  'wave9.statement.range.24h': '24 hours',
-  'wave9.statement.range.7d': '7 days',
-  'wave9.statement.range.30d': '30 days',
-  'wave9.statement.range.1y': '1 year',
-  'wave9.statement.unknown.title': 'No history of this statement',
-  'wave9.statement.unknown.body':
-    'The sampler holds no value of this statement on this target. It records the 200 statements with the most total time, every five minutes.',
-  'wave9.statement.unknown.role':
-    'The sampler holds no value of this statement for this role. A role is forgotten 30 days after its last call, and only the 200 most recent roles are kept apart; all roles together may still have a history.',
-  'wave9.advice.title': 'What could make it faster',
-  'wave9.advice.what': 'Proposals',
-  'wave9.advice.none': 'No proposal for this statement.',
-  'wave9.advice.likely': 'Likely to help',
-  'wave9.advice.possible': 'May help',
-  'wave9.advice.sql': 'Proposed SQL',
-  'wave9.advice.price': 'What it costs',
-  'wave9.advice.wayBack': 'The way back',
-  'wave9.advice.wayBack.copy': 'Copy the way back',
-  'wave9.advice.evidence': 'Evidence',
-  'wave9.advice.draft': 'Draft as a migration',
-  'wave9.advice.draft.note': 'Opens the SQL as a draft. Nothing changes before a plan is applied.',
-  'wave9.advice.rule.missing_index': 'Add an index',
-  'wave9.advice.rule.expression_index': 'Add an index on the expression',
-  'wave9.advice.rule.stale_statistics': 'Analyze the table sooner',
-  'wave9.advice.rule.dead_rows': 'Clean up the table sooner',
-  'wave9.advice.rule.function_on_column': 'Compare the plain column',
-  'wave9.advice.rule.pattern_search': 'Search text with a trigram index',
-  'wave9.advice.rule.large_offset': 'Page without OFFSET',
-  'wave9.advice.rule.many_rows': 'Ask for fewer rows',
-  'wave9.advice.rule.many_calls': 'Ask less often',
-  'wave9.statement.role.only': 'Only the calls of the role',
-  'wave9.statement.role.all': 'Show all roles',
-  'wave9.statement.role.more': 'More roles ran it.',
-  'wave9.statement.samplingStopped':
-    'New values are not being recorded now. The curve shows what was sampled before.',
-  'wave9.statement.gap.noSample': 'No sample was taken',
-  'wave9.statement.gap.notRecorded':
-    'No value recorded, for example because it did not run or was not among the 200 heaviest statements',
-  'wave9.statement.total.mean': 'Mean time per call',
-  'wave9.statement.total.calls': 'Calls',
-  'wave9.statement.total.time': 'Total time',
-  'wave9.statement.total.none': 'Not measured',
-  'wave9.statement.chart.mean': 'Mean time per call',
-  'wave9.statement.chart.calls': 'Calls',
-  'wave9.statement.chart.running':
-    'The last point is the running interval: its calls are not complete yet.',
-  'wave9.statement.chart.empty': 'Nothing was measured in this range',
-  'wave9.statement.events': 'What else happened',
-  'wave9.statement.events.note':
-    'The same time does not prove a cause. Compare the curve before and after.',
-  'wave9.statement.events.migration': 'Migration applied:',
-  'wave9.statement.events.restart': 'The server restarted. The counters started again.',
-  'wave9.statement.events.reset': 'The statistics were reset. The counters started again.',
-  'wave9.statement.events.none': 'No migration, restart or reset in this range.',
-  'wave9.statement.events.ledgerUnknown':
-    'Whether migrations ran in this range is not known: the ledger of this target was never read.',
-  'wave9.statement.events.notPermitted':
-    'You may read statistics, but not the migrations of this target, so none are named here.',
-  'wave9.statement.events.truncated': 'Only the 50 newest migrations are listed.',
-  'wave9.statement.events.resetsTruncated': 'Only the 50 newest restarts and resets are listed.',
-  'wave9.regression.badge': 'Slower {factor}',
-  'wave9.regression.badgeUnknown': 'Slower',
-  'wave9.regression.means':
-    'Mean {recent} in the last 24 hours against {baseline} over 7 days (threshold {threshold}).',
-  'wave9.regression.coincidence':
-    'Time coincidence with {count} migrations applied in between, not a proven cause.',
-  'wave9.regression.noMigrations': 'No migration was applied in between.',
-  'wave9.regression.migrationsUnknown': 'Whether migrations ran in between is not known.',
-  'wave9.regression.insufficient': 'Not enough calls to compare (at least {calls} in each period).',
-  'wave9.tables.title': 'Tables and indexes',
-  'wave9.tables.description':
-    'A live read of the target: sizes, scans, vacuum state, transaction ID age and index markers.',
-  'wave9.tables.what': 'Table statistics',
-  'wave9.tables.schema': 'Schema',
-  'wave9.tables.schema.all': 'All schemas',
-  'wave9.tables.schema.apply': 'Apply',
-  'wave9.tables.schema.invalid': 'Enter a schema name without spaces, at most 63 characters.',
-  'wave9.tables.truncated': 'More tables or indexes exist than one read returns',
-  'wave9.tables.empty': 'The read succeeded and found no tables or indexes.',
-  'wave9.tables.emptySchema': 'The read succeeded and found no tables or indexes in {schema}.',
-  'wave9.tables.statsSince': 'Statistics count since',
-  'wave9.tables.statsSince.unknown':
-    'Since when the statistics count is not known, so an unused index cannot be dated.',
-  'wave9.tables.tables': 'Tables',
-  'wave9.tables.indexes': 'Indexes',
-  'wave9.tables.column.table': 'Table',
-  'wave9.tables.column.index': 'Index',
-  'wave9.tables.column.size': 'Size',
-  'wave9.tables.column.scans': 'Scans',
-  'wave9.tables.column.indexScans': 'Scans',
-  'wave9.tables.column.tuples': 'Rows',
-  'wave9.tables.column.maintenance': 'Maintenance',
-  'wave9.tables.column.bloat': 'Bloat',
-  'wave9.tables.column.xid': 'XID age',
-  'wave9.tables.column.markers': 'Markers',
-  'wave9.tables.indexSize': 'Indexes {size}',
-  'wave9.tables.seq': '{count} sequential',
-  'wave9.tables.idx': '{count} index',
-  'wave9.tables.live': '{count} live',
-  'wave9.tables.dead': '{count} dead',
-  'wave9.tables.vacuum': 'Vacuum',
-  'wave9.tables.analyze': 'Analyze',
-  'wave9.tables.never': 'Never',
-  'wave9.tables.bloat.none': 'Not estimated',
-  'wave9.tables.bloat.value': '~{size}',
-  'wave9.tables.bloat.estimate': 'Estimate',
-  'wave9.tables.bloat.method':
-    'Bloat is a heuristic estimate from page counts, never a measurement.',
-  'wave9.tables.marker.invalid': 'Invalid',
-  'wave9.tables.marker.duplicate': 'Duplicate of',
-  'wave9.tables.marker.unused': 'Unused',
-  'wave9.tables.marker.unusedSince': 'Since',
-  'wave9.tables.marker.unusedUndated': 'Since an unknown time',
-  'wave9.tables.marker.primary': 'Primary key',
-  'wave9.tables.marker.unique': 'Unique',
-  'wave9.tables.marker.none': 'None',
-  'wave9.tables.advisorsHint': 'Advisors check these for remediations.',
-  'wave9.tables.advisorsLink': 'Run advisors',
 
   // ----- advisors -----
   'wave9.advisors.description':
@@ -277,7 +94,7 @@ export const wave9Messages = {
   'wave9.protection.objective': 'Objective {value}.',
   'wave9.protection.objective.none': 'No objective set.',
   'wave9.protection.rto': 'Recovery time',
-  'wave9.protection.rto.unknown': 'Not measured: no drill passed',
+  'wave9.protection.rto.unknown': 'Not measured: no counted drill passed',
   'wave9.protection.rto.fromDrill': 'From the drill that passed',
   'wave9.protection.pitr': 'Point-in-time window',
   'wave9.protection.pitr.none': 'No continuous window',
@@ -299,6 +116,10 @@ export const wave9Messages = {
     'The files of a backup were checked and passed. It does not count: its repository is a directory on a server and can be lost with it. Add a repository at a storage provider.',
   'wave9.reason.checkedLogicalOnly':
     'The files of a logical backup were checked and passed. It does not count: it may hold only some of the databases. Check a physical backup too.',
+  'wave9.reason.checkedBeforeTimelineChange':
+    'The files of a backup were checked and passed. It does not count: it is older than the last promotion or switch of the server, or comes from the former one, or its place in the history is not known. Take a full backup now and check it.',
+  'wave9.reason.drillBeforeTimelineChange':
+    'The last restore drill used a backup from before the last promotion or switch of the server. Run one with a new backup.',
   'wave9.reason.checkedNotListed':
     'The files of a backup were checked and passed. It does not count: the engine no longer lists it.',
   'wave9.reason.checkedCatalogStale':
@@ -370,7 +191,7 @@ export const wave9Messages = {
   'wave9.recovery.body':
     'Creates a critical plan to restore {path} into a new cluster directory on a node. It never restores in place.',
   'wave9.recovery.warning':
-    'Only a person can execute it, on the plan page, with the target path typed. Switching the target to the restored cluster is a separate plan.',
+    'Only a person can execute it, on the plan page, with the target path typed. The running database is not touched: a checked, stopped copy stays on the node, and what happens with it is for a person to do on the host.',
   'wave9.recovery.submit': 'Create recovery plan',
   'wave9.recovery.source': 'Restore from',
   'wave9.recovery.source.latest': 'The latest recoverable point',
@@ -384,6 +205,71 @@ export const wave9Messages = {
   'wave9.recovery.nodes.none': 'No node is enrolled, so there is nowhere to restore to.',
   'wave9.recovery.reason': 'Reason (incident reference)',
   'wave9.recovery.reason.required': 'Enter why the recovery is needed.',
+  'wave9.preview.title': 'What would be missing',
+  'wave9.preview.planned': 'Measured when this plan was made. The span keeps growing.',
+  'wave9.preview.reaches': 'The copy reaches',
+  'wave9.preview.bound.exact': 'The time you chose. A recovery that cannot reach it fails.',
+  'wave9.preview.bound.lastKnown':
+    'The end of the archive. The time is that of the last WAL copy the node reported: the data can be older, and the repository can hold later WAL.',
+  'wave9.preview.bound.atLeast':
+    'The end of the backup. How far the archive leads beyond it is not measured.',
+  'wave9.preview.missing': 'Missing since then',
+  'wave9.preview.missing.at': '{value}, and growing',
+  'wave9.preview.missing.lastKnown': '{value} since the last known copy, and growing',
+  'wave9.preview.missing.atMost': 'At most {value}, and growing',
+  'wave9.preview.calculated': 'Calculated',
+  'wave9.preview.clock': 'The clocks differ by up to {value}.',
+  'wave9.preview.clock.unknown': 'The clock difference is not measured.',
+  'wave9.preview.lastCopy': 'Last known copy to this repository',
+  'wave9.preview.lastCopy.note':
+    'If the running cluster is lost, this repository cannot bring back what it does not hold by then.',
+  'wave9.preview.lastCopy.unknown': 'Unknown: the last archived WAL has no measured time',
+  'wave9.preview.archiveRead': 'Archive listed',
+  'wave9.preview.archiveFailing': 'Archiving was failing when the node last checked:',
+  'wave9.preview.archiveUnknown': 'Whether archiving works is not known.',
+  'wave9.preview.fromBackup': 'Built from the backup that finished',
+  'wave9.preview.others.unread': 'The migration lists of {count} of them were never read.',
+  'wave9.preview.unverified':
+    'The files of this backup are not checked yet. A recovery from it is denied until they are.',
+  'wave9.preview.window': 'Times you can choose',
+  'wave9.preview.window.none': 'None proven',
+  'wave9.preview.others': 'Other databases of the cluster',
+  'wave9.preview.others.count': '{count} registered',
+  'wave9.preview.others.note':
+    'The whole cluster goes back to the same point, also databases ExponetDB does not know. Migrations recorded in them since then: {count}.',
+  'wave9.preview.duration': 'How long it took last time',
+  'wave9.preview.recorded': 'Changed through ExponetDB after that time',
+  'wave9.preview.recorded.maybe':
+    'Changed through ExponetDB since the backup; the copy may hold some of it',
+  'wave9.preview.recorded.none': 'Nothing recorded.',
+  'wave9.preview.recorded.more': '{count} older entries are not listed.',
+  'wave9.preview.migration.applied': 'Migration applied:',
+  'wave9.preview.migration.reverted': 'Migration reverted:',
+  'wave9.preview.change.password': 'Password of a role changed',
+  'wave9.preview.change.roles': 'Roles changed',
+  'wave9.preview.change.extensions': 'Extensions changed',
+  'wave9.preview.change.unsure': '(not certain that it took effect)',
+  'wave9.preview.ledger.read': 'Migration list of the database read',
+  'wave9.preview.ledger.never': 'The migration list of the database was never read.',
+  'wave9.preview.notKnown': 'Not known',
+  'wave9.preview.notKnown.rows':
+    'Which rows were added, changed or deleted since then. ExponetDB reads no data.',
+  'wave9.preview.notKnown.outside':
+    'Anything done without ExponetDB: tables, extensions, roles or databases created or removed.',
+  'wave9.preview.notKnown.backlog':
+    'Whether archiving was behind. Then the archive ends earlier than the time its newest file was copied.',
+  'wave9.preview.notKnown.archiveEnd':
+    'When the newest archived WAL was copied. Refresh the catalog to measure it.',
+  'wave9.preview.notKnown.gap':
+    'How far the copy gets: WAL is missing after the backup began. If the backup itself needs it, no copy can be made.',
+  'wave9.preview.notKnown.gaps':
+    'Whether WAL is missing after the backup: the node could not list it.',
+  'wave9.preview.notKnown.otherLedgers':
+    'The migrations of other databases of the cluster whose migration list was never read.',
+  'wave9.preview.unreadable':
+    'The preview stored in this plan cannot be read. Make a new plan to see it.',
+  'wave9.preview.untouched':
+    'The running database is not touched. The span is lost only if the copy is used in its place.',
   'wave9.discard': 'Discard',
   'wave9.discard.title': 'Discard this scratch restore',
   'wave9.discard.body':
@@ -669,9 +555,6 @@ export const wave9Messages = {
   'wave9.global.column.cluster': 'Cluster',
   'wave9.global.column.protection': 'Protection',
   'wave9.global.repositories': '{count} repositories',
-  'wave9.fleet.what': 'Backup protection',
-  'wave9.fleet.none': 'No cluster is visible to you.',
-  'wave9.fleet.open': 'Open backups',
   'wave9.fact.noPlacement': 'No cluster recorded',
   'wave9.fact.reading': 'Reading',
   'wave9.fact.failed': 'Could not read ({code})',

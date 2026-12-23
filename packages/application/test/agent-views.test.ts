@@ -1,8 +1,9 @@
 import { AuthError } from '@exponetdb/auth'
 import type { PlanRead } from '@exponetdb/contracts'
-import { remediationOf } from '@exponetdb/contracts'
+import { FAILURE_KINDS, remediationOf } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import { explainedDenial } from '../src/denials.ts'
+import { ENDED_BETWEEN_MIGRATIONS, stoppedAdvice } from '../src/operation-advice.ts'
 import {
   approvalOf,
   cancelReason,
@@ -452,6 +453,41 @@ describe('explainPlan', () => {
     })
   })
 
+  it('a denied resume gives the step of its finding, not a fix in the bundle', () => {
+    const denied = (rule: string) =>
+      explainPlan(
+        read({ kind: 'migration.resume', decision: 'deny', requirements: [] }),
+        {
+          policy: {
+            rules: [
+              {
+                id: 'migration.lint-errors',
+                result: 'fail',
+                severity: 'deny',
+                message: `The bundles have 1 blocking finding: ${rule}.`,
+                remediation: 'Fix it in the same bundle.',
+              },
+            ],
+          },
+          analysis: {
+            migrationId: '01J9Z3K4M5N6P7Q8R9S0T1V2W3',
+            findings: [{ rule, statementIndex: 0, message: 'Left behind.' }],
+          },
+        } as never,
+        'mcp',
+      )
+    const cleanup = denied('resume_cleanup_required')
+    expect(cleanup.resolution).toMatchObject({
+      kind: 'replan',
+      reason: expect.stringContaining('cleanup: true'),
+    })
+    expect(cleanup.denials[0]?.remediation).toBe(cleanup.resolution.reason)
+    expect(cleanup.findings).toEqual([
+      expect.objectContaining({ rule: 'resume_cleanup_required', statementIndex: 0 }),
+    ])
+    expect(denied('resume_readback_ambiguous').resolution.kind).toBe('ask_human')
+  })
+
   it('denied: fix_input, or retry when every denial is an unknown evaluation', () => {
     const denied = explainPlan(
       read({ decision: 'deny', requirements: [] }),
@@ -565,6 +601,90 @@ describe('advice after an operation that is no migration', () => {
         expect(failure?.remediation, `${kind} ${state}`).not.toMatch(MIGRATION_WORDS)
       }
     }
+  })
+
+  it('names the failed statement of a migration that stopped, not verify.sql', () => {
+    const stopped = {
+      statementIndex: 0,
+      condition: 'unique_violation',
+      failureKind: 'data' as const,
+    }
+    const { failure } = failureOf('verification_failed', 'VERIFICATION_FAILED', null, null, {
+      kind: 'migration.apply',
+      applyOutcome: 'partially_applied',
+      stopped,
+    })
+    expect(failure?.message).toMatch(
+      /^It stopped at statement 0 \(counted from 0\).*unique_violation/,
+    )
+    expect(failure?.remediation).toMatch(/rows .* are corrected.*cleanup: true/)
+    expect(failure?.remediation).not.toMatch(/verify\.sql|change is applied/)
+    const resolve = (failureKind: 'data' | 'transient') =>
+      resolutionOfOperation({
+        state: 'verification_failed',
+        applyOutcome: 'partially_applied',
+        verificationOutcome: 'partial',
+        errorCode: 'VERIFICATION_FAILED',
+        kind: 'migration.apply',
+        approval: undefined,
+        blockedBy: undefined,
+        waitingFor: null,
+        stopped: { ...stopped, failureKind },
+      })
+    // Rows a session cannot correct through ExponetDB; a lock can pass by itself.
+    expect(resolve('data')).toMatchObject({ kind: 'ask_human' })
+    expect(resolve('transient')).toMatchObject({ kind: 'replan' })
+    const before = (condition: string, failureKind: 'environment' | 'definition' | 'transient') =>
+      stoppedAdvice({ statementIndex: 0, condition, failureKind }).remediation
+    // The time limit belongs to the migration, not to the server; a missing right is no wrong text.
+    // The contract takes 512 characters of a reason: a longer one would fail the whole answer.
+    const conditions = [
+      undefined,
+      'unique_violation',
+      'query_canceled',
+      'insufficient_privilege',
+    ] as const
+    for (const failureKind of FAILURE_KINDS)
+      for (const condition of conditions)
+        expect(
+          stoppedAdvice({ statementIndex: 0, failureKind, condition }).remediation.length,
+          `${failureKind}/${String(condition)}`,
+        ).toBeLessThanOrEqual(512)
+    expect(ENDED_BETWEEN_MIGRATIONS.remediation.length).toBeLessThan(512)
+    expect(before('query_canceled', 'environment')).toMatch(/same limit/)
+    expect(before('query_canceled', 'transient')).not.toMatch(/same limit/)
+    expect(before('insufficient_privilege', 'definition')).toMatch(/grants it first/)
+  })
+
+  it('a plan that ended between two migrations is planned again, never resumed', () => {
+    const { failure } = failureOf('verification_failed', 'VERIFICATION_FAILED', null, null, {
+      kind: 'migration.apply',
+      applyOutcome: 'partially_applied',
+      endedBetween: true,
+    })
+    expect(failure?.message).toMatch(/took no effect/)
+    expect(failure?.remediation).not.toMatch(/resume/)
+    const args = [
+      'verification_failed',
+      'partially_applied',
+      'partial',
+      'VERIFICATION_FAILED',
+    ] as const
+    expect(nextActionOf(...args, 'migration.apply', undefined, true)).toBe('replan')
+    expect(nextActionOf(...args, 'migration.apply')).toBe('resume')
+    expect(
+      resolutionOfOperation({
+        state: args[0],
+        applyOutcome: args[1],
+        verificationOutcome: args[2],
+        errorCode: args[3],
+        kind: 'migration.apply',
+        approval: undefined,
+        blockedBy: undefined,
+        waitingFor: null,
+        endedBetween: true,
+      }),
+    ).toMatchObject({ kind: 'replan', reason: failure?.remediation })
   })
 
   it('says what a failed drill means and what comes next', () => {
