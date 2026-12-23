@@ -662,8 +662,11 @@ else on this page still holds.
   can use: a fleet page whose `permission:` requirements the person holds at
   no scope (`Me.effectivePermissions`) is left out of the section menu, the
   phone sheet and the command menu, and a section without such a page is left
-  out of the rail (Infrastructure needs `nodes.read`; Audit needs `audit.read`; the Access pages other than the
-  person's own clients and "Connect a client" need `access.read`; Policies
+  out of the rail (Projects, Databases and the settings of products, projects and environments need
+  `targets.read`; Findings `diagnostics.read`; Promotion `migrations.read`; Approvals
+  `plans.approve`; Backups `backups.read`; Infrastructure needs `nodes.read`; Audit needs `audit.read`; the Access pages other than
+  "Connect a client" need `access.read`, also Connected apps, which lists the
+  clients of everybody, while a person's own are on the account page; Policies
   `access.read`; Notifications `policy.manage`; Break-glass `policy.manage` or
   `breakglass.activate`, since it also lists the person's own grants). A
   section whose first page is left out goes to its first page that is not.
