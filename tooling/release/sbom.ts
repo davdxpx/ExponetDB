@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url'
  * The bill of materials of the Control Plane (CycloneDX 1.6, versioning.md
  * §8): the npm packages its program is built from, each with the hash the
  * lockfile holds it to, and the base images of the Dockerfile with their
- * digests. For a built image also the Debian packages found in it.
+ * digests. For a built image also the node agent release it serves (ADR-0042
+ * §3) and the Debian packages found in it.
  *
  * It reads only text (`bun.lock`, `Dockerfile`), installs and runs nothing,
  * so `main`'s tool can describe the code of any tag. The output depends only
@@ -206,9 +207,60 @@ export function baseImages(dockerfile: string): BaseImage[] {
   return [...images].map(([ref, image]) => ({ ...image, final: ref === last }))
 }
 
+/** The node agent release an image serves: what its manifest names. */
+export interface AgentRelease {
+  readonly version: string
+  readonly commit: string
+  /** The digest of the manifest, which names every other file. */
+  readonly sha256: string
+  readonly files: readonly {
+    readonly architecture: string
+    readonly path: string
+    readonly sha256: string
+  }[]
+}
+
+/**
+ * Reads the manifest and compares the files of the image with it. The build
+ * checked the signature (image-agent-package.ts); here nothing may be in the
+ * image that the manifest does not name, and nothing it names may be missing.
+ */
+function agentRelease(encoded: string, files: ReadonlyMap<string, string>): AgentRelease {
+  const bytes = Buffer.from(encoded, 'base64')
+  const manifest = JSON.parse(bytes.toString('utf8')) as {
+    readonly version?: unknown
+    readonly commit?: unknown
+    readonly architectures?: Readonly<
+      Record<string, { readonly files: readonly { path: string; sha256: string }[] }>
+    >
+  }
+  const { version, commit, architectures = {} } = manifest
+  if (typeof version !== 'string' || typeof commit !== 'string') {
+    throw new Error("the image's agent package has no version and commit")
+  }
+  const named = Object.entries(architectures).flatMap(([architecture, { files }]) =>
+    files.map(({ path, sha256 }) => ({ architecture, path, sha256 })),
+  )
+  const digests = new Set(named.map((f) => f.sha256))
+  if (digests.size === 0) throw new Error("the image's agent package names no file")
+  for (const digest of digests) {
+    if (files.get(digest) !== digest) {
+      throw new Error(`the image's agent package: ${digest} is missing or has other content`)
+    }
+  }
+  for (const name of files.keys()) {
+    if (!digests.has(name)) {
+      throw new Error(`the image's agent package: the manifest does not name ${name}`)
+    }
+  }
+  return { version, commit, sha256: createHash('sha256').update(bytes).digest('hex'), files: named }
+}
+
 export interface ImageContents {
   readonly distro: string
   readonly architecture: string
+  /** `undefined` when the image serves none. */
+  readonly agent: AgentRelease | undefined
   readonly debian: readonly {
     readonly name: string
     readonly version: string
@@ -218,7 +270,9 @@ export interface ImageContents {
 
 /**
  * Reads what publish-image.yml asked the image: a line `distro`, a line
- * `architecture`, then one line per Debian package, all tab-separated.
+ * `architecture`, a line `agent-package` with the manifest (base64) or `none`,
+ * one `agent-file` per file of that package, then one line per Debian package,
+ * all tab-separated.
  */
 export function imageContents(text: string): ImageContents {
   const lines = text.split('\n').filter((l) => l !== '')
@@ -231,7 +285,19 @@ export function imageContents(text: string): ImageContents {
   }
   const distro = field(0, 'distro')
   const architecture = field(1, 'architecture')
-  const debian = lines.slice(2).map((line) => {
+  const manifest = field(2, 'agent-package')
+  const agentLines = lines.slice(3).filter((l) => l.startsWith('agent-file\t'))
+  const files = new Map(
+    agentLines.map((l) => {
+      const [, name = '', sha256 = ''] = l.split('\t')
+      return [name, sha256] as const
+    }),
+  )
+  if (manifest === 'none' && files.size > 0) {
+    throw new Error("the image's contents name files of an agent package without its manifest")
+  }
+  const agent = manifest === 'none' ? undefined : agentRelease(manifest, files)
+  const debian = lines.slice(3 + agentLines.length).map((line) => {
     const [name = '', version = '', arch = '', ...rest] = line.split('\t')
     if (name === '' || version === '' || arch === '' || rest.length > 0) {
       throw new Error(`the image's contents: not a package: ${line}`)
@@ -239,7 +305,7 @@ export function imageContents(text: string): ImageContents {
     return { name, version, arch }
   })
   if (debian.length === 0) throw new Error("the image's contents name no Debian package")
-  return { distro, architecture, debian }
+  return { distro, architecture, agent, debian }
 }
 
 export interface Subject {
@@ -293,7 +359,12 @@ export function billOfMaterials(
     licenses: [{ license: { name: 'LicenseRef-ESAL-1.0' } }],
     properties: [
       property('commit', subject.commit),
-      ...(image === undefined ? [] : [property('architecture', image.architecture)]),
+      ...(image === undefined
+        ? []
+        : [
+            property('architecture', image.architecture),
+            property('node-agent', image.agent?.version ?? 'none'),
+          ]),
     ],
   }
   const components: Component[] = []
@@ -328,6 +399,37 @@ export function billOfMaterials(
     })
     dependencies.set(ref, [])
     if (b.final) uses.push(ref)
+  }
+  if (image?.agent !== undefined) {
+    const { version, commit, sha256, files } = image.agent
+    const ref = `exponetdb-node@${version}`
+    // What its two programs are built from is in the release's own bill, which it names by digest.
+    const bill = files.find((f) => f.path === `exponetdb-node-${version}.cdx.json`)
+    if (bill === undefined) throw new Error('the agent package has no bill of materials')
+    components.push({
+      type: 'application',
+      'bom-ref': ref,
+      name: 'exponetdb-node',
+      version,
+      licenses: [{ license: { name: 'LicenseRef-ESAL-1.0' } }],
+      properties: [property('commit', commit), property('manifest-sha256', sha256)],
+      externalReferences: [
+        {
+          type: 'bom',
+          url: `https://github.com/davdxpx/ExponetDB/releases/download/node-agent%40${version}/${bill.path}`,
+          hashes: [{ alg: 'SHA-256', content: bill.sha256 }],
+        },
+      ],
+      components: files.map((f) => ({
+        type: 'file',
+        'bom-ref': `${ref}/${f.architecture}/${f.path}`,
+        name: f.path,
+        hashes: [{ alg: 'SHA-256', content: f.sha256 }],
+        properties: [property('architecture', f.architecture)],
+      })),
+    })
+    dependencies.set(ref, [])
+    uses.push(ref)
   }
   for (const d of image?.debian ?? []) {
     // A package URL keeps the colon of a Debian epoch (`1:2.38`) as it is.

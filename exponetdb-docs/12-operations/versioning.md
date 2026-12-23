@@ -402,7 +402,11 @@ version, refuses a version tag that is already published, and pushes
 every npm package that `apps/server` and `apps/web` need at runtime, with the
 lockfile's hash, and the base images with their digests.
 
-*Of the image* that `publish-image` pushes: also every Debian package in it.
+*Of the image* that `publish-image` pushes: also every Debian package in it and
+the node agent release it serves (ADR-0042 §3): version, commit and every file
+with its SHA-256, compared with the signed manifest, and the place and digest of
+that release's own bill, which says what its programs are built from. An image
+without an agent release says so (`exponetdb:node-agent` is `none`).
 `publish-image.yml` signs it for the image's digest.
 
 - When making it fails, the run stops before the push: nothing is published.
@@ -428,8 +432,22 @@ lockfile's hash, and the base images with their digests.
   image's name, digest and bill, but not the image.
 
 *Limits.* **An image that a server builds itself has no signature**, also when
-it is built from a release tag: no signature names its digest. Only that server
-can tell what is in it.
+it is built from a release tag: no signature names its digest, and a second
+build has another one. Only that server can tell what is in it. The same tool
+writes its bill, in a checkout of the commit it was built from and with Bun:
+
+```sh
+bash tooling/release/image-contents.sh <image> > contents.tsv
+bun tooling/release/sbom.ts image . "$(jq -r .version apps/server/version.json)" \
+  "$(git rev-parse HEAD)" "$(git show -s --format=%ct HEAD)" contents.tsv image.cdx.json
+```
+
+That says what the image holds, not who built it. Who needs a proof of origin
+runs the image that `publish-image` pushed and checks it as above. The agent
+release inside carries its own signature in both cases.
+
+The bill of a release describes the source, so it does not name the agent
+release: which one an image serves is settled when it is built.
 
 Not listed are the build tools (their code is not in the image, except the style
 sheet and helper code they generate); npm, Yarn and Corepack, which come with the

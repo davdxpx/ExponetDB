@@ -180,7 +180,7 @@ describe('the base images', () => {
 describe('the document', () => {
   const subject = { version: '1.2.3.4', commit: COMMIT, time: 1_797_000_000 }
   const contents = imageContents(
-    'distro\tdebian-12\narchitecture\tamd64\nlibc6\t2.36-9+deb12u10\tamd64\nadduser\t1:3.134\tall\n',
+    'distro\tdebian-12\narchitecture\tamd64\nagent-package\tnone\nlibc6\t2.36-9+deb12u10\tamd64\nadduser\t1:3.134\tall\n',
   )
   interface Document {
     serialNumber: string
@@ -239,6 +239,49 @@ describe('the document', () => {
     for (const c of native) expect(c.scope).toBeUndefined()
   })
 
+  it('names the node agent release the image serves, file by file, or that there is none', () => {
+    const digest = (n: number) => String(n).repeat(64)
+    const files = (program: string) => [
+      { path: 'exponetdb-node-1.2.3.cdx.json', sha256: digest(1) },
+      { path: 'exponetdb-node', sha256: program },
+    ]
+    const manifest = JSON.stringify({
+      version: '1.2.3',
+      commit: COMMIT,
+      architectures: { amd64: { files: files(digest(2)) }, arm64: { files: files(digest(3)) } },
+    })
+    const image = (held: readonly (readonly [string, string])[], text = manifest) =>
+      imageContents(
+        [
+          'distro\tdebian-12',
+          'architecture\tamd64',
+          `agent-package\t${text === 'none' ? text : Buffer.from(text).toString('base64')}`,
+          ...held.map(([name, sum]) => `agent-file\t${name}\t${sum}`),
+          'libc6\t2.36\tamd64',
+        ].join('\n'),
+      )
+    const all = [1, 2, 3].map((n) => [digest(n), digest(n)] as const)
+    const doc = JSON.parse(billOfMaterials(subject, read, image(all)))
+    const agent = doc.components.find((c: { name: string }) => c.name === 'exponetdb-node')
+    expect(agent).toMatchObject({ version: '1.2.3', 'bom-ref': 'exponetdb-node@1.2.3' })
+    expect(agent.components).toHaveLength(4)
+    expect(agent.components[3]).toMatchObject({
+      'bom-ref': 'exponetdb-node@1.2.3/arm64/exponetdb-node',
+      hashes: [{ alg: 'SHA-256', content: digest(3) }],
+    })
+    expect(agent.externalReferences[0].hashes).toEqual([{ alg: 'SHA-256', content: digest(1) }])
+    const root = doc.dependencies.find((d: { ref: string }) => d.ref === 'exponetdb@1.2.3.4')
+    expect(root.dependsOn).toContain('exponetdb-node@1.2.3')
+    expect(billOfMaterials(subject, read, image([], 'none'))).toContain('"value": "none"')
+
+    expect(() => image(all.slice(1))).toThrow('is missing or has other content')
+    expect(() => image([...all.slice(1), [digest(1), digest(9)]])).toThrow('has other content')
+    expect(() => image([...all, [digest(9), digest(9)]])).toThrow('does not name')
+    expect(() => image(all, 'none')).toThrow('without its manifest')
+    expect(() => image([], '{}')).toThrow('no version and commit')
+    expect(() => image([], `{"version":"1.2.3","commit":"${COMMIT}"}`)).toThrow('names no file')
+  })
+
   it('fails instead of leaving something out', () => {
     expect(() => billOfMaterials({ ...subject, version: '' }, read)).toThrow('version is not')
     expect(() => billOfMaterials({ ...subject, commit: 'abc' }, read)).toThrow('not a full hash')
@@ -251,8 +294,10 @@ describe('the document', () => {
       '',
       'architecture\tamd64\n',
       'distro\tdebian-12\n',
-      'distro\tdebian-12\narchitecture\tamd64\n',
-      'distro\tdebian-12\narchitecture\tamd64\nlibc6\t\tamd64\n',
+      'distro\tdebian-12\narchitecture\tamd64\nagent-package\tnone\n',
+      'distro\tdebian-12\narchitecture\tamd64\nagent-package\tnone\nlibc6\t\tamd64\n',
+      // An answer that does not say whether there is an agent package.
+      'distro\tdebian-12\narchitecture\tamd64\nlibc6\t2.36\tamd64\n',
     ]) {
       expect(() => imageContents(text), text).toThrow("the image's contents")
     }
