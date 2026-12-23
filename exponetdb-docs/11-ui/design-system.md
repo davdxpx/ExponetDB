@@ -286,6 +286,19 @@ component with a demo page and states.
   - Values run with the text of their sentence, never in a box of their own.
   - A severity is a word (Danger, Caution, Good to know) beside its icon, never
     a color alone.
+  - A policy rule says first what it wants and why it applies here
+    (`apps/web/src/lib/i18n/messages/policy-rules.ts`; a test holds the list
+    against the rule catalog), then what it does to the plan: does not allow
+    it, asks for more, or only warns. The rule's id and its own message stay
+    below. Why it applies is said only for a rule the server found to apply. A
+    rule that could not be checked says so and that it counts as if it applied;
+    a rule the server only names by its id (every plan but migrations, drift
+    and restores) says only what it wants, and that no more is shown; an
+    overridden rule says that emergency access switched it off; a rule without
+    words here shows its own message.
+  - What a person types to confirm is the subject by the name the server gives
+    it. Without one it is the id of the cluster, the node or the plan, called
+    exactly that, never a target path.
 - **Lists in a card** (label and value) take two columns by the width of the
   card (`@container`), never of the window: a card is narrow on a wide page too.
 - **Times** **[DECIDED, UXT-2 round 2 F-N2]**: a time in the past is shown

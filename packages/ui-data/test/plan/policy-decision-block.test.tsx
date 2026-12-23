@@ -2,14 +2,18 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { PolicyDecisionBlock } from '../../src/plan/policy-decision-block.tsx'
+import {
+  PolicyDecisionBlock,
+  PolicyRuleList,
+  type PolicyRuleView,
+} from '../../src/plan/policy-decision-block.tsx'
 import { axeViolations } from '../support/axe.ts'
 import { RLO, renderPlan } from './support.tsx'
 
 afterEach(cleanup)
 
 describe('PolicyDecisionBlock', () => {
-  it('shows the decision, the requirements and the rules that did not pass, with their ids', async () => {
+  it('shows the decision, the requirements and the rules that apply, with their ids', async () => {
     renderPlan(
       <PolicyDecisionBlock
         decision="require"
@@ -47,11 +51,12 @@ describe('PolicyDecisionBlock', () => {
     expect(requirements).toHaveTextContent(
       'A break-glass grant for the rules migrations.staging-evidence',
     )
-    const rules = screen.getByRole('list', { name: 'Rules that did not pass' })
+    const rules = screen.getByRole('list', { name: 'Rules that apply here' })
     expect(rules).toHaveTextContent('approval.production-change')
-    expect(rules).toHaveTextContent('failed')
-    expect(rules).toHaveTextContent('the rule requires')
-    expect(rules).toHaveTextContent('could not be evaluated')
+    expect(rules).toHaveTextContent('Asks for more before it runs')
+    expect(rules).toHaveTextContent('Warns, but does not stop it')
+    expect(rules).toHaveTextContent('could not check this rule, so it counts as if it applied')
+    expect(rules).not.toHaveTextContent('failed')
     expect(rules).toHaveTextContent('⟨U+202E⟩')
     expect(rules.textContent).not.toContain(RLO)
     expect(rules).toHaveTextContent('Ask a person with plans.approve.')
@@ -107,5 +112,73 @@ describe('PolicyDecisionBlock', () => {
     renderPlan(<PolicyDecisionBlock decision="maybe" requirements={[]} rules={[]} />)
     expect(screen.getByText('(not a known decision)')).toBeInTheDocument()
     expect(screen.getByText('maybe')).toBeInTheDocument()
+  })
+})
+
+describe('PolicyRuleList', () => {
+  const wordsOf = (id: string) =>
+    id === 'known.rule'
+      ? { wants: 'A person has to agree.', here: 'This changes data.' }
+      : undefined
+  const rule = (over: Partial<PolicyRuleView>): PolicyRuleView => ({
+    id: 'known.rule',
+    severity: 'require',
+    result: 'fail',
+    message: 'The own words of the rule.',
+    ...over,
+  })
+  const show = (over: Partial<PolicyRuleView>) => {
+    renderPlan(<PolicyRuleList rules={[rule(over)]} wordsOf={wordsOf} aria-label="Rules" />)
+    return screen.getByRole('list', { name: 'Rules' })
+  }
+
+  it('says first what the rule wants and why it applies, and keeps its own words below', () => {
+    const text = show({}).textContent ?? ''
+    const order = ['A person has to agree.', 'This changes data.', 'known.rule', 'The own words']
+    const places = order.map((part) => text.indexOf(part))
+    expect(places).not.toContain(-1)
+    expect(places).toEqual([...places].sort((a, b) => a - b))
+  })
+
+  it('never says that a rule applies which could not be checked', () => {
+    const list = show({ result: 'unknown' })
+    expect(list).toHaveTextContent('A person has to agree.')
+    expect(list).not.toHaveTextContent('This changes data.')
+    expect(list).toHaveTextContent('could not check this rule, so it counts as if it applied')
+  })
+
+  it('says that a rule forbids the plan', () => {
+    expect(show({ severity: 'deny' })).toHaveTextContent('Does not allow this plan')
+  })
+
+  it('shows a rule without words, and an unknown severity or result, by their names', () => {
+    const list = show({ id: 'new.rule', severity: 'maybe', result: 'odd' })
+    expect(list).toHaveTextContent('new.rule')
+    expect(list).toHaveTextContent('Its effect: maybe')
+    expect(list).toHaveTextContent('(result odd)')
+    expect(list).toHaveTextContent('The own words of the rule.')
+  })
+
+  it('claims nothing about a rule the server only names', () => {
+    const list = show({ severity: null, result: null, message: null })
+    expect(list).toHaveTextContent('A person has to agree.')
+    expect(list).toHaveTextContent('known.rule')
+    expect(list).not.toHaveTextContent('This changes data.')
+    expect(list).not.toHaveTextContent('not known')
+    expect(list).toHaveTextContent('Whether it applied or could not be checked is not shown here.')
+  })
+
+  it('never says that an overridden rule still forbids the plan', () => {
+    renderPlan(
+      <PolicyRuleList
+        rules={[rule({ severity: 'deny', overridableByBreakGlass: true })]}
+        overriddenRules={['known.rule']}
+        aria-label="Rules"
+      />,
+    )
+    const list = screen.getByRole('list', { name: 'Rules' })
+    expect(list).toHaveTextContent('Would not allow this plan, but is overridden')
+    expect(list).not.toHaveTextContent('Does not allow')
+    expect(list).not.toHaveTextContent('can override it')
   })
 })

@@ -47,7 +47,7 @@ export interface PlanCheck {
   readonly line: ReactNode
   /** A control or link at the end of the row ("Open the operation page", "Try again"). */
   readonly action?: ReactNode
-  /** More, below the line: the rules that did not pass, the decisions so far, a note. */
+  /** More, below the line: the rules that apply, the decisions so far, a note. */
   readonly children?: ReactNode
   /** Further hooks for the row (`data-indicator`, `data-outcome`). */
   readonly data?: Readonly<Record<`data-${string}`, string>>

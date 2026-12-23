@@ -63,8 +63,10 @@ bundle's evidence and the time it was verified. A plan made under a break-glass 
 - **Requirements:** approvals with the permission an approver needs, a fresh re-authentication, a verified backup newer than a duration, a
   maintenance window, a break-glass grant for named rules. A requirement this version does not know is shown with "nothing is offered until it
   is met".
-- **Rules that did not pass:** the rule id, its result (passed, failed, not applicable, could not be evaluated), its severity, its catalog
-  message and the remediation, and whether break-glass can override it. The message may name objects, so it is shown as untrusted text.
+- **Rules that apply here:** what each rule wants and why it applies, in plain words where the app has them (`wordsOf`), and what it does to
+  the plan: it does not allow it, asks for more, or only warns. Below stand the rule's id, its own message and the remediation, and whether
+  break-glass can override it. A rule that could not be checked says so and never that it applies. The message may name objects, so it is
+  shown as untrusted text.
 - **Overridden by break-glass:** the rules a grant overrode, in a warning note.
 
 The block decides nothing. It shows the decision; the server enforces it.

@@ -78,6 +78,8 @@ export const BUDGETS: Budgets = {
     // The decision about a plan: its checks and the approve and reject dialogs. Part of
     // `catalog-app` until 2026-12-23, when that chunk reached its ceiling: 1.4 kB, plus 15 percent.
     'catalog-approvals': 2_000,
+    // The policy rules in plain words, on the page of a plan: 3.2 kB, plus 15 percent.
+    'catalog-policy-rules': 4_000,
   },
 }
 

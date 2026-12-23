@@ -291,7 +291,7 @@ describe('plan review', () => {
     renderDemo('ui-data/policy-decision/require')
     expect(document.body).toHaveTextContent('Allow with requirements')
     expect(document.body).toHaveTextContent('1 approval by a person with plans.approve')
-    expect(document.body).toHaveTextContent('could not be evaluated')
+    expect(document.body).toHaveTextContent('could not check this rule, so it counts as if it applied')
   })
 
   it('shows a denial as a denial', () => {

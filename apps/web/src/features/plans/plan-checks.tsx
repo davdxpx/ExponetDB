@@ -38,11 +38,12 @@ import {
   requirementsOf,
   rulesOf,
 } from './plan-model.ts'
+import { policyRuleWords } from './policy-rule-words.ts'
 
 /**
  * "Before it can run": one card of rows for what stands between the plan and
  * its effect (the owner's design of 2026-10-21): the policy decision (the
- * rules that did not pass only when there are any), the approvals, the
+ * rules that apply only when there are any), the approvals, the
  * staging evidence of a production migration, the expiry, and once an
  * operation applies the plan its apply and verification outcomes as two
  * separate rows (C-13) with a link to the operation. A read that failed is a
@@ -106,7 +107,12 @@ function policyCheck(
             <p id={rulesHeadingId} className="m-0 text-xs text-foreground-lighter">
               {t('plans.check.policy.rules')}
             </p>
-            <PolicyRuleList rules={rules} aria-labelledby={rulesHeadingId} />
+            <PolicyRuleList
+              rules={rules}
+              wordsOf={policyRuleWords}
+              overriddenRules={plan.overriddenRules}
+              aria-labelledby={rulesHeadingId}
+            />
           </div>
         )}
       </>
