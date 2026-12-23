@@ -15,7 +15,7 @@ export const migrationFailureMessages = {
     'The database server could not do it (out of disk, memory or connections, or a system or configuration error): once that is fixed on the server, plan the same revision again from the pending migrations.',
   'migrationFailure.step.retryLink': 'Open the pending migrations',
   'migrationFailure.step.resume':
-    'It stopped part-way: plan its resume from the warning in the migration history.',
+    'It stopped part-way: resume it or give it up from the warning in the migration history.',
   'migrationFailure.step.resumeLink': 'Open the migration history',
   'migrationFailure.step.fixForward':
     'It is applied somewhere, so it is not revised or discarded: write a follow-up migration that depends on it.',

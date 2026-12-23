@@ -133,6 +133,12 @@ describe('the local lab', () => {
       ['worker', true],
       ['gateway', true],
     ])
+    // Backup runs and drills work in a lab (first-backup.md); an installation leaves both off.
+    for (const role of ['serve', 'worker']) {
+      const env = await docker(['exec', `exdb-lab-${LAB}-${role}`, 'env'])
+      expect(env).toContain('EXPONETDB_BACKUP_EXECUTION=nonprod')
+      expect(env).toContain('EXPONETDB_RESTORE_EXECUTION=scratch')
+    }
     expect((await stat(labDir())).mode & 0o777).toBe(0o700)
     const secrets = join(labDir(), 'secrets')
     expect((await stat(secrets)).mode & 0o777).toBe(0o700)
@@ -247,6 +253,40 @@ describe('the local lab', () => {
     const up = await exdb(['dev', 'up', '--lab', LAB, '--json'])
     expect(up.code, up.stderr).toBe(0)
     expect(json(up).data.installationId).toBe(before.data.installationId)
+  })
+
+  it('removes nothing while another container uses its network, and names it', async () => {
+    const lab = JSON.parse(await readFile(join(labDir(), 'lab.json'), 'utf8'))
+    const guest = `${LAB}-guest`
+    await docker([
+      'run',
+      '--detach',
+      '--name',
+      guest,
+      '--network',
+      `exdb-lab-${LAB}`,
+      '--entrypoint',
+      'sleep',
+      'postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f',
+      '600',
+    ])
+    try {
+      // A stopped container (after a reboot, say) counts as well.
+      for (const state of ['running', 'exited']) {
+        if (state === 'exited') await docker(['kill', guest])
+        expect(await docker(['inspect', '-f', '{{.State.Status}}', guest])).toBe(state)
+        const destroy = await exdb(['dev', 'destroy', '--lab', LAB, '--yes', '--json'])
+        expect(destroy.code).toBe(1)
+        expect(json(destroy).error.code).toBe('lab_foreign')
+        expect(json(destroy).error.message).toContain(guest)
+      }
+      expect(await docker(['inspect', '-f', '{{.State.Running}}', lab.containers.control])).toBe(
+        'true',
+      )
+    } finally {
+      await docker(['rm', '-f', guest])
+    }
+    expect((await exdb(['dev', 'up', '--lab', LAB, '--json'])).code).toBe(0)
   })
 
   it('never acts on a container it did not create', async () => {

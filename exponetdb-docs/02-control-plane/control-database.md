@@ -189,7 +189,7 @@ grants, triggers and the absence of `PUBLIC` privileges.
 |---|---|---|---|---|
 | `control.installation`, `control.settings`, ledger and verification history | SELECT | SELECT | SELECT | SELECT |
 | `control.process_heartbeats` (row-level security: own role only) | SELECT, INSERT, UPDATE (beat columns) | same + DELETE (stale rows only) | SELECT, INSERT, UPDATE (beat columns) | none |
-| `control.maintenance_tasks` | SELECT | SELECT, INSERT, UPDATE | SELECT | none |
+| `control.maintenance_tasks` (tasks, and marks: facts a task found that outlive its next run) | SELECT | SELECT, INSERT, UPDATE | SELECT | none |
 | `audit.audit_events` (monthly partitions: no direct privilege) | SELECT, INSERT | SELECT, INSERT | SELECT, INSERT | SELECT, INSERT |
 | `audit.audit_chain_checkpoints` | SELECT | SELECT, INSERT | SELECT | SELECT, INSERT |
 | `audit.checkpoint_exports` | SELECT | SELECT, INSERT | SELECT | SELECT |

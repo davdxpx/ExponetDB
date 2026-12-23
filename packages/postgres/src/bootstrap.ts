@@ -287,8 +287,40 @@ const SEARCH_PATH = 'SET search_path = pg_catalog, pg_temp;'
 
 function connectTo(database: string): string {
   const conninfo = `dbname='${database.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`
-  return `\\connect -reuse-previous=on ${psqlArgument(conninfo)}`
+  // A superuser's session keeps event triggers from running, login triggers included, where
+  // the server can (PostgreSQL 17); the options stay for the next \\connect.
+  return [
+    `SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.int4 OPERATOR(pg_catalog.>=) 170000 AND r.rolsuper AS exdb_hold_event_triggers FROM pg_catalog.pg_roles r WHERE r.rolname OPERATOR(pg_catalog.=) session_user \\gset`,
+    '\\if :exdb_hold_event_triggers',
+    `\\connect -reuse-previous=on ${psqlArgument(`${conninfo} options='-c event_triggers=off'`)}`,
+    '\\else',
+    `\\connect -reuse-previous=on ${psqlArgument(conninfo)}`,
+    '\\endif',
+  ].join('\n')
 }
+
+/**
+ * The enabled event triggers this session must not run. For a superuser that is every one. Another
+ * administrator (a hosted provider's) cannot switch any off and runs the provider's own as in every
+ * session; it stops only for a function that belongs to neither a superuser nor itself.
+ */
+const RUNNING = `SELECT e.evtname FROM pg_catalog.pg_event_trigger e
+        JOIN pg_catalog.pg_proc p ON p.oid OPERATOR(pg_catalog.=) e.evtfoid
+        JOIN pg_catalog.pg_roles o ON o.oid OPERATOR(pg_catalog.=) p.proowner
+        JOIN pg_catalog.pg_roles s ON s.rolname OPERATOR(pg_catalog.=) session_user
+       WHERE e.evtenabled OPERATOR(pg_catalog.<>) 'D'
+         AND (s.rolsuper OR NOT (o.rolsuper OR o.oid OPERATOR(pg_catalog.=) s.oid))`
+
+/** Inside a DO block: stops while such an event trigger could run in this session. */
+const NO_EVENT_TRIGGERS = `  IF pg_catalog.current_setting('event_triggers', true) IS NULL
+     AND (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname OPERATOR(pg_catalog.=) session_user) THEN
+    LOCK TABLE pg_catalog.pg_event_trigger IN SHARE MODE;
+  END IF;
+  IF COALESCE(pg_catalog.current_setting('event_triggers', true), 'on') OPERATOR(pg_catalog.<>) 'off'
+     AND EXISTS (${RUNNING}) THEN
+    RAISE EXCEPTION 'database % has enabled event triggers (%) that this session cannot keep from running: a superuser disables them (ALTER EVENT TRIGGER ... DISABLE) before this script runs again, and enables them after it', pg_catalog.current_database(),
+      (SELECT pg_catalog.string_agg(t.evtname, ', ' ORDER BY t.evtname) FROM (${RUNNING}) t);
+  END IF;`
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are refused on purpose
 const NAME_REFUSED = /[\u0000-\u001f\u007f]/u
@@ -433,7 +465,8 @@ function finishScript(
       // The grants run only in the database named: never in one a \connect reached instead.
       const here = `  IF pg_catalog.current_database() OPERATOR(pg_catalog.<>) ${quoteLiteral(database)} THEN
     RAISE EXCEPTION 'connected to database % instead of %: no ledger read granted', pg_catalog.current_database(), ${quoteLiteral(database)};
-  END IF;`
+  END IF;
+${NO_EVENT_TRIGGERS}`
       lines.push(
         doBlock(
           [

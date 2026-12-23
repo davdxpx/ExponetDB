@@ -29,6 +29,12 @@ func within(ctx context.Context, d time.Duration, f func(context.Context) error)
 	return f(ctx)
 }
 
+// timeUp reports whether a step ended because its time ran out: in a wait, in a
+// dial or in a query, each of which names the deadline in its own way.
+func timeUp(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded)
+}
+
 // crashInPromotion makes everything a crash inside the promotion leaves: the
 // step begun, the signal gone, a segment of the next timeline, with or without
 // its history. The server then runs as a primary and confirms a write.
@@ -55,10 +61,7 @@ func crashInPromotion(t *testing.T, ctx context.Context, n *node, end Position, 
 	}
 	put := func(name string, content []byte) {
 		t.Helper()
-		if err := os.WriteFile(data+"pg_wal/"+name, content, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chown(data+"pg_wal/"+name, int(n.cred.Uid), int(n.cred.Gid)); err != nil {
+		if err := n.put("pg_wal/"+name, content); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -138,11 +141,7 @@ func TestPglabFollowsPastATimelineThatNeverBegan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := a.dir + "/data/pg_wal/00000002.history"
-	if err := os.WriteFile(name, []byte("1\t"+end.LSN.String()+"\tno recovery target specified\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chown(name, int(a.cred.Uid), int(a.cred.Gid)); err != nil {
+	if err := a.put("pg_wal/00000002.history", []byte("1\t"+end.LSN.String()+"\tno recovery target specified\n")); err != nil {
 		t.Fatal(err)
 	}
 	for {

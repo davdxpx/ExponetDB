@@ -96,7 +96,7 @@ export const accessCommands: readonly CommandSpec[] = [
       `${e.actor.label}${e.client === null ? '' : ` via ${e.client.kind}`}`,
       e.subject.targetPath ?? e.subject.targetId ?? e.subject.clusterId ?? e.subject.nodeId ?? '-',
     ],
-    empty: 'No audit events match.',
+    empty: 'No audit events match among those you may read.',
   }),
   {
     path: ['audit', 'show'],

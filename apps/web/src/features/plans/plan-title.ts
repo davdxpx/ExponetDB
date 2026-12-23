@@ -38,6 +38,7 @@ export const KIND_TITLES: Readonly<Record<string, KindTitle>> = {
   'migration.baseline': target('plans.title.migration.baseline'),
   'migration.import.replay': target('plans.title.migration.import.replay'),
   'migration.resume': target('plans.title.migration.resume'),
+  'migration.give_up': target('plans.title.migration.give_up'),
   'migration.rebaseline': target('plans.title.migration.rebaseline'),
   'drift.accept': target('plans.title.drift.accept'),
   'connections.cancel': target('plans.title.connections.cancel'),

@@ -8,6 +8,7 @@ import {
   TargetError,
   type VerificationRecord,
 } from '@exponetdb/postgres'
+import { cutLockName } from '@exponetdb/postgres/parser'
 import {
   type Connector,
   getEnvironment,
@@ -46,6 +47,14 @@ export interface EvidenceItem {
   readonly lineage: 'match' | 'mismatch' | 'unknown' | null
 }
 
+/** What the last drift checks left open: objects changed outside of migrations. */
+export interface OpenDrift {
+  readonly here: number
+  /** The first five objects of `here`, the security-relevant ones first, columns last (a new table brings its own). */
+  readonly objects: readonly string[]
+  readonly evidence: number
+}
+
 export interface EvidenceResult {
   readonly fact: EvidenceFact
   readonly lineage: LineageFact
@@ -59,6 +68,7 @@ export interface EvidenceResult {
   readonly lineageDifference?: {
     readonly missingHere: readonly string[]
     readonly onlyHere: readonly string[]
+    readonly openDrift: OpenDrift
   }
   /** What the plan binds: the evidence target, its generation, the verification per migration. */
   readonly binding: {
@@ -371,7 +381,10 @@ export async function collectEvidence(
       : read.ledger.find((r) => r.migrationId === first.migrationId && r.revertedAt === null)
   const lineageDifference =
     lineage === 'mismatch' && firstRow !== undefined
-      ? lineageDiff(read.ledger, firstRow, targetLedger)
+      ? {
+          ...lineageDiff(read.ledger, firstRow, targetLedger),
+          openDrift: await openDrift(q, target.targetId, evidence.targetId),
+        }
       : undefined
   return {
     fact,
@@ -386,6 +399,28 @@ export async function collectEvidence(
 }
 
 const LINEAGE_NAMES = 32
+
+/** The objects are the target's own; of the evidence target only the number is told. */
+async function openDrift(q: Queryable, targetId: string, evidenceId: string): Promise<OpenDrift> {
+  const { rows } = await q.query(
+    'migrations.evidence.open_drift',
+    `SELECT count(*) FILTER (WHERE target_id = $1)::int AS here,
+            count(*) FILTER (WHERE target_id = $2)::int AS evidence,
+            coalesce(to_json((array_agg(details ->> 'object'
+                                ORDER BY (details ->> 'securityRelevant') = 'true' DESC,
+                                         (details ->> 'class') = 'column', finding_id)
+              FILTER (WHERE target_id = $1 AND details ->> 'object' IS NOT NULL))[1:5])::text, '[]') AS objects
+       FROM observation.findings
+      WHERE target_id IN ($1, $2) AND kind = 'drift' AND state = 'open'`,
+    [targetId, evidenceId],
+  )
+  const row = rows[0]
+  return {
+    here: row?.int('here') ?? 0,
+    evidence: row?.int('evidence') ?? 0,
+    objects: (JSON.parse(row?.text('objects') ?? '[]') as string[]).map((o) => cutLockName(o, 130)),
+  }
+}
 
 /** What the evidence ledger had before `first` against the target's ledger (maturation F-12). */
 export function lineageDiff(

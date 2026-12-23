@@ -1,4 +1,5 @@
 export {
+  droppedObjects,
   type LintEntry,
   lintEntry,
   type MigrationAnalysis,
@@ -30,6 +31,7 @@ export {
   type StepResult,
   statementsOf,
 } from './executor.ts'
+export { MigrationGiveUpKind, planMigrationGiveUp } from './give-up.ts'
 export {
   type AppliedRef,
   compareSource,
