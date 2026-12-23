@@ -707,6 +707,51 @@ yet"; a permission the person lacks; target unreachable or "cannot tell"; node
 offline, absent or "cannot tell". Target, health and environments are read
 every 30 seconds; the target outlet is keyed by the target id.
 
+### 3.1 Search over everything
+
+**[OBSERVED]** (`apps/web/src/features/search/`) `Mod+K`, or the search field in
+the header, searches the installation and not only the commands. Results stand
+above the commands in the same list, so arrow keys and Enter work alike.
+
+| Found | By | From | Needs |
+|---|---|---|---|
+| databases, projects | product, project, environment | 2 characters | `targets.read` |
+| servers, clusters | name | 2 characters | `nodes.read` for the installation |
+| people, service accounts | name, address | 2 characters | `access.read` for the installation |
+| open findings (the newest 200) | summary, object, code, database | 2 characters | `diagnostics.read` |
+| tables and every other object with a page | name, or `schema.name` | a word of 3 characters | `schema.read` on the database |
+| an operation, plan, server, cluster, node or client | its pasted id | the whole id | nothing is read; the page answers |
+
+- Every word must occur. The exact name comes first, then names that begin with
+  it. For tables, the last word is the name (in `public.orders`, what follows the
+  dot); each other word may also be in the schema's name, or be the product, the
+  project or the environment of the database (`staging orders`, `archive
+  orders`). Databases named so are read first. Where several words find no table,
+  the search says which one it took for the name.
+- Nothing is read before a person types. Tables are read through `GET
+  /targets/{target}/schema/objects` once the typing rests for a quarter of a
+  second, in at most eight databases that are not suspended: those named in the
+  search first, then the one the person is on, then the ones opened lately. Each
+  is asked for the first three letters of the name, and the page picks
+  from that answer: going on typing asks nothing new, except where an answer was
+  cut (more than 200 names), which is asked again with the whole word. An answer
+  serves for a minute. The server reads the snapshot of the last 30 seconds,
+  else it takes a new one.
+- **The search says what it did not look at**: what still loads, what failed
+  (with "Try again"), what was read only in part (a list longer than one answer,
+  a schema that could not be read in full), how many databases were left out or
+  are suspended, and that a word is too short. "Nothing matches your search."
+  appears only when every part answered in full; a person who may not read
+  everything sees "Nothing matches in what you may read."; otherwise it says
+  "Nothing found so far." Schemas outside the managed scope of a database are
+  not part of its snapshot and are never found.
+- Names come from databases and people: they are shown as text with hidden
+  characters marked, and travel to a page only as an encoded query value or a
+  validated id.
+- Commands match by whole words or parts of them; letters scattered over a name
+  no longer match. An entry a person sees selected stays selected when more
+  results arrive.
+
 ## 4. SQL
 
 **[DECIDED]** The SQL section has two modes and no third.
