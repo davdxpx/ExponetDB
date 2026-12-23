@@ -40,7 +40,8 @@ import { planBreakGlass, planGrantStatus } from '@exponetdb/registry'
 
 import {
   isMigrationKind,
-  RESUME_FINDING_REMEDIATION,
+  LATER_MIGRATION_FAILED,
+  resumeFindingStep,
   type StoppedStatement,
   stoppedAdvice,
   verificationAdvice,
@@ -515,6 +516,13 @@ export async function operationView(
       m.applyOutcome === 'partially_applied' &&
       (m.errorCode === 'MIGRATION_EXECUTION_FAILED' || m.errorCode === 'MIGRATION_LOCK_TIMEOUT'),
   )
+  // One of several migrations failed whole after others were applied: nothing to resume.
+  const laterFailed =
+    applyOutcome === 'partially_applied' &&
+    (migrations?.some((m) => m.applyOutcome === 'not_applied') ?? false) &&
+    migrations?.every(
+      (m) => m.applyOutcome !== 'partially_applied' && m.applyOutcome !== 'unknown',
+    ) === true
   const facts = {
     state: operationState,
     applyOutcome,
@@ -526,6 +534,7 @@ export async function operationView(
     blockerIsCheckedAgain: blocking?.checkedAgain ?? false,
     incomplete: migrations?.some((m) => m.errorCode === 'MIGRATION_INCOMPLETE') ?? false,
     stopped,
+    laterFailed,
     waitingFor,
     canceledByRequester,
   }
@@ -565,6 +574,7 @@ export async function operationView(
       errorCode,
       kind,
       approval?.outcome,
+      laterFailed,
     ),
     clientId: isId('cli', row.textOrNull('client_id'))
       ? (row.textOrNull('client_id') as never)
@@ -582,6 +592,7 @@ export async function operationView(
         applyOutcome,
         canceledByRequester,
         stopped,
+        laterFailed,
       },
     ),
     ...(approval === undefined ? {} : { approval }),
@@ -678,6 +689,7 @@ export function nextActionOf(
   errorCode: string | null,
   kind: string,
   approvalOutcome?: NonNullable<OperationView['approval']>['outcome'],
+  laterFailed = false,
 ): NonNullable<OperationView['nextAction']> {
   switch (state) {
     case 'awaiting_approval':
@@ -702,6 +714,7 @@ export function nextActionOf(
     case 'verification_failed':
       // Only a migration has a resume plan or a forward fix.
       if (!isMigrationKind(kind)) return 'inspect'
+      if (laterFailed) return 'replan'
       return errorCode === 'MIGRATION_INCOMPLETE' || apply === 'partially_applied'
         ? 'resume'
         : 'forward_fix'
@@ -1020,6 +1033,8 @@ export function resolutionOfOperation(o: {
   readonly incomplete?: boolean
   /** The statement a migration outside a transaction failed at. */
   readonly stopped?: StoppedStatement | undefined
+  /** One of several migrations failed whole after others were applied. */
+  readonly laterFailed?: boolean
   readonly waitingFor: { readonly operationId: string } | null
   /** UXT-5 N6: the operation's requester canceled it (not an approver, not the server). */
   readonly canceledByRequester?: boolean
@@ -1137,6 +1152,9 @@ export function resolutionOfOperation(o: {
           reason:
             'It ran, but the check afterwards did not pass; nothing is rolled back and nothing runs again by itself. failure.remediation names the next step. Report it to your human.',
         }
+      }
+      if (o.laterFailed === true) {
+        return { kind: 'replan', reason: LATER_MIGRATION_FAILED.remediation }
       }
       if (o.stopped !== undefined && o.stopped.failureKind !== 'transient') {
         return {
@@ -1285,15 +1303,13 @@ export function explainPlan(
   const findings = blockingFindings(body)
   // A denied resume is not corrected in the bundle: its finding says what to do instead.
   const resume =
-    read.kind === 'migration.resume' && read.decision === 'deny' ? findings[0] : undefined
-  const resumeStep = resume?.remediation ?? undefined
+    read.kind === 'migration.resume' && read.decision === 'deny' && findings[0] !== undefined
+      ? resumeFindingStep(findings[0].rule)
+      : undefined
   const consumed = read.state !== 'active'
   const resolution: PlanExplanation['resolution'] =
-    resumeStep !== undefined
-      ? {
-          kind: resume?.rule === 'resume_cleanup_required' ? 'replan' : 'ask_human',
-          reason: resumeStep,
-        }
+    resume !== undefined
+      ? { kind: resume.kind, reason: resume.remediation }
       : read.decision === 'deny'
         ? denials.some((d) => d.result === 'unknown') &&
           denials.every((d) => d.result === 'unknown')
@@ -1339,8 +1355,8 @@ export function explainPlan(
     denials: denials
       .slice(0, 64)
       .map((d) =>
-        d.rule === 'migration.lint-errors' && resumeStep !== undefined
-          ? { ...d, remediation: resumeStep }
+        d.rule === 'migration.lint-errors' && resume !== undefined
+          ? { ...d, remediation: resume.remediation }
           : d,
       ),
     warnings: warnings.slice(0, 64),
@@ -1396,9 +1412,7 @@ function resumeFindings(
         migrationId: migrationId.slice(0, 64),
         rule,
         message: String(f['message'] ?? '').slice(0, 1024),
-        remediation: Object.hasOwn(RESUME_FINDING_REMEDIATION, rule)
-          ? (RESUME_FINDING_REMEDIATION[rule] ?? null)
-          : null,
+        remediation: resumeFindingStep(rule)?.remediation ?? null,
         file: null,
         statementIndex:
           typeof statement === 'number' && Number.isInteger(statement)
@@ -1469,6 +1483,7 @@ export function failureOf(
     readonly applyOutcome?: OperationView['applyOutcome'] | undefined
     readonly canceledByRequester?: boolean
     readonly stopped?: StoppedStatement | undefined
+    readonly laterFailed?: boolean
   } = {},
 ): { failure?: NonNullable<OperationView['failure']> } {
   if (
@@ -1496,9 +1511,13 @@ export function failureOf(
       : undefined) ??
     named
   const stopped =
-    errorCode === 'VERIFICATION_FAILED' && context.stopped !== undefined
-      ? stoppedAdvice(context.stopped)
-      : undefined
+    errorCode !== 'VERIFICATION_FAILED'
+      ? undefined
+      : context.stopped !== undefined
+        ? stoppedAdvice(context.stopped)
+        : context.laterFailed === true
+          ? LATER_MIGRATION_FAILED
+          : undefined
   const bindings = Array.isArray(changed)
     ? changed
         .filter((b): b is string => typeof b === 'string' && /^[a-zA-Z][a-zA-Z0-9.]{0,63}$/.test(b))

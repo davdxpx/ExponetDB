@@ -76,13 +76,21 @@ export interface StoppedStatement {
   readonly failureKind?: FailureKind | undefined
 }
 
+/** Conditions whose way forward is another than the one of their kind. */
+const BEFORE_RESUME_OF: Readonly<Record<string, string>> = {
+  query_canceled:
+    'It ran longer than the time limit of its migration. A resume has the same limit, so it helps only when the server has less to do then; otherwise report it to your human.',
+  insufficient_privilege:
+    'The execution role lacks a right. A person with the rights of the owner grants it first.',
+}
+
 /** What has to happen before a resume can succeed, by the kind of the failure. */
 const BEFORE_RESUME: Readonly<Record<FailureKind, string>> = {
-  data: 'The rows that are there do not allow the change, so a resume fails again until they are corrected. No other migration can be planned here meanwhile: the application or a person corrects the rows.',
+  data: 'The rows that are there do not allow the change, so a resume fails again until they are corrected. No other migration can be planned here until this one is finished, so the application or a person corrects the rows.',
   definition:
     'The statement does not fit the database as it is, so a resume without another change fails the same way. Its text is fixed now: report it to your human.',
   environment:
-    'The server refused it (space, memory, a limit or a permission). An administrator settles that first.',
+    'The server could not do it (space, memory or another limit). An administrator settles that first.',
   transient: 'It met a lock, a conflict or a lost connection, so a resume can succeed.',
   unknown: 'Find out from the condition and the statement why it failed, and settle that first.',
 }
@@ -95,20 +103,49 @@ const BEFORE_RESUME: Readonly<Record<FailureKind, string>> = {
 export function stoppedAdvice(stopped: StoppedStatement): { message: string; remediation: string } {
   const which =
     stopped.statementIndex === null
-      ? 'A statement'
-      : `Statement ${stopped.statementIndex} (counted from 0)`
+      ? 'It stopped'
+      : `It stopped at statement ${stopped.statementIndex} (counted from 0)`
+  // A lock timeout reports the condition of a time limit too, but its kind is transient.
+  const before =
+    stopped.condition !== undefined &&
+    stopped.failureKind !== 'transient' &&
+    Object.hasOwn(BEFORE_RESUME_OF, stopped.condition)
+      ? BEFORE_RESUME_OF[stopped.condition]
+      : BEFORE_RESUME[stopped.failureKind ?? 'unknown']
   return {
-    message: `${which} failed outside a transaction${stopped.condition === undefined ? '' : ` (${stopped.condition})`}. The statements before it stay applied; the change is not complete.`,
-    remediation: `${BEFORE_RESUME[stopped.failureKind ?? 'unknown']} Then plan the rest with migration_resume_plan; cleanup: true removes the INVALID index a failed concurrent index build leaves and builds it again. If no resume can be planned, report the operation id to your human.`,
+    message: `${which}, outside a transaction${stopped.condition === undefined ? '' : ` (${stopped.condition})`}. What ran before that stays applied; the change is not complete.`,
+    remediation: `${before} Then plan the rest with migration_resume_plan; cleanup: true removes the INVALID index a failed concurrent index build leaves and builds it again. migration_status shows whether it was finished since. If no resume can be planned, report the operation id to your human.`,
   }
 }
 
+/**
+ * A plan of several migrations of which one failed and was rolled back, after others were
+ * applied: nothing is half done, so there is nothing to resume.
+ */
+export const LATER_MIGRATION_FAILED = {
+  message: 'One migration of the plan failed and took no effect; the ones before it stay applied.',
+  remediation:
+    'migrations[] shows how each ended: condition and gate name the cause of the failed one, nextSteps the way forward. The applied ones are not planned again; plan the failed one and those after it once the cause is settled.',
+} as const
+
 /** The next step for a finding that blocks a resume plan (`migration.resume`). */
-export const RESUME_FINDING_REMEDIATION: Readonly<Record<string, string>> = {
+const RESUME_FINDING_REMEDIATION: Readonly<Record<string, string>> = {
   resume_cleanup_required:
     'Call migration_resume_plan again with cleanup: true: it removes the INVALID index and builds it again. Correct the cause of the first failure before you apply it.',
   resume_readback_ambiguous:
     'Do not plan it again: a person looks at the target and decides whether the statement took effect.',
   statement_forbidden:
     'The rest of the migration holds a statement that may not run. Report it to your human.',
+}
+
+/** What to do about a finding that blocks a resume plan, and whose move it is. */
+export function resumeFindingStep(
+  rule: string,
+): { readonly kind: 'replan' | 'ask_human'; readonly remediation: string } | undefined {
+  const remediation = Object.hasOwn(RESUME_FINDING_REMEDIATION, rule)
+    ? RESUME_FINDING_REMEDIATION[rule]
+    : undefined
+  return remediation === undefined
+    ? undefined
+    : { kind: rule === 'resume_cleanup_required' ? 'replan' : 'ask_human', remediation }
 }

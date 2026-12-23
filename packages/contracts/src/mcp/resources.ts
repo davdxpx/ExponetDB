@@ -1,6 +1,12 @@
 import { isId } from '@exponetdb/kernel'
 import { errorGuidance, remediationOf } from '../error-guidance.ts'
-import { ERROR_CODES, ERRORS, type ErrorDefinition } from '../errors.ts'
+import {
+  ERROR_CODES,
+  ERRORS,
+  type ErrorCode,
+  type ErrorDefinition,
+  isErrorCode,
+} from '../errors.ts'
 import { contractJsonSchema } from '../json-schema.ts'
 import { MigrationManifestSchema, ProjectConfigSchema } from '../manifest/index.ts'
 import { MCP_CACHE } from './protocol.ts'
@@ -15,6 +21,9 @@ import { MCP_CACHE } from './protocol.ts'
  * its URI.
  */
 export const MCP_RESOURCE_SCHEME = 'exponetdb:'
+
+/** The list of the error codes; `<uri>/<CODE>` is the page of one code. */
+export const ERROR_CODES_URI = 'exponetdb://guides/error-codes'
 
 export const JSON_SCHEMA_DIALECT = 'https://json-schema.org/draft/2020-12/schema'
 export const MIGRATION_MANIFEST_SCHEMA_URL =
@@ -48,25 +57,36 @@ export function projectConfigJsonSchema(): Record<string, unknown> {
   return standalone(PROJECT_CONFIG_SCHEMA_URL, ProjectConfigSchema)
 }
 
-/** The error catalog as an agent reads it: code, retryability, message and the next step. */
+/** One code as an agent reads it: retryability, message, the next step, and the step per reason. */
+export function errorCodeDocument(code: ErrorCode): Record<string, unknown> {
+  const def: ErrorDefinition = ERRORS[code]
+  const { resolution, byReason } = errorGuidance(code)
+  const remediation = remediationOf(code)
+  return {
+    code,
+    retryable: def.retryable,
+    title: def.title,
+    message: def.message,
+    ...(remediation === undefined ? {} : { remediation }),
+    resolution,
+    ...(byReason === undefined ? {} : { byReason }),
+  }
+}
+
+/**
+ * Every code with what it means and its resolution class. A refusal carries its own next step,
+ * so the list leaves the steps to the page of one code: with them it is too long to read whole.
+ */
 export function errorCatalogDocument(): Record<string, unknown> {
   return {
     catalog: 'exponetdb.errors/v1',
-    note: 'A refused tool call returns isError with one of these codes. Follow the remediation and the resolution (retry, wait, replan, fix_input, ask_human, ask_admin, none); never retry a non-retryable code unchanged, and stop and tell your human on ask_human or ask_admin.',
-    errors: ERROR_CODES.map((code) => {
-      const def: ErrorDefinition = ERRORS[code]
-      return {
-        code,
-        retryable: def.retryable,
-        title: def.title,
-        message: def.message,
-        ...(remediationOf(code) === undefined ? {} : { remediation: remediationOf(code) }),
-        resolution: errorGuidance(code).resolution,
-        ...(errorGuidance(code).byReason === undefined
-          ? {}
-          : { byReason: errorGuidance(code).byReason }),
-      }
-    }),
+    note: `A refused tool call returns isError with one of these codes and its next step (remediation). Follow the remediation and the resolution (retry, wait, replan, fix_input, ask_human, ask_admin, none); never retry a non-retryable code unchanged, and stop and tell your human on ask_human or ask_admin. The remediation of one code, also per reason: ${ERROR_CODES_URI}/<CODE>.`,
+    errors: ERROR_CODES.map((code) => ({
+      code,
+      retryable: ERRORS[code].retryable,
+      message: ERRORS[code].message,
+      resolution: errorGuidance(code).resolution,
+    })),
   }
 }
 
@@ -114,7 +134,35 @@ Never break the running application. Split a breaking change:
 4. contract: drop the old shape in a later bundle, once nothing uses it.
 
 Each step is its own bundle with its own \`compatibility.declared\` class
-(\`additive\`, \`potentially_breaking\`, \`data_rewrite\`, \`destructive\`).
+(\`additive\`, \`potentially_breaking\`, \`data_rewrite\`, \`destructive\`). Every
+class but \`additive\` needs \`compatibility.notes\`: one sentence on what it
+means for the running application.
+
+Bundles that touch the same table name each other in \`dependsOn\`, also when
+you plan them together; \`migration_status\` and \`bundles_list\` show what is
+already there.
+
+## Changing rows
+
+An \`UPDATE\`, \`INSERT\` or \`DELETE\` is not derivable: say which check proves
+it with \`-- covers: <index>\`, the position of the statement in \`up.sql\`
+counted from 0.
+
+\`\`\`sql
+-- check: every customer has a locale
+-- covers: 0
+SELECT count(*) = 0 AS ok FROM public.customers WHERE locale IS NULL;
+\`\`\`
+
+One bundle is one transaction and holds its row locks until the end. For a
+large table write several bundles over ranges of the key
+(\`WHERE id BETWEEN 1 AND 100000\`), or let the application fill the rows.
+
+## New tables
+
+The table belongs to the execution role; nobody else has a right on it.
+Grant in the same bundle what the application needs. The object detail of a
+neighboring table (\`schema_inspect\`) shows the roles in use.
 
 ## Indexes
 
@@ -123,18 +171,35 @@ On any table that is not tiny, create indexes with
 \`transactional: false\`, and nothing else in it. Verify that the index
 is valid (\`indisvalid AND indisready\`).
 
+For a unique index look for duplicates first (\`sql_query\`), and correct
+them before you plan the index:
+
+\`\`\`sql
+SELECT email, count(*) FROM public.customers GROUP BY email HAVING count(*) > 1 LIMIT 20;
+\`\`\`
+
+A concurrent build that fails leaves an INVALID index, and no other
+migration can be planned on the target until it is finished. Then nothing
+in ExponetDB can correct the rows either: the application or a person does.
+After that, \`migration_resume_plan\` with \`cleanup: true\` removes the
+INVALID index and builds it again.
+
 ## NOT NULL on a populated table
+
+A new column with a constant default needs one statement and rewrites no
+row: \`ALTER TABLE t ADD COLUMN c text NOT NULL DEFAULT 'x'\`. A column that
+exists already takes three bundles, each after the one before:
 
 1. \`ALTER TABLE t ADD CONSTRAINT t_c_not_null CHECK (c IS NOT NULL) NOT VALID\`;
 2. \`ALTER TABLE t VALIDATE CONSTRAINT t_c_not_null\`;
 3. \`ALTER TABLE t ALTER COLUMN c SET NOT NULL\` (PostgreSQL uses the
-   validated check and does not scan again);
-4. drop the check constraint.
+   validated check and does not scan again), then drop the check
+   constraint in the same bundle.
 
 Foreign keys follow the same shape: \`ADD CONSTRAINT ... NOT VALID\`, then
 \`VALIDATE CONSTRAINT\` in a separate bundle.
 
-## A minimal bundle (maturation AGT)
+## A minimal bundle
 
 One \`migration_plan\` call with a complete bundle (\`bundle_ingest\` takes the
 same \`bundles\` and \`defaults\`):
@@ -234,15 +299,27 @@ export const MCP_STATIC_RESOURCES: readonly StaticResource[] = [
     text: () => JSON.stringify(migrationManifestJsonSchema()),
   },
   {
-    uri: 'exponetdb://guides/error-codes',
+    uri: ERROR_CODES_URI,
     name: 'error-codes',
     title: 'Error codes and remediation',
     description:
-      'Every error code a tool can return, whether it is retryable, and the next step to take.',
+      'Every error code a tool can return with its meaning and resolution. The next step of one code: append /<CODE> to the URI.',
     mimeType: 'application/json',
     text: () => JSON.stringify(errorCatalogDocument()),
   },
 ]
+
+/** The page of one error code. Not listed one by one: the list names the URI. */
+function errorCodeResource(code: ErrorCode): StaticResource {
+  return {
+    uri: `${ERROR_CODES_URI}/${code}`,
+    name: `error-code-${code}`,
+    title: ERRORS[code].title,
+    description: ERRORS[code].message,
+    mimeType: 'application/json',
+    text: () => JSON.stringify(errorCodeDocument(code)),
+  }
+}
 
 /** Cache hints of resource results (ADR-0027 §10): static content is public, a summary private. */
 export const MCP_RESOURCE_CACHE = {
@@ -266,6 +343,10 @@ export function resourceRef(uri: string): ResourceRef | undefined {
   const known = MCP_STATIC_RESOURCES.find((r) => r.uri === uri)
   if (known !== undefined) {
     return { kind: 'static', resource: known }
+  }
+  if (uri.startsWith(`${ERROR_CODES_URI}/`)) {
+    const code = uri.slice(ERROR_CODES_URI.length + 1)
+    return isErrorCode(code) ? { kind: 'static', resource: errorCodeResource(code) } : undefined
   }
   const match = TARGET_SUMMARY.exec(uri)
   const targetId = match?.[1]

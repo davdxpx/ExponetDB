@@ -1,4 +1,9 @@
-import { type Application, type Caller, idempotencyRequestHash } from '@exponetdb/application'
+import {
+  type Application,
+  type Caller,
+  idempotencyRequestHash,
+  resumeFindingStep,
+} from '@exponetdb/application'
 import { AuthError, type oauth } from '@exponetdb/auth'
 import {
   actionDefinition,
@@ -18,7 +23,7 @@ import {
   type ToolError,
   type ToolRateClass,
 } from '@exponetdb/contracts'
-import type { RequestId } from '@exponetdb/kernel'
+import { isId, type RequestId } from '@exponetdb/kernel'
 import { describeError, type Logger } from '@exponetdb/observability'
 import type * as z from 'zod'
 import { existenceFloor, isExistenceRefusal } from '../existence.ts'
@@ -26,7 +31,7 @@ import { detailsOf, errorCodeOf, hasInternalCause } from '../http/request.ts'
 import type { CursorCodec } from './cursor.ts'
 import type { RequestStateBinding, RequestStateCodec } from './request-state.ts'
 import { escapeValue, renderError, renderText, toolError } from './results.ts'
-import { deniedPlanLines, serverLines } from './server-lines.ts'
+import { blockingFindingRules, deniedPlanLines, serverLines } from './server-lines.ts'
 
 /**
  * The tools of `/mcp` (Wave 7 order §19 to §22; ADR-0027 §3). One host lists
@@ -127,6 +132,41 @@ const page = (a: { readonly limit: number; readonly cursor?: string | undefined 
   limit: a.limit,
   ...(a.cursor === undefined ? {} : { cursor: a.cursor }),
 })
+
+/** The cluster a backup read is about: named itself, or the one a target runs on now. */
+async function clusterOf(app: Application, caller: Caller, ref: string): Promise<string> {
+  if (isId('cls', ref)) return ref
+  const { placement } = await app.registry.target(caller, ref)
+  if (placement === null) {
+    throw Object.assign(new Error('placement'), { code: 'NOT_FOUND' as const })
+  }
+  return placement.clusterId
+}
+
+/** The items of `plan_list` with the migrations each plan holds, so a list says what is planned. */
+export function withNamedMigrations<P extends { readonly change?: unknown }>(page: {
+  readonly items: readonly P[]
+  readonly nextCursor: string | null
+}): {
+  items: (P & { migrations?: { migrationId: unknown; name: unknown }[] })[]
+  nextCursor: string | null
+} {
+  return {
+    ...page,
+    items: page.items.map((plan) => {
+      const change = plan.change as { content?: { migrations?: unknown } } | undefined
+      const migrations = change?.content?.migrations
+      if (!Array.isArray(migrations)) return { ...plan }
+      return {
+        ...plan,
+        migrations: migrations.map((m: { migrationId?: unknown; name?: unknown }) => ({
+          migrationId: m.migrationId,
+          name: m.name,
+        })),
+      }
+    }),
+  }
+}
 
 /**
  * The bindings: tool arguments to the same use case call the REST handler
@@ -304,21 +344,24 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
   advisors_run: (app, caller, a, ctx) =>
     app.performance.runAdvisors(caller, a.target, a.categories, { requestId: ctx.requestId }),
   // Wave 9 Part B: the backup catalog of a cluster (the REST route's use case).
-  backups_list: (app, caller, a) => app.backups.catalog(caller, a.cluster, { limit: a.limit }),
+  backups_list: async (app, caller, a) =>
+    app.backups.catalog(caller, await clusterOf(app, caller, a.cluster), { limit: a.limit }),
   nodes_list: (app, caller, a) => app.nodes.nodes(caller, page(a)),
   node_status: (app, caller, a) => app.nodes.node(caller, a.node),
   // Maturation AGT: where an agent stands, and the paths it lacked (tool-catalog.md §13).
   whoami: (app, caller) => app.currentCredential(caller),
   plan_explain: (app, caller, a) => app.planExplanation(caller, a.planId),
-  plan_list: (app, caller, a) =>
-    app.plans(caller, {
-      target: a.target,
-      kind: a.kind,
-      state: a.state,
-      actor: a.actor,
-      client: a.client,
-      ...page(a),
-    }),
+  plan_list: async (app, caller, a) =>
+    withNamedMigrations(
+      await app.plans(caller, {
+        target: a.target,
+        kind: a.kind,
+        state: a.state,
+        actor: a.actor,
+        client: a.client,
+        ...page(a),
+      }),
+    ),
   migration_validate: (app, caller, a) =>
     app.migrations.validate(caller, a.target, {
       ...(a.bundles === undefined ? {} : { bundles: a.bundles }),
@@ -352,11 +395,15 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
       page(a),
     ),
   drift_checks_list: (app, caller, a) => app.registry.driftChecks(caller, a.target, page(a)),
-  audit_search: (app, caller, a) =>
+  audit_search: async (app, caller, a) =>
     app.auditEvents(caller, {
       from: a.from,
       to: a.to,
-      target: a.target,
+      // An id goes through as it is: a grant that reads audit only needs no target read for it.
+      target:
+        a.target === undefined || isId('tgt', a.target)
+          ? a.target
+          : (await app.registry.target(caller, a.target)).id,
       action: a.action,
       actor: a.actor,
       result: a.result,
@@ -472,7 +519,14 @@ function deniedPlan(
     ...(rules.length === 0 ? {} : { details: { rules } }),
   })
   if (!built.ok) return undefined
-  const error = escapeValue(built.value) as ToolError
+  // A denied resume is not corrected in the bundle: the step of its finding, as plan_explain says.
+  const [finding] = plan['kind'] === 'migration.resume' ? blockingFindingRules(plan) : []
+  const step = finding === undefined ? undefined : resumeFindingStep(finding)
+  const error = escapeValue(
+    step === undefined
+      ? built.value
+      : { ...built.value, remediation: step.remediation, resolution: { kind: step.kind } },
+  ) as ToolError
   const [head, ...body] = renderError(error).split('\n')
   ctx.outcome = error.code
   return {

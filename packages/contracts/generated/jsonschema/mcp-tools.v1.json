@@ -11855,7 +11855,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "backup.list",
-        "cloud.exponet.db/toolVersion": 6
+        "cloud.exponet.db/toolVersion": 7
       },
       "annotations": {
         "destructiveHint": false,
@@ -11869,9 +11869,24 @@
         "additionalProperties": false,
         "properties": {
           "cluster": {
-            "description": "cls_ id (ULID).",
-            "pattern": "^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
-            "type": "string"
+            "anyOf": [
+              {
+                "description": "cls_ id (ULID).",
+                "pattern": "^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "description": "tgt_ id (ULID).",
+                "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "description": "<product>/<project>/<environment>",
+                "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                "type": "string"
+              }
+            ],
+            "description": "cls_ id, or a target (path or tgt_ id): the cluster it runs on."
           },
           "limit": {
             "default": 50,
@@ -13154,7 +13169,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "audit.search",
-        "cloud.exponet.db/toolVersion": 5
+        "cloud.exponet.db/toolVersion": 6
       },
       "annotations": {
         "destructiveHint": false,
@@ -13214,9 +13229,19 @@
             "type": "string"
           },
           "target": {
-            "description": "tgt_ id (ULID).",
-            "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
-            "type": "string"
+            "anyOf": [
+              {
+                "description": "tgt_ id (ULID).",
+                "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "description": "<product>/<project>/<environment>",
+                "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                "type": "string"
+              }
+            ],
+            "description": "tgt_ id or <product>/<project>/<environment>"
           },
           "to": {
             "description": "RFC 3339, UTC (Z).",
@@ -14364,7 +14389,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.list",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -14497,6 +14522,26 @@
                 "kind": {
                   "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, migration.validate).",
                   "type": "string"
+                },
+                "migrations": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "migrationId": {
+                        "description": "Migration ULID.",
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "migrationId",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 "operationId": {
                   "anyOf": [

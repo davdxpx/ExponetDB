@@ -431,6 +431,13 @@ describe('UXT-5 round 2 (F13, F4, F8, F16, N5, N6, N9, N11)', () => {
       operationId: applied.structuredContent?.['id'],
     })
     expect(one.structuredContent?.['migrations']).toBeDefined()
+    const plans = await agent.call('plan_list', { target: w.ids.stagingTarget, actor: 'self' })
+    const listedPlan = (
+      (plans.structuredContent?.['items'] ?? []) as { id: string; migrations?: unknown }[]
+    ).find((p) => p.id === planned.structuredContent?.['id'])
+    expect(listedPlan?.migrations).toEqual([
+      { migrationId: expect.any(String), name: 'add-agent-flag-col' },
+    ])
     const list = await agent.call('operation_list', { planId: planned.structuredContent?.['id'] })
     const [item] = (list.structuredContent?.['items'] ?? []) as Record<string, unknown>[]
     expect(item?.['id']).toBe(applied.structuredContent?.['id'])
@@ -654,12 +661,14 @@ describe('a unique index on rows with duplicates', () => {
     expect(text).toMatch(/Next step: The rows that are there do not allow the change/)
     expect(stopped.structuredContent).toMatchObject({
       applyOutcome: 'partially_applied',
-      failure: { message: expect.stringMatching(/^Statement 0 .*unique_violation/) },
+      failure: { message: expect.stringMatching(/^It stopped at statement 0 .*unique_violation/) },
       resolution: { kind: 'ask_human' },
     })
 
     const status = await agent.call('migration_status', { target: w.ids.stagingTarget })
-    expect(status.content[0]?.text).toContain(`Migration ${id} stopped part-way`)
+    expect(status.content[0]?.text).toContain(
+      `Migration ${id} started outside a transaction and is not finished`,
+    )
     const other = await agent.call('migration_plan', {
       target: w.ids.stagingTarget,
       bundles: [columnBundle(newUlid(Date.now() + 1), 'while_stopped_col')],
@@ -676,8 +685,10 @@ describe('a unique index on rows with duplicates', () => {
         ...(cleanup === undefined ? {} : { cleanup }),
       })
     const denied = await resume()
-    expect(denied.content[0]?.text).toMatch(/^Refused: PLAN_DENIED\./)
-    expect(denied.content[0]?.text).toContain('migration_resume_plan again with cleanup: true')
+    expect(denied.content[0]?.text).toMatch(
+      /^Refused: PLAN_DENIED\. Next step: Call migration_resume_plan again with cleanup: true/,
+    )
+    expect(refusalBody(denied)['resolution']).toMatchObject({ kind: 'replan' })
     const why = await agent.call('plan_explain', { planId: refusalBody(denied)['planId'] })
     expect(why.structuredContent).toMatchObject({
       findings: [{ rule: 'resume_cleanup_required', migrationId: id }],

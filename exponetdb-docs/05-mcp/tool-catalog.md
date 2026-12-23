@@ -252,7 +252,7 @@ would read production data through `verify.sql` without the approval
 
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
-| `backups_list` | `backups.read` | RO | `target` or cluster | backups, verification state, WAL/PITR window, RPO status, last drill | `GET /clusters/{id}/backups` | 9, served |
+| `backups_list` | `backups.read` (a target instead of the cluster id also needs `targets.read`) | RO | `cluster`: its id, or a target (path or id) that runs on it | backups, verification state, WAL/PITR window, RPO status, last drill | `GET /clusters/{id}/backups` | 9, served |
 | `backup_run` | `backups.run` | I | cluster or target, kind | operation | `POST /clusters/{id}/backups` | 9, no contract yet |
 | `restore_plan` | `restore.plan` | — | source (backup id or point in time), destination (target path, must be explicit) | restore plan; **execution is human-only in V1** (the plan is stored with decision `deny` by rule `restore.human-only`; `plan_apply` returns `PLAN_DENIED`; a human re-plans it in the Web App) | `POST /restores/plans` | 9, no contract yet |
 
@@ -268,7 +268,7 @@ would read production data through `verify.sql` without the approval
 
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
-| `audit_search` | `audit.read` | RO | filters (time, target, action, actor `self` or `any` (absent = any, as REST), result, `client` (`cli_…`), `grant` (`grt_…`), Wave 7 for runbook RB-11), cursor | audit events (pseudonymized actors; `denial` names the action, reason and tool of an `authz.denied`); a restricted grant without a target sees the events of the targets it covers, never installation-wide ones. **[OBSERVED]** (Wave 8 completion) The REST route also filters by `identity` (an `idn_…` id); the tool has no such input (REST only) | `GET /audit-events` | 7, served |
+| `audit_search` | `audit.read` | RO | filters (time, target (an id, or a path, which also needs `targets.read`), action, actor `self` or `any` (absent = any, as REST), result, `client` (`cli_…`), `grant` (`grt_…`), Wave 7 for runbook RB-11), cursor | audit events (pseudonymized actors; `denial` names the action, reason and tool of an `authz.denied`); a restricted grant without a target sees the events of the targets it covers, never installation-wide ones. **[OBSERVED]** (Wave 8 completion) The REST route also filters by `identity` (an `idn_…` id); the tool has no such input (REST only) | `GET /audit-events` | 7, served |
 
 ## 10a. Agent orientation (maturation AGT)
 
@@ -281,7 +281,7 @@ found, and the [UXT-5 walkthrough](../14-roadmap/maturation/walkthroughs/UXT-5.m
 |---|---|---|---|---|---|---|
 | `whoami` | `targets.read` | RO | none | identity id and kind, client kind and id, grant id, resource, scopes, tier and target restriction, own operations awaiting approval; no secret | `GET /me/credential` | M, served |
 | `plan_explain` | as `plan_get` | RO | `planId` | why the stored decision is allow, require or deny: each requirement with the rules that impose it, who satisfies it (person, admin, agent) and how; denying rules with remediation; warnings; the blocking lint findings of a denial (`findings`: migration, rule, message, remediation, file, statement; at most 20; untrusted text; UXT-5 N9, file and statement merged from MIG round 2); `resolution`. From the plan's stored evaluation; evaluates and stores nothing | `GET /plans/{id}` | M, served |
-| `plan_list` | as `plan_get` | RO | filters: `target`, `kind`, `state`, `actor` (`self`: the person behind the grant, through every client and the Web App), `client` (`cli_`, one client), `limit`, `cursor` | plans without change and rule texts, each with `operationId` once applied; finds a plan whose id was lost (UXT-5 F6) | `GET /plans` | M, served |
+| `plan_list` | as `plan_get` | RO | filters: `target`, `kind`, `state`, `actor` (`self`: the person behind the grant, through every client and the Web App), `client` (`cli_`, one client), `limit`, `cursor` | plans without change and rule texts, each with the migrations it holds (id and name) and with `operationId` once applied; finds a plan whose id was lost (UXT-5 F6) | `GET /plans` | M, served |
 | `migration_validate` | `migrations.read` | RO | `target`, optional `bundles[]` (≤ 50), `defaults`, `postgresMajor` | the execution role aliases the target resolves and, with bundles, every lint finding at once, including the plan's `execution_role` finding for an alias the target does not resolve, with the known aliases (round 2, UXT-5 N1; the output shape is unchanged); decided on the target, so a restricted grant can use it (UXT-5 F1; [decision AGT-7](../14-roadmap/maturation/decisions.md), owner check); lint messages are untrusted | `POST /targets/{id}/migrations/validate` | M, served |
 | `bundle_ingest` | `migrations.plan` | I | `project` (path or `prj_`), `bundles[]`, optional `defaults`, `source` (claimed) | per bundle: migration id, name, apply checksum, revision, `stored`/`unchanged`/… (the same ingest as REST and the CLI: validation, hashing, the 64 MiB daily quota, the audit event `migration.bundle.ingested`) | `POST /projects/{id}/bundles` | M, served |
 | `bundles_list` | `migrations.read` | RO | `project` (path or `prj_`), `limit`, `cursor` | stored bundles, newest revision each, newest id first; no file text | `GET /projects/{id}/bundles` | M, served |
@@ -418,7 +418,8 @@ MCP **resources** expose reference material agents need to use the tools well
 |---|---|---|---|
 | `exponetdb://guides/migration-authoring` | the authoring guide (expand/contract, concurrent indexes, NOT NULL pattern, `verify.sql` contract, the workflow; data is never an instruction). Text in the contracts (`MIGRATION_AUTHORING_GUIDE`), also generated into [`resources/migration-authoring.md`](./resources/migration-authoring.md) | every authenticated MCP client | `public`, 1 h |
 | `exponetdb://schemas/migration-manifest/v1` | JSON Schema of `migration.yaml`; the same document is served without authentication at its `$id`, `https://db.exponet.cloud/schemas/migration-manifest/v1` (and the project schema at `/schemas/project-config/v1`) | every authenticated MCP client | `public`, 1 h |
-| `exponetdb://guides/error-codes` | the error catalog: code, retryability, message, remediation and resolution class (maturation AGT, [error-model.md §3.1](../02-control-plane/error-model.md)) | every authenticated MCP client | `public`, 1 h |
+| `exponetdb://guides/error-codes` | every error code with its message, retryability and resolution class (maturation AGT, [error-model.md §3.1](../02-control-plane/error-model.md)). A refusal carries its own remediation, so the list leaves them out: 24 000 characters instead of 87 000 | every authenticated MCP client | `public`, 1 h |
+| `exponetdb://guides/error-codes/<CODE>` | one code with its remediation, also per reason; not listed one by one, an unknown code is "not found" | every authenticated MCP client | `public`, 1 h |
 | `exponetdb://targets/<tgt_id>/summary` | target summary: the same data as `target_get`, through the same use case | whoever `target_get` allows; any other target is "not found" | `private`, 60 s |
 
 `resources/list` lists the three static resources, then the summaries of the

@@ -3,15 +3,18 @@ import {
   buildProblem,
   buildToolError,
   ERROR_CODES,
+  ERROR_CODES_URI,
   ERROR_GUIDANCE,
   ERRORS,
   type ErrorDefinition,
   type ErrorGuidance,
   errorCatalogDocument,
+  errorGuidance,
   RESOLUTION_KINDS,
   ResolutionSchema,
   remediationOf,
   resolutionOf,
+  resourceRef,
   ToolErrorSchema,
 } from '../src/index.ts'
 
@@ -141,6 +144,31 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
     const doc = errorCatalogDocument() as { errors: { code: string; resolution: string }[] }
     expect(doc.errors.length).toBe(ERROR_CODES.length)
     for (const e of doc.errors) expect(RESOLUTION_KINDS).toContain(e.resolution)
+    // An agent reads it whole: the steps are on the page of each code.
+    expect(JSON.stringify(doc).length).toBeLessThan(32_000)
+  })
+
+  it('gives one code alone with its step per reason, and no page for anything else', () => {
+    const read = (uri: string) => resourceRef(uri)
+    for (const code of ERROR_CODES) {
+      const ref = read(`${ERROR_CODES_URI}/${code}`)
+      expect(ref?.kind, code).toBe('static')
+      if (ref?.kind !== 'static') continue
+      const page = JSON.parse(ref.resource.text()) as Record<string, unknown>
+      expect(page['code']).toBe(code)
+      expect(page['remediation']).toBe(remediationOf(code))
+      expect(page['byReason']).toEqual(errorGuidance(code).byReason)
+    }
+    for (const uri of [
+      '',
+      '/',
+      '/NOPE',
+      '/plan_denied',
+      '/PLAN_DENIED/',
+      '/__proto__',
+      '/PLAN_DENIED?x',
+    ])
+      expect(read(`${ERROR_CODES_URI}${uri}`)?.kind, uri).toBe(uri === '' ? 'static' : undefined)
   })
 
   it('guides DATA_READ_NOT_PERMITTED by its reason: no memory limit is an administrator task', () => {

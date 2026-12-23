@@ -891,7 +891,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'backups_list',
-    toolVersion: 6,
+    toolVersion: 7,
     title: 'List backups',
     description:
       'Backups of a cluster as its engine lists them, with file check, restore test, WAL coverage, measured RPO and RTO, the last drill and why it is not protected; no location, key or credential.' +
@@ -899,7 +899,12 @@ export const MCP_TOOLS = [
     action: 'backup.list',
     restOperationId: 'listClusterBackups',
     annotations: RO_OPEN,
-    input: z.strictObject({ cluster: ClusterIdSchema, limit: limit(200, 50) }),
+    input: z.strictObject({
+      cluster: z.union([ClusterIdSchema, TargetIdSchema, TargetPathSchema]).meta({
+        description: 'cls_ id, or a target (path or tgt_ id): the cluster it runs on.',
+      }),
+      limit: limit(200, 50),
+    }),
     output: BackupCatalogSchema,
     limits: { maxItems: 200, defaultItems: 50 },
     wave: '9',
@@ -941,7 +946,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'audit_search',
-    toolVersion: 5,
+    toolVersion: 6,
     title: 'Search audit',
     description:
       'Audit events with pseudonymized actors, filtered by time, target, action, actor, result, client and grant; paged, no bulk export. Changes, data reads (sql_query, sql_explain) and refusals of high-risk actions are audited; other reads and refusals are not. Access changes carry `access` (who got what); since v4 their actor is the applier, the worker is access.executor.' +
@@ -952,7 +957,7 @@ export const MCP_TOOLS = [
     input: z.strictObject({
       from: TimestampSchema.optional(),
       to: TimestampSchema.optional(),
-      target: TargetIdSchema.optional(),
+      target: target.optional(),
       action: z.string().max(64).optional(),
       actor: z.enum(['self', 'any']).optional(),
       result: z.enum(['succeeded', 'failed', 'denied']).optional(),
@@ -1003,7 +1008,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'plan_list',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'List plans',
     description:
       'Plans this grant can see, newest first (plan_get has the details). actor self is the person behind this grant, through every client and the Web App; client (cli_ id, whoami names yours) narrows to one client. A lost plan id: state active, actor self, client yours.',
@@ -1031,6 +1036,10 @@ export const MCP_TOOLS = [
         clientId: true,
         approvals: true,
         operationId: true,
+      }).extend({
+        migrations: z
+          .array(z.object({ migrationId: MigrationIdSchema, name: z.string().max(64) }))
+          .optional(),
       }),
     ),
     limits: { maxItems: 200, defaultItems: 50 },

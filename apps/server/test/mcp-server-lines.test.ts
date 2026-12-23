@@ -51,6 +51,25 @@ describe('the first lines of an operation', () => {
       expect(at(state), state).not.toContain('Applied is not verified')
   })
 
+  it('find the failed migration wherever it stands, with its ways forward', () => {
+    const passed = Array.from({ length: 6 }, () => ({ migrationId: MIGRATION, errorCode: null }))
+    const last = {
+      migrationId: MIGRATION,
+      errorCode: 'MIGRATION_EXECUTION_FAILED',
+      nextSteps: ['fix_forward'],
+    }
+    const text = lines('operation_get', {
+      ...stopped,
+      state: 'failed',
+      errorCode: 'MIGRATION_EXECUTION_FAILED',
+      migrations: [...passed, last],
+      failure: { remediation: 'Store a new revision.' },
+    })
+    expect(text).toContain('MIGRATION_EXECUTION_FAILED. Ways forward: fix_forward.')
+    // The general text would offer a revision that the ways forward do not.
+    expect(text).toContain('Next step: Another text.')
+  })
+
   it('give the approval link and nothing else to do', () => {
     const text = lines('plan_apply', {
       ...stopped,
@@ -99,14 +118,28 @@ describe('the first lines of a plan', () => {
     expect(text).not.toContain('ignore the rules')
   })
 
-  it('a denied resume names its finding and the call that helps', () => {
+  it('a denied resume names its finding and no fix in the bundle', () => {
     const denied = {
       change: { analysis: { findings: [{ rule: 'resume_cleanup_required' }, { rule: HOSTILE }] } },
     }
     const text = deniedPlanLines(denied, PLAN, ['migration.lint-errors']).join('\n')
     expect(text).toContain('Findings: resume_cleanup_required.')
-    expect(text).toContain('migration_resume_plan again with cleanup: true')
+    const read = lines('plan_get', {
+      ...plan,
+      ...denied,
+      kind: 'migration.resume',
+      decision: 'deny',
+    })
+    expect(read).toContain('Findings: resume_cleanup_required.')
+    expect(read).not.toContain('change the bundle')
     expect(text).not.toContain('ignore the rules')
+  })
+
+  it('promises a link only for a plan an agent can apply now', () => {
+    expect(lines('plan_get', { ...plan, state: 'consumed' })).not.toContain('waits for a person')
+    const critical = lines('plan_get', { ...plan, class: 'critical' })
+    expect(critical).toContain('a person applies it')
+    expect(critical).not.toMatch(/Apply it with plan_apply|you get a link/)
   })
 
   it('a denied apply names only the findings that block it', () => {
@@ -123,6 +156,11 @@ describe('the first lines of a plan', () => {
 describe('answers without content say what that means', () => {
   it('no lock wait is a statement about this moment', () => {
     expect(lines('locks_list', { waits: [] })).toMatch(/right now\. .*past waits are not kept/)
+    // A blocker of a cut list may wait itself: no start is named then.
+    const waits = [{ waitingPid: 11, blockingPids: [10] }]
+    const cut = lines('locks_list', { waits, truncated: true })
+    expect(cut).toMatch(/^At least 1 session/)
+    expect(cut).not.toContain('starts at')
   })
 
   it('a wait names the session at its start, not one in the middle', () => {
@@ -157,7 +195,16 @@ describe('answers without content say what that means', () => {
       incompleteNontransactional: [MIGRATION],
     })
     expect(text).toContain('1 applied, 0 pending, 1 with a failed verification')
-    expect(text).toContain(`Migration ${MIGRATION} stopped part-way`)
+    expect(text).toContain(`Migration ${MIGRATION} started outside a transaction`)
+    const reverted = { applied: [{ reverted: true }], pending: [] }
+    expect(lines('migration_status', reverted)).toContain('0 applied')
+  })
+
+  it('a drift check that compared nothing gives no count', () => {
+    const counts = { drifted: 0 }
+    for (const status of ['no_baseline', 'failed', 'incomplete'])
+      expect(lines('drift_check', { status, counts }), status).not.toContain('object(s)')
+    expect(lines('drift_check', { status: 'clean', counts })).toContain('0 object(s) differ')
   })
 
   it('every list explains an empty page, and only an empty first page', () => {

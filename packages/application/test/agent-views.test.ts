@@ -3,6 +3,7 @@ import type { PlanRead } from '@exponetdb/contracts'
 import { remediationOf } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import { explainedDenial } from '../src/denials.ts'
+import { stoppedAdvice } from '../src/operation-advice.ts'
 import {
   approvalOf,
   cancelReason,
@@ -613,7 +614,9 @@ describe('advice after an operation that is no migration', () => {
       applyOutcome: 'partially_applied',
       stopped,
     })
-    expect(failure?.message).toMatch(/^Statement 0 \(counted from 0\) failed .*unique_violation/)
+    expect(failure?.message).toMatch(
+      /^It stopped at statement 0 \(counted from 0\).*unique_violation/,
+    )
     expect(failure?.remediation).toMatch(/rows .* are corrected.*cleanup: true/)
     expect(failure?.remediation).not.toMatch(/verify\.sql|change is applied/)
     const resolve = (failureKind: 'data' | 'transient') =>
@@ -631,6 +634,43 @@ describe('advice after an operation that is no migration', () => {
     // Rows a session cannot correct through ExponetDB; a lock can pass by itself.
     expect(resolve('data')).toMatchObject({ kind: 'ask_human' })
     expect(resolve('transient')).toMatchObject({ kind: 'replan' })
+    const before = (condition: string, failureKind: 'environment' | 'definition' | 'transient') =>
+      stoppedAdvice({ statementIndex: 0, condition, failureKind }).remediation
+    // The time limit belongs to the migration, not to the server; a missing right is no wrong text.
+    expect(before('query_canceled', 'environment')).toMatch(/same limit/)
+    expect(before('query_canceled', 'transient')).not.toMatch(/same limit/)
+    expect(before('insufficient_privilege', 'definition')).toMatch(/grants it first/)
+  })
+
+  it('a later migration that failed whole is planned again, never resumed', () => {
+    const { failure } = failureOf('verification_failed', 'VERIFICATION_FAILED', null, null, {
+      kind: 'migration.apply',
+      applyOutcome: 'partially_applied',
+      laterFailed: true,
+    })
+    expect(failure?.message).toMatch(/took no effect/)
+    expect(failure?.remediation).not.toMatch(/verify\.sql|resume/)
+    const args = [
+      'verification_failed',
+      'partially_applied',
+      'partial',
+      'VERIFICATION_FAILED',
+    ] as const
+    expect(nextActionOf(...args, 'migration.apply', undefined, true)).toBe('replan')
+    expect(nextActionOf(...args, 'migration.apply')).toBe('resume')
+    expect(
+      resolutionOfOperation({
+        state: args[0],
+        applyOutcome: args[1],
+        verificationOutcome: args[2],
+        errorCode: args[3],
+        kind: 'migration.apply',
+        approval: undefined,
+        blockedBy: undefined,
+        waitingFor: null,
+        laterFailed: true,
+      }),
+    ).toMatchObject({ kind: 'replan', reason: failure?.remediation })
   })
 
   it('says what a failed drill means and what comes next', () => {
