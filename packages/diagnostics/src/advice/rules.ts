@@ -158,6 +158,7 @@ const ASSUMED_WIDTH = 24
 const FILL = 0.9
 
 const number = (n: number) => Math.round(n).toLocaleString('en-US')
+const rowsLabel = (n: number) => (Math.round(n) === 1 ? '1 row' : `${number(n)} rows`)
 const label = (t: TableFacts) => `${displayIdent(clip(t.schema, 63))}.${displayIdent(t.name)}`
 const columnsLabel = (columns: readonly string[]) =>
   clip(columns.map((c) => displayIdent(clip(c, 63))).join(', '), 300)
@@ -417,7 +418,7 @@ export const littleTime = (totalTimeMs: number): Note => ({
 })
 
 const UNKNOWN_VALUES =
-  'How many different values the columns have is not known here: few values help little.'
+  'How many different values the columns have is not known here: with only a few, an index helps little.'
 
 export function advise(shape: StatementShape, cost: StatementCost, tables: BlockTables): Advice {
   const proposals: Proposal[] = []
@@ -640,7 +641,7 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
           ? 'likely'
           : 'possible',
       object: name,
-      message: `One call reads ${number(perCall.blocks)} pages to return ${number(perCall.rows)} rows, and ${related === undefined ? 'no index starts with' : `the index ${displayIdent(clip(related.name, 63))} has only a part of`} the columns the statement asks for (${columnsLabel(columns)}).`,
+      message: `One call reads ${number(perCall.blocks)} pages to return ${rowsLabel(perCall.rows)}, and ${related === undefined ? 'no index starts with' : `the index ${displayIdent(clip(related.name, 63))} has only a part of`} the columns the statement asks for (${columnsLabel(columns)}).`,
       remediation: partitioned
         ? 'Create the index on every partition with CONCURRENTLY first, then on the partitioned table. That is more than one step, so no draft is made here.'
         : `Create the index through a migration, then compare the mean time in the history of this statement. ${UNKNOWN_VALUES}`,
