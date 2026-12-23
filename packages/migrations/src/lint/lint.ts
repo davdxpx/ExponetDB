@@ -1225,8 +1225,8 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
         rows: facts?.rows ?? null,
         code:
           live == null || code === undefined
-            ? []
-            : pieceCode(ctx.major, upText, code, live, live.triggers),
+            ? undefined
+            : pieceCode(ctx.major, upText, code, live, searchPath),
       })) {
         emit(f.rule, f.message, {
           ...(f.file === 'verify.sql' ? { file: f.file } : { statement: inPieces }),

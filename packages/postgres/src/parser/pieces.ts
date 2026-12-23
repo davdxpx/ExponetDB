@@ -45,7 +45,11 @@ export interface PieceForm {
   readonly test: { readonly column: string; readonly kind: 'null' | 'distinct' } | null
   /** Set columns whose old value nothing in the statement shows to be null: it is lost. */
   readonly overwrites: readonly string[]
-  /** The other tables and views it reads. */
+  /** The columns it sets to their DEFAULT. */
+  readonly defaults: readonly string[]
+  /** It uses the current time, which differs from piece to piece. */
+  readonly usesTime: boolean
+  /** The tables and views it reads beside the one it changes. */
   readonly reads: readonly Ref[]
   readonly problems: readonly PieceProblem[]
 }
@@ -67,6 +71,20 @@ export interface PieceTable {
   readonly rules: readonly string[]
   /** Triggers the command sets off, enabled ones only. */
   readonly triggers: readonly (StoredItem & { readonly perRow: boolean })[]
+  /** The key is computed from other columns. */
+  readonly generatedKey: boolean
+  /** The changes that reach tables: this one first, then those that foreign keys carry on. */
+  readonly changes: readonly {
+    readonly schema: string
+    readonly name: string
+    readonly command: 'update' | 'delete'
+    /** The columns set; of a DELETE none. */
+    readonly columns: readonly string[]
+    /** Those of them that are set to their default. */
+    readonly defaults: readonly string[]
+  }[]
+  /** The tables it is a partition of, however far up. */
+  readonly above: readonly { readonly schema: string; readonly name: string }[]
   /** What the execution role lacks on the table; null when there is no such role. */
   readonly missingRights: readonly string[] | null
   /** A foreign key from the table to itself. */
@@ -120,10 +138,69 @@ function columnOf(tree: unknown, table: Ref, alias: string | null): string | nul
 const plain = (tree: unknown): string =>
   JSON.stringify(tree, (field, value: unknown) => (field === 'location' ? undefined : value))
 
-/** A constant, also with a cast; `null` is one too. */
+/** Text that PostgreSQL reads as the time of the statement when it becomes a date or a time. */
+const CURRENT = /^\s*(?:now|today|tomorrow|yesterday)\b/i
+
+/** A constant, also with a cast; `null` is one too, `'now'` is none. */
 function isConstant(tree: unknown): boolean {
   const node = nodeType(tree)
-  return node?.type === 'A_Const' || (node?.type === 'TypeCast' && isConstant(node.body['arg']))
+  if (node?.type === 'TypeCast') return isConstant(node.body['arg'])
+  const text = (node?.body['sval'] as JsonNode | undefined)?.['sval']
+  return node?.type === 'A_Const' && !(typeof text === 'string' && CURRENT.test(text))
+}
+
+const CLOCKS = /^(?:now|statement_timestamp|transaction_timestamp|clock_timestamp|timeofday|age)$/
+
+function readsClock(tree: unknown): boolean {
+  let found = false
+  walk(tree, (type, node) => {
+    const text = type === 'A_Const' ? (node['sval'] as JsonNode | undefined)?.['sval'] : undefined
+    if (
+      (type === 'SQLValueFunction' && /CURRENT_(?:DATE|TIME)|LOCALTIME/.test(String(node['op']))) ||
+      (type === 'FuncCall' && CLOCKS.test(names(node['funcname'])?.at(-1) ?? '')) ||
+      (type === 'TypeCast' && CURRENT.test(castText(node))) ||
+      (typeof text === 'string' && /^\s*now\s*$/i.test(text))
+    ) {
+      found = true
+    }
+    return found ? false : undefined
+  })
+  return found
+}
+
+function castText(cast: JsonNode): string {
+  const text = (body(cast['arg'])['sval'] as JsonNode | undefined)?.['sval']
+  const to = names(body(cast['typeName'])['names'] ?? (cast['typeName'] as JsonNode)?.['names'])
+  return typeof text === 'string' && /^(?:date|time)/.test(to?.at(-1) ?? '') ? text : ''
+}
+
+/**
+ * The relations a tree reads, without the names of its WITH queries where they mean those: inside
+ * the query of that name, the name still means the table.
+ */
+function tablesRead(tree: unknown, scope: ReadonlySet<string> = new Set()): Ref[] {
+  if (Array.isArray(tree)) return tree.flatMap((t) => tablesRead(t, scope))
+  if (typeof tree !== 'object' || tree === null) return []
+  const node = nodeType(tree)
+  if (node?.type === 'RangeVar') {
+    return relationsRead(tree).filter((r) => r.schema !== null || !scope.has(r.name))
+  }
+  const fields = (node?.body ?? tree) as JsonNode
+  const { withClause, ...others } = fields
+  const out: Ref[] = []
+  let inner = scope
+  if (withClause !== undefined) {
+    const clause = (nodeType(withClause)?.body ?? withClause) as JsonNode
+    const queries = list(clause['ctes']).map(body)
+    const all = new Set([...scope, ...queries.map((q) => str(q['ctename']) ?? '')])
+    const before = new Set(scope)
+    for (const q of queries) {
+      out.push(...tablesRead(q['ctequery'], clause['recursive'] === true ? all : new Set(before)))
+      before.add(str(q['ctename']) ?? '')
+    }
+    inner = all
+  }
+  return [...out, ...Object.values(others).flatMap((v) => tablesRead(v, inner))]
 }
 
 function isNull(tree: unknown): boolean {
@@ -253,17 +330,19 @@ export function pieceForm(statement: ParsedStatement): PieceForm | undefined {
   if (verb === 'update' && test === null) problems.add('no_test')
   if (verb === 'delete') {
     let conditional = false
-    walk(rest, (type) => {
-      if (type === 'ColumnRef') conditional = true
+    walk(rest, (type, n) => {
+      // The key alone says nothing about which rows go: it is never null.
+      if (type === 'ColumnRef' && names(n['fields'])?.at(-1) !== key) conditional = true
       return undefined
     })
     if (!conditional) problems.add('no_condition')
   }
 
-  // Its own table is the target, no part of what it reads: every other mention is.
+  // Its own table is the target, no part of what it reads: every other mention is. A name written
+  // in another way is looked up when the table is known.
   const { relation: _, ...others } = node
-  const reads = new Map(relationsRead(others).map((r) => [JSON.stringify([r.schema, r.name]), r]))
-  for (const r of reads.values()) if (sameName(r, table)) problems.add('reads_itself')
+  const reads = new Map(tablesRead(others).map((r) => [JSON.stringify([r.schema, r.name]), r]))
+  if (reads.has(JSON.stringify([table.schema, table.name]))) problems.add('reads_itself')
 
   return {
     verb,
@@ -273,14 +352,14 @@ export function pieceForm(statement: ParsedStatement): PieceForm | undefined {
     sets,
     test,
     overwrites: sets.filter((c) => !empty.has(c)),
+    defaults: targets
+      .filter((t) => nodeType(t.value)?.type === 'SetToDefault')
+      .map((t) => t.column),
+    usesTime: readsClock(others),
     reads: [...reads.values()],
     problems: [...problems],
   }
 }
-
-/** Whether two names can mean one table; a name without a schema can mean any of that name. */
-export const sameName = (a: Ref, b: Ref): boolean =>
-  a.name === b.name && (a.schema === null || b.schema === null || a.schema === b.schema)
 
 /**
  * Whether `text` (a `verify.sql`) looks at no value of `columns`, only at whether there is one: it
@@ -295,11 +374,17 @@ export function looksOnlyForNulls(
   if (!parsed.ok) return false
   let named = false
   let compared = false
+  const isColumn = (tree: unknown) => columns.includes(names(body(tree)['fields'])?.at(-1) ?? '')
   walk(
     parsed.statements.map((s) => ({ [s.type]: s.node })),
     (type, node) => {
-      const of = (tree: unknown) => names(body(tree)['fields'])?.at(-1) ?? ''
-      if (type === 'NullTest' && columns.includes(of(node['arg']))) {
+      const counts = /^(?:count|num_nulls|num_nonnulls)$/
+      if (
+        (type === 'NullTest' && isColumn(node['arg'])) ||
+        (type === 'FuncCall' &&
+          counts.test(names(node['funcname'])?.at(-1) ?? '') &&
+          list(node['args']).some(isColumn))
+      ) {
         named = true
         return false
       }

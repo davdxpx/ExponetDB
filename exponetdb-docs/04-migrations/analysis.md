@@ -500,12 +500,17 @@ planning (`packages/postgres/src/piece-table.ts`), and an offline lint says that
 
 - **Code.** What the statement calls, the checks, generated columns and indexes of the table, and the
   enabled row triggers it sets off (an `UPDATE OF` trigger only when one of its columns is set; also those behind a
-  cascading foreign key) are judged like stored code (§2): not proven quiet is refused. Quiet code
-  is refused too when it reads the table or adds rows to it, however far away: through functions, views, or the
-  triggers of a table it adds rows to.
+  cascading foreign key) are judged like stored code (§2): not proven quiet is refused. So are the defaults of
+  columns set to `DEFAULT`.
+- **What it reads.** The statement, and quiet code, are refused too when they read a table that the change itself
+  changes: its own table, one a foreign key carries it on to, or one its triggers add rows to. Functions
+  and views are followed however far they lead. Which expression sets off a cast, an operator or
+  the check of a domain is not followed: one of them that reads such a table is enough.
+- **Not refused, only told:** the current time (`now()`), which moves on from piece to piece. **Not noticed:** a trigger that gives
+  a row another key. The test in the statement still keeps such a row from being changed twice.
 - **The smallest key.** A row with the smallest value of the key's type is looked for at the start of the run only. The plan
   reads as the observer, which has no right to read rows.
-- **Time.** The plan counts the pieces from the table statistics and names an upper end from the limits of a
-  piece (about one second, and as long a rest), without waiting for load. It is an estimate, not a measurement (§3).
+- **Time.** The plan counts the fewest pieces from the table statistics and says how long they take with a
+  second each and a rest as long. Load, locks and smaller pieces make it longer. It is an estimate, not a measurement (§3).
 
-[OBSERVED] `pieces-plan.int.test.ts` plans 31 changes on PostgreSQL 17, one for each reason.
+[OBSERVED] `pieces-plan.int.test.ts` plans more than 40 changes on PostgreSQL 17, at least one for each reason about the table.

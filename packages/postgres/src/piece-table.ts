@@ -6,6 +6,9 @@ import { sql } from './sql.ts'
 
 const TABLE = sql`SELECT n.nspname::text AS schema, c.relname::text AS name, c.relkind::text AS relkind,
        EXISTS (SELECT FROM pg_catalog.pg_inherits i WHERE i.inhparent = c.oid) AS inherited,
+       EXISTS (SELECT FROM pg_catalog.pg_index x JOIN pg_catalog.pg_attribute a
+                 ON a.attrelid = c.oid AND a.attnum = ANY (x.indkey::int2[]) AND a.attgenerated <> ''
+               WHERE x.indrelid = c.oid AND x.indisprimary) AS generated_key,
        coalesce((SELECT pg_catalog.json_agg(pg_catalog.json_build_array(a.attname, t.typname) ORDER BY k.at)
           FROM pg_catalog.pg_index x
          CROSS JOIN LATERAL pg_catalog.unnest(x.indkey::int2[]) WITH ORDINALITY k(attnum, at)
@@ -14,6 +17,7 @@ const TABLE = sql`SELECT n.nspname::text AS schema, c.relname::text AS name, c.r
          WHERE x.indrelid = c.oid AND x.indisprimary AND k.at <= x.indnkeyatts), '[]') AS primary_key,
        r.oid IS NOT NULL AS role_known,
        r.oid IS NOT NULL AND pg_catalog.has_table_privilege(r.oid, c.oid, 'SELECT') AS can_select,
+       r.oid IS NOT NULL AND pg_catalog.has_schema_privilege(r.oid, n.oid, 'USAGE') AS can_usage,
        r.oid IS NOT NULL AND pg_catalog.has_table_privilege(r.oid, c.oid, 'UPDATE') AS can_update,
        r.oid IS NOT NULL AND pg_catalog.has_table_privilege(r.oid, c.oid, 'DELETE') AS can_delete
   FROM pg_catalog.json_array_elements_text($1::json) WITH ORDINALITY s(schema, at)
@@ -53,38 +57,69 @@ SELECT 'rule', n.nspname::text, c.relname::text, w.rulename::text, NULL, false, 
 const SET_PATH = sql`SELECT pg_catalog.set_config('search_path', $1, true)`
 const PATH = sql`SELECT pg_catalog.current_setting('search_path') AS path`
 
-interface Change {
-  readonly schema: string
-  readonly name: string
-  readonly command: 'update' | 'delete'
-  /** The columns set; of a DELETE none. */
-  readonly columns: readonly string[]
+type Change = PieceTable['changes'][number]
+
+/** The tables `links` puts directly above or below a table. */
+function related(name: string, links: Links, side: 'above' | 'below') {
+  const names = (links?.partitions ?? []).flatMap((p) =>
+    side === 'above'
+      ? p.partition === name
+        ? [p.parent]
+        : []
+      : p.parent === name
+        ? [p.partition]
+        : [],
+  )
+  return names.flatMap((n) => {
+    const at = lockedRelation(n)
+    return at?.schema == null ? [] : [{ schema: at.schema, name: at.name }]
+  })
+}
+
+type Links = RelationLinks | null | undefined
+
+function tablesAbove(at: { schema: string; name: string }, links: Links) {
+  const all = related(lockName(at), links, 'above')
+  for (const t of all) all.push(...related(lockName(t), links, 'above'))
+  return all
 }
 
 /**
  * Where foreign keys carry a change on to, and the first one that brings it back. Their `rule`
  * holds what an update does there at 1 and what a delete does at 2 (`a` and `r`: nothing); one
- * without a rule counts as carrying.
+ * without a rule counts as carrying. A partition stands for the tables above it too.
  */
-function carriedOn(start: Change, keys: RelationLinks['foreignKeys']) {
-  const home = lockName(start)
+function carriedOn(start: Change, home: ReadonlySet<string>, links: Links) {
   const seen = new Set<string>()
   let back: string | null = null
   const all: Change[] = [start]
+  const go = (next: Change) => {
+    const id = JSON.stringify([next.schema, next.name, next.command, next.columns, next.defaults])
+    if (seen.has(id)) return
+    seen.add(id)
+    all.push(next)
+  }
   for (const change of all) {
-    for (const k of keys) {
-      if (k.to !== lockName(change)) continue
+    const on = lockName(change)
+    if (change !== start) {
+      for (const part of related(on, links, 'below')) go({ ...change, ...part })
+    }
+    for (const k of links?.foreignKeys ?? []) {
+      if (k.to !== on) continue
       const action = k.takenOver?.rule[change.command === 'delete' ? 2 : 1] ?? 'c'
       const set = k.referenced.some((c) => change.columns.includes(c))
       if (action === 'a' || action === 'r' || (change.command === 'update' && !set)) continue
-      if (k.from === home) back ??= k.name
-      const command = change.command === 'delete' && action === 'c' ? 'delete' : 'update'
-      const columns = command === 'delete' ? [] : k.columns
-      const id = JSON.stringify([k.from, command, columns])
+      if (home.has(k.from)) back ??= k.name
       const at = lockedRelation(k.from)
-      if (seen.has(id) || at?.schema == null) continue
-      seen.add(id)
-      all.push({ schema: at.schema, name: at.name, command, columns })
+      if (at?.schema == null) continue
+      const deletes = change.command === 'delete' && action === 'c'
+      go({
+        schema: at.schema,
+        name: at.name,
+        command: deletes ? 'delete' : 'update',
+        columns: deletes ? [] : k.columns,
+        defaults: action === 'd' ? k.columns : [],
+      })
     }
   }
   return { all, back }
@@ -103,18 +138,28 @@ export async function pieceTable(
     readonly links: RelationLinks | null | undefined
   },
 ): Promise<PieceTable | null> {
-  const schemas = form.table.schema === null ? context.searchPath : [form.table.schema]
+  const schemas =
+    form.table.schema !== null
+      ? [form.table.schema]
+      : // The schema of the role, as PostgreSQL reads it.
+        context.searchPath.map((s) => (s === '$user' ? (context.role ?? s) : s))
   const [row] = await tx.query(TABLE, [JSON.stringify(schemas), form.table.name, context.role])
   if (row === undefined) return null
   const at = { schema: row.text('schema'), name: row.text('name') }
   const keys = context.links?.foreignKeys ?? []
-  const { all, back } = carriedOn({ ...at, command: form.verb, columns: form.sets }, keys)
+  const above = tablesAbove(at, context.links)
+  const home = new Set([at, ...above].map(lockName))
+  const { all, back } = carriedOn(
+    { ...at, command: form.verb, columns: form.sets, defaults: form.defaults },
+    home,
+    context.links,
+  )
   // With an empty path every name in a definition carries its schema.
   const path = (await tx.query(PATH))[0]?.text('path') ?? ''
   await tx.query(SET_PATH, [''])
   const fired = await tx.query(FIRED, [JSON.stringify(all)])
   await tx.query(SET_PATH, [path])
-  const lacks = (['SELECT', 'UPDATE', 'DELETE'] as const).filter(
+  const lacks = (['USAGE', 'SELECT', 'UPDATE', 'DELETE'] as const).filter(
     (right) =>
       (right !== 'DELETE' || form.verb === 'delete') && !row.bool(`can_${right.toLowerCase()}`),
   )
@@ -137,12 +182,15 @@ export async function pieceTable(
       type,
     })),
     inherited: row.bool('inherited'),
+    generatedKey: row.bool('generated_key'),
+    changes: all,
+    above,
     rules: items.flatMap((i) =>
       i.kind === 'rule' ? [`${i.name} of ${i.schema}.${i.relation}`] : [],
     ),
     triggers: items.filter((i) => i.kind === 'trigger'),
     missingRights: row.bool('role_known') ? lacks : null,
-    referencesItself: keys.some((k) => k.from === lockName(at) && k.to === lockName(at)),
+    referencesItself: keys.some((k) => home.has(k.from) && home.has(k.to)),
     comesBack: back,
     linksKnown: context.links != null,
   }
