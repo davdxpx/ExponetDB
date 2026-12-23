@@ -74,7 +74,7 @@ async function identityState(q: Queryable, identityId: IdentityId): Promise<stri
  * covers a binding scope only when it is global or the very same scope:
  * conservative, it can only refuse more.
  */
-function coversScope(grant: Grant, scope: BindingScope): boolean {
+export function coversScope(grant: Grant, scope: BindingScope): boolean {
   if (grant.scope.kind === 'global') {
     return true
   }

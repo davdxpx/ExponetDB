@@ -67,6 +67,7 @@ export {
   Plug,
   Plus,
   RefreshCw,
+  Rows3,
   ScrollText,
   Search,
   Server,

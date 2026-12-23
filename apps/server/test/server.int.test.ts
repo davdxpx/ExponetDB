@@ -1,7 +1,8 @@
 import { mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { appendAuditEvent } from '@exponetdb/audit'
+import { appendAuditEvent, createCheckpoint, standingBreaks } from '@exponetdb/audit'
+import { registerTasks, taskStates } from '@exponetdb/control-store'
 import {
   createTestDatabase,
   type MigratedTestDatabase,
@@ -473,6 +474,8 @@ describe('checkpoint copies outside the database (audit.md §4.5)', () => {
         )
         expect(audit).toMatchObject({ reason: 'audit_chain_unverified' })
       }
+      const standing = async () =>
+        (await standingBreaks(store)).map((b) => `${b.scope}:${b.foundBy}:${b.reason}:${b.seq}`)
       await runWith('none', async () => {
         await eventually(
           () => readdir(join(directory, other.installationId, 'audit-checkpoints')),
@@ -483,26 +486,31 @@ describe('checkpoint copies outside the database (audit.md §4.5)', () => {
           'audit.verify_incremental': 'succeeded:',
         })
       })
+      const [copyFile] = await readdir(join(directory, other.installationId, 'audit-checkpoints'))
+      const exported = Number.parseInt(copyFile ?? '', 10)
       const good = io(env)
       expect(await runCommand(['audit', 'verify-copies'], good.io)).toBe(0)
       expect(JSON.parse(good.out.join(''))).toMatchObject({ ok: true, copies: 1, compared: 1 })
 
-      await other.asSuperuser((c) =>
-        c.query(`BEGIN;
-          SET LOCAL session_replication_role = 'replica';
-          DO $rewrite$
-          DECLARE r record; prev text;
-          BEGIN
-            FOR r IN SELECT * FROM audit.audit_events ORDER BY seq LOOP
-              prev := coalesce(prev, r.prev_hash);
-              UPDATE audit.audit_events SET prev_hash = prev, event = replace(r.event, '"noted"', '"altered"'),
-                     hash = audit.ac1(prev, replace(r.event, '"noted"', '"altered"')) WHERE seq = r.seq
-                RETURNING hash INTO prev;
-              UPDATE audit.audit_chain_checkpoints SET hash = prev WHERE seq = r.seq;
-            END LOOP;
-          END $rewrite$;
-          COMMIT`),
-      )
+      const rewrite = (from: string, to: string) =>
+        other.asSuperuser((c) =>
+          c.query(`BEGIN;
+            SET LOCAL session_replication_role = 'replica';
+            DO $rewrite$
+            DECLARE r record; prev text;
+            BEGIN
+              FOR r IN SELECT * FROM audit.audit_events ORDER BY seq LOOP
+                prev := coalesce(prev, r.prev_hash);
+                UPDATE audit.audit_events
+                   SET prev_hash = prev, event = replace(r.event, '"${from}"', '"${to}"'),
+                       hash = audit.ac1(prev, replace(r.event, '"${from}"', '"${to}"'))
+                 WHERE seq = r.seq RETURNING hash INTO prev;
+                UPDATE audit.audit_chain_checkpoints SET hash = prev WHERE seq = r.seq;
+              END LOOP;
+            END $rewrite$;
+            COMMIT`),
+        )
+      await rewrite('noted', 'altered')
       const plain = io({
         EXPONETDB_CONTROL_STORE_URL: other.url('exdb_serve'),
         EXPONETDB_LOG_LEVEL: 'warn',
@@ -513,8 +521,10 @@ describe('checkpoint copies outside the database (audit.md §4.5)', () => {
         expect(worker.logs.join('\n')).toContain('audit.checkpoint_copies_differ')
         await unverified(worker)
       })
+      expect(await standing()).toEqual([`copies:full:checkpoint_mismatch:${exported}`])
       // The hourly check that passes, and the new process, hide nothing.
       await runWith('audit.verify_incremental', unverified)
+      expect(await standing()).toContain(`copies:full:checkpoint_mismatch:${exported}`)
       const bad = io(env)
       expect(await runCommand(['audit', 'verify-copies'], bad.io)).toBe(1)
       expect(JSON.parse(bad.out.join(''))).toMatchObject({
@@ -529,10 +539,275 @@ describe('checkpoint copies outside the database (audit.md §4.5)', () => {
         expect(await checks()).toMatchObject({
           'audit.verify_full': 'failed:checkpoint_copies_unreadable',
         })
+        // The check that could not finish stands beside the break, not in its place.
+        expect(await standing()).toContain(`copies:full:checkpoint_mismatch:${exported}`)
       })
       expect(await runCommand(['audit', 'verify-copies'], io(env).io)).toBe(2)
       const { EXPONETDB_AUDIT_EXPORT_DIR: _d, ...unconfigured } = env
       expect(await runCommand(['audit', 'verify-copies'], io(unconfigured).io)).toBe(2)
+
+      // The copy that shows the break is gone. The one exported in its place was written from the
+      // altered log: it matches and proves nothing.
+      await rename(`${directory}-away`, directory)
+      const folder = join(directory, other.installationId, 'audit-checkpoints')
+      await rename(join(folder, copyFile ?? ''), join(dir, 'kept-copy'))
+      await other.asSuperuser((c) =>
+        c.query(
+          "BEGIN; SET LOCAL session_replication_role = 'replica'; DELETE FROM audit.checkpoint_exports; COMMIT",
+        ),
+      )
+      await runWith('audit.verify_full', async (worker) => {
+        expect(await checks()).toMatchObject({ 'audit.verify_full': 'succeeded:' })
+        await unverified(worker)
+        expect(worker.logs.join('\n')).toContain('audit.break_stands')
+        const metrics = await (
+          await fetch(`http://127.0.0.1:${worker.ports.internal}/metrics`)
+        ).text()
+        expect(metrics).toMatch(/exdb_audit_chain_verified\{[^}]*scope="full"[^}]*\} 0\n/)
+      })
+      expect(await standing()).toContain(`copies:full:checkpoint_mismatch:${exported}`)
+
+      // The log and its copy are as they were: the full check settles it, the hourly one does not.
+      await rewrite('altered', 'noted')
+      await other.asSuperuser((c) =>
+        c.query(
+          `BEGIN; SET LOCAL session_replication_role = 'replica';
+            INSERT INTO audit.checkpoint_exports (checkpoint_seq, sink, location, exported_at)
+            VALUES (${exported}, 'file', 'x', clock_timestamp() - interval '1 day')
+            ON CONFLICT (checkpoint_seq, sink) DO UPDATE SET exported_at = excluded.exported_at;
+            COMMIT`,
+        ),
+      )
+      for (const file of await readdir(folder)) await rm(join(folder, file))
+      await rename(join(dir, 'kept-copy'), join(folder, copyFile ?? ''))
+      await runWith('audit.verify_incremental', unverified)
+      expect(await standing()).toContain(`copies:full:checkpoint_mismatch:${exported}`)
+      await runWith('audit.verify_full', async () => {
+        expect(await checks()).toMatchObject({ 'audit.verify_full': 'succeeded:' })
+        expect(await standing()).toEqual([])
+      })
+
+      // Two copies that differ are named each; a gap the operator accepted settles them.
+      await store.transaction('test.audit', (tx) =>
+        appendAuditEvent(
+          tx,
+          {
+            action: 'test.recorded',
+            phase: 'completed',
+            actor: { kind: 'system', identityId: null, label: 'system:worker' },
+            reason: 'noted',
+          },
+          { clock: systemClock },
+        ),
+      )
+      const second = (await createCheckpoint(store, 'manual'))?.seq ?? 0
+      await runWith('audit.export', async () => {
+        await eventually(
+          () => readdir(folder),
+          (names) => names.length >= 2,
+        )
+      })
+      await rewrite('noted', 'altered')
+      await runWith('audit.verify_full', async () => {
+        expect(await standing()).toEqual(
+          expect.arrayContaining([
+            `copies:full:checkpoint_mismatch:${exported}`,
+            `copies:full:checkpoint_mismatch:${second}`,
+          ]),
+        )
+      })
+      const accepting = await start((hooks) => {
+        const auditAcceptedGaps = [{ first: 1, last: second }]
+        return runWorker({ ...config, auditAcceptedGaps }, hooks)
+      })
+      await other.asSuperuser((c) =>
+        c.query(
+          "UPDATE control.maintenance_tasks SET next_run_at = clock_timestamp() WHERE task = 'audit.verify_full'",
+        ),
+      )
+      await eventually(standing, (r) => r.length === 0)
+      expect(await accepting.stop()).toBe(0)
+    } finally {
+      await other.drop()
+    }
+  })
+})
+
+describe('a break in the audit chain (audit.md §4.5)', () => {
+  it('stays when the next check fails to finish or starts behind it, until a full check passes', async () => {
+    const other = await migratedTestDatabase('exdb_it_server_break')
+    try {
+      const store = other.store('exdb_worker')
+      const append = () =>
+        store.transaction('test.audit', (tx) =>
+          appendAuditEvent(
+            tx,
+            {
+              action: 'test.recorded',
+              phase: 'completed',
+              actor: { kind: 'system', identityId: null, label: 'system:worker' },
+              reason: 'noted',
+            },
+            { clock: systemClock },
+          ),
+        )
+      await append()
+      await append()
+      const alter = (from: string, to: string) =>
+        other.asSuperuser((c) =>
+          c.query(`BEGIN;
+            SET LOCAL session_replication_role = 'replica';
+            UPDATE audit.audit_events SET event = replace(event, '"${from}"', '"${to}"')
+             WHERE seq = (SELECT min(seq) FROM audit.audit_events WHERE event LIKE '%"${from}"%');
+            COMMIT`),
+        )
+      const due = (...tasks: string[]) =>
+        other.asSuperuser((c) =>
+          c.query(
+            `UPDATE control.maintenance_tasks SET next_run_at = clock_timestamp()
+              WHERE task = ANY ($1::text[])`,
+            [tasks],
+          ),
+        )
+      const checks = async () =>
+        Object.fromEntries(
+          (await taskStates(store))
+            .filter((t) => t.task.startsWith('audit.verify') && t.nextRunAt.getTime() > Date.now())
+            .map((t) => [t.task, `${t.lastOutcome}:${t.lastReason ?? ''}`]),
+        )
+      const standing = async () =>
+        (await standingBreaks(store)).map((b) => `${b.scope}:${b.foundBy}:${b.reason}`).sort()
+      const run = async (look: (worker: Running) => Promise<void>) => {
+        const worker = await start((hooks) =>
+          runWorker(
+            {
+              ...common,
+              role: 'worker',
+              controlStoreUrl: other.url('exdb_worker'),
+              installationId: other.installationId,
+              auditExport: { kind: 'none' },
+            },
+            hooks,
+          ),
+        )
+        await look(worker)
+        expect(await worker.stop()).toBe(0)
+      }
+      const audit = async (worker: Running) => {
+        const detail = await get(worker.ports.internal, '/healthz/detail')
+        const list = detail.body['checks'] as { name: string; status: string }[]
+        return list.find((c) => c.name === 'audit_chain')?.status
+      }
+
+      await alter('noted', 'changed')
+      // The hourly check finds it (no checkpoint yet) and calls the full one.
+      await registerTasks(store, ['audit.verify_incremental', 'audit.verify_full'])
+      await other.asSuperuser((c) =>
+        c.query(
+          `UPDATE control.maintenance_tasks SET next_run_at = clock_timestamp() + interval '1 day'
+            WHERE task = 'audit.verify_full'`,
+        ),
+      )
+      await run(async () => {
+        await eventually(standing, (r) => r.length === 2)
+      })
+      expect(await standing()).toEqual([
+        'chain:full:hash_mismatch',
+        'chain:incremental:hash_mismatch',
+      ])
+
+      // The next full check cannot read the log and fails to finish.
+      await other.asSuperuser((c) =>
+        c.query('REVOKE SELECT ON audit.audit_events FROM exdb_worker'),
+      )
+      await due('audit.verify_full')
+      await run(async () => {
+        await eventually(checks, (r) => r['audit.verify_full'] === 'failed:task_failed')
+      })
+      await other.asSuperuser((c) => c.query('GRANT SELECT ON audit.audit_events TO exdb_worker'))
+      expect(await standing()).toHaveLength(2)
+
+      // A checkpoint behind the break: the hourly check passes from there. With no failed outcome
+      // left, only the break that stands is there to tell.
+      await createCheckpoint(store, 'manual')
+      await other.asSuperuser((c) =>
+        c.query(
+          `UPDATE control.maintenance_tasks SET last_outcome = 'succeeded', last_reason = NULL,
+                  next_run_at = clock_timestamp() + interval '1 day'
+            WHERE task = 'audit.verify_full'`,
+        ),
+      )
+      await due('audit.verify_incremental')
+      await run(async (worker) => {
+        await eventually(
+          checks,
+          (r) => r['audit.verify_incremental'] === 'succeeded:' && 'audit.verify_full' in r,
+        )
+        expect(
+          await eventually(
+            () => audit(worker),
+            (s) => s === 'warn',
+          ),
+        ).toBe('warn')
+      })
+      expect(await standing()).toHaveLength(2)
+
+      // Whole again: the full check settles it.
+      await alter('changed', 'noted')
+      await due('audit.verify_full')
+      await run(async (worker) => {
+        await eventually(checks, (r) => r['audit.verify_full'] === 'succeeded:')
+        expect(await standing()).toEqual([])
+        expect(
+          await eventually(
+            () => audit(worker),
+            (s) => s === 'pass',
+          ),
+        ).toBe('pass')
+      })
+
+      // An older checkpoint that is not its event's hash: only the full check reads it.
+      await append()
+      await createCheckpoint(store, 'manual')
+      const checkpoint = (change: string) =>
+        other.asSuperuser((c) =>
+          c.query(`BEGIN; SET LOCAL session_replication_role = 'replica';
+            UPDATE audit.audit_chain_checkpoints SET hash = ${change}
+             WHERE seq = (SELECT min(seq) FROM audit.audit_chain_checkpoints); COMMIT`),
+        )
+      await checkpoint("'sha256:ac1:' || repeat('0', 64)")
+      await due('audit.verify_full')
+      await run(async () => {
+        await eventually(checks, (r) => r['audit.verify_full'] === 'failed:checkpoint_mismatch')
+      })
+      expect(await standing()).toEqual(['chain:full:checkpoint_mismatch'])
+      const verify = io({
+        EXPONETDB_CONTROL_STORE_URL: other.url('exdb_serve'),
+        EXPONETDB_LOG_LEVEL: 'warn',
+      })
+      expect(await runCommand(['audit', 'verify'], verify.io)).toBe(1)
+      expect(JSON.parse(verify.out.join(''))).toMatchObject({ reason: 'checkpoint_mismatch' })
+
+      // Repaired. The hourly check passes and calls the full one, which has not run since.
+      await checkpoint(
+        '(SELECT e.hash FROM audit.audit_events e WHERE e.seq = audit_chain_checkpoints.seq)',
+      )
+      await other.asSuperuser((c) =>
+        c.query(
+          `UPDATE control.maintenance_tasks SET next_run_at = clock_timestamp() + interval '1 day',
+                  last_started_at = last_started_at - interval '1 day'
+            WHERE task = 'audit.verify_full'`,
+        ),
+      )
+      await due('audit.verify_incremental')
+      await run(async (worker) => {
+        await eventually(standing, (r) => r.length === 0)
+        await eventually(
+          () => audit(worker),
+          (s) => s === 'pass',
+        )
+      })
+      expect(await standing()).toEqual([])
     } finally {
       await other.drop()
     }
