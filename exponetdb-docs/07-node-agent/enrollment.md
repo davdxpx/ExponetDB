@@ -177,7 +177,8 @@ the gateway listener, so enrollment can be exercised end to end there.
   holds the server's node slot (I-6 counts only non-terminal nodes), so the
   server can enroll a new node.
 - `node.decommission`: the same for a node that is retired on purpose; the
-  host should then uninstall the package (runbook).
+  agent is then taken off the host
+  ([node-runbook.md §2.3](../12-operations/node-runbook.md#23-taking-the-agent-off)).
 - Re-installing a host creates a **new** node id; the old node remains in history.
 
 ## 6. Edge cases

@@ -160,7 +160,7 @@ func (h *Host) psql(ctx context.Context, c *Cluster, as User, role, sql string) 
 		sockets = h.runningSocket(ctx, c, as)
 	}
 	out, err := h.Run(ctx, Command{
-		Path: fmt.Sprintf("/usr/lib/postgresql/%d/bin/psql", c.Major), User: &as,
+		Path: c.program("psql"), User: &as,
 		Args: []string{"-X", "-q", "-A", "-t", "-w", "-v", "ON_ERROR_STOP=1", "-h", sockets, "-p", strconv.Itoa(c.Port),
 			"-U", role, "-d", "postgres", "-c", sql},
 	})
@@ -236,7 +236,7 @@ func (c *Cluster) fits(r *RecordCluster) error {
 		return refuse("pg_hba.conf lets the role %s in over the network; it is a superuser and may only sign in locally, remove that rule first", databaseRole)
 	case f.OtherMappings > 0:
 		return refuse("pg_ident.conf uses the map %q for other users already, and they would become superusers; rename that map first", identMap)
-	case f.Role != nil && !(f.Role.Super && f.Role.Login):
+	case f.Role != nil && !(f.Role.Super && f.Role.Login) && !c.leftRole():
 		return refuse("the role %s exists, but is no superuser that may sign in; it is not the agent's", databaseRole)
 	case f.Role == nil && f.Recovery:
 		return refuse("it is a standby and cannot be given the role %s; set up its primary first, the role arrives here by itself", databaseRole)
@@ -244,6 +244,13 @@ func (c *Cluster) fits(r *RecordCluster) error {
 		return refuse("its access files are no longer those of the interrupted setup")
 	}
 	return nil
+}
+
+// leftRole: a removal took the role's right to sign in, because something
+// belonged to it. A new setup gives it back.
+func (c *Cluster) leftRole() bool {
+	r := c.facts.Role
+	return r != nil && r.Super && !r.Login && strings.HasPrefix(r.Comment, roleComment("")) && !c.facts.Recovery
 }
 
 // instance is the cluster in the operator configuration.
@@ -391,7 +398,7 @@ func (h *Host) letIn(ctx context.Context, c *Cluster, r *Record) error {
 	if err := h.reload(ctx, c); err != nil {
 		return err
 	}
-	if c.facts.Role == nil {
+	if c.facts.Role == nil || c.leftRole() {
 		if err := h.oldRulesGone(ctx, c); err != nil {
 			return err
 		}
@@ -400,7 +407,11 @@ func (h *Host) letIn(ctx context.Context, c *Cluster, r *Record) error {
 		}
 		h.step("role-" + c.LocalName)
 		// One statement string is one transaction.
-		sql := "CREATE ROLE " + databaseRole + " SUPERUSER LOGIN; COMMENT ON ROLE " + databaseRole + " IS '" + roleComment(r.ID) + "'"
+		verb := "CREATE"
+		if c.facts.Role != nil {
+			verb = "ALTER"
+		}
+		sql := verb + " ROLE " + databaseRole + " SUPERUSER LOGIN; COMMENT ON ROLE " + databaseRole + " IS '" + roleComment(r.ID) + "'"
 		if _, err := h.asOwner(ctx, c, sql); err != nil {
 			return fmt.Errorf("PostgreSQL %s: the role %s could not be created: %w", c.LocalName, databaseRole, err)
 		}
@@ -512,6 +523,12 @@ func (h *Host) children(ctx context.Context, c *Cluster, owner User) ([]string, 
 		return nil, fmt.Errorf("%s: its processes cannot be found", c.name())
 	}
 	return pids, nil
+}
+
+// program is one of the cluster's own version.
+func (c *Cluster) program(name string) string {
+	version, _, _ := strings.Cut(c.LocalName, "/")
+	return "/usr/lib/postgresql/" + version + "/bin/" + name
 }
 
 func (c *Cluster) name() string { return "PostgreSQL " + c.LocalName }

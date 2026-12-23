@@ -539,6 +539,13 @@ record, so it is no format of ADR-0042 §6. The root helper gets the job keys
 only when they are the ones the person's token named, as with `trust
 --expect-key`.
 
+`remove` takes off what the record names, and nothing else: each thing is looked
+at again first (the role by the setup's id in its comment, the lines and files
+by their content, the user by its id, comment and home). What was changed, is
+used or was made by somebody else stays and is named. It refuses while
+PostgreSQL, a job or a run still needs the agent
+([node-runbook.md §2.3](../12-operations/node-runbook.md#23-taking-the-agent-off)).
+
 **[PLANNED]** (after Wave 5; no release PKI yet, a residual in the
 [G5 record](../14-roadmap/gates/5.md#9-open-for-the-owner))
 

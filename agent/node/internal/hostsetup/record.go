@@ -47,6 +47,16 @@ type Record struct {
 	Clusters []RecordCluster     `json:"clusters"`
 	// Node is what the token names; nothing of it is secret.
 	Node RecordNode `json:"node"`
+	// Removal is set once a removal began: from then on only it goes on.
+	Removal *RecordRemoval `json:"removal,omitempty"`
+}
+
+// RecordRemoval is what a removal has to know when it is repeated.
+type RecordRemoval struct {
+	StartedAt string `json:"startedAt"`
+	// NodeID is the node at ExponetDB, whose last trace here the removal
+	// deletes.
+	NodeID string `json:"nodeId"`
 }
 
 // RecordCluster is what a setup added to one PostgreSQL cluster.

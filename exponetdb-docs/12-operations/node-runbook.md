@@ -249,6 +249,71 @@ As root on the host:
    before anything happens on the host, whoever signed it (its operation
    ends `not_applied` after the restart's settle time, about 11 minutes).
 
+### 2.3 Taking the agent off
+
+**[DECIDED]** (2026-12-23) One command takes off what the setup of §2.1 put on:
+
+```sh
+sudo exponetdb-node-helper remove
+```
+
+It shows what goes and what stays, and goes on only when you type `yes`.
+`--check` only shows it; `--yes` is for a run without a terminal. PostgreSQL is
+not restarted.
+
+**What goes:** the agent, its root helper and their units, the programs, the
+agent's data and keys, its configuration, its user and group, the lines in
+`pg_hba.conf` and `pg_ident.conf`, the role `exponetdb_node`, and the record of
+the setup with its copies of the two files.
+
+**What stays, and is named at the end:**
+
+- your databases and backups, and what ExponetDB made inside databases (its other
+  roles, the schema `exponetdb`);
+- settings ExponetDB wrote for PostgreSQL (`conf.d/90-exponetdb.conf`, its block
+  in `pg_hba.conf`, certificates), because PostgreSQL works with them;
+- everything in `/etc/exponetdb-node` that the setup did not write, or that a
+  person changed: the settings of backup repositories lie there, and you need
+  them to restore without ExponetDB;
+- a role that owns something, has rights or members. It is never dropped by
+  force: it only loses its right to sign in, and the command prints how to drop
+  it. A later setup gives that right back;
+- a role that the setup did not make, or that standbys get from this server.
+  While it can sign in, the rules that keep it off the network stay, too;
+- the agent's entries in the system's log.
+
+**It refuses,** and changes nothing, while
+
+- PostgreSQL names a file of the agent in one of its settings, in use or waiting
+  in a file (`archive_command` above all: without the program, WAL files would
+  pile up until the disk is full). Clusters that are stopped are asked, too;
+- a backup, a restore or an update of the agent is running, or the installation
+  of a certificate was interrupted (§7);
+- a restored copy of a database lies in `/var/lib/exponetdb-node-engine/scratch`;
+- ExponetDB does not know yet how a job ended. The agent reports it, usually
+  within a minute. When it cannot reach ExponetDB any more, `--give-up-jobs`
+  removes it all the same, and the outcome stays unknown;
+- a cluster of the setup is stopped, or a file system is mounted inside a
+  directory that would be deleted.
+
+**Afterwards,** on your computer: `exponetdb node decommission <node> --apply`;
+the command prints the node's id. Until then the node reads `offline` and the
+server cannot be enrolled again. A new setup (§2.1) then works on the same host.
+
+**When it breaks off,** run the same command again. When the installed program
+is gone already, run the one of an unpacked release (§2.1, step 2) with `remove`
+in place of `setup`.
+
+An agent installed by hand (§2.2) has no record of a setup. The command then
+takes its programs, units and data off, and names the user, the configuration
+and the entries in PostgreSQL for you to remove.
+
+### 2.4 Taking off an agent of release 0.9.0 or older by hand
+
+Those releases were copied file by file, so the command cannot tell their files
+from yours and refuses. Install a newer release first (§2.2, step 1), which
+replaces the copies; then §2.3 works.
+
 ## 3. Register and enroll
 
 1. In the Control Plane (Web App or REST, `registry.manage`, with

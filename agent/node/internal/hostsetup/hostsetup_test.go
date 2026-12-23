@@ -379,8 +379,9 @@ func TestAUserThatExistsAlready(t *testing.T) {
 		h.Run = func(context.Context, Command) (string, error) {
 			return "exponetdb-node:x:900:900:ExponetDB node agent:/var/lib/exponetdb-node:" + shell + "\n", nil
 		}
-		if there, err := h.agentUserThere(context.Background(), nil); there != fine || (err == nil) != fine {
-			t.Errorf("%q: %v %v", shell, there, err)
+		u, err := h.agentUser(context.Background(), nil)
+		if err != nil || !u.there || u.ours || (u.fits() == nil) != fine {
+			t.Errorf("%q: %+v %v", shell, u, err)
 		}
 	}
 	entry := "exponetdb-node:x:900:900:ExponetDB node agent:/var/lib/exponetdb-node:/usr/sbin/nologin\n"
@@ -397,8 +398,8 @@ func TestAUserThatExistsAlready(t *testing.T) {
 		"somebody else's then":               {-1, strings.Replace(entry, "/var/lib", "/home", 1), true},
 	} {
 		entry = c.entry
-		if there, err := h.agentUserThere(context.Background(), &Record{User: true, UID: c.uid}); there != c.theirs || err != nil {
-			t.Errorf("%s: %v %v", name, there, err)
+		if u, err := h.agentUser(context.Background(), &Record{User: true, UID: c.uid}); u.ours == c.theirs || err != nil {
+			t.Errorf("%s: %+v %v", name, u, err)
 		}
 	}
 }

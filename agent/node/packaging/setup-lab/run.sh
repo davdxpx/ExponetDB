@@ -1,19 +1,25 @@
 #!/usr/bin/env bash
-# The setup lab: `exponetdb-node-helper setup` on containers that are a
-# database server with a real systemd and a real PostgreSQL 16. The programs
+# The setup lab: `exponetdb-node-helper setup` and `remove` on containers that are a
+# database server with a real systemd and a real PostgreSQL. The programs
 # are the end-to-end builds, which can die at a named step; ExponetDB's gateway
 # is a stand-in on the same container. A killed process is not a power cut:
 # what a disk had not written yet is not lost here.
 #
 # Usage: agent/node/packaging/setup-lab/run.sh [scenario...]
 #        LAB_IMAGE names an existing image; without it the Dockerfile next to
-#        this script is built. LAB_PARALLEL (4) scenarios run at a time.
+#        this script is built. LAB_PG (16) is the version of PostgreSQL in it.
+#        LAB_PARALLEL (4) scenarios run at a time.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-steps=(record install files user configuration postgres ident-16/main hba-16/main reload-16/main role-16/main
+export pg="${LAB_PG:-16}"
+steps=(record install files user configuration postgres ident-$pg/main hba-$pg/main reload-$pg/main role-$pg/main
   enroll enrolled trust enable start complete)
 all=(fresh check terminal refusals broken-file early held renamed changed enrolling clusters)
 for step in "${steps[@]}"; do all+=("cut-$step"); done
+all+=(removed remove-refusals remove-kept remove-by-hand)
+for step in record stop postgres "role-$pg/main" "hba-$pg/main" "ident-$pg/main" "reload-$pg/main" units files data user record-gone programs versions; do
+  all+=("remove-cut-$step")
+done
 
 if [ "${1:-}" != --one ]; then
   work="$(mktemp -d)"
@@ -24,7 +30,7 @@ if [ "${1:-}" != --one ]; then
   }
   trap cleanup EXIT
   image="${LAB_IMAGE:-exponetdb-setup-lab}"
-  if [ -z "${LAB_IMAGE:-}" ]; then docker build -q -t "$image" packaging/setup-lab > /dev/null; fi
+  if [ -z "${LAB_IMAGE:-}" ]; then docker build -q --build-arg "PG=$pg" -t "$image" packaging/setup-lab > /dev/null; fi
   version=1.0.0-e2e
   release="$work/lab/exponetdb-node-$version-linux-amd64"
   mkdir -p "$release/doc"
@@ -65,13 +71,19 @@ setup() { # options...
   docker exec -i -e EXPONETDB_NODE_E2E_CLOCK=synchronized -e EXPONETDB_NODE_HELPER_E2E_FAULTS=/run/lab-fault "$host" \
     "$lab/exponetdb-node-helper-$version-linux-amd64" setup "$@" > "$work/$host.out" 2>&1
 }
+remove() { # options...; with the unpacked release, as when the installed program is gone already
+  docker exec -i -e EXPONETDB_NODE_E2E_CLOCK=synchronized -e EXPONETDB_NODE_HELPER_E2E_FAULTS=/run/lab-fault "$host" \
+    "$lab/exponetdb-node-helper-$version-linux-amd64" remove "$@" > "$work/$host.out" 2>&1
+}
 with_token() { setup --token-file /root/token --yes "$@"; }
 says() { grep -qF -- "$1" "$work/$host.out" || fail "it does not say: $1"; }
 # Everything a setup could touch: names, owners, modes, links, and contents.
 picture() {
   on bash -c 'find /etc /usr/bin /usr/sbin /usr/lib/exponetdb-node /usr/lib/sysusers.d /usr/lib/tmpfiles.d /usr/share/doc/exponetdb-node \
       /var/lib/exponetdb-node* /etc/postgresql -printf "%p %u %g %m %l\n" 2> /dev/null | sort
-    find /etc -type f -print0 | sort -z | xargs -0 sha256sum'
+    # Without the copies that useradd and userdel keep of the files before.
+    find /etc -type f ! -name "*-" -print0 | sort -z | xargs -0 sha256sum
+    ls -d /var/lib/exponetdb* /run/exponetdb-node 2> /dev/null; systemctl list-units --all --plain --no-legend "exponetdb*"; pgrep -a exponetdb'
   sql "SELECT rolname FROM pg_roles ORDER BY 1"
 }
 unchanged() { [ "$(picture)" == "$before" ] || { diff <(echo "$before") <(picture) >&2 || true; fail "$1 changed something"; }; }
@@ -89,8 +101,8 @@ works() {
   [ "$(sql "SELECT count(*) FROM pg_hba_file_rules WHERE 'exponetdb_node' = ANY (user_name)")" == 2 ] || fail "not exactly two rules"
   [ "$(sql "SELECT count(*) FROM pg_ident_file_mappings")" == 1 ] || fail "not exactly one mapping"
   [ "$(sql "SELECT rolsuper AND rolcanlogin AND shobj_description(oid, 'pg_authid') LIKE 'ExponetDB node agent, created by setup %' FROM pg_roles WHERE rolname = 'exponetdb_node'")" == t ] || fail "the role"
-  [ "$(on tail -n +4 /etc/postgresql/16/main/pg_hba.conf | sha256sum)" == "$hba" ] || fail "the rest of pg_hba.conf changed"
-  [ "$(on stat -c '%U:%G %a' /etc/postgresql/16/main/pg_hba.conf)" == "postgres:postgres 640" ] || fail "pg_hba.conf changed its owner or mode"
+  [ "$(on tail -n +4 /etc/postgresql/$pg/main/pg_hba.conf | sha256sum)" == "$hba" ] || fail "the rest of pg_hba.conf changed"
+  [ "$(on stat -c '%U:%G %a' /etc/postgresql/$pg/main/pg_hba.conf)" == "postgres:postgres 640" ] || fail "pg_hba.conf changed its owner or mode"
   [ "$(sql 'SELECT pg_postmaster_start_time()')" == "$started" ] || fail "PostgreSQL was restarted"
   [ "$(on stat -c '%U %a' /var/lib/exponetdb-node-setup /var/lib/exponetdb-node-setup/record.json | tr '\n' ' ')" == "root 700 root 600 " ] || fail "the record is not root's alone"
   ! on grep -rqF "$(on cat /root/token)" /var/lib/exponetdb-node-setup /etc /var/log || fail "the token was left behind"
@@ -105,7 +117,7 @@ on mkdir -p /etc/systemd/system/exponetdb-node.service.d
 on sh -c "printf '[Service]\nEnvironment=EXPONETDB_NODE_E2E_CLOCK=synchronized\n' > /etc/systemd/system/exponetdb-node.service.d/lab.conf"
 docker exec -d -e SETUP_LAB_TOKEN=/root/token "$host" /opt/lab/lab.test -test.run '^TestGateway$' -test.timeout 2h
 until_true 20 on test -e /root/token || fail "the gateway did not start"
-hba="$(on cat /etc/postgresql/16/main/pg_hba.conf | sha256sum)"
+hba="$(on cat /etc/postgresql/$pg/main/pg_hba.conf | sha256sum)"
 started="$(sql 'SELECT pg_postmaster_start_time()')"
 before="$(picture)"
 
@@ -135,7 +147,7 @@ case "$scenario" in
     says "Nothing was changed."
     unchanged "a check"
     setup --check --token-file /root/token || fail "a check with a token"
-    says "PostgreSQL 16/main (port 5432), without a restart"
+    says "PostgreSQL $pg/main (port 5432), without a restart"
     unchanged "a check" ;;
   terminal)
     # A person at a terminal: the token is asked for, not shown, and "no" changes nothing.
@@ -154,8 +166,8 @@ case "$scenario" in
     if setup --yes --token-file /root/other; then fail "a wrong token"; fi
     says "no complete enrollment token"
     unchanged "a wrong token"
-    refuses "there is no PostgreSQL cluster 17/main here" --cluster 17/main
-    f=/etc/postgresql/16/main
+    refuses "there is no PostgreSQL cluster 99/main here" --cluster 99/main
+    f=/etc/postgresql/$pg/main
     edit() { on cp -a "$f/$1" /root/kept; on sh -c "printf '%s\n' '$2' >> $f/$1"; before="$(picture)"; }
     undo() { on cp -a /root/kept "$f/$1"; }
     edit pg_hba.conf 'host all exponetdb_node 10.30.0.0/24 scram-sha-256'; refuses "over the network"; undo pg_hba.conf
@@ -179,9 +191,9 @@ case "$scenario" in
   broken-file)
     # Somebody breaks pg_hba.conf in the very moment: PostgreSQL names the
     # error before it would use the files, and both go back as they were.
-    f=/etc/postgresql/16/main
+    f=/etc/postgresql/$pg/main
     ident="$(on sha256sum "$f/pg_ident.conf")"
-    on sh -c 'echo "setup hba-16/main hold" > /run/lab-fault'
+    on sh -c "echo 'setup hba-$pg/main hold' > /run/lab-fault"
     with_token & pid=$!
     until_true 30 on grep -q exponetdb_node "$f/pg_ident.conf" || fail "it did not get there"
     on cp -a "$f/pg_hba.conf" /root/kept
@@ -198,12 +210,12 @@ case "$scenario" in
     works ;;
   early)
     # The role never exists while the old rules are in use.
-    on sh -c "printf '%s\n' 'local all postgres peer' 'host all all 127.0.0.1/32 trust' > /etc/postgresql/16/main/pg_hba.conf"
+    on sh -c "printf '%s\n' 'local all postgres peer' 'host all all 127.0.0.1/32 trust' > /etc/postgresql/$pg/main/pg_hba.conf"
     sql 'SELECT pg_reload_conf()' > /dev/null
-    hba="$(on cat /etc/postgresql/16/main/pg_hba.conf | sha256sum)"
+    hba="$(on cat /etc/postgresql/$pg/main/pg_hba.conf | sha256sum)"
     on sh -c 'while [ ! -e /run/enough ]; do psql -h 127.0.0.1 -U exponetdb_node -d postgres -XAtqc "SELECT 1"; done > /run/got-in 2> /run/kept-out' &
     for step in reload role enroll; do
-      on sh -c "echo 'setup $step$([ $step = enroll ] || echo -16/main) crash' > /run/lab-fault"
+      on sh -c "echo 'setup $step$([ $step = enroll ] || echo -$pg/main) crash' > /run/lab-fault"
       if with_token; then fail "it did not stop"; fi
       sleep 1
     done
@@ -219,21 +231,21 @@ case "$scenario" in
     on chown -R exponetdb-node: /var/lib/exponetdb-node
     on sed -i 's/"serverId": "srv_./"serverId": "srv_7/' /var/lib/exponetdb-node-setup/record.json
     # The cluster gets another name and its rules are no longer the first.
-    kept="$(on sha256sum < <(on cat /var/lib/exponetdb-node-setup/16-main-pg_hba.conf))"
-    on sed -i '1i local all postgres peer' /etc/postgresql/16/main/pg_hba.conf
+    kept="$(on sha256sum < <(on cat /var/lib/exponetdb-node-setup/$pg-main-pg_hba.conf))"
+    on sed -i '1i local all postgres peer' /etc/postgresql/$pg/main/pg_hba.conf
     with_token || fail "the last run"
     says "The interrupted setup was for the server srv_7"
     says "the user exponetdb-node is there already"
     on grep -q '"user": false' /var/lib/exponetdb-node-setup/record.json || fail "a person's user is called the setup's"
-    [ "$(on sha256sum < <(on cat /var/lib/exponetdb-node-setup/16-main-pg_hba.conf))" == "$kept" ] || fail "the first copy is gone"
-    if setup --yes --token-file /root/token --cluster 17/main; then fail "a cluster it does not look after"; fi
-    says "without PostgreSQL 17/main" ;;
+    [ "$(on sha256sum < <(on cat /var/lib/exponetdb-node-setup/$pg-main-pg_hba.conf))" == "$kept" ] || fail "the first copy is gone"
+    if setup --yes --token-file /root/token --cluster 99/main; then fail "a cluster it does not look after"; fi
+    says "without PostgreSQL 99/main" ;;
   held)
     # A connection opened before the reload still goes by the old rules when it
     # signs in: it must be gone before the role exists.
-    on sh -c "printf '%s\n' 'local all postgres peer' 'host all all 127.0.0.1/32 trust' > /etc/postgresql/16/main/pg_hba.conf"
+    on sh -c "printf '%s\n' 'local all postgres peer' 'host all all 127.0.0.1/32 trust' > /etc/postgresql/$pg/main/pg_hba.conf"
     sql "ALTER SYSTEM SET authentication_timeout = '15s'"; sql 'SELECT pg_reload_conf()' > /dev/null
-    hba="$(on cat /etc/postgresql/16/main/pg_hba.conf | sha256sum)"
+    hba="$(on cat /etc/postgresql/$pg/main/pg_hba.conf | sha256sum)"
     on bash -c 'exec 3<> /dev/tcp/127.0.0.1/5432; touch /run/open
       until [ "$(runuser -u postgres -- psql -XAtqc "SELECT count(*) FROM pg_roles WHERE rolname = '"'exponetdb_node'"'")" = 1 ]; do sleep 0.2; done
       trap "" PIPE; printf "\0\0\0\x2f\0\3\0\0user\0exponetdb_node\0database\0postgres\0\0" >&3; timeout 3 cat <&3 | tr -d "\0"; echo end' > "$work/$host.held" 2> /dev/null &
@@ -245,17 +257,17 @@ case "$scenario" in
     ! grep -aq server_version "$work/$host.held" || fail "the held connection got in as the role"
     works ;;
   renamed)
-    on pg_createcluster 16 two --start > /dev/null
+    on pg_createcluster $pg two --start > /dev/null
     on sh -c 'echo "setup enroll crash" > /run/lab-fault'
     if with_token; then fail "it did not stop"; fi
-    on pg_renamecluster 16 two prod > /dev/null
-    with_token --cluster 16/prod || fail "the second run"
-    says "16/two, which the interrupted setup had begun with, is gone"
+    on pg_renamecluster $pg two prod > /dev/null
+    with_token --cluster $pg/prod || fail "the second run"
+    says "$pg/two, which the interrupted setup had begun with, is gone"
     [ "$(on grep -c '"\(role\|hbaLine\|identLine\)": true' /var/lib/exponetdb-node-setup/record.json)" == 6 ] || fail "the record forgot what the renamed cluster got"
     works ;;
   changed)
     # Everybody may come in over the network, but never as the agent's role.
-    f=/etc/postgresql/16/main
+    f=/etc/postgresql/$pg/main
     on sh -c "printf '%s\n' 'local all postgres peer' 'host all postgres all reject' 'host all,replication all 127.0.0.1/32 trust' > $f/pg_hba.conf"
     sql 'SELECT pg_reload_conf()' > /dev/null
     hba="$(on cat $f/pg_hba.conf | sha256sum)"
@@ -288,17 +300,17 @@ case "$scenario" in
     works ;;
   clusters)
     # One that nobody supports beside it, one with a socket elsewhere.
-    on pg_createcluster 16 Prod > /dev/null
-    on pg_createcluster 16 two > /dev/null
-    on sh -c "echo \"unix_socket_directories = '/run/elsewhere'\" >> /etc/postgresql/16/two/postgresql.conf"
+    on pg_createcluster $pg Prod > /dev/null
+    on pg_createcluster $pg two > /dev/null
+    on sh -c "echo \"unix_socket_directories = '/run/elsewhere'\" >> /etc/postgresql/$pg/two/postgresql.conf"
     on install -d -o postgres -g postgres /run/elsewhere
-    on pg_ctlcluster 16 two start
+    on pg_ctlcluster $pg two start
     on sh -c 'echo "setup files crash" > /run/lab-fault'
-    if with_token --cluster 16/main; then fail "it did not stop"; fi
+    if with_token --cluster $pg/main; then fail "it did not stop"; fi
     setup --check || fail "a check"
-    says "16/two (not part of the interrupted setup"
-    says "16/Prod (the agent does not support its name or port)"
-    with_token --cluster 16/two || fail "the second run"
+    says "$pg/two (not part of the interrupted setup"
+    says "$pg/Prod (the agent does not support its name or port)"
+    with_token --cluster $pg/two || fail "the second run"
     works
     [ "$(on grep -c '"localName"' /etc/exponetdb-node/config.json)" == 2 ] || fail "not both clusters" ;;
   cut-*)
@@ -312,6 +324,116 @@ case "$scenario" in
           setup --yes --token-file /dev/null > "$work/$host.out" 2>&1 || fail "the second run" ;;
       *) with_token || fail "the second run" ;;
     esac
+    works ;;
+  removed)
+    with_token || fail "the setup"
+    set_up="$(picture)"
+    remove --check || fail "the check"
+    says "drop the role exponetdb_node"
+    [ "$(picture)" == "$set_up" ] || fail "a check changed something"
+    if remove; then fail "it did not ask"; fi
+    remove --yes || fail "the removal"
+    says "exponetdb node decommission nod_"
+    unchanged "a setup and its removal together"
+    [ "$(sql 'SELECT pg_postmaster_start_time()')" == "$started" ] || fail "PostgreSQL was restarted"
+    if remove --yes; then fail "there is nothing left to remove"; fi
+    says "there is no node agent on this server"
+    with_token || fail "a new setup after the removal"
+    works ;;
+  remove-refusals)
+    with_token || fail "the setup"
+    set_up="$(picture)"
+    stays() { # words
+      if remove --yes; then fail "accepted: $1"; fi
+      says "$1"
+      [ "$(picture)" == "$set_up" ] || { diff <(echo "$set_up") <(picture) >&2 || true; fail "a refusal ($1) changed something"; }
+    }
+    # Written, but not even in use yet: the next reload would call it.
+    f="/etc/postgresql/$pg/main/postgresql.conf"
+    on cp -a "$f" /root/kept
+    on sh -c "echo \"archive_command = '/usr/bin/exponetdb-node archive %p'\" >> $f"; set_up="$(picture)"
+    stays "in its setting archive_command"
+    on cp -a /root/kept "$f"
+    on systemd-run -q --unit exponetdb-run-lab.service sleep 1000; set_up="$(picture)"
+    stays "a backup or restore is running"
+    on systemctl stop exponetdb-run-lab.service
+    on mkdir -p /var/lib/exponetdb-node-engine/scratch/run_x/base; set_up="$(picture)"
+    stays "holds the copy of a database that a restore made"
+    on rm -r /var/lib/exponetdb-node-engine/scratch/run_x
+    on touch /var/lib/exponetdb-node-helper/tls-install.json; set_up="$(picture)"
+    stays "a TLS certificate was interrupted"
+    on rm /var/lib/exponetdb-node-helper/tls-install.json
+    on mount -t tmpfs none /var/lib/exponetdb-node-engine/reads; set_up="$(picture)"
+    stays "a file system is mounted at"
+    on umount /var/lib/exponetdb-node-engine/reads
+    on chmod 0644 /var/lib/exponetdb-node-setup/record.json; set_up="$(picture)"
+    stays "cannot be trusted"
+    on chmod 0600 /var/lib/exponetdb-node-setup/record.json
+    # A second cluster nobody set up archives through the agent, and is stopped.
+    on pg_createcluster "$pg" two > /dev/null
+    on sh -c "echo \"archive_command = '/usr/lib/exponetdb-node/current/exponetdb-node archive %p'\" >> /etc/postgresql/$pg/two/postgresql.conf"
+    set_up="$(picture)"
+    stays "PostgreSQL $pg/two still uses a file of the agent"
+    on pg_dropcluster "$pg" two
+    on pg_ctlcluster "$pg" main stop
+    if remove --yes; then fail "a stopped cluster"; fi
+    says "is not running, and it has the agent's role"
+    on pg_ctlcluster "$pg" main start
+    remove --yes || fail "the removal" ;;
+  remove-kept)
+    # What somebody uses, wrote or changed since stays and is named.
+    with_token || fail "the setup"
+    on runuser -u exponetdb-node -- psql -Xqd postgres -U exponetdb_node -c 'CREATE TABLE kept (id int)'
+    on sed -i 's/"disabledCapabilities": \[\]/"disabledCapabilities": ["packages.plan_update@1"]/' /etc/exponetdb-node/config.json
+    on mkdir -p /etc/exponetdb-node/repositories "/etc/postgresql/$pg/main/conf.d"
+    on touch "/etc/postgresql/$pg/main/conf.d/90-exponetdb.conf" /etc/exponetdb-node/repositories/main.env
+    on sh -c 'rm /usr/bin/exponetdb-node && echo mine > /usr/bin/exponetdb-node && echo "# mine" >> /usr/lib/tmpfiles.d/exponetdb-node.conf'
+    remove --yes || fail "the removal"
+    says "the role exponetdb_node, without its right to sign in"
+    says "In each of the databases postgres run: REASSIGN OWNED"
+    for file in /etc/exponetdb-node/config.json /etc/exponetdb-node/repositories "/etc/postgresql/$pg/main/conf.d/90-exponetdb.conf" /usr/bin/exponetdb-node /usr/lib/tmpfiles.d/exponetdb-node.conf; do
+      says "$file"
+      on test -e "$file" || fail "$file is gone"
+    done
+    [ "$(sql "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'exponetdb_node'")" == f ] || fail "the role"
+    [ "$(sql 'SELECT count(*) FROM kept')" == 0 ] || fail "the table"
+    ! on id exponetdb-node 2> /dev/null || fail "the user"
+    if with_token; then fail "a setup over a person's files"; fi
+    says "that this command did not install"
+    on rm /etc/exponetdb-node/config.json /usr/bin/exponetdb-node /usr/lib/tmpfiles.d/exponetdb-node.conf
+    with_token || fail "a new setup"
+    says "gets it back"
+    works
+    # Now somebody else uses the role: it stays as it is, and so do its rules.
+    sql "COMMENT ON ROLE exponetdb_node IS 'ours'"
+    remove --yes || fail "the second removal"
+    says "which the setup on record did not make"
+    says "because the role can still sign in"
+    [ "$(sql "SELECT count(*) FROM pg_hba_file_rules WHERE 'exponetdb_node' = ANY (user_name)")" == 2 ] || fail "the rules of a role that can sign in are gone" ;;
+  remove-by-hand)
+    # An agent without the setup's record: its package goes, the rest is named.
+    with_token || fail "the setup"
+    on rm -r /var/lib/exponetdb-node-setup
+    remove --yes || fail "the removal"
+    says "the user exponetdb-node, which the setup on record did not make"
+    says "/etc/exponetdb-node/config.json, which a person wrote or changed"
+    says "because the role can still sign in"
+    on test ! -e /usr/lib/exponetdb-node -a ! -L /usr/sbin/exponetdb-node-helper -a ! -e /var/lib/exponetdb-node || fail "something is left"
+    on id exponetdb-node > /dev/null || fail "the user is gone" ;;
+  remove-cut-*)
+    with_token || fail "the setup"
+    on sh -c "echo 'remove ${scenario#remove-cut-} crash' > /run/lab-fault"
+    if remove --yes; then fail "it did not stop"; fi
+    on test ! -e /run/lab-fault || fail "the step was not reached"
+    case "$scenario" in
+      remove-cut-record | remove-cut-stop | remove-cut-record-gone | remove-cut-programs | remove-cut-versions) ;;
+      *)
+        if with_token; then fail "a setup in the middle of a removal"; fi
+        says "a removal of the agent from this server was interrupted" ;;
+    esac
+    remove --yes || fail "the second run"
+    unchanged "a setup and an interrupted removal"
+    with_token || fail "a new setup"
     works ;;
   *) fail "no such scenario" ;;
 esac
