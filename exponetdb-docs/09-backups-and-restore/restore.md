@@ -170,6 +170,9 @@ work with broader scopes ([`../08-auth-and-security/ai-agent-safety.md` §3](../
 6. Writers frozen on the consumer side (REOSA: workers and cron stopped); the
    placement move switches the target to the new cluster, bumps the target
    generation and stamps the identity marker.
+   How, and which backups are valid afterwards, is decided in
+   [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md) **[PLANNED]**: the cluster stays the
+   same one, and the copy becomes its data.
 7. Consumers reconnect; health and migration status green; old cluster kept
    stopped until discarded explicitly.
 
@@ -221,6 +224,14 @@ A drill that leaves a scratch cluster behind is not `passed` until
 | Verification fails | outcome `failed`; for recovery the target stays on the old placement (or `suspended` if the old cluster is gone); never auto-promoted |
 | Agent or host lost mid-restore | operation `needs_attention`; scratch state is inspected by `restore.prepare` on re-plan |
 | Engine cannot read the backup (version) | caught at planning by `engineCanRead` |
+
+**[DECIDED]** (2026-12-23) After a failed drill or restore the operation names the
+next step itself: read its checks, correct the cause, discard the copy if it is
+still there, plan again. When the checks did not finish, a person first ends the
+operation (force-release); the copy can be discarded a few minutes later, once the
+worker has closed its record. The databases and the backup are unchanged. No migration is
+involved, so it never advises a resume or a forward fix
+([`operations-engine.md`](../02-control-plane/operations-engine.md)).
 
 ## 8. MCP and agents
 

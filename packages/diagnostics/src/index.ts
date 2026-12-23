@@ -231,6 +231,7 @@ export {
 } from './live.ts'
 export { type MigrationBaselineOutcome, MigrationBaselineStore } from './migration-baselines.ts'
 export { classesOfKind, displayIdent, objectKind, objectLabel, objectRef } from './objects.ts'
+export { type ChangeOrigin, type Deviation, originsOf, originText } from './origin.ts'
 export {
   ACTIVITY_SCAN,
   findStatement,

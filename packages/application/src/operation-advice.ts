@@ -1,0 +1,67 @@
+/**
+ * What to do after an operation that is not a migration did not pass its
+ * verification, or stopped before it. The catalog's texts for these codes
+ * speak of `verify.sql`, a resume plan and a forward fix: a backup, a restore
+ * drill or a node change has none of them. Fixed server text, like the
+ * catalog's own; what was found is in the operation and its records.
+ */
+
+/** Whether a resume plan, `verify.sql` and a forward fix exist for operations of this kind. */
+export function isMigrationKind(kind: string): boolean {
+  return kind.startsWith('migration.') || kind.startsWith('ledger.')
+}
+
+const FAILED: Readonly<Record<string, string>> = {
+  'restore.drill':
+    'The restore drill did not pass: the restore did not finish, its end was not seen, a check of the copy failed, or the copy could not be discarded. The running databases and the backup were not changed. The restores of the cluster show the checks (Web App, or CLI: restore list --json). Correct the cause; discard the copy if it is still there (CLI: restore discard); then plan a new drill.',
+  'restore.execute':
+    'Do not use the restored copy: the restore did not finish, its end was not seen, or a check failed. The running databases and the backup were not changed. The restores of the cluster show the checks (Web App, or CLI: restore list --json). Correct the cause, discard this copy (CLI: restore discard), then plan the restore again.',
+  'restore.discard':
+    'The restored copy may still be on its server and take up space there. The running databases and the backups were not changed. Check that the node is online, then plan the discard again.',
+  'backup.run':
+    'Do not count on this backup: its run failed or its end was not seen, the list of the repository does not show it, or it is much smaller than the one before it. Earlier backups were not changed. The backup runs of the cluster and the log of the backup engine on the server show more. Check that no backup is still running, correct the cause, then plan a new backup run.',
+}
+
+/** The check did not finish and the operation still holds the cluster. */
+const NOT_CHECKED: Readonly<Record<string, string>> = {
+  'restore.drill':
+    'The checks of the restore drill did not finish, so it proves nothing. The running databases and the backup were not changed. A person ends this operation (force-release). A few minutes later the copy can be discarded if it is still on its server (CLI: restore discard); then plan a new drill.',
+  'restore.execute':
+    'The checks of the restored copy did not finish: do not use it. The running databases and the backup were not changed. A person ends this operation (force-release). A few minutes later the copy can be discarded (CLI: restore discard); then plan the restore again.',
+  'backup.run':
+    'The check of the new backup did not finish, so do not count on it yet. A person retries the verification of the operation (Web App or CLI): no second backup starts.',
+}
+
+/** The check did not finish, and a person has ended the operation since. */
+const ENDED_UNCHECKED: Readonly<Record<string, string>> = {
+  'restore.drill':
+    'The checks of the restore drill did not finish, so it proves nothing. The running databases and the backup were not changed. If the copy is still on its server, discard it (CLI: restore discard; possible a few minutes after the operation ended). Then plan a new drill.',
+  'restore.execute':
+    'The checks of the restored copy did not finish: do not use it. The running databases and the backup were not changed. Discard the copy (CLI: restore discard; possible a few minutes after the operation ended), then plan the restore again.',
+  'backup.run':
+    'The check of the new backup did not finish: do not count on it. Refresh the backup list and verify the backup, or plan a new backup run.',
+}
+
+/**
+ * The next step after `VERIFICATION_FAILED` or `VERIFICATION_ERROR`, or
+ * undefined where the catalog's own text fits: a migration, or another code.
+ * An unfinished check needs another step once a person ended the operation.
+ */
+export function verificationAdvice(
+  kind: string,
+  errorCode: string | null,
+  state: string,
+): string | undefined {
+  if (isMigrationKind(kind)) return undefined
+  if (errorCode === 'VERIFICATION_FAILED')
+    return (
+      FAILED[kind] ??
+      'It ran, but the check afterwards did not confirm the result. Nothing is rolled back and nothing runs again by itself. Look at what the operation changed, correct the cause, then plan it again.'
+    )
+  if (errorCode !== 'VERIFICATION_ERROR') return undefined
+  return state === 'needs_attention'
+    ? (NOT_CHECKED[kind] ??
+        'It ran, but the check afterwards could not finish, so the result is not confirmed. Nothing runs again by itself: a person looks at what the operation changed and decides how it ends (Web App or CLI).')
+    : (ENDED_UNCHECKED[kind] ??
+        'It ran, but the check afterwards could not finish, so the result is not confirmed. The operation has ended. Look at what it changed before you plan it again.')
+}

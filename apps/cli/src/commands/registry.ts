@@ -1380,6 +1380,40 @@ export const registryCommands: readonly CommandSpec[] = [
     file: false,
   }),
   planCommand({
+    path: ['cluster', 'adopt-agent'],
+    summary: 'Plan handing an external cluster to the node agent of its server (one way).',
+    description:
+      'Backups, configuration changes and other host work need an agent-managed cluster. The node must be enrolled and connected and report the confirmed system identifier exactly once. The cluster keeps its id, endpoints, credentials and databases; it never becomes external again, which --one-way acknowledges. Applying it needs a fresh re-authentication, and a second person’s approval unless the cluster is declared nonprod.',
+    group: 'registry',
+    args: [{ name: 'cluster', description: 'A cluster id.', required: true }],
+    flags: [
+      {
+        name: 'node',
+        type: 'string',
+        placeholder: 'nod_…',
+        description: 'The node to adopt with (needed when more than one reports the cluster).',
+      },
+      {
+        name: 'one-way',
+        type: 'boolean',
+        description: 'Acknowledge that the cluster never becomes external again.',
+        required: true,
+      },
+    ],
+    action: 'registry.cluster.adopt_agent.plan',
+    scopes: MANAGE,
+    operation: 'planClusterAgentAdoption',
+    params: (i) => ({ clusterId: arg(i, 'cluster') }),
+    body: (i) => {
+      const nodeId = flag(i, 'node')
+      return {
+        acknowledgeOneWay: i.flags['one-way'] === true,
+        ...(nodeId === undefined ? {} : { nodeId }),
+      }
+    },
+    file: false,
+  }),
+  planCommand({
     path: ['cluster', 'declare-memory-limit'],
     summary:
       'Plan declaring whether a cluster’s PostgreSQL runs under a memory limit (OD-68): without cgroup or overcommit, agents read no rows of its targets and people are warned.',

@@ -2387,17 +2387,16 @@ export const BackupCatalogSchema = z
       .int()
       .min(0)
       .nullable()
-      .meta({ description: 'Measured, never assumed (C-30).' }),
+      .meta({ description: 'Measured, never assumed.' }),
     lastDrillAt: TimestampSchema.nullable(),
     truncated: z.boolean(),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,
     repositories: z.array(BackupRepositorySummarySchema).max(64).meta({
-      description: 'Wave 9 Part B, additive: the repositories, without location or credential.',
+      description: 'Without location or credential.',
     }),
     protection: BackupProtectionSchema.meta({
-      description:
-        'Wave 9 Part B, additive: the measured protection and the reasons it is not protected.',
+      description: 'The measured protection and why it is not protected.',
     }),
     walCoverage: z.array(WalCoverageSchema).max(64),
     nextCursor: z.string().max(512).nullable(),

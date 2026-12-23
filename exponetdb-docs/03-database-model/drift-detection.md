@@ -285,8 +285,9 @@ baseline's verification passes, the next drift check compares with the
 reviewed schema and those findings resolve `cleared`, by that check. The
 operation that explains them is the one the new baseline names
 (`schema_baselines.operation_id`, shown with the check's
-`baselineFingerprint`); a finding's `explainedByOperationId` stays `null`
-(nothing sets it yet, here or for a verified migration). **[DECIDED]**
+`baselineFingerprint`); a finding's `explainedByOperationId` names an
+operation only for what an unverified migration left ("Where a deviation comes
+from" below). **[DECIDED]**
 (follow-up 4, 2026-10-24) After migrations applied on top of the baseline,
 a baseline verification that passes (through the chain of those verified
 migrations) records the end of that chain, the newest verified schema, so
@@ -367,8 +368,10 @@ refused as `drift_open`, and added its own objects to the findings.
   when the snapshot shows none of the new states, it is taken once more.
 - **A resumed migration** is adopted only when nothing changed while it stood
   still: the worker stores a snapshot when a migration stops part-way, and the
-  partial schema the resume starts from must be that one. Without the snapshot,
-  or when an earlier resume of it had started, the target stays `drifted`
+  partial schema the resume starts from must be that one. When a resume stopped
+  as well, the same holds for each attempt in turn (2026-12-23). Without one of
+  these snapshots, or when another resume had started from the same
+  interruption, the target stays `drifted`
   until a person accepts it; the re-verification of a legacy import
   (`baseline:<slug>`) does not adopt it either. Before this, everything done by hand between the
   interruption and the resume was adopted with it.
@@ -410,6 +413,35 @@ refused as `drift_open`, and added its own objects to the findings.
   is stored, and until it is corrected the first one's objects are listed as well.
   A target whose schema equals the end of the chain needs no document
   and is `clean`, when nothing lies behind a gap and nothing is unknown.
+
+**[DECIDED]** (2026-12-22, `packages/diagnostics/src/origin.ts`) **Where a
+deviation comes from.** When a check finds a deviation for the first time, it
+goes back through the stored schemas of the target (the last 2,000 snapshots, at
+most five different schemas) to the newest one in which the object was as
+expected, and says between which two the deviation began, what made it and what
+can be done. The finding's summary carries this in words, so every interface
+shows it. `details.origin` keeps it while the finding is open; it is dated anew
+when something else deviates, or when it names an operation and the object is
+not as that one left it any more, or none of its migrations is unverified.
+
+- Made **outside ExponetDB**: no operation that changes schemas was at work in
+  that time. Look at what it is now, then accept or undo it. When one ran since, the summary says so
+  instead of advising to undo it (`operationsSince`): the object can be that
+  operation's by now, for example removed by hand and created by a migration.
+- Left by an **operation**: only that one ran, its ledger rows lead from the one
+  schema to the other, a migration of it did not pass its verification, and the
+  object is still as it left it.
+  A table and its columns are objects of their own here: a table made again by
+  hand with other columns can keep the operation, while its columns do not.
+  `explainedByOperationId` names it. Verify it again, roll it back, or accept it.
+- **Unclear**: anything else, for example an operation that has not ended, that
+  ended within two minutes before (a snapshot is stored a little after its
+  read), or whose rows do not fit; or the object was changed again after the
+  operation; or no stored schema shows the object as
+  expected. Neither of the other two is ever guessed.
+
+Which person or login made a change outside ExponetDB is not known: PostgreSQL
+does not record it.
 
 Proven by `packages/diagnostics/test/expected-schema.test.ts` (the rule) and
 `packages/migrations-engine/test/expected-schema.int.test.ts` (the real engine

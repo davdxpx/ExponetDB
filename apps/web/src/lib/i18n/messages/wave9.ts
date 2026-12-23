@@ -262,9 +262,11 @@ export const wave9Messages = {
   'wave9.protection.pitr.none': 'No continuous window',
   'wave9.protection.lastVerified': 'Last physical backup checked',
   'wave9.protection.lastVerified.none': 'None checked',
+  'wave9.protection.lastVerified.noneCounts': 'None that counts',
   'wave9.protection.drill': 'Restore drills',
   'wave9.protection.drill.passed': 'Passed within the cadence',
   'wave9.protection.drill.overdue': 'Overdue',
+  'wave9.protection.drill.cadenceMissing': 'Passed, no cadence set',
   'wave9.protection.drill.failed': 'The last drill failed',
   'wave9.protection.drill.never': 'No counted drill passed',
   'wave9.protection.drill.lastPassed': 'Last passed',
@@ -272,7 +274,15 @@ export const wave9Messages = {
   'wave9.reason.noRepository': 'No backup repository is registered.',
   'wave9.reason.repositoryUnreadable': 'A repository could not be read.',
   'wave9.reason.catalogStale': 'The catalog mirror is out of date.',
-  'wave9.reason.noVerifiedBackup': 'No physical backup has checked files.',
+  'wave9.reason.checkedNotOffHost':
+    'The files of a backup were checked and passed. It does not count: its repository is a directory on a server and can be lost with it. Add a repository at a storage provider.',
+  'wave9.reason.checkedLogicalOnly':
+    'The files of a logical backup were checked and passed. It does not count: it may hold only some of the databases. Check a physical backup too.',
+  'wave9.reason.checkedNotListed':
+    'The files of a backup were checked and passed. It does not count: the engine no longer lists it.',
+  'wave9.reason.checkedCatalogStale':
+    'The files of a backup were checked and passed. It does not count: the list of its repository is out of date. Refresh the catalog.',
+  'wave9.reason.noVerifiedBackup': 'No checked backup counts for the protection.',
   'wave9.reason.walArchiveFailing': 'WAL archiving is failing.',
   'wave9.reason.walGap': 'The archived WAL has a gap.',
   'wave9.reason.rpoAboveObjective': 'The recovery point is above its objective.',
@@ -281,6 +291,8 @@ export const wave9Messages = {
   'wave9.reason.drillNotCounted':
     'No restore drill counted the restored data yet. Run a new drill.',
   'wave9.reason.drillOverdue': 'The restore drill is overdue.',
+  'wave9.reason.drillCadenceMissing':
+    'No backup policy says how often a restore drill is due. Set a policy with a drill cadence.',
   'wave9.reason.drillFailed': 'The last restore drill failed.',
   'wave9.reason.lockNotProven': 'No repository lock is proven.',
   'wave9.reason.offlineKeyUnconfirmed': 'Nobody confirmed an offline copy of the key.',

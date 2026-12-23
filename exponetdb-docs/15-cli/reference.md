@@ -75,6 +75,7 @@ exit codes are in [`README.md`](./README.md).
 | [`cluster database retire`](#cluster-database-retire) | remote | plan | Plan retiring a registered database record that is no current placement (decommission its target first); the database itself is not touched. |
 | [`cluster retire`](#cluster-retire) | remote | plan | Plan retiring a cluster record with its endpoint and credential records (registry.md §4.4): only when no database is registered on it; nothing changes on the PostgreSQL cluster. |
 | [`cluster declare-tier`](#cluster-declare-tier) | remote | plan | Plan declaring the tier a cluster is meant for (OD-22): prod makes every database registered on it need production authority; nonprod leaves it to the environment. |
+| [`cluster adopt-agent`](#cluster-adopt-agent) | remote | plan | Plan handing an external cluster to the node agent of its server (one way). |
 | [`cluster declare-memory-limit`](#cluster-declare-memory-limit) | remote | plan | Plan declaring whether a cluster’s PostgreSQL runs under a memory limit (OD-68): without cgroup or overcommit, agents read no rows of its targets and people are warned. |
 | [`cluster database register`](#cluster-database-register) | remote | plan | Plan registering a database of a cluster. |
 | [`cluster credential submit`](#cluster-credential-submit) | remote | read | Open the Web App’s write-only form for a role’s password, then wait until the worker verified it. |
@@ -1308,6 +1309,28 @@ Runs: against the server; effect: plan; action: `registry.cluster.declare_tier.p
 |---|---|
 | `cluster` (required) | A cluster id. |
 | `--tier <prod\|nonprod>` | The declared tier. (required) |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
+### cluster adopt-agent
+
+Plan handing an external cluster to the node agent of its server (one way).
+
+Backups, configuration changes and other host work need an agent-managed cluster. The node must be enrolled and connected and report the confirmed system identifier exactly once. The cluster keeps its id, endpoints, credentials and databases; it never becomes external again, which --one-way acknowledges. Applying it needs a fresh re-authentication, and a second person’s approval unless the cluster is declared nonprod.
+
+```text
+exponetdb cluster adopt-agent <cluster> [flags]
+```
+
+Runs: against the server; effect: plan; action: `registry.cluster.adopt_agent.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `cluster` (required) | A cluster id. |
+| `--node <nod_…>` | The node to adopt with (needed when more than one reports the cluster). |
+| `--one-way` | Acknowledge that the cluster never becomes external again. (required) |
 | `--apply` | Apply the plan at once and wait until applied and verified. |
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
 | `--no-wait` | With --apply: return once the server accepted the operation. |
