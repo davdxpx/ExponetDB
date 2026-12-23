@@ -107,6 +107,9 @@ export async function readOperationalCounts(q: Queryable): Promise<OperationalCo
     `SELECT state, count(*)::int AS n FROM operations.operations
       WHERE lease_owner IS NOT NULL AND lease_expires_at < clock_timestamp()
         AND state IN ('queued', 'running', 'verifying', 'needs_reconciliation', 'needs_attention')
+        -- Given back on purpose between two slices: no worker is missing.
+        AND NOT EXISTS (SELECT 1 FROM operations.operation_slices s
+                         WHERE s.operation_id = operations.operation_id AND s.returned_at IS NOT NULL)
       GROUP BY state`,
   )
   const refreshFailed = await q.query(

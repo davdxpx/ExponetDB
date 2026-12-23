@@ -1,0 +1,18 @@
+schema: exponetdb.migration/v1
+id: 01MAHPSMX1WHKC8RT8AGXV2NE8
+name: operation-slices
+description: |
+  A long data change runs in slices (ADR-0049): between them its operation stays
+  running, but no worker holds it. One row per such operation says that the
+  worker gave it back on purpose and when it goes on, whether a person or the run
+  itself paused it, whether a person wants it stopped, and how far it is.
+  Additive: one table with its grants; no earlier object changes.
+dependsOn:
+  - 01MAH87Q2JKX0156FZZGN353N3
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

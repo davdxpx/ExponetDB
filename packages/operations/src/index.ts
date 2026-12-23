@@ -86,6 +86,7 @@ export {
   withdrawPlan,
 } from './plans.ts'
 export { type RecordedSetting, readPolicySettings, readRecordedSettings } from './settings.ts'
+export { openSliceRun, PAUSE_LIMIT_SECONDS, readSliceRun, type SliceRun } from './slices.ts'
 export {
   APPLY_OUTCOMES,
   type ApplyOutcome,

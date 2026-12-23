@@ -2,6 +2,7 @@ import type { Tx } from '@exponetdb/control-store'
 import type { JsonObject } from '@exponetdb/kernel'
 import type { ChangedBinding } from './errors.ts'
 import type { PlanRecord } from './plans.ts'
+import type { SliceRun } from './slices.ts'
 
 /**
  * Operation kinds ([operations-engine.md §2](../../../exponetdb-docs/02-control-plane/operations-engine.md#2-operation-kinds)).
@@ -12,7 +13,9 @@ import type { PlanRecord } from './plans.ts'
  *
  * Outcomes are reported, never inferred: `execute` says what it knows
  * (`unknown` when it cannot tell, for example after a lost connection), and
- * the engine never calls `execute` twice for one operation.
+ * the engine never calls `execute` twice for one operation. The one exception
+ * says so itself: an `execute` that ends with `continue` gave the worker back
+ * on purpose and is called again for its next slice (slices.ts).
  */
 export interface ExecutionContext {
   readonly plan: PlanRecord
@@ -42,6 +45,10 @@ export interface ExecutionContext {
    * that already ran.
    */
   readonly verificationRetry?: boolean
+  /** Set on every slice after the first: what the last one wrote down, and what a person asked for. */
+  readonly slice?: SliceRun
+  /** The worker process is about to stop: a kind that runs in slices ends this one soon. */
+  readonly stopping?: () => boolean
 }
 
 /**
@@ -59,9 +66,21 @@ export type ExecutionOutcome =
       readonly errorCode: string
       readonly detail?: JsonObject
     }
+  | Continue
+
+/** The end of a slice: the change is not finished, and the operation goes on later. */
+export interface Continue {
+  readonly outcome: 'continue'
+  /** How long it rests at least. */
+  readonly afterMs: number
+  /** For the next slice and for the screen; at most 8 KiB. */
+  readonly progress: JsonObject
+  /** Nothing went through for too long: it waits for a person. */
+  readonly pause?: boolean
+}
 
 /** Not applied, with the catalog code (and `detail.reason`) that says why. */
-export type NotApplied = Extract<ExecutionOutcome, object>
+export type NotApplied = Extract<ExecutionOutcome, { readonly outcome: 'not_applied' }>
 
 /** What reconciliation found; `unknown` needs a person. */
 export type ReconcileOutcome =

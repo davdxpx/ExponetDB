@@ -76,11 +76,17 @@ const ROWS = sql`SELECT migration_id, origin, name, checksum, checksum_provenanc
        to_char(reverted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS reverted_at, reverted_by_op
   FROM exponetdb.schema_migrations ORDER BY applied_seq`
 
+// A change in pieces repeats its start after every piece, up to 20,000 times (ADR-0049 §4): each
+// operation's last one says it all.
 const EVENTS = sql`SELECT event_seq::text AS seq,
        to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at,
        migration_id, operation_id, event, detail::text AS detail
-  FROM exponetdb.migration_events
- WHERE ($1::text IS NULL OR migration_id = $1) AND ($2::text IS NULL OR operation_id = $2)
+  FROM (SELECT e.*, e.event = 'nontx_started' AND e.detail ? 'pieces' AS piece,
+               max(e.event_seq) FILTER (WHERE e.event = 'nontx_started' AND e.detail ? 'pieces')
+                 OVER (PARTITION BY e.migration_id, e.operation_id) AS last_piece
+          FROM exponetdb.migration_events e
+         WHERE ($1::text IS NULL OR e.migration_id = $1) AND ($2::text IS NULL OR e.operation_id = $2)) e
+ WHERE NOT piece OR event_seq = last_piece
  ORDER BY event_seq`
 
 const VERIFICATIONS = sql`SELECT verification_id, migration_id, operation_id, verify_digest,

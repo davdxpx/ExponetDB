@@ -25,7 +25,9 @@ export function operationsLoop(
     'exdb_operations_loop_total',
     'Operations loop iterations by outcome.',
     {
-      outcome: { values: ['idle', 'waiting', 'lease_lost', 'start_failed', 'done', 'error'] },
+      outcome: {
+        values: ['idle', 'waiting', 'lease_lost', 'start_failed', 'continued', 'done', 'error'],
+      },
     },
   )
   let stopped = false
@@ -58,6 +60,7 @@ export function operationsLoop(
         kinds,
         clock: runtime.clock,
         admit,
+        stopping: () => stopped,
         // The step's outcome is already unknown, error or not recorded; this makes the cause visible.
         onStepError: ({ operationId, kind, step, error }) =>
           runtime.logger.warn('operations.step_threw', {

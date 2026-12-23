@@ -665,6 +665,34 @@ export class TargetSession {
     if (options.protocol === 'simple' && params.length > 0) {
       throw new TypeError('the simple protocol carries no parameters')
     }
+    const { rows } = await this.#send(statement, params, options)
+    return rows.map((r) => new TargetRow(r as Record<string, unknown>))
+  }
+
+  /**
+   * Runs an engine statement that changes rows, for example the `EXECUTE` of a reviewed prepared
+   * one, on a migrator session; how many rows the server says it changed.
+   */
+  async affected(statement: TrustedSql, timeoutMs: number): Promise<number> {
+    if (!isTrustedSql(statement)) {
+      throw new TypeError('only engine SQL (TrustedSql) runs on an engine path')
+    }
+    if (this.role !== 'migrator') {
+      throw new TypeError('rows are changed on a migrator session only')
+    }
+    if (!this.usable) {
+      throw new TargetError('TARGET_UNAVAILABLE', 'session_closed')
+    }
+    const { rowCount } = await this.#send(statement, [], { timeoutMs, lockPath: 'migration' })
+    if (rowCount === null) throw new TargetError('TARGET_SQL_ERROR', 'server_error')
+    return rowCount
+  }
+
+  async #send(
+    statement: TrustedSql,
+    params: readonly (string | number | boolean | null)[],
+    options: QueryOptions,
+  ): Promise<pg.QueryResult> {
     const deadline = options.timeoutMs ?? this.#limits.statementTimeoutMs + 1000
     try {
       const config = {
@@ -675,8 +703,7 @@ export class TargetSession {
         query_timeout: deadline,
         ...(options.protocol === 'simple' ? {} : { queryMode: 'extended' }),
       }
-      const result = (await this.#client.query(config as never)) as pg.QueryResult
-      return result.rows.map((r) => new TargetRow(r as Record<string, unknown>))
+      return (await this.#client.query(config as never)) as pg.QueryResult
     } catch (error) {
       const mapped = mapDriverError(
         error,

@@ -163,6 +163,22 @@ export {
   relationLinks,
   relationSizes,
 } from './migration-facts.ts'
+export {
+  type CutTable,
+  executePiece,
+  hasSmallestKey,
+  highestKey,
+  isPieceKey,
+  lockPiece,
+  type PieceKeyType,
+  type PieceLocks,
+  readTargetLoad,
+  setsUnique,
+  smallestKey,
+  type TargetLoad,
+  upperBound,
+  writersOf,
+} from './piece-run.ts'
 export { pieceTable } from './piece-table.ts'
 export {
   type ActivitySummary,
