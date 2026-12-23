@@ -8,6 +8,7 @@ import {
 import type { ControlStore } from '@exponetdb/control-store'
 import {
   dueDriftTargets,
+  maintainHistoryPartitions,
   maintainSamplePartitions,
   maintainStatementPartitions,
   RegistrationSnapshotStore,
@@ -16,7 +17,9 @@ import {
   recordMigrationFinding,
   rollupStatements,
   runDriftCheck,
+  sampleActivity,
   sampleStatements,
+  sampleStorage,
   sampleTarget,
   statementTargets,
   targetsToSample,
@@ -44,6 +47,7 @@ import {
   type RegistryPolicyContext,
   registryKinds,
   suspendForIdentityMismatch,
+  type TargetRecord,
   verifyPendingCredentials,
 } from '@exponetdb/registry'
 import type { Keyring } from '@exponetdb/secrets'
@@ -217,6 +221,10 @@ export interface ObservationTasks {
   rollupStatements(): Promise<string | undefined>
   /** Statement delta partitions ahead and expired ones dropped (30 days by default, 7 to 90). */
   statementPartitions(): Promise<string | undefined>
+  /** One activity sample (connections, locks) of every active, suspended or observed target (performance.md §7). */
+  sampleActivity(): Promise<string | undefined>
+  /** One storage sample (tables, indexes) of the same targets; both keep the partitions in order first. */
+  sampleStorage(): Promise<string | undefined>
   /** OD-73: the system's own catalog refresh of every cluster with an observed repository. */
   refreshBackupCatalogs(): Promise<string | undefined>
 }
@@ -303,6 +311,35 @@ export function observationTasks(
   const operations = connectorFor(rt, 'worker', { breaker: true })
   const probes = connectorFor(rt, 'worker', { breaker: false })
   const deps = { store: rt.store, connector: operations, installationId: rt.installationId }
+  /**
+   * One sample of every target, at most four at a time. A target that cannot be read is recorded
+   * as a failed sample; only a failure to record is an error here, and it never stops the others.
+   */
+  const eachTarget = async (
+    event: string,
+    failure: string,
+    sample: (target: TargetRecord) => Promise<unknown>,
+  ): Promise<string | undefined> => {
+    const ids = await statementTargets(rt.store)
+    const limit = Math.max(1, Math.min(4, options.sampleConcurrency ?? 4))
+    let next = 0
+    let failed = 0
+    const worker = async () => {
+      for (;;) {
+        const id = ids[next++]
+        if (id === undefined) return
+        const target = await findTarget(rt.store, id)
+        if (target === undefined) continue
+        await sample(target).catch((error: unknown) => {
+          failed++
+          logger.warn(event, { targetId: id, ...describeError(error) })
+        })
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(limit, ids.length) }, worker))
+    if (failed > 0) throw new TaskFailure(failure)
+    return ids.length === 0 ? 'no_targets' : undefined
+  }
   return {
     async verifyCredentials() {
       // A credential a rotation set through the node is the rotation's to
@@ -424,29 +461,23 @@ export function observationTasks(
       return undefined
     },
     async sampleStatements() {
-      const ids = await statementTargets(rt.store)
       // Today's and tomorrow's delta partitions exist before any sample writes into them.
       await maintainStatementPartitions(rt.store, options.statementRetentionDays ?? 30)
-      const limit = Math.max(1, Math.min(4, options.sampleConcurrency ?? 4))
-      let next = 0
-      let failed = 0
-      const worker = async () => {
-        for (;;) {
-          const id = ids[next++]
-          if (id === undefined) return
-          const target = await findTarget(rt.store, id)
-          if (target === undefined) continue
-          // A target that cannot be read is recorded as a failed sample; only a failure to
-          // record is an error here, and it never stops the other targets.
-          await sampleStatements(deps, target).catch((error: unknown) => {
-            failed++
-            logger.warn('statements.sample_failed', { targetId: id, ...describeError(error) })
-          })
-        }
-      }
-      await Promise.all(Array.from({ length: Math.min(limit, ids.length) }, worker))
-      if (failed > 0) throw new TaskFailure('statement_samples_unrecorded')
-      return ids.length === 0 ? 'no_targets' : undefined
+      return eachTarget('statements.sample_failed', 'statement_samples_unrecorded', (target) =>
+        sampleStatements(deps, target),
+      )
+    },
+    async sampleActivity() {
+      await maintainHistoryPartitions(rt.store)
+      return eachTarget('activity.sample_failed', 'activity_samples_unrecorded', (target) =>
+        sampleActivity(deps, target),
+      )
+    },
+    async sampleStorage() {
+      await maintainHistoryPartitions(rt.store)
+      return eachTarget('storage.sample_failed', 'storage_samples_unrecorded', (target) =>
+        sampleStorage(deps, target),
+      )
     },
     async rollupStatements() {
       await rollupStatements(rt.store, 3)

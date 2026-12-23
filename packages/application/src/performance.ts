@@ -2,8 +2,11 @@ import { appendAuditEvent } from '@exponetdb/audit'
 import { AuthError } from '@exponetdb/auth'
 import type { Finding, OperationView, PlanView } from '@exponetdb/contracts'
 import {
+  type ActivityHistory,
+  type ActivityRange,
   type AdvisorCategory,
   type AdvisorRun,
+  activityHistory,
   type FindingSummary,
   findingSummary,
   listClusterFindings,
@@ -17,11 +20,16 @@ import {
   type StatementAdviceRequest,
   type StatementHistory,
   type StatementHistoryRequest,
+  type StorageHistory,
+  type StorageRange,
   statementAdvice,
   statementHistory,
+  storageHistory,
+  type TableHistory,
   type TableStats,
   type TableStatsRequest,
   type TerminateCondition,
+  tableHistory,
   tableStats,
 } from '@exponetdb/diagnostics'
 import {
@@ -164,6 +172,39 @@ export class PerformanceUseCases {
   ): Promise<StatementAdvice> {
     const target = await this.#target('query_stats.list', caller, ref)
     return statementAdvice(this.#services().observation, target, request, this.#h.clock.nowMs())
+  }
+
+  /** Connections and locks over time: counts of what `session.list` shows, so the same action. */
+  async activityHistory(
+    caller: CallerLike,
+    ref: string,
+    range: ActivityRange | undefined,
+  ): Promise<ActivityHistory> {
+    const target = await this.#target('session.list', caller, ref)
+    return activityHistory(this.#h.store, target, { range }, this.#h.clock.nowMs())
+  }
+
+  /** Growth over time: what `table_stats.list` shows, day by day. */
+  async storageHistory(
+    caller: CallerLike,
+    ref: string,
+    range: StorageRange | undefined,
+  ): Promise<StorageHistory> {
+    const target = await this.#target('table_stats.list', caller, ref)
+    return storageHistory(this.#h.store, target, { range }, this.#h.clock.nowMs())
+  }
+
+  async tableHistory(
+    caller: CallerLike,
+    ref: string,
+    request: {
+      readonly schema: string
+      readonly table: string
+      readonly range: StorageRange | undefined
+    },
+  ): Promise<TableHistory> {
+    const target = await this.#target('table_stats.list', caller, ref)
+    return tableHistory(this.#h.store, target, request, this.#h.clock.nowMs())
   }
 
   /** `table_stats.list`: table and index statistics, read live. */

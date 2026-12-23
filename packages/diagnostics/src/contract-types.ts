@@ -1,4 +1,5 @@
 import type {
+  ActivityHistorySchema,
   AdvisorRunSchema,
   ConnectionCancelRequestSchema,
   ConnectionTerminateRequestSchema,
@@ -6,6 +7,8 @@ import type {
   QueryStatsSchema,
   StatementAdviceSchema,
   StatementHistorySchema,
+  StorageHistorySchema,
+  TableHistorySchema,
   TableStatsSchema,
 } from '@exponetdb/contracts'
 
@@ -16,6 +19,9 @@ import type {
 export type QueryStats = ReturnType<typeof QueryStatsSchema.parse>
 export type StatementAdvice = ReturnType<typeof StatementAdviceSchema.parse>
 export type StatementHistory = ReturnType<typeof StatementHistorySchema.parse>
+export type ActivityHistory = ReturnType<typeof ActivityHistorySchema.parse>
+export type StorageHistory = ReturnType<typeof StorageHistorySchema.parse>
+export type TableHistory = ReturnType<typeof TableHistorySchema.parse>
 export type TableStats = ReturnType<typeof TableStatsSchema.parse>
 export type AdvisorRun = ReturnType<typeof AdvisorRunSchema.parse>
 export type FindingSummary = ReturnType<typeof FindingSummarySchema.parse>

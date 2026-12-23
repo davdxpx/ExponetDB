@@ -919,6 +919,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M96G9ST4PVC4CPVXT2PFJSH8',
         // Maturation round 2, UXT-5 N2 (2026-12-06): a rejection keeps its reason.
         '01M969TV2ZSQF76DTK1NA6PF2X',
+        // The history of activity and growth.
+        '01MAGQGQJSWR2F9KKC4CTSXXH2',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')
