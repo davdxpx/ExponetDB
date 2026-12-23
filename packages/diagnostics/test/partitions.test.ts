@@ -9,6 +9,7 @@ import {
 import { describe, expect, it } from 'vitest'
 import { newPartitions } from '../src/index.ts'
 import {
+  mixedPartitions,
   type ObjectRef,
   unknownPartitions,
   withoutPartitions,
@@ -278,5 +279,34 @@ describe('new partitions', () => {
     expect(names(both, [...both, partition('p2', two), at('p2')])).toEqual([])
     const open = { partitionBound: 'FOR VALUES FROM (MINVALUE) TO (5)' }
     expect(names(base, [...base, partition('p2', open), at('p2')])).toEqual([])
+  })
+
+  it('knows when a migration may have moved a change made by hand to another partition', () => {
+    const doc = (...entries: CanonicalEntry[]) => makeDocument(header, entries)
+    const known = [...base, partition('p2')]
+    const byHand = [parent(), partition('p1', { acl: 'x' }), at('p1'), partition('p2')]
+    const bound = (name: string, of: string, over: Record<string, unknown> = {}) =>
+      partition(name, { partitionBound: partition(of).attributes['partitionBound'], ...over })
+    const mixed = (after: CanonicalEntry[], unsure: ObjectRef[] = [], before = byHand) =>
+      mixedPartitions(doc(...known), doc(...before), doc(...after), unsure)
+    // Renamed, and the names of two swapped.
+    expect(mixed([parent(), bound('old', 'p1', { acl: 'x' }), partition('p2')])).toBe(true)
+    expect(mixed([parent(), bound('p2', 'p1', { acl: 'x' }), bound('p1', 'p2')])).toBe(true)
+    // Dropped, left alone, or another one renamed.
+    expect(mixed([parent(), partition('p2')])).toBe(false)
+    expect(mixed([...byHand, partition('p3')])).toBe(false)
+    expect(mixed([parent(), partition('p1', { acl: 'x' }), at('p1'), bound('p9', 'p2')])).toBe(
+      false,
+    )
+    // What an earlier migration already mixed up counts as changed by hand.
+    const renamed = [parent(), bound('old', 'p1'), partition('p2')]
+    expect(mixed(renamed, [], known)).toBe(false)
+    expect(mixed(renamed, [index('p1', 'a_idx', 'x')], known)).toBe(true)
+  })
+
+  it('touches the table an unsure index was on, also when its name is used elsewhere', () => {
+    const elsewhere = [...base, index('events', 'a_idx', 'CREATE INDEX a_idx ON public.x USING a')]
+    const now = [...elsewhere, partition('p2'), at('p2')]
+    expect(names(elsewhere, now, [index('p1', 'a_idx', 'x')])).toEqual([])
   })
 })

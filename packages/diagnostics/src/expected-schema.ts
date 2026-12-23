@@ -10,6 +10,7 @@ import {
 import type { TargetRecord } from '@exponetdb/registry'
 import { loadDocument } from './documents.ts'
 import {
+  mixedPartitions,
   type ObjectRef,
   unknownPartitions,
   withoutPartitions,
@@ -306,25 +307,6 @@ export function sameValue(a: JsonValue | undefined, b: JsonValue | undefined): b
   return x.ok && y.ok && x.value === y.value
 }
 
-/**
- * `refs` with the table of an index only when the run left that table where it
- * was; of a table that the run removed or renamed, nobody can say what became
- * of the index.
- */
-function placed(refs: readonly ObjectRef[], after: CanonicalDocument): readonly ObjectRef[] {
-  if (refs.length === 0) return refs
-  const tables = new Set(
-    after.entries.filter((e) => e.class === 'table').map((e) => JSON.stringify(e.key)),
-  )
-  return refs.map(({ class: kind, key, attributes }) =>
-    kind === 'index' &&
-    attributes !== undefined &&
-    tables.has(JSON.stringify(attributes['table'] ?? null))
-      ? { class: kind, key, attributes }
-      : { class: kind, key },
-  )
-}
-
 /** The most runs one check carries the expected schema over; each needs two documents. */
 export const MAX_RUNS = 20
 
@@ -341,6 +323,8 @@ export interface ExpectedDocument {
   readonly whole: boolean
   /** The objects of which that is so, although the rest is known. */
   readonly conflicts: readonly ObjectRef[]
+  /** false: an expected partition may hold a change made by hand under a new name ({@link mixedPartitions}). */
+  readonly patterns: boolean
 }
 
 /**
@@ -368,6 +352,7 @@ export async function expectedDocument(
     !chain.unknown
   let conflicts: readonly ObjectRef[] = []
   const moved: ObjectRef[] = []
+  let lost = false
   for (const run of chain.behind.slice(0, MAX_RUNS)) {
     const known = run.filter((s) => stored.has(s.fingerprint))
     const from = known[0]
@@ -382,19 +367,25 @@ export async function expectedDocument(
     }
     // A partition an application added before the run is no deviation (`partitions.ts`): what the
     // run did to it is carried like what it did to the partition's siblings.
-    const adopted = withPartitions(document, before, [...conflicts, ...moved])
+    const adopted = lost
+      ? { document, partitions: [] }
+      : withPartitions(document, before, [...conflicts, ...moved])
     const carried = carryForward(adopted.document, before, after, new Set(conflicts.map(entryId)))
-    moved.push(...placed(carried.moved, after))
-    conflicts = [
-      ...conflicts.filter((c) => !carried.gone.has(entryId(c))),
-      ...placed(carried.conflicts, after),
-    ]
+    moved.push(...carried.moved)
+    conflicts = [...conflicts.filter((c) => !carried.gone.has(entryId(c))), ...carried.conflicts]
+    lost ||= mixedPartitions(adopted.document, before, after, [...conflicts, ...moved])
     document = withoutPartitions(carried.document, [
       ...adopted.partitions,
       ...unknownPartitions(adopted.document, before),
     ])
   }
-  return { document, fingerprint: start.fingerprint, whole, conflicts: [...conflicts, ...moved] }
+  return {
+    document,
+    fingerprint: start.fingerprint,
+    whole,
+    conflicts: [...conflicts, ...moved],
+    patterns: !lost,
+  }
 }
 
 /**

@@ -440,8 +440,11 @@ refused as `drift_open`, and added its own objects to the findings.
     and one with a policy whose text names the partition.
   - A range that ends in a far year (`TO ('9999-01-01')`) takes all later rows like an open one, and
     is not told apart from any other range.
-  - One that was a deviation when a migration changed it stays one until a person accepts it, also
-    when the migration made it like its siblings: that holds for every object changed by hand.
+  - When a migration changes an object of the partition that already deviated, nobody can tell
+    the two changes apart, and the partition stays a deviation until a person accepts it. That holds
+    for every object changed by hand.
+  - When a migration renames, detaches or replaces a table that was changed by hand, and partitions
+    are new after it, no partition is a pattern any longer until a person accepts the schema.
   - Each of them leaves a gap in the chain of migrations above; after 20 such gaps the expected
     schema is not known completely until a person accepts the drift.
 - The check computes this on each run and stores no baseline (`serve` runs

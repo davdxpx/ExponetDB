@@ -56,7 +56,7 @@ import {
   originText,
   storeTime,
 } from './origin.ts'
-import { type NewPartition, newPartitions } from './partitions.ts'
+import { type NewPartition, namesTable, newPartitions, statisticsTable } from './partitions.ts'
 import { observeSchema, persistSnapshot, type SnapshotDeps, scopeOfHeader } from './snapshots.ts'
 
 /**
@@ -372,6 +372,9 @@ function findingDetails(
     class: item.entry.class,
     key: item.entry.key.slice(0, 8).map((k) => clip(k, 256)),
     ...(item.entry.class === 'index' ? { table: item.entry.attributes['table'] ?? null } : {}),
+    ...(item.entry.class === 'statistics'
+      ? { table: clip(statisticsTable(item.entry) ?? '', 512) }
+      : {}),
     object: objectLabel(item.entry),
     attributes: keptAttributes(item.attributes),
     securityRelevant: item.securityRelevant,
@@ -554,7 +557,7 @@ export async function runDriftCheck(
     if (!(error instanceof DocumentCorrupt)) throw error
     return failedCheck(expectedState(chain).fingerprint, 'INTERNAL')
   }
-  const { fingerprint: compared, whole, conflicts } = expected
+  const { fingerprint: compared, whole, conflicts, patterns } = expected
   const diff = diffDocuments(expected.document, snapshot.document)
   const matched = diff.matched
   // Not all of the expected schema is known: a deviation could be there that nobody can name.
@@ -578,12 +581,20 @@ export async function runDriftCheck(
       snapshot,
     )
   }
-  const partitions = newPartitions(expected.document, snapshot.document, diff, conflicts)
+  const partitions = patterns
+    ? newPartitions(expected.document, snapshot.document, diff, conflicts)
+    : []
   const covered = new Set(partitions.flatMap((p) => [...p.covers]))
   const calm = new Set(diff.added.filter((e) => covered.has(entryId(e))).map(objectKey))
   const calmTables = new Set(partitions.map((p) => JSON.stringify(p.table.key)))
   // Something was added to such a partition, and is gone now that it is proven.
   const ofCalmTable = ({ class: kind, key, table }: JsonObject): boolean => {
+    if (kind === 'statistics') {
+      return (
+        typeof table === 'string' &&
+        partitions.some((p) => namesTable(table, [p.table.key[0] ?? '', p.table.key[1] ?? '']))
+      )
+    }
     const owner = kind === 'index' ? table : Array.isArray(key) ? key.slice(0, 2) : undefined
     return (
       ['column', 'constraint', 'trigger', 'policy', 'rule', 'index'].includes(String(kind)) &&

@@ -306,10 +306,12 @@ export function newPartitions(
     const ids = new Map(unsure.map((entry) => [entryId(entry), entry]))
     const seen = [...expected.entries, ...current.entries].filter((e) => ids.has(entryId(e)))
     touch(seen)
-    for (const entry of seen) ids.delete(entryId(entry))
-    for (const entry of ids.values()) {
+    const there = new Set(seen.map(entryId))
+    for (const [id, entry] of ids) {
+      // Its own table, also when another table has an object of that name now.
       const relation = relationOf({ attributes: {}, ...entry } as CanonicalEntry)
       if (relation !== undefined) touched.add(idOf(relation))
+      else if (there.has(id)) continue
       // Its key does not name the table, and nothing else does any more.
       else if (entry.class === 'index' || entry.class === 'statistics') return []
     }
@@ -455,3 +457,61 @@ export function unknownPartitions(
     )
     .map((e) => relationOf(e) as RelationName)
 }
+
+/** What tells one partitioned table or partition from another besides its name. */
+const placeOf = (entry: CanonicalEntry): string =>
+  JSON.stringify([
+    entry.key,
+    entry.attributes['partitionBound'] ?? null,
+    entry.attributes['partitioned'] ?? null,
+    textOf((entry.attributes['parents'] ?? null) as JsonValue) ?? null,
+  ])
+
+/**
+ * Whether a migration may have given a table that was changed by hand another
+ * name or place among the partitions: such a table was there before and is not
+ * where it was any more, and a partition is there afterwards that was not. The
+ * new one can then hold the change made by hand and look expected, so no
+ * partition is a pattern any longer, until a person accepts the schema.
+ */
+export function mixedPartitions(
+  document: CanonicalDocument,
+  before: CanonicalDocument,
+  after: CanonicalDocument,
+  unsure: readonly ObjectRef[],
+): boolean {
+  const tables = (entries: readonly CanonicalEntry[]) => entries.filter((e) => e.class === 'table')
+  const [was, is] = [tables(before.entries), tables(after.entries)]
+  const [old, now] = [new Set(was.map(placeOf)), new Set(is.map(placeOf))]
+  const inside = (e: CanonicalEntry) =>
+    typeof e.attributes['partitionBound'] === 'string' || e.attributes['partitioned'] === true
+  if (!is.some((e) => inside(e) && !old.has(placeOf(e)))) return false
+  const away = was.filter((e) => !now.has(placeOf(e)))
+  if (away.length === 0) return false
+  const diff = diffDocuments(document, before)
+  const changed = [
+    ...diff.added,
+    ...diff.removed,
+    ...diff.changed.flatMap((c) => [c.before, c.after]),
+    ...unsure.map((entry) => ({ attributes: {}, ...entry }) as CanonicalEntry),
+  ]
+  const byHand = new Set(
+    changed.flatMap((e) => [relationOf(e), referenced(e)]).flatMap((r) => (r ? [idOf(r)] : [])),
+  )
+  const statistics = statisticsOf(
+    changed,
+    away.map((e) => relationOf(e) as RelationName),
+  )
+  for (const relation of statistics.values()) byHand.add(idOf(relation))
+  return away.some((e) => byHand.has(idOf(relationOf(e) as RelationName)))
+}
+
+/** The table that the definition of extended statistics names, as text. */
+export function statisticsTable(entry: CanonicalEntry): string | null {
+  const text = entry.attributes['definition']
+  return typeof text === 'string' ? text.slice(text.lastIndexOf(' FROM ') + ' FROM '.length) : null
+}
+
+/** Whether `text` names `relation`, as {@link statisticsTable} gives it. */
+export const namesTable = (text: string, relation: RelationName): boolean =>
+  qualified(relation).includes(text)

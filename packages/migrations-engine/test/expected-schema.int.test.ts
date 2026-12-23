@@ -1430,4 +1430,19 @@ describe('partitions an application adds between migrations', () => {
     await byHand(t, 'DROP TABLE public.log_rest')
     expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0 })
   })
+
+  it('follow no partition that was changed by hand and then renamed by a migration', async () => {
+    const t = await w.registerTarget('exp-parts-renamed', 'nonprod')
+    await apply(t, 'log', { up: START.replace(`${part(2)};\n`, '') })
+    await byHand(t, 'GRANT SELECT ON public.log_1 TO pg_monitor')
+    await apply(t, 'renamed', {
+      breaking: true,
+      up: 'CREATE TABLE public.renamed (id int);\nALTER TABLE public.log_1 RENAME TO log_old;\n',
+    })
+    await add(t, 5)
+    await byHand(t, 'GRANT SELECT ON public.log_5 TO pg_monitor')
+    const r = await check(t)
+    expect(r.partitions).toEqual([])
+    expect(drifted(r)).toContain('public.log_5')
+  })
 })
