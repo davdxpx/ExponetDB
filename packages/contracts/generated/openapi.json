@@ -8581,12 +8581,13 @@
         "type": "object"
       },
       "DbAccessLimit": {
-        "description": "policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.",
+        "description": "policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a change through a view, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table, and no row policy of it may apply; system_catalogs_not_covered: grants on the tables of PostgreSQL itself (pg_catalog, information_schema) are not part of the answer; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.",
         "enum": [
           "policy_text_not_judged",
           "code_not_read",
           "connection_rules_not_read",
           "indirect_changes_not_followed",
+          "system_catalogs_not_covered",
           "schemas_not_covered",
           "list_incomplete"
         ],
@@ -8747,6 +8748,30 @@
             "type": "string",
             "x-untrusted": true
           },
+          "oneStepFromStandingOut": {
+            "description": "Those of canGrantItself and canSetPasswordOf that stand out themselves, switching included: one statement away.",
+            "properties": {
+              "names": {
+                "items": {
+                  "description": "Role.",
+                  "maxLength": 63,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "names"
+            ],
+            "type": "object"
+          },
           "reads": {
             "description": "Relations it may read at least one column of, switching included.",
             "maximum": 9007199254740991,
@@ -8760,13 +8785,13 @@
             "type": "integer"
           },
           "readsPastPoliciesElsewhere": {
-            "description": "Further tables with row level security of which it reads rows that no policy of the table holds back, through a view, a copy, a parent table or a partition.",
+            "description": "Further tables with row level security of which it reads rows that no policy of the table holds back, through a view, a copy, a parent table, a partition or a table that shares a child with it.",
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "standouts": {
-            "description": "What reaches past the ordinary checks, the furthest first; empty: nothing.",
+            "description": "What reaches past the ordinary checks, the furthest first; empty: none of these kinds, which says nothing about what else the role reaches.",
             "items": {
               "$ref": "#/components/schemas/DbAccessStandout"
             },
@@ -8781,6 +8806,7 @@
           "canSwitchTo",
           "canGrantItself",
           "canSetPasswordOf",
+          "oneStepFromStandingOut",
           "reads",
           "changes",
           "readsPastPolicies",
@@ -25059,11 +25085,16 @@
                       "maxLength": 63,
                       "type": "string",
                       "x-untrusted": true
+                    },
+                    "usableByName": {
+                      "description": "The role holds USAGE on the schema as itself or as a role it can take on; it can combine this with a privilege that another of its roles holds.",
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "role",
                     "login",
+                    "usableByName",
                     "asItself",
                     "bySwitching"
                   ],
@@ -25091,6 +25122,110 @@
               "x-untrusted": true
             },
             "type": "array"
+          },
+          "sharesChildren": {
+            "description": "Tables that inherit nothing from this one but have a child in common with it, at most 100: a query of one shows the rows of that child with its own privileges and policies only.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "table",
+                        "partitioned_table",
+                        "foreign_table",
+                        "view",
+                        "materialized_view"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "Relation name.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "readers": {
+                      "description": "Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.",
+                      "properties": {
+                        "names": {
+                          "items": {
+                            "description": "Role.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "names"
+                      ],
+                      "type": "object"
+                    },
+                    "rowSecurity": {
+                      "type": "boolean"
+                    },
+                    "schema": {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "writers": {
+                      "description": "Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.",
+                      "properties": {
+                        "names": {
+                          "items": {
+                            "description": "Role.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "names"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "name",
+                    "kind",
+                    "rowSecurity",
+                    "readers",
+                    "writers"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
           },
           "source": {
             "description": "live, sampled, cached, agent_reported or inferred.",
@@ -25134,7 +25269,7 @@
                       "x-untrusted": true
                     },
                     "on": {
-                      "description": "What the view reads: this relation, or a parent or partition of it.",
+                      "description": "What the view reads: this relation, or a parent, a partition or a table that shares a child with it.",
                       "properties": {
                         "kind": {
                           "enum": [
@@ -25338,6 +25473,7 @@
           "roles",
           "views",
           "parents",
+          "sharesChildren",
           "children",
           "functions"
         ],
@@ -27051,7 +27187,7 @@
                       "type": "string"
                     },
                     "leadsPast": {
-                      "description": "Other tables with row level security of which this relation shows the role rows that no policy of that table holds back; at most 20.",
+                      "description": "Other tables with row level security whose rows this relation can show the role without any policy of that table applying; its own policies may still hold rows back. At most 20.",
                       "properties": {
                         "items": {
                           "items": {
@@ -27100,12 +27236,17 @@
                       "maxLength": 63,
                       "type": "string",
                       "x-untrusted": true
+                    },
+                    "usableByName": {
+                      "description": "The role holds USAGE on the schema as itself or as a role it can take on; it can combine this with a privilege that another of its roles holds.",
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "schema",
                     "name",
                     "kind",
+                    "usableByName",
                     "asItself",
                     "bySwitching",
                     "leadsPast"

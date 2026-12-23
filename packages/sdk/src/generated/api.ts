@@ -1259,7 +1259,7 @@ export type DbAccessBySwitch = {
   readonly role: string
 }
 
-export type DbAccessLimit = "policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "schemas_not_covered" | "list_incomplete"
+export type DbAccessLimit = "policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "system_catalogs_not_covered" | "schemas_not_covered" | "list_incomplete"
 
 export type DbAccessReach = {
   readonly columnPrivileges: ReadonlyArray<{
@@ -1290,6 +1290,10 @@ export type DbAccessRole = {
   readonly connect: boolean
   readonly login: boolean
   readonly name: string
+  readonly oneStepFromStandingOut: {
+    readonly names: readonly string[]
+    readonly total: number
+  }
   readonly reads: number
   readonly readsPastPolicies: number
   readonly readsPastPoliciesElsewhere: number
@@ -3526,10 +3530,28 @@ export type RelationAccess = {
       }
       readonly login: boolean
       readonly role: string
+      readonly usableByName: boolean
     }>
     readonly total: number
   }
   readonly schemasNotCovered: readonly string[]
+  readonly sharesChildren: {
+    readonly items: ReadonlyArray<{
+      readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
+      readonly name: string
+      readonly readers: {
+        readonly names: readonly string[]
+        readonly total: number
+      }
+      readonly rowSecurity: boolean
+      readonly schema: string
+      readonly writers: {
+        readonly names: readonly string[]
+        readonly total: number
+      }
+    }>
+    readonly total: number
+  }
   readonly source: string
   readonly targetId: string
   readonly views: {
@@ -3840,6 +3862,7 @@ export type RoleAccess = {
       }
       readonly name: string
       readonly schema: string
+      readonly usableByName: boolean
     }>
     readonly total: number
   }

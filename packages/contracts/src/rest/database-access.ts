@@ -29,6 +29,7 @@ export const DB_ACCESS_LIMITS = [
   'code_not_read',
   'connection_rules_not_read',
   'indirect_changes_not_followed',
+  'system_catalogs_not_covered',
   'schemas_not_covered',
   'list_incomplete',
 ] as const
@@ -36,7 +37,7 @@ export const DB_ACCESS_LIMITS = [
 export const DbAccessLimitSchema = z.enum(DB_ACCESS_LIMITS).meta({
   id: 'DbAccessLimit',
   description:
-    'policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.',
+    'policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a change through a view, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table, and no row policy of it may apply; system_catalogs_not_covered: grants on the tables of PostgreSQL itself (pg_catalog, information_schema) are not part of the answer; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.',
 })
 
 export const RELATION_PRIVILEGES = [
@@ -149,6 +150,10 @@ export const DbAccessBySwitchSchema = z
   })
 
 const reaches = {
+  usableByName: z.boolean().meta({
+    description:
+      'The role holds USAGE on the schema as itself or as a role it can take on; it can combine this with a privilege that another of its roles holds.',
+  }),
   asItself: DbAccessReachSchema.nullable().meta({
     description: 'null: nothing as itself.',
   }),
@@ -193,7 +198,8 @@ export const DbAccessRoleSchema = z
       description: 'The role holds CONNECT on this database, and the database allows connections.',
     }),
     standouts: z.array(DbAccessStandoutSchema).meta({
-      description: 'What reaches past the ordinary checks, the furthest first; empty: nothing.',
+      description:
+        'What reaches past the ordinary checks, the furthest first; empty: none of these kinds, which says nothing about what else the role reaches.',
     }),
     canSwitchTo: roleNames,
     canGrantItself: roleNames.meta({
@@ -203,6 +209,10 @@ export const DbAccessRoleSchema = z
     canSetPasswordOf: roleNames.meta({
       description:
         'Roles it cannot take on today and whose password it may set (CREATEROLE with the ADMIN option), so that it can log in as them.',
+    }),
+    oneStepFromStandingOut: roleNames.meta({
+      description:
+        'Those of canGrantItself and canSetPasswordOf that stand out themselves, switching included: one statement away.',
     }),
     reads: count.meta({
       description: 'Relations it may read at least one column of, switching included.',
@@ -216,7 +226,7 @@ export const DbAccessRoleSchema = z
     }),
     readsPastPoliciesElsewhere: count.meta({
       description:
-        'Further tables with row level security of which it reads rows that no policy of the table holds back, through a view, a copy, a parent table or a partition.',
+        'Further tables with row level security of which it reads rows that no policy of the table holds back, through a view, a copy, a parent table, a partition or a table that shares a child with it.',
     }),
   })
   .meta({ id: 'DbAccessRole' })
@@ -260,7 +270,7 @@ export const RoleAccessSchema = z
               })
               .meta({
                 description:
-                  'Other tables with row level security of which this relation shows the role rows that no policy of that table holds back; at most 20.',
+                  'Other tables with row level security whose rows this relation can show the role without any policy of that table applying; its own policies may still hold rows back. At most 20.',
               }),
           }),
         ),
@@ -344,7 +354,8 @@ export const RelationAccessSchema = z
           z.object({
             ...ref,
             on: z.object(ref).meta({
-              description: 'What the view reads: this relation, or a parent or partition of it.',
+              description:
+                'What the view reads: this relation, or a parent, a partition or a table that shares a child with it.',
             }),
             runsAs: z.enum(['owner', 'caller', 'copy']).meta({
               description:
@@ -373,6 +384,10 @@ export const RelationAccessSchema = z
     parents: relatives.meta({
       description:
         'Tables this one is a partition or an inheritance child of, at most 100: a query of the parent reaches these rows with the privileges and policies of the parent only.',
+    }),
+    sharesChildren: relatives.meta({
+      description:
+        'Tables that inherit nothing from this one but have a child in common with it, at most 100: a query of one shows the rows of that child with its own privileges and policies only.',
     }),
     children: relatives.meta({
       description:

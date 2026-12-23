@@ -3,7 +3,6 @@ import type {
   DbAccessLimit,
   DbAccessRole,
   RelationAccess,
-  RelationPrivilege,
   RoleAccess,
 } from '@exponetdb/contracts'
 import { brand, type TargetRecord } from '@exponetdb/registry'
@@ -15,20 +14,13 @@ import { projectScope, type SnapshotDeps } from '../snapshots.ts'
 import {
   type AccessFacts,
   type Acl,
+  type FunctionFact,
   PUBLIC_OID,
   type RelationFact,
   type RoleFact,
   readAccessFacts,
 } from './facts.ts'
-import {
-  AccessResolver,
-  hasPolicies,
-  holdsOne,
-  READS,
-  type Reaches,
-  rank,
-  WRITES,
-} from './resolve.ts'
+import { AccessResolver, covers, hasPolicies, holdsOne, READS, rank, WRITES } from './resolve.ts'
 import { Ways } from './ways.ts'
 import { Work } from './work.ts'
 
@@ -43,6 +35,11 @@ export interface AccessRead {
   readonly observedAt: string
 }
 
+type Reaches = Pick<
+  RelationAccess['roles']['items'][number],
+  'usableByName' | 'asItself' | 'bySwitching'
+>
+
 /** The target an answer is about. */
 type AnswerFor = Pick<TargetRecord, 'targetId'>
 
@@ -53,10 +50,11 @@ export async function readDatabaseAccess(
   const scope = await projectScope(deps.store, target)
   const facts = await onObserver(deps, target, 'access', (session) =>
     session.readOnly((tx) =>
-      readAccessFacts(tx, {
-        include: scope.includeSchemas ?? null,
-        exclude: scope.excludeSchemas ?? [],
-      }),
+      readAccessFacts(
+        tx,
+        { include: scope.includeSchemas ?? null, exclude: scope.excludeSchemas ?? [] },
+        new Work(),
+      ),
     ),
   )
   return { facts, observedAt: new Date().toISOString() }
@@ -81,6 +79,8 @@ export const ROLES_SHOWN = 500
 export const SWITCHES_SHOWN = 20
 export const WAYS_SHOWN = 100
 export const LEADS_SHOWN = 20
+/** Pairs of a role and a kind of relation one calculation may hold: 200 roles that each see 20,000 of them. */
+const LOOKS_KEPT = 4_000_000
 
 function head(target: AnswerFor, { facts, observedAt }: AccessRead) {
   const limits: DbAccessLimit[] = [
@@ -88,6 +88,7 @@ function head(target: AnswerFor, { facts, observedAt }: AccessRead) {
     'code_not_read',
     'connection_rules_not_read',
     'indirect_changes_not_followed',
+    'system_catalogs_not_covered',
   ]
   if (facts.excludedSchemas.length > 0) limits.push('schemas_not_covered')
   if (!facts.complete) limits.push('list_incomplete')
@@ -112,16 +113,6 @@ const nameList = (roles: readonly RoleFact[]) => ({
   names: roles.slice(0, NAMES_SHOWN).map((r) => r.name),
 })
 
-const reachesView = (r: Reaches) => ({
-  asItself: r.asItself,
-  bySwitching: {
-    total: r.bySwitching.length,
-    items: r.bySwitching
-      .slice(0, SWITCHES_SHOWN)
-      .map((s) => ({ role: s.role.name, reach: s.reach })),
-  },
-})
-
 const aclKey = (acl: Acl) => [...acl].map(([grantee, held]) => [grantee, [...held].sort()])
 
 /** Everything the privileges of a role on `rel` depend on. */
@@ -141,15 +132,16 @@ const reachKey = (rel: RelationFact) =>
   classKey(rel) +
   JSON.stringify(rel.policies.map((p) => [p.name, p.command, p.permissive, p.roles]))
 
-/** What a role holds on a relation, as bits: what a role can do by switching is their union. */
+/** What a role, as itself, holds on a relation, as bits. */
 const READ = 1
 const WRITE = 2
 /** Reads, and row security is on and does not hold it. */
 const PAST = 4
-const has = (flags: number, wanted: number) => (flags & wanted) === wanted
+/** Holds anything at all, or is the owner. */
+const REACH = 8
+/** Looked at already. */
+const KNOWN = 16
 
-/** With every role that `role` can take on and that reaches the relation at all. */
-type Reaching = Reaches & { readonly others: readonly RoleFact[] }
 type Users = Pick<RelationAccess['parents']['items'][number], 'readers' | 'writers'>
 
 /**
@@ -161,149 +153,236 @@ class Calculation {
   readonly facts: AccessFacts
   readonly access: AccessResolver
   readonly ways: Ways
-  readonly work = new Work()
-  /** Class to its relations that lead to rows of a table with row security. */
-  readonly #sensitive = new Map<number, RelationFact[]>()
+  readonly work: Work
   readonly #classOf = new Map<string, number>()
-  readonly #classes: { readonly rel: RelationFact; count: number }[] = []
+  readonly #classes: {
+    readonly rel: RelationFact
+    count: number
+    /** Tables with row security whose rows its tables show whatever the role that reads them. */
+    readonly kin: Set<string>
+    /** Its views that lead to rows of a table with row security. */
+    readonly views: RelationFact[]
+  }[] = []
   /** Role to the classes that name it, as owner or in an access list. */
   readonly #naming = new Map<string, Set<number>>()
-  readonly #own = new Map<string, ReadonlyMap<number, number>>()
+  /** Role to the bits of each class. */
+  readonly #flags = new Map<string, Uint8Array>()
+  readonly #looks = new Map<string, readonly number[]>()
   readonly #users = new Map<number, Users>()
   readonly #ordinary: readonly RoleFact[]
 
-  constructor(facts: AccessFacts) {
+  constructor(facts: AccessFacts, work: Work) {
     this.facts = facts
-    this.access = new AccessResolver(facts)
-    this.ways = new Ways(this.access)
+    this.work = work
+    this.access = new AccessResolver(facts, this.work)
+    this.ways = new Ways(this.access, this.work)
     this.#ordinary = listed(facts).filter((r) => !r.superuser)
   }
 
   /** Sorts the relations into classes; the first thing every answer does. */
   async prepare(): Promise<void> {
+    await this.access.prepare()
     const byKey = new Map<string, number>()
     for (const rel of this.facts.relations.values()) {
       if (this.work.due()) await this.work.pause()
       const key = classKey(rel)
       let index = byKey.get(key)
       if (index === undefined) {
-        index = this.#classes.push({ rel, count: 0 }) - 1
+        index = this.#classes.push({ rel, count: 0, kin: new Set(), views: [] }) - 1
         byKey.set(key, index)
-        const grantees = [...rel.columns.values()].flatMap((acl) => [...acl.keys()])
-        for (const oid of [rel.owner, ...rel.acl.keys(), ...grantees]) {
-          const naming = this.#naming.get(oid)
-          if (naming === undefined) this.#naming.set(oid, new Set([index]))
-          else naming.add(index)
+        this.#name(rel.owner, index)
+        for (const acl of [rel.acl, ...rel.columns.values()]) {
+          for (const oid of acl.keys()) this.#name(oid, index)
         }
       }
-      const known = this.#classes[index]
-      if (known !== undefined) known.count++
       this.#classOf.set(rel.oid, index)
-      if (this.ways.sensitive.has(rel.oid)) {
-        const list = this.#sensitive.get(index)
-        if (list === undefined) this.#sensitive.set(index, [rel])
-        else list.push(rel)
-      }
+      const its = this.#classes[index]
+      if (its === undefined) continue
+      its.count++
+      if (!this.ways.sensitive.has(rel.oid)) continue
+      if (rel.kind === 'view' || rel.kind === 'materialized_view') its.views.push(rel)
+      else for (const oid of this.ways.kinWithPolicies(rel)) its.kin.add(oid)
     }
   }
 
-  acting(role: RoleFact): readonly RoleFact[] {
-    return [role, ...this.access.switches(role)]
+  #name(oid: string, index: number): void {
+    const naming = this.#naming.get(oid)
+    if (naming === undefined) this.#naming.set(oid, new Set([index]))
+    else naming.add(index)
   }
 
   /**
-   * What `role` as itself holds, for each class it reaches. A database with a
-   * role for each tenant has many classes and few that name any one role, so
-   * only those are looked at; what holds everywhere looks at all of them.
+   * The classes `role` can hold something of as itself. A database with a role
+   * for each tenant has many classes and few that name any one role; what
+   * holds everywhere looks at all of them.
    */
-  async #asItself(role: RoleFact): Promise<ReadonlyMap<number, number>> {
-    let own = this.#own.get(role.oid)
-    if (own === undefined) {
-      const flags = new Map<number, number>()
-      const look = this.access.holdsEverywhere(role)
-        ? this.#classes.keys()
-        : new Set(
-            [PUBLIC_OID, ...this.access.uses(role.oid).keys()].flatMap((oid) => [
-              ...(this.#naming.get(oid) ?? []),
-            ]),
-          )
-      for (const i of look) {
-        if (this.work.due()) await this.work.pause()
-        const rel = this.#classes[i]?.rel
-        const reach = rel === undefined ? null : this.access.reach(role, rel)
-        if (reach === null) continue
-        const reads = holdsOne(reach, READS)
-        flags.set(
-          i,
-          (reads ? READ : 0) |
-            (holdsOne(reach, WRITES) ? WRITE : 0) |
-            (reads && reach.rows.state === 'bypassed' ? PAST : 0),
-        )
+  #look(role: RoleFact): readonly number[] {
+    let look = this.#looks.get(role.oid)
+    if (look === undefined) {
+      const classes = new Set<number>()
+      if (this.access.holdsEverywhere(role)) for (const i of this.#classes.keys()) classes.add(i)
+      else {
+        for (const i of this.#naming.get(PUBLIC_OID) ?? []) classes.add(i)
+        for (const { oid } of this.access.uses(role).roles()) {
+          for (const i of this.#naming.get(oid) ?? []) classes.add(i)
+        }
       }
-      own = flags
-      this.#own.set(role.oid, own)
+      look = [...classes]
+      this.#kept += look.length
+      Work.within(this.#kept, LOOKS_KEPT)
+      this.#looks.set(role.oid, look)
     }
-    return own
+    return look
+  }
+  #kept = 0
+
+  /** What `role` as itself holds on the relations of a class. */
+  #flag(role: RoleFact, at: number): number {
+    let flags = this.#flags.get(role.oid)
+    if (flags === undefined) {
+      flags = new Uint8Array(this.#classes.length)
+      this.#flags.set(role.oid, flags)
+    }
+    let flag = flags[at] ?? 0
+    if (flag === 0) {
+      flag = KNOWN | this.#held(role, this.#classes[at]?.rel)
+      flags[at] = flag
+    }
+    return flag
   }
 
-  readonly #all = new Map<string, ReadonlyMap<number, number>>()
+  #held(role: RoleFact, rel: RelationFact | undefined): number {
+    const held = rel === undefined ? null : this.access.held(role, rel)
+    if (held === null) return 0
+    const reads = holdsOne(held, READS)
+    return (
+      REACH |
+      (reads ? READ : 0) |
+      (holdsOne(held, WRITES) ? WRITE : 0) |
+      (reads && held.rows.state === 'bypassed' ? PAST : 0)
+    )
+  }
 
-  /** What `role` can do, switching included: for each class it can use by name, the bits. */
-  async #inAll(role: RoleFact): Promise<ReadonlyMap<number, number>> {
-    const known = this.#all.get(role.oid)
-    if (known !== undefined) return known
-    const all = new Map<number, number>()
-    const usable = new Set<string>()
-    for (const as of this.acting(role)) {
-      if (this.work.due()) await this.work.pause()
-      for (const [i, flags] of await this.#asItself(as)) all.set(i, (all.get(i) ?? 0) | flags)
-      // USAGE counts on its own: a role can combine what two roles it takes on hold.
-      for (const oid of this.facts.schemas.keys()) {
-        if (!usable.has(oid) && this.access.schemaUsage(as, oid)) usable.add(oid)
+  /** The bits of `role` for each class, switching included, whether it can name the schema or not. */
+  async everything(role: RoleFact): Promise<Uint8Array> {
+    const all = new Uint8Array(this.#classes.length)
+    for (const as of this.access.acting(role)) {
+      for (const i of this.#look(as)) {
+        if (this.work.due()) await this.work.pause()
+        all[i] = (all[i] ?? 0) | this.#flag(as, i)
       }
     }
-    for (const i of all.keys()) {
-      if (!usable.has(this.#classes[i]?.rel.schemaOid ?? '')) all.delete(i)
-    }
-    this.#all.set(role.oid, all)
     return all
   }
 
+  /** Whether those bits say that the relation is reached at all. */
+  isReached(everything: Uint8Array, rel: RelationFact): boolean {
+    return ((everything[this.#classOf.get(rel.oid) ?? -1] ?? 0) & REACH) !== 0
+  }
+
   /** What `role` reaches: as itself, and by which of the roles it may take on further. */
-  async reaches(role: RoleFact): Promise<(rel: RelationFact) => Reaching> {
-    const by = new Map<number, RoleFact[]>()
-    for (const other of this.access.switches(role)) {
-      for (const i of (await this.#asItself(other)).keys()) {
-        const list = by.get(i)
-        if (list === undefined) by.set(i, [other])
-        else list.push(other)
+  async reaches(role: RoleFact, rel: RelationFact) {
+    const { access, work } = this
+    const at = this.#classOf.get(rel.oid) ?? -1
+    const asItself = access.reach(role, rel)
+    const bySwitching: Reaches['bySwitching'] = { total: 0, items: [] }
+    for (const other of access.switches(role)) {
+      if (work.due()) await work.pause()
+      if ((this.#flag(other, at) & REACH) === 0) continue
+      const more = access.held(other, rel)
+      if (more === null || (asItself !== null && covers(asItself, more))) continue
+      bySwitching.total++
+      if (bySwitching.items.length === SWITCHES_SHOWN) continue
+      const reach = access.reach(other, rel)
+      if (reach !== null) bySwitching.items.push({ role: other.name, reach })
+    }
+    return {
+      usableByName: access.schemaUsageByAnyRole(role, rel.schemaOid),
+      asItself,
+      bySwitching,
+    }
+  }
+
+  /**
+   * How far `role` gets, switching included. 0: every row whatever the policies
+   * say, 1: every row (no row security), 2: policies decide, 3: no use of a
+   * privilege, `null`: it does not reach the relation.
+   */
+  async distance(role: RoleFact, rel: RelationFact): Promise<number | null> {
+    const at = this.#classOf.get(rel.oid) ?? -1
+    const usable = this.access.schemaUsageByAnyRole(role, rel.schemaOid)
+    let nearest: number | null = null
+    for (const as of this.access.acting(role)) {
+      if (this.work.due()) await this.work.pause()
+      const flag = this.#flag(as, at)
+      if ((flag & REACH) === 0) continue
+      const state = this.access.rowsState(as, rel)
+      const far =
+        !usable || (flag & (READ | WRITE)) === 0
+          ? this.access.uses(as).has(rel.owner)
+            ? 2
+            : 3
+          : state === 'bypassed'
+            ? 0
+            : state === 'policies'
+              ? 2
+              : 1
+      nearest = Math.min(nearest ?? far, far)
+    }
+    return nearest
+  }
+
+  /** What `role` can do, switching included, for each class it can use by name: the bits. */
+  async #inAll(role: RoleFact): Promise<Uint8Array> {
+    const all = await this.everything(role)
+    const usable = new Map<string, boolean>()
+    for (const [i, { rel }] of this.#classes.entries()) {
+      if (all[i] === 0) continue
+      if (this.work.due()) await this.work.pause()
+      let use = usable.get(rel.schemaOid)
+      if (use === undefined) {
+        use = this.access.schemaUsageByAnyRole(role, rel.schemaOid)
+        usable.set(rel.schemaOid, use)
       }
+      if (!use) all[i] = 0
     }
-    return (rel) => {
-      const others = by.get(this.#classOf.get(rel.oid) ?? -1) ?? []
-      return { ...this.access.reaches(role, rel, others), others }
-    }
+    return all
   }
 
   async role(role: RoleFact): Promise<DbAccessRole> {
     const { access, work } = this
     const all = await this.#inAll(role)
-    const sum = (wanted: number) =>
-      [...all].reduce((n, [i, f]) => (has(f, wanted) ? n + (this.#classes[i]?.count ?? 0) : n), 0)
-
+    const count = { reads: 0, changes: 0, past: 0 }
     const elsewhere = new Set<string>()
-    for (const as of this.acting(role)) {
-      for (const [at, flags] of await this.#asItself(as)) {
-        if (!has(flags, READ) || !all.has(at)) continue
-        for (const rel of this.#sensitive.get(at) ?? []) {
-          if (work.due()) await work.pause()
-          for (const table of this.ways.leads(as, rel)) elsewhere.add(table)
+    for (const [i, its] of this.#classes.entries()) {
+      const flag = all[i] ?? 0
+      if ((flag & WRITE) !== 0) count.changes += its.count
+      if ((flag & PAST) !== 0) count.past += its.count
+      if ((flag & READ) === 0) continue
+      count.reads += its.count
+      if (work.due()) await work.pause()
+      for (const oid of its.kin) elsewhere.add(oid)
+    }
+    for (const as of access.acting(role)) {
+      for (const at of this.#look(as)) {
+        if (work.due()) await work.pause()
+        if (((all[at] ?? 0) & READ) === 0 || (this.#flag(as, at) & READ) === 0) continue
+        for (const view of this.#classes[at]?.views ?? []) {
+          for (const table of await this.ways.leads(as, view)) elsewhere.add(table)
         }
       }
     }
     for (const oid of elsewhere) {
       const at = this.#classOf.get(oid)
-      if (at !== undefined && has(all.get(at) ?? 0, PAST)) elsewhere.delete(oid)
+      if (at !== undefined && ((all[at] ?? 0) & PAST) !== 0) elsewhere.delete(oid)
+    }
+
+    const canGrantItself = access.canGrantItself(role)
+    const canSetPasswordOf = access.canSetPasswordOf(role)
+    const oneStep: RoleFact[] = []
+    for (const other of new Set([...canGrantItself, ...canSetPasswordOf])) {
+      if (work.due()) await work.pause()
+      if (access.standsOut(other)) oneStep.push(other)
     }
     return {
       name: role.name,
@@ -311,24 +390,27 @@ class Calculation {
       connect: access.connects(role),
       standouts: access.standouts(role),
       canSwitchTo: nameList(access.switches(role)),
-      canGrantItself: nameList(access.canGrantItself(role)),
-      canSetPasswordOf: nameList(access.canSetPasswordOf(role)),
-      reads: sum(READ),
-      changes: sum(WRITE),
-      readsPastPolicies: sum(PAST),
+      canGrantItself: nameList(canGrantItself),
+      canSetPasswordOf: nameList(canSetPasswordOf),
+      oneStepFromStandingOut: nameList(oneStep),
+      reads: count.reads,
+      changes: count.changes,
+      readsPastPolicies: count.past,
       readsPastPoliciesElsewhere: elsewhere.size,
     }
   }
 
   /** The other tables whose policies do not hold `role` when it reads `rel`. */
-  async leadsPast({ others }: Reaching, role: RoleFact, rel: RelationFact) {
+  async leadsPast(role: RoleFact, rel: RelationFact) {
     const tables = new Set<string>()
     if (this.ways.sensitive.has(rel.oid)) {
-      // All of them: one that holds the same privilege can still see more through an invoker view.
-      for (const as of [role, ...others]) {
+      const at = this.#classOf.get(rel.oid) ?? -1
+      // One that holds the same privilege can still see more, but only through an invoker view.
+      for (const as of this.access.acting(role)) {
         if (this.work.due()) await this.work.pause()
-        if (!this.access.selects(as, rel)) continue
-        for (const oid of this.ways.leads(as, rel)) if (oid !== rel.oid) tables.add(oid)
+        if ((this.#flag(as, at) & READ) === 0) continue
+        for (const oid of await this.ways.leads(as, rel)) if (oid !== rel.oid) tables.add(oid)
+        if (!this.ways.asksCaller(rel)) break
       }
     }
     return {
@@ -340,11 +422,12 @@ class Calculation {
     }
   }
 
-  async names(test: (role: RoleFact) => boolean) {
+  /** The roles that may execute `fn`, switching included. */
+  async callers(fn: FunctionFact) {
     const found: RoleFact[] = []
     for (const role of this.#ordinary) {
       if (this.work.due()) await this.work.pause()
-      if (this.acting(role).some(test)) found.push(role)
+      if (this.access.holdsByAnyRole(role, fn.acl, 'EXECUTE')) found.push(role)
     }
     return nameList(found)
   }
@@ -357,9 +440,14 @@ class Calculation {
       const readers: RoleFact[] = []
       const writers: RoleFact[] = []
       for (const role of this.#ordinary) {
-        const flags = (await this.#inAll(role)).get(at) ?? 0
-        if (has(flags, READ)) readers.push(role)
-        if (has(flags, WRITE)) writers.push(role)
+        if (!this.access.schemaUsageByAnyRole(role, rel.schemaOid)) continue
+        let flags = 0
+        for (const as of this.access.acting(role)) {
+          if (this.work.due()) await this.work.pause()
+          flags |= this.#flag(as, at)
+        }
+        if ((flags & READ) !== 0) readers.push(role)
+        if ((flags & WRITE) !== 0) writers.push(role)
       }
       users = { readers: nameList(readers), writers: nameList(writers) }
       this.#users.set(at, users)
@@ -377,20 +465,16 @@ class Calculation {
 
   /** Whether the owner of a function reaches one of `rels`. */
   async reachesOne(owner: RoleFact, rels: readonly RelationFact[]): Promise<boolean> {
-    const seen = new Set<number>()
-    for (const rel of rels) {
-      const at = this.#classOf.get(rel.oid) ?? -1
-      if (seen.has(at)) continue
-      seen.add(at)
+    for (const at of new Set(rels.map((r) => this.#classOf.get(r.oid) ?? -1))) {
       if (this.work.due()) await this.work.pause()
-      if (this.access.reach(owner, rel) !== null) return true
+      if ((this.#flag(owner, at) & REACH) !== 0) return true
     }
     return false
   }
 }
 
-async function calculation(facts: AccessFacts): Promise<Calculation> {
-  const c = new Calculation(facts)
+async function calculation(facts: AccessFacts, work: Work): Promise<Calculation> {
+  const c = new Calculation(facts, work)
   await c.prepare()
   return c
 }
@@ -401,8 +485,9 @@ const furthest = (role: DbAccessRole): number =>
 export async function databaseAccessView(
   target: AnswerFor,
   read: AccessRead,
+  work = new Work(),
 ): Promise<DatabaseAccess> {
-  const c = await calculation(read.facts)
+  const c = await calculation(read.facts, work)
   const relations = [...read.facts.relations.values()]
   const roles: DbAccessRole[] = []
   for (const role of listed(read.facts)) roles.push(await c.role(role))
@@ -423,43 +508,46 @@ export async function roleAccessView(
   target: AnswerFor,
   read: AccessRead,
   name: string,
+  work = new Work(),
 ): Promise<RoleAccess> {
   const { facts } = read
   const role = [...facts.roles.values()].find((r) => r.name === name)
   if (role === undefined) throw missing(facts)
-  const c = await calculation(facts)
-  const { access, work } = c
+  const c = await calculation(facts, work)
+  const { access } = c
 
-  const reachesOf = await c.reaches(role)
-  const known = new Map<string, Reaching>()
+  const everything = await c.everything(role)
+  const known = new Map<string, Reaches>()
   const items: RoleAccess['relations']['items'] = []
   let total = 0
   for (const rel of sortedRelations(facts)) {
     if (work.due()) await work.pause()
-    const key = reachKey(rel)
-    const r = known.get(key) ?? reachesOf(rel)
-    known.set(key, r)
-    if (r.asItself === null && r.bySwitching.length === 0) continue
+    if (!c.isReached(everything, rel)) continue
     total++
     if (items.length === RELATIONS_SHOWN) continue
-    items.push({ ...refOf(rel), ...reachesView(r), leadsPast: await c.leadsPast(r, role, rel) })
+    const key = reachKey(rel)
+    const reaches = known.get(key) ?? (await c.reaches(role, rel))
+    known.set(key, reaches)
+    items.push({ ...refOf(rel), ...reaches, leadsPast: await c.leadsPast(role, rel) })
   }
 
-  const acting = c.acting(role)
-  const functions: RoleAccess['functions']['items'] = []
+  const acting = access.acting(role)
+  const functions: RoleAccess['functions'] = { total: 0, items: [] }
   for (const fn of [...facts.functions].sort(byPlace)) {
     if (work.due()) await work.pause()
-    const as = acting.find((r) => access.mayExecute(r, fn))
     const owner = facts.roles.get(fn.owner)
-    if (as === undefined || owner === undefined) continue
-    functions.push({
+    if (owner === undefined || !access.holdsByAnyRole(role, fn.acl, 'EXECUTE')) continue
+    functions.total++
+    if (functions.items.length === FUNCTIONS_SHOWN) continue
+    const as = acting.find((r) => access.mayExecute(r, fn)) ?? role
+    functions.items.push({
       schema: fn.schema,
       name: fn.name,
       arguments: clip(fn.args, 1024),
       owner: owner.name,
       ownerStandouts: access.standoutsAsItself(owner).map((s) => s.kind),
       trigger: fn.trigger,
-      schemaUsage: acting.some((r) => access.schemaUsage(r, fn.schemaOid)),
+      schemaUsage: access.schemaUsageByAnyRole(role, fn.schemaOid),
       bySwitchingTo: as === role ? null : as.name,
     })
   }
@@ -467,8 +555,8 @@ export async function roleAccessView(
     ...head(target, read),
     role: await c.role(role),
     relations: { total, items },
-    functions: { total: functions.length, items: functions.slice(0, FUNCTIONS_SHOWN) },
-    newTables: newTables(access, role),
+    functions,
+    newTables: await newTables(c, role),
   }
 }
 
@@ -477,35 +565,40 @@ export async function roleAccessView(
  * creating role the entry for every schema replaces PostgreSQL's own default
  * (the owner alone), and the entry of a schema is added to it.
  */
-function newTables(access: AccessResolver, role: RoleFact): RoleAccess['newTables'] {
-  const { facts } = access
+async function newTables(c: Calculation, role: RoleFact): Promise<RoleAccess['newTables']> {
+  const { access, facts, work } = c
   if (role.superuser) return []
-  const creators = new Map<string, typeof facts.defaults>()
+  const creators = new Map<string, (typeof facts.defaults)[number][]>()
   for (const d of facts.defaults) {
-    creators.set(d.creator, [...(creators.get(d.creator) ?? []), d])
+    const entries = creators.get(d.creator)
+    if (entries === undefined) creators.set(d.creator, [d])
+    else entries.push(d)
   }
-  return [...creators].flatMap(([creator, entries]) => {
+  const list: RoleAccess['newTables'] = []
+  for (const [creator, entries] of creators) {
     const createdBy = facts.roles.get(creator)?.name
     // Its own tables, or those of a role whose rights it uses: it owns them.
-    if (createdBy === undefined || access.uses(role.oid).has(creator)) return []
+    if (createdBy === undefined || access.uses(role).has(creator)) continue
     const everywhere = entries.find((e) => e.schema === null)
-    const gets = (acls: readonly (typeof everywhere)[]): RelationPrivilege[] =>
-      access.privileges.filter((p) =>
-        acls.some((d) => d !== undefined && access.holds(role, d.acl, p)),
+    for (const e of [everywhere, ...entries.filter((x) => x.schema !== null)]) {
+      if (work.due()) await work.pause()
+      if (e === undefined) continue
+      const privileges = access.privileges.filter(
+        (p) =>
+          access.holds(role, e.acl, p) ||
+          (everywhere !== undefined && access.holds(role, everywhere.acl, p)),
       )
-    return [everywhere, ...entries.filter((e) => e.schema !== null)].flatMap((e) => {
-      const privileges = gets(e === everywhere ? [e] : [everywhere, e])
-      return e === undefined || privileges.length === 0
-        ? []
-        : [{ createdBy, schema: e.schema, privileges }]
-    })
-  })
+      if (privileges.length > 0) list.push({ createdBy, schema: e.schema, privileges })
+    }
+  }
+  return list
 }
 
 export async function relationAccessView(
   target: AnswerFor,
   read: AccessRead,
   qualifiedName: string,
+  work = new Work(),
 ): Promise<RelationAccess> {
   const { facts } = read
   const parsed = parseQualifiedName(qualifiedName)
@@ -516,29 +609,30 @@ export async function relationAccessView(
           (r) => r.schema === parsed.parts[0] && r.name === parsed.parts[1],
         )
   if (rel === undefined) throw missing(facts)
-  const c = await calculation(facts)
-  const { access, ways, work } = c
+  const c = await calculation(facts, work)
+  const { access, ways } = c
 
-  const reaching: { role: RoleFact; reaches: Reaches }[] = []
+  const reaching: { role: RoleFact; distance: number }[] = []
   for (const role of listed(facts)) {
-    if (work.due()) await work.pause()
-    const reaches = (await c.reaches(role))(rel)
-    if (reaches.asItself !== null || reaches.bySwitching.length > 0) {
-      reaching.push({ role, reaches })
-    }
+    const distance = await c.distance(role, rel)
+    if (distance !== null) reaching.push({ role, distance })
   }
-  reaching.sort((a, b) => distance(a.reaches) - distance(b.reaches) || byName(a.role, b.role))
+  reaching.sort((a, b) => a.distance - b.distance || byName(a.role, b.role))
+  const roles: RelationAccess['roles'] = { total: reaching.length, items: [] }
+  for (const { role } of reaching.slice(0, ROLES_SHOWN)) {
+    roles.items.push({ role: role.name, login: role.login, ...(await c.reaches(role, rel)) })
+  }
 
   const parents = ways.parents(rel)
   const children = ways.children(rel)
+  const sharing = ways.sharingChildren(rel)
   // A query of any of these holds rows of the relation.
-  const family = [rel, ...parents, ...children]
+  const family = [rel, ...parents, ...children, ...sharing]
   const targets = new Set(family.map((r) => r.oid))
   const over = ways.viewsOver(family)
   const views: RelationAccess['views'] = { total: 0, items: [] }
   for (const view of over) {
-    if (work.due()) await work.pause()
-    for (const way of ways.waysTo(view, targets)) {
+    for (const way of await ways.waysTo(view, targets)) {
       views.total++
       if (views.items.length === WAYS_SHOWN) continue
       views.items.push({
@@ -547,8 +641,8 @@ export async function relationAccessView(
         runsAs: way.copy ? 'copy' : way.as === null ? 'caller' : 'owner',
         rightsOf: way.as?.name ?? null,
         // Who filled a copy, and when, is not in the catalog.
-        rows: way.copy || way.as === null ? null : access.rows(way.as, way.on).state,
-        through: way.through.map(refOf),
+        rows: way.copy || way.as === null ? null : access.rowsState(way.as, way.on),
+        through: way.through().map(refOf),
         ...(await c.users(view)),
       })
     }
@@ -570,7 +664,7 @@ export async function relationAccessView(
       arguments: clip(fn.args, 1024),
       owner: owner.name,
       trigger: fn.trigger,
-      callers: await c.names((r) => access.mayExecute(r, fn)),
+      callers: await c.callers(fn),
       everyRole: fn.acl.get(PUBLIC_OID)?.has('EXECUTE') === true,
     })
   }
@@ -585,28 +679,11 @@ export async function relationAccessView(
       rowSecurity: rel.rowSecurity,
       forced: rel.forced,
     },
-    roles: {
-      total: reaching.length,
-      items: reaching.slice(0, ROLES_SHOWN).map(({ role, reaches }) => ({
-        role: role.name,
-        login: role.login,
-        ...reachesView(reaches),
-      })),
-    },
+    roles,
     views,
     parents: await c.relatives(parents),
     children: await c.relatives(children),
+    sharesChildren: await c.relatives(sharing),
     functions,
   }
-}
-
-/** 0: every row whatever the policies say, 1: every row (no row security), 2: policies decide, 3: no use of a privilege. */
-function distance(r: Reaches): number {
-  const all = [...(r.asItself === null ? [] : [r.asItself]), ...r.bySwitching.map((s) => s.reach)]
-  const each = all.map((reach) => {
-    if (!(reach.schemaUsage && holdsOne(reach, [...READS, ...WRITES]))) return reach.owner ? 2 : 3
-    if (reach.rows.state === 'bypassed') return 0
-    return reach.rows.state === 'policies' ? 2 : 1
-  })
-  return Math.min(...each)
 }

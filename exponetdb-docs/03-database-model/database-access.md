@@ -48,8 +48,10 @@ The calculation is a pure function over those facts
 - An owner can revoke its own privileges. It stays the owner and can give them
   back: `owner` is true and `privileges` is what it holds today.
 - A privilege on a table in a schema the role has no USAGE on cannot be used by
-  name: `schemaUsage` is false. It counts as read or changed when the role, or
-  any role it may take on, has the privilege, and one of them has USAGE.
+  name: `schemaUsage` is false. A role can combine what two roles it may take on
+  hold: it prepares a statement as the one with USAGE and executes it as the one
+  with the privilege. `usableByName` says whether that is so, and the counts of
+  what is read and changed follow it.
 - **Row security.** It does not hold a superuser, a role with BYPASSRLS, or
   whoever has the rights of the owner unless the table forces it. For everybody
   else the policies that name the role, a role it uses, or `PUBLIC` apply.
@@ -63,16 +65,18 @@ The calculation is a pure function over those facts
   and may make itself a member of. One step only: what it could do from there is
   not followed. `canSetPasswordOf` lists the roles whose password it may set:
   that takes CREATEROLE and the ADMIN option over any chain of memberships, and
-  lets it log in as them.
+  lets it log in as them. `oneStepFromStandingOut` names those of both lists that
+  stand out themselves (§4).
 
 ### Other ways to the rows of a table
 
-One walk over views, copies, parents and partitions
+One graph of views, copies, parents and partitions
 (`packages/diagnostics/src/access/ways.ts`) answers it from both sides. For a
-role, `leadsPast` names on each relation the *other* tables whose rows it shows
-although no policy of that table holds them back, and
-`readsPastPoliciesElsewhere` counts those tables. For a table, `views`,
-`parents`, `children` and `functions` list the ways.
+role, `leadsPast` names on each relation the *other* tables whose rows it can show
+without any policy of that table applying, and `readsPastPoliciesElsewhere`
+counts those tables. The relation's own policies may still hold rows back; which
+ones is not judged. For a table, `views`, `parents`, `children`,
+`sharesChildren` and `functions` list the ways.
 
 - **Views.** A view reads with the rights of its owner; a `security_invoker` view
   with those of the role that runs the query, also when another view stands above
@@ -84,8 +88,13 @@ although no policy of that table holds them back, and
   changed since. The answer says `copy`, never that policies hold.
 - **Partitions and inheritance.** A query of the parent is checked by the
   privileges and policies of the parent only, a query that names a partition by
-  those of the partition only. The views and functions listed for a table include
-  those that read a parent or a partition of it.
+  those of the partition only. That holds in both directions, also when both have
+  policies: a wider policy on a partition shows rows that the parent's policy
+  holds back, so each names the other in `leadsPast`. A child with several parents
+  makes each parent show rows of the others (`sharesChildren`). The views and
+  functions listed for a table include those that read any of these.
+- **Changes** are not followed through a view: who may change rows through one is in
+  its `writers`, and `limits` says that the policies of the table may not apply.
 - **SECURITY DEFINER functions** run with the rights of their owner. The answer
   lists the ones whose owner reaches the table, a parent, a partition or a view on
   it, and who holds EXECUTE. Without USAGE on the schema a function cannot be
@@ -103,7 +112,8 @@ reads as "nobody else":
 | `policy_text_not_judged` | whether a policy lets through the right rows; policies are named, never called safe |
 | `code_not_read` | what a function, a trigger or a rewrite rule does with the rights of its owner |
 | `connection_rules_not_read` | whether `pg_hba.conf` lets the role connect |
-| `indirect_changes_not_followed` | a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change |
+| `indirect_changes_not_followed` | a change through a view, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change |
+| `system_catalogs_not_covered` | grants on the tables of PostgreSQL itself (`pg_catalog`, `information_schema`), some of which hold samples of data |
 | `schemas_not_covered` | anything in the schemas outside the managed ones, ways that lead through them included |
 | `list_incomplete` | the catalog holds more than is read (2000 roles, 20,000 relations and similar caps in `ACCESS_CAPS`) |
 
@@ -112,10 +122,13 @@ uses a view, a partition or a function leave superusers out, because every list
 would name them.
 
 A role reads `NOT_FOUND` only when the whole catalog was read. The calculation runs
-in the server's process: it gives way to other requests every 15 ms and refuses
-with `CATALOG_TOO_LARGE` after 10 s of its own time (`work.ts`). Measured with
-made-up catalogs: 300 roles and 10,000 partitions, or 2,000 roles and 20,000
-tables with a role for each tenant, take under 2 s.
+in the server's process, and whoever may create roles or views in a target decides
+how large its catalog is. So it gives way to other requests every 15 ms, refuses
+with `CATALOG_TOO_LARGE` after 10 s of its own time (`work.ts`), and bounds the
+names an answer spells out and what it keeps in memory. Measured with made-up
+catalogs: 300 roles and 10,000 partitions take 0.5 s, 2,000 roles and 20,000
+tables with an owner each at most 4 s. Catalogs built to blow it up are in
+`packages/diagnostics/test/access-load.test.ts`.
 
 Large objects, foreign servers and their user mappings, sequences, and logical
 replication are not part of the answer; a role with REPLICATION stands out
@@ -154,5 +167,7 @@ counts what it really reads, inserts, updates and deletes, creates a table as
 each creating role, and tries every self-grant and every password change. Random
 views, copies and inheritance on top of those tables are read as each role: every
 table holds one row that no policy lets through, so whoever sees it reads the
-table past its policies, and the answer must have said so. Hand-made cases count
+table past its policies, and the answer must have said so. For tables that share
+rows it also compares what is really seen with what the policies of each of them
+would let through. Hand-made cases count
 the rows for each way of §2, trigger functions included.

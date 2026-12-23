@@ -21,6 +21,11 @@ export class Work {
     this.#budgetMs = budgetMs
   }
 
+  /** Holds what one answer may build up at once: `count` of something against its limit. */
+  static within(count: number, limit: number): void {
+    if (count > limit) throw new DiagnosticsError('CATALOG_TOO_LARGE')
+  }
+
   due(): boolean {
     return performance.now() - this.#since > STRETCH_MS
   }

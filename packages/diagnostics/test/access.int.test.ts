@@ -11,7 +11,12 @@ import { newId } from '@exponetdb/kernel'
 import { dropDatabase, matrix, runAsSuperuser, withSuperuser } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { open, prepareDatabase } from '../../postgres/test/targets.ts'
-import { type AccessFacts, readAccessFacts } from '../src/access/facts.ts'
+import {
+  type AccessFacts,
+  type RelationFact,
+  type RoleFact,
+  readAccessFacts,
+} from '../src/access/facts.ts'
 import { AccessResolver, hasPolicies } from '../src/access/resolve.ts'
 import { databaseAccessView, relationAccessView, roleAccessView } from '../src/access/views.ts'
 import { Ways } from '../src/access/ways.ts'
@@ -185,6 +190,9 @@ function world(seed: number, major: number, prefix: string, database: string): W
   }
   if (r.chance(0.7)) out.push('ALTER TABLE s1.t7 INHERIT s0.t6')
   if (r.chance(0.7)) out.push('ALTER TABLE s2.t8 INHERIT s1.t7')
+  // A second parent: its rows are the child's too.
+  if (r.chance(0.5)) out.push('ALTER TABLE s2.t8 INHERIT s2.t5')
+  if (r.chance(0.5)) out.push('ALTER TABLE s1.t4 INHERIT s0.t3', 'ALTER TABLE s1.t4 INHERIT s0.t0')
   const sources = TABLES.map((t) => `${t.schema}.${t.name}`)
   for (let i = 0; i < 9; i++) {
     const at = `${r.pick(SCHEMAS)}.v${i}`
@@ -302,7 +310,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
               m.superuser
                 ? []
                 : known
-                    .filter((r) => r.oid !== m.oid && access.uses(m.oid).has(r.oid))
+                    .filter((r) => r.oid !== m.oid && access.uses(m).has(r.oid))
                     .map((r) => `${m.name} uses ${r.name}`),
             ),
           ),
@@ -470,6 +478,33 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           oid,
           ...[...facts.parents].filter(([, up]) => up.includes(oid)).flatMap(([down]) => kin(down)),
         ]
+        const family = new Map(
+          (
+            await c.query<{ oid: string; others: string[] }>(
+              `WITH RECURSIVE down AS (SELECT oid AS start, oid FROM unnest($1::oid[]) oid
+                 UNION SELECT d.start, i.inhrelid FROM down d JOIN pg_catalog.pg_inherits i ON i.inhparent = d.oid),
+               up AS (SELECT start, oid FROM down
+                 UNION SELECT u.start, i.inhparent FROM up u JOIN pg_catalog.pg_inherits i ON i.inhrelid = u.oid)
+               SELECT u.start::text AS oid, array_agg(c.oid::text) FILTER (WHERE c.relrowsecurity AND c.oid <> u.start) AS others
+                 FROM up u JOIN pg_catalog.pg_class c ON c.oid = u.oid GROUP BY u.start`,
+              [relations.map((r) => r.oid)],
+            )
+          ).rows.map((x) => [x.oid, x.others ?? []] as const),
+        )
+        /** Whether the policies of `table` would let `role` read a row with this tag. */
+        const letsThrough = (role: RoleFact, table: RelationFact, tag: string) => {
+          if (role.superuser || role.bypassRls) return true
+          if (!table.forced && access.uses(role).has(table.owner)) return true
+          const applying = table.policies.filter(
+            (x) =>
+              ['all', 'select'].includes(x.command) &&
+              x.roles.some((oid) => oid === '0' || access.uses(role).has(oid)),
+          )
+          const named = (kind: string) =>
+            applying.some((x) => x.name === `${kind}_${tag.split('/')[1]}`) &&
+            tag.startsWith(`${table.name}/`)
+          return named('allow') && !named('deny')
+        }
         let compared = 0
         for (const role of mine) {
           for (const from of facts.relations.values()) {
@@ -482,19 +517,36 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
             )
             if (seen === null) continue
             compared++
-            const leads = ways.leads(role, from)
+            const leads = await ways.leads(role, from)
             const label = `${role.name} through ${at}`
+            if (relations.includes(from)) {
+              expect(lines([...leads].filter((oid) => oid !== from.oid)), label).toEqual(
+                lines(family.get(from.oid) ?? []),
+              )
+            }
             for (const table of relations.filter(hasPolicies)) {
+              // A row of the table that its policies would hold back from this role.
+              const past = seen.some(
+                (tag) =>
+                  kin(table.oid).some((oid) =>
+                    tag.startsWith(`${facts.relations.get(oid)?.name}/`),
+                  ) && !letsThrough(role, table, tag),
+              )
+              if (relations.includes(from) && past) {
+                expect(leads.has(table.oid), `${label}: past the policies of ${table.name}`).toBe(
+                  true,
+                )
+              }
               if (seen.includes(`${table.name}/none`)) {
                 expect(leads.has(table.oid), `${label}: sees all of ${table.name}`).toBe(true)
               }
               const copied = [...facts.relations.values()].some(
                 (r) => r.kind === 'materialized_view',
               )
-              if (leads.has(table.oid) && !copied) {
-                const names = kin(table.oid).map((oid) => `${facts.relations.get(oid)?.name}/none`)
+              const alone = kin(table.oid).length === 1 && !facts.parents.has(table.oid)
+              if (leads.has(table.oid) && !copied && alone) {
                 expect(
-                  names.some((n) => seen.includes(n)),
+                  seen.includes(`${table.name}/none`),
                   `${label}: said to see rows of ${table.name}`,
                 ).toBe(true)
               }
@@ -577,8 +629,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
               )
             })
             const covered = (m: string, p: RelationPrivilege) =>
-              [...access.uses(roleOf(m).oid).keys()].some((oid) => {
-                const name = facts.roles.get(oid)?.name
+              [...access.uses(roleOf(m)).roles()].some(({ name }) => {
                 return (
                   (name === 'pg_read_all_data' && p === 'SELECT') ||
                   (name === 'pg_write_all_data' && ['INSERT', 'UPDATE', 'DELETE'].includes(p)) ||
@@ -615,10 +666,17 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
       beforeAll(async () => {
         const built = await build((db, prefix) => {
           p = prefix
-          const roles = ['owner', 'viewer', 'app', 'admin', 'bypass', 'teller', 'nobody'].map(
-            (n) => `${prefix}_${n}`,
-          )
-          const [owner, viewer, app, admin, bypass, teller, nobody] = roles
+          const roles = [
+            'owner',
+            'viewer',
+            'app',
+            'admin',
+            'bypass',
+            'teller',
+            'nobody',
+            'joiner',
+          ].map((n) => `${prefix}_${n}`)
+          const [owner, viewer, app, admin, bypass, teller, nobody, joiner] = roles
           return {
             roles,
             statements: [
@@ -665,6 +723,31 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
               `ALTER TABLE public.events_1 ENABLE ROW LEVEL SECURITY`,
               `CREATE VIEW public.all_events AS SELECT * FROM public.events`,
               `GRANT SELECT ON public.events_1, public.all_events TO ${app}`,
+              // A parent and its partition with different policies.
+              `CREATE TABLE public.sales (day integer, office integer) PARTITION BY LIST (day)`,
+              `CREATE TABLE public.sales_1 PARTITION OF public.sales FOR VALUES IN (1)`,
+              `INSERT INTO public.sales VALUES (1, 1), (1, 2), (1, 9)`,
+              `ALTER TABLE public.sales ENABLE ROW LEVEL SECURITY`,
+              `ALTER TABLE public.sales_1 ENABLE ROW LEVEL SECURITY`,
+              `CREATE POLICY one ON public.sales USING (office = 1)`,
+              `CREATE POLICY most ON public.sales_1 USING (office < 9)`,
+              `GRANT SELECT ON public.sales, public.sales_1 TO ${app}`,
+              // Two parents of one child.
+              `CREATE TABLE public.left_side (id integer)`,
+              `CREATE TABLE public.right_side (id integer)`,
+              `CREATE TABLE public.shared () INHERITS (public.left_side, public.right_side)`,
+              `INSERT INTO public.shared VALUES (1)`,
+              `ALTER TABLE public.right_side ENABLE ROW LEVEL SECURITY`,
+              `GRANT SELECT ON public.left_side, public.right_side TO ${app}`,
+              // Rights that only two roles together have.
+              `CREATE SCHEMA half`,
+              `CREATE TABLE half.pair (id integer)`,
+              `INSERT INTO half.pair VALUES (1)`,
+              `GRANT USAGE ON SCHEMA half TO ${viewer}`,
+              `GRANT SELECT ON half.pair TO ${teller}`,
+              `GRANT ${viewer}, ${teller} TO ${joiner} WITH INHERIT FALSE, SET TRUE`,
+              `GRANT ${bypass} TO ${joiner} WITH INHERIT FALSE, SET FALSE, ADMIN TRUE`,
+              `GRANT DELETE ON public.by_owner TO ${nobody}`,
               `GRANT SELECT (ctid) ON public.events TO ${nobody}`,
               `CREATE FUNCTION public.on_ddl() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER AS 'BEGIN END'`,
               `CREATE SCHEMA IF NOT EXISTS exponetdb`,
@@ -717,7 +800,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         expect(leads('nested')).toEqual([])
         // The partition without row security shows rows of its parent.
         expect(leads('logs_1')).toEqual(['logs'])
-        expect(app.role).toMatchObject({ readsPastPolicies: 0, readsPastPoliciesElsewhere: 3 })
+        expect(app.role).toMatchObject({ readsPastPolicies: 0, readsPastPoliciesElsewhere: 6 })
       })
 
       it('reads a security_invoker view as the caller, also below another view', async () => {
@@ -783,6 +866,71 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         expect(
           app.relations.items.find((r) => r.name === 'all_events')?.leadsPast.items,
         ).toMatchObject([{ name: 'events_1' }])
+      })
+
+      it('says that a partition with policies of its own shows rows the parent holds back', async () => {
+        const app = await role(`${p}_app`)
+        const past = (name: string) =>
+          app.relations.items.find((r) => r.name === name)?.leadsPast.items.map((t) => t.name)
+        expect(past('sales_1')).toEqual(['sales'])
+        expect(past('sales')).toEqual(['sales_1'])
+        expect(await count(`${p}_app`, 'public.sales')).toBe(1)
+        expect(await count(`${p}_app`, 'public.sales_1')).toBe(2)
+      })
+
+      it('follows a child to its other parent', async () => {
+        const right = await relation('public.right_side')
+        expect(right.children.items).toMatchObject([{ name: 'shared' }])
+        expect(right.parents.total).toBe(0)
+        expect(right.sharesChildren.items).toMatchObject([{ name: 'left_side' }])
+        const app = await role(`${p}_app`)
+        expect(
+          app.relations.items.find((r) => r.name === 'left_side')?.leadsPast.items,
+        ).toMatchObject([{ name: 'right_side' }])
+        expect(await count(`${p}_app`, 'public.right_side')).toBe(0)
+        expect(await count(`${p}_app`, 'public.left_side')).toBe(1)
+      })
+
+      it('combines the schema of one role with the table of another', async () => {
+        const joiner = await role(`${p}_joiner`)
+        const pair = joiner.relations.items.find((r) => r.name === 'pair')
+        expect(pair).toMatchObject({
+          usableByName: true,
+          asItself: null,
+          bySwitching: { items: [{ role: `${p}_teller`, reach: { schemaUsage: false } }] },
+        })
+        expect((await relation('half.pair')).roles.items.map((r) => r.role)).toContain(
+          `${p}_joiner`,
+        )
+        const rows = await withSuperuser(server, database, (c) =>
+          acting(c, `${p}_viewer`, async () => {
+            await c.query('PREPARE both_roles AS SELECT id FROM half.pair')
+            await c.query('RESET ROLE')
+            await c.query(`SET LOCAL ROLE ${p}_teller`)
+            return (await c.query('EXECUTE both_roles')).rowCount
+          }),
+        )
+        expect(rows).toBe(1)
+      })
+
+      it('names who is one statement away from standing out', async () => {
+        const joiner = await role(`${p}_joiner`)
+        expect(joiner.role.standouts).toEqual([])
+        expect(joiner.role.oneStepFromStandingOut).toEqual({ total: 1, names: [`${p}_bypass`] })
+      })
+
+      it('shows who changes a table through a view, past its policies', async () => {
+        expect((await view('by_owner'))?.writers.names).toContain(`${p}_nobody`)
+        const deleted = await withSuperuser(server, database, (c) =>
+          acting(
+            c,
+            `${p}_nobody`,
+            async () => (await c.query('DELETE FROM public.by_owner')).rowCount,
+          ),
+        )
+        expect(deleted).toBe(5)
+        const nobody = await role(`${p}_nobody`)
+        expect(nobody.limits).toContain('indirect_changes_not_followed')
       })
 
       it('lists the functions that run with rights that reach the table, by whatever way', async () => {

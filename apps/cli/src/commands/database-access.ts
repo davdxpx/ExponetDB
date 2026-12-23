@@ -16,7 +16,7 @@ type OneRole = Operations['getRoleAccess']['response']
 type Relation = Operations['getRelationAccess']['response']
 type Role = Database['roles'][number]
 type Standout = Role['standouts'][number]
-type Reaches = Pick<Relation['roles']['items'][number], 'asItself' | 'bySwitching'>
+type Reaches = Pick<Relation['roles']['items'][number], 'usableByName' | 'asItself' | 'bySwitching'>
 type Reach = NonNullable<Reaches['asItself']>
 type Way = Reach['ways'][number]
 
@@ -41,7 +41,8 @@ const LIMIT: Readonly<Record<Database['limits'][number], string>> = {
   code_not_read: 'what functions, triggers and rules do with the rights of their owner',
   connection_rules_not_read: 'whether the server lets a role connect (pg_hba.conf)',
   indirect_changes_not_followed:
-    'changes through a foreign key, or by dropping a table as owner of its schema or database',
+    'changes through a view or a foreign key, or by dropping a table as owner of its schema or database',
+  system_catalogs_not_covered: 'grants on the tables of PostgreSQL itself (pg_catalog)',
   schemas_not_covered: 'anything in the schemas outside the managed ones',
   list_incomplete: 'the rest of a catalog too large to read: a role or a way can be missing',
 }
@@ -82,9 +83,14 @@ function way(w: Way): string {
 }
 
 /** Which rows, in words: `every row` only where nothing holds the role back. */
-function rows(reach: Reach): string {
-  if (!reach.schemaUsage) return 'not by name: no USAGE on the schema'
+function rows(reach: Reach, usable: boolean): string {
+  if (!reach.schemaUsage && !usable) return 'not by name: no USAGE on the schema'
   const { rows: r } = reach
+  const needs = reach.schemaUsage ? '' : ', together with a role that has USAGE on the schema'
+  return `${which(reach, r)}${needs}`
+}
+
+function which(reach: Reach, r: Reach['rows']): string {
   switch (r.state) {
     case 'not_applicable':
       return 'no row policies of its own'
@@ -110,8 +116,8 @@ function rows(reach: Reach): string {
 }
 
 /** The same in a few words for a table that must fit a terminal; `schema access table` says it in full. */
-function rowsInShort(reach: Reach): string {
-  if (!reach.schemaUsage) return 'not by name, no USAGE on the schema'
+function rowsInShort(reach: Reach, usable: boolean): string {
+  if (!usable) return 'not by name, no USAGE on the schema'
   const { rows: r } = reach
   if (r.state === 'bypassed') return 'every row, past the policies'
   if (r.state === 'not_applicable') return 'no policies of its own'
@@ -144,7 +150,7 @@ const acting = (r: Reaches): { readonly as: string; readonly reach: Reach }[] =>
 const inFull = (who: string, r: Reaches): string[] => [
   ...acting(r).flatMap(({ as, reach }) => [
     `${who}, ${as === 'itself' ? 'as itself' : `after ${as}`}: ${held(reach)}`,
-    `  rows: ${rows(reach)}`,
+    `  rows: ${rows(reach, r.usableByName)}`,
     `  because: ${because(reach)}`,
   ]),
   ...moreSwitches(who, r),
@@ -157,9 +163,17 @@ const moreSwitches = (who: string, { bySwitching: s }: Reaches): string[] =>
 
 const standingOut = (roles: readonly Role[]): Block => {
   const lines = roles.flatMap((r) => r.standouts.map((s) => `- ${r.name}: ${standout(s)}`))
-  return text(
-    lines.length === 0 ? ['No role stands out.'] : ['Stands out, the furthest first:', ...lines],
+  const near = roles.flatMap((r) =>
+    r.oneStepFromStandingOut.total === 0 ? [] : [`- ${r.name}: ${some(r.oneStepFromStandingOut)}`],
   )
+  return text([
+    ...(lines.length === 0
+      ? ['No role has one of the rights that stand out.']
+      : ['Stands out, the furthest first:', ...lines]),
+    ...(near.length === 0
+      ? []
+      : ['Can make itself a member of a role that stands out, or set its password:', ...near]),
+  ])
 }
 
 const some = (list: { readonly total: number; readonly names: readonly string[] }): string =>
@@ -336,7 +350,7 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
           acting(r).map((x) => [
             relation(r),
             x.as,
-            rowsInShort(x.reach),
+            rowsInShort(x.reach, r.usableByName),
             held(x.reach),
             because(x.reach),
           ]),
@@ -432,6 +446,7 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
                 { title: 'READS WITH THE RIGHTS OF' },
                 { title: 'ROW POLICIES' },
                 { title: 'READ BY', flexible: true },
+                { title: 'CHANGED BY', flexible: true },
               ],
               rows: a.views.items.map((v) => [
                 relation(v),
@@ -449,11 +464,13 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
                         ? 'those of that role'
                         : 'none here',
                 some(v.readers),
+                some(v.writers),
               ]),
             },
             ...shown('ways through views', a.views.total, a.views.items.length),
           ]),
       ...relatives('PARENT TABLE', 'parent tables', a.parents),
+      ...relatives('SHARES A CHILD WITH IT', 'tables that share a child', a.sharesChildren),
       ...relatives('PARTITION OR CHILD', 'partitions and children', a.children),
       ...(a.functions.total === 0
         ? []
@@ -473,7 +490,12 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
             },
             ...shown('functions', a.functions.total, a.functions.items.length),
           ]),
-      ...(a.views.total + a.parents.total + a.children.total + a.functions.total === 0
+      ...(a.views.total +
+        a.parents.total +
+        a.children.total +
+        a.sharesChildren.total +
+        a.functions.total ===
+      0
         ? []
         : [text(['Superusers reach all of these too and are not named there.'])]),
       notKnown(a),

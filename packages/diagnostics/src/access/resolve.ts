@@ -7,6 +7,7 @@ import {
   RELATION_PRIVILEGES,
   type RelationPrivilege,
 } from '@exponetdb/contracts'
+import { DiagnosticsError } from '../errors.ts'
 import {
   type AccessFacts,
   type Acl,
@@ -15,6 +16,7 @@ import {
   type RelationFact,
   type RoleFact,
 } from './facts.ts'
+import { Work } from './work.ts'
 
 /**
  * PostgreSQL's own rules for who may do what, over the facts of
@@ -58,45 +60,106 @@ const NO_ROWS_RULE: DbAccessRows = {
   notHeldBack: [],
 }
 
-export interface Reaches {
-  readonly asItself: DbAccessReach | null
-  readonly bySwitching: readonly { readonly role: RoleFact; readonly reach: DbAccessReach }[]
+/** What a role holds on a relation, before the ways that lead to it are named. */
+export type Held = Omit<DbAccessReach, 'ways'>
+
+type Edges = readonly (readonly number[])[]
+const UNREACHED = -2
+const START = -1
+
+/** The roles reached over memberships, nearest first; numbers, because a server can have thousands. */
+class Reached {
+  readonly #roles: readonly RoleFact[]
+  readonly #at: ReadonlyMap<string, number>
+  readonly #order: Int32Array
+  /** For each role the one it was reached from. */
+  readonly #via: Int32Array
+
+  constructor(
+    roles: readonly RoleFact[],
+    at: ReadonlyMap<string, number>,
+    edges: Edges,
+    from: Iterable<RoleFact>,
+  ) {
+    this.#roles = roles
+    this.#at = at
+    const via = new Int32Array(roles.length).fill(UNREACHED)
+    const order: number[] = []
+    const add = (i: number | undefined, by: number) => {
+      if (i === undefined || via[i] !== UNREACHED) return
+      via[i] = by
+      order.push(i)
+    }
+    for (const role of from) add(at.get(role.oid), START)
+    // Visits entries added while it runs: breadth first, shortest path first.
+    for (const i of order) for (const next of edges[i] ?? []) add(next, i)
+    this.#via = via
+    this.#order = Int32Array.from(order)
+  }
+
+  has(oid: string): boolean {
+    const i = this.#at.get(oid)
+    return i !== undefined && this.#via[i] !== UNREACHED
+  }
+
+  *roles(): Generator<RoleFact> {
+    for (const i of this.#order) {
+      const role = this.#roles[i]
+      if (role !== undefined) yield role
+    }
+  }
+
+  /** The memberships that lead to a role that was reached, in order; empty: the start. */
+  path(oid: string): string[] {
+    const names: string[] = []
+    let i = this.#at.get(oid) ?? START
+    for (let by = this.#via[i]; by !== undefined && by !== START; by = this.#via[i]) {
+      names.push(this.#roles[i]?.name ?? '')
+      i = by
+    }
+    return names.reverse()
+  }
 }
 
-type Edges = ReadonlyMap<string, readonly string[]>
+/** Names one answer may spell out (ways, columns, policies): what bounds its size in memory. */
+const NAMES_PER_ANSWER = 1_000_000
 
 export class AccessResolver {
   readonly facts: AccessFacts
   readonly privileges: readonly RelationPrivilege[]
+  readonly #work: Work
+  readonly #roles: readonly RoleFact[]
+  readonly #at: ReadonlyMap<string, number>
   readonly #inherit: Edges
   readonly #set: Edges
   /** Every membership, whatever its options: what the ADMIN option is looked for along. */
   readonly #member: Edges
   readonly #named: ReadonlyMap<string, string>
-  readonly #uses = new Map<string, ReadonlyMap<string, readonly string[]>>()
+  readonly #uses = new Map<string, Reached>()
+  readonly #everything = new Map<string, Reached>()
   readonly #switches = new Map<string, readonly RoleFact[]>()
-  readonly #selects = new Map<RelationFact, Map<string, boolean>>()
   readonly #ownedWithPolicies = new Map<string, number>()
   readonly #standouts = new Map<string, readonly Omit<DbAccessStandout, 'bySwitchingTo'>[]>()
+  #spelled = 0
 
-  constructor(facts: AccessFacts) {
+  constructor(facts: AccessFacts, work = new Work()) {
     this.facts = facts
+    this.#work = work
     this.privileges = RELATION_PRIVILEGES.filter((p) => p !== 'MAINTAIN' || facts.major >= 17)
-    this.#named = new Map(
-      [...facts.roles.values()].filter((r) => r.predefined).map((r) => [r.name, r.oid]),
-    )
+    this.#roles = [...facts.roles.values()]
+    this.#at = new Map(this.#roles.map((r, i) => [r.oid, i]))
+    this.#named = new Map(this.#roles.filter((r) => r.predefined).map((r) => [r.name, r.oid]))
     const edges = (wanted: 'inherit' | 'set' | null): Edges => {
-      const map = new Map<string, string[]>()
+      const lists: number[][] = this.#roles.map(() => [])
       const add = (member: string, role: string) => {
-        const list = map.get(member)
-        if (list === undefined) map.set(member, [role])
-        else list.push(role)
+        const to = this.#at.get(role)
+        if (to !== undefined) lists[this.#at.get(member) ?? -1]?.push(to)
       }
       for (const m of facts.memberships) if (wanted === null || m[wanted]) add(m.member, m.role)
       // The database's owner is a member of pg_database_owner without a catalog row.
       const implicit = this.#named.get('pg_database_owner')
       if (implicit !== undefined) add(facts.database.owner, implicit)
-      return map
+      return lists
     }
     this.#inherit = edges('inherit')
     this.#set = edges('set')
@@ -108,23 +171,31 @@ export class AccessResolver {
     }
   }
 
-  #closure(edges: Edges, from: string): Map<string, readonly string[]> {
-    const found = new Map<string, readonly string[]>([[from, []]])
-    // A Map's iteration visits entries added while it runs: breadth first, shortest path first.
-    for (const [role, path] of found) {
-      for (const next of edges.get(role) ?? []) {
-        if (!found.has(next)) found.set(next, [...path, next])
-      }
+  /** Counts what an answer spells out; a catalog made to blow it up is refused. */
+  spell(names: number): void {
+    this.#spelled += names
+    if (this.#spelled > NAMES_PER_ANSWER) throw new DiagnosticsError('CATALOG_TOO_LARGE')
+  }
+
+  /** Follows the memberships of every role once, giving way in between; later looks are cheap. */
+  async prepare(): Promise<void> {
+    for (const role of this.#roles) {
+      if (this.#work.due()) await this.#work.pause()
+      this.uses(role)
+      this.everything(role)
     }
-    return found
+  }
+
+  #reached(edges: Edges, from: Iterable<RoleFact>): Reached {
+    return new Reached(this.#roles, this.#at, edges, from)
   }
 
   /** The roles whose privileges `role` uses as itself, each with the memberships that lead there. */
-  uses(role: string): ReadonlyMap<string, readonly string[]> {
-    let uses = this.#uses.get(role)
+  uses(role: RoleFact): Reached {
+    let uses = this.#uses.get(role.oid)
     if (uses === undefined) {
-      uses = this.#closure(this.#inherit, role)
-      this.#uses.set(role, uses)
+      uses = this.#reached(this.#inherit, [role])
+      this.#uses.set(role.oid, uses)
     }
     return uses
   }
@@ -133,39 +204,65 @@ export class AccessResolver {
   switches(role: RoleFact): readonly RoleFact[] {
     let switches = this.#switches.get(role.oid)
     if (switches === undefined) {
-      switches = role.superuser
-        ? []
-        : [...this.#closure(this.#set, role.oid).keys()].slice(1).flatMap((oid) => {
-            const r = this.facts.roles.get(oid)
-            return r === undefined ? [] : [r]
-          })
+      switches = role.superuser ? [] : [...this.#reached(this.#set, [role]).roles()].slice(1)
       this.#switches.set(role.oid, switches)
     }
     return switches
   }
 
-  /** Whether `role`, as itself, holds `privilege` of an access list. */
-  holds(role: RoleFact, acl: Acl, privilege: string): boolean {
-    if (role.superuser || acl.get(PUBLIC_OID)?.has(privilege) === true) return true
-    const uses = this.uses(role.oid)
-    for (const [grantee, privileges] of acl) {
-      if (privileges.has(privilege) && uses.has(grantee)) return true
-    }
-    return false
+  /** `role` itself, then every role it may take on. */
+  acting(role: RoleFact): readonly RoleFact[] {
+    return [role, ...this.switches(role)]
   }
 
-  /** Whether `role` holds the predefined role as itself (a superuser holds none of its own). */
-  #predefinedPath(role: RoleFact, name: string): readonly string[] | undefined {
+  /** The roles whose privileges `role` uses, as itself or after switching. */
+  everything(role: RoleFact): Reached {
+    let everything = this.#everything.get(role.oid)
+    if (everything === undefined) {
+      everything = this.#reached(this.#inherit, this.acting(role))
+      this.#everything.set(role.oid, everything)
+    }
+    return everything
+  }
+
+  /** Whether `role`, as itself, holds `privilege` of an access list. */
+  holds(role: RoleFact, acl: Acl, privilege: string): boolean {
+    return role.superuser || granted(acl, privilege, this.uses(role))
+  }
+
+  /** The same, switching included. */
+  holdsByAnyRole(role: RoleFact, acl: Acl, privilege: string): boolean {
+    return (
+      granted(acl, privilege, this.everything(role)) || this.acting(role).some((r) => r.superuser)
+    )
+  }
+
+  /** Whether the predefined role is among `reached` (a superuser holds none of its own). */
+  #predefined(reached: Reached, name: string): string | undefined {
     const oid = this.#named.get(name)
-    return oid === undefined ? undefined : this.uses(role.oid).get(oid)
+    return oid !== undefined && reached.has(oid) ? oid : undefined
+  }
+
+  #allData(reached: Reached): boolean {
+    return ['pg_read_all_data', 'pg_write_all_data'].some(
+      (name) => this.#predefined(reached, name) !== undefined,
+    )
   }
 
   schemaUsage(role: RoleFact, schemaOid: string): boolean {
     const schema = this.facts.schemas.get(schemaOid)
     return (
       (schema !== undefined && this.holds(role, schema.acl, 'USAGE')) ||
-      this.#predefinedPath(role, 'pg_read_all_data') !== undefined ||
-      this.#predefinedPath(role, 'pg_write_all_data') !== undefined
+      this.#allData(this.uses(role))
+    )
+  }
+
+  /** USAGE counts on its own: a role can combine what two roles it takes on hold. */
+  schemaUsageByAnyRole(role: RoleFact, schemaOid: string): boolean {
+    const schema = this.facts.schemas.get(schemaOid)
+    return (
+      (schema !== undefined && this.holdsByAnyRole(role, schema.acl, 'USAGE')) ||
+      this.#allData(this.everything(role))
     )
   }
 
@@ -174,97 +271,141 @@ export class AccessResolver {
     return database.allowsConnections && this.holds(role, database.acl, 'CONNECT')
   }
 
-  #names(oids: readonly string[]): string[] {
-    return oids.map((oid) => this.facts.roles.get(oid)?.name ?? oid)
-  }
-
-  /** What `role` may do with `rel` as itself; `null`: nothing. */
-  reach(role: RoleFact, rel: RelationFact): DbAccessReach | null {
+  /** What `role` holds on `rel` as itself; `null`: nothing. */
+  held(role: RoleFact, rel: RelationFact): Held | null {
     if (role.superuser) {
       return {
         schemaUsage: true,
         owner: true,
         privileges: [...this.privileges],
         columnPrivileges: [],
-        ways: [{ kind: 'superuser', through: [], privileges: [...this.privileges], columns: [] }],
         rows: this.#rows(role, rel, this.privileges),
       }
     }
-    const uses = this.uses(role.oid)
+    const uses = this.uses(role)
     const owner = uses.has(rel.owner)
-    const ways: DbAccessWay[] = []
-    const whole = new Set<RelationPrivilege>()
-    const byColumn = new Map<RelationPrivilege, Set<string>>()
-
-    const grantees = new Set([...rel.acl.keys(), ...[...rel.columns.values()].flatMap(keysOf)])
-    for (const grantee of grantees) {
-      const path = grantee === PUBLIC_OID ? [] : uses.get(grantee)
-      if (path === undefined) continue
-      const granted = rel.acl.get(grantee)
-      const privileges = this.privileges.filter((p) => granted?.has(p) === true)
-      const columns = this.privileges.flatMap((privilege) => {
-        const names = [...rel.columns]
-          .filter(([, acl]) => acl.get(grantee)?.has(privilege) === true)
-          .map(([name]) => name)
-        return names.length === 0 ? [] : [{ privilege, names }]
-      })
-      if (privileges.length === 0 && columns.length === 0) continue
-      for (const p of privileges) whole.add(p)
-      for (const c of columns) {
-        const set = byColumn.get(c.privilege) ?? new Set()
-        for (const n of c.names) set.add(n)
-        byColumn.set(c.privilege, set)
+    const whole = new Set<string>()
+    for (const [grantee, held] of rel.acl) {
+      if (grantee === PUBLIC_OID || uses.has(grantee)) for (const p of held) whole.add(p)
+    }
+    for (const [name, held] of Object.entries(PREDEFINED)) {
+      if (this.#predefined(uses, name) !== undefined) for (const p of held) whole.add(p)
+    }
+    const byColumn = new Map<string, string[]>()
+    for (const [column, acl] of rel.columns) {
+      const here = new Set<string>()
+      for (const [grantee, held] of acl) {
+        if (grantee === PUBLIC_OID || uses.has(grantee)) for (const p of held) here.add(p)
       }
-      ways.push({
-        kind: grantee === PUBLIC_OID ? 'public' : grantee === rel.owner ? 'owner' : 'grant',
-        through: this.#names(path),
-        privileges,
-        columns,
-      })
+      for (const p of here) {
+        const names = byColumn.get(p)
+        if (names === undefined) byColumn.set(p, [column])
+        else names.push(column)
+      }
     }
-    for (const [name, granted] of Object.entries(PREDEFINED)) {
-      const path = this.#predefinedPath(role, name)
-      if (path === undefined) continue
-      const privileges = granted.filter((p) => this.privileges.includes(p))
-      for (const p of privileges) whole.add(p)
-      ways.push({
-        kind: 'predefined_role',
-        through: this.#names(path),
-        privileges: [...privileges],
-        columns: [],
-      })
-    }
-    if (ways.length === 0 && !owner) return null
-    const columnPrivileges = [...byColumn]
-      .filter(([privilege]) => !whole.has(privilege))
-      .map(([privilege, names]) => ({ privilege, names: [...names] }))
     const privileges = this.privileges.filter((p) => whole.has(p))
+    const columnPrivileges = this.privileges.flatMap((privilege) => {
+      const names = byColumn.get(privilege)
+      return whole.has(privilege) || names === undefined ? [] : [{ privilege, names }]
+    })
+    if (!owner && privileges.length === 0 && columnPrivileges.length === 0) return null
     return {
       schemaUsage: this.schemaUsage(role, rel.schemaOid),
       owner,
       privileges,
       columnPrivileges,
-      ways,
       rows: this.#rows(role, rel, [...privileges, ...columnPrivileges.map((c) => c.privilege)]),
     }
   }
 
-  /** What row level security does to `role` as itself (PostgreSQL's `check_enable_rls`). */
+  /** What `role` may do with `rel` as itself, with the ways that lead there; `null`: nothing. */
+  reach(role: RoleFact, rel: RelationFact): DbAccessReach | null {
+    const held = this.held(role, rel)
+    if (held === null) return null
+    const ways = role.superuser
+      ? [
+          {
+            kind: 'superuser' as const,
+            through: [],
+            privileges: [...this.privileges],
+            columns: [],
+          },
+        ]
+      : this.#ways(role, rel)
+    this.spell(
+      ways.reduce(
+        (n, w) => w.columns.reduce((m, c) => m + c.names.length, n + w.through.length),
+        0,
+      ) +
+        held.columnPrivileges.reduce((n, c) => n + c.names.length, 0) +
+        held.rows.commands.reduce((n, c) => n + c.policies.length, 0),
+    )
+    return { ...held, ways }
+  }
+
+  #ways(role: RoleFact, rel: RelationFact): DbAccessWay[] {
+    const uses = this.uses(role)
+    const columnsOf = new Map<string, Map<string, string[]>>()
+    for (const [column, acl] of rel.columns) {
+      for (const [grantee, held] of acl) {
+        if (grantee !== PUBLIC_OID && !uses.has(grantee)) continue
+        const by = columnsOf.get(grantee) ?? new Map<string, string[]>()
+        columnsOf.set(grantee, by)
+        for (const p of held) {
+          const names = by.get(p)
+          if (names === undefined) by.set(p, [column])
+          else names.push(column)
+        }
+      }
+    }
+    const ways: DbAccessWay[] = []
+    for (const grantee of new Set([...rel.acl.keys(), ...columnsOf.keys()])) {
+      if (grantee !== PUBLIC_OID && !uses.has(grantee)) continue
+      const held = rel.acl.get(grantee)
+      const privileges = this.privileges.filter((p) => held?.has(p) === true)
+      const columns = this.privileges.flatMap((privilege) => {
+        const names = columnsOf.get(grantee)?.get(privilege)
+        return names === undefined ? [] : [{ privilege, names }]
+      })
+      if (privileges.length === 0 && columns.length === 0) continue
+      ways.push({
+        kind: grantee === PUBLIC_OID ? 'public' : grantee === rel.owner ? 'owner' : 'grant',
+        through: grantee === PUBLIC_OID ? [] : uses.path(grantee),
+        privileges,
+        columns,
+      })
+    }
+    for (const [name, held] of Object.entries(PREDEFINED)) {
+      const oid = this.#predefined(uses, name)
+      if (oid === undefined) continue
+      const privileges = held.filter((p) => this.privileges.includes(p))
+      ways.push({ kind: 'predefined_role', through: uses.path(oid), privileges, columns: [] })
+    }
+    return ways
+  }
+
+  /** Why row security does not hold `role` as itself (PostgreSQL's `check_enable_rls`). */
+  #past(role: RoleFact, rel: RelationFact): DbAccessRows['because'] {
+    if (role.superuser) return 'superuser'
+    if (role.bypassRls) return 'bypass_rls'
+    return !rel.forced && this.uses(role).has(rel.owner) ? 'owner' : null
+  }
+
+  /** What row level security does to `role` as itself, whatever it holds. */
+  rowsState(role: RoleFact, rel: RelationFact): DbAccessRows['state'] {
+    if (rel.kind !== 'table' && rel.kind !== 'partitioned_table') return 'not_applicable'
+    if (!rel.rowSecurity) return 'off'
+    return this.#past(role, rel) === null ? 'policies' : 'bypassed'
+  }
+
   #rows(role: RoleFact, rel: RelationFact, held: readonly RelationPrivilege[]): DbAccessRows {
-    if (rel.kind !== 'table' && rel.kind !== 'partitioned_table') return NO_ROWS_RULE
-    if (!rel.rowSecurity) return { ...NO_ROWS_RULE, state: 'off' }
-    const uses = this.uses(role.oid)
-    const because = role.superuser
-      ? 'superuser'
-      : role.bypassRls
-        ? 'bypass_rls'
-        : uses.has(rel.owner) && !rel.forced
-          ? 'owner'
-          : null
-    if (because !== null) return { ...NO_ROWS_RULE, state: 'bypassed', because }
+    const state = this.rowsState(role, rel)
+    if (state === 'bypassed') return { ...NO_ROWS_RULE, state, because: this.#past(role, rel) }
+    if (state !== 'policies') return { ...NO_ROWS_RULE, state }
+    const uses = this.uses(role)
     const mine = rel.policies.filter((p) => p.roles.some((r) => r === PUBLIC_OID || uses.has(r)))
     return {
-      state: 'policies',
+      state,
       because: null,
       commands: COMMANDS.filter((c) => held.includes(c)).map((command) => {
         const policies = mine.filter(
@@ -280,47 +421,21 @@ export class AccessResolver {
     }
   }
 
-  /** What the policies of `rel` do to `role` for every command, whatever it holds. */
-  rows(role: RoleFact, rel: RelationFact): DbAccessRows {
-    return this.#rows(role, rel, this.privileges)
-  }
-
-  /** What `role` reaches as itself, and what more by taking on one of `others`. */
-  reaches(role: RoleFact, rel: RelationFact, others = this.switches(role)): Reaches {
-    const asItself = this.reach(role, rel)
-    return {
-      asItself,
-      bySwitching: others.flatMap((other) => {
-        const reach = this.reach(other, rel)
-        return reach === null || (asItself !== null && covers(asItself, reach))
-          ? []
-          : [{ role: other, reach }]
-      }),
-    }
-  }
-
   /** Whether `role`, as itself, holds something on every relation, named in its list or not. */
   holdsEverywhere(role: RoleFact): boolean {
     return (
       role.superuser ||
-      Object.keys(PREDEFINED).some((name) => this.#predefinedPath(role, name) !== undefined)
+      Object.keys(PREDEFINED).some((name) => this.#predefined(this.uses(role), name) !== undefined)
     )
   }
 
   /** Whether `role`, as itself, holds SELECT on `rel` or on a column of it. */
   selects(role: RoleFact, rel: RelationFact): boolean {
-    let known = this.#selects.get(rel)
-    if (known === undefined) {
-      known = new Map()
-      this.#selects.set(rel, known)
-    }
-    let selects = known.get(role.oid)
-    if (selects === undefined) {
-      const reach = this.reach(role, rel)
-      selects = reach !== null && holdsOne(reach, READS)
-      known.set(role.oid, selects)
-    }
-    return selects
+    return (
+      this.holds(role, rel.acl, 'SELECT') ||
+      this.#predefined(this.uses(role), 'pg_read_all_data') !== undefined ||
+      [...rel.columns.values()].some((acl) => this.holds(role, acl, 'SELECT'))
+    )
   }
 
   /** EXECUTE is all it takes: without USAGE on the schema a view or a default can still run it. */
@@ -347,40 +462,42 @@ export class AccessResolver {
     }
     if (role.bypassRls) own('bypass_rls')
     if (role.replication) own('replication')
-    const viaRoles = STANDOUT_ROLES.flatMap(([name, kind]) => {
-      const path = this.#predefinedPath(role, name)
-      return path === undefined ? [] : [{ kind, through: this.#names(path), tables: null }]
-    })
-    list.push(...viaRoles.filter((s) => s.kind.includes('_server_')))
+    const uses = this.uses(role)
+    for (const [name, kind] of STANDOUT_ROLES) {
+      const oid = this.#predefined(uses, name)
+      if (oid !== undefined) list.push({ kind, through: uses.path(oid), tables: null })
+    }
     let tables = 0
-    let through: readonly string[] = []
-    for (const [oid, path] of this.uses(role.oid)) {
+    let nearest: string | undefined
+    for (const { oid } of uses.roles()) {
       const owned = this.#ownedWithPolicies.get(oid) ?? 0
-      if (owned > 0 && tables === 0) through = path
+      if (owned > 0) nearest ??= oid
       tables += owned
     }
-    if (tables > 0) {
-      list.push({ kind: 'owns_tables_with_policies', through: this.#names(through), tables })
+    if (nearest !== undefined) {
+      list.push({ kind: 'owns_tables_with_policies', through: uses.path(nearest), tables })
     }
-    list.push(...viaRoles.filter((s) => !s.kind.includes('_server_')))
-    return list
+    return list.sort((a, b) => rank(a.kind) - rank(b.kind))
+  }
+
+  /** Whether `role` stands out, as itself or after switching. */
+  standsOut(role: RoleFact): boolean {
+    return this.acting(role).some((r) => this.standoutsAsItself(r).length > 0)
   }
 
   standouts(role: RoleFact): DbAccessStandout[] {
-    const list: DbAccessStandout[] = this.standoutsAsItself(role).map((s) => ({
-      ...s,
-      bySwitchingTo: null,
-    }))
-    for (const other of this.switches(role)) {
-      for (const s of this.standoutsAsItself(other)) {
-        const known = list.find((x) => x.kind === s.kind)
-        if (known === undefined) list.push({ ...s, bySwitchingTo: other.name })
-        else if (s.tables !== null && s.tables > (known.tables ?? 0)) {
-          list.splice(list.indexOf(known), 1, { ...s, bySwitchingTo: other.name })
+    const furthest = new Map<StandoutKind, DbAccessStandout>()
+    for (const as of this.acting(role)) {
+      for (const s of this.standoutsAsItself(as)) {
+        const known = furthest.get(s.kind)
+        if (known === undefined || (s.tables ?? 0) > (known.tables ?? 0)) {
+          furthest.set(s.kind, { ...s, bySwitchingTo: as === role ? null : as.name })
         }
       }
     }
-    return list.sort((a, b) => rank(a.kind) - rank(b.kind))
+    const list = [...furthest.values()].sort((a, b) => rank(a.kind) - rank(b.kind))
+    this.spell(list.reduce((n, s) => n + s.through.length, 0))
+    return list
   }
 
   /**
@@ -390,19 +507,7 @@ export class AccessResolver {
    * hand out a superuser.
    */
   canGrantItself(role: RoleFact): RoleFact[] {
-    if (role.superuser) return []
-    const have = new Set([role.oid, ...this.switches(role).map((r) => r.oid)])
-    const acting = [role, ...this.switches(role)]
-    // Reached by switching to a superuser: nothing is left to grant.
-    if (acting.some((r) => r.superuser)) return []
-    const using = new Set(acting.flatMap((r) => [...this.uses(r.oid).keys()]))
-    const found = new Map<string, RoleFact>()
-    for (const m of this.facts.memberships) {
-      const granted = this.facts.roles.get(m.role)
-      if (!m.admin || !using.has(m.member) || granted === undefined || have.has(m.role)) continue
-      if (!granted.superuser) found.set(m.role, granted)
-    }
-    return [...found.values()]
+    return this.#administered(role, this.everything(role))
   }
 
   /**
@@ -411,39 +516,49 @@ export class AccessResolver {
    * whatever their INHERIT and SET options, and never works on a superuser.
    */
   canSetPasswordOf(role: RoleFact): RoleFact[] {
-    const acting = [role, ...this.switches(role)]
+    const creators = this.acting(role).filter((r) => r.createRole)
+    return this.#administered(role, this.#reached(this.#member, creators)).filter(
+      (r) => !r.predefined,
+    )
+  }
+
+  /** The roles over which one of `holders` has the ADMIN option and which `role` cannot take on. */
+  #administered(role: RoleFact, holders: Reached): RoleFact[] {
+    const acting = this.acting(role)
+    // By itself or by switching a superuser: nothing is left to gain.
     if (acting.some((r) => r.superuser)) return []
     const have = new Set(acting.map((r) => r.oid))
-    const reached = new Set(
-      acting
-        .filter((r) => r.createRole)
-        .flatMap((r) => [...this.#closure(this.#member, r.oid).keys()]),
-    )
-    const found = new Map<string, RoleFact>()
+    const found = new Set<RoleFact>()
     for (const m of this.facts.memberships) {
+      if (!m.admin || have.has(m.role) || !holders.has(m.member)) continue
       const other = this.facts.roles.get(m.role)
-      if (!m.admin || !reached.has(m.member) || other === undefined || have.has(m.role)) continue
-      if (!other.superuser && !other.predefined) found.set(m.role, other)
+      if (other !== undefined && !other.superuser) found.add(other)
     }
-    return [...found.values()]
+    return [...found]
   }
 }
 
-export const rank = (kind: StandoutKind): number => DB_ACCESS_STANDOUTS.indexOf(kind)
+function granted(acl: Acl, privilege: string, to: Reached): boolean {
+  if (acl.get(PUBLIC_OID)?.has(privilege) === true) return true
+  for (const [grantee, privileges] of acl) {
+    if (privileges.has(privilege) && to.has(grantee)) return true
+  }
+  return false
+}
 
-const keysOf = (acl: Acl): string[] => [...acl.keys()]
+export const rank = (kind: StandoutKind): number => DB_ACCESS_STANDOUTS.indexOf(kind)
 
 /** A table whose row level security is on (with or without a policy). */
 export const hasPolicies = (r: RelationFact): boolean =>
   r.rowSecurity && (r.kind === 'table' || r.kind === 'partitioned_table')
 
 /** Whether one of `wanted` is held on the relation or on a column of it. */
-export const holdsOne = (reach: DbAccessReach, wanted: readonly RelationPrivilege[]): boolean =>
+export const holdsOne = (reach: Held, wanted: readonly RelationPrivilege[]): boolean =>
   reach.privileges.some((p) => wanted.includes(p)) ||
   reach.columnPrivileges.some((c) => wanted.includes(c.privilege))
 
 /** Whether `more` adds nothing to `base`. In doubt it does: the reader sees both. */
-export function covers(base: DbAccessReach, more: DbAccessReach): boolean {
+export function covers(base: Held, more: Held): boolean {
   if (more.schemaUsage && !base.schemaUsage) return false
   if (more.owner && !base.owner) return false
   if (more.privileges.some((p) => !base.privileges.includes(p))) return false

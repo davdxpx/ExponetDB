@@ -2,6 +2,7 @@ import { isJsonArray, type JsonValue } from '@exponetdb/kernel'
 import { ALWAYS_EXCLUDED_SCHEMAS, sql, type TargetRow, type TrustedSql } from '@exponetdb/postgres'
 import { DiagnosticsError } from '../errors.ts'
 import { arrayParam } from '../live.ts'
+import { Work } from './work.ts'
 
 /**
  * What PostgreSQL's catalog says about access to relations
@@ -262,19 +263,35 @@ function aclOf(row: TargetRow, column = 'acl'): Acl {
 const strings = (values: readonly JsonValue[]): string[] =>
   values.map((v) => (typeof v === 'string' ? v : broken()))
 
-function grouped<T>(rows: readonly T[], key: (row: T) => string): Map<string, T[]> {
-  const map = new Map<string, T[]>()
-  for (const row of rows) {
-    const list = map.get(key(row))
-    if (list === undefined) map.set(key(row), [row])
-    else list.push(row)
-  }
-  return map
-}
-
 /** Reads the facts. The caller opens one repeatable-read transaction, so all of them are of one moment. */
-export async function readAccessFacts(tx: AccessReader, scope: AccessScope): Promise<AccessFacts> {
+export async function readAccessFacts(
+  tx: AccessReader,
+  scope: AccessScope,
+  work = new Work(),
+): Promise<AccessFacts> {
   let complete = true
+  /** One entry for each row; an access list can be long, so it gives way in between. */
+  const each = async <T>(rows: readonly TargetRow[], read: (row: TargetRow) => T): Promise<T[]> => {
+    const list: T[] = []
+    for (const row of rows) {
+      if (work.due()) await work.pause()
+      list.push(read(row))
+    }
+    return list
+  }
+  const grouped = async <T>(
+    rows: readonly TargetRow[],
+    column: string,
+    read: (row: TargetRow) => T,
+  ): Promise<Map<string, T[]>> => {
+    const map = new Map<string, T[]>()
+    for (const [key, value] of await each(rows, (r) => [r.text(column), read(r)] as const)) {
+      const list = map.get(key)
+      if (list === undefined) map.set(key, [value])
+      else list.push(value)
+    }
+    return map
+  }
   const capped = async (
     statement: TrustedSql,
     params: readonly (string | null)[],
@@ -299,31 +316,44 @@ export async function readAccessFacts(tx: AccessReader, scope: AccessScope): Pro
   const managed = allSchemas.filter((r) => r.bool('managed'))
   const oids = arrayParam(managed.map((r) => r.text('oid')))
   const relations = await capped(RELATIONS, [oids], ACCESS_CAPS.relations)
-  const columns = grouped(await capped(COLUMN_GRANTS, [oids], ACCESS_CAPS.columnGrants), (r) =>
-    r.text('rel'),
+  const columns = await grouped(
+    await capped(COLUMN_GRANTS, [oids], ACCESS_CAPS.columnGrants),
+    'rel',
+    (r) => [r.text('name'), aclOf(r)] as const,
   )
-  const policies = grouped(await capped(POLICIES, [oids], ACCESS_CAPS.policies), (r) =>
-    r.text('rel'),
+  const policies = await grouped(
+    await capped(POLICIES, [oids], ACCESS_CAPS.policies),
+    'rel',
+    (r): PolicyFact => ({
+      name: r.text('name'),
+      command: COMMANDS[r.text('cmd')] ?? broken(),
+      permissive: r.bool('permissive'),
+      roles: strings(r.jsonArray('roles')),
+    }),
   )
-  const views = grouped(await capped(VIEW_READS, [oids], ACCESS_CAPS.links), (r) => r.text('child'))
-  const parents = grouped(await capped(PARENTS, [oids], ACCESS_CAPS.links), (r) => r.text('child'))
+  const links = async (statement: TrustedSql) =>
+    grouped(await capped(statement, [oids], ACCESS_CAPS.links), 'child', (r) => r.text('parent'))
+  const viewReads = await links(VIEW_READS)
+  const parents = await links(PARENTS)
   const functions = await capped(DEFINER_FUNCTIONS, [oids], ACCESS_CAPS.functions)
   const defaults = await capped(DEFAULTS, [oids], ACCESS_CAPS.defaults)
 
   const schemas = new Map(
-    managed.map((r) => [
-      r.text('oid'),
-      {
-        oid: r.text('oid'),
-        name: r.text('name'),
-        owner: r.text('owner'),
-        acl: aclOf(r),
-      } satisfies SchemaFact,
-    ]),
+    await each(
+      managed,
+      (r) =>
+        [
+          r.text('oid'),
+          {
+            oid: r.text('oid'),
+            name: r.text('name'),
+            owner: r.text('owner'),
+            acl: aclOf(r),
+          } satisfies SchemaFact,
+        ] as const,
+    ),
   )
   const schemaName = (oid: string) => schemas.get(oid)?.name ?? broken()
-  const links = (map: Map<string, TargetRow[]>) =>
-    new Map([...map].map(([child, rows]) => [child, rows.map((r) => r.text('parent'))]))
 
   return {
     major: tx.facts.major,
@@ -357,7 +387,7 @@ export async function readAccessFacts(tx: AccessReader, scope: AccessScope): Pro
     })),
     schemas,
     relations: new Map(
-      relations.map((r) => {
+      await each(relations, (r): [string, RelationFact] => {
         const oid = r.text('oid')
         return [
           oid,
@@ -369,39 +399,36 @@ export async function readAccessFacts(tx: AccessReader, scope: AccessScope): Pro
             kind: KINDS[r.text('kind')] ?? broken(),
             owner: r.text('owner'),
             acl: aclOf(r),
-            columns: new Map((columns.get(oid) ?? []).map((c) => [c.text('name'), aclOf(c)])),
+            columns: new Map(columns.get(oid)),
             rowSecurity: r.bool('rls'),
             forced: r.bool('forced'),
             securityInvoker: r.bool('invoker'),
-            policies: (policies.get(oid) ?? []).map((p) => ({
-              name: p.text('name'),
-              command: COMMANDS[p.text('cmd')] ?? broken(),
-              permissive: p.bool('permissive'),
-              roles: strings(p.jsonArray('roles')),
-            })),
+            policies: policies.get(oid) ?? [],
           },
         ]
       }),
     ),
-    viewReads: links(views),
-    parents: links(parents),
-    functions: functions.flatMap((r) => {
-      const args = r.textOrNull('args')
-      return args === null
-        ? []
-        : [
-            {
-              schemaOid: r.text('schema'),
-              schema: schemaName(r.text('schema')),
-              name: r.text('name'),
-              args,
-              trigger: r.bool('trigger'),
-              owner: r.text('owner'),
-              acl: aclOf(r),
-            },
-          ]
-    }),
-    defaults: defaults.map((r) => {
+    viewReads,
+    parents,
+    functions: (
+      await each(functions, (r): FunctionFact[] => {
+        const args = r.textOrNull('args')
+        return args === null
+          ? []
+          : [
+              {
+                schemaOid: r.text('schema'),
+                schema: schemaName(r.text('schema')),
+                name: r.text('name'),
+                args,
+                trigger: r.bool('trigger'),
+                owner: r.text('owner'),
+                acl: aclOf(r),
+              },
+            ]
+      })
+    ).flat(),
+    defaults: await each(defaults, (r) => {
       const schema = r.textOrNull('schema')
       return {
         creator: r.text('creator'),

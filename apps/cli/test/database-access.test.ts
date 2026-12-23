@@ -34,6 +34,7 @@ const role = {
   canSwitchTo: names('service'),
   canGrantItself: names(),
   canSetPasswordOf: names('intern'),
+  oneStepFromStandingOut: names('intern'),
   reads: 4,
   changes: 2,
   readsPastPolicies: 1,
@@ -72,6 +73,7 @@ const past = {
 }
 const notes = { schema: 'public', name: 'notes', kind: 'table' }
 const reaches = {
+  usableByName: true,
   asItself: held,
   bySwitching: { total: 3, items: [{ role: 'service', reach: past }] },
 }
@@ -160,6 +162,7 @@ beforeAll(async () => {
         ],
       },
       parents: { total: 0, items: [] },
+      sharesChildren: { total: 0, items: [] },
       children: {
         total: 1,
         items: [
@@ -204,6 +207,10 @@ describe('schema access', () => {
     const out = await run(target)
     expect(out).toContain('ignores every row policy, after SET ROLE service')
     expect(out).toContain('owns tables whose policies do not hold the owner (3), through app_owner')
+    expect(out).toContain(
+      'Can make itself a member of a role that stands out, or set its password:',
+    )
+    expect(out).toContain('- web: intern')
     expect(out).toContain('Not known from here:')
     expect(out).toContain('whether a policy lets through the right rows')
     expect(out).toContain('anything in the schemas outside the managed ones: legacy')
