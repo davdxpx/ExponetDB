@@ -467,12 +467,26 @@ describe('registry over REST', () => {
     expectNoConnectionMaterial(target.text)
     expect(target.text).not.toContain(String(pg17.port))
     ids.target = target.body.id
+    // The cluster says no more than its targets do: nothing is sampled on it yet.
+    const clusterHealth = async () => {
+      const one = await owner.browser.call('GET', `/api/v1/clusters/${ids.cluster}`)
+      const list = await owner.browser.call('GET', '/api/v1/clusters?limit=200')
+      const listed = list.body.items.find((c: { id: string }) => c.id === ids.cluster)
+      expect(listed.health).toEqual(one.body.health)
+      return one.body.health
+    }
+    expect(await clusterHealth()).toBeNull()
 
     // The activity probe reads the whole shared server: sample while no other suite's session is
     // near a condition, or this target is degraded by sessions that are not its own.
     await withQuietServer(pg17, () => observation.sampleHealth())
     const health = await owner.browser.call('GET', `/api/v1/targets/${ids.target}/health`)
     expect(health.body).toMatchObject({ state: 'healthy', source: 'sampled', lifecycle: 'active' })
+    expect(await clusterHealth()).toEqual({
+      state: 'healthy',
+      source: 'sampled',
+      observedAt: health.body.observedAt,
+    })
     expect(health.body.probes.filter((p: { probe: string }) => p.probe === 'extended')).toEqual([
       expect.objectContaining({ outcome: 'ok', tls: 'verified' }),
     ])
@@ -1159,5 +1173,26 @@ describe('an observed target over REST (ADR-0039)', () => {
     // The catalog reads stay open.
     const schema = await owner.browser.call('GET', `/api/v1/targets/${path}/schema`)
     expect(schema.status).toBe(200)
+    // It is sampled like the others, so the health of its cluster counts it, and only there.
+    const other = newId('cls', Date.now())
+    await db.asSuperuser(async (c) => {
+      await c.query(
+        `INSERT INTO registry.clusters (cluster_id, server_id, management_mode, display_name, state, ca_bundle, created_by_operation_id)
+         SELECT $1, server_id, management_mode, 'another cluster', 'pending', ca_bundle, created_by_operation_id
+           FROM registry.clusters WHERE cluster_id = $2`,
+        [other, ids.cluster],
+      )
+      await c.query(
+        `INSERT INTO observation.target_status (target_id, state, conditions, probes, observed_at)
+         VALUES ($1, 'unreachable', '[]', '[]', clock_timestamp())
+         ON CONFLICT (target_id) DO UPDATE SET state = 'unreachable', unknown_because = NULL, observed_at = clock_timestamp()`,
+        [target.body.id],
+      )
+    })
+    const clusters = await owner.browser.call('GET', '/api/v1/clusters?limit=200')
+    const healthOf = (id: string) =>
+      clusters.body.items.find((c: { id: string }) => c.id === id)?.health
+    expect(healthOf(ids.cluster)).toMatchObject({ state: 'unreachable', source: 'sampled' })
+    expect(healthOf(other)).toBeNull()
   })
 })
