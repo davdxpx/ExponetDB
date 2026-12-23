@@ -69,6 +69,15 @@ hello looks in the same way, with a session of its own:
 | `stopped` | nobody listens on the instance's socket |
 | `unknown` | no answer in time, or an SQLSTATE of class `57P`, which does not tell a server that starts from one that stops or recovers |
 
+The first heartbeat of a session waits for no instance: it says `unknown` of
+each one whose answer is not there at once, and the next heartbeat follows as
+soon as the instances were looked at. The end of a session waits up to 5 s for
+its first heartbeat to be answered or to fail, also when the claim beside it is
+refused, as it is for a node that is enrolled and not bound yet; otherwise the
+node would be bound without a heartbeat and read `offline` until the next
+session. A node whose binding takes minutes can still read `offline` right after it: the agent
+then tries again every 30 to 90 s, and a heartbeat counts for 60 s.
+
 `starting`, `stopping` and `failed` are not sent. `pendingRestart`,
 `walDirectoryBytes` and `archiver` are read from a server that runs. The message
 has no "not read" for them, so they are `false` and `0` when they were not read;

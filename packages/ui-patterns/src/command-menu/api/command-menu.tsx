@@ -13,12 +13,14 @@ import {
   type PropsWithChildren,
   type ReactElement,
   type ReactNode,
+  useState,
 } from 'react'
 
 import { useTelemetry } from '../../seams/index.ts'
 import { useActiveShortcuts, useShortcutPlatform } from '../../shortcuts/context.ts'
 import { ShortcutKeys } from '../../shortcuts/shortcut-keys.tsx'
 import { CommandMenuErrorBoundary } from '../internal/command-menu-error-boundary.tsx'
+import { matchWords, SelectionContext } from '../internal/selection.ts'
 import { CommandHeader } from './command-header.tsx'
 import { CommandMenuInput } from './command-menu-input.tsx'
 import { CommandMenuList } from './command-menu-list.tsx'
@@ -86,8 +88,17 @@ CommandWrapper.displayName = 'CommandWrapper'
 
 function PageSwitch({ children }: PropsWithChildren) {
   const PageComponent = useCommandPageComponent()
+  const [selected, setSelected] = useState('')
 
-  return PageComponent ? <PageComponent /> : <CommandWrapper>{children}</CommandWrapper>
+  return PageComponent ? (
+    <PageComponent />
+  ) : (
+    <SelectionContext.Provider value={setSelected}>
+      <CommandWrapper value={selected} onValueChange={setSelected} filter={matchWords}>
+        {children}
+      </CommandWrapper>
+    </SelectionContext.Provider>
+  )
 }
 
 /**
