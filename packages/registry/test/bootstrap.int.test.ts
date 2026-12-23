@@ -132,7 +132,11 @@ async function state(s: TestServer, databases: readonly string[]) {
     const roles = await c.query(
       `SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls,
               rolinherit, rolconnlimit,
-              (SELECT array_agg(x ORDER BY x) FROM unnest(s.setconfig) x) AS settings
+              -- The script sets PostgreSQL's own settings only. A custom one (its name holds a
+              -- dot) is a suite's running at the same time (settings-leak.int gives the shared
+              -- reader one), never the script's.
+              (SELECT array_agg(x ORDER BY x) FROM unnest(s.setconfig) x
+                WHERE split_part(x, '=', 1) NOT LIKE '%.%') AS settings
          FROM pg_catalog.pg_roles r
          LEFT JOIN pg_catalog.pg_db_role_setting s ON s.setrole = r.oid AND s.setdatabase = 0
         WHERE rolname LIKE 'exponetdb\\_%' OR rolname = ANY ($1)
