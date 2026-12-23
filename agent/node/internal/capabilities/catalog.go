@@ -58,6 +58,7 @@ func All(e *Env) []agent.Capability {
 		forwarded{u("backup.timers@1"), helperproto.OpBackupTimers},
 		effect("backup.run@1", "start_run", true, helperproto.OpBackupRun),
 		effect("backup.verify@1", "start_run", true, helperproto.OpBackupVerify),
+		effect("backup.verify@2", "start_run", true, helperproto.OpBackupVerify),
 		effect("backup.expire@1", "start_run", true, helperproto.OpBackupExpire),
 		forwarded{u("run.status@1"), helperproto.OpRunStatus},
 		forwarded{u("run.status@2"), helperproto.OpRunStatus},

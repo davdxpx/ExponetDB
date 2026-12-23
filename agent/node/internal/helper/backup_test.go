@@ -383,7 +383,7 @@ func TestRepositoryModesGateRuns(t *testing.T) {
 	verifyArgs := canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: pgbrRepo()}, {Name: "runId", Value: canon.String(ids[2])},
 		{Name: "label", Value: canon.Null{}}, {Name: "snapshot", Value: canon.Null{}}}
 	b.mode("")
-	b.mustCall(OpBackupVerify, b.job("backup.verify", verifyArgs))
+	b.mustCall(OpBackupVerify, b.job("backup.verify", verifyArgs, major(1)))
 	b.setUnit(UnitName(ids[2]), "failed")
 	b.mode(ModeOwned)
 	b.mustCall(OpBackupExpire, b.job("backup.expire", expire))
@@ -1256,7 +1256,7 @@ func TestEngineRunVerifyReadsWhatPgBackRestReports(t *testing.T) {
 		b := newBackupEnv(t)
 		b.mode("")
 		b.mustCall(OpBackupVerify, b.job("backup.verify", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: pgbrRepo()},
-			{Name: "runId", Value: canon.String(runA)}, {Name: "label", Value: label}, {Name: "snapshot", Value: canon.Null{}}}))
+			{Name: "runId", Value: canon.String(runA)}, {Name: "label", Value: label}, {Name: "snapshot", Value: canon.Null{}}}, major(1)))
 		fx := &fakeExec{fn: func(e engineCmd) (int, string) {
 			argv := strings.Join(e.Args, " ")
 			switch {
@@ -1701,7 +1701,7 @@ func TestStartsCheckTheStanzasCluster(t *testing.T) {
 	b.info = pgbrInfoFixture("42")
 	b.mustRefuse(OpBackupRun, b.job("backup.run", runArgs(runA, "full", pgbrRepo())), CodePreconditionFailed)
 	b.mustRefuse(OpBackupVerify, b.job("backup.verify", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: pgbrRepo()},
-		{Name: "runId", Value: canon.String(runA)}, {Name: "label", Value: canon.Null{}}, {Name: "snapshot", Value: canon.Null{}}}), CodePreconditionFailed)
+		{Name: "runId", Value: canon.String(runA)}, {Name: "label", Value: canon.Null{}}, {Name: "snapshot", Value: canon.Null{}}}, major(1)), CodePreconditionFailed)
 	b.mustRefuse(OpBackupExpire, b.job("backup.expire", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: pgbrRepo()},
 		{Name: "runId", Value: canon.String(runA)},
 		{Name: "retention", Value: canon.Object{{Name: "fullCount", Value: canon.Number(1)}, {Name: "differentialCount", Value: canon.Null{}}, {Name: "logicalDays", Value: canon.Null{}}}},

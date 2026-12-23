@@ -36,14 +36,15 @@ var (
 	sslModeRE = regexp.MustCompile(`^(verify-full|disable)$`)
 )
 
-func (u Upstream) render() ([]byte, error) {
+// connection is the libpq connection string.
+func (u Upstream) connection() (string, error) {
 	if !hostRE.MatchString(u.Host) || u.Port < 1 || u.Port > 65535 || !roleRE.MatchString(u.User) ||
 		!roleRE.MatchString(u.ApplicationName) || !slotRE.MatchString(u.Slot) || !sslModeRE.MatchString(u.SSLMode) ||
 		(u.SSLRootCert != "" && !pathRE.MatchString(u.SSLRootCert)) || (u.PassFile != "" && !pathRE.MatchString(u.PassFile)) {
-		return nil, fmt.Errorf("replica: the upstream connection is not valid")
+		return "", fmt.Errorf("replica: the upstream connection is not valid")
 	}
 	if u.SSLMode == "verify-full" && u.SSLRootCert == "" {
-		return nil, fmt.Errorf("replica: verify-full needs the certificate authority's file")
+		return "", fmt.Errorf("replica: verify-full needs the certificate authority's file")
 	}
 	info := []string{"host=" + u.Host, "port=" + strconv.Itoa(u.Port), "user=" + u.User,
 		"application_name=" + u.ApplicationName, "sslmode=" + u.SSLMode, "connect_timeout=10"}
@@ -53,8 +54,16 @@ func (u Upstream) render() ([]byte, error) {
 	if u.PassFile != "" {
 		info = append(info, "passfile="+u.PassFile)
 	}
+	return strings.Join(info, " "), nil
+}
+
+func (u Upstream) render() ([]byte, error) {
+	info, err := u.connection()
+	if err != nil {
+		return nil, err
+	}
 	return []byte("# Written by the ExponetDB node: the primary this server follows as a standby.\n" +
-		"primary_conninfo = '" + strings.Join(info, " ") + "'\n" +
+		"primary_conninfo = '" + info + "'\n" +
 		"primary_slot_name = '" + u.Slot + "'\n" +
 		"recovery_target_timeline = 'latest'\n"), nil
 }

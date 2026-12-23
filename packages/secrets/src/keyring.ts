@@ -267,28 +267,63 @@ export function generateKeyringText(keyId: string): string {
   return serialize([newKey(keyId)])
 }
 
-/**
- * Rotation step 1 (secrets.md §3): adds a fresh active key and turns every
- * existing key into `decrypt_only`. The re-wrap job then moves every data key
- * to the new key; an old key is removed only when nothing references it.
- */
-export function addKeyToKeyringText(text: string, keyId: string): string {
+/** The entries of a valid keyring text, with their keys. */
+function entriesOf(text: string): GeneratedKey[] {
   parsedOrThrow(text).destroy()
   const parsed = parseJson(text)
   const list = parsed.ok && isJsonObject(parsed.value) ? parsed.value['keys'] : undefined
   if (!isJsonArray(list)) {
     throw new SecretError('keyring_invalid')
   }
-  const existing: GeneratedKey[] = list.filter(isJsonObject).map((entry) => ({
+  return list.filter(isJsonObject).map((entry) => ({
     keyId: String(entry['keyId']),
-    status: 'decrypt_only',
+    status: entry['status'] === 'active' ? 'active' : 'decrypt_only',
     key: String(entry['key']),
   }))
+}
+
+/** The entry `keyId` when it is there and not the active one. */
+function inactive(entries: readonly GeneratedKey[], keyId: string): GeneratedKey {
+  const entry = entries.find((k) => k.keyId === keyId)
+  if (entry === undefined || entry.status === 'active') {
+    throw new SecretError('keyring_invalid', {
+      detail: entry === undefined ? 'unknown_key_id' : 'key_is_active',
+    })
+  }
+  return entry
+}
+
+/**
+ * Rotation step 1 (secrets.md §3.1): adds a fresh key that decrypts only.
+ * Nothing is sealed with it until step 2, so every process can learn it before
+ * the first one uses it.
+ */
+export function addKeyToKeyringText(text: string, keyId: string): string {
+  const existing = entriesOf(text)
   if (existing.some((k) => k.keyId === keyId)) {
     throw new SecretError('keyring_invalid', { detail: 'duplicate_key_id' })
   }
   if (existing.length + 1 > MAX_KEYS) {
     throw new SecretError('keyring_invalid', { detail: 'too_many_keys' })
   }
-  return serialize([...existing, newKey(keyId)])
+  return serialize([...existing, { ...newKey(keyId), status: 'decrypt_only' }])
+}
+
+/**
+ * Rotation step 2: seals with `keyId` from now on; the key that was active
+ * decrypts only. The re-wrap job then moves every data key to `keyId`.
+ */
+export function activateKeyInKeyringText(text: string, keyId: string): string {
+  const existing = entriesOf(text)
+  const next = inactive(existing, keyId)
+  return serialize(
+    existing.map((k) => ({ ...k, status: k === next ? 'active' : 'decrypt_only' }) as const),
+  )
+}
+
+/** Rotation step 3: a keyring without `keyId`, once `keyring status` calls it removable. */
+export function removeKeyFromKeyringText(text: string, keyId: string): string {
+  const existing = entriesOf(text)
+  const old = inactive(existing, keyId)
+  return serialize(existing.filter((k) => k !== old))
 }
