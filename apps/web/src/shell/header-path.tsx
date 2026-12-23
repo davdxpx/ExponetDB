@@ -15,7 +15,7 @@ import { isRecoverySession } from '../features/account/account-model.ts'
 import { t } from '../lib/i18n/i18n.ts'
 import { useMe } from '../lib/session/guard.tsx'
 import { heldPermissions } from '../lib/session/holds-at.ts'
-import { breadcrumbTrail, fleetPath } from './breadcrumb-trail.ts'
+import { breadcrumbTrail, fleetPath, pageId } from './breadcrumb-trail.ts'
 import { shownSections } from './navigation.ts'
 import { PathSeparator } from './path-separator.tsx'
 
@@ -23,8 +23,9 @@ import { PathSeparator } from './path-separator.tsx'
  * Where the page is, in the header of every page outside a database: the installation, the
  * section, the page and, on a detail page, its id ("ExponetDB / Changes / Plans / pln_…"). Each
  * step above the page leads there, so the way back up is in the same place on every page and stays
- * while the page scrolls. On a phone the last two steps have the room: the page, and the one above
- * it to go back to; the mark before them leads to the fleet.
+ * while the page scrolls. On a phone two steps have the room: the page, and the one above it to go
+ * back to; the mark before them leads to the fleet. An id is too long for it there: the header ends
+ * at its list, and the id stands whole above the page (`breadcrumbs.tsx`).
  */
 export function HeaderPath({
   level,
@@ -46,6 +47,8 @@ export function HeaderPath({
           sections,
         )
   const last = steps.length - 1
+  const phoneLast =
+    match !== undefined && pageId(match.routeId, match.params) !== undefined ? last - 1 : last
   return (
     <Breadcrumb className="min-w-0">
       <BreadcrumbList className="flex-nowrap gap-1 sm:gap-1">
@@ -56,11 +59,11 @@ export function HeaderPath({
           </Link>
         </BreadcrumbItem>
         {steps.map((step, index) => {
-          const hidden = index < last - 1 && 'max-md:hidden'
+          const hidden = (index < phoneLast - 1 || index > phoneLast) && 'max-md:hidden'
           return (
             <Fragment key={`${step.href ?? ''}|${step.label}`}>
               <Separator className={cn(hidden)} />
-              {/* The way back stays readable: a long id at the end gives way before it. */}
+              {/* The way back stays readable: a long name at the end gives way before it. */}
               <BreadcrumbItem
                 className={cn(index === last ? 'min-w-0' : 'max-w-32 shrink-0', hidden)}
               >

@@ -57,7 +57,8 @@ natively (Studio's shell is not on the ADR-0030 allowlist):
   path is only drawn. On every other page the path names the section, the page
   and, on a detail page, its id (`ExponetDB / Changes / Plans / pln_…`), and
   each step above the page is a link to it. On a phone the last two steps are
-  drawn: the page and the one above it. An address the grammar refuses is never
+  drawn: the page and the one above it; an id does not fit there and stands
+  whole in a line above the page. An address the grammar refuses is never
   shown: the path ends at the page above it.
 - **A fleet section with several pages** (for example Changes: plans,
   operations, approvals) shows its pages in a 256 px column beside the rail on

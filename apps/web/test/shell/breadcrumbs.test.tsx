@@ -96,6 +96,18 @@ describe('the breadcrumbs of detail pages', () => {
     expect(screen.getByRole('navigation', { name: 'Changes pages' })).toBeInTheDocument()
   })
 
+  it('shows the whole id above the page for a phone, whose header has no room for it', async () => {
+    mountApp(`/changes/plans/pln_${ULID}`, new World())
+    const nav = await crumbs()
+    const line = screen.getByRole('main').querySelector('[data-slot="page-id"]')
+    expect(line).toHaveTextContent(`pln_${ULID}`)
+    expect(line).toHaveClass('md:hidden')
+    const step = (name: string) => within(nav).getByText(name).closest('li')
+    expect(step(`pln_${ULID}`)).toHaveClass('max-md:hidden')
+    expect(step('Changes')).not.toHaveClass('max-md:hidden')
+    expect(step('Plans')).not.toHaveClass('max-md:hidden')
+  })
+
   it.each([
     ['/', ['ExponetDB'], ['/']],
     ['/findings', ['ExponetDB', 'Overview', 'Findings'], ['/', '/']],

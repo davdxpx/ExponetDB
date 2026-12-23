@@ -95,6 +95,15 @@ const ID_TRAILS: ReadonlyMap<string, IdTrail> = new Map<string, IdTrail>(
   }),
 )
 
+/** The id of a detail page of the global level, once it passes its grammar. */
+export function pageId(
+  routeId: string,
+  params: Readonly<Record<string, unknown>>,
+): string | undefined {
+  const trail = ID_TRAILS.get(routeId)
+  return trail === undefined ? undefined : idOf(trail.prefix, params[trail.param])
+}
+
 const TARGET_KIND_ROUTE = '/_app/t/$product/$project/$environment/schema/$kind'
 const PROJECT_ROUTE = '/_app/p/$product/$project/'
 const EXECUTION_ROLES_ROUTE = '/_app/p/$product/$project/execution-roles'
