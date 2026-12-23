@@ -259,7 +259,10 @@ export class BackupUseCases {
           : {}),
       })),
       protection,
-      walCoverage: coverage.map(coverageView),
+      // Without both ends nothing is known to be covered: no range, not one from the beginning of time.
+      walCoverage: coverage
+        .filter((c) => c.minSegment !== null && c.maxSegment !== null)
+        .map(coverageView),
       nextCursor: page.more && last !== undefined ? encodeCursor(last.view.id) : null,
     }
   }
@@ -611,7 +614,10 @@ export class BackupUseCases {
   ): Promise<PlanView> {
     const context = this.#context()
     await this.#h.admit(this.#h.store, 'restore.plan', caller)
-    const target = await this.#recoverable(targetRef)
+    // Before anything is said about the target: a hidden one answers as one that does not exist.
+    const target = await this.#recoverable(targetRef, (id) =>
+      this.#h.authorize(this.#h.store, 'restore.plan', caller, { kind: 'target', targetId: id }),
+    )
     return this.#h.plan(
       caller,
       'restore.plan',

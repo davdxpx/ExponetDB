@@ -248,6 +248,8 @@ describe('the wrong node, installation, cluster or path (host scenario)', () => 
       () => w.sql('SELECT clusters FROM nodes.nodes WHERE node_id = $1', [w.requireNode().nodeId]),
       (rows) => JSON.stringify(rows).includes(replaced),
     )
+    // The hello comes before the first heartbeat, and the agent was gone while the cluster was made.
+    await w.nodeOnline()
     await w.reauth()
     const applied = await w.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
     // The node reports the new cluster's system identifier; the registry pins the old one.

@@ -131,7 +131,7 @@ describe('TimeSeriesChart ready', () => {
     renderChart(ready(points))
     const figure = screen.getByRole('figure', { name: 'query latency' })
     expect(figure).toHaveAccessibleDescription(
-      'query latency, line chart, 1 series, 6 points from Oct 13, 09:00 UTC to Oct 13, 09:25 UTC. Latest: p95 latency (ms) 22. 1 gap where nothing was sampled.',
+      'query latency, line chart, 1 series, 6 points from Oct 13, 09:00 UTC to Oct 13, 09:25 UTC. Latest: p95 latency (ms) 22. 1 gap without a value.',
     )
   })
 

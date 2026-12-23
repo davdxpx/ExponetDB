@@ -96,6 +96,23 @@ Rules:
   not counted: an incident never waits for a scan of every table or for an update of the agent,
   and an unrelated database never fails it.
 
+- **[DECIDED]** (2026-12-23, [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md) §6)
+  **A plan uses only a backup of the highest timeline.** Every
+  promotion, also of a restored copy, starts a new timeline. From a backup before it
+  PostgreSQL can bring back the old data or a mixture without an error.
+  Planning (`latest`, `older`, a point in time, a named backup) and the preview refuse such a
+  backup with `backup_before_timeline_change` and say what to do: choose a backup taken
+  after the change, or take a new full backup first. A plan made before the change is
+  stale at apply (binding `timeline`). What counts is the highest timeline that was
+  listed in any repository of the cluster or that the server's archiver reported. A lower report of the archiver never
+  counts against it: a former primary keeps reporting its last segment. So a
+  copy that somebody opened with archiving on blocks these plans too, and the offline
+  script is the way. A change neither listed nor reported yet is not known. A point in
+  time after the change can be planned from the first checked backup taken after it
+  ([`architecture.md` §4](./architecture.md#4-freshness-rpo-and-rto-as-measured-values)).
+  Only the offline script restores an earlier one, because nobody reports where the WAL of
+  an older timeline ends today.
+
 ### 2.1 What a recovery would leave out
 
 **[DECIDED]** (2026-12-23) Before a recovery is planned, and stored in its plan
@@ -263,19 +280,15 @@ involved, so it never advises a resume or a forward fix
 
 ## 8. MCP and agents
 
-**[OBSERVED]** (2026-10-13, Wave 7; `packages/contracts/src/mcp/tools.ts`,
-[`../05-mcp/tool-catalog.md`](../05-mcp/tool-catalog.md) §8) The restore tools
-are Wave 9 work. In the Wave 7 MCP endpoint `restore_plan` has no tool
-contract yet, `backups_list` is `planned` (never listed) and `backup_run` has
-no contract; no MCP tool plans or applies a restore, and the policy rule
-`restore.human-only` is not built yet. Restore execution stays human-only in
-V1 (a restore is never agent-applicable). The text below is the Wave 9 design.
+**[DECIDED]** (2026-12-23) MCP serves `backups_list` and `restore_plan`
+([`../05-mcp/tool-catalog.md`](../05-mcp/tool-catalog.md) §8). `restore_plan` answers what the
+copy would leave out, from the same measured facts as the preview (§2.1), and what is not known.
+It never starts anything. There is no MCP tool for a drill, a discard or a switch.
 
-Agents may plan restores and drills and read results (`restore_plan`,
-`backups_list`) **[PLANNED]** (Wave 9). Applying any restore plan is human-only in V1 (policy
+Agents may plan recoveries (`restore_plan`) and read the results (`backups_list`). Applying any restore plan is human-only in V1 (policy
 `restore.human-only`, [`../02-control-plane/policy-engine.md`](../02-control-plane/policy-engine.md)).
 An agent can therefore prepare a full recovery plan during an incident: the
 agent's plan is stored with decision `deny` (rule `restore.human-only`) but
-contains the complete analysis. Plans are bound to their creator, so a human uses
-"Re-plan as me" in the Web App, which creates a new plan from the same inputs,
-reviews it and applies it.
+contains the complete analysis. Plans are bound to their creator, so a person makes the
+same plan again in the Web App or the CLI, reviews it and applies it. (A button that takes
+over the agent's inputs is **[PLANNED]**.)
