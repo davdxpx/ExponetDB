@@ -540,7 +540,7 @@ ever deletes or rewrites applied history.
   generation: roll it back there with an explicit rollback plan first, or
   keep it and fix forward), `partially_applied` (the newest attempt on a
   target stopped part-way or its outcome is unknown, so statements of it
-  may have taken effect and the target is blocked: resume or clean it up
+  may have taken effect and the target is blocked: resume it or give it up
   first; review REV-MIG P2-1), `in_use` (an active plan or an unfinished
   operation names it: withdraw or let it finish) or `dependents` (an
   undiscarded bundle depends on it: discard those first). A second discard

@@ -97,26 +97,32 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // round; operation_get, operation_list, operation_cancel and plan_apply at 7, migration_verify at 8,
 // plan_get at 6, one above BG's and AGT's pins.
 // Re-pinned 2026-12-07 (merge of APR and ACC into MIG): MIG's changed tools one above main's pins.
+// Re-pinned 2026-12-23: shorter descriptions of shared result fields (the list was 14 characters below its
+// bound); 23 tools one toolVersion higher, no input, output shape or limit changed.
+// Re-pinned 2026-12-23 (giving a stopped migration up): migration_resume_plan at toolVersion 7 takes
+// giveUp, migration_status at 5 names both ways out.
+// Re-pinned 2026-12-23 (a migration that was given up says so): migration_status at 6 carries
+// pending[].givenUp.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:4cb8b961b873944aff390a57d6fed57eb37f43990583965b956312a9a07e6a81',
+    digest: 'sha256:7a7534fe79c8aa9a045d1e7b70a544b6889653acac7e33b507931fc730dab518',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:1dd1246db7be2fb4d68157c5e4958cd79248c3f75b80d90ec1e43d4bd19c73c9',
+    digest: 'sha256:ee2bab342a3788e69857502c850e211ab2c50f39ab83331ac351141ee64ab898',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:4e2f62450e8d0181f22b5772cfffacdb258772d2f3dd430bf9df2f4e4adadd0a',
+    digest: 'sha256:417c821fcc4de1699f4ce5c38f912e1f80c0c5d0f7e17ebf04ff1188bc5971ab',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:7aa4821a3d9f1556bc7a94725c381a5ad79dc0e77d2a5e9e702986ca906a4637',
+    digest: 'sha256:6c2013876d0345128d96162148099cc1052974e4a99f5cfaa374e58479913478',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:addbcbe340e20af29e5d996ae69192e8610345f5b641f02267fd95390e593cd5',
+    digest: 'sha256:d63b5acca4784f5725171f9b4b8f41e3c7f992491b4b208a01754e7357faf382',
   },
 }
 

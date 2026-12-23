@@ -267,11 +267,9 @@ at <http://localhost:8480/t/shop/platform/staging>.
   database on a hosted provider can be connected
   [for observation only](./12-operations/onboard-external-cluster.md#a-hosted-provider-observe-only).
 - **Let an AI agent work with it:** [MCP clients](./05-mcp/clients/).
-- **Backups:** the lab cannot make any. ExponetDB backs up through an agent on
-  the database host, which needs a Linux server with systemd
-  ([node runbook](./12-operations/node-runbook.md)) and a backup repository on
-  it ([adoption](./09-backups-and-restore/adoption.md)). A backup counts as
-  proven only after it was restored and counted.
+- **Make a backup and prove it:** [Your first verified backup](./first-backup.md)
+  adds a server with the node agent to the lab, backs it up, restores the
+  backup and counts what came back. The lab's own databases cannot be backed up.
 
 Stop the lab with `exponetdb dev stop --lab demo`. Remove everything:
 

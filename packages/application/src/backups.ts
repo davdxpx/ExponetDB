@@ -10,12 +10,14 @@ import {
   generateRunbook,
   getCatalogEntry,
   getRepository,
+  latestChecks,
   listCatalog,
   listCoverage,
   listDrills,
   listRepositories,
   listRestores,
   listRuns,
+  openCheckOf,
   planBackupRun,
   planBackupVerify,
   planCatalogRefresh,
@@ -27,8 +29,11 @@ import {
   planRepositoryOwnership,
   planRepositoryRetire,
   planRestoreDiscard,
+  previewRestore,
   protectionFacts,
   RunbookRefused,
+  recoverableWindows,
+  recoverySource,
   repositoryView,
 } from '@exponetdb/backups'
 import type {
@@ -50,6 +55,7 @@ import type {
   PlanView,
   RestoreList,
   RestorePlanRequest,
+  RestorePreview,
   RestoreRunbook,
 } from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
@@ -221,6 +227,10 @@ export class BackupUseCases {
       limit: request.limit,
       ...(after === undefined ? {} : { after }),
     })
+    const checks = await latestChecks(
+      q,
+      page.items.map((b) => b.view.id),
+    )
     const facts = await protectionFacts(q, clusterId, nowMs)
     const protection = computeProtection(facts)
     const repositories = await listRepositories(q, clusterId, { includeRetired: false })
@@ -230,12 +240,18 @@ export class BackupUseCases {
       `SELECT max(finished_at) AS at FROM backups.drills WHERE cluster_id = $1 AND outcome = 'passed'`,
       [clusterId],
     )
+    // What a recovery can reach, apart from what counts as protection: a repository on the server
+    // itself never counts, and restores all the same.
+    const recoverable = recoverableWindows(facts.backups, coverage)
     const last = page.items[page.items.length - 1]
     const window = protection.pitrWindow
     return {
       clusterId: clusterId as never,
       state: protection.state,
-      backups: page.items.map((b) => b.view),
+      backups: page.items.map(({ view }) => {
+        const latestCheck = checks.get(view.id)
+        return latestCheck === undefined ? view : { ...view, latestCheck }
+      }),
       walWindow: window === null ? null : { from: window.from, to: window.to },
       achievableRpoSeconds: protection.rpo.achievableSeconds,
       lastDrillAt: rows[0]?.dateOrNull('at')?.toISOString() ?? null,
@@ -254,9 +270,15 @@ export class BackupUseCases {
         ...(r.reconciliationOutcome === 'partial' && r.reconciliationReason !== null
           ? { incompleteReason: r.reconciliationReason }
           : {}),
+        ...(r.engine === 'pgbackrest'
+          ? { recoverable: recoverable.get(r.repositoryId) ?? null }
+          : {}),
       })),
       protection,
-      walCoverage: coverage.map(coverageView),
+      // Without both ends nothing is known to be covered: no range, not one from the beginning of time.
+      walCoverage: coverage
+        .filter((c) => c.minSegment !== null && c.maxSegment !== null)
+        .map(coverageView),
       nextCursor: page.more && last !== undefined ? encodeCursor(last.view.id) : null,
     }
   }
@@ -528,7 +550,7 @@ export class BackupUseCases {
     )
   }
 
-  /** `backup.verify` (inline, low, behind the backup activation). */
+  /** `backup.verify` (inline, low, behind the backup activation); an open check of the backup answers. */
   verify(
     caller: CallerLike,
     clusterId: string,
@@ -541,7 +563,13 @@ export class BackupUseCases {
       'backup.verify',
       idem,
       async () => ({ kind: 'cluster', clusterId }),
-      (tx, actor) => planBackupVerify(tx, context, actor, clusterId, backupId),
+      async (tx, actor) => {
+        // A second check of the same backup would only wait to read the same files again.
+        const open = await openCheckOf(tx, clusterId, backupId)
+        return open === undefined
+          ? planBackupVerify(tx, context, actor, clusterId, backupId)
+          : { openOperationId: open.operationId, openPlanId: open.planId }
+      },
     )
   }
 
@@ -561,6 +589,44 @@ export class BackupUseCases {
     )
   }
 
+  /** `restore.preview`: what a recovery would leave out; nothing is planned or changed. */
+  async previewRecovery(
+    caller: CallerLike,
+    targetRef: string,
+    repositoryId: string,
+    source: RestorePlanRequest['source'],
+  ): Promise<RestorePreview> {
+    await this.#h.admit(this.#h.store, 'restore.preview', caller)
+    const { targetId, clusterId } = await this.#recoverable(targetRef, (id) =>
+      this.#h.authorize(this.#h.store, 'restore.preview', caller, { kind: 'target', targetId: id }),
+    )
+    return this.#h.store.transaction('application.backups.restore_preview', (tx) =>
+      previewRestore(
+        tx,
+        { targetId, clusterId },
+        repositoryId,
+        recoverySource(source),
+        this.#h.clock.nowMs(),
+      ),
+    )
+  }
+
+  /** The target of a recovery and the cluster it is placed on, or why there is none. */
+  async #recoverable(
+    targetRef: string,
+    authorize?: (targetId: string) => Promise<unknown>,
+  ): Promise<{ readonly targetId: string; readonly clusterId: string }> {
+    const target = await findTarget(this.#h.store, targetRef)
+    if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+    await authorize?.(target.targetId)
+    // ADR-0039 §3: an observed target is never restored into or written by ExponetDB.
+    if (isObserved(target)) throw new RegistryError('TARGET_OBSERVED_ONLY', { reason: 'recovery' })
+    const clusterId = target.placement?.clusterId
+    if (clusterId === undefined)
+      throw new RegistryError('REGISTRY_CONFLICT', { reason: 'target_state' })
+    return { targetId: target.targetId, clusterId }
+  }
+
   /** `restore.plan`: a recovery of a target into a new cluster on its cluster's node (never in place). */
   async planRecovery(
     caller: CallerLike,
@@ -570,20 +636,16 @@ export class BackupUseCases {
   ): Promise<PlanView> {
     const context = this.#context()
     await this.#h.admit(this.#h.store, 'restore.plan', caller)
-    const target = await findTarget(this.#h.store, targetRef)
-    if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
-    // ADR-0039 §3: an observed target is never restored into or written by ExponetDB.
-    if (isObserved(target)) throw new RegistryError('TARGET_OBSERVED_ONLY')
-    const clusterId = target.placement?.clusterId
-    if (clusterId === undefined)
-      throw new RegistryError('REGISTRY_CONFLICT', { reason: 'target_state' })
+    // Before anything is said about the target: a hidden one answers as one that does not exist.
+    const target = await this.#recoverable(targetRef, (id) =>
+      this.#h.authorize(this.#h.store, 'restore.plan', caller, { kind: 'target', targetId: id }),
+    )
     return this.#h.plan(
       caller,
       'restore.plan',
       idem,
       async () => ({ kind: 'target', targetId: target.targetId }),
-      (tx, actor) =>
-        planRecovery(tx, context, actor, { targetId: target.targetId, clusterId }, request),
+      (tx, actor) => planRecovery(tx, context, actor, target, request),
     )
   }
 

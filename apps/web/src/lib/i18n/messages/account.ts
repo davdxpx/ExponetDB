@@ -224,8 +224,13 @@ export const accountMessages = {
 
   'account.activity.heading': 'Your activity',
   'account.activity.description': 'Audit events with you as the actor, newest first.',
+  'account.activity.partly':
+    'Audit events with you as the actor on the databases whose audit you may read, newest first. Your sign-ins and other events of the installation are not among them.',
   'account.activity.what': 'Your activity',
   'account.activity.none': 'The audit has no event with you as the actor.',
+  'account.activity.none.partly':
+    'The audit of the databases your role covers has no event with you as the actor.',
+  'account.activity.noneYet': 'No event among the newest read so far. Older ones may follow.',
   'account.activity.action': 'Action',
   'account.activity.result': 'Result',
   'account.activity.client': 'Through',

@@ -26,7 +26,10 @@ A bundle is a directory `<ULID>_<slug>/` with exactly these files:
 - `verify.sql`: read-only checks that prove the intent (required for
   production projects);
 - `down.sql` (optional): never run automatically; it only enables a
-  rollback plan.
+  rollback plan, and only while the migration is the newest applied one.
+  After that a new bundle takes the change back. The manifest names the
+  file: `rollback:` with `script: down.sql` and `safety: safe`,
+  `lossy` or `unsafe` under it.
 
 The id is a new ULID; order comes from `dependsOn`, never from names.
 Once a bundle is applied anywhere, its executable content never changes:
@@ -43,7 +46,36 @@ Never break the running application. Split a breaking change:
 4. contract: drop the old shape in a later bundle, once nothing uses it.
 
 Each step is its own bundle with its own `compatibility.declared` class
-(`additive`, `potentially_breaking`, `data_rewrite`, `destructive`).
+(`additive`, `potentially_breaking`, `data_rewrite`, `destructive`). Every
+class but `additive` needs `compatibility.notes`: one sentence on what it
+means for the running application.
+
+Of two bundles that touch the same table the later one names the earlier one
+in `dependsOn`, also when you plan them together; `migration_status` and `bundles_list` show what is
+already there.
+
+## Changing rows
+
+An `UPDATE`, `INSERT` or `DELETE` is not derivable: say which check proves
+it with `-- covers: <index>`, the position of the statement in `up.sql`
+counted from 0.
+
+```sql
+-- check: every customer has a locale
+-- covers: 0
+SELECT count(*) = 0 AS ok FROM public.customers WHERE locale IS NULL;
+```
+
+One bundle is one transaction and holds its row locks until the end. For a
+large table write several bundles over ranges of the key
+(`WHERE id BETWEEN 1 AND 100000`), or let the application fill the rows.
+
+## New tables
+
+The table belongs to the execution role. Grant in the same bundle what the
+application needs, and do not count on what others may do: default privileges
+of the database can add rights. The object detail of a
+neighboring table (`schema_inspect`) shows the roles in use.
 
 ## Indexes
 
@@ -52,18 +84,36 @@ On any table that is not tiny, create indexes with
 `transactional: false`, and nothing else in it. Verify that the index
 is valid (`indisvalid AND indisready`).
 
+For a unique index look for duplicates first (`sql_query`), and correct
+them before you plan the index:
+
+```sql
+SELECT email, count(*) FROM public.customers GROUP BY email HAVING count(*) > 1 LIMIT 20;
+```
+
+A concurrent build that fails leaves an INVALID index, and no other
+migration can be planned on the target until it is finished or given up.
+Then nothing in ExponetDB can correct the rows either: the application or a
+person does. After that, `migration_resume_plan` with `cleanup: true`
+removes the INVALID index and builds it again. With `giveUp: true` it ends
+the migration instead: not applied, and the INVALID index is removed.
+
 ## NOT NULL on a populated table
+
+A new column with a constant default needs one statement and rewrites no
+row: `ALTER TABLE t ADD COLUMN c text NOT NULL DEFAULT 'x'`. A column that
+exists already takes three bundles, each after the one before:
 
 1. `ALTER TABLE t ADD CONSTRAINT t_c_not_null CHECK (c IS NOT NULL) NOT VALID`;
 2. `ALTER TABLE t VALIDATE CONSTRAINT t_c_not_null`;
 3. `ALTER TABLE t ALTER COLUMN c SET NOT NULL` (PostgreSQL uses the
-   validated check and does not scan again);
-4. drop the check constraint.
+   validated check and does not scan again), then drop the check
+   constraint in the same bundle.
 
 Foreign keys follow the same shape: `ADD CONSTRAINT ... NOT VALID`, then
 `VALIDATE CONSTRAINT` in a separate bundle.
 
-## A minimal bundle (maturation AGT)
+## A minimal bundle
 
 One `migration_plan` call with a complete bundle (`bundle_ingest` takes the
 same `bundles` and `defaults`):

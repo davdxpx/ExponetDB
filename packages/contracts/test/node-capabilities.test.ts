@@ -56,6 +56,12 @@ describe('node capability catalog (capabilities.md, G5 record §2)', () => {
     expect(files.sort()).toEqual(expected.sort())
   })
 
+  it('names each capability by the key it is listed under (a job takes its major from there)', () => {
+    for (const key of NODE_CAPABILITY_KEYS) {
+      expect(`${NODE_CAPABILITIES[key].name}@${NODE_CAPABILITIES[key].major}`).toBe(key)
+    }
+  })
+
   it('validates every fixture and refuses an unknown member in each', () => {
     for (const key of NODE_CAPABILITY_KEYS) {
       for (const part of ['args', 'result'] as const) {
@@ -101,10 +107,14 @@ describe('node capability catalog (capabilities.md, G5 record §2)', () => {
     }
   })
 
-  it('holds exactly the capabilities the G5 scope matrix puts in Wave 5 and the G9 matrix adds', () => {
+  it('holds exactly the capabilities the scope matrices of G5, G9 and ADR-0042 name', () => {
     const matrix = [
       section(readDoc('14-roadmap/gates/5.md'), '## 2. Capability scope matrix'),
       section(readDoc('14-roadmap/gates/9.md'), '## 2. Capability scope matrix'),
+      section(
+        readDoc('01-architecture/adr/0042-agent-updates-through-exponetdb.md'),
+        '## Capability scope matrix',
+      ),
     ].join('\n')
     const inScope = new Set<string>()
     for (const row of tableRows(matrix)) {

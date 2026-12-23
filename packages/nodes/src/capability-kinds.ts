@@ -1,6 +1,7 @@
 import { appendAuditEvent } from '@exponetdb/audit'
 import {
   type AccessRole,
+  AGENT_UPDATE_END_REASONS,
   isNodeCapabilityKey,
   NODE_CAPABILITIES,
   type NodeCapabilityKey,
@@ -41,10 +42,14 @@ import {
   verifyCredentialLogin,
 } from '@exponetdb/registry'
 import { addSecretVersion, createSecret } from '@exponetdb/secrets'
+import type { AgentRelease } from './agent-package.ts'
 import {
+  agentUpdateBasis,
   BASIS,
   type CapabilityKindName,
   jobKeySetDigest,
+  type OfferedAgentRelease,
+  REPLACED_INSPECTIONS,
   RUNS,
   restartDigest,
   trustedJobKeys,
@@ -72,6 +77,7 @@ import {
   reloadProven,
   runJob,
   settleJob,
+  sleep,
 } from './runner.ts'
 import { generatedPassword, scramVerifier } from './scram.ts'
 
@@ -85,6 +91,10 @@ import { generatedPassword, scramVerifier } from './scram.ts'
 export interface CapabilityKindDeps extends RunnerDeps {
   /** The worker's connector (credential rotation logs in with the new password). */
   readonly connector?: Connector
+  /** The agent release of this process's image (ADR-0042 §3); none: no update is admitted. */
+  readonly agentRelease?: OfferedAgentRelease
+  /** How long an agent update is followed (default 30 minutes). */
+  readonly followMs?: number
 }
 
 type Read =
@@ -385,19 +395,21 @@ abstract class CapabilityKind implements OperationKind {
       if (own === undefined) {
         return 'not_applied'
       }
-      const end = await settleJob(this.d, own.jobId, capability, ctx.signal, own.capability)
+      // A job of an earlier major that is still understood is judged by its own statement.
+      const ran = isNodeCapabilityKey(own.capability) ? own.capability : capability
+      const end = await settleJob(this.d, own.jobId, ran, ctx.signal, own.capability)
       if (ctx.signal.aborted) {
         return 'unknown'
       }
       if (end.end === 'succeeded') {
         return 'applied'
       }
-      if (outcomeOf(end, capability) !== 'unknown') {
-        return this.readFailure(end, capability)
+      if (outcomeOf(end, ran) !== 'unknown') {
+        return this.readFailure(end, ran)
       }
       // The host shows that nothing changed: the job's end says why.
       const host = await this.hostState(ctx)
-      return this.judged(host, end, capability)
+      return this.judged(host, end, ran)
     }
     return this.hostState(ctx)
   }
@@ -424,6 +436,14 @@ export class NodeInspectKind extends CapabilityKind {
     const args = c.raw('args')
     if (!isNodeCapabilityKey(capability) || !isJsonObject(args)) {
       return 'not_applied'
+    }
+    if (REPLACED_INSPECTIONS[capability] !== undefined) {
+      // Accepted before the server knew the newer major.
+      return {
+        outcome: 'not_applied',
+        errorCode: 'CAPABILITY_UNAVAILABLE',
+        detail: { capability, reason: 'capability_replaced' },
+      }
     }
     const end = await this.job(ctx, capability, args)
     if (end.end !== 'succeeded') {
@@ -1206,7 +1226,7 @@ export class ExtensionsApplyKind extends CapabilityKind {
   readonly kind = 'postgres.extensions.apply' as const
 
   protected override applyCapability(): NodeCapabilityKey {
-    return 'postgres.extensions.apply@1'
+    return 'postgres.extensions.apply@2'
   }
 
   private args(c: Body): JsonObject {
@@ -1228,23 +1248,33 @@ export class ExtensionsApplyKind extends CapabilityKind {
 
   async execute(ctx: ExecutionContext): Promise<ExecutionOutcome> {
     const c = Body.content(ctx.plan)
-    const fresh = await this.freshBasis(ctx, 'postgres.extensions.inspect@1', this.args(c), (r) =>
+    const fresh = await this.freshBasis(ctx, 'postgres.extensions.inspect@2', this.args(c), (r) =>
       str(r['extensionsDigest']),
     )
     if ('outcome' in fresh) {
       return fresh.outcome
     }
-    const end = await this.job(ctx, 'postgres.extensions.apply@1', {
+    // What does not run is part of what was decided: an event trigger enabled since then, or
+    // one the plan does not name, needs a new plan.
+    const named = new Set(list(obj(ctx.plan.body['analysis'])['eventTriggersNotRun']))
+    const enabled = list(fresh.result['enabledEventTriggers'])
+    if (
+      enabled.some((name) => !named.has(name)) ||
+      (enabled.length > 0 && fresh.result['eventTriggersHeld'] !== true)
+    ) {
+      return this.stale('event_triggers')
+    }
+    const end = await this.job(ctx, 'postgres.extensions.apply@2', {
       ...this.args(c),
       expectedExtensionsDigest: str(fresh.result['extensionsDigest']) ?? '',
       steps: list(obj(c.raw('change'))['steps']),
     })
-    return this.applied(end, 'postgres.extensions.apply@1')
+    return this.applied(end, 'postgres.extensions.apply@2')
   }
 
   async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
     const c = Body.content(ctx.plan)
-    const read = await this.read(ctx, 'postgres.extensions.inspect@1', this.args(c))
+    const read = await this.read(ctx, 'postgres.extensions.inspect@2', this.args(c))
     if (!read.ok) {
       return 'error'
     }
@@ -1253,7 +1283,7 @@ export class ExtensionsApplyKind extends CapabilityKind {
 
   protected override async hostState(ctx: ExecutionContext) {
     const c = Body.content(ctx.plan)
-    const read = await this.read(ctx, 'postgres.extensions.inspect@1', this.args(c))
+    const read = await this.read(ctx, 'postgres.extensions.inspect@2', this.args(c))
     if (!read.ok) {
       return 'unknown' as const
     }
@@ -2338,6 +2368,325 @@ export class NodeConfigUpdateKind extends CapabilityKind {
   }
 }
 
+// ----- node.agent.update (§9.10, ADR-0042) -----
+
+/** Longer than the watch and the return of the host together; counted from the start job. */
+const FOLLOW_MS = 30 * 60_000
+
+/** Why a start job failed before a switch could begin: the agent's own checks, then the helper's. */
+const NOT_BEGUN: ReadonlySet<string> = new Set([
+  'capability_failed',
+  'precondition_failed',
+  'failed',
+])
+
+/** What the host says of one update: still open, or how it ended. */
+type UpdateState =
+  | { readonly at: 'open' }
+  | { readonly at: 'watching' }
+  | { readonly at: 'confirmed' }
+  | { readonly at: 'ended'; readonly outcome: NotApplied }
+  | { readonly at: 'return_failed' }
+  /** The host's last update is another one, or there never was one. */
+  | { readonly at: 'absent' }
+
+export class NodeAgentUpdateKind extends CapabilityKind {
+  readonly kind = 'node.agent.update' as const
+
+  /**
+   * The node, and every cluster of its server: stopping the agent would cancel
+   * a job of any of them, and a long job would use up the watch (ADR-0042 §6).
+   */
+  override exclusivity(plan: PlanRecord): readonly string[] {
+    const c = Body.content(plan)
+    return [
+      `node:${c.text('nodeId')}:packages`,
+      ...list(c.raw('clusterIds')).flatMap((id) => [
+        `cluster:${str(id)}:config`,
+        `cluster:${str(id)}:backup`,
+      ]),
+    ]
+  }
+
+  protected override applyCapability(): NodeCapabilityKey {
+    return 'agent.update.start@1'
+  }
+
+  override async checkBindings(plan: PlanRecord): Promise<readonly ChangedBinding[]> {
+    const changed = [...(await super.checkBindings(plan))]
+    if (changed.length > 0) {
+      return changed
+    }
+    const content = Body.content(plan)
+    const expected = Body.expected(plan)
+    const now = await agentUpdateBasis(this.d.store, content.text('nodeId'))
+    if (now.agentVersion !== expected.textOrNull('agentVersion')) {
+      changed.push({
+        binding: 'agentVersion',
+        expected: expected.textOrNull('agentVersion'),
+        actual: now.agentVersion,
+      })
+    }
+    if (!sameSet(keySet(expected.raw('clusterIds')), [...now.clusterIds].sort())) {
+      changed.push({ binding: 'clusterIds' })
+    }
+    // Another image serves another release: the host would ask it for files it does not have.
+    const release: AgentRelease | undefined = await this.d.agentRelease?.()
+    if (release?.manifestDigest !== content.text('manifestDigest')) {
+      changed.push({
+        binding: 'agentRelease',
+        expected: content.text('toVersion'),
+        actual: release?.version ?? null,
+      })
+    }
+    return changed
+  }
+
+  /** What a node-signed status says of the update `updateId` of this plan. */
+  private stateOf(ctx: ExecutionContext, status: JsonObject, updateId: string): UpdateState {
+    const update = obj(status['update'])
+    if (update['updateId'] !== updateId) {
+      return { at: 'absent' }
+    }
+    const to = Body.content(ctx.plan).text('toVersion')
+    const runs = status['agentVersion'] === to && status['helperVersion'] === to
+    const reason = AGENT_UPDATE_END_REASONS.find((r) => r === update['reason'])
+    const ended = {
+      at: 'ended',
+      outcome: {
+        outcome: 'not_applied',
+        errorCode: 'NODE_AGENT_UPDATE_NOT_KEPT',
+        detail: { jobId: updateId, ...(reason === undefined ? {} : { reason }) },
+      },
+    } as const
+    switch (update['state']) {
+      case 'confirmed':
+        // Only the new helper records it, so the change took effect. Whether that version still
+        // runs (a person may have installed another since) is the verification's question.
+        return { at: 'confirmed' }
+      case 'watching':
+        return runs ? { at: 'watching' } : { at: 'open' }
+      case 'abandoned':
+      case 'returned':
+        return ended
+      case 'return_failed': {
+        // Closed on the host for good. Once the agent and its helper answer with one version that
+        // is not the new one, the node came back after all and the new version is not in effect.
+        const agent = status['agentVersion']
+        return typeof agent === 'string' && agent !== to && agent === status['helperVersion']
+          ? ended
+          : { at: 'return_failed' }
+      }
+      default:
+        return { at: 'open' }
+    }
+  }
+
+  /**
+   * Confirms the version that answered. The effect was admitted where the
+   * start job was created and the plan's bindings no longer hold on purpose
+   * (the node runs the new version), so nothing is admitted again here: not
+   * confirming would only return a version that works.
+   */
+  private confirm(ctx: ExecutionContext, updateId: string): Promise<JobEnd> {
+    const c = Body.content(ctx.plan)
+    return runJob(
+      this.d,
+      {
+        nodeId: c.text('nodeId'),
+        operationId: ctx.operationId,
+        capability: 'agent.update.confirm@1',
+        args: () => ({ updateId, manifestDigest: c.text('manifestDigest') }),
+        windowSeconds: READ_JOB_SECONDS,
+      },
+      ctx.signal,
+      ctx.leaseOwner,
+    )
+  }
+
+  /**
+   * Follows a started update to its end by what the host's record says, read
+   * with node-signed jobs: an answer of the new version is itself the proof
+   * that it can claim, call its helper, sign and deliver (ADR-0042 §5). A
+   * confirmation that got lost is sent again while the host still watches.
+   * The time is counted from the start job, whoever follows: a later
+   * reconciliation looks once and does not hold the worker for as long again.
+   */
+  private async follow(ctx: ExecutionContext, updateId: string): Promise<ReconcileOutcome> {
+    const { rows } = await this.d.store.query(
+      'nodes.kind.agent_update_age',
+      `SELECT floor(extract(epoch FROM clock_timestamp() - created_at))::integer AS age_seconds
+         FROM nodes.jobs WHERE job_id = $1`,
+      [updateId],
+    )
+    const age = (rows[0]?.int('age_seconds') ?? 0) * 1000
+    const until = performance.now() + (this.d.followMs ?? FOLLOW_MS) - age
+    const poll = this.d.pollMs ?? 250
+    let reason: string
+    for (let pause = poll * 20; ; pause = Math.min(pause * 1.5, poll * 120)) {
+      await sleep(pause, ctx.signal)
+      if (ctx.signal.aborted) {
+        return 'unknown'
+      }
+      const read = await this.read(ctx, 'agent.update.status@1', {})
+      if (read.ok) {
+        const state = this.stateOf(ctx, read.result, updateId)
+        switch (state.at) {
+          case 'confirmed':
+            return 'applied'
+          case 'ended':
+            return state.outcome
+          case 'return_failed':
+            return { outcome: 'unknown', reason: 'agent_return_failed' }
+          case 'absent':
+            return { outcome: 'unknown', reason: 'outcome_unknown' }
+          case 'watching':
+            if ((await this.confirm(ctx, updateId)).end === 'succeeded') {
+              return 'applied'
+            }
+        }
+        reason = 'agent_update_open'
+      } else {
+        reason = nodeFailureReason(read.end)
+      }
+      if (performance.now() >= until) {
+        return { outcome: 'unknown', reason }
+      }
+    }
+  }
+
+  async execute(ctx: ExecutionContext): Promise<ExecutionOutcome> {
+    const c = Body.content(ctx.plan)
+    const basis = await this.read(ctx, 'agent.update.status@1', {})
+    if (!basis.ok) {
+      return this.readFailure(basis.end, 'agent.update.status@1')
+    }
+    const from = c.text('fromVersion')
+    const open = isJsonObject(basis.result['update']) && basis.result['update']['closed'] !== true
+    if (basis.result['agentVersion'] !== from || basis.result['helperVersion'] !== from || open) {
+      return this.stale('host_state')
+    }
+    const end = await this.job(ctx, 'agent.update.start@1', {
+      version: c.text('toVersion'),
+      manifestDigest: c.text('manifestDigest'),
+    })
+    if (end.end !== 'succeeded') {
+      // Whether an update exists is the host's record to say: reconciliation reads it.
+      const outcome = outcomeOf(end, 'agent.update.start@1') ?? 'unknown'
+      return typeof outcome === 'object' ? this.refused(outcome) : outcome
+    }
+    const outcome = await this.follow(ctx, end.jobId)
+    return typeof outcome === 'object' && outcome.outcome === 'unknown' ? 'unknown' : outcome
+  }
+
+  /**
+   * The agent and the root helper have three codes for everything that keeps
+   * an update from starting, and their general texts speak of PostgreSQL or of
+   * starting the operation again: this kind says what they mean for an update.
+   */
+  private refused(outcome: NotApplied): NotApplied {
+    return NOT_BEGUN.has(String(outcome.detail?.['reason']))
+      ? { ...outcome, detail: { ...outcome.detail, reason: 'agent_update_refused' } }
+      : outcome
+  }
+
+  /** The node's own statement, by a separate read: both programs run the version, and it is confirmed. */
+  async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
+    const own = await this.ownJob(ctx.operationId, 'agent.update.start@1')
+    const read = await this.read(ctx, 'agent.update.status@1', {})
+    if (own === undefined || !read.ok) {
+      return 'error'
+    }
+    const to = Body.content(ctx.plan).text('toVersion')
+    return this.stateOf(ctx, read.result, own.jobId).at === 'confirmed' &&
+      read.result['agentVersion'] === to &&
+      read.result['helperVersion'] === to
+      ? 'passed'
+      : 'failed'
+  }
+
+  /**
+   * The host's record first: a successor goes on where the lost worker
+   * stopped, while the host still waits for the confirmation. Only when the
+   * record does not know the update, or the node does not answer, is its start
+   * job settled, so that none can begin afterwards. That can take longer than
+   * the host's watch, so the host is asked again meanwhile.
+   */
+  override async reconcile(ctx: ExecutionContext): Promise<ReconcileOutcome> {
+    const start = 'agent.update.start@1' as const
+    const own = await this.ownJob(ctx.operationId, start)
+    if (own === undefined) {
+      return 'not_applied'
+    }
+    const to = Body.content(ctx.plan).text('toVersion')
+    const known = async () => {
+      const read = await this.read(ctx, 'agent.update.status@1', {})
+      if (!read.ok) {
+        return { reason: nodeFailureReason(read.end) }
+      }
+      if (this.stateOf(ctx, read.result, own.jobId).at !== 'absent') {
+        return true
+      }
+      // Without its record, a host that runs the new version proves nothing.
+      return read.result['agentVersion'] === to || read.result['helperVersion'] === to
+        ? { reason: 'outcome_unknown' }
+        : false
+    }
+    let last = await known()
+    if (last === true) {
+      return this.follow(ctx, own.jobId)
+    }
+    const stop = new AbortController()
+    const signal = AbortSignal.any([ctx.signal, stop.signal])
+    const settling = settleJob(this.d, own.jobId, start, signal, own.capability)
+    settling.catch(() => undefined)
+    let end: JobEnd | undefined
+    let waited = false
+    try {
+      while (end === undefined) {
+        const pause = sleep((this.d.pollMs ?? 250) * 120, signal).then(() => undefined)
+        end = await Promise.race([settling, pause])
+        if (ctx.signal.aborted) {
+          return 'unknown'
+        }
+        if (end === undefined) {
+          waited = true
+          last = await known()
+          if (last === true) {
+            return this.follow(ctx, own.jobId)
+          }
+        }
+      }
+    } finally {
+      stop.abort()
+    }
+    const proven = outcomeOf(end, start)
+    if (proven === 'not_applied') {
+      return proven
+    }
+    if (typeof proven === 'object') {
+      return this.refused(proven)
+    }
+    // The start was handed out and its end proves nothing alone: the record decides, read after
+    // the settling. A node that just did not answer is asked again only if time passed.
+    const now = last === false || waited ? await known() : last
+    if (now === true) {
+      return this.follow(ctx, own.jobId)
+    }
+    if (now !== false) {
+      // An update that was started is followed although this look failed: the host may be watching.
+      return end.end === 'succeeded'
+        ? this.follow(ctx, own.jobId)
+        : { outcome: 'unknown', reason: now.reason }
+    }
+    if (end.end === 'succeeded') {
+      return { outcome: 'unknown', reason: 'outcome_unknown' }
+    }
+    const failure = this.readFailure(end, start)
+    return typeof failure === 'object' ? this.refused(failure) : failure
+  }
+}
+
 /**
  * Every operation kind of this package (the lifecycle kinds of `nodeKinds`
  * and the capability kinds below): the worker's dispatch admission re-checks
@@ -2364,5 +2713,6 @@ export function capabilityKinds(deps: CapabilityKindDeps): OperationKind[] {
     new CredentialRotateKind(deps),
     new RoleVerifierSetKind(deps),
     new NodeConfigUpdateKind(deps),
+    new NodeAgentUpdateKind(deps),
   ]
 }

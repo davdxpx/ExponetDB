@@ -24,7 +24,7 @@ import { AuthError } from '../errors.ts'
  * OD-22, authorization.md §5.1).
  *
  * There are no text patterns. Installation-wide subjects (identities,
- * roles, policy settings, the approval queue) have an empty chain and are
+ * roles, policy settings) have an empty chain and are
  * covered by `global` bindings only, so an `access.manage` binding on a
  * product never manages identities.
  */

@@ -1,7 +1,6 @@
 package replica
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -9,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/procfs"
 )
 
 const pidFile = "postmaster.pid"
@@ -77,7 +76,7 @@ func serverProcess(parent *fsafe.Dir, name string) (pid int, ours bool, err erro
 	if !errors.Is(err, os.ErrPermission) {
 		return 0, false, fmt.Errorf("%w: %w", errUnclear, err)
 	}
-	argv, err := commandLine(proc)
+	argv, err := procfs.CommandLine(proc)
 	if gone, err := goneOrHidden(pid, err); gone || err != nil {
 		return 0, false, err
 	}
@@ -86,33 +85,6 @@ func serverProcess(parent *fsafe.Dir, name string) (pid int, ours bool, err erro
 	}
 	ours, err = namesDirectory(strings.Split(string(argv), "\x00"), here, pid)
 	return pid, ours, err
-}
-
-// namelessWait is far more than a process needs to get through a start or an end.
-const namelessWait = time.Second
-
-// commandLine reads the arguments of a process, and returns none only for one that
-// has ended and nobody took notice of yet. Linux also shows none for a moment while
-// a program starts, and that is no end.
-func commandLine(proc string) ([]byte, error) {
-	for until := time.Now().Add(namelessWait); ; time.Sleep(time.Millisecond) {
-		argv, err := os.ReadFile(proc + "/cmdline")
-		if err != nil || len(argv) != 0 {
-			return argv, err
-		}
-		stat, err := os.ReadFile(proc + "/stat")
-		if err != nil {
-			return nil, err
-		}
-		// The state follows the program's name, which can hold anything.
-		after := string(stat[bytes.LastIndexByte(stat, ')')+1:])
-		if strings.HasPrefix(after, " Z") || strings.HasPrefix(after, " X") {
-			return nil, nil
-		}
-		if time.Now().After(until) {
-			return nil, fmt.Errorf("%w: it shows no command line", errUnclear)
-		}
-	}
 }
 
 // goneOrHidden tells a process that ended from one that the host does not show.

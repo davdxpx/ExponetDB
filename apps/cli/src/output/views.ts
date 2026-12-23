@@ -2,6 +2,7 @@ import type { Operation, PlanView } from '@exponetdb/sdk'
 import { dash, toneOf } from './format.ts'
 import type { Block } from './model.ts'
 import { nodeChangeBlocks } from './node-plans.ts'
+import { storedPreviewBlocks } from './restore-preview.ts'
 
 /**
  * The plan and operation views every command shares
@@ -46,6 +47,7 @@ function decisionText(p: PlanView): string {
 const KIND_TITLES: Record<string, string> = {
   'migration.apply': 'Migration plan',
   'migration.resume': 'Migration resume plan',
+  'migration.give_up': 'Plan giving a migration up',
   'migration.rollback': 'Migration rollback plan',
   'migration.import.replay': 'Legacy import analysis plan',
   'migration.baseline': 'Baseline plan',
@@ -61,7 +63,7 @@ function migrationRows(p: PlanView): Block[] {
   const analysis = obj(p.change?.analysis)
   const list = content?.['migrations']
   const migrations: Json[] = Array.isArray(list) ? list : []
-  if (migrations.length === 0) return []
+  if (migrations.length === 0 || p.kind === GIVE_UP) return []
   const perList = analysis?.['perMigration']
   const per: Json[] = Array.isArray(perList) ? perList : []
   const rows = migrations.map((m, i) => {
@@ -88,6 +90,84 @@ function migrationRows(p: PlanView): Block[] {
       ],
       rows,
     },
+  ]
+}
+
+const GIVE_UP = 'migration.give_up'
+
+/** What a give-up plan leaves, drops and cannot prove (statements counted from 1, as in the Web App). */
+function giveUpBlocks(p: PlanView): Block[] {
+  if (p.kind !== GIVE_UP) return []
+  const content = obj(p.change?.content)
+  const giveUp = obj(content?.['giveUp'])
+  const count = giveUp?.['finishedCount']
+  const list = giveUp?.['finished']
+  const migration = Array.isArray(content?.['migrations'])
+    ? obj(content['migrations'][0])
+    : undefined
+  if (giveUp === undefined || typeof count !== 'number' || !Array.isArray(list)) {
+    return [
+      {
+        kind: 'text',
+        lines: [
+          'What stays and what is dropped cannot be read from this plan. Do not apply it before you have looked at it (--json).',
+        ],
+      },
+    ]
+  }
+  const statement = (value: Json | undefined): string => {
+    const s = obj(value)
+    const index = s?.['statementIndex']
+    return `${typeof index === 'number' ? index + 1 : '?'} (${dash(str(s?.['kind']))})`
+  }
+  const index = (value: Json | undefined): string | undefined => {
+    const i = obj(value)
+    return i === undefined ? undefined : `${dash(str(i['schema']))}.${dash(str(i['name']))}`
+  }
+  const stopped = obj(giveUp['stopped'])
+  const kept = index(stopped?.['invalidIndex'])
+  const shown = list.slice(0, 10).map(statement)
+  const more = count - shown.length
+  const all = giveUp['statements']
+  const never = typeof all === 'number' ? all - count - (stopped === undefined ? 0 : 1) : 0
+  return [
+    {
+      kind: 'fields',
+      rows: [
+        ['Migration', `${dash(str(migration?.['migrationId']))}_${dash(str(migration?.['name']))}`],
+        [
+          'Stays',
+          count === 0
+            ? 'no statement had finished'
+            : `${count === 1 ? 'statement' : 'statements'} ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`,
+        ],
+        ...(kept === undefined
+          ? []
+          : [
+              ['Stays invalid', `index ${kept} (drop it with your next migration)`] as [
+                string,
+                string,
+              ],
+            ]),
+        ['Is dropped', index(giveUp['cleanup']) ?? 'nothing'],
+        ...(stopped === undefined
+          ? []
+          : [['Stopped at', `statement ${statement(stopped)}`] as [string, string]]),
+        ...(never > 0
+          ? [['Never ran', `${never} later statement${never === 1 ? '' : 's'}`] as [string, string]]
+          : []),
+      ],
+    },
+    ...(stopped !== undefined && stopped['nothingElseLeft'] !== true
+      ? [
+          {
+            kind: 'text',
+            lines: [
+              'Whether the stopped statement left something behind cannot be proven. Look at the target before you apply this plan; what you find there stays.',
+            ],
+          } as Block,
+        ]
+      : []),
   ]
 }
 
@@ -138,8 +218,11 @@ export function planBlocks(p: PlanView): Block[] {
     ],
   })
   blocks.push(...migrationRows(p))
+  blocks.push(...giveUpBlocks(p))
   // The change of a node plan (TC-001): what a person judges before applying it.
   blocks.push(...nodeChangeBlocks(p))
+  // What a recovery would leave out, measured when it was planned.
+  blocks.push(...storedPreviewBlocks(p))
   const failing = (p.policyRules ?? []).filter(
     (r) => r.result !== 'pass' && r.result !== 'not_applicable',
   )
@@ -191,7 +274,14 @@ const OUTCOME_WORDS: Record<Operation['state'], string> = {
 
 export function operationBlocks(o: Operation): Block[] {
   const blocks: Block[] = [
-    { kind: 'status', word: OUTCOME_WORDS[o.state], tone: toneOf(o.state) },
+    {
+      kind: 'status',
+      word:
+        o.kind === GIVE_UP && o.state === 'succeeded'
+          ? 'Succeeded (given up and verified)'
+          : OUTCOME_WORDS[o.state],
+      tone: toneOf(o.state),
+    },
     {
       kind: 'fields',
       rows: [
@@ -392,8 +482,53 @@ export function approvalBlocks(o: Operation): Block[] {
   return blocks
 }
 
+/** Whether a resume plan and a forward fix exist for operations of this kind. */
+const isMigration = (o: Operation): boolean =>
+  o.kind.startsWith('migration.') || o.kind.startsWith('ledger.')
+
+/** A server of an earlier release advises a migration for every kind: its next step is not shown. */
+const migrationAdvice = (o: Operation): boolean =>
+  !isMigration(o) && (o.nextAction === 'forward_fix' || o.nextAction === 'resume')
+
+/** What became of a stopped migration that was to be given up. */
+function giveUpNotes(o: Operation): string[] {
+  if (o.state === 'succeeded')
+    return ['The migration is given up: it is not applied, and what had finished stays.']
+  if (
+    o.state === 'failed' &&
+    (o.applyOutcome === 'not_applied' || o.applyOutcome === 'not_started')
+  )
+    return ['The migration was not given up; nothing was changed.']
+  return o.state === 'failed' || o.state === 'verification_failed' || o.state === 'needs_attention'
+    ? ['It is not confirmed that the migration is given up. Nothing runs again by itself.']
+    : []
+}
+
 /** Plain statements of what happened (never "completed" for a failed verification). */
 function operationNotes(o: Operation): string[] {
+  // A backup, a drill or a node change is no migration: nothing was committed or left half-way.
+  const migration = isMigration(o)
+  const advice =
+    o.failure?.remediation === undefined ||
+    // A server of an earlier release sends the text for migrations.
+    /migration|verify\.sql/.test(o.failure.remediation)
+      ? []
+      : [o.failure.remediation]
+  if (!migration && o.state === 'verification_failed')
+    return [
+      'It ran, but the check afterwards did not pass. Nothing was rolled back; nothing runs again by itself.',
+      ...advice,
+    ]
+  if (
+    !migration &&
+    o.state === 'needs_attention' &&
+    (o.applyOutcome === 'applied' || o.applyOutcome === 'partially_applied')
+  )
+    return [
+      'It ran, but the check afterwards did not finish. Nothing runs again by itself.',
+      ...advice,
+    ]
+  if (o.kind === GIVE_UP) return giveUpNotes(o)
   if (o.state === 'verification_failed') {
     return o.applyOutcome === 'partially_applied'
       ? ['The migration stopped part-way. Nothing was rolled back; nothing runs again by itself.']
@@ -413,6 +548,7 @@ function operationNotes(o: Operation): string[] {
 /** What to run next for an operation, from the server's next action. */
 export function operationNext(o: Operation & { readonly retryable?: boolean }): string[] {
   const inspect = `exponetdb operation show ${o.id}`
+  if (migrationAdvice(o)) return [inspect]
   switch (o.nextAction) {
     case 'approve':
       return [`exponetdb approval open ${o.id}`, `exponetdb operation watch ${o.id}`]

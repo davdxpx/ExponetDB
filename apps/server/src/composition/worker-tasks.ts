@@ -8,9 +8,16 @@ import {
   createCheckpoint,
   ensureAuditPartitions,
   exportPendingCheckpoints,
+  type FoundBreak,
   fileCheckpointExporter,
+  firstCheckpointMismatch,
+  inAcceptedGap,
   RECENT_COPIES,
+  recordBreak,
   s3CheckpointExporter,
+  settleChainBreaks,
+  settleCopiesBreaks,
+  standingBreaks,
   verifyAgainstArchive,
   verifyAuditChain,
 } from '@exponetdb/audit'
@@ -20,6 +27,7 @@ import {
   type ControlStore,
   claimDueTask,
   finishTask,
+  makeTaskDue,
   overdueTasks,
   pruneHeartbeats,
   registerTasks,
@@ -36,7 +44,13 @@ import {
   pruneIdempotencyKeys,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
-import { attemptDueDeliveries, runBreakGlassLifecycle, webhookFetch } from '@exponetdb/registry'
+import {
+  attemptDueDeliveries,
+  CREDENTIAL_ROUND_MS,
+  NEW_CREDENTIAL_ROUND_MS,
+  runBreakGlassLifecycle,
+  webhookFetch,
+} from '@exponetdb/registry'
 import { type Keyring, rewrapBatch } from '@exponetdb/secrets'
 import type { AuditExportConfig } from '../config/env.ts'
 import { type OperationalCounts, operationalGauges, readOperationalCounts } from './ops-metrics.ts'
@@ -144,6 +158,8 @@ async function verify(
   ctx: TaskContext,
   scope: 'incremental' | 'full',
 ): Promise<string | undefined> {
+  const clock = await ctx.store.query('audit.verify.now', 'SELECT clock_timestamp() AS now')
+  const startedAt = clock.rows[0]?.date('now') ?? new Date(0)
   let fromCheckpointSeq: number | undefined
   if (scope === 'incremental') {
     const { rows } = await ctx.store.query(
@@ -157,25 +173,76 @@ async function verify(
     ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
   })
   const record = (ok: boolean) => verifiedGauge(ctx).set({ scope }, ok ? 1 : 0)
-  if (!result.ok && result.reason !== 'empty_chain') {
+  const chainBroken = async (seq: number, reason: ChainBreakReason): Promise<never> => {
     record(false)
-    ctx.runtime.logger.error('audit.chain_verification_failed', {
-      seq: result.firstFailingSeq,
-      reason: result.reason,
-      check: scope,
-    })
-    throw new TaskFailure(result.reason)
+    ctx.runtime.logger.error('audit.chain_verification_failed', { seq, reason, check: scope })
+    await keepBreak(ctx, { scope: 'chain', foundBy: scope, reason, seq })
+    throw new TaskFailure(reason)
   }
+  if (!result.ok && result.reason !== 'empty_chain') {
+    await chainBroken(result.firstFailingSeq, result.reason)
+  }
+  let walkedTo: number | undefined
+  if (scope === 'full' && result.ok) {
+    const seq = await firstCheckpointMismatch(ctx.store)
+    if (seq !== undefined) await chainBroken(seq, 'checkpoint_mismatch')
+    walkedTo = result.lastSeq
+  }
+  let copiesFailed: unknown
   if (ctx.exporter !== undefined) {
     try {
-      await verifyCopies(ctx, ctx.exporter, scope)
+      await verifyCopies(ctx, ctx.exporter, scope, startedAt)
     } catch (error) {
       if (error instanceof TaskFailure && error.reason !== 'lease_lost') record(false)
-      throw error
+      copiesFailed = error
     }
   }
-  record(true)
+  // After the copies: what they show is recorded before anything is settled.
+  if (walkedTo !== undefined) await settleChainBreaks(ctx.store, walkedTo, startedAt)
+  if (copiesFailed !== undefined) throw copiesFailed
+  // This run met no break, but one that stands is not settled by that.
+  const standing = await standingBreaks(ctx.store)
+  for (const found of standing) {
+    ctx.runtime.logger.warn('audit.break_stands', {
+      reason: found.reason,
+      check: found.foundBy,
+      ...(found.seq === null ? {} : { seq: found.seq }),
+    })
+  }
+  const newest = standing.reduce<Date | undefined>(
+    (latest, b) => (latest === undefined || b.foundAt > latest ? b.foundAt : latest),
+    undefined,
+  )
+  // The request made when it was found has no effect while a full check runs.
+  if (scope === 'incremental' && newest !== undefined) await callFullCheck(ctx, newest)
+  record(standing.length === 0)
   return undefined
+}
+
+type ChainBreakReason = Extract<FoundBreak, { scope: 'chain' }>['reason']
+
+/**
+ * Keeps a break beyond the outcome of this run, which the next one replaces. Only a full check
+ * settles it, so what the incremental one finds makes the full one due, until one has started
+ * since. If the break cannot be kept, the run still ends with it as its reason.
+ */
+async function keepBreak(ctx: TaskContext, found: FoundBreak): Promise<void> {
+  let foundAt: Date
+  try {
+    foundAt = await recordBreak(ctx.store, found)
+  } catch (error) {
+    ctx.runtime.logger.warn('audit.break_not_kept', { ...describeError(error) })
+    return
+  }
+  if (found.foundBy === 'incremental') await callFullCheck(ctx, foundAt)
+}
+
+async function callFullCheck(ctx: TaskContext, since: Date): Promise<void> {
+  try {
+    await makeTaskDue(ctx.store, 'audit.verify_full', since)
+  } catch (error) {
+    ctx.runtime.logger.warn('audit.full_check_not_due', { ...describeError(error) })
+  }
 }
 
 /**
@@ -187,14 +254,17 @@ async function verifyCopies(
   ctx: TaskContext,
   archive: CheckpointArchive,
   scope: 'incremental' | 'full',
+  startedAt: Date,
 ): Promise<void> {
   const retrySeconds = scope === 'full' ? HOUR : undefined
+  const held = new Set<number>()
   let result: ArchiveVerification
   try {
     result = await verifyAgainstArchive(ctx.store, ctx.installationId, archive, {
       ...(scope === 'incremental' ? { newest: RECENT_COPIES } : {}),
       ...(ctx.acceptedGaps === undefined ? {} : { acceptedGaps: ctx.acceptedGaps }),
       ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+      onHeld: (seq) => held.add(seq),
     })
   } catch (error) {
     if (!(error instanceof CheckpointExportError)) throw error
@@ -210,8 +280,24 @@ async function verifyCopies(
       reason: result.detail,
       check: scope,
     })
-    throw new TaskFailure(result.reason, retrySeconds)
+    // The hourly check only calls the full one, which names each place.
+    for (const seq of scope === 'full' ? result.failingSeqs : [result.firstFailingSeq]) {
+      await keepBreak(ctx, { scope: 'copies', foundBy: scope, reason: result.reason, seq })
+    }
   }
+  if (scope === 'full') {
+    // Also when the comparison met another break, which is recorded by now.
+    await settleCopiesBreaks(
+      ctx.store,
+      {
+        sink: archive.sink,
+        held: (seq) => held.has(seq),
+        accepted: (seq) => inAcceptedGap(ctx.acceptedGaps ?? [], seq),
+      },
+      startedAt,
+    )
+  }
+  if (!result.ok) throw new TaskFailure(result.reason, retrySeconds)
 }
 
 const operationalSetters = new WeakMap<
@@ -430,8 +516,15 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
   // ----- Wave 4: observation of registered targets -----
   {
     name: 'registry.credentials.verify',
-    intervalSeconds: 30,
+    intervalSeconds: CREDENTIAL_ROUND_MS / 1000,
     run: (ctx) => ctx.observation?.verifyCredentials() ?? Promise.resolve('observation_off'),
+  },
+  {
+    // A person waits for this one. The serve role may only read this table, so an entry cannot
+    // make a task due; the loop looks every 5 s anyway.
+    name: 'registry.credentials.verify_new',
+    intervalSeconds: NEW_CREDENTIAL_ROUND_MS / 1000,
+    run: (ctx) => ctx.observation?.verifyNewCredentials() ?? Promise.resolve('observation_off'),
   },
   {
     name: 'health.sample',
@@ -632,8 +725,9 @@ export function workerChecks(ctx: TaskContext): readonly HealthCheck[] {
       name: 'audit_chain',
       severity: 'degrading',
       // From the recorded outcomes: neither a passing hourly check nor a restart of the worker
-      // hides a failed full one.
+      // hides a failed full one, and a break stands until a full check settles it.
       run: async () =>
+        (await standingBreaks(ctx.store)).length > 0 ||
         (await taskStates(ctx.store)).some(
           (t) => VERIFY_TASKS.includes(t.task) && t.lastOutcome === 'failed',
         )

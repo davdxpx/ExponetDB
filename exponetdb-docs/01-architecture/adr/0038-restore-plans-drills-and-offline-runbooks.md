@@ -64,6 +64,12 @@ plan (placement move, a new target generation, the marker re-stamped),
 made only after `restore.verify@1` passed. The old cluster is kept until a
 person discards it in a later operation.
 
+**[OBSERVED]** (2026-12-23) As built, the copy listens on a Unix socket in its
+own directory only, and the node stops it after the checks. The switch of the
+target is **[PLANNED]** and has no operation yet, so no plan or text promises
+one; what a person does with the copy is in
+[RB-08](../../12-operations/backup-runbooks.md).
+
 ### 4. Drills
 
 - Destination: scratch only, localhost-only, non-default port, discarded by

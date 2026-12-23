@@ -1,4 +1,5 @@
 import type { BackupProtection } from '@exponetdb/contracts'
+import { archiveOfMajor } from './timelines.ts'
 
 /**
  * The measured protection of a cluster ([architecture.md §4](../../../exponetdb-docs/09-backups-and-restore/architecture.md#4-freshness-rpo-and-rto-as-measured-values),
@@ -40,11 +41,17 @@ export interface BackupFact {
   readonly divergence: 'none' | 'missing_in_engine'
   /** The first WAL segment the backup needs (24 hex digits), when the engine said. */
   readonly walStart: string | null
+  readonly postgresMajor: number | null
+  /** Older than a promotion or a switch: no restore to the end of the archive uses it. */
+  readonly beforeTimelineChange: boolean
 }
 
 export interface WalFact {
   readonly repositoryId: string
+  readonly archiveId: string
   readonly timeline: number
+  /** The timeline the archive goes on with; an older one says nothing about today. */
+  readonly current: boolean
   readonly minSegment: string | null
   readonly maxSegment: string | null
   readonly maxArchivedAtMs: number | null
@@ -68,6 +75,8 @@ export interface DrillFact {
   readonly measuredRtoSeconds: number | null
   /** The restored data was counted; a drill that only started a cluster proves no data. */
   readonly counted: boolean
+  /** It restored a backup older than a promotion or a switch: it says nothing about today's. */
+  readonly beforeTimelineChange: boolean
 }
 
 export interface PolicyFact {
@@ -112,7 +121,7 @@ export function offHost(r: Pick<RepositoryFact, 'provider'>): boolean {
 }
 
 /**
- * The oldest base backup from which the archive is continuous to its newest
+ * The oldest base backup of today's timeline from which the archive is continuous to its newest
  * segment: every gap ends at or before the backup's first segment. Segment
  * names of one timeline order lexically (fixed-width hex).
  */
@@ -121,12 +130,14 @@ function pitrBase(
   wal: readonly WalFact[],
 ): { readonly base: BackupFact; readonly coverage: WalFact } | undefined {
   for (const base of [...bases].sort((a, b) => a.startedAtMs - b.startedAtMs)) {
-    if (base.walStart === null) continue
+    if (base.walStart === null || base.beforeTimelineChange) continue
     const timeline = Number.parseInt(base.walStart.slice(0, 8), 16)
     const coverage = wal.find(
       (w) =>
         w.repositoryId === base.repositoryId &&
+        w.current &&
         w.timeline === timeline &&
+        archiveOfMajor(w.archiveId, base.postgresMajor) &&
         w.minSegment !== null &&
         w.maxSegment !== null &&
         w.maxArchivedAtMs !== null &&
@@ -138,6 +149,36 @@ function pitrBase(
     }
   }
   return undefined
+}
+
+/**
+ * Why no backup that passed its verification counts, from the newest of them: without it a
+ * passed check would read as "never checked". A physical backup speaks before a logical one,
+ * whose kind alone would hide what the physical one lacks.
+ */
+function uncountedReason(
+  backups: readonly BackupFact[],
+  live: readonly RepositoryFact[],
+  nowMs: number,
+): string | undefined {
+  const repositories = new Map(live.map((r) => [r.id, r]))
+  const checked = backups
+    .filter(
+      (b) =>
+        b.state === 'succeeded' &&
+        b.finishedAtMs !== null &&
+        b.verification === 'passed' &&
+        repositories.has(b.repositoryId),
+    )
+    .sort((a, b) => (b.finishedAtMs ?? 0) - (a.finishedAtMs ?? 0))
+  const newest = checked.find((b) => b.kind !== 'logical')
+  if (newest === undefined) return checked.length === 0 ? undefined : 'checked_logical_only'
+  if (newest.divergence !== 'none') return 'checked_not_listed'
+  const repository = repositories.get(newest.repositoryId)
+  if (repository === undefined) return undefined
+  if (!offHost(repository)) return 'checked_not_off_host'
+  if (!fresh(repository, nowMs)) return 'checked_catalog_stale'
+  return newest.beforeTimelineChange ? 'checked_before_timeline_change' : undefined
 }
 
 export function computeProtection(input: ProtectionInput): BackupProtection {
@@ -171,14 +212,21 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
       offHostIds.has(b.repositoryId),
   )
   // A logical backup may hold some of the databases only, and nothing restored it: its own
-  // verification shows on it, but it proves nothing about the cluster.
-  const verified = counted.filter((b) => b.verification === 'passed' && b.kind !== 'logical')
+  // verification shows on it, but it proves nothing about the cluster. One of an older timeline
+  // leads to the end of a history that was given up, however new it is.
+  const verified = counted.filter(
+    (b) => b.verification === 'passed' && b.kind !== 'logical' && !b.beforeTimelineChange,
+  )
   const lastVerified = verified.reduce<BackupFact | undefined>(
     (best, b) =>
       best === undefined || (b.finishedAtMs ?? 0) > (best.finishedAtMs ?? 0) ? b : best,
     undefined,
   )
-  if (lastVerified === undefined) reasons.add('no_verified_backup')
+  if (lastVerified === undefined) {
+    reasons.add('no_verified_backup')
+    const uncounted = uncountedReason(input.backups, live, nowMs)
+    if (uncounted !== undefined) reasons.add(uncounted)
+  }
 
   // WAL: the archive must be observed recently and not failing to count as a basis.
   const archiveOk =
@@ -189,7 +237,7 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
   const wal = input.wal.filter(
     (w) => readableIds.has(w.repositoryId) && offHostIds.has(w.repositoryId),
   )
-  if (wal.some((w) => w.gapEnds.length > 0)) reasons.add('wal_gap')
+  if (wal.some((w) => w.current && w.gapEnds.length > 0)) reasons.add('wal_gap')
 
   const bases = counted.filter((b) => b.kind !== 'logical')
   const pitr = pitrBase(bases, wal)
@@ -198,6 +246,7 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
   let rpo: BackupProtection['rpo']
   const walNewest = wal.reduce<WalFact | undefined>(
     (best, w) =>
+      w.current &&
       w.maxArchivedAtMs !== null &&
       // A time in the future is not a fresh archive (it would read as an RPO of zero).
       w.maxArchivedAtMs <= nowMs + FUTURE_TOLERANCE_MS &&
@@ -267,10 +316,17 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
   } else if (lastPassed === undefined) {
     drillState = 'never'
     reasons.add(measured.some((d) => d.outcome === 'passed') ? 'drill_not_counted' : 'drill_never')
-  } else if (
-    cadenceDays === null ||
-    nowMs - (lastPassed.finishedAtMs ?? 0) > cadenceDays * 86_400_000
-  ) {
+  } else if (lastPassed.beforeTimelineChange) {
+    // `overdue` for the same reason as below: the list of states is closed.
+    drillState = 'overdue'
+    reasons.add('drill_before_timeline_change')
+  } else if (cadenceDays === null) {
+    // Nothing is late without a cadence, and nothing shows that the next drill will come: the
+    // reason and the null cadence say so. The state stays one of the closed list, because a
+    // released CLI refuses an answer with a value it does not know.
+    drillState = 'overdue'
+    reasons.add('drill_cadence_missing')
+  } else if (nowMs - (lastPassed.finishedAtMs ?? 0) > cadenceDays * 86_400_000) {
     drillState = 'overdue'
     reasons.add('drill_overdue')
   } else {
@@ -285,11 +341,12 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     (readable.length < live.length && rpo.basis === 'none')
   ) {
     state = 'unknown'
-  } else if (rpo.basis === 'none') {
+  } else if (rpo.basis === 'none' && !has('checked_before_timeline_change')) {
     state = 'unprotected'
   } else if (
     has('wal_archive_failing') ||
     has('wal_gap') ||
+    has('checked_before_timeline_change') ||
     has('rpo_above_objective') ||
     has('rpo_unknown') ||
     has('drill_failed') ||
@@ -382,6 +439,7 @@ export function verifiedBackupWithin(input: ProtectionInput, newerThanMs: number
       b.divergence === 'none' &&
       b.verification === 'passed' &&
       b.kind !== 'logical' &&
+      !b.beforeTimelineChange &&
       b.finishedAtMs !== null &&
       b.finishedAtMs <= nowMs + FUTURE_TOLERANCE_MS &&
       nowMs - b.finishedAtMs <= newerThanMs,

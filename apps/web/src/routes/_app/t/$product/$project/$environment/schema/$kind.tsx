@@ -14,7 +14,7 @@ import { NotFoundPage } from '../../../../../../../shell/not-found.tsx'
  * `/t/<product>/<project>/<environment>/schema/<kind>`: the kind must be one
  * of the schema object kinds (never an object's own name), else "page not found".
  * The selected object, the name filter, the schema, the tab and the row
- * browser's sort and filters live in validated search parameters, so a link
+ * browser's sort live in validated search parameters, so a link
  * carries them; an object's name travels as a validated key in the search,
  * never in the path.
  */

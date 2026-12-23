@@ -1,5 +1,6 @@
 import type { ControlStore, Tx } from '@exponetdb/control-store'
 import type { Clock } from '@exponetdb/kernel'
+import type { Snapshot } from '@exponetdb/postgres'
 import type { Connector, Keyring } from '@exponetdb/registry'
 import type { ManagedScope } from './target.ts'
 
@@ -56,6 +57,28 @@ export interface ExpectedSchema {
     readonly operationId: string
     /** The schema the plan or the ledger recorded; undefined for a migration that stopped part-way. */
     readonly fingerprint?: string
+    /**
+     * The schema itself, when the migration's own transaction read it: only its document is kept,
+     * since it may not be the target's any more. Left out, the schema is read now.
+     */
+    readonly snapshot?: Snapshot
+  }): Promise<unknown>
+  /**
+   * What a migration that was given up left becomes expected, because the person who approved the
+   * plan accepted it, but only when it is proven that nothing else changed since it began.
+   */
+  recordGivenUp?(input: {
+    readonly targetId: string
+    readonly generation: number
+    readonly operationId: string
+    /** The operation that ran last for the migration. */
+    readonly lastAttempt: string
+    /** The index the give-up removed, if any: the only difference it explains. */
+    readonly removed: { readonly schema: string; readonly name: string } | null
+    /** The schema before the migration, the one the give-up found, and the one it left. */
+    readonly beforeMigration: string | null
+    readonly stoppedAt: string
+    readonly fingerprint: string
   }): Promise<unknown>
 }
 

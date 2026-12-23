@@ -1,10 +1,15 @@
+import { RECOVERY_NOT_ACTIVATED, RESTORED_COPY_STEPS } from '@exponetdb/contracts'
 import '@testing-library/jest-dom/vitest'
 import { createHash, webcrypto } from 'node:crypto'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
+import { BACKUP_POLL_MS, CHECK_POLL_MS, catalogQuery } from '../../src/features/wave9/keys.ts'
+import type { BackupCatalog, BackupCheck, BackupEntry } from '../../src/features/wave9/model.ts'
+import { wave9Messages } from '../../src/lib/i18n/messages/wave9.ts'
 import {
+  ago,
   BACKUP,
   CLUSTER,
   catalog,
@@ -19,6 +24,7 @@ import {
   REPO,
   repository,
   restore,
+  restorePreview,
   TARGET,
   type Wave9World,
 } from './support.tsx'
@@ -262,7 +268,34 @@ describe('backups of a target', () => {
     expect(rpo).toHaveTextContent('Measured from the latest archived WAL.')
     expect(rpo).toHaveTextContent('Objective 15 min.')
     expect(view.querySelector('[data-fact="rto"]')).toHaveTextContent(
-      'Not measured: no drill passed',
+      'Not measured: no counted drill passed',
+    )
+  })
+
+  it('says what is missing after a passed drill and a passed check that do not count', async () => {
+    const w = world()
+    w.catalog = catalog({
+      protection: protection({
+        reasons: ['checked_not_off_host', 'drill_cadence_missing', 'no_verified_backup'],
+        lastVerifiedBackupAt: null,
+        drill: { state: 'overdue', lastPassedAt: ago(60_000), cadenceDays: null },
+      }),
+    })
+    mountWave9(PATH, w)
+    const fact = async (name: string) =>
+      await waitFor(() => {
+        const found = document.querySelector(`[data-fact="${name}"]`)
+        if (found === null) throw new Error('none')
+        return found
+      })
+    expect(await fact('drill')).toHaveTextContent('Passed, no cadence set')
+    expect(await fact('drill')).not.toHaveTextContent('Overdue')
+    expect(await fact('verified')).toHaveTextContent('None that counts')
+    expect(document.querySelector('[data-reason-code="checked_not_off_host"]')).toHaveTextContent(
+      'checked and passed. It does not count: its repository is a directory on a server',
+    )
+    expect(document.querySelector('[data-reason-code="drill_cadence_missing"]')).toHaveTextContent(
+      'No backup policy says how often a restore drill is due.',
     )
   })
 
@@ -500,6 +533,84 @@ describe('backups of a target', () => {
     })
   })
 
+  it('says in the recovery form what would be missing, how sure that is and what nobody knows', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    mountWave9(PATH, w)
+    await protectionView()
+    await user.click(within(action('recovery')).getByRole('button', { name: 'Plan a recovery' }))
+    const dialog = await screen.findByRole('dialog')
+    const shown = await within(dialog).findByRole('region', { name: 'What would be missing' })
+    await waitFor(() =>
+      expect(shown).toHaveTextContent('1 h 30 min since the last known copy, and growing'),
+    )
+    for (const text of [
+      'the data can be older, and the repository can hold later WAL.',
+      'this repository cannot bring back what it does not hold by then',
+      'the copy may hold some of it',
+      'Whether archiving was behind.',
+      'Migration applied: add-order-index',
+      'Roles changed',
+      '2 older entries are not listed.',
+      'Which rows were added, changed or deleted since then.',
+      'Anything done without ExponetDB',
+      'The running database is not touched.',
+      'This is not the size of the damage',
+      ...RESTORED_COPY_STEPS,
+    ]) {
+      expect(shown).toHaveTextContent(text)
+    }
+    // A time asks again; an unfinished one asks nothing and shows no stale answer.
+    await user.selectOptions(within(dialog).getByLabelText('Restore from'), 'pointInTime')
+    expect(within(dialog).queryByRole('region', { name: 'What would be missing' })).toBeNull()
+    w.restorePreview = (url: URL) =>
+      restorePreview({
+        backup: { ...(restorePreview()['backup'] as object), verification: 'pending' },
+        archive: { ...(restorePreview()['archive'] as object), failing: true },
+        reaches: { at: url.searchParams.get('at'), basis: 'requested_time', bound: 'exact' },
+      })
+    fireEvent.change(within(dialog).getByLabelText('Point in time (your local time)'), {
+      target: { value: '2026-11-04T21:15' },
+    })
+    expect(await within(dialog).findByText(/^The time you chose\./)).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Archiving was failing when the node last checked:')
+    expect(dialog).toHaveTextContent('A recovery from it is denied until they are.')
+    expect(w.requests.filter((r) => r.includes('/restore-preview')).at(-1)).toContain('at=')
+  })
+
+  it('says what can be restored where nothing counts as protection', async () => {
+    const w = world()
+    const [repository] = catalog().repositories
+    w.catalog = catalog({
+      protection: protection({ pitrWindow: null }),
+      repositories: [
+        {
+          ...repository,
+          recoverable: { from: '2026-10-20T00:00:00Z', to: '2026-10-26T09:00:00Z' },
+        },
+      ],
+    } as never)
+    mountWave9(PATH, w)
+    const view = await protectionView()
+    expect(view).toHaveTextContent('None that counts as protection')
+    expect(wave9Messages['wave9.preview.notActivated']).toBe(RECOVERY_NOT_ACTIVATED)
+    expect(view).toHaveTextContent('Restorable all the same, by repository')
+    expect(view.querySelector(`[data-restorable="${REPO}"]`)).not.toBeNull()
+  })
+
+  it('shows why there is no preview instead of an empty one', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    w.failures.set('/restore-preview', { status: 409, code: 'REGISTRY_CONFLICT' })
+    mountWave9(PATH, w)
+    await protectionView()
+    await user.click(within(action('recovery')).getByRole('button', { name: 'Plan a recovery' }))
+    const dialog = await screen.findByRole('dialog')
+    const shown = await within(dialog).findByRole('region', { name: 'What would be missing' })
+    await waitFor(() => expect(shown).toHaveTextContent('REGISTRY_CONFLICT'))
+    expect(shown.querySelector('[data-restore-preview]')).toBeNull()
+  })
+
   it('calls a backup proven only once it was restored and counted, and shows the counted numbers', async () => {
     const w = world()
     const [first] = catalog().backups
@@ -539,29 +650,127 @@ describe('backups of a target', () => {
     expect(await axeViolations()).toEqual([])
   })
 
-  it('verifies a backup as an operation that started, not as verified', async () => {
+  const rowOf = (id: string) =>
+    waitFor(() => {
+      const found = document.querySelector(`[data-backup="${id}"]`)
+      if (found === null) throw new Error('none')
+      return found as HTMLElement
+    })
+  const withCheck = (check: Partial<BackupCheck>, over: Partial<BackupEntry> = {}) => {
+    const [backup] = catalog().backups
+    if (backup === undefined) throw new Error('none')
+    return catalog({
+      backups: [
+        {
+          ...backup,
+          ...over,
+          latestCheck: {
+            operationId: OPERATION,
+            state: 'waiting',
+            reason: null,
+            requestedAt: ago(120_000),
+            startedAt: null,
+            finishedAt: null,
+            ...check,
+          } as BackupCheck,
+        },
+      ],
+    })
+  }
+
+  it('says in the row that the check it started waits, and offers no second one', async () => {
     const user = userEvent.setup()
     const w = world()
     mountWave9(PATH, w)
-    const row = await waitFor(() => {
-      const found = document.querySelector(`[data-backup="${BACKUP}"]`)
-      if (found === null) throw new Error('none')
-      return found as HTMLElement
-    })
+    const row = await rowOf(BACKUP)
     expect(row).toHaveTextContent('Files not checked')
     await user.click(within(row).getByRole('button', { name: 'Verify' }))
+    // What the server says from now on.
+    w.catalog = withCheck({ state: 'waiting' })
     await user.click(await screen.findByRole('button', { name: 'Start verification' }))
-    const notice = await waitFor(() => {
-      const found = document.querySelector(`[data-started="${OPERATION}"]`)
-      if (found === null) throw new Error('none')
-      return found as HTMLElement
-    })
-    expect(notice).toHaveTextContent('The files count as checked only after the run passed.')
-    expect(within(notice).getByRole('link')).toHaveAttribute(
+    await waitFor(() => expect(row).toHaveTextContent('Waits to be checked, since'))
+    expect(within(row).getByRole('link', { name: 'Follow the check' })).toHaveAttribute(
       'href',
       `/changes/operations/${OPERATION}`,
     )
-    expect(w.sent.some((s) => s.path.endsWith(`/backups/${BACKUP}/verify`))).toBe(true)
+    expect(row).toHaveTextContent('Files not checked')
+    const button = within(row).getByRole('button', { name: 'Verify', hidden: true })
+    expect(button).toBeDisabled()
+    expect(button).toHaveAccessibleDescription('A check of this backup is already on its way.')
+    expect(w.sent.filter((s) => s.path.endsWith(`/backups/${BACKUP}/verify`))).toHaveLength(1)
+  })
+
+  it.each([
+    ['running', { state: 'running', startedAt: ago(60_000) }, {}, 'Files are being checked, since'],
+    [
+      'needs_attention',
+      { state: 'needs_attention', startedAt: ago(60_000) },
+      {},
+      'Whether the check still runs is not known.',
+    ],
+  ] as const)(
+    'shows a check that is %s after a reload, also one of another person',
+    async (_name, check, over, words) => {
+      const w = world()
+      w.catalog = withCheck(check, over)
+      mountWave9(PATH, w)
+      const row = await rowOf(BACKUP)
+      expect(within(row).getByRole('status')).toHaveTextContent(words)
+      expect(within(row).getByRole('button', { name: 'Verify' })).toBeDisabled()
+      expect(await axeViolations()).toEqual([])
+    },
+  )
+
+  it('shows how a check ended, and offers the next one', async () => {
+    const w = world()
+    const ended = { startedAt: ago(90_000), finishedAt: ago(60_000) }
+    w.catalog = withCheck(
+      { ...ended, state: 'not_finished', reason: 'repository_missing' },
+      { verification: { state: 'passed', verifiedAt: ago(86_400_000) } },
+    )
+    mountWave9(PATH, w)
+    let row = await rowOf(BACKUP)
+    // The older result stays, and the check that gave no answer is told beside it.
+    expect(row).toHaveTextContent('Files checked')
+    expect(row).toHaveTextContent('The last check ended without an answer.')
+    expect(within(row).getByRole('link', { name: 'See why and what to do' })).toBeVisible()
+    expect(within(row).getByRole('button', { name: 'Verify' })).toBeEnabled()
+    cleanup()
+    w.catalog = withCheck(
+      { ...ended, state: 'failed', reason: 'backup_damaged' },
+      { verification: { state: 'failed', verifiedAt: ago(60_000) } },
+    )
+    mountWave9(PATH, w)
+    row = await rowOf(BACKUP)
+    expect(row).toHaveTextContent('File check failed')
+    expect(row).toHaveTextContent('Files are damaged, incomplete or missing.')
+  })
+
+  it('says nothing beside a check that passed: the state of the backup does', async () => {
+    const w = world()
+    w.catalog = withCheck(
+      { state: 'passed', startedAt: ago(90_000), finishedAt: ago(60_000) },
+      { verification: { state: 'passed', verifiedAt: ago(60_000) } },
+    )
+    mountWave9(PATH, w)
+    const row = await rowOf(BACKUP)
+    expect(row).toHaveTextContent('Files checked')
+    expect(within(row).getByRole('status')).toBeEmptyDOMElement()
+    expect(within(row).getByRole('button', { name: 'Verify' })).toBeEnabled()
+  })
+
+  it('reads the list often only while a check waits or runs', () => {
+    const interval = catalogQuery({} as never, CLUSTER).refetchInterval as unknown as (q: {
+      state: { data: unknown; error: null }
+    }) => number
+    const every = (value: BackupCatalog) =>
+      interval({ state: { data: { pages: [value] }, error: null } })
+    expect(every(withCheck({ state: 'running' }))).toBe(CHECK_POLL_MS)
+    expect(every(withCheck({ state: 'waiting' }))).toBe(CHECK_POLL_MS)
+    // It waits for a person, for days if need be.
+    expect(every(withCheck({ state: 'needs_attention' }))).toBe(BACKUP_POLL_MS)
+    expect(every(withCheck({ state: 'passed' }))).toBe(BACKUP_POLL_MS)
+    expect(every(catalog())).toBe(BACKUP_POLL_MS)
   })
 
   it('plans the discard of a scratch restore', async () => {

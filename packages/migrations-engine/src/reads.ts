@@ -7,7 +7,6 @@ import {
   type LedgerRecord,
   readMigrationEvents,
   readVerifications,
-  sql,
   type VerificationRecord,
 } from '@exponetdb/postgres'
 import { type Connector, isObserved, type TargetRecord } from '@exponetdb/registry'
@@ -17,8 +16,9 @@ import { ledgerDivergence } from './divergence.ts'
 import { MigrationError } from './errors.ts'
 import { projectAliases } from './execution-roles.ts'
 import { supersededImportedRows } from './legacy.ts'
+import { resumeLog } from './resume.ts'
 import { fileDigest, revisionsOf, storedStream, submissionInput } from './store.ts'
-import { readTargetState } from './target.ts'
+import { givenUpStarts, incompleteStarts, operationIdOrNull, readTargetState } from './target.ts'
 import type { Layer } from './verification.ts'
 
 /**
@@ -52,13 +52,6 @@ async function scopeOf(q: Queryable, projectId: string) {
     excludeSchemas: strings(scope?.excludeSchemas),
   }
 }
-
-const INCOMPLETE_NONTX = sql`SELECT DISTINCT e.migration_id FROM exponetdb.migration_events e
- WHERE e.event = 'nontx_started'
-   AND NOT EXISTS (SELECT 1 FROM exponetdb.schema_migrations m WHERE m.migration_id = e.migration_id)
-   AND NOT EXISTS (SELECT 1 FROM exponetdb.migration_events r
-                    WHERE r.migration_id = e.migration_id AND r.event = 'ledger_reconciled'
-                      AND r.event_seq > e.event_seq)`
 
 function latestOf(verifications: readonly VerificationRecord[], migrationId: string) {
   return verifications
@@ -152,7 +145,7 @@ function entryOf(r: LedgerRecord, verifications: readonly VerificationRecord[]) 
     checksum: r.checksum,
     appliedAt: iso(r.appliedAt),
     reverted: r.revertedAt !== null,
-    operationId: /^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(r.operationId) ? r.operationId : null,
+    operationId: operationIdOrNull(r.operationId),
     verification:
       latest === undefined
         ? { status: 'pending' as const, verifiedAt: null, verifyDigest: null }
@@ -175,6 +168,7 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
     state: Awaited<ReturnType<typeof readTargetState>>
     verifications: VerificationRecord[]
     incomplete: string[]
+    givenUp: Awaited<ReturnType<typeof givenUpStarts>>
   }
   try {
     live = await opened.session.readOnly(
@@ -191,7 +185,8 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
           { sizes: false },
         ),
         verifications: await readVerifications(tx),
-        incomplete: (await tx.query(INCOMPLETE_NONTX)).map((r) => r.text('migration_id')),
+        incomplete: await incompleteStarts(tx),
+        givenUp: await givenUpStarts(tx),
       }),
       { statementTimeoutMs: 60_000 },
     )
@@ -229,7 +224,13 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
   const discards = await discardedRevisions(deps.store, target.projectId)
   const discarded: { migrationId: string; name: string; revision: number; discardedAt: string }[] =
     []
-  const pending: { migrationId: string; name: string; checksum: string; planned: boolean }[] = []
+  const pending: {
+    migrationId: string
+    name: string
+    checksum: string
+    planned: boolean
+    givenUp?: { operationId: string | null; at: string }
+  }[] = []
   for (const [id, s] of stream) {
     if (applied.has(id)) continue
     const newest = (await revisionsOf(deps.store, target.projectId, id))[0]
@@ -243,11 +244,13 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
       })
       continue
     }
+    const givenUp = live.givenUp.get(id)
     pending.push({
       migrationId: id,
       name: newest?.name ?? '',
       checksum: s.checksum,
       planned: planned.has(id),
+      ...(givenUp === undefined ? {} : { givenUp }),
     })
   }
   const { rows } = await deps.store.query(
@@ -362,7 +365,7 @@ export async function migrationDetail(deps: ReadDeps, target: TargetRecord, migr
         const events = await readMigrationEvents(tx, { migrationId })
         const verifications = await readVerifications(tx, migrationId)
         const stream = await storedStream(deps.store, target.projectId)
-        const partial = row === undefined && events.some((e) => e.event === 'nontx_started')
+        const partial = row === undefined && resumeLog(events) !== null
         return {
           targetId: target.targetId,
           migrationId,

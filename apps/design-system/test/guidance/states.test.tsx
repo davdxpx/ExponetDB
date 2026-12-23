@@ -226,7 +226,7 @@ describe('charts', () => {
   it('draws no line across a gap and names its cause in the caption, the list and the table', () => {
     const { container } = renderDemo('guidance/charts/gaps')
     const figure = screen.getByRole('figure', { name: 'query latency of shop/platform/production' })
-    expect(figure.querySelector('figcaption')).toHaveTextContent('2 gaps where nothing was sampled')
+    expect(figure.querySelector('figcaption')).toHaveTextContent('2 gaps without a value')
     const gaps = figure.querySelector('[data-slot="gaps"]')
     expect(gaps).toHaveTextContent('p50 latency (ms): no samples: node agent offline')
     expect(gaps).toHaveTextContent('p95 latency (ms): no samples: node agent offline')

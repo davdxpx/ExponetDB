@@ -256,7 +256,12 @@ the adoption is applied, node capabilities stay unavailable for it.
   owner lacks `CREATE` (`TARGET_REGISTRATION_REFUSED`
   `ledger_owner_cannot_create`: the cluster's bootstrap SQL grants it per
   registered database, so it is run again after a database is registered);
-  nothing is recorded. A stamp transaction that fails before `COMMIT` was
+  nothing is recorded. **[DECIDED]** (2026-12-23) They also refuse a database
+  where an enabled event trigger calls a function that a role other than a
+  superuser owns (`event_trigger_function_owner`): the ledger is created with
+  the rights of its own owner, and a function there runs in that session. A
+  superuser's function, such as one that enables row security on new tables,
+  stays allowed. An observed target is written nothing and not asked. A stamp transaction that fails before `COMMIT` was
   rolled back by the server, so the operation is `failed`/`not_applied` with
   `stamp_failed`, and the target and its placement stay `registered` on
   purpose (the remediation says so): planning the same database again with
@@ -305,6 +310,9 @@ the adoption is applied, node capabilities stay unavailable for it.
   search); a cursor that is not one is `VALIDATION_FAILED`.
 
 ## 3. Changing where a target lives
+
+A switch of a whole server to a copy restored from its own backup keeps the
+cluster and follows [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md).
 
 **[PLANNED]** (Wave 9/11) A **placement move** is a `critical` operation with
 steps:
@@ -550,7 +558,7 @@ once, never back. The walkthrough is
 [`onboard-external-cluster.md` §7](../12-operations/onboard-external-cluster.md#7-adopting-the-cluster-by-the-node-agent).
 
 - **The operation.** `registry.cluster.adopt_agent` (plan
-  `POST /clusters/{id}/agent-adoption`, CLI none yet, no MCP tool), class
+  `POST /clusters/{id}/agent-adoption`, CLI `cluster adopt-agent`, no MCP tool), class
   `high`, human only, `registry.manage` at the **production** registry tier
   whatever the cluster's tier (an undeclared cluster included), a fresh
   re-authentication at apply, audited (`registry.cluster.adopt_agent` with

@@ -32,6 +32,7 @@ import { Secret } from 'otpauth'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { codeVersion, composeAccess, POLICY_RULES, workerKinds } from '../src/composition/access.ts'
 import { type ObservationTasks, workerObservation } from '../src/composition/registry.ts'
+import { WORKER_TASKS } from '../src/composition/worker-tasks.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
 import { type Listener, listen } from '../src/roles/lifecycle.ts'
@@ -418,7 +419,9 @@ describe('registry over REST', () => {
       )
       expect(r.status).toBe(202)
     }
-    await observation.verifyCredentials()
+    // The worker's own task: each new first password gets its login without waiting for the round.
+    const task = WORKER_TASKS.find((t) => t.name === 'registry.credentials.verify_new')
+    expect(await task?.run({ observation } as never)).toBeUndefined()
     const credentials = await owner.browser.call(
       'GET',
       `/api/v1/clusters/${ids.cluster}/credentials`,
@@ -467,12 +470,26 @@ describe('registry over REST', () => {
     expectNoConnectionMaterial(target.text)
     expect(target.text).not.toContain(String(pg17.port))
     ids.target = target.body.id
+    // The cluster says no more than its targets do: nothing is sampled on it yet.
+    const clusterHealth = async () => {
+      const one = await owner.browser.call('GET', `/api/v1/clusters/${ids.cluster}`)
+      const list = await owner.browser.call('GET', '/api/v1/clusters?limit=200')
+      const listed = list.body.items.find((c: { id: string }) => c.id === ids.cluster)
+      expect(listed.health).toEqual(one.body.health)
+      return one.body.health
+    }
+    expect(await clusterHealth()).toBeNull()
 
     // The activity probe reads the whole shared server: sample while no other suite's session is
     // near a condition, or this target is degraded by sessions that are not its own.
     await withQuietServer(pg17, () => observation.sampleHealth())
     const health = await owner.browser.call('GET', `/api/v1/targets/${ids.target}/health`)
     expect(health.body).toMatchObject({ state: 'healthy', source: 'sampled', lifecycle: 'active' })
+    expect(await clusterHealth()).toEqual({
+      state: 'healthy',
+      source: 'sampled',
+      observedAt: health.body.observedAt,
+    })
     expect(health.body.probes.filter((p: { probe: string }) => p.probe === 'extended')).toEqual([
       expect.objectContaining({ outcome: 'ok', tls: 'verified' }),
     ])
@@ -1156,8 +1173,32 @@ describe('an observed target over REST (ADR-0039)', () => {
       [409, 'TARGET_OBSERVED_ONLY'],
       [409, 'TARGET_OBSERVED_ONLY'],
     ])
+    // Of the three only the recovery has another way, and a person takes it.
+    expect(refused.map((r) => r.body.resolution?.kind)).toEqual(['none', 'none', 'ask_human'])
+    expect(refused[2]?.body.remediation).toContain('exponetdb restore runbook')
     // The catalog reads stay open.
     const schema = await owner.browser.call('GET', `/api/v1/targets/${path}/schema`)
     expect(schema.status).toBe(200)
+    // It is sampled like the others, so the health of its cluster counts it, and only there.
+    const other = newId('cls', Date.now())
+    await db.asSuperuser(async (c) => {
+      await c.query(
+        `INSERT INTO registry.clusters (cluster_id, server_id, management_mode, display_name, state, ca_bundle, created_by_operation_id)
+         SELECT $1, server_id, management_mode, 'another cluster', 'pending', ca_bundle, created_by_operation_id
+           FROM registry.clusters WHERE cluster_id = $2`,
+        [other, ids.cluster],
+      )
+      await c.query(
+        `INSERT INTO observation.target_status (target_id, state, conditions, probes, observed_at)
+         VALUES ($1, 'unreachable', '[]', '[]', clock_timestamp())
+         ON CONFLICT (target_id) DO UPDATE SET state = 'unreachable', unknown_because = NULL, observed_at = clock_timestamp()`,
+        [target.body.id],
+      )
+    })
+    const clusters = await owner.browser.call('GET', '/api/v1/clusters?limit=200')
+    const healthOf = (id: string) =>
+      clusters.body.items.find((c: { id: string }) => c.id === id)?.health
+    expect(healthOf(ids.cluster)).toMatchObject({ state: 'unreachable', source: 'sampled' })
+    expect(healthOf(other)).toBeNull()
   })
 })
