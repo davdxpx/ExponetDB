@@ -147,9 +147,18 @@ export function nodeChangeBlocks(p: PlanView): Block[] {
         },
       ]
     }
-    case 'postgres.extensions.apply':
+    case 'postgres.extensions.apply': {
+      const unrun = items(analysis['eventTriggersNotRun'])
       return [
-        { kind: 'fields', rows: [['Database', word(change['database'])]] },
+        {
+          kind: 'fields',
+          rows: [
+            ['Database', word(change['database'])],
+            ...(unrun.length === 0
+              ? []
+              : ([['Event triggers that do not run', names(unrun)]] as const)),
+          ],
+        },
         {
           kind: 'table',
           columns: [{ title: 'STEP' }, { title: 'EXTENSION' }, { title: 'VERSION' }],
@@ -159,6 +168,7 @@ export function nodeChangeBlocks(p: PlanView): Block[] {
           }),
         },
       ]
+    }
     case 'postgres.tls.rotate':
       return [
         {

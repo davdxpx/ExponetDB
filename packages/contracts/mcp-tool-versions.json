@@ -1,6 +1,6 @@
 {
   "schema": "exponetdb.mcp-tool-versions/v1",
-  "notes": "Append-only: per served MCP tool, each toolVersion names exactly one digest of its announced definition (mcpToolDigest). A changed definition needs a higher toolVersion and a new entry; an entry is never changed or removed (bun run golden:history). Owner decision 2026-10-13; versioning.md \u00a76.",
+  "notes": "Append-only: per served MCP tool, each toolVersion names exactly one digest of its announced definition (mcpToolDigest). A changed definition needs a higher toolVersion and a new entry; an entry is never changed or removed (bun run golden:history). Owner decision 2026-10-13; versioning.md §6.",
   "tools": {
     "advisors_run": {
       "1": "sha256:db9fd2f8c4f51de7e50ec1a5f1c89d6f7624875d7eb5e22efa919f6500249c2f",
@@ -197,6 +197,9 @@
       "1": "sha256:7f0bcd8f95ec04bba40e686708add16ef8f72012c448baa8ca02b21b59424398",
       "2": "sha256:5cf9b2391bdde38a2a29a1076a8607bda256bda293223e9e610ac55a57d03e4d",
       "3": "sha256:821c9c240a063d8ccfcfc6e08614c28493c7d10ddf3bccb72255f2a677f7994d"
+    },
+    "restore_plan": {
+      "1": "sha256:9110eb671f754e3ed808ca565fc216498f9fe0e2fd02f95922c70bd94447f788"
     },
     "schema_diff": {
       "1": "sha256:c27ddf05a9b7bfc734363880609297d80509f8362ea4d97b0a82002efa0c22b0",

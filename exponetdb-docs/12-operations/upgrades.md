@@ -119,6 +119,8 @@ about 6 s after the gateway.
 - Protocol changes are additive within a major protocol version; capabilities
   carry their own versions (`backup.run@1`), and the server dispatches only
   versions the agent advertises.
+- A server release can need a newer agent for single capabilities; the refusal
+  names the step: [`node-runbook.md` §11](./node-runbook.md#11-a-newer-node-agent-after-a-server-update).
 
 ## 3. PostgreSQL minor upgrades
 
