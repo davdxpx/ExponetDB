@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentrelease"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/clock"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
@@ -36,12 +37,14 @@ func (fakeHost) Metrics([]string) (protocol.HeartbeatRequestHost, error) {
 }
 
 type env struct {
-	t     *testing.T
-	gw    *testgateway.Gateway
-	store *state.Store
-	cfg   *config.Config
-	clk   *clock.Fixed
-	v     *schema.Validator
+	helper      HelperCaller
+	releaseKeys []agentrelease.Key
+	t           *testing.T
+	gw          *testgateway.Gateway
+	store       *state.Store
+	cfg         *config.Config
+	clk         *clock.Fixed
+	v           *schema.Validator
 	// runLimit overrides every capability's run limit when set.
 	runLimit time.Duration
 }
@@ -101,6 +104,7 @@ func (e *env) start(caps ...Capability) *Agent {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Capabilities: caps,
 		ClaimWait: 1, HeartbeatInterval: 50 * time.Millisecond, ProgressInterval: 20 * time.Millisecond,
 		StartDeadline: 300 * time.Millisecond, Dial: e.gw.URL(), RunLimit: e.runLimit,
+		Helper: e.helper, ReleaseKeys: e.releaseKeys,
 	})
 	if err != nil {
 		e.t.Fatal(err)

@@ -23,6 +23,7 @@ import {
   type OperationActor,
   type OperationKind,
   type PlanRecord,
+  type ReconcileOutcome,
 } from '../src/index.ts'
 
 export const human: OperationActor = {
@@ -78,7 +79,7 @@ export interface SyntheticCalls {
 export interface SyntheticBehavior {
   readonly execute?: (ctx: ExecutionContext) => Promise<ExecutionOutcome>
   readonly verify?: () => Promise<'passed' | 'failed' | 'partial' | 'error'>
-  readonly reconcile?: () => Promise<'applied' | 'partially_applied' | 'not_applied' | 'unknown'>
+  readonly reconcile?: () => Promise<ReconcileOutcome>
   readonly bindings?: (signal?: AbortSignal) => Promise<readonly { binding: string }[]>
   readonly verifies?: boolean
 }

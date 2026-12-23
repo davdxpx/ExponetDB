@@ -1871,6 +1871,14 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         idempotency(call),
       ),
     ),
+  planNodeAgentUpdate: async (app, call) =>
+    value(
+      await app.nodes.planAgentUpdate(
+        caller(call),
+        NodeIdSchema.parse(field(call.params, 'nodeId')),
+        idempotency(call),
+      ),
+    ),
   planNodeDecommissioning: async (app, call) =>
     value(
       await app.nodes.planDecommissioning(
@@ -2239,6 +2247,13 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       }),
     )
   },
+  getStatementAdvice: async (app, call) =>
+    value(
+      await app.performance.statementAdvice(caller(call), target(call), {
+        queryId: String(field(call.params, 'pgQueryId')),
+        role: optionalText(call.query, 'role'),
+      }),
+    ),
   getTableStats: async (app, call) => {
     const limit = field(call.query, 'limit')
     return value(

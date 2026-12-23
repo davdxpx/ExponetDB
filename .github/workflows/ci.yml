@@ -533,9 +533,12 @@ jobs:
           persist-credentials: false
 
       # Base images are pinned by digest in the Dockerfile; the commit is the
-      # only build input that varies.
+      # only build input that varies. This image is never deployed, so its build
+      # does not wait for an agent release that is being published.
       - name: Build the image
-        run: docker build --build-arg EXPONETDB_BUILD_COMMIT="${GITHUB_SHA}" -t exponetdb:ci .
+        run: |
+          docker build --build-arg EXPONETDB_BUILD_COMMIT="${GITHUB_SHA}" \
+            --build-arg EXPONETDB_AGENT_PACKAGE_WAIT=no -t exponetdb:ci .
 
       - name: Image runs as a non-root user
         run: test "$(docker image inspect exponetdb:ci --format '{{.Config.User}}')" = node
@@ -837,6 +840,7 @@ jobs:
     # whole flow in one test (control-plane.md §9: REST plans, the gateway and
     # worker roles, the e2e-built agent and helper, a restart through systemd);
     # it is first in its group, because it uses the cluster of the step below as it is.
+    # `update` installs an agent at the places of a real host and refuses a machine that has one: it is alone.
     # The groups take about the same time. A runner per scenario costs more than it
     # saves: preparing one takes longer than most scenarios, and pull requests wait for runners.
     name: Host scenarios ${{ matrix.scenarios }} (systemd)
@@ -846,11 +850,12 @@ jobs:
       fail-fast: false
       matrix:
         scenarios:
-          - crash-points
+          - crash-points hba
           - helper-crash-points config
           - partition journal
-          - capabilities enrollment hba
+          - capabilities enrollment
           - roles-tls-credentials secrets job-keys identity production
+          - update
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
