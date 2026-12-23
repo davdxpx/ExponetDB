@@ -131,6 +131,13 @@ For `transactional: false`:
   statement took effect (statement 0, and not a `CONCURRENTLY` statement that
   can leave an INVALID index) is closed at once with a `ledger_reconciled`
   event (`not_applied`) and blocks nothing **[DECIDED]**.
+- **What the operation says** **[DECIDED]**: `failure` names the failed
+  statement and the condition, not `verify.sql`, and what has to happen before a
+  resume can succeed. Rows that do not allow the change (`failureKind: data`)
+  are `ask_human`: ExponetDB plans no other migration meanwhile, so the
+  application or a person corrects them. A lock or a conflict is `replan`. A
+  denied resume plan carries the step of its finding (`cleanup: true` for an
+  INVALID index), never "fix the bundle".
 - **`migration.resume` in Wave 6** **[DECIDED]** (`planMigrationResume`,
   the apply kind under the name `migration.resume`, class `high`):
   - The plan reads the target's event log since the latest `nontx_started`
