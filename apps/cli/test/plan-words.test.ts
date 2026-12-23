@@ -58,6 +58,39 @@ describe('the words of a plan in the terminal', () => {
     expect(planWords(plan({ confirmation: {} }))).toEqual([])
   })
 
+  const said = async (p: PlanView, yes: boolean) => {
+    const lines: string[] = []
+    const ctx = {
+      global: { yes, noInput: false, quiet: true },
+      hint: () => undefined,
+      io: {
+        tty: { stdin: true },
+        stderr: (text: string) => lines.push(text.trimEnd()),
+        confirm: async (question: string) => {
+          lines.push(question)
+          return false
+        },
+      },
+    }
+    // Without a question the apply goes on to the server, which this test does not have.
+    await expect(applyPlan(ctx as never, {} as never, 'plan apply', p, {})).rejects.toThrow()
+    return lines
+  }
+
+  it('are said with --quiet where nobody knows whether it is production', async () => {
+    const p = plan({ subject: { targetPath: null, tier: null } })
+    const lines = await said(p, false)
+    expect(lines[0]).toBe('It is not known whether this is production. Treat it as production.')
+    expect(lines.slice(1, 5)).toEqual(planWords(p))
+  })
+
+  it('a server without the words is named as such before the question', async () => {
+    const lines = await said(plan({ confirmation: {} }), false)
+    expect(lines[0]).toContain('does not say what can go wrong')
+    expect(lines[0]).toContain('exponetdb plan show pln_x')
+    expect(lines).toHaveLength(2)
+  })
+
   it('stand before the question, also with --quiet', async () => {
     const lines: string[] = []
     const ctx = {
