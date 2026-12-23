@@ -43,9 +43,11 @@ import {
   exceptionFindingKey,
 } from './execution-role-exceptions.ts'
 import { type FindingRecord, openFindings, recordFinding, resolveFinding } from './findings.ts'
+import { clusterDiskUsage } from './host-disk.ts'
 import { checkIdentity, mismatchField } from './identity.ts'
 import {
   DEFAULT_THRESHOLDS,
+  type DiskUsage,
   type EndpointSample,
   type HealthResult,
   type HealthSample,
@@ -68,6 +70,8 @@ import {
  *   marker, the capacity settings and the activity summary, each on its
  *   own: a read that fails is recorded as failed with its class, never as
  *   zero sessions;
+ * - how full the disk under the data directory is comes from the node
+ *   agent's last heartbeat, when an agent looks after the cluster;
  * - the pure reducer turns the sample into a state with named conditions;
  *   the worker replaces the latest status and appends the raw sample to
  *   its daily partition;
@@ -282,6 +286,7 @@ async function takeSample(
         identity: { status: 'not_run' },
         settings: { status: 'not_run' },
         activity: { status: 'not_run' },
+        disk: null,
         observedAt,
       },
       exceptionRoles: { status: 'not_run' },
@@ -291,10 +296,12 @@ async function takeSample(
   const endpoints = await listEndpoints(deps.store, placement.clusterId, 'active')
   let samples: EndpointSample[]
   let diagnostics: DiagnosticReads
+  let disk: DiskUsage | null
   try {
-    ;[samples, diagnostics] = await Promise.all([
+    ;[samples, diagnostics, disk] = await Promise.all([
       Promise.all(endpoints.map((e) => probeEndpoint(deps, target, e, deadline))),
       diagnosticReads(deps, target, roles),
+      clusterDiskUsage(deps.store, placement.clusterId),
     ])
   } catch (error) {
     // ExponetDB itself cannot probe (no observer credential, no usable endpoint).
@@ -308,6 +315,7 @@ async function takeSample(
           identity: { status: 'not_run' },
           settings: { status: 'not_run' },
           activity: { status: 'not_run' },
+          disk: null,
           observedAt,
         },
         exceptionRoles: { status: 'not_run' },
@@ -323,6 +331,7 @@ async function takeSample(
       identity: diagnostics.identity,
       settings: diagnostics.settings,
       activity: diagnostics.activity,
+      disk,
       observedAt,
     },
     exceptionRoles: diagnostics.exceptionRoles,

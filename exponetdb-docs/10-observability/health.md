@@ -131,6 +131,16 @@ every target on that server. Whether they should count only the target's databas
 ([OD-101](../00-product/open-decisions.md#od-101-scope-of-the-session-conditions-of-target-health));
 nothing changes until the owner decides.
 
+**[OBSERVED]** (2026-12-23) `disk_high` is judged in every sample from the last
+heartbeat of the node agent on the cluster's server: the filesystem of the data
+directory, its bytes or its inodes, whichever is fuller. `values` carries
+`usedPercent` and `inodesUsedPercent`. It is not judged, and the condition is
+then absent, when no agent looks after the cluster, when the agent has been
+silent for 60 seconds, or when PostgreSQL did not answer the agent at its last
+connection, because only then does it name the data directory. A WAL directory
+on a filesystem of its own is not reported by the agent and therefore not
+judged. An alert to people about a full disk is separate.
+
 Rules shared between display and action: the condition that marks a session as
 "stalled" in the UI is the same function the terminate plan uses as its
 precondition, so "the page says stalled" equals "the plan will accept it"

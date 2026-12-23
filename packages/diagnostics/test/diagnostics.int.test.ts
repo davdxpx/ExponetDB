@@ -1,4 +1,5 @@
 import { gzipSync } from 'node:zlib'
+import { newId } from '@exponetdb/kernel'
 import { WORKER_ACTOR } from '@exponetdb/operations'
 import { TargetError } from '@exponetdb/postgres'
 import {
@@ -672,6 +673,94 @@ describe('health sampler', () => {
     )
     expect(rows[0]?.int('n')).toBeGreaterThan(0)
   }, 240_000)
+
+  it('judges the disk under the data directory by what the agent on the server reports, and only while it reports', async () => {
+    const nodeId = newId('nod', Date.now())
+    const serverId = newId('srv', Date.now())
+    const DATA = '/srv/pg/main'
+    const mount = (path: string, usedPercent: number, inodesUsedPercent = 1) => ({
+      path,
+      usedBytes: usedPercent * 1000,
+      totalBytes: 100_000,
+      inodesUsedPercent,
+    })
+    /** What the agent sends: the clusters when it connects, the mounts with every heartbeat. */
+    const report = (mounts: readonly object[], ageSeconds = 0) =>
+      h.db.asSuperuser((c) =>
+        c.query(
+          `UPDATE nodes.nodes SET heartbeat = $2::jsonb,
+                  last_heartbeat_at = clock_timestamp() - make_interval(secs => $3) WHERE node_id = $1`,
+          [nodeId, JSON.stringify({ host: { mounts }, clusters: [] }), ageSeconds],
+        ),
+      )
+    const disk = async () => {
+      const o = await sampleTarget(healthDeps(), await fresh(target))
+      return o?.result.conditions.find((c) => c.condition === 'disk_high')
+    }
+    const before = await h.db.asSuperuser(async (c) => {
+      const { rows } = await c.query(
+        'SELECT server_id, system_identifier FROM registry.clusters WHERE cluster_id = $1',
+        [clusterId],
+      )
+      await c.query('BEGIN')
+      await c.query("SET LOCAL session_replication_role = 'replica'")
+      await c.query('UPDATE registry.clusters SET server_id = $2 WHERE cluster_id = $1', [
+        clusterId,
+        serverId,
+      ])
+      await c.query(
+        `INSERT INTO nodes.nodes (node_id, server_id, token_id, state, tls_key, node_signing_key, node_encryption_key,
+           bind_proof, bound_at, certificate, certificate_expires_at, host, agent_version, protocol_major,
+           capabilities, clusters, in_flight, last_hello_at, enrolled_at, state_changed_at, trusted_job_keys)
+         VALUES ($1, $2, $3, 'active', decode(repeat('01', 32), 'hex'), decode(repeat('02', 32), 'hex'),
+                 decode(repeat('03', 32), 'hex'), NULL, now(), decode(repeat('ab', 100), 'hex'),
+                 now() + interval '30 days', '{}', '1.0.0', 1, '[]', $4::jsonb, '[]', now(), now(), now(), '["k1"]')`,
+        [
+          nodeId,
+          serverId,
+          newId('ent', Date.now()),
+          JSON.stringify([
+            {
+              localName: '17-main',
+              systemIdentifier: rows[0].system_identifier,
+              dataDirectory: DATA,
+              running: true,
+            },
+          ]),
+        ],
+      )
+      await c.query('COMMIT')
+      return rows[0].server_id
+    })
+    try {
+      expect(await disk()).toBeUndefined()
+      await report([mount('/', 99), mount(DATA, 79)])
+      expect(await disk()).toBeUndefined()
+      await report([mount('/', 5), mount(DATA, 85)])
+      expect(await disk()).toMatchObject({
+        severity: 'warning',
+        values: { usedPercent: 85, inodesUsedPercent: 1 },
+      })
+      await report([mount(DATA, 20, 95)])
+      expect(await disk()).toMatchObject({ severity: 'critical' })
+      const status = (await readStatuses(h.serve, [target.targetId])).get(target.targetId)
+      expect(targetHealthView(await fresh(target), status).state).toBe('unhealthy')
+      // The agent went silent: its last figures are no statement about now.
+      await report([mount(DATA, 99)], 61)
+      expect(await disk()).toBeUndefined()
+    } finally {
+      await h.db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query("SET LOCAL session_replication_role = 'replica'")
+        await c.query('DELETE FROM nodes.nodes WHERE node_id = $1', [nodeId])
+        await c.query('UPDATE registry.clusters SET server_id = $2 WHERE cluster_id = $1', [
+          clusterId,
+          before,
+        ])
+        await c.query('COMMIT')
+      })
+    }
+  }, 120_000)
 
   it('never shows a target as healthy when a pooler path passes SELECT 1 but hangs parameterized queries', async () => {
     proxy.setMode({ kind: 'pass' })
