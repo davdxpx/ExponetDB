@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
-import { BIDI, mountApp, placementFixture, project, World } from './support.tsx'
+import { BIDI, minutesAgo, mountApp, placementFixture, project, World } from './support.tsx'
 
 vi.mock('../../src/shell/app-shell.tsx', async () => ({
   AppShell: (await import('../target/test-shell.tsx')).TestShell,
@@ -12,6 +12,13 @@ afterEach(cleanup)
 
 const STAGING = 'shop/platform/staging'
 const OVERVIEW = '/t/shop/platform/staging'
+
+const condition = (name: string, severity: 'info' | 'warning' | 'critical') => ({
+  condition: name,
+  severity,
+  count: null,
+  observedAt: new Date().toISOString(),
+})
 
 async function hero(): Promise<HTMLElement> {
   const heading = await screen.findByRole('heading', { level: 2, name: /shop\/platform\/staging/ })
@@ -37,6 +44,50 @@ describe('the top of a target overview', () => {
     // The backup fact reads the cluster's protection; a read that fails says so with its code,
     // never a state (test/wave9 covers the read that succeeds).
     expect(await within(block).findByText(/Could not read \(NOT_FOUND\)/)).toBeInTheDocument()
+  })
+
+  it('answers first whether the database is all right, and why not', async () => {
+    const world = new World()
+    project(world)
+    world.sample(STAGING, {
+      state: 'unhealthy',
+      conditions: [
+        condition('long_running', 'info'),
+        condition('disk_high', 'warning'),
+        condition(`new_code${BIDI}`, 'critical'),
+        condition('lock_waits', 'warning'),
+      ],
+    })
+    mountApp(OVERVIEW, world)
+    const block = await hero()
+    await within(block).findByText('This database has a problem')
+    const answer = block.querySelector('[data-slot="answer"]') as HTMLElement
+    expect(answer).toHaveAttribute('data-level', 'problem')
+    const causes = within(answer).getAllByRole('listitem')
+    // The worst first, a code the page does not know as marked text, then how many more.
+    expect(causes).toHaveLength(3)
+    expect(causes[0]).toHaveTextContent('new_code⟨U+202E⟩')
+    expect(causes[2]).toHaveTextContent('1 more below')
+  })
+
+  it('shows a failed health read as not read and an old one as out of date, never as well', async () => {
+    const failed = new World()
+    project(failed)
+    failed.failuresExact.set('/api/v1/targets/shop%2Fplatform%2Fstaging/health', {
+      status: 500,
+      code: 'INTERNAL_ERROR',
+      message: 'Down.',
+    })
+    mountApp(OVERVIEW, failed)
+    const text = await within(await hero()).findByText('Its health could not be read')
+    expect(text.closest('[data-slot="answer"]')).toHaveAttribute('data-level', 'unknown')
+    cleanup()
+    const old = new World()
+    project(old)
+    old.sample(STAGING, { observedAt: minutesAgo(30) })
+    mountApp(OVERVIEW, old)
+    const stale = await within(await hero()).findByText('Its health is out of date')
+    expect(stale.closest('[data-slot="answer"]')).toHaveTextContent(/Last sample (29|30) min ago/)
   })
 
   it('draws where it runs as the recorded layers and links the cluster, nothing invented', async () => {

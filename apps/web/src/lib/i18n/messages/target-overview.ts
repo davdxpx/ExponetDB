@@ -29,6 +29,8 @@ export const targetOverviewMessages = {
   'overview.answer.failed': 'Its health could not be read',
   'overview.answer.stale': 'Its health is out of date',
   'overview.answer.loading': 'Reading its health',
+  'overview.answer.causes': 'What is wrong',
+  'overview.answer.moreCauses': '{count} more below',
   'overview.answer.sampled': 'Last sample',
   'overview.answer.findings': '{count, plural, one {# open finding} other {# open findings}}',
   // Health, in incident order.

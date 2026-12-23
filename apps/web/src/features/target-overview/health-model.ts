@@ -155,6 +155,13 @@ export function incidentGroups(health: TargetHealth): readonly IncidentGroup[] {
   })
 }
 
+/** What is wrong in a sample, worst first: the conditions that are more than a note. */
+export function seriousConditions(health: TargetHealth): readonly HealthCondition[] {
+  return health.conditions
+    .filter((condition) => condition.severity !== 'info')
+    .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
+}
+
 function verdictOf(
   overall: TargetHealthStateName,
   probes: readonly ProbeResult[],

@@ -4,7 +4,8 @@ import type { TargetHealth } from '../../src/features/target/queries.ts'
 import { answerOf } from '../../src/features/target-overview/answer.tsx'
 
 const AT = '2026-12-20T10:00:00.000Z'
-const sample = (state: string): TargetHealth => ({ state, observedAt: AT }) as TargetHealth
+const sample = (state: string): TargetHealth =>
+  ({ state, observedAt: AT, probes: [], conditions: [] }) as unknown as TargetHealth
 const ready = (state: string): Readable<TargetHealth> => ({
   state: 'ready',
   value: sample(state),
@@ -13,7 +14,7 @@ const ready = (state: string): Readable<TargetHealth> => ({
 })
 
 describe('the answer at the top of a database', () => {
-  it('is good only for a healthy sample read in full and now, with no open finding', () => {
+  it('is good only for a healthy sample, never for a failed, stale or partial read or an open finding', () => {
     expect(answerOf(ready('healthy'), 0)).toMatchObject({ level: 'ok', observedAt: AT })
     expect(answerOf(ready('healthy'), 2).level).toBe('attention')
     const other: Readable<TargetHealth>[] = [
@@ -26,6 +27,15 @@ describe('the answer at the top of a database', () => {
       ready('constructor'),
     ]
     for (const read of other) expect(answerOf(read, 0).level).not.toBe('ok')
+  })
+
+  it('does not call a sample good that holds a problem, whatever its state says', () => {
+    const conditions = [
+      { condition: 'disk_high', severity: 'warning', count: null, observedAt: AT },
+    ]
+    const value = { ...sample('healthy'), conditions } as TargetHealth
+    const read = { ...ready('healthy'), value } as Readable<TargetHealth>
+    expect(answerOf(read, 0).level).toBe('attention')
   })
 
   it('names a sample that is not healthy, findings or not', () => {

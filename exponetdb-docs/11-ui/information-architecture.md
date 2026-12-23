@@ -487,7 +487,8 @@ else on this page still holds.
 - **Target overview** opens with the target's path, tier and lifecycle, one
   sentence that says whether the database is all right (`answer.tsx`: good only
   for a healthy sample that was read in full and is not old, with no open
-  finding; a read that failed, is old or unknown says so), the
+  finding; a read that failed, is old or unknown says so) and, when it is not,
+  the two worst causes the sample names, the
   first facts (PostgreSQL version, migrations applied and the last one, open
   findings, backups not observed yet) and a card drawing the recorded
   placement (server, cluster with its management mode, this database) that
