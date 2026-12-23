@@ -26,7 +26,7 @@ export function ShortcutHelpDialog(): ReactNode {
   return (
     <Dialog open={help.open} onOpenChange={help.setOpen}>
       <DialogContent
-        size="medium"
+        size="xlarge"
         onCloseAutoFocus={(event) => {
           // The dialog has no trigger button: focus goes back to where it was when it opened.
           event.preventDefault()
@@ -40,31 +40,38 @@ export function ShortcutHelpDialog(): ReactNode {
             are off while you type in a field or while a dialog is open.
           </DialogDescription>
         </DialogHeader>
-        <DialogSection className="flex flex-col gap-5">
-          {SHORTCUT_GROUPS.map((group) => {
-            const ids = active.filter((id) => SHORTCUT_DEFINITIONS[id].group === group)
-            if (ids.length === 0) return null
-            return (
-              <section key={group} aria-labelledby={`shortcut-group-${group}`}>
-                <h3
-                  id={`shortcut-group-${group}`}
-                  className="mb-2 text-xs font-medium text-foreground-lighter"
+        <DialogSection>
+          {/* Two columns on a wide screen: the pages of a database list some thirty shortcuts. */}
+          <div className="md:columns-2 md:gap-10">
+            {SHORTCUT_GROUPS.map((group) => {
+              const ids = active.filter((id) => SHORTCUT_DEFINITIONS[id].group === group)
+              if (ids.length === 0) return null
+              return (
+                <section
+                  key={group}
+                  aria-labelledby={`shortcut-group-${group}`}
+                  className="break-inside-avoid pb-5"
                 >
-                  {group}
-                </h3>
-                <dl className="m-0 flex flex-col gap-1.5">
-                  {ids.map((id) => (
-                    <div key={id} className="flex items-center justify-between gap-4 text-sm">
-                      <dt className="text-foreground-light">{SHORTCUT_DEFINITIONS[id].label}</dt>
-                      <dd className="m-0">
-                        <ShortcutKeys shortcut={id} />
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            )
-          })}
+                  <h3
+                    id={`shortcut-group-${group}`}
+                    className="mb-2 text-xs font-medium text-foreground-lighter"
+                  >
+                    {group}
+                  </h3>
+                  <dl className="m-0 flex flex-col gap-1.5">
+                    {ids.map((id) => (
+                      <div key={id} className="flex items-center justify-between gap-4 text-sm">
+                        <dt className="text-foreground-light">{SHORTCUT_DEFINITIONS[id].label}</dt>
+                        <dd className="m-0">
+                          <ShortcutKeys shortcut={id} />
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              )
+            })}
+          </div>
           <div className="flex items-start justify-between gap-4 border-t pt-4">
             <div className="flex flex-col gap-1">
               <Label htmlFor="shortcut-character-keys">Letter shortcuts</Label>

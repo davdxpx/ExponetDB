@@ -7,8 +7,8 @@ import { breadcrumbTrail, pageId } from './breadcrumb-trail.ts'
  * The breadcrumb row above a schema kind of a database ("Databases ›
  * shop/platform/staging › Schema › tables"), drawn by the shell from the route
  * that is matched, so the page itself stays as it is. Every other detail page
- * has its trail in the header (`header-path.tsx`); on a phone, where the header
- * has no room for an id, the id stands here, whole. A page without a trail, or
+ * has its trail in the header (`header-path.tsx`); below a wide screen, where
+ * the header has no room for an id, the id stands here, whole. A page without a trail, or
  * whose slug or kind fails its grammar, gets no row.
  */
 export function ShellBreadcrumbs(): ReactNode {
@@ -20,7 +20,7 @@ export function ShellBreadcrumbs(): ReactNode {
       <p
         data-slot="page-id"
         aria-current="page"
-        className="border-b border-default px-4 py-2 font-mono text-xs text-foreground-light md:hidden"
+        className="border-b border-default px-4 py-2 font-mono text-xs text-foreground-light lg:hidden"
       >
         {id}
       </p>

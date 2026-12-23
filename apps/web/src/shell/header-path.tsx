@@ -23,8 +23,8 @@ import { PathSeparator } from './path-separator.tsx'
  * section, the page and, on a detail page, its id ("ExponetDB / Changes / Plans / pln_…"). Each
  * step above the page leads there, so the way back up is in the same place on every page and stays
  * while the page scrolls. On a phone two steps have the room: the page, and the one above it to go
- * back to; the mark before them leads to the fleet. An id is too long for it there: the header ends
- * at its list, and the id stands whole above the page (`breadcrumbs.tsx`).
+ * back to; the mark before them leads to the fleet. An id is too long for a narrow header, which
+ * ends at its list, and the id stands whole above the page (`breadcrumbs.tsx`).
  */
 export function HeaderPath({
   level,
@@ -48,8 +48,10 @@ export function HeaderPath({
           held,
         )
   const last = steps.length - 1
-  const phoneLast =
-    match !== undefined && pageId(match.routeId, match.params) !== undefined ? last - 1 : last
+  // The step that is an id: only a wide header has room for it.
+  const idStep =
+    match !== undefined && pageId(match.routeId, match.params) !== undefined ? last : undefined
+  const phoneLast = idStep === undefined ? last : last - 1
   return (
     <Breadcrumb className="min-w-0">
       <BreadcrumbList className="flex-nowrap gap-1 sm:gap-1">
@@ -60,17 +62,15 @@ export function HeaderPath({
           </Link>
         </BreadcrumbItem>
         {steps.map((step, index) => {
-          const hidden = (index < phoneLast - 1 || index > phoneLast) && 'max-md:hidden'
+          const hidden = index < phoneLast - 1 && 'max-md:hidden'
           return (
             <Fragment key={`${step.href ?? ''}|${step.label}`}>
-              <Separator className={cn(hidden)} />
+              <Separator className={cn(index === idStep ? 'max-lg:hidden' : hidden)} />
               {/* The way back stays readable: a long name at the end gives way before it. */}
               <BreadcrumbItem
                 className={cn(
-                  index === last
-                    ? 'min-w-0 shrink-[100]'
-                    : 'min-w-0 max-md:max-w-32 max-md:shrink-0',
-                  hidden,
+                  index === last ? 'min-w-0' : 'max-w-32 shrink-0 md:max-w-64',
+                  index === idStep ? 'max-lg:hidden' : hidden,
                 )}
               >
                 <Step step={step} current={index === last} />
