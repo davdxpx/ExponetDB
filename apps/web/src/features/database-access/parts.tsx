@@ -24,6 +24,7 @@ import {
 import { Fragment, type ReactNode, useId } from 'react'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { withNodes } from '../../lib/i18n/with-nodes.tsx'
+import { quotedRelation } from '../schema/identifiers.ts'
 import { useTargetHref } from '../target-ops/links.ts'
 import { Section } from '../target-ops/section.tsx'
 import { relationSuffix, roleSuffix } from './search.ts'
@@ -52,12 +53,19 @@ export function RoleLink({ name }: { readonly name: string }): ReactNode {
   )
 }
 
+/** `schema.name`, quoted when a dot or a quote in one of them would make two tables look alike. */
+export const shownRelation = (r: RelationName): string =>
+  /[."]/.test(r.schema + r.name) ? quotedRelation(r.schema, r.name) : `${r.schema}.${r.name}`
+
+/** One table or view, whatever its names hold: for React keys. */
+export const relationKey = (r: RelationName): string => quotedRelation(r.schema, r.name)
+
 export function RelationLink({ relation }: { readonly relation: RelationName }): ReactNode {
   const Link = useLinkComponent()
   const href = useTargetHref()
   return (
     <Link href={href(relationSuffix(relation))} className="text-primary underline focus-ring">
-      <UntrustedName name={`${relation.schema}.${relation.name}`} mono expandable={false} />
+      <UntrustedName name={shownRelation(relation)} mono expandable={false} />
     </Link>
   )
 }
@@ -199,11 +207,11 @@ export const Lines = ({ children }: { readonly children: readonly ReactNode[] })
   ))
 
 export function Because({ reach }: { readonly reach: DbAccessReach }): ReactNode {
-  if (reach.ways.length === 0) return t('dbAccess.way.owner')
+  if (reach.ways.length === 0) return t('dbAccess.way.ownerRights')
   return (
     <Lines>
       {reach.ways.map((way) => (
-        <Way key={`${way.kind}/${way.through.join('/')}`} way={way} />
+        <Way key={JSON.stringify([way.kind, way.through])} way={way} />
       ))}
     </Lines>
   )
@@ -257,10 +265,6 @@ function WhichRows({ reach }: { readonly reach: DbAccessReach }): ReactNode {
     }
   }
 }
-
-/** Whether this reach gives every row of a table whose row security is on. */
-export const isPast = (reach: DbAccessReach, usable: boolean): boolean =>
-  usable && reach.rows.state === 'bypassed'
 
 const LIMIT_KEYS: Readonly<Record<DbAccessLimit, MessageKey>> = {
   policy_text_not_judged: 'dbAccess.limits.policy_text_not_judged',
@@ -454,5 +458,29 @@ export function NameHeading({
         [placeholder]: <UntrustedName name={name} mono expandable={false} />,
       })}
     </PageSectionTitle>
+  )
+}
+
+/** A long list drawn step by step: how many are shown of how many, and the button for more. */
+export function More({
+  shown,
+  count,
+  onMore,
+}: {
+  readonly shown: number
+  readonly count: number
+  /** Absent when the answer itself holds no more. */
+  readonly onMore?: (() => void) | undefined
+}): ReactNode {
+  if (count <= shown) return null
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-sm text-foreground-light">
+      <span>{t('dbAccess.relation.shown', { shown, count })}</span>
+      {onMore === undefined ? null : (
+        <Button type="button" variant="default" size="tiny" onClick={onMore}>
+          {t('dbAccess.showMore')}
+        </Button>
+      )}
+    </div>
   )
 }

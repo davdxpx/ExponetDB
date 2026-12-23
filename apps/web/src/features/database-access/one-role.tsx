@@ -1,5 +1,5 @@
 import type { RoleAccess } from '@exponetdb/sdk/operations'
-import { UntrustedName } from '@exponetdb/ui-patterns'
+import { UntrustedName, useResolvedNow } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import { Fragment, type ReactNode, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -23,6 +23,7 @@ import {
   Line,
   Lines,
   Listed,
+  More,
   matches,
   missingOf,
   NameHeading,
@@ -32,8 +33,10 @@ import {
   RelationLink,
   RoleLink,
   Rows,
+  relationKey,
   STANDOUT_KEYS,
   StandoutLine,
+  shownRelation,
 } from './parts.tsx'
 import { roleAccessQuery } from './queries.ts'
 
@@ -43,6 +46,8 @@ const ROWS = 100
 /** One role: what stands out, the ways past policies, then every table and why it reaches it. */
 export function OneRole({ role }: { readonly role: string }): ReactNode {
   const { client } = useApi()
+  // An open page asks nothing by itself: the clock is what tells it that its answer grew old.
+  useResolvedNow()
   const query = useQuery(roleAccessQuery(client, useTargetPath(), role))
   return (
     <>
@@ -63,13 +68,13 @@ export function OneRole({ role }: { readonly role: string }): ReactNode {
               busy={query.isFetching}
               onRead={() => void query.refetch()}
             />
-            <PastPolicies items={access.relations.items} />
+            <PastPolicies access={access} />
             <Section title={t('dbAccess.role.facts')}>
               <RoleFacts role={access.role} />
             </Section>
             <Relations relations={access.relations} />
             <Functions functions={access.functions} />
-            <NewTables newTables={access.newTables} />
+            <NewTables access={access} />
             <Limits answer={access} />
           </div>
         )}
@@ -114,10 +119,12 @@ function StandsOut({
 
 type Relation = RoleAccess['relations']['items'][number]
 
-/** The ways around the policies of a table: the most important lines of the answer, never cut. */
-function PastPolicies({ items }: { readonly items: readonly Relation[] }): ReactNode {
-  const around = items.filter((r) => r.leadsPast.items.length > 0)
-  if (around.length === 0) return null
+/** The ways around the policies of a table. A view the role cannot name today is not one of them. */
+function PastPolicies({ access }: { readonly access: RoleAccess }): ReactNode {
+  const { total, items } = access.relations
+  const around = items.filter((r) => r.usableByName && r.leadsPast.items.length > 0)
+  const cut = total > items.length
+  if (around.length === 0 && !(cut && access.role.readsPastPoliciesElsewhere > 0)) return null
   return (
     <Section
       title={t('dbAccess.role.past.title')}
@@ -125,14 +132,14 @@ function PastPolicies({ items }: { readonly items: readonly Relation[] }): React
     >
       <ul data-list="past" className="flex list-disc flex-col gap-1 pl-5 text-sm">
         {around.map((r) => (
-          <li key={`${r.schema}.${r.name}`}>
+          <li key={relationKey(r)}>
             {withNodes(t('dbAccess.role.past.line'), {
               relation: <RelationLink relation={r} />,
               tables: (
                 <>
                   <Listed>
                     {r.leadsPast.items.map((l) => (
-                      <RelationLink key={`${l.schema}.${l.name}`} relation={l} />
+                      <RelationLink key={relationKey(l)} relation={l} />
                     ))}
                   </Listed>
                   {r.leadsPast.total > r.leadsPast.items.length
@@ -144,6 +151,11 @@ function PastPolicies({ items }: { readonly items: readonly Relation[] }): React
           </li>
         ))}
       </ul>
+      {cut ? (
+        <p className="text-sm text-foreground-light">
+          {t('dbAccess.role.past.cut', { shown: items.length, count: total })}
+        </p>
+      ) : null}
     </Section>
   )
 }
@@ -176,7 +188,7 @@ function RoleFacts({ role }: { readonly role: RoleAccess['role'] }): ReactNode {
 
 function Relations({ relations }: { readonly relations: RoleAccess['relations'] }): ReactNode {
   const [typed, setTyped] = useState('')
-  const found = relations.items.filter((r) => matches(`${r.schema}.${r.name}`, typed))
+  const found = relations.items.filter((r) => matches(shownRelation(r), typed))
   const drawn = found.slice(0, ROWS)
   // The answer itself can be cut: what the filter cannot find is counted too.
   const hidden = relations.total > relations.items.length
@@ -230,7 +242,7 @@ function Relations({ relations }: { readonly relations: RoleAccess['relations'] 
 
 /** One row as the role itself, one for each role it can take on that reaches further. */
 function relationLines(r: Relation): ReactNode[] {
-  const key = `${r.schema}.${r.name}`
+  const key = relationKey(r)
   const lines = acting(r).map(({ role, reach }, index, all) => (
     <Line
       key={`${key}/${role ?? ''}`}
@@ -275,11 +287,11 @@ function Functions({ functions }: { readonly functions: RoleAccess['functions'] 
       >
         {functions.items.map((f) => (
           <Line
-            key={`${f.schema}.${f.name}(${f.arguments})/${f.bySwitchingTo ?? ''}`}
+            key={`${relationKey(f)}(${f.arguments})/${f.bySwitchingTo ?? ''}`}
             cells={[
               <UntrustedName
                 key="name"
-                name={`${f.schema}.${f.name}(${f.arguments})`}
+                name={`${shownRelation(f)}(${f.arguments})`}
                 mono
                 expandable={false}
               />,
@@ -312,42 +324,44 @@ function Functions({ functions }: { readonly functions: RoleAccess['functions'] 
           />
         ))}
       </Grid>
-      <Shown shown={functions.items.length} count={functions.total} />
+      <More shown={functions.items.length} count={functions.total} />
     </Section>
   )
 }
 
-function Shown({ shown, count }: { readonly shown: number; readonly count: number }): ReactNode {
-  return count > shown ? (
-    <p className="text-sm text-foreground-light">
-      {t('dbAccess.relation.shown', { shown, count })}
-    </p>
-  ) : null
-}
-
-function NewTables({ newTables }: { readonly newTables: RoleAccess['newTables'] }): ReactNode {
-  if (newTables.length === 0) return null
+function NewTables({ access }: { readonly access: RoleAccess }): ReactNode {
+  const { newTables } = access
+  if (newTables.length === 0 && access.role.canSwitchTo.total === 0) return null
+  // A line without a schema stands for every schema that has no line of its own.
+  const anySchema = (createdBy: string) =>
+    newTables.some((n) => n.createdBy === createdBy && n.schema !== null)
+      ? t('dbAccess.role.newTables.otherSchema')
+      : t('dbAccess.role.newTables.anySchema')
   return (
     <Section
       title={t('dbAccess.role.newTables.title')}
       description={t('dbAccess.role.newTables.description')}
     >
-      <ul data-list="new-tables" className="flex list-disc flex-col gap-1 pl-5 text-sm">
-        {newTables.map((n) => (
-          <li key={`${n.createdBy}/${n.schema ?? ''}`}>
-            {withNodes(t('dbAccess.role.newTables.line'), {
-              privileges: n.privileges.join(', '),
-              role: <RoleLink name={n.createdBy} />,
-              schema:
-                n.schema === null ? (
-                  inside(t('dbAccess.role.newTables.anySchema'))
-                ) : (
-                  <UntrustedName name={n.schema} mono expandable={false} />
-                ),
-            })}
-          </li>
-        ))}
-      </ul>
+      {newTables.length === 0 ? (
+        <p className="text-sm">{t('dbAccess.role.newTables.none')}</p>
+      ) : (
+        <ul data-list="new-tables" className="flex list-disc flex-col gap-1 pl-5 text-sm">
+          {newTables.map((n) => (
+            <li key={`${n.createdBy}/${n.schema ?? ''}`}>
+              {withNodes(t('dbAccess.role.newTables.line'), {
+                privileges: n.privileges.join(', '),
+                role: <RoleLink name={n.createdBy} />,
+                schema:
+                  n.schema === null ? (
+                    inside(anySchema(n.createdBy))
+                  ) : (
+                    <UntrustedName name={n.schema} mono expandable={false} />
+                  ),
+              })}
+            </li>
+          ))}
+        </ul>
+      )}
     </Section>
   )
 }

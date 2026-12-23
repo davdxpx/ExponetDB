@@ -297,6 +297,55 @@ describe('every role', () => {
     expect(screen.getByRole('heading', { name: 'Not known from here' })).toBeVisible()
   })
 
+  it('names every way past policies of a role, also of one that stands out for something else', async () => {
+    mountOps(
+      PAGE,
+      world().on(
+        'GET',
+        ALL,
+        database([
+          role('monitor', {
+            standouts: [standout('reads_query_texts')],
+            readsPastPoliciesElsewhere: 3,
+          }),
+        ]),
+      ),
+    )
+    const out = await list('standouts')
+    expect(out.textContent).toContain('Sees the statements of every role')
+    expect(out.textContent).toContain('Sees rows of 3 tables past their policies')
+  })
+
+  it('names who can change everything by ordinary grants', async () => {
+    mountOps(
+      PAGE,
+      world().on(
+        'GET',
+        ALL,
+        database([role('app', { changes: 12 }), role('half', { changes: 6 })]),
+      ),
+    )
+    const all = await list('changes-all')
+    expect(within(all).getAllByRole('listitem')).toHaveLength(1)
+    expect(all.textContent).toBe('appChanges all 12 tables and views')
+  })
+
+  it('counts a cut list and shows the rest on request', async () => {
+    const many = Array.from({ length: 130 }, (_, n) =>
+      role(`near_${n}`, { oneStepFromStandingOut: names('postgres') }),
+    )
+    mountOps(PAGE, world().on('GET', ALL, database(many)))
+    const near = await list('near')
+    expect(near.children).toHaveLength(20)
+    expect(screen.getByText('Showing 20 of 130.')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(near.children).toHaveLength(120)
+    expect(screen.getByText('Showing 120 of 130.')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(near.children).toHaveLength(130)
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+  })
+
   it('finds a role by name, and an empty result offers the way back', async () => {
     const user = userEvent.setup()
     mountOps(PAGE, world().on('GET', ALL, database(roles)))
@@ -405,7 +454,7 @@ describe('one role', () => {
     expect(rows[2]).toContain('No row policies of its own')
     expect(document.body.textContent).toContain('Superuser, no check applies')
     expect(document.querySelector('[data-list="new-tables"]')?.textContent).toBe(
-      'SELECT on a table that owner creates in any other schema',
+      'SELECT on a table that owner creates in any schema',
     )
     expect(w.callsTo('GET', ROLE)[0]?.url).toContain('/access/roles/app')
     expect(await axeViolations(document.body)).toEqual([])
@@ -446,6 +495,59 @@ describe('one role', () => {
     const table = await screen.findByRole('table', { name: 'Tables and views this role reaches' })
     expect(table.textContent).toContain('Not by name: no USAGE on the schema')
     expect(table.textContent).not.toMatch(/every row/i)
+  })
+
+  it('a view the role cannot name is not a way past policies', async () => {
+    const [, view] = roleAccess().relations.items
+    const relations = { total: 1, items: [{ ...view, usableByName: false }] }
+    mountOps(
+      `${PAGE}?role=app`,
+      world().on('GET', ROLE, roleAccess({ role: role('app'), relations })),
+    )
+    await screen.findByRole('table', { name: 'Tables and views this role reaches' })
+    expect(document.querySelector('[data-list="past"]')).toBeNull()
+  })
+
+  it('says that ways past policies can be missing when the answer was cut', async () => {
+    const [table] = roleAccess().relations.items
+    mountOps(
+      `${PAGE}?role=app`,
+      world().on('GET', ROLE, roleAccess({ relations: { total: 2500, items: [table] } })),
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Past the row policies by another way' }),
+    ).toBeVisible()
+    expect(screen.getByText(/^Looked for in 1 of the 2,?500 tables and views/)).toBeVisible()
+  })
+
+  it('keeps two tables apart whose names look alike', async () => {
+    const [table] = roleAccess().relations.items
+    const relations = {
+      total: 2,
+      items: [
+        { ...table, bySwitching: none, schema: 'a.b', name: 'c' },
+        { ...table, bySwitching: none, schema: 'a', name: 'b.c' },
+      ],
+    }
+    mountOps(`${PAGE}?role=app`, world().on('GET', ROLE, roleAccess({ relations })))
+    const shown = await screen.findByRole('table', { name: 'Tables and views this role reaches' })
+    expect(within(shown).getByRole('link', { name: '"a.b"."c"' })).toBeVisible()
+    expect(within(shown).getByRole('link', { name: '"a"."b.c"' })).toBeVisible()
+  })
+
+  it('names the schemas a default privilege stands for, and says when there is none', async () => {
+    const newTables = [
+      { createdBy: 'owner', schema: 'public', privileges: ['INSERT'] },
+      { createdBy: 'owner', schema: null, privileges: ['SELECT'] },
+    ]
+    mountOps(`${PAGE}?role=app`, world().on('GET', ROLE, roleAccess({ newTables })))
+    await screen.findByRole('heading', { name: 'What it gets on new tables' })
+    expect(document.querySelector('[data-list="new-tables"]')?.textContent).toBe(
+      'INSERT on a table that owner creates in publicSELECT on a table that owner creates in any other schema',
+    )
+    cleanup()
+    mountOps(`${PAGE}?role=app`, world().on('GET', ROLE, roleAccess({ newTables: [] })))
+    expect(await screen.findByText('Nothing by itself.')).toBeVisible()
   })
 
   it('a failed read of a role keeps the name and shows the failure', async () => {
@@ -506,9 +608,29 @@ describe('one table', () => {
       world().on('GET', RELATION, relationAccess({ views: none, roles: none })),
     )
     expect(
-      await screen.findByText('No view, parent, partition or function leads to it'),
+      await screen.findByText('No view, no other table and no function leads to it'),
     ).toBeVisible()
     expect(screen.getByText('No role reaches it')).toBeVisible()
+  })
+
+  it('says of a view with the rights of the caller that those count', async () => {
+    const [view] = relationAccess().views.items
+    mountOps(
+      `${PAGE}?relation=public.orders`,
+      world().on(
+        'GET',
+        RELATION,
+        relationAccess({
+          views: {
+            total: 1,
+            items: [{ ...view, runsAs: 'caller', rightsOf: null, rows: null }],
+          },
+        }),
+      ),
+    )
+    const views = await screen.findByRole('table', { name: 'Views' })
+    expect(views.textContent).toContain('Whoever asks')
+    expect(views.textContent).toContain('Those of whoever asks')
   })
 
   it('a failed read of a table says so', async () => {

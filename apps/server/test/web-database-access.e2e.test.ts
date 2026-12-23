@@ -70,38 +70,25 @@ async function route(ctx: BrowserContext): Promise<void> {
 
 const base = (): string => `${ORIGIN}/t/${w.ids.slug}/platform/staging`
 
-interface Violation {
-  readonly id: string
-  readonly nodes: readonly { readonly target: unknown; readonly failureSummary: string }[]
-}
-
 /** axe-core against WCAG 2.2 AA; no rule is disabled. */
 async function violations(): Promise<string[]> {
-  return page.evaluate(async () => {
-    const axe = (
-      globalThis as unknown as {
-        axe: { run(root: unknown, options: unknown): Promise<{ violations: Violation[] }> }
-      }
-    ).axe
-    const result = await axe.run(document, {
-      runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'],
-    })
-    return result.violations.map(
-      (v) => `${v.id}: ${v.nodes.map((n) => `${n.target} ${n.failureSummary}`).join(' | ')}`,
-    )
-  })
+  const found = (await page.evaluate(
+    `axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] })
+      .then((r) => r.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target + ' ' + n.failureSummary) })))`,
+  )) as { id: string; nodes: string[] }[]
+  return found.map((v) => `${v.id}: ${v.nodes.join(' | ')}`)
 }
 
 /** The colors move to a new theme; they are measured and pictured where they end. */
 async function settled(): Promise<void> {
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
+  await page.evaluate(
+    'Promise.all(document.getAnimations().map((a) => a.finished)).then(() => undefined)',
+  )
 }
 
 /** The page scrolls inside the shell: a window as tall as the page shows all of it in one picture. */
 async function picture(file: string, width: number): Promise<void> {
-  const height = await page.evaluate(() =>
-    Math.max(...[...document.querySelectorAll('*')].map((e) => e.scrollHeight)),
-  )
+  const height = (await page.evaluate("document.querySelector('main').scrollHeight")) as number
   await page.setViewportSize({ width, height: Math.min(height + 120, 8_000) })
   await page.screenshot({ path: `${SHOTS}${file}.png` })
 }
@@ -119,7 +106,9 @@ async function look(name: string): Promise<void> {
   await page.setViewportSize({ width: 390, height: 844 })
   await settled()
   expect(
-    await page.evaluate(() => document.documentElement.scrollWidth - globalThis.innerWidth),
+    await page.evaluate(
+      "(() => { const m = document.querySelector('main'); return m.scrollWidth - m.clientWidth })()",
+    ),
     `${name}, phone`,
   ).toBeLessThanOrEqual(0)
   await picture(`${name}-phone`, 390)

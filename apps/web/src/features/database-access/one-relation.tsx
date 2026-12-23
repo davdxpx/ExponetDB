@@ -1,6 +1,5 @@
 import type { RelationAccess } from '@exponetdb/sdk/operations'
-import { Button } from '@exponetdb/ui'
-import { UntrustedName } from '@exponetdb/ui-patterns'
+import { UntrustedName, useResolvedNow } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -19,10 +18,10 @@ import {
   Grid,
   Held,
   inside,
-  isPast,
   Limits,
   Line,
   Listed,
+  More,
   missingOf,
   NameHeading,
   Names,
@@ -31,6 +30,8 @@ import {
   RelationLink,
   RoleLink,
   Rows,
+  relationKey,
+  shownRelation,
 } from './parts.tsx'
 import { relationAccessQuery } from './queries.ts'
 
@@ -47,6 +48,8 @@ const KIND_KEYS: Readonly<Record<RelationAccess['relation']['kind'], MessageKey>
 /** One table or view: who reaches it and why, then the other ways to the same rows. */
 export function OneRelation({ name }: { readonly name: string }): ReactNode {
   const { client } = useApi()
+  // An open page asks nothing by itself: the clock is what tells it that its answer grew old.
+  useResolvedNow()
   const query = useQuery(relationAccessQuery(client, useTargetPath(), name))
   const found = query.data?.relation
   return (
@@ -56,7 +59,7 @@ export function OneRelation({ name }: { readonly name: string }): ReactNode {
         <NameHeading
           text={t('dbAccess.relation.title')}
           placeholder="relation"
-          name={found === undefined ? name : `${found.schema}.${found.name}`}
+          name={found === undefined ? name : shownRelation(found)}
         />
       </div>
       <ReadSection
@@ -136,7 +139,7 @@ function Roles({ roles }: { readonly roles: RelationAccess['roles'] }): ReactNod
               </div>
               <div className="flex min-w-0 flex-col gap-3">
                 {acting(r).map(({ role, reach }) => (
-                  <div key={role ?? ''} data-past={isPast(reach, r.usableByName) || undefined}>
+                  <div key={role ?? ''}>
                     <p className="mb-1 font-medium">
                       {role === null
                         ? t('dbAccess.as.itself')
@@ -167,23 +170,11 @@ function Roles({ roles }: { readonly roles: RelationAccess['roles'] }): ReactNod
           ))}
         </ul>
       )}
-      {roles.total > drawn.length ? (
-        <div className="flex flex-wrap items-center gap-3 text-sm text-foreground-light">
-          <span>
-            {t('dbAccess.relation.roles.shown', { shown: drawn.length, count: roles.total })}
-          </span>
-          {roles.items.length > drawn.length ? (
-            <Button
-              type="button"
-              variant="default"
-              size="tiny"
-              onClick={() => setLimit((n) => n + STEP)}
-            >
-              {t('dbAccess.relation.roles.more')}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      <More
+        shown={drawn.length}
+        count={roles.total}
+        onMore={roles.items.length > drawn.length ? () => setLimit((n) => n + STEP) : undefined}
+      />
     </Section>
   )
 }
@@ -291,7 +282,7 @@ function Views({ views }: { readonly views: RelationAccess['views'] }): ReactNod
                     views: (
                       <Listed>
                         {v.through.map((x) => (
-                          <RelationLink key={`${x.schema}.${x.name}`} relation={x} />
+                          <RelationLink key={relationKey(x)} relation={x} />
                         ))}
                       </Listed>
                     ),
@@ -331,7 +322,7 @@ function Relatives({
     >
       {list.items.map((p) => (
         <Line
-          key={`${p.schema}.${p.name}`}
+          key={relationKey(p)}
           cells={[
             <RelationLink key="name" relation={p} />,
             p.rowSecurity ? t('dbAccess.relation.relativeOn') : t('dbAccess.relation.off'),
@@ -358,14 +349,10 @@ function Functions({ functions }: { readonly functions: RelationAccess['function
     >
       {functions.items.map((f) => (
         <Line
-          key={`${f.schema}.${f.name}(${f.arguments})`}
+          key={`${shownRelation(f)}(${f.arguments})`}
           cells={[
             <span key="name">
-              <UntrustedName
-                name={`${f.schema}.${f.name}(${f.arguments})`}
-                mono
-                expandable={false}
-              />
+              <UntrustedName name={`${shownRelation(f)}(${f.arguments})`} mono expandable={false} />
               {f.trigger ? `, ${inside(t('dbAccess.relation.functions.trigger'))}` : null}
             </span>,
             <RoleLink key="owner" name={f.owner} />,

@@ -31,8 +31,8 @@ const STANDOUT: Readonly<Record<Standout['kind'], string>> = {
   replication: 'can copy the whole cluster',
   bypass_rls: 'ignores every row policy',
   owns_tables_with_policies: 'owns tables whose policies do not hold the owner',
-  writes_all_data: 'may write every table',
-  reads_all_data: 'may read every table',
+  writes_all_data: 'may write every table, unless a row policy holds it back',
+  reads_all_data: 'may read every table, unless a row policy holds it back',
   reads_query_texts: 'sees the statements of every role',
 }
 
@@ -145,7 +145,8 @@ function whichInShort(reach: Reach, r: Reach['rows']): string {
   ].join('; ')
 }
 
-const because = (reach: Reach): string => reach.ways.map(way).join('; ') || 'owner'
+const because = (reach: Reach): string =>
+  reach.ways.map(way).join('; ') || 'has the rights of the owner'
 
 /** The role as itself, then each role it can take on that reaches further. */
 const acting = (r: Reaches): { readonly as: string; readonly reach: Reach }[] => [
@@ -168,10 +169,13 @@ const moreSwitches = (who: string, { bySwitching: s }: Reaches): string[] =>
     ? [`${who}: ${s.total - s.items.length} more roles it can take on reach it.`]
     : []
 
-const standingOut = (roles: readonly Role[]): Block => {
+const standingOut = (roles: readonly Role[], relations = 0): Block => {
   const lines = roles.flatMap((r) => r.standouts.map((s) => `- ${r.name}: ${standout(s)}`))
   const near = roles.flatMap((r) =>
     r.oneStepFromStandingOut.total === 0 ? [] : [`- ${r.name}: ${some(r.oneStepFromStandingOut)}`],
+  )
+  const all = roles.flatMap((r) =>
+    r.standouts.length === 0 && relations > 0 && r.changes === relations ? [`- ${r.name}`] : [],
   )
   return text([
     ...(lines.length === 0
@@ -180,6 +184,7 @@ const standingOut = (roles: readonly Role[]): Block => {
     ...(near.length === 0
       ? []
       : ['Can make itself a member of a role that stands out, or set its password:', ...near]),
+    ...(all.length === 0 ? [] : ['Can change every table and view:', ...all]),
   ])
 }
 
@@ -225,7 +230,8 @@ function switchesNotShown(items: OneRole['relations']['items']): Block[] {
 /** The ways around the policies of a table: the most important lines of the answer, never cut. */
 function pastPolicies(items: OneRole['relations']['items']): Block[] {
   const lines = items.flatMap(({ leadsPast: l, ...r }) =>
-    l.items.length === 0
+    // A view the role cannot name today is not a way.
+    !r.usableByName || l.items.length === 0
       ? []
       : [
           `- ${relation(r)} shows rows of ${l.items.map(relation).join(', ')}${
@@ -319,7 +325,7 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
         ]),
         empty: 'No role besides the ones PostgreSQL defines.',
       },
-      standingOut(a.roles),
+      standingOut(a.roles, a.relations),
       notKnown(a),
     ],
   }),
@@ -395,7 +401,10 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
               ],
               rows: a.newTables.map((n) => [
                 n.createdBy,
-                n.schema ?? 'any other',
+                n.schema ??
+                  (a.newTables.some((o) => o.createdBy === n.createdBy && o.schema !== null)
+                    ? 'any other'
+                    : 'any'),
                 n.privileges.join(', '),
               ]),
             },

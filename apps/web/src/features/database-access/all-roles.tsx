@@ -1,6 +1,6 @@
 import type { DatabaseAccess, DbAccessRole } from '@exponetdb/sdk/operations'
 import { Button, Input } from '@exponetdb/ui'
-import { useNavigate } from '@exponetdb/ui-patterns'
+import { useNavigate, useResolvedNow } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -16,6 +16,7 @@ import {
   Grid,
   Limits,
   Line,
+  More,
   matches,
   missingOf,
   Names,
@@ -27,13 +28,15 @@ import {
 import { databaseAccessQuery } from './queries.ts'
 import { typedRelationSuffix } from './search.ts'
 
-/** How many roles are named in the answer, and how many rows a table draws at once. */
+/** How many roles are named in the answer at first, and how many rows a table draws at once. */
 const NAMED = 20
 const ROWS = 100
 
 /** Every role of the database: the answer first, then what is not known, then the list. */
 export function AllRoles(): ReactNode {
   const { client } = useApi()
+  // An open page asks nothing by itself: the clock is what tells it that its answer grew old.
+  useResolvedNow()
   const query = useQuery(databaseAccessQuery(client, useTargetPath()))
   return (
     <ReadSection
@@ -71,6 +74,9 @@ function Answer({
   const around = access.roles.filter(
     (r) => r.standouts.length === 0 && r.readsPastPoliciesElsewhere > 0,
   )
+  const all = access.roles.filter(
+    (r) => r.standouts.length === 0 && access.relations > 0 && r.changes === access.relations,
+  )
   return (
     <>
       <Section
@@ -95,6 +101,11 @@ function Answer({
                   <StandoutLine standout={s} />
                 </li>
               ))}
+              {role.readsPastPoliciesElsewhere === 0 ? null : (
+                <li>
+                  <ElsewhereLine role={role} />
+                </li>
+              )}
               <NearLine role={role} />
             </ul>
           )}
@@ -110,6 +121,18 @@ function Answer({
         />
         <ReadLine answer={access} busy={busy} onRead={onRead} />
       </Section>
+      {all.length === 0 ? null : (
+        <Section
+          title={t('dbAccess.changesAll.title')}
+          description={t('dbAccess.changesAll.description')}
+        >
+          <NamedRoles
+            name="changes-all"
+            roles={all}
+            line={(role) => t('dbAccess.changesAll.line', { count: role.changes })}
+          />
+        </Section>
+      )}
       {around.length === 0 ? null : (
         <Section
           title={t('dbAccess.standouts.elsewhere.title')}
@@ -118,14 +141,16 @@ function Answer({
           <NamedRoles
             name="elsewhere"
             roles={around}
-            line={(role) =>
-              t('dbAccess.standouts.elsewhere.line', { count: role.readsPastPoliciesElsewhere })
-            }
+            line={(role) => <ElsewhereLine role={role} />}
           />
         </Section>
       )}
     </>
   )
+}
+
+function ElsewhereLine({ role }: { readonly role: DbAccessRole }): ReactNode {
+  return t('dbAccess.standouts.elsewhere.line', { count: role.readsPastPoliciesElsewhere })
 }
 
 function NearLine({ role }: { readonly role: DbAccessRole }): ReactNode {
@@ -149,6 +174,7 @@ function NamedRoles({
   readonly roles: readonly DbAccessRole[]
   readonly line: (role: DbAccessRole) => ReactNode
 }): ReactNode {
+  const [limit, setLimit] = useState(NAMED)
   if (roles.length === 0) return null
   return (
     <>
@@ -156,7 +182,7 @@ function NamedRoles({
         data-roles={name}
         className="flex flex-col divide-y divide-border rounded-md border border-border text-sm"
       >
-        {roles.slice(0, NAMED).map((role) => (
+        {roles.slice(0, limit).map((role) => (
           <li
             key={role.name}
             className="grid grid-cols-[minmax(0,1fr)] gap-x-6 gap-y-1 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
@@ -173,11 +199,11 @@ function NamedRoles({
           </li>
         ))}
       </ul>
-      {roles.length > NAMED ? (
-        <p className="text-sm text-foreground-light">
-          {t('dbAccess.standouts.more', { count: roles.length - NAMED })}
-        </p>
-      ) : null}
+      <More
+        shown={Math.min(limit, roles.length)}
+        count={roles.length}
+        onMore={() => setLimit((n) => n + NAMED * 5)}
+      />
     </>
   )
 }

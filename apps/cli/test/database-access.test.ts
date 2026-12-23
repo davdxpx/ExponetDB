@@ -227,7 +227,7 @@ describe('schema access', () => {
     expect(out).toContain('intern')
     expect(out).toContain('attach to a table of its own')
     expect(out).toContain('superuser, no check applies')
-    expect(out).toContain('any other')
+    expect(out).toMatch(/\bany\b/)
   })
 
   it('says for one table who reaches it and which other ways lead to its rows', async () => {

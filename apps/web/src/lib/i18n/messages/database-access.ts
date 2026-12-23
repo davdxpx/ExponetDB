@@ -7,8 +7,8 @@ export const databaseAccessMessages = {
   'dbAccess.description':
     'Who can read or change what in this database, by which way, and whether the row policies hold them. These are the roles of PostgreSQL, not the people of ExponetDB.',
   'dbAccess.what.all': 'Roles of this database',
-  'dbAccess.what.role': 'Rights of this role',
-  'dbAccess.what.relation': 'Rights on this table',
+  'dbAccess.what.role': 'Access of this role',
+  'dbAccess.what.relation': 'Access to this table',
   'dbAccess.back': 'Back to all roles',
   'dbAccess.readAgain': 'Read again',
   'dbAccess.observed': 'Read from the database',
@@ -18,16 +18,20 @@ export const databaseAccessMessages = {
   'dbAccess.answer.some':
     '{count, plural, one {# role has a right that stands out} other {# roles have a right that stands out}}',
   'dbAccess.answer.counts':
-    '{roles, plural, one {# role} other {# roles}}, {relations, plural, one {# table or view} other {# tables and views}}, {held, plural, one {# table} other {# tables}} with row security.',
+    '{roles, plural, one {# role} other {# roles}}, {relations, plural, one {# table or view} other {# tables and views}}, {held, plural, one {# table} other {# tables}} with row security. What ordinary grants allow stands in the list of all roles.',
 
   'dbAccess.standouts.title': 'Stands out',
   'dbAccess.standouts.description':
     'Rights that reach past the ordinary checks, the furthest first.',
-  'dbAccess.standouts.more':
-    '{count, plural, one {# more role stands out and is in the list below.} other {# more roles stand out and are in the list below.}}',
+  'dbAccess.showMore': 'Show more',
   'dbAccess.standouts.oneStep':
     'Can make itself a member of a role that stands out, or set its password: {roles}',
   'dbAccess.standouts.noLogin': 'Does not log in itself',
+  'dbAccess.changesAll.title': 'Can change every table and view',
+  'dbAccess.changesAll.description':
+    'By ownership or ordinary grants, without a right that stands out. Row policies can still hold back rows.',
+  'dbAccess.changesAll.line':
+    '{count, plural, one {Changes the only table or view} other {Changes all # tables and views}}',
   'dbAccess.standouts.elsewhere.title': 'Gets past row policies by another way',
   'dbAccess.standouts.elsewhere.description':
     'Through a view, a copy, a parent table, a partition or a table that shares a child, where no policy of the table applies.',
@@ -43,8 +47,8 @@ export const databaseAccessMessages = {
   'dbAccess.standouts.bypass_rls': 'Ignores every row policy',
   'dbAccess.standouts.owns_tables_with_policies':
     'Owns tables whose policies do not hold the owner',
-  'dbAccess.standouts.writes_all_data': 'May write every table',
-  'dbAccess.standouts.reads_all_data': 'May read every table',
+  'dbAccess.standouts.writes_all_data': 'May write every table, unless a row policy holds it back',
+  'dbAccess.standouts.reads_all_data': 'May read every table, unless a row policy holds it back',
   'dbAccess.standouts.reads_query_texts': 'Sees the statements of every role',
 
   'dbAccess.roles.title': 'All roles',
@@ -88,6 +92,8 @@ export const databaseAccessMessages = {
   'dbAccess.role.past.description':
     'Each of these can show rows of a table without any policy of that table applying.',
   'dbAccess.role.past.line': '{relation} shows rows of {tables}',
+  'dbAccess.role.past.cut':
+    'Looked for in {shown} of the {count} tables and views it reaches: further ways can be missing here.',
   'dbAccess.role.tables.title': 'Tables and views it reaches',
   'dbAccess.role.tables.description':
     'As the role itself, and what it gains after SET ROLE to a role it can take on.',
@@ -117,9 +123,11 @@ export const databaseAccessMessages = {
   'dbAccess.role.functions.nothing': 'Nothing',
   'dbAccess.role.newTables.title': 'What it gets on new tables',
   'dbAccess.role.newTables.description':
-    'Default privileges: these come by themselves with every table created from now on.',
+    'Default privileges of the role itself: these come with every table created from now on. What a role it can take on gets stands on the page of that role.',
+  'dbAccess.role.newTables.none': 'Nothing by itself.',
   'dbAccess.role.newTables.line': '{privileges} on a table that {role} creates in {schema}',
-  'dbAccess.role.newTables.anySchema': 'Any other schema',
+  'dbAccess.role.newTables.otherSchema': 'Any other schema',
+  'dbAccess.role.newTables.anySchema': 'Any schema',
 
   'dbAccess.as.itself': 'As itself',
   'dbAccess.as.after': 'After SET ROLE {role}',
@@ -144,6 +152,7 @@ export const databaseAccessMessages = {
 
   'dbAccess.way.superuser': 'Superuser',
   'dbAccess.way.owner': 'Owner',
+  'dbAccess.way.ownerRights': 'Has the rights of the owner',
   'dbAccess.way.grant': 'Granted to it',
   'dbAccess.way.grantThrough': 'Granted',
   'dbAccess.way.public': 'Granted to every role',
@@ -168,12 +177,10 @@ export const databaseAccessMessages = {
   'dbAccess.relation.roles.description':
     'The furthest first: roles that see every row past the policies, then roles without policies, then the ones the policies hold.',
   'dbAccess.relation.roles.none': 'No role reaches it',
-  'dbAccess.relation.roles.shown': 'Showing {shown} of {count} roles.',
-  'dbAccess.relation.roles.more': 'Show more roles',
-  'dbAccess.relation.ways.title': 'Other ways to its rows',
   'dbAccess.relation.ways.description':
-    'A query of these never names the table, so its own list of rights does not count. Superusers reach all of them and are not named.',
-  'dbAccess.relation.ways.none': 'No view, parent, partition or function leads to it',
+    'These show rows of it without a query naming it. Only where the rights are those of whoever asks does its own list of rights count too. Superusers reach all of them and are not named.',
+  'dbAccess.relation.ways.none': 'No view, no other table and no function leads to it',
+  'dbAccess.relation.ways.title': 'Other ways to its rows',
   'dbAccess.relation.views.title': 'Views',
   'dbAccess.relation.views.view': 'View',
   'dbAccess.relation.views.reads': 'Reads',
@@ -203,7 +210,7 @@ export const databaseAccessMessages = {
   'dbAccess.names.more': 'And {count} more',
 
   'dbAccess.limits.title': 'Not known from here',
-  'dbAccess.limits.description': 'What the catalog of a database does not say.',
+  'dbAccess.limits.description': 'What this answer leaves open.',
   'dbAccess.limits.policy_text_not_judged': 'Whether a policy lets through the right rows',
   'dbAccess.limits.code_not_read':
     'What functions, triggers and rules do with the rights of their owner',
