@@ -242,6 +242,8 @@ describe('the top of a target overview', () => {
     world.sample(STAGING, { ...PASSED, state: 'unhealthy' })
     mountApp(OVERVIEW, world)
     await within(await hero()).findByText('This database has a problem')
+    // The answer names no agent, and the page draws no conclusion from that.
+    expect(document.querySelector('[data-block="health"]')).not.toHaveTextContent(/agent/i)
     const bar = document.querySelector('[data-slot="target-health"]')
     await waitFor(() => expect(bar).toHaveAttribute('data-health', 'unhealthy'))
     // It listens only: the page's own read is the one request.
@@ -307,6 +309,35 @@ describe('the top of a target overview', () => {
     })
     await act(() => queryClient.refetchQueries({ queryKey: ['targets', 'detail', STAGING] }))
     await bar('unreachable')
+  })
+
+  it('keeps an old sample out of date on every page, whichever read holds it', async () => {
+    const world = new World()
+    project(world)
+    const old = { source: 'cached' as const, observedAt: minutesAgo(1.5) }
+    world.update(STAGING, { health: { state: 'healthy', ...old } })
+    world.sample(STAGING, { ...PASSED, ...old })
+    const { router } = mountApp(OVERVIEW, world)
+    await bar('outdated')
+    await act(() => router.navigate({ href: `${OVERVIEW}/findings` }))
+    await screen.findByRole('heading', { level: 1, name: 'Findings' })
+    await bar('outdated')
+  })
+
+  it('does not carry a failed health read over to another database', async () => {
+    const world = new World()
+    project(world)
+    world.update('shop/platform/development', {
+      health: { state: 'healthy', source: 'sampled', observedAt: minutesAgo(0) },
+    })
+    world.failuresExact.set(HEALTH, { status: 500, code: 'INTERNAL_ERROR', message: 'Down.' })
+    const { held, asked } = neverAnswered()
+    world.delays.set('development/health', held)
+    const { router } = mountApp(OVERVIEW, world)
+    await bar('notRead')
+    await act(() => router.navigate({ href: '/t/shop/platform/development' }))
+    await waitFor(() => expect(asked()).toBe(true))
+    await bar('healthy')
   })
 
   it("shows the database's own health again once the page whose health read failed is left", async () => {

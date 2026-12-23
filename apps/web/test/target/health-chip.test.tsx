@@ -39,7 +39,7 @@ describe('the health chip of the context bar', () => {
     mountApp(
       `/t/${PATH}/findings`,
       worldWith({
-        health: { state: 'degraded', source: 'sampled', observedAt: ago(4 * 60_000 + 30_000) },
+        health: { state: 'degraded', source: 'sampled', observedAt: ago(35_000) },
       }),
     )
     const found = await chip()
@@ -49,7 +49,7 @@ describe('the health chip of the context bar', () => {
     // Tab reaches the chip after the controls before it; walk to it.
     for (let i = 0; i < 6 && document.activeElement !== found; i++) await user.tab()
     expect(found).toHaveFocus()
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('sampled, 4 min ago')
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('sampled, just now')
   })
 
   it.each([
@@ -123,7 +123,7 @@ describe('the health chip of the context bar', () => {
   it('shows an earlier read as out of date, naming the last state and its age, never as current', async () => {
     const user = userEvent.setup()
     const world = worldWith({
-      health: { state: 'healthy', source: 'sampled', observedAt: ago(3 * 60_000 + 30_000) },
+      health: { state: 'healthy', source: 'sampled', observedAt: ago(35_000) },
     })
     const { queryClient } = mountApp(`/t/${PATH}/findings`, world)
     const found = await chip()
@@ -138,7 +138,23 @@ describe('the health chip of the context bar', () => {
     expect(found.innerHTML).not.toMatch(HEALTHY)
     await user.hover(found)
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'The last health read was healthy, sampled, 3 min ago. It is not shown as current.',
+      'The latest read failed. The last health read was healthy, sampled, just now. It is not shown as current.',
+    )
+  })
+
+  it('does not say what an old sample found when the server only calls it unknown', async () => {
+    const user = userEvent.setup()
+    mountApp(
+      `/t/${PATH}/findings`,
+      worldWith({
+        health: { state: 'unknown', source: 'cached', observedAt: ago(3 * 60_000 + 30_000) },
+      }),
+    )
+    const found = await chip()
+    await waitFor(() => expect(found).toHaveAttribute('data-health', 'outdated'))
+    await user.hover(found)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'No newer sample has arrived, so the health is not known. The last one: cached, 3 min ago.',
     )
   })
 

@@ -121,7 +121,8 @@ function ContextBar({ target }: { readonly target: TargetRoute }): ReactNode {
       {/* On a phone the environment name needs the room (UXT-1 F-15: it shrank to "s."); the
           overview and the command menu still show health there. */}
       <span className="contents max-md:hidden">
-        <TargetHealthChip read={read.readable} path={target.path} />
+        {/* One chip per database: what it remembers of a failed read is not the next one's. */}
+        <TargetHealthChip key={target.path} read={read.readable} path={target.path} />
       </span>
     </>
   )

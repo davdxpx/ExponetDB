@@ -70,6 +70,8 @@ export const targetMessages = {
     'The latest read failed. The last health read was {state}, {source}. It is not shown as current.',
   'target.health.oldWhy':
     'No newer sample has arrived. The last one was {state}, {source}. It is not shown as current.',
+  'target.health.oldUnknownWhy':
+    'No newer sample has arrived, so the health is not known. The last one: {source}.',
   'target.health.noSample': 'No health sample',
   'target.health.noSampleWhy': 'The target has not been sampled yet, so its health is not known.',
   // The count on the Findings tab.

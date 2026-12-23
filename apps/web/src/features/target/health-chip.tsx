@@ -174,11 +174,15 @@ function ExplanationText({ explanation }: { readonly explanation: Explanation })
       if (explanation.state === undefined || explanation.observedAt === undefined) {
         return t(explanation.failed ? 'target.health.notReadWhy' : 'target.health.noSampleWhy')
       }
+      const source =
+        describeRead(readSource(explanation.source), explanation.observedAt, now) ?? 'time unknown'
+      // The server calls a sample unknown once it is too old, whatever the sample said.
+      if (!explanation.failed && explanation.state === 'unknown') {
+        return t('target.health.oldUnknownWhy', { source })
+      }
       return t(explanation.failed ? 'target.health.staleWhy' : 'target.health.oldWhy', {
         state: t(LABELS[explanation.state]).toLowerCase(),
-        source:
-          describeRead(readSource(explanation.source), explanation.observedAt, now) ??
-          'time unknown',
+        source,
       })
     }
   }
@@ -186,11 +190,27 @@ function ExplanationText({ explanation }: { readonly explanation: Explanation })
 
 type HealthRead = Readable<Pick<Target, 'health'>>
 
-/** The time of the sample a current read holds, or `undefined`. */
+/** A sample older than this is out of date, as on the pages that read the health. */
+const CURRENT_MS = 60_000
+
+/** The time of the sample a read holds, or `undefined`, also when the last read failed. */
 function sampledAt(read: HealthRead): number | undefined {
-  if (read.state !== 'ready' && read.state !== 'partial') return undefined
+  if (read.state === 'loading' || read.state === 'failed') return undefined
+  if (read.state === 'stale' && read.error !== undefined) return undefined
   const at = Date.parse(read.value.health?.observedAt ?? '')
   return Number.isFinite(at) ? at : undefined
+}
+
+/** The target's own health: a fresh read can hold an old sample, and that is not current. */
+function ownHealth(read: Readable<Target>, now: number): HealthRead {
+  const health = read.state === 'ready' || read.state === 'partial' ? read.value.health : null
+  if (health === null || !(now - Date.parse(health.observedAt) > CURRENT_MS)) return read
+  return {
+    state: 'stale',
+    value: { health },
+    source: readSource(health.source) ?? 'cached',
+    observedAt: health.observedAt,
+  }
 }
 
 /** Whether a page on the screen reads this query itself (an observer that only listens is none). */
@@ -209,15 +229,15 @@ function usePageReads(queryKey: QueryKey): boolean {
  */
 function useShownHealth(read: Readable<Target>, path: string): HealthRead {
   const { client } = useApi()
-  // The age of the page's sample is decided when this renders, so it renders with the clock.
-  useResolvedNow()
+  // Whether a sample is current is decided when this renders, so it renders with the clock.
+  const own = ownHealth(read, useResolvedNow())
   const options = targetHealthQuery(client, path, false)
   const pageReads = usePageReads(options.queryKey)
   const page = pageHealth(toReadable(useSettled(useQuery(options))))
-  if (pageReads) return page.state === 'loading' ? read : page
-  const own = sampledAt(read)
-  const other = sampledAt(page)
-  return own !== undefined && other !== undefined && other > own ? page : read
+  if (pageReads) return page.state === 'loading' ? own : page
+  const ownAt = sampledAt(own)
+  const pageAt = sampledAt(page)
+  return ownAt !== undefined && pageAt !== undefined && pageAt > ownAt ? page : own
 }
 
 function pageHealth(health: Readable<TargetHealth>): HealthRead {
