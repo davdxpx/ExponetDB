@@ -154,12 +154,16 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/database-access/all-roles.tsx': {
     tests: ['database-access/database-access.test.tsx'],
   },
+  'src/features/database-access/compare-page.tsx': {
+    tests: ['database-access/access-comparison.test.tsx'],
+  },
   'src/features/database-access/one-role.tsx': {
     tests: ['database-access/database-access.test.tsx'],
   },
   'src/features/database-access/one-relation.tsx': {
     tests: ['database-access/database-access.test.tsx'],
   },
+  'src/features/target/environment-choice.tsx': { tests: ['target-pages/compare.test.tsx'] },
   'src/features/drift/drift-page.tsx': { tests: ['target-pages/drift.test.tsx', TARGET_PAGES] },
   'src/features/drift/last-check.tsx': {
     tests: ['target-pages/drift-last-check.test.tsx'],

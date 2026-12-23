@@ -79,6 +79,8 @@ export const BUDGETS: Budgets = {
     'catalog-overview': 7_000,
     // Who may do what in a database, its own page only: 3.3 kB on 2026-12-23.
     'catalog-database-access': 4_000,
+    // The access of two environments side by side, its own page only.
+    'catalog-access-comparison': 3_000,
   },
 }
 

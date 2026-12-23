@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built: calculation, REST API, CLI and the Web App page; the comparison of two environments and the standing rules follow |
+| Status | Built: calculation, REST API, CLI and the Web App page, for one database and for two side by side; the standing rules follow |
 | Applies to | every target with an observer credential, PostgreSQL 16 to 18 |
 | Read before | [`credentials-and-roles.md`](./credentials-and-roles.md), [`sql-execution-security.md`](./sql-execution-security.md) |
 
@@ -24,7 +24,9 @@ over the system catalogs only (`packages/diagnostics/src/access/facts.ts`):
 `pg_attribute`, `pg_policy`, `pg_rewrite` with `pg_depend`, `pg_inherits`,
 `pg_proc` (SECURITY DEFINER only) and `pg_default_acl`. No row of a table is
 read, no other role is taken on (OD-15) and no function of the database runs.
-Nothing is stored. The schemas are the managed ones of the project; the names of
+Nothing is stored. The expressions of a policy are reduced to a digest in the
+database's own transaction, so that two databases can be compared; their text is
+in no answer. The schemas are the managed ones of the project; the names of
 the others, ExponetDB's own included, are in the answer (`schemasNotCovered`);
 `pg_catalog`, `information_schema` and temporary schemas are never covered.
 
@@ -115,6 +117,8 @@ reads as "nobody else":
 | `connection_rules_not_read` | whether `pg_hba.conf` lets the role connect |
 | `indirect_changes_not_followed` | a change through a view, a parent, a partition or a table that shares a child, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change |
 | `system_catalogs_not_covered` | grants on the tables of PostgreSQL itself (`pg_catalog`, `information_schema`), some of which hold samples of data |
+| `creating_not_covered` | whether a role may create schemas, tables or databases (CREATE on a schema or the database, CREATEDB) |
+| `other_rights_not_covered` | rights on functions that run with the rights of the caller (those of PostgreSQL itself included, `pg_read_file` for one), on sequences, large objects, types, foreign servers and server settings; default privileges on anything but tables; whether a role may pass a right on (GRANT OPTION); what is set on the role itself (`ALTER ROLE … SET`, `VALID UNTIL`) |
 | `content_of_copies_not_known` | which rows a materialized view still holds, also of tables its query no longer names (only when there is one) |
 | `schemas_not_covered` | anything in the schemas outside the managed ones, ways that lead through them included |
 | `list_incomplete` | the catalog holds more than is read (2000 roles, 20,000 relations and similar caps in `ACCESS_CAPS`; over 1,000,000 entries in all access lists the answer is refused instead) |
@@ -126,18 +130,25 @@ would name them.
 A role reads `NOT_FOUND` only when the whole catalog was read. The calculation runs
 in the server's process, and whoever may create roles or views in a target decides
 how large its catalog is. So it gives way to other requests every 15 ms, refuses
-with `CATALOG_TOO_LARGE` after 10 s of its own time (`work.ts`), and bounds the
-names an answer spells out and what it keeps in memory. One answer for each
+with `CATALOG_TOO_LARGE` after 10 s of its own time (`work.ts`; 20 s for two
+databases), and bounds the
+names an answer spells out and what it keeps in memory (differences are told apart by
+a digest, not by their text). One answer for each
 target and three in all are worked out at once, up to eight wait at most 20 s, and
-more are refused with `RATE_LIMITED` (`turns.ts`). Measured with made-up
+more are refused with `RATE_LIMITED` (`turns.ts`); a comparison takes the places of
+both its targets, and takes them at once. Measured with made-up
 catalogs: 300 roles and 10,000 partitions take 0.5 s, 2,000 roles and 20,000
-tables with an owner each at most 4 s. Catalogs built to blow it up are in
+tables with an owner each at most 4 s. Comparing two databases of 300 roles and
+10,000 tables takes 1 to 3 s; two of 2,000 roles and 20,000 tables are refused.
+Catalogs built to blow it up are in
 `packages/diagnostics/test/access-load.test.ts`.
 
 Large objects, foreign servers and their user mappings, sequences, and logical
 replication are not part of the answer; a role with REPLICATION stands out
 because it can copy the whole cluster. Of the predefined roles only those named in
-§4 stand out; the others are shown as memberships and not judged.
+§4 stand out; the others are shown as memberships where the role may take them on,
+and not judged. One it only uses (INHERIT without SET) is named by the comparison
+(§6), not by the answers about one database.
 
 ## 4. Who may ask
 
@@ -162,10 +173,16 @@ table, grant or policy of another database.
 | every role at a glance, the ones that stand out first | `GET /targets/{id}/access` | `exponetdb schema access <target>` | `/access` |
 | one role | `GET /targets/{id}/access/roles/{role}` | `exponetdb schema access role <target> <role>` | `/access?role=<role>` |
 | one table or view | `GET /targets/{id}/access/relations/{schema.name}` | `exponetdb schema access table <target> <schema.name>` | `/access?relation=<schema.name>` |
+| two databases side by side (§6) | `POST /access-comparisons` | `exponetdb schema access compare <left> <right> [--role-pair <left>=<right>]` | `/access/compare?to=<environment>` |
 
 The page and the command use the same words for what stands out and for what is not
 known (`tooling/test/database-access-words.test.ts`). The page reads once and again
-on request, because every answer reads the whole catalog
+on request, because every answer reads the whole catalog.
+
+Roles that ExponetDB itself logs in with are marked (`usedByExponetdb`) and stand
+behind the others. The mark comes from the active credentials the registry holds
+for the target's cluster, never from a name; a role without one is not marked, so
+its absence proves nothing.
 
 "Stands out" has an order, the furthest first: superuser; server programs, server
 files; replication; BYPASSRLS; the owner of tables whose policies do not hold the
@@ -188,3 +205,71 @@ table past its policies, and the answer must have said so. For tables that share
 rows it also compares what is really seen with what the policies of each of them
 would let through. Hand-made cases count
 the rows for each way of §2, trigger functions included.
+
+The comparison of §6 is proven the same way
+(`packages/diagnostics/test/access-compare.int.test.ts`): two random databases with
+the same names, and for each pair of a role and a table the answer has to report a
+difference exactly when the two servers answer differently. Hand-made cases change
+one thing at a time and expect that one thing and nothing else.
+
+## 6. Two databases side by side
+
+Staging and production are meant to protect the same things. The comparison says
+where they do not. It answers first what weighs most, for each side (`weaker`): tables
+whose row security is off here and on there, roles that read past the policies here
+and not there, and roles without a counterpart that read past policies here. A zero
+says nothing about a table without a counterpart.
+
+- **Names decide what belongs together**: a relation by schema and name, a function
+  also by its argument types, a role by its name. A role that is called differently on
+  the other side is named as a pair by the caller (`rolePairs`, at most 50); that
+  holds wherever the role appears, also as an owner and in a policy. Whatever has no
+  counterpart is listed as such and not compared. A relation or a function in a
+  schema that the other side does not cover is left out instead, and so is everything
+  without a counterpart when the other catalog was cut: nobody knows whether it is
+  there.
+- **What a role may do is compared, not the way.** A right held through a membership
+  on one side and through a grant on the other is no difference, and neither is the
+  reason why no policy holds a role. Memberships are compared for themselves,
+  because they give more than rights on tables: which roles it may take on, whose
+  rights it uses as itself (also where the other side can only take that role on),
+  whose only after SET ROLE, which roles it may hand out and whose password it may
+  set, also of roles it takes on already. A superuser can do all of it: where the
+  role is one on either side, these lists are empty and what stands out says why.
+- **Default privileges** are compared by what the role ends up with on a new table of
+  a creating role both sides have, schema by schema, not by which entry gives it, and
+  beyond what it holds on every table through a predefined role on the other side.
+- Roles with the same difference on the same relations are one entry, and so are the
+  relations of one role: a grant to `PUBLIC` that is missing on 200 tables is one
+  difference.
+- **Who reads past the policies** is compared over tables with row security on both
+  sides. A table with it on one side only is a difference of the table and of the
+  rights on it.
+- **Schemas** are compared by owner and by who holds USAGE, also those without a
+  table. One that only one side has is listed: what is granted on tables created in
+  it from now on has nothing to be compared with.
+- **Parents** of a table are compared: whoever may read a parent or a partitioned
+  table reads the rows of its children, whatever is granted on them.
+- **Functions** are compared by owner, by who holds EXECUTE and by who of them has
+  USAGE on the schema.
+- **Policies** are compared by command, kind, roles and the digest of their
+  expressions. The answer says *that* the condition differs, never how.
+- Between two versions of PostgreSQL a privilege that one of them does not know
+  (MAINTAIN before 17) is left out, and `versions_differ` says so.
+- `same` is true only when nothing differs and neither catalog was cut. A side that
+  was cut says so (`complete`): a policy, a grant or a membership shown as missing
+  there can be only unread, and what only the other side has is not listed at all.
+
+Besides the limits of both answers (§3) it names its own:
+
+| Code | Not known |
+|---|---|
+| `matched_by_name` | whether something under another name on the other side is the same: it shows as missing there |
+| `ways_not_compared` | through which grant or membership a role got a right, only that it has it; for USAGE on a schema and EXECUTE on a function also not whether it takes SET ROLE |
+| `text_not_compared` | whether views and functions of the same name have the same query, code and settings (`search_path` of a SECURITY DEFINER function, for one); the schema comparison answers that |
+| `versions_differ` | MAINTAIN, and whether a policy differs only in how the two versions write it |
+
+The two databases are read one transaction each, so not at the same moment; the
+answer carries both times. A caller needs both permissions of §4 at **both** targets,
+and is refused before either is read. The Web App offers the environments of one
+project; REST and the command compare any two targets.

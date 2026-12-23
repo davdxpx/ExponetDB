@@ -21,6 +21,7 @@ const names = (...list: string[]) => ({ total: list.length, names: list })
 const role = {
   name: 'web',
   login: true,
+  usedByExponetdb: false,
   connect: true,
   standouts: [
     { kind: 'bypass_rls', bySwitchingTo: 'service', through: [], tables: null },
@@ -76,6 +77,172 @@ const reaches = {
   usableByName: true,
   asItself: held,
   bySwitching: { total: 3, items: [{ role: 'service', reach: past }] },
+}
+
+const rights = (privileges: string[], state = 'policies', noRows: string[] = []) => ({
+  schemaUsage: true,
+  owner: false,
+  privileges,
+  columnPrivileges: [],
+  rows: { state, noRows },
+})
+const web = { left: 'web_staging', right: 'web' }
+const oneSide = {
+  ...head,
+  limits: undefined,
+  source: undefined,
+  pgMajor: 17,
+  complete: true,
+  tablesWithRowSecurity: 3,
+}
+const protects = { withoutRowSecurity: 0, pastPolicies: 0, pastPoliciesAlone: 0 }
+const relationSide = {
+  kind: 'table',
+  owner: 'app_owner',
+  schemaOwner: 'app_owner',
+  rowSecurity: true,
+  forced: true,
+  securityInvoker: false,
+  parents: { total: 0, items: [] },
+}
+const comparison = {
+  left: oneSide,
+  right: { ...oneSide, targetId: ulid('tgt', 2), pgMajor: 18, schemasNotCovered: [] },
+  limits: ['schemas_not_covered', 'matched_by_name', 'versions_differ'],
+  same: false,
+  compared: { roles: 6, relations: 40 },
+  weaker: {
+    left: { ...protects, pastPoliciesAlone: 1 },
+    right: { ...protects, withoutRowSecurity: 2, pastPolicies: 1 },
+  },
+  rolesOnOneSide: { left: { total: 1, items: [role] }, right: { total: 0, items: [] } },
+  schemasOnOneSide: { left: names(), right: names('drafts') },
+  relationsOnOneSide: {
+    left: { total: 0, items: [] },
+    right: { total: 300, items: [{ schema: 'public', name: 'extra' }] },
+  },
+  roles: {
+    total: 1,
+    items: [
+      {
+        role: web,
+        differs: [
+          'past_policies',
+          'standouts',
+          'connect',
+          'creates_roles',
+          'can_switch_to',
+          'uses_rights_of',
+          'uses_rights_after_switching',
+          'new_tables',
+        ],
+        left: { login: true, connect: true, createsRoles: false, standouts: [] },
+        right: {
+          login: true,
+          connect: false,
+          createsRoles: true,
+          standouts: role.standouts.slice(0, 1),
+        },
+        pastPolicies: {
+          total: 2,
+          items: [
+            { schema: 'public', name: 'notes', left: 'held_by_policies', right: 'elsewhere' },
+          ],
+        },
+        canSwitchTo: { onlyLeft: names(), onlyRight: names('service') },
+        usesRightsOf: { onlyLeft: names('pg_checkpoint'), onlyRight: names() },
+        usesRightsAfterSwitching: { onlyLeft: names(), onlyRight: names('pg_monitor') },
+        canGrant: { onlyLeft: names(), onlyRight: names() },
+        canSetPasswordOf: { onlyLeft: names(), onlyRight: names() },
+        newTables: {
+          onlyLeft: {
+            total: 4,
+            items: [
+              {
+                createdBy: 'app_owner',
+                schema: null,
+                except: names('archive'),
+                privileges: ['SELECT'],
+              },
+            ],
+          },
+          onlyRight: { total: 0, items: [] },
+        },
+      },
+    ],
+  },
+  schemas: {
+    total: 1,
+    items: [
+      {
+        name: 'archive',
+        differs: ['owner', 'usage'],
+        left: { owner: 'app_owner' },
+        right: { owner: 'boss' },
+        usage: { onlyLeft: names(), onlyRight: names('web') },
+      },
+    ],
+  },
+  rights: {
+    total: 2,
+    items: [
+      {
+        roles: { total: 1, items: [web] },
+        left: {
+          usableByName: true,
+          asItself: rights(['SELECT', 'TRUNCATE'], 'policies', ['SELECT']),
+          bySwitching: { total: 0, items: [] },
+        },
+        right: {
+          usableByName: true,
+          asItself: null,
+          bySwitching: { total: 3, items: [{ role: 'service', held: rights(['SELECT'], 'off') }] },
+        },
+        onlyPolicies: false,
+        relations: { total: 120, items: [{ schema: 'public', name: 'notes' }] },
+      },
+    ],
+  },
+  relations: {
+    total: 1,
+    items: [
+      {
+        schema: 'public',
+        name: 'notes',
+        differs: ['row_security', 'policies', 'parents'],
+        left: relationSide,
+        right: {
+          ...relationSide,
+          rowSecurity: false,
+          parents: { total: 1, items: [{ schema: 'public', name: 'all_notes' }] },
+        },
+        policies: {
+          onlyLeft: ['own_office'],
+          onlyRight: [],
+          changed: [{ name: 'own_rows', differs: ['roles', 'text'] }],
+        },
+      },
+    ],
+  },
+  functions: {
+    total: 1,
+    items: [
+      {
+        schema: 'public',
+        name: 'peek',
+        arguments: 'integer',
+        left: {
+          owner: 'app_owner',
+          trigger: false,
+          everyRole: true,
+          callers: names('web'),
+          withoutUsage: names('web'),
+        },
+        right: null,
+      },
+    ],
+  },
+  source: 'live',
 }
 
 beforeAll(async () => {
@@ -191,6 +358,7 @@ beforeAll(async () => {
       },
     }),
   )
+  api.on('POST', '/access-comparisons', ok('createDatabaseAccessComparison', comparison))
   api.on('GET', `/targets/${target}/access/roles/nobody`, refusal(404, 'NOT_FOUND'))
 })
 
@@ -249,6 +417,99 @@ describe('schema access', () => {
     expect(out).toMatch(/public\.notes_1 +off +web/)
     expect(out).toMatch(/public\.peek\(\) +app_owner +every role/)
     expect(out).toContain('Not known from here:')
+  })
+
+  it('compares two databases and names both sides in every line', async () => {
+    const out = await run(
+      'compare',
+      target,
+      'shop/app/production',
+      '--role-pair',
+      'web_staging=web',
+    )
+    expect(api.requests.at(-1)?.body).toEqual({
+      left: { target },
+      right: { target: 'shop/app/production' },
+      rolePairs: [web],
+    })
+    for (const line of [
+      'On both sides: 6 roles, 40 tables and views',
+      '- web_staging / web',
+      'reads public.notes: left the policies decide, right past the policies by another way',
+      'and past the policies of 1 more on one side only',
+      'left:  nothing stands out',
+      'right: ignores every row policy, after SET ROLE service',
+      'may connect: left yes, right no',
+      'can take on only on the right: service',
+      'creates roles: left no, right yes',
+      'uses the rights of only on the left: pg_checkpoint',
+      'on new tables of app_owner in any schema except archive only on the left: SELECT',
+      'and 3 more kinds of new tables only on the left',
+      'Row security is off on the right for 2 tables that have it on the left.',
+      '1 role reads past the policies of a table on the right, but not of that table on the left.',
+      'uses after SET ROLE the rights of only on the right: pg_monitor',
+      '- archive',
+      'owner: left app_owner, right boss',
+      'USAGE held by only on the right: web',
+      '- schemas on the right: drafts',
+      'its rows also show through: left no other table, right public.all_notes',
+      'row security is off on the right, so its policies have no effect there',
+      '1 role without a counterpart reads past row policies on the left.',
+      'the policies decide, no row for SELECT, no policy applies to TRUNCATE',
+      'roles on the left: web (stands out, reads past row policies)',
+      '- web_staging / web on public.notes and 119 more',
+      'right: after SET ROLE service: SELECT; every row, row security is off',
+      'right: and after SET ROLE to 2 more roles',
+      'Showing 1 of 2 differences in rights.',
+      'row security: left on, right off',
+      'policies only on the left: own_office',
+      'policy own_rows: not the same roles, condition',
+      'left:  runs as app_owner, EXECUTE held by every role',
+      'right: none that runs with the rights of its owner',
+      '- tables and views on the right: public.extra and 299 more',
+      'anything in the schemas outside the managed ones: left legacy; right none',
+      'MAINTAIN, which only one of the two PostgreSQL versions knows',
+    ]) {
+      expect(out).toContain(line)
+    }
+    expect(out).not.toContain('No difference')
+  })
+
+  it('says of a catalog that was cut that a difference can be only unread', async () => {
+    const same = { ...relationSide, rowSecurity: true }
+    const service = { total: 1, items: [{ role: 'x', held: rights(['SELECT'], 'policies') }] }
+    const reads = { usableByName: true, asItself: null, bySwitching: service }
+    api.on(
+      'POST',
+      '/access-comparisons',
+      ok('createDatabaseAccessComparison', {
+        ...comparison,
+        limits: ['list_incomplete'],
+        right: { ...comparison.right, complete: false, tablesWithRowSecurity: 0 },
+        left: { ...comparison.left, tablesWithRowSecurity: 0 },
+        rights: { total: 1, items: [{ ...comparison.rights.items[0], left: reads, right: reads }] },
+        relations: {
+          total: 1,
+          items: [{ ...comparison.relations.items[0], left: same, right: same }],
+        },
+      }),
+    )
+    const out = await run('compare', target, target)
+    expect(out).toContain('The catalog on the right was too large to read to the end')
+    expect(out).toContain('can be only unread')
+    expect(out).toContain(
+      'the right was not read to the end, so what is missing there is not known',
+    )
+    expect(out).not.toContain('No table has row security')
+    // Nothing was left out of the list: the two roles only share their name.
+    expect(out).toContain('the names are the same, the roles are not')
+    expect(out).not.toContain('among those not shown here')
+  })
+
+  it('refuses a pair of roles it cannot read', async () => {
+    const r = await api.cli(['schema', 'access', 'compare', target, target, '--role-pair', 'web'])
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain('--role-pair takes <left role>=<right role>.')
   })
 
   it('fails on a role that does not exist', async () => {

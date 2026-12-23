@@ -7,6 +7,7 @@
  */
 import { accessMessages } from './messages/access.ts'
 import { accessAdminMessages } from './messages/access-admin.ts'
+import { accessComparisonMessages } from './messages/access-comparison.ts'
 import { accessDetailMessages } from './messages/access-detail.ts'
 import { accessLifecycleMessages } from './messages/access-lifecycle.ts'
 import { accountMessages } from './messages/account.ts'
@@ -90,6 +91,7 @@ export const CATALOG_PARTS = {
   audit: auditMessages,
   breakGlass: breakGlassMessages,
   databaseAccess: databaseAccessMessages,
+  accessComparison: accessComparisonMessages,
   breakGlassShell: breakGlassShellMessages,
   dialogs: dialogMessages,
   operationFailure: operationFailureMessages,
@@ -144,6 +146,7 @@ export const en = {
   ...auditMessages,
   ...breakGlassMessages,
   ...databaseAccessMessages,
+  ...accessComparisonMessages,
   ...breakGlassShellMessages,
   ...dialogMessages,
   ...operationFailureMessages,

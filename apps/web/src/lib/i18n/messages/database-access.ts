@@ -26,6 +26,7 @@ export const databaseAccessMessages = {
   'dbAccess.showMore': 'Show more',
   'dbAccess.standouts.oneStep':
     'Can make itself a member of a role that stands out, or set its password: {roles}',
+  'dbAccess.standouts.own': 'ExponetDB itself logs in with it',
   'dbAccess.standouts.noLogin': 'Does not log in itself',
   'dbAccess.changes.title': 'Changes data by ordinary rights',
   'dbAccess.changes.description':
@@ -67,6 +68,11 @@ export const databaseAccessMessages = {
   'dbAccess.roles.shown': 'Showing {shown} of {count} roles. Type a name to find another one.',
   'dbAccess.yes': 'Yes',
   'dbAccess.no': 'No',
+
+  'dbAccess.compare.title': 'Compare with another environment',
+  'dbAccess.compare.description':
+    'Whether the same roles may do the same in staging and production, for example.',
+  'dbAccess.compare.go': 'Compare the access of two environments',
 
   'dbAccess.lookup.title': 'Look at one table',
   'dbAccess.lookup.description': 'Who can read or change it, and by which way.',
@@ -219,6 +225,9 @@ export const databaseAccessMessages = {
     'Changes through a view, a parent, a partition, a table that shares a child or a foreign key, which the policies of the table may not hold, or by dropping it as owner of its schema or database',
   'dbAccess.limits.system_catalogs_not_covered':
     'Grants on the tables of PostgreSQL itself (pg_catalog)',
+  'dbAccess.limits.creating_not_covered': 'Whether a role may create schemas, tables or databases',
+  'dbAccess.limits.other_rights_not_covered':
+    'Rights on functions that run with the rights of the caller, on sequences, large objects, types, foreign servers and server settings; default privileges on anything but tables; whether a right may be passed on (GRANT OPTION); what is set on the role itself',
   'dbAccess.limits.content_of_copies_not_known':
     'Which rows a materialized view still holds, also of tables its query no longer names',
   'dbAccess.limits.schemas_not_covered': 'Anything in the schemas outside the managed ones',

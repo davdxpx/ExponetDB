@@ -73,6 +73,7 @@ import {
   ConnectionTerminateRequestSchema,
   ConsentDecisionRequestSchema,
   CredentialSubmissionSchema,
+  DatabaseAccessComparisonRequestSchema,
   DatabaseIdSchema,
   DatabaseRegisterRequestSchema,
   DEFAULT_BODY_LIMIT_BYTES,
@@ -2233,6 +2234,13 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     value(await app.registry.settings(caller(call), target(call))),
   listTargetRoles: async (app, call) =>
     value(await app.registry.clusterRoles(caller(call), target(call))),
+  createDatabaseAccessComparison: async (app, call) =>
+    value(
+      await app.registry.compareDatabaseAccess(
+        caller(call),
+        DatabaseAccessComparisonRequestSchema.parse(call.body),
+      ),
+    ),
   getDatabaseAccess: async (app, call) =>
     value(await app.registry.databaseAccess(caller(call), target(call))),
   getRoleAccess: async (app, call) =>

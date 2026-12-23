@@ -88,6 +88,8 @@ export interface PolicyFact {
   readonly name: string
   readonly command: 'all' | 'select' | 'insert' | 'update' | 'delete'
   readonly permissive: boolean
+  /** A digest of its two expressions: two databases are compared by it, the text stays out. */
+  readonly textDigest: string
   readonly roles: readonly string[]
 }
 
@@ -95,6 +97,7 @@ export interface FunctionFact {
   readonly schemaOid: string
   readonly schema: string
   readonly name: string
+  /** Types alone: a name of an argument does not tell two functions apart. */
   readonly args: string
   /** Cannot be called, only attached to a table. */
   readonly trigger: boolean
@@ -191,7 +194,11 @@ const COLUMN_GRANTS = sql`SELECT a.attrelid::text AS rel, a.attname::text AS nam
  ORDER BY a.attrelid, a.attnum LIMIT $2`
 
 const POLICIES = sql`SELECT p.polrelid::text AS rel, p.polname::text AS name, p.polcmd::text AS cmd,
-       p.polpermissive AS permissive, pg_catalog.array_to_json(p.polroles::text[]) AS roles
+       p.polpermissive AS permissive,
+       pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.json_build_array(
+         pg_catalog.pg_get_expr(p.polqual, p.polrelid),
+         pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid))::text, 'UTF8')), 'hex') AS digest,
+       pg_catalog.array_to_json(p.polroles::text[]) AS roles
   FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid = p.polrelid
  WHERE c.relnamespace = ANY($1::oid[])
  ORDER BY p.polrelid, p.polname COLLATE "C" LIMIT $2`
@@ -217,7 +224,7 @@ const PARENTS = sql`SELECT i.inhrelid::text AS child, i.inhparent::text AS paren
  * An event trigger takes a superuser. The arguments are NULL for a function dropped meanwhile.
  */
 const DEFINER_FUNCTIONS = sql`SELECT p.pronamespace::text AS schema, p.proname::text AS name,
-       pg_catalog.pg_get_function_identity_arguments(p.oid) AS args, p.proowner::text AS owner,
+       pg_catalog.oidvectortypes(p.proargtypes) AS args, p.proowner::text AS owner,
        p.prorettype = 'pg_catalog.trigger'::regtype AS trigger,
        ${aclJson(sql`COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))`)} AS acl
   FROM pg_catalog.pg_proc p
@@ -337,6 +344,7 @@ export async function readAccessFacts(
       name: r.text('name'),
       command: COMMANDS[r.text('cmd')] ?? broken(),
       permissive: r.bool('permissive'),
+      textDigest: r.text('digest'),
       roles: strings(r.jsonArray('roles')),
     }),
   )

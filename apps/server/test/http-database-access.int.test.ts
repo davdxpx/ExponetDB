@@ -114,6 +114,78 @@ describe('access to a target database over REST', () => {
       expect([refused.status, refused.body.code], refused.text).toEqual([404, 'TARGET_NOT_FOUND'])
       expect(refused.text).not.toContain(role)
     }
+    const sides = {
+      left: { target: w.ids.stagingTarget },
+      right: { target: w.ids.productionTarget },
+    }
+    const compare = '/api/v1/access-comparisons'
+    const compared = await here.browser.call('POST', compare, sides)
+    expect(compared.status, compared.text).toBe(200)
+    const refused = await elsewhere.browser.call('POST', compare, sides)
+    expect([refused.status, refused.body.code], refused.text).toEqual([404, 'TARGET_NOT_FOUND'])
+  })
+
+  describe('the comparison of two databases', () => {
+    const path = '/api/v1/access-comparisons'
+    const sides = () => ({
+      left: { target: w.ids.stagingTarget },
+      right: { target: w.ids.productionTarget },
+    })
+    const both = ['schema.read', 'diagnostics.read'] as const
+
+    it('names what one side has and the other has not', async () => {
+      const r = await w.rest(await w.apiToken(both, ['nonprod', 'prod']), 'POST', path, sides())
+      expect(r.status, r.text).toBe(200)
+      expect(r.body).toMatchObject({
+        left: { targetId: w.ids.stagingTarget, pgMajor: 17 },
+        right: { targetId: w.ids.productionTarget, pgMajor: 17 },
+        same: false,
+      })
+      expect(r.body.relationsOnOneSide.left.items).toContainEqual({
+        schema: 'public',
+        name: 'ledger',
+      })
+    })
+
+    it('needs both permissions on both sides, and shows nothing without them', async () => {
+      const refused = async (scopes: readonly Scope[], environments: ('nonprod' | 'prod')[]) => {
+        const r = await w.rest(await w.apiToken(scopes, environments), 'POST', path, sides())
+        expect(r.text).not.toContain('ledger')
+        return r.status
+      }
+      expect(await refused(['schema.read'], ['nonprod', 'prod'])).toBe(403)
+      expect(await refused(['diagnostics.read'], ['nonprod', 'prod'])).toBe(403)
+      expect([403, 404]).toContain(await refused(both, ['nonprod']))
+      expect([403, 404]).toContain(await refused(both, ['prod']))
+    })
+
+    it('reads as not found for a person who may see one side only', async () => {
+      const auditor = await w.invitePerson(`compare-${Date.now()}@example.test`, 'viewer', {
+        kind: 'target',
+        targetId: w.ids.productionTarget,
+      })
+      const { left, right } = sides()
+      for (const body of [
+        { left, right },
+        { left: right, right: left },
+      ]) {
+        const r = await auditor.browser.call('POST', path, body)
+        expect([r.status, r.body.code], r.text).toEqual([404, 'TARGET_NOT_FOUND'])
+      }
+    })
+
+    it('refuses the same target twice and a pair with a role that is not there', async () => {
+      const token = await w.apiToken(both, ['nonprod', 'prod'])
+      const { left } = sides()
+      const twice = await w.rest(token, 'POST', path, { left, right: left })
+      expect([twice.status, twice.body.code], twice.text).toEqual([422, 'VALIDATION_FAILED'])
+      const pair = await w.rest(token, 'POST', path, {
+        ...sides(),
+        rolePairs: [{ left: role, right: 'nobody_here' }],
+      })
+      expect([pair.status, pair.body.code], pair.text).toEqual([422, 'VALIDATION_FAILED'])
+      expect(pair.text).toContain('/rolePairs/0/right')
+    })
   })
 
   it('refuses an unknown role and an unknown table', async () => {

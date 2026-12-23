@@ -130,27 +130,29 @@ function PastPolicies({ access }: { readonly access: RoleAccess }): ReactNode {
       title={t('dbAccess.role.past.title')}
       description={t('dbAccess.role.past.description')}
     >
-      <ul data-list="past" className="flex list-disc flex-col gap-1 pl-5 text-sm">
-        {around.map((r) => (
-          <li key={relationKey(r)}>
-            {withNodes(t('dbAccess.role.past.line'), {
-              relation: <RelationLink relation={r} />,
-              tables: (
-                <>
-                  <Listed>
-                    {r.leadsPast.items.map((l) => (
-                      <RelationLink key={relationKey(l)} relation={l} />
-                    ))}
-                  </Listed>
-                  {r.leadsPast.total > r.leadsPast.items.length
-                    ? ` ${inside(t('dbAccess.names.more', { count: r.leadsPast.total - r.leadsPast.items.length }))}`
-                    : null}
-                </>
-              ),
-            })}
-          </li>
-        ))}
-      </ul>
+      {around.length === 0 ? null : (
+        <ul data-list="past" className="flex list-disc flex-col gap-1 pl-5 text-sm">
+          {around.map((r) => (
+            <li key={relationKey(r)}>
+              {withNodes(t('dbAccess.role.past.line'), {
+                relation: <RelationLink relation={r} />,
+                tables: (
+                  <>
+                    <Listed>
+                      {r.leadsPast.items.map((l) => (
+                        <RelationLink key={relationKey(l)} relation={l} />
+                      ))}
+                    </Listed>
+                    {r.leadsPast.total > r.leadsPast.items.length
+                      ? ` ${inside(t('dbAccess.names.more', { count: r.leadsPast.total - r.leadsPast.items.length }))}`
+                      : null}
+                  </>
+                ),
+              })}
+            </li>
+          ))}
+        </ul>
+      )}
       {cut ? (
         <p className="text-sm text-foreground-light">
           {t('dbAccess.role.past.cut', { shown: items.length, count: total })}
@@ -167,7 +169,12 @@ function RoleFacts({ role }: { readonly role: RoleAccess['role'] }): ReactNode {
     <Facts
       label={t('dbAccess.role.facts')}
       rows={[
-        [t('dbAccess.role.login'), yesNo(role.login)],
+        [
+          t('dbAccess.role.login'),
+          role.usedByExponetdb
+            ? `${yesNo(role.login)}, ${t('dbAccess.standouts.own')}`
+            : yesNo(role.login),
+        ],
         [t('dbAccess.role.connect'), yesNo(role.connect)],
         [t('dbAccess.role.canSwitchTo'), <Names key="switch" list={role.canSwitchTo} />],
         [t('dbAccess.role.canGrantItself'), <Names key="grant" list={role.canGrantItself} />],

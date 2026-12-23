@@ -87,7 +87,7 @@ const RETURN_PATHS: readonly RegExp[] = [
   /^\/settings\/(?:products|projects|environments|policies|notifications|installation|break-glass)$/,
   /^\/connect$/,
   new RegExp(
-    `^/t/${SLUG}/${SLUG}/${SLUG}(?:/(?:${alternatives(TARGET_SECTIONS)})|/schema/(?:${alternatives(SCHEMA_KINDS)}))?$`,
+    `^/t/${SLUG}/${SLUG}/${SLUG}(?:/(?:${alternatives(TARGET_SECTIONS)})|/schema/(?:${alternatives(SCHEMA_KINDS)})|/access/compare)?$`,
   ),
 ]
 

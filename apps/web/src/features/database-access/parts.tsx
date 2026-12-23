@@ -125,7 +125,14 @@ export const STANDOUT_KEYS: Readonly<Record<DbAccessStandout['kind'], MessageKey
   reads_query_texts: 'dbAccess.standouts.reads_query_texts',
 }
 
-export function StandoutLine({ standout: s }: { readonly standout: DbAccessStandout }): ReactNode {
+export function StandoutLine({
+  standout: s,
+  role = (name) => <RoleLink name={name} />,
+}: {
+  readonly standout: DbAccessStandout
+  /** How a role is named: by default a link to it in this environment. */
+  readonly role?: (name: string) => ReactNode
+}): ReactNode {
   return (
     <>
       {t(STANDOUT_KEYS[s.kind])}
@@ -134,7 +141,7 @@ export function StandoutLine({ standout: s }: { readonly standout: DbAccessStand
         <>
           {', '}
           {withNodes(inside(t('dbAccess.standouts.after')), {
-            role: <RoleLink name={s.bySwitchingTo} />,
+            role: role(s.bySwitchingTo),
           })}
         </>
       )}
@@ -266,12 +273,14 @@ function WhichRows({ reach }: { readonly reach: DbAccessReach }): ReactNode {
   }
 }
 
-const LIMIT_KEYS: Readonly<Record<DbAccessLimit, MessageKey>> = {
+export const LIMIT_KEYS: Readonly<Record<DbAccessLimit, MessageKey>> = {
   policy_text_not_judged: 'dbAccess.limits.policy_text_not_judged',
   code_not_read: 'dbAccess.limits.code_not_read',
   connection_rules_not_read: 'dbAccess.limits.connection_rules_not_read',
   indirect_changes_not_followed: 'dbAccess.limits.indirect_changes_not_followed',
   system_catalogs_not_covered: 'dbAccess.limits.system_catalogs_not_covered',
+  creating_not_covered: 'dbAccess.limits.creating_not_covered',
+  other_rights_not_covered: 'dbAccess.limits.other_rights_not_covered',
   content_of_copies_not_known: 'dbAccess.limits.content_of_copies_not_known',
   schemas_not_covered: 'dbAccess.limits.schemas_not_covered',
   list_incomplete: 'dbAccess.limits.list_incomplete',
