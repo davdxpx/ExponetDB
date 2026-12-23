@@ -40,29 +40,38 @@ export function droppedObjects(statements: readonly StatementFacts[]): string[] 
     })
 }
 
+/** The longest `kind` the contract of a plan's analysis takes. */
+const KIND_LENGTH = 64
+
 /**
  * The readable kind, with what a person must not miss and the bare kind does not say: that a drop
  * takes everything along that depends on it, that a compound statement deletes or overwrites rows
  * its verb does not name, that a partition leaves, that the owner or the security of an object
  * changes.
  */
-function statementKind(s: StatementFacts): string {
-  const security = s.expectations.flatMap((e) =>
-    e.kind !== 'row_security' ? [] : [e.enabled === false || e.forced === false ? 'OFF' : 'ON'],
-  )
-  return [
-    s.kind,
+export function statementKind(s: StatementFacts): string {
+  const security = s.expectations.flatMap((e) => {
+    if (e.kind !== 'row_security') return []
+    if (e.enabled !== undefined) return [`ROW SECURITY ${e.enabled ? 'ON' : 'OFF'}`]
+    return e.forced === undefined ? [] : [`${e.forced ? '' : 'NO '}FORCE ROW SECURITY`]
+  })
+  const words = [
     ...(s.cascade ? ['CASCADE'] : []),
-    ...(s.details.alsoChanges === undefined
-      ? []
-      : [s.details.alsoChanges === 'delete' ? 'WITH DELETE' : 'WITH UPDATE']),
-    ...(s.details.callsFunctions === true ? ['WITH FUNCTION CALL'] : []),
+    ...(s.details.alsoChanges === 'delete' ? ['WITH DELETE'] : []),
     ...(s.details.detachesPartition === true ? ['DETACH PARTITION'] : []),
+    ...security,
+    ...(s.details.ownerChange === true ? ['OWNER'] : []),
     ...(s.details.securityDefiner === true ? ['SECURITY DEFINER'] : []),
     ...(s.details.viewSecurity === true ? ['VIEW SECURITY'] : []),
-    ...(s.details.ownerChange === true ? ['OWNER'] : []),
-    ...(security.length === 0 ? [] : [`ROW SECURITY ${security.includes('OFF') ? 'OFF' : 'ON'}`]),
-  ].join(' ')
+    ...(s.details.alsoChanges === 'update' ? ['WITH UPDATE'] : []),
+    ...(s.details.callsFunctions === true ? ['WITH FUNCTION CALL'] : []),
+  ]
+  // The most important words come first; one that does not fit is left out, never cut in half.
+  let kind = s.kind.slice(0, KIND_LENGTH)
+  for (const word of words) {
+    if (kind.length + 1 + word.length <= KIND_LENGTH) kind += ` ${word}`
+  }
+  return kind
 }
 
 export function statementAnalysis(
@@ -74,7 +83,7 @@ export function statementAnalysis(
   return {
     index: s.index,
     line: s.line,
-    kind: statementKind(s).slice(0, 64),
+    kind: statementKind(s),
     transactional: !s.autocommitOnly,
     compatibility: worst(s.compatibility),
     lock:

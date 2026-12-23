@@ -8,6 +8,7 @@ import {
   MAX_PARSE_BYTES,
   mostSevere,
   parseWith,
+  proceduralReasons,
   type StatementFacts,
   survivingExpectations,
   worstSeverity,
@@ -281,6 +282,235 @@ describe('locks, rewrites and compatibility (analysis.md §2, §3)', () => {
         sql,
         mode,
         severity,
+        compatibility,
+      ])
+    }
+  })
+
+  it('classes a statement by everything it deletes or overwrites', () => {
+    const cases: [string, string][] = [
+      ['INSERT INTO public.t SELECT 1', 'additive'],
+      ['INSERT INTO public.t (id) VALUES (gen_random_uuid()), (lower($$A$$)::uuid)', 'additive'],
+      ['INSERT INTO public.t VALUES (1) ON CONFLICT DO NOTHING', 'additive'],
+      ['INSERT INTO public.t VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 2', 'data_rewrite'],
+      [
+        'WITH u AS (UPDATE public.o SET a = 1 RETURNING a) INSERT INTO public.t SELECT a FROM u',
+        'data_rewrite',
+      ],
+      [
+        'WITH x AS (DELETE FROM public.o RETURNING a) INSERT INTO public.t SELECT a FROM x',
+        'destructive',
+      ],
+      [
+        'WITH x AS (DELETE FROM public.o RETURNING a) UPDATE public.t SET a = x.a FROM x',
+        'destructive',
+      ],
+      [
+        'MERGE INTO public.t USING public.o ON t.id = o.id WHEN MATCHED THEN UPDATE SET a = 1',
+        'data_rewrite',
+      ],
+      ['MERGE INTO public.t USING public.o ON t.id = o.id WHEN MATCHED THEN DELETE', 'destructive'],
+      ['EXPLAIN DELETE FROM public.t', 'additive'],
+      ['EXPLAIN (ANALYZE false) DELETE FROM public.t', 'additive'],
+      ['EXPLAIN (ANALYZE 1) DELETE FROM public.t', 'destructive'],
+      ['DELETE FROM public.t WHERE public.f(a)', 'destructive'],
+      ['CREATE TABLE public.n AS SELECT public.f(a) FROM public.t WITH NO DATA', 'additive'],
+      ['CREATE INDEX i ON public.t (date(a))', 'additive'],
+      ['EXPLAIN ANALYZE DELETE FROM public.t', 'destructive'],
+      ['EXPLAIN (ANALYZE, BUFFERS) UPDATE public.t SET a = 1', 'data_rewrite'],
+      ['EXPLAIN ANALYZE INSERT INTO public.t VALUES (1)', 'additive'],
+      ['EXPLAIN ANALYZE SELECT 1', 'unknown'],
+      ['EXPLAIN SELECT public.f()', 'unknown'],
+      ['CREATE TABLE public.n AS SELECT a FROM public.t', 'additive'],
+      ['CREATE TABLE public.n AS SELECT public.f(a) FROM public.t', 'unknown'],
+      ['CREATE MATERIALIZED VIEW public.n AS SELECT f(a) FROM public.t', 'unknown'],
+      ['INSERT INTO public.t SELECT public.f()', 'unknown'],
+      ['INSERT INTO public.t SELECT 1 OPERATOR(public.+) 2', 'unknown'],
+      ['UPDATE public.t SET a = public.f(a)', 'unknown'],
+      ['ALTER TABLE public.t ADD COLUMN c int DEFAULT public.f()', 'unknown'],
+      ['ALTER TABLE public.t ALTER COLUMN c TYPE int USING public.f(c)', 'unknown'],
+      ['ALTER TABLE public.t ADD CONSTRAINT k CHECK (public.f(a))', 'unknown'],
+      ['ALTER TABLE public.t ALTER COLUMN c SET DEFAULT public.f()', 'additive'],
+      ['CREATE INDEX i ON public.t (lower(a))', 'additive'],
+      ["CREATE INDEX i ON public.t USING gin (to_tsvector('simple', a))", 'additive'],
+      ['CREATE INDEX i ON public.t (public.f(a))', 'unknown'],
+      ['CREATE INDEX i ON public.t (a) WHERE public.f(a)', 'unknown'],
+      ['CREATE TABLE public.n (a int DEFAULT public.f())', 'additive'],
+      ['CREATE TABLE public.n PARTITION OF public.t FOR VALUES IN (public.f())', 'unknown'],
+      ['CREATE TEMP TABLE n PARTITION OF pg_temp.t FOR VALUES IN (public.f())', 'unknown'],
+      ['VACUUM (FULL false) public.t', 'additive'],
+      ['EXPLAIN (ANALYZE off) DELETE FROM public.t', 'additive'],
+      [
+        'CREATE SCHEMA s CREATE TABLE p PARTITION OF public.t FOR VALUES IN (public.f())',
+        'unknown',
+      ],
+      ['INSERT INTO public.t SELECT 1 WHERE 1 OPERATOR(public.=) ANY (SELECT 1)', 'unknown'],
+      [
+        'INSERT INTO public.t SELECT a FROM public.o ORDER BY a USING OPERATOR(public.<)',
+        'unknown',
+      ],
+      ['ALTER TYPE public.c ADD ATTRIBUTE b int CASCADE', 'additive'],
+      ['CREATE RULE r AS ON INSERT TO public.t DO ALSO NOTIFY n', 'potentially_breaking'],
+      ['CREATE RULE r AS ON INSERT TO public.t DO ALSO DELETE FROM public.o', 'destructive'],
+      ['ALTER TABLE public.t DROP CONSTRAINT k', 'potentially_breaking'],
+      ['ALTER TABLE public.t DROP CONSTRAINT k CASCADE', 'destructive'],
+      ['DROP INDEX public.i', 'potentially_breaking'],
+      ['DROP INDEX public.i CASCADE', 'destructive'],
+    ]
+    for (const [sql, compatibility] of cases) {
+      expect([sql, mostSevere(one(sql).compatibility)]).toEqual([sql, compatibility])
+    }
+    // A SELECT is unclassified, unless it is known to delete.
+    expect(mostSevere(one('SELECT 1').compatibility)).toBe('unknown')
+    const select = one('WITH x AS (DELETE FROM public.o RETURNING a) SELECT a FROM x')
+    expect(mostSevere(select.compatibility)).toBe('destructive')
+    expect(select.details.alsoChanges).toBe('delete')
+    // The members lock their tables too.
+    expect(select.locks.map((l) => [l.on, l.mode])).toEqual([['public.o', 'ROW EXCLUSIVE']])
+    // A built-in function counts from the major on that has it.
+    const uuid = 'INSERT INTO public.t SELECT uuid_extract_version(a) FROM public.o'
+    expect(mostSevere(analyze(uuid, 16)[0]?.compatibility ?? [])).toBe('unknown')
+    expect(mostSevere(analyze(uuid, 17)[0]?.compatibility ?? [])).toBe('additive')
+    // What EXPLAIN ANALYZE runs is procedural when the statement alone is.
+    expect(proceduralReasons([one('EXPLAIN ANALYZE SELECT public.f()')])).toEqual(['function_call'])
+    expect(
+      proceduralReasons([one('EXPLAIN ANALYZE CREATE TABLE public.n AS SELECT public.f()')]),
+    ).toEqual(['function_call'])
+    expect(proceduralReasons([one('EXPLAIN SELECT 1')])).toEqual([])
+    // Storing the action of a rule locks the table of the rule, not those of the action.
+    expect(
+      one('CREATE RULE r AS ON INSERT TO public.t DO ALSO DELETE FROM public.o').locks,
+    ).toEqual([{ mode: 'ACCESS EXCLUSIVE', on: 'public.t', duration: 'brief', severity: 'high' }])
+  })
+
+  it('classes a statement that adds rows by the code the same file stores before it', () => {
+    const last = (sql: string) => mostSevere(analyze(sql).at(-1)?.compatibility ?? [])
+    const insert = 'INSERT INTO public.t VALUES (1);'
+    const trigger = (events: string) =>
+      `CREATE TRIGGER g AFTER ${events} ON public.t FOR EACH ROW EXECUTE FUNCTION public.f();`
+    const domain = 'CREATE DOMAIN public.d AS int CHECK (public.f(VALUE));'
+    const g = "CREATE FUNCTION public.g(public.t) RETURNS int LANGUAGE sql AS 'SELECT 1';"
+    for (const [before, statement, compatibility] of [
+      [domain, 'CREATE INDEX i ON public.t ((a::public.d));', 'unknown'],
+      [domain, 'ALTER TABLE public.t ADD CHECK ((a::public.d) IS NOT NULL);', 'unknown'],
+      [
+        domain,
+        'CREATE TABLE public.p PARTITION OF public.t FOR VALUES IN (5::public.d);',
+        'unknown',
+      ],
+      [domain, 'CREATE TABLE public.n (a int);', 'additive'],
+      [domain, 'ALTER TABLE public.t ALTER COLUMN a SET DEFAULT 1;', 'additive'],
+      [
+        domain,
+        'CREATE SCHEMA s CREATE TABLE p PARTITION OF public.t FOR VALUES IN (5::public.d);',
+        'unknown',
+      ],
+      [
+        'CREATE TABLE public.n (a int) PARTITION BY RANGE (public.f(a));',
+        'ALTER TABLE public.n ATTACH PARTITION public.o FOR VALUES FROM (1) TO (2);',
+        'unknown',
+      ],
+      ['ALTER TABLE public.t ALTER COLUMN a SET DEFAULT public.f();', insert, 'unknown'],
+      ['ALTER POLICY p ON public.t WITH CHECK (public.f(a));', insert, 'unknown'],
+      ['CREATE RULE r AS ON INSERT TO public.t DO ALSO NOTIFY n;', insert, 'unknown'],
+      ['CREATE RULE r AS ON UPDATE TO public.t DO ALSO NOTIFY n;', insert, 'additive'],
+      [
+        trigger('INSERT'),
+        'CREATE FUNCTION public.h() RETURNS void LANGUAGE sql BEGIN ATOMIC INSERT INTO public.t VALUES (1); END;',
+        'additive',
+      ],
+      [
+        trigger('INSERT'),
+        'CREATE RULE r AS ON UPDATE TO public.o DO ALSO INSERT INTO public.t VALUES (1);',
+        'potentially_breaking',
+      ],
+      [trigger('INSERT'), 'EXPLAIN INSERT INTO public.t VALUES (1);', 'additive'],
+      [trigger('INSERT'), 'EXPLAIN ANALYZE INSERT INTO public.t VALUES (1);', 'unknown'],
+      [
+        trigger('INSERT'),
+        'WITH n AS (INSERT INTO public.t VALUES (1)) UPDATE public.o SET a = 1;',
+        'unknown',
+      ],
+      [
+        'CREATE VIEW public.v AS SELECT public.f() AS a;',
+        'EXPLAIN SELECT a FROM public.v;',
+        'unknown',
+      ],
+      [
+        'CREATE VIEW public.v AS SELECT public.f() AS a;',
+        'CREATE MATERIALIZED VIEW public.m AS SELECT a FROM public.v WITH NO DATA;',
+        'additive',
+      ],
+      [
+        'CREATE MATERIALIZED VIEW public.m AS SELECT public.f() AS a WITH NO DATA;',
+        'REFRESH MATERIALIZED VIEW public.m;',
+        'unknown',
+      ],
+      [
+        "CREATE FUNCTION public.slug(v text) RETURNS text LANGUAGE sql AS 'SELECT 1';",
+        'INSERT INTO public.o SELECT t.slug FROM public.t;',
+        'additive',
+      ],
+      [g, 'INSERT INTO public.o SELECT (t).g FROM public.t;', 'unknown'],
+      ['CREATE POLICY p ON public.t WITH CHECK (public.f(a));', insert, 'unknown'],
+      [
+        'CREATE SCHEMA s CREATE TABLE t (a int) CREATE TRIGGER g AFTER INSERT ON s.t FOR EACH ROW EXECUTE FUNCTION public.f();',
+        'INSERT INTO s.t VALUES (1);',
+        'unknown',
+      ],
+      [trigger('INSERT'), 'ALTER TABLE public.o ADD COLUMN note text;', 'additive'],
+      [trigger('INSERT'), 'CREATE TABLE public.n AS SELECT a FROM public.o;', 'additive'],
+      [
+        `${g} ALTER FUNCTION public.g(public.t) RENAME TO h;`,
+        'INSERT INTO public.o SELECT t.h FROM public.t;',
+        'unknown',
+      ],
+      [g, 'INSERT INTO public.o SELECT g.a FROM public.t AS g;', 'additive'],
+      [
+        "CREATE FUNCTION public.a() RETURNS int LANGUAGE sql AS 'SELECT 1';",
+        'INSERT INTO public.o SELECT t.a FROM public.t;',
+        'additive',
+      ],
+      [trigger('INSERT'), insert, 'unknown'],
+      [trigger('UPDATE OR INSERT'), insert, 'unknown'],
+      [trigger('UPDATE'), insert, 'additive'],
+      [trigger('INSERT'), 'CREATE TABLE public.n (a int);', 'additive'],
+      ['CREATE TABLE public.t (id int, a int DEFAULT public.f());', insert, 'unknown'],
+      ['CREATE TABLE public.t (id int, a timestamptz DEFAULT now());', insert, 'additive'],
+      [
+        'CREATE VIEW public.v AS SELECT public.f() AS a;',
+        'CREATE TABLE public.n AS SELECT a FROM public.v;',
+        'unknown',
+      ],
+      [
+        'CREATE DOMAIN public.d AS int DEFAULT public.f();',
+        'ALTER TABLE public.t ADD COLUMN c public.d;',
+        'unknown',
+      ],
+      [
+        'CREATE SCHEMA s CREATE TABLE s.t (a int DEFAULT public.f());',
+        'INSERT INTO s.t VALUES (1);',
+        'unknown',
+      ],
+      [
+        "CREATE FUNCTION public.lower(int) RETURNS int LANGUAGE sql AS 'SELECT 1';",
+        'INSERT INTO public.t SELECT lower(1);',
+        'unknown',
+      ],
+      [
+        "CREATE FUNCTION public.g(public.t) RETURNS int LANGUAGE sql AS 'SELECT 1';",
+        'INSERT INTO public.o SELECT t.g FROM public.t;',
+        'unknown',
+      ],
+      [
+        "CREATE FUNCTION public.g(public.t) RETURNS int LANGUAGE sql AS 'SELECT 1';",
+        'INSERT INTO public.o SELECT t.a FROM public.t;',
+        'additive',
+      ],
+    ] as const) {
+      expect([before, statement, last(`${before} ${statement}`)]).toEqual([
+        before,
+        statement,
         compatibility,
       ])
     }
