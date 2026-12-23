@@ -325,9 +325,9 @@ in the new form, and a stop leaves exactly that behind:
 
 | What happened | Outcome | Way on |
 |---|---|---|
-| Locks refused before the statement of a piece ran | the run goes on: it waits 1, 2, 4 … 60 s and asks for a smaller range | none needed |
+| Locks refused before the statement of a piece ran, or in the second execution that checks it (the piece is taken back) | the run goes on: it waits 1, 2, 4 … 60 s and asks for a smaller range | none needed |
 | The database is busy (a session waits for a lock, a standby or the archive is behind, connections run out, pieces became slow); or at the start of a slice it does not answer, is suspended, or another session holds its schema lock | the run goes on after a wait; after 30 minutes without a piece it pauses itself | continue, or stop |
-| The statement of a piece failed, whatever the reason; it changes a row again when it runs twice; a deferred trigger failed; a guard changed | `partially_applied` at the last bound (`not_applied` when no piece had finished) | repair the cause, then a resume plan; or give it up |
+| The statement of a piece failed, whatever the reason; it changes a row again that the same piece has already changed; a deferred trigger failed; a guard changed | `partially_applied` at the last bound (`not_applied` when no piece had finished) | repair the cause, then a resume plan; or give it up |
 | A person stopped it, or a pause lasted more than 24 hours | `partially_applied` at the last bound (`not_applied` when no piece had finished) | a resume plan with its own approval, or give it up |
 | A person stopped it, or a pause lasted more than 24 hours, and for 5 minutes since the first try the database does not answer, is suspended, or another session holds its schema lock | `needs_attention`, outcome unknown | a resume plan when the database is there again; or release the operation |
 | It reached the largest number of pieces of one run (20,000; a very large table whose rows take long) | `partially_applied` at the last bound | a resume plan goes on from there |

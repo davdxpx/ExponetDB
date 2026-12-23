@@ -1,3 +1,4 @@
+import { TargetError } from './errors.ts'
 import type { PieceConstant, PieceForm } from './parser/pieces.ts'
 import type { CatalogReader, TargetSession } from './session.ts'
 import { ident, join, literal, qualified, sql, type TrustedSql } from './sql.ts'
@@ -170,6 +171,82 @@ export function executePiece(
     sql`EXECUTE exponetdb_pieces(${bound(t, lower)}, ${bound(t, upper)})`,
     timeoutMs,
   )
+}
+
+/**
+ * The rows of the range whose present version this transaction may have written, counted by the
+ * (sub)transaction that wrote it: a block that catches errors writes in one of its own, so the number
+ * of ours is not enough. The age alone also lets through rows whose writer is more than two billion
+ * transactions back. With `surely` a writer counts only while it is in progress: a visible row of such
+ * a writer can only be ours. The status is asked only for a number that has been given out, because
+ * PostgreSQL raises an error for any other. Our own are below that limit once a later subtransaction
+ * has ended.
+ */
+async function writtenHere(
+  reader: CatalogReader,
+  t: CutTable,
+  lower: string,
+  upper: string,
+  surely: boolean,
+): Promise<ReadonlyMap<string, string>> {
+  const ours = sql`WHERE CASE
+         WHEN w.id OPERATOR(pg_catalog.<) pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())
+         THEN pg_catalog.pg_xact_status(w.id) OPERATOR(pg_catalog.=) 'in progress'
+         ELSE false END`
+  const rows = await reader.query(
+    sql`SELECT w.writer::pg_catalog.text AS writer, w.rows::pg_catalog.text AS rows
+  FROM (SELECT g.writer, g.rows,
+               (pg_catalog.pg_current_xact_id()::pg_catalog.text::pg_catalog.int8
+                 OPERATOR(pg_catalog.-) pg_catalog.age(g.writer))::pg_catalog.text::pg_catalog.xid8 AS id
+          FROM (SELECT xmin AS writer, pg_catalog.count(*) AS rows FROM ONLY ${table(t)}
+                 WHERE ${range(t, lower, upper)} AND pg_catalog.age(xmin) OPERATOR(pg_catalog.<=) 0
+                 GROUP BY xmin) g) w
+ ${surely ? ours : sql``}`,
+  )
+  return new Map(rows.map((r) => [r.text('writer'), r.text('rows')]))
+}
+
+/** How long the second execution waits for a lock: below the time after which PostgreSQL looks for a deadlock. */
+const PROBE_LOCK_MS = 200
+
+/**
+ * Runs the prepared change a second time and takes that back: `changes_again` when it changed a row
+ * that this piece had already written. Rows that somebody else committed in between are none of those,
+ * and they stay as they were written, like every row that arrives behind a finished bound. `locked`
+ * when somebody else holds such a row: the caller takes the piece back and can try it again.
+ */
+export async function probePiece(
+  session: TargetSession,
+  t: CutTable,
+  lower: string,
+  upper: string,
+  timeoutMs: number,
+): Promise<'done' | 'changes_again' | 'locked'> {
+  const reader = session.reader()
+  await session.query(sql`SAVEPOINT exponetdb_probe`)
+  // The piece holds its rows while it waits here. The end of the savepoint takes the limit back.
+  await session.query(sql`SELECT pg_catalog.set_config('lock_timeout', $1, true)`, [
+    `${PROBE_LOCK_MS}ms`,
+  ])
+  let after: ReadonlyMap<string, string> | null = null
+  try {
+    if ((await executePiece(session, t, lower, upper, timeoutMs)) > 0) {
+      after = await writtenHere(reader, t, lower, upper, false)
+    }
+  } catch (error) {
+    if (error instanceof TargetError && ['55P03', '40P01'].includes(error.sqlstate ?? '')) {
+      return 'locked'
+    }
+    throw error
+  }
+  await session.query(sql`ROLLBACK TO SAVEPOINT exponetdb_probe`)
+  await session.query(sql`RELEASE SAVEPOINT exponetdb_probe`)
+  if (after === null) return 'done'
+  // A row that was written again has another writer now, so its first one has fewer.
+  for (const [writer, rows] of await writtenHere(reader, t, lower, upper, true)) {
+    if (after.get(writer) !== rows) return 'changes_again'
+  }
+  return 'done'
 }
 
 /**

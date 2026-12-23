@@ -255,6 +255,117 @@ describe('a data change in pieces', () => {
     expect(op).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
     expect((await state('busy')).old).toBe(0)
   })
+
+  it('is not stopped by rows that an application adds in the old form all the time', async () => {
+    // Keys at random: every new row can fall into the piece at work.
+    await table('old_app', 3000, 'ALTER TABLE old_app ADD COLUMN added boolean;', 'uuid')
+    const b = bundle('old_app', fill('old_app', 'uuid'))
+    const id = await start(b)
+    let running = true
+    let added = 0
+    const apps = [0, 1, 2].map(() =>
+      admin(async (c) => {
+        for (; running; added++) {
+          await c.query(
+            'INSERT INTO old_app (id, total, added) VALUES (gen_random_uuid(), 1, true)',
+          )
+          // Slower than the run, which would otherwise never come to its end key.
+          await new Promise((r) => setTimeout(r, 3))
+        }
+      }),
+    )
+    const op = await toEnd(id, { pace: { largest: 100 } }).finally(() => {
+      running = false
+    })
+    await Promise.all(apps)
+    // What stands behind a finished bound stays as the application wrote it, and the check finds it.
+    expect(op).toMatchObject({ applyOutcome: 'applied', verificationOutcome: 'failed' })
+    const left = await admin((c) =>
+      c.query(
+        `SELECT count(*) FILTER (WHERE added IS NULL AND (cents IS NULL OR touched <> 1))::int AS wrong,
+                count(*) FILTER (WHERE added AND cents IS NULL)::int AS stay,
+                count(*) FILTER (WHERE added AND cents IS NOT NULL)::int AS met,
+                max(touched)::int AS most FROM old_app`,
+      ),
+    )
+    expect(left.rows[0]).toMatchObject({ wrong: 0, most: 1 })
+    expect(left.rows[0].stay + left.rows[0].met).toBe(added)
+    expect(left.rows[0].met).toBeGreaterThan(0)
+  })
+
+  it('takes a piece back and tries it again when an application holds a row that is new', async () => {
+    await table('new_held', 1000, '', 'uuid')
+    const b = bundle('new_held', fill('new_held', 'uuid'))
+    const id = await start(b)
+    let free: Promise<unknown> = Promise.resolve()
+    const op = await toEnd(id, {
+      pace: { largest: 100 },
+      // The second execution of the first piece: the new row has the lowest key.
+      wrap: instead(
+        (text) => /^EXECUTE/.test(text),
+        2,
+        async (run) => {
+          let held = () => {}
+          const holds = new Promise<void>((r) => {
+            held = r
+          })
+          free = admin(async (c) => {
+            const key = `'00000000-0000-0000-0000-000000000001'`
+            await c.query(`INSERT INTO new_held (id, total) VALUES (${key}, 1)`)
+            await c.query('BEGIN')
+            await c.query(`UPDATE new_held SET total = 2 WHERE id = ${key}`)
+            held()
+            await new Promise((r) => setTimeout(r, 600))
+            await c.query('COMMIT')
+          })
+          await holds
+          return run()
+        },
+      ),
+    })
+    await free
+    expect(op).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
+    expect(await state('new_held')).toMatchObject({ rows: 1001, old: 0 })
+  })
+
+  it.each([
+    ['always', 'NEW.cents := NULL;', 1],
+    [
+      'for one row, in a block that catches errors',
+      'BEGIN IF OLD.total = 7 THEN NEW.cents := NULL; END IF; PERFORM 1 / 0; EXCEPTION WHEN division_by_zero THEN NEW.cents := CASE WHEN OLD.total = 7 THEN NULL ELSE NEW.cents END; END;',
+      2,
+    ],
+  ])(
+    'still finds a trigger that takes the change back beside such an application: %s',
+    async (_, undo, n) => {
+      const name = `old_undone_${n}`
+      await table(
+        name,
+        700,
+        `CREATE FUNCTION ${name}_undo() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ${undo} RETURN NEW; END $$;
+       CREATE TRIGGER z BEFORE UPDATE ON ${name} FOR EACH ROW EXECUTE FUNCTION ${name}_undo();`,
+        'uuid',
+      )
+      const b = bundle(name, fill(name, 'uuid'))
+      const id = await start(b)
+      let running = true
+      const app = admin(async (c) => {
+        while (running)
+          await c.query(`INSERT INTO ${name} (id, total) VALUES (gen_random_uuid(), 1)`)
+      })
+      const op = await toEnd(id, { pace: { largest: 100 } }).finally(() => {
+        running = false
+      })
+      await app
+      expect(['not_applied', 'partially_applied']).toContain(op.applyOutcome)
+      expect((await readProgress(w.h.worker, id))[0]).toMatchObject({
+        gate: { pieces: 'changed_again' },
+      })
+      if (op.applyOutcome !== 'not_applied') {
+        expect(await givenUp(idOf(b))).toMatchObject({ state: 'succeeded' })
+      }
+    },
+  )
 })
 
 describe('a run that is cut off', () => {

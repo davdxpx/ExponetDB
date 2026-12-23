@@ -65,8 +65,11 @@ Two things together keep a row from being changed twice or left out:
 - **The bounds.** Every row that is committed when the run starts, and keeps its key, lies
   in exactly one piece.
 - **A second execution changes nothing.** In every piece of an `UPDATE` the engine executes the statement twice
-  with the same bounds, in the same transaction. The second time must change no row;
-  otherwise the piece is rolled back and the run stops. This is
+  with the same bounds, in the same transaction. The second time must change no row that this piece has already written;
+  otherwise the piece is rolled back and the run stops. The second execution itself is always taken back (a savepoint):
+  a row that somebody else committed between the two is no fault, and it stays as it was written, like every row that
+  arrives behind a finished bound. The two are told apart by the transaction that wrote a row, not by a number of rows. With
+  keys at random (`uuid`) and an application that still writes the old form this is the normal case. The check is
   measured, not guessed from the text: it finds a rounding column type, a trigger that resets the tested column,
   and a result that stays null. So a piece can run again without harm, also when a
   migration was given up and is planned anew, and a row that the application already wrote in the
@@ -77,9 +80,6 @@ forms: `column IS NULL`, or `column IS DISTINCT FROM <constant>` with the
 same constant in `SET`, for a column that the statement sets.
 `SET price = price * 100` without one is refused at planning. Rows for which the new value is null
 are left out by the statement itself (`AND total IS NOT NULL`).
-
-When the condition reads another table, a row can come to meet it between the two executions. The run
-then stops, although nothing is wrong; the plan says so for such a statement.
 
 A `DELETE` is executed once per piece: a row that is gone cannot be deleted twice. It needs a condition beside the bounds. It removes the rows that meet
 the condition **when their piece runs**, also ones that came to meet it after
@@ -134,7 +134,8 @@ It has the same protection as a transactional migration (`runTransactional`):
    the range that the test selects (`FOR UPDATE` for a `DELETE`, and when a column that is set belongs to a unique index).
    Refused means: somebody else is working there. Nothing of `up.sql` has run;
    the transaction ends and the run waits (§6);
-   then `EXECUTE exponetdb_pieces(lower, upper)`, for an `UPDATE` twice (§2);
+   then `EXECUTE exponetdb_pieces(lower, upper)`, for an `UPDATE` twice (§2; when somebody else holds a row that only
+   the second one meets, the piece is taken back and tried again, as for refused locks);
 3. deferred triggers and constraints run now, still as the execution role, and
    the engine and ledger guards are read again;
 4. back to the migrator, one event with the new bound and the number of rows;
@@ -259,13 +260,18 @@ smallest size it grows as long as the next piece should take less than 2 s; only
 Only when a piece takes more than 2 s does it go below the 50, down to one row: the next one could otherwise reach
 the time limit. After each piece the
 run rests at least as long as the piece took. A piece has a lock timeout of 1 s
-for each wait and a statement timeout of 5 s for each of its statements; the timeouts of the bundle do not
+for each wait (200 ms in the second execution) and a statement timeout of 5 s for each of its statements; the timeouts of the bundle do not
 count for it. What happens
 when a piece does not go through depends on how far it came:
 
 - **The locks were refused.** Nothing of the reviewed statement has run. The run waits 1, 2, 4 … up to 60
   seconds, looks at the measurements again and asks for the locks of a smaller range. That is waiting for a start.
-- **The statement itself failed** after it had its locks, whatever the reason: a timeout, a deadlock, a serialization conflict (each
+- **The second execution did not get a lock**, or met a deadlock, because somebody else holds a row that was added
+  or changed after the piece took its locks, or one that a trigger or a foreign key needs for it. It waits at most 200 ms for a lock, because the piece holds its rows meanwhile. The
+  reviewed statement has not failed; the engine's own check could not be finished. The piece is rolled back and tried
+  again like one whose locks were refused.
+- **The statement itself failed** after it had its locks, whatever the reason, or the second
+  execution failed for another reason than a lock or a deadlock: a timeout, a deadlock, a serialization conflict (each
   is possible through a foreign key, a unique index or a trigger), or an error of its own. PostgreSQL has
   rolled the piece back. **The run ends at the last bound as `partially_applied`** and says why. Nothing is
   executed again by itself, and "continue" is not offered: going on is a new, planned operation with its own
