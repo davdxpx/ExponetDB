@@ -390,6 +390,19 @@ running and a paused run; a target restored to an earlier point in the
 middle of a run. One run over several million rows, with the waiting times of a
 second client measured with and without the brake.
 
+[OBSERVED] That run, 2026-12-23, PostgreSQL 17 in a small container, 3,000,000 rows, two clients that each change
+one random row again and again:
+
+| Beside them | It took | 99 % of their writes took at most | The slowest |
+|---|---|---|---|
+| nothing | | 3 ms | 40 ms |
+| one `UPDATE` of all rows | 11 s | 10.9 s | 10.9 s |
+| the run in pieces without its brake and its rests | 24 s | 8 ms | 133 ms |
+| the run in pieces | 44 s | 5 ms | 236 ms |
+
+Every row was changed exactly once, in 315 events. No standby and no archiving took part. The slowest single writes of the two
+runs in pieces do not differ in a way that one run each could show.
+
 ## Pieces of work
 
 1. The form, the refusals and the plan (no execution).
