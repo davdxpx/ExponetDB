@@ -494,6 +494,16 @@ export interface GatewayIdentity {
 }
 
 /**
+ * Whether the gateway needs a new identity now: a day of the current one has passed, or it is not
+ * valid yet. The second happens when it was minted while the clock was ahead, for example at the
+ * start of a host before its time was synchronized; every agent refuses it until then.
+ */
+export function gatewayIdentityDue(identity: GatewayIdentity, nowMs: number): boolean {
+  const left = identity.notAfter.getTime() - nowMs
+  return left <= (GATEWAY_CERTIFICATE_HOURS - 24) * HOUR || left > GATEWAY_CERTIFICATE_HOURS * HOUR
+}
+
+/**
  * A fresh TLS identity for the gateway listener: a new key in memory and a
  * certificate from the server CA for the configured server name. Never
  * stored; minted at start and again before it expires.

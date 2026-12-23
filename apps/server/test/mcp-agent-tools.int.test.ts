@@ -781,8 +781,115 @@ describe('a unique index on rows with duplicates', () => {
     await onStaging('DELETE FROM public.accounts WHERE id = 9002')
     const cleaned = await resume(true)
     expect(cleaned.isError, cleaned.content[0]?.text.slice(0, 900)).toBeUndefined()
+    expect(cleaned.content[0]?.text).toContain(
+      `It finishes migration ${id} from statement 0 (counted from 0) of 1. First it drops the INVALID index`,
+    )
     const done = await run(cleaned.structuredContent?.['id'])
     expect(done.structuredContent).toMatchObject({ state: 'succeeded' })
     expect(done.content[0]?.text.split('\n')[0]).not.toContain('Applied is not verified')
+  })
+
+  it('gives the migration up when the rows are right as they are', async () => {
+    const onStaging = (sql: string) => runAsSuperuser(serverFor(17), w.ids.stagingDatabase, [sql])
+    await onStaging(
+      "INSERT INTO public.accounts (id, note) VALUES (9101, 'same-1'), (9102, 'same-2')",
+    )
+    const id = newUlid(Date.now())
+    const made = bundle({
+      id,
+      name: 'accounts-note-unique',
+      up: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS accounts_note_unique ON public.accounts (left(note, 4));\n',
+      verify:
+        "-- check: the index is valid\nSELECT indisvalid AS ok FROM pg_catalog.pg_index WHERE indexrelid = to_regclass('public.accounts_note_unique');\n",
+    })
+    const yaml = made.files['migration.yaml']
+      .replace('transactional: true', 'transactional: false')
+      .replace(
+        'declared: additive',
+        'declared: potentially_breaking\n  notes: "A second account with the same note is refused from now on."',
+      )
+    const planned = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [{ ...made, files: { ...made.files, 'migration.yaml': yaml } }],
+      defaults: DEFAULTS,
+    })
+    const run = async (planId: unknown) => {
+      const applied = await agent.call('plan_apply', { planId })
+      expect(applied.isError, applied.content[0]?.text.slice(0, 600)).toBeUndefined()
+      const operationId = applied.structuredContent?.['id']
+      // Which migration it is about is known before it starts.
+      expect((await agent.call('operation_get', { operationId })).structuredContent).toMatchObject({
+        migrations: [{ migrationId: id, applyOutcome: 'not_started' }],
+      })
+      await w.drive()
+      return agent.call('operation_get', { operationId })
+    }
+    const stopped = await run(planned.structuredContent?.['id'])
+    expect(stopped.structuredContent).toMatchObject({ applyOutcome: 'partially_applied' })
+
+    const giveUp = (more: Record<string, unknown> = {}) =>
+      agent.call('migration_resume_plan', {
+        target: w.ids.stagingTarget,
+        migrationId: id,
+        giveUp: true,
+        ...more,
+      })
+    expect((await giveUp({ cleanup: true })).content[0]?.text).toMatch(
+      /^Refused: VALIDATION_FAILED/,
+    )
+    const kept = await giveUp({ cleanup: false })
+    expect(kept.content[0]?.text).toContain('an INVALID index stays and is named in the plan')
+    const plan = await giveUp()
+    expect(plan.isError, plan.content[0]?.text.slice(0, 900)).toBeUndefined()
+    expect(plan.structuredContent).toMatchObject({ kind: 'migration.give_up' })
+    expect(plan.content[0]?.text).toContain(
+      `It ends migration ${id} without completing it: it stays not applied, 0 finished statement(s) stay, the INVALID index it left is dropped.`,
+    )
+    const done = await run(plan.structuredContent?.['id'])
+    expect(done.structuredContent).toMatchObject({
+      state: 'succeeded',
+      migrations: [{ migrationId: id, applyOutcome: 'not_applied' }],
+      resolution: {
+        kind: 'none',
+        reason: expect.stringContaining('the INVALID index it left is dropped'),
+      },
+    })
+
+    expect(done.content[0]?.text.split('\n')[1]).toMatch(
+      /^The migration is given up .* not applied/,
+    )
+    // The target takes the next migration, and the one given up is only pending.
+    const next = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(newUlid(Date.now() + 1), 'after_giving_up_col')],
+      defaults: DEFAULTS,
+    })
+    expect(next.isError, next.content[0]?.text.slice(0, 900)).toBeUndefined()
+    const status = await agent.call('migration_status', { target: w.ids.stagingTarget })
+    expect(status.content[0]?.text).not.toContain('is not finished')
+    const operationId = done.structuredContent?.['id']
+    expect(status.structuredContent?.['pending']).toContainEqual(
+      expect.objectContaining({
+        migrationId: id,
+        givenUp: { at: expect.any(String), operationId },
+      }),
+    )
+    expect(status.content[0]?.text).toContain(`Given up after it stopped part-way: ${id} (`)
+    // The same migration again, under its id; this time its index is left where it is.
+    const replanned = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [{ ...made, files: { ...made.files, 'migration.yaml': yaml } }],
+      defaults: DEFAULTS,
+    })
+    expect(replanned.isError, replanned.content[0]?.text.slice(0, 900)).toBeUndefined()
+    const twice = await run(replanned.structuredContent?.['id'])
+    expect(twice.structuredContent).toMatchObject({ applyOutcome: 'partially_applied' })
+    const left = await run((await giveUp({ cleanup: false })).structuredContent?.['id'])
+    expect(left.structuredContent).toMatchObject({
+      state: 'succeeded',
+      resolution: { kind: 'none', reason: expect.stringContaining('an INVALID index stays') },
+    })
+    await onStaging('DROP INDEX public.accounts_note_unique')
+    await onStaging('DELETE FROM public.accounts WHERE id IN (9101, 9102)')
   })
 })

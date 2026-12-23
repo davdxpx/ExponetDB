@@ -1,6 +1,8 @@
 import { type LedgerRow, ledgerStateHash } from '@exponetdb/migrations/format'
 import {
   type CatalogReader,
+  type CommittedSchema,
+  committedSchema,
   type IdentityMarker,
   installedExtensions,
   type LedgerMeta,
@@ -8,13 +10,22 @@ import {
   markerWithin,
   provenNotNullColumns,
   type RelationSize,
+  RowShapeError,
   readLedgerMeta,
   readLedgerRows,
+  relationLinks,
   relationSizes,
   snapshotWithin,
   sql,
-  type TargetError,
+  TargetError,
 } from '@exponetdb/postgres'
+import type { RelationLinks, StoredCodeCatalog } from '@exponetdb/postgres/parser'
+import {
+  type Connector,
+  type OpenedSession,
+  RegistryError,
+  type TargetRecord,
+} from '@exponetdb/registry'
 import { MigrationError } from './errors.ts'
 
 /**
@@ -30,12 +41,16 @@ export interface TargetState {
   readonly meta: LedgerMeta
   readonly ledger: readonly LedgerRecord[]
   readonly ledgerStateHash: string
+  /** The event that last gave up a migration here ({@link lastGivenUp}). */
+  readonly givenUpSeq: string | null
   readonly fingerprint: string
   readonly snapshotComplete: boolean
   readonly extensions: Readonly<Record<string, string>>
   readonly relations: ReadonlyMap<string, RelationSize>
   /** `schema.table.column` with a validated CHECK (column IS NOT NULL) (VC-030). */
   readonly provenNotNull: ReadonlySet<string>
+  /** What a statement locks beside what it names; null when not read, or too much to read. */
+  readonly links: RelationLinks | null
   readonly systemIdentifier: string
   readonly databaseOid: string
   readonly serverVersionNum: number
@@ -142,16 +157,19 @@ export async function readTargetState(
   const extensions = await installedExtensions(tx)
   const relations = options.sizes === false ? new Map() : await relationSizes(tx)
   const provenNotNull = options.sizes === false ? new Set<string>() : await provenNotNullColumns(tx)
+  const links = options.sizes === false ? null : await relationLinks(tx)
   return {
     marker: marker.marker,
     meta,
     ledger,
     ledgerStateHash: ledgerHashOf(ledger, meta.baselineId),
+    givenUpSeq: await lastGivenUp(tx),
     fingerprint: snapshot.fingerprint,
     snapshotComplete: snapshot.complete,
     extensions,
     relations,
     provenNotNull,
+    links,
     systemIdentifier: tx.facts.systemIdentifier,
     databaseOid: tx.facts.databaseOid,
     serverVersionNum: tx.facts.serverVersionNum,
@@ -203,11 +221,13 @@ export async function readObservedState(
   return {
     ledger: [],
     ledgerStateHash: ledgerHashOf([], null),
+    givenUpSeq: null,
     fingerprint: snapshot.fingerprint,
     snapshotComplete: snapshot.complete,
     extensions: await installedExtensions(tx),
     relations: await relationSizes(tx),
     provenNotNull: await provenNotNullColumns(tx),
+    links: await relationLinks(tx),
     systemIdentifier: tx.facts.systemIdentifier,
     databaseOid: tx.facts.databaseOid,
     serverVersionNum: tx.facts.serverVersionNum,
@@ -216,9 +236,52 @@ export async function readObservedState(
   }
 }
 
+/**
+ * The schema of a target as other sessions see it (planning-and-apply.md §4.3), on a session of its
+ * own at the address the migration's session has. A standby behind that address would answer from
+ * the past, so it is refused.
+ */
+export async function schemaOfOthers(
+  connector: Connector,
+  target: TargetRecord,
+  /** The migration's own session: the same server must answer. */
+  writer: Pick<OpenedSession, 'session' | 'endpoint'>,
+  operationId: string,
+  scope: ManagedScope,
+): Promise<CommittedSchema> {
+  const { session } = await connector.forTarget(target, 'observer', operationId, {
+    endpointId: writer.endpoint.endpointId,
+  })
+  try {
+    const recovery = await session.readOnly((tx) => tx.query(RECOVERY))
+    if (
+      recovery[0]?.bool('in_recovery') !== false ||
+      session.facts.databaseOid !== writer.session.facts.databaseOid
+    ) {
+      throw new MigrationError('TARGET_IDENTITY_MISMATCH')
+    }
+    return await committedSchema(session, scope, { statementTimeoutMs: 30_000 })
+  } finally {
+    await session.close()
+  }
+}
+
 /** A driver error of a target read, as the engine reports it (never the driver's text). */
 export function targetRefusal(error: unknown): MigrationError | TargetError | unknown {
   return error
+}
+
+const LAST_GIVEN_UP = sql`SELECT max(e.event_seq)::text AS seq FROM exponetdb.migration_events e
+ WHERE e.event = 'ledger_reconciled' AND e.detail ->> 'resolution' = 'given_up'`
+
+/**
+ * The event that last gave up a migration on the target, or null. What the migration had done to
+ * the rows shows neither in the ledger nor in the fingerprint, so a plan from before it is void.
+ */
+export async function lastGivenUp(
+  tx: Parameters<typeof readLedgerRows>[0],
+): Promise<string | null> {
+  return (await tx.query(LAST_GIVEN_UP))[0]?.textOrNull('seq') ?? null
 }
 
 const INCOMPLETE_NONTX = sql`SELECT DISTINCT e.migration_id FROM exponetdb.migration_events e
@@ -233,4 +296,59 @@ export async function incompleteStarts(
   tx: Parameters<typeof readLedgerRows>[0],
 ): Promise<string[]> {
   return (await tx.query(INCOMPLETE_NONTX)).map((r) => r.text('migration_id'))
+}
+
+/**
+ * A later start hides it, unless the engine closed that start itself because nothing of it took
+ * effect: then what the given-up attempt left is still there, and often the reason.
+ */
+const GIVEN_UP_STARTS = sql`SELECT DISTINCT ON (e.migration_id) e.migration_id, e.operation_id,
+       to_char(e.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
+  FROM exponetdb.migration_events e
+ WHERE e.event = 'ledger_reconciled' AND e.detail ->> 'resolution' = 'given_up'
+   AND NOT EXISTS (SELECT 1 FROM exponetdb.migration_events s
+                    WHERE s.migration_id = e.migration_id AND s.event = 'nontx_started'
+                      AND s.event_seq > e.event_seq
+                      AND (SELECT r.detail ->> 'resolution' FROM exponetdb.migration_events r
+                            WHERE r.migration_id = s.migration_id AND r.event = 'ledger_reconciled'
+                              AND r.event_seq > s.event_seq
+                            ORDER BY r.event_seq LIMIT 1) IS DISTINCT FROM 'not_applied')
+ ORDER BY e.migration_id, e.event_seq DESC`
+
+/** The ledger is data of the target: an id of another shape would fail the whole answer. */
+export const operationIdOrNull = (id: string): string | null =>
+  /^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(id) ? id : null
+
+/** The migrations of a target that were given up and not started again since, and by what. */
+export async function givenUpStarts(
+  tx: Parameters<typeof readLedgerRows>[0],
+): Promise<ReadonlyMap<string, { readonly operationId: string | null; readonly at: string }>> {
+  return new Map(
+    (await tx.query(GIVEN_UP_STARTS)).map((r) => [
+      r.text('migration_id'),
+      { operationId: operationIdOrNull(r.text('operation_id')), at: r.text('at') },
+    ]),
+  )
+}
+
+/**
+ * The code the target keeps, where a failed read must not stand in the way: a rollback or a resume
+ * nobody can plan would be worse than one whose effect counts as unknown.
+ */
+export async function codeOrNull(
+  read: () => Promise<StoredCodeCatalog>,
+): Promise<StoredCodeCatalog | null> {
+  try {
+    return await read()
+  } catch (error) {
+    if (
+      error instanceof TargetError ||
+      error instanceof RegistryError ||
+      error instanceof MigrationError ||
+      error instanceof RowShapeError
+    ) {
+      return null
+    }
+    throw error
+  }
 }

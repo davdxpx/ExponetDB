@@ -1275,6 +1275,16 @@ describe('backups through REST, the worker and a simulated node', () => {
       pointInTime: '2020-01-01T00:00:00Z',
     })
     expect(JSON.stringify(early2020.content)).toContain('point_in_time_outside_window')
+    // The refusal names what can be reached, and the backup list says the same.
+    const { window } = preview.body
+    expect(outside.body.details.window).toEqual(window)
+    expect(early2020.content[0]?.text).toContain(`${window.from} to ${window.to}`)
+    const listed = await mcp.call('backups_list', { cluster: targetId })
+    expect(listed.structuredContent?.['repositories']).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: repositoryId, recoverable: window })]),
+    )
+    const explained = await mcp.call('plan_explain', { planId })
+    expect(JSON.stringify(explained.content)).toContain('EXPONETDB_RESTORE_EXECUTION=all')
 
     // WAL missing after the backup: no copy to describe at that time; the latest point stays open.
     const gap = (...marks: string[]) =>

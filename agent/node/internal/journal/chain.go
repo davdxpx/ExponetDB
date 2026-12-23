@@ -6,6 +6,7 @@
 package journal
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -223,6 +224,39 @@ func (c *chain) pass() {
 	}
 }
 
+// eachLine calls visit for each complete line of the first size bytes of f,
+// one at a time (a journal of 64 MiB is never in memory as a whole), and
+// returns the length of the complete lines. A line is valid only during the
+// call; one that is too long is cut, but still longer than maxRecordBytes.
+func eachLine(f io.ReaderAt, size int64, visit func(line []byte) error) (int64, error) {
+	r := bufio.NewReaderSize(io.NewSectionReader(f, 0, size), maxRecordBytes+2)
+	var whole int64
+	for {
+		line, err := r.ReadSlice('\n')
+		n := int64(len(line))
+		if errors.Is(err, bufio.ErrBufferFull) {
+			// The rest up to the newline, if there is one: without it, this is
+			// a torn final write of any length.
+			for errors.Is(err, bufio.ErrBufferFull) {
+				var rest []byte
+				rest, err = r.ReadSlice('\n')
+				n += int64(len(rest))
+			}
+			line = make([]byte, maxRecordBytes+2)
+		}
+		if errors.Is(err, io.EOF) {
+			return whole, nil
+		}
+		if err != nil {
+			return whole, err
+		}
+		if err := visit(line[:len(line)-1]); err != nil {
+			return whole, err
+		}
+		whole += n
+	}
+}
+
 func (c *chain) replay(visit func(canon.Object) error) error {
 	info, err := c.f.Stat()
 	if err != nil {
@@ -231,28 +265,7 @@ func (c *chain) replay(visit func(canon.Object) error) error {
 	if info.Size() > maxFileBytes {
 		return fmt.Errorf("%w: %s is larger than %d bytes", ErrCorrupt, c.path, maxFileBytes)
 	}
-	data, err := io.ReadAll(io.NewSectionReader(c.f, 0, info.Size()))
-	if err != nil {
-		return err
-	}
-	if cut := bytes.LastIndexByte(data, '\n') + 1; cut < len(data) {
-		// A torn final write: cut it off durably before appending anything
-		// (a reader only ignores it).
-		if !c.readOnly {
-			if err := c.f.Truncate(int64(cut)); err != nil {
-				return err
-			}
-			if err := syncRecord(c.f); err != nil {
-				return err
-			}
-		}
-		data = data[:cut]
-	}
-	size := int64(len(data))
-	for len(data) > 0 {
-		end := bytes.IndexByte(data, '\n')
-		line := data[:end]
-		data = data[end+1:]
+	size, err := eachLine(c.f, info.Size(), func(line []byte) error {
 		record, err := c.check(line)
 		if err != nil {
 			return fmt.Errorf("%w: %s record %d: %v", ErrCorrupt, c.path, c.seq+1, err)
@@ -261,6 +274,20 @@ func (c *chain) replay(visit func(canon.Object) error) error {
 			if err := visit(record); err != nil {
 				return fmt.Errorf("%w: %s record %d: %v", ErrCorrupt, c.path, c.seq, err)
 			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if size < info.Size() && !c.readOnly {
+		// A torn final write: cut it off durably before appending anything
+		// (a reader only ignores it).
+		if err := c.f.Truncate(size); err != nil {
+			return err
+		}
+		if err := syncRecord(c.f); err != nil {
+			return err
 		}
 	}
 	c.size = size
@@ -354,64 +381,37 @@ func (c *chain) append(fields canon.Object) (canon.Object, error) {
 	return record, nil
 }
 
-// rewrite replaces the file with a checkpoint followed by the kept records,
-// re-chained, atomically and durably: the new content goes to a temporary
-// file in the same directory and is synced, rename(2) replaces the file in
-// one step, and the directory is synced (fsutil.WriteAtomic). The path is
-// never unlinked first, so a crash leaves the old or the new file under its
-// name, never none (which would read as lost replay state); a temporary file
-// a crash leaves behind is ignored. When the replacement fails before the
-// rename (no room for the new file), the old file is untouched and stays in
-// use.
-func (c *chain) rewrite(keep []canon.Object, at string) error {
+// rewrite replaces the file with a checkpoint followed by the records keep
+// accepts, re-chained, atomically and durably: the new content goes to a
+// temporary file in the same directory and is synced, rename(2) replaces the
+// file in one step, and the directory is synced (fsutil.WriteAtomicFrom). The
+// path is never unlinked first, so a crash leaves the old or the new file
+// under its name, never none (which would read as lost replay state); a
+// temporary file a crash leaves behind is ignored. When the replacement fails
+// before the rename (no room for the new file), the old file is untouched and
+// stays in use. The records go from file to file one at a time; each is
+// checked against the chain again, so damage since the last open is found
+// here and never chained anew.
+func (c *chain) rewrite(keep func(canon.Object) bool, at string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.broken != nil {
 		return c.broken
 	}
-	var buf bytes.Buffer
-	seq, last := int64(0), c.last
-	add := func(fields canon.Object, prev string) error {
-		seq++
-		record := append(canon.Object{
-			{Name: "seq", Value: canon.Number(seq)},
-			{Name: "prev", Value: canon.String(prev)},
-		}, fields...)
-		hash, err := recordHash(record)
-		if err != nil {
-			return err
-		}
-		line, err := canon.Canonicalize(append(record, canon.Member{Name: "hash", Value: canon.String(hash)}))
-		if err != nil {
-			return err
-		}
-		buf.Write(line)
-		buf.WriteByte('\n')
-		last = hash
-		return nil
-	}
-	if err := add(canon.Object{
-		{Name: "kind", Value: canon.String(kindCheckpoint)},
-		{Name: "at", Value: canon.String(at)},
-		{Name: "droppedThrough", Value: canon.String(strconv.FormatInt(c.seq, 10))},
-	}, c.last); err != nil {
-		return err
-	}
-	for _, r := range keep {
-		fields := without(without(without(r, "hash"), "prev"), "seq")
-		if err := add(fields, last); err != nil {
-			return err
-		}
-	}
-	size := int64(buf.Len())
-	if size > maxFileBytes {
-		// Too little was dropped: the checkpoint would push the file past
-		// its limit, and the next open would refuse it as corrupt. The file
-		// stays as it is.
-		return ErrFull
-	}
-	if err := replaceFile(c.path, &buf, 0o600); err != nil {
-		if c.inPlace() {
+	next := &rechained{from: c, keep: keep, at: at}
+	err := replaceFile(c.path, next.copyTo, 0o600)
+	seq, last, size := next.seq, next.last, next.size
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrFull):
+			// Too little was dropped: the checkpoint would push the file past
+			// its limit, and the next open would refuse it as corrupt. The
+			// file stays as it is.
+			return ErrFull
+		case errors.Is(err, ErrCorrupt):
+			c.broken = err
+			return c.broken
+		case c.inPlace():
 			return fmt.Errorf("journal: compaction: %w", err)
 		}
 		// The new file is under the name, its directory entry perhaps not on
@@ -435,6 +435,77 @@ func (c *chain) rewrite(keep []canon.Object, at string) error {
 	_ = c.f.Close()
 	c.f, c.seq, c.last, c.size = f, seq, last, size
 	return nil
+}
+
+// rechained writes a chain's kept records behind a checkpoint, as a chain of
+// their own; seq, last and size are those of the new file afterwards.
+type rechained struct {
+	from *chain
+	keep func(canon.Object) bool
+	at   string
+	w    *bufio.Writer
+	seq  int64
+	last string
+	size int64
+}
+
+func (r *rechained) copyTo(w io.Writer) error {
+	c := r.from
+	r.w, r.seq, r.last, r.size = bufio.NewWriterSize(w, 256*1024), 0, c.last, 0
+	if err := r.add(canon.Object{
+		{Name: "kind", Value: canon.String(kindCheckpoint)},
+		{Name: "at", Value: canon.String(r.at)},
+		{Name: "droppedThrough", Value: canon.String(strconv.FormatInt(c.seq, 10))},
+	}); err != nil {
+		return err
+	}
+	old := &chain{last: genesis}
+	size, err := eachLine(c.f, c.size, func(line []byte) error {
+		record, err := old.check(line)
+		if err != nil {
+			return fmt.Errorf("%w: %s record %d: %v", ErrCorrupt, c.path, old.seq+1, err)
+		}
+		if member(record, "kind") == kindCheckpoint || !r.keep(record) {
+			return nil
+		}
+		return r.add(without(without(without(record, "hash"), "prev"), "seq"))
+	})
+	if err != nil {
+		return err
+	}
+	if size != c.size || old.seq != c.seq || old.last != c.last {
+		return fmt.Errorf("%w: %s no longer holds its last acknowledged record", ErrCorrupt, c.path)
+	}
+	return r.w.Flush()
+}
+
+func (r *rechained) add(fields canon.Object) error {
+	r.seq++
+	record := append(canon.Object{
+		{Name: "seq", Value: canon.Number(r.seq)},
+		{Name: "prev", Value: canon.String(r.last)},
+	}, fields...)
+	hash, err := recordHash(record)
+	if err != nil {
+		return err
+	}
+	line, err := canon.Canonicalize(append(record, canon.Member{Name: "hash", Value: canon.String(hash)}))
+	if err != nil {
+		return err
+	}
+	r.last = hash
+	if r.size += int64(len(line)) + 1; r.size > maxFileBytes {
+		return ErrFull
+	}
+	_, err = r.w.Write(append(line, '\n'))
+	return err
+}
+
+// full reports whether the file has no room for one more large record.
+func (c *chain) full() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.broken == nil && c.size > maxFileBytes-maxRecordBytes
 }
 
 // inPlace reports whether the open file is still the one under the path.
@@ -513,5 +584,8 @@ func copyAnew(path string) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	return replaceFile(path, f, 0o600)
+	return replaceFile(path, func(w io.Writer) error {
+		_, err := io.Copy(w, f)
+		return err
+	}, 0o600)
 }

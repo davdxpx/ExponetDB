@@ -468,6 +468,12 @@ function OperationView({
         verificationOutcome={operation.verificationOutcome}
         operationState={operation.state}
       />
+      {operation.kind === 'migration.give_up' && operation.state === 'succeeded' ? (
+        // "Applied" above is about giving up; the migration itself is not applied.
+        <p role="note" className="m-0 text-sm" data-given-up="">
+          {t('changes.operation.givenUp')}
+        </p>
+      ) : null}
       {attention ? (
         <NeedsAttentionNote
           attention={{ nextAction: nextActionText(operation.nextAction), retryable }}

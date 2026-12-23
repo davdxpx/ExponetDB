@@ -105,6 +105,13 @@ in the same state staging was". **[DECIDED]** The plan therefore also reports
   production has, such as a hotfix). Rule `migration.fingerprint-lineage`
   puts the ids in its message; when both lists are empty it says the
   difference is outside the ledgers (drift). At most 32 ids per list.
+  **[DECIDED]** (2026-12-23) `facts.lineageDifference.openDrift` holds the
+  open drift findings of that moment: the number on production with its first
+  five objects, and the number on the evidence target (without names: who sees
+  a production plan need not see that target). The rule's message says them.
+  They are as old as the last drift check, and the message says so; when
+  neither list has an id and no finding is open, the plan advises a check. The
+  message shortens long lists; the facts hold up to 32 ids of each.
   The approval requirement is unchanged.
 
 **[OBSERVED]** REOSA's staging and production already differ structurally

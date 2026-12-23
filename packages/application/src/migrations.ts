@@ -41,6 +41,7 @@ import {
   planImportAnalysis,
   planLedgerReconcile,
   planMigrationApply,
+  planMigrationGiveUp,
   planMigrationResume,
   planMigrationRollback,
   planMigrationVerify,
@@ -485,6 +486,8 @@ export class MigrationUseCases {
    * `migration.resume.plan`: an explicit plan that continues a non-transactional
    * bundle that stopped part-way (event log and catalog readback bound; an
    * INVALID concurrent index only with `cleanup`), applied through `plan.apply`.
+   * With `giveUp` the plan ends the migration instead (`migration.give_up`);
+   * `cleanup: false` then leaves the INVALID index where it is.
    */
   async planResume(
     caller: CallerLike,
@@ -492,10 +495,24 @@ export class MigrationUseCases {
     migrationId: string,
     request: {
       readonly cleanup?: boolean | undefined
+      readonly giveUp?: boolean | undefined
       readonly breakGlassGrantId?: string | undefined
     },
     idem?: Idempotency,
   ): Promise<PlanView> {
+    const giveUp = request.giveUp === true
+    if (giveUp && (request.cleanup === true || request.breakGlassGrantId !== undefined)) {
+      throw new RegistryError('VALIDATION_FAILED', {
+        errors: [
+          {
+            path: 'giveUp',
+            code: 'custom',
+            message:
+              'giveUp drops the invalid index by itself (cleanup: false keeps it), and it takes no break-glass grant',
+          },
+        ],
+      })
+    }
     const target = await this.#target('migration.resume.plan', caller, ref)
     return this.#h.plan(
       caller,
@@ -503,7 +520,11 @@ export class MigrationUseCases {
       idem,
       async () => ({ kind: 'target', targetId: target.targetId }),
       (tx, actor) =>
-        planMigrationResume(tx, this.#context(), actor, target.targetId, migrationId, request),
+        giveUp
+          ? planMigrationGiveUp(tx, this.#context(), actor, target.targetId, migrationId, {
+              keepIndex: request.cleanup === false,
+            })
+          : planMigrationResume(tx, this.#context(), actor, target.targetId, migrationId, request),
     )
   }
 
