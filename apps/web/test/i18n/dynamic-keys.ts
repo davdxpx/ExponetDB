@@ -187,9 +187,9 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason: 'a key looked up in a literal key map of this module (ACTIONS)',
   },
   'src/features/target-overview/answer.tsx': {
-    calls: 2,
+    calls: 3,
     reason:
-      'the key of the answer, one of the literals of this module (BY_STATE, answerOf), and the key of a condition from conditionKey',
+      'the key of the answer and of the backup line, literals of this module (BY_STATE, answerOf, PROTECTION_TEXT), and the key of a condition from conditionKey',
   },
   'src/features/target-overview/health-block.tsx': {
     calls: 1,

@@ -100,12 +100,15 @@ describe('read tools answer what their REST route answers', () => {
 
     const health = await reader.call('target_health', { target: t })
     // The REST route also carries the REST-only `capacity` (Wave 8 completion, measured by the
-    // sampler on this real server); the tool answers everything else exactly as the route does
-    // and keeps the announced shape, without it.
-    const { capacity, ...restHealth } = (await w.rest(cli, 'GET', `/api/v1/targets/${t}/health`))
-      .body
+    // sampler on this real server) and `missing`; the tool answers everything else exactly as the
+    // route does and keeps the announced shape, without them.
+    const { capacity, missing, ...restHealth } = (
+      await w.rest(cli, 'GET', `/api/v1/targets/${t}/health`)
+    ).body
     expect(health.structuredContent).toEqual(restHealth)
     expect(health.structuredContent).not.toHaveProperty('capacity')
+    expect(health.structuredContent).not.toHaveProperty('missing')
+    expect(missing).toMatchObject({ backups: 'not_permitted' })
     expect(capacity).toMatchObject({
       clientBackends: expect.any(Number),
       usableSlots: expect.any(Number),

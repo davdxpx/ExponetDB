@@ -448,6 +448,7 @@ describe('connection capacity (Wave 8 completion)', () => {
 })
 
 describe('the health view and its capacity', () => {
+  const nothing = { node: null, backups: null } as const
   const target = { targetId: 'tgt_01M48WRFNFYAY62E1146TGT001', state: 'active' } as never
   const status = (over: Partial<StatusRecord> = {}): StatusRecord => ({
     targetId: 'tgt_01M48WRFNFYAY62E1146TGT001',
@@ -462,23 +463,23 @@ describe('the health view and its capacity', () => {
   })
 
   it('shows the capacity with the time and the source of the sample that measured it', () => {
-    expect(targetHealthView(target, status()).capacity).toEqual({
+    expect(targetHealthView(target, status(), nothing).capacity).toEqual({
       clientBackends: 12,
       usableSlots: 97,
       source: 'sampled',
       observedAt: AT,
     })
     // A sample older than two intervals is cached, and says so for the numbers as well.
-    expect(targetHealthView(target, status({ ageMs: 45_000 })).capacity).toMatchObject({
+    expect(targetHealthView(target, status({ ageMs: 45_000 }), nothing).capacity).toMatchObject({
       source: 'cached',
       observedAt: AT,
     })
   })
 
   it('has no capacity, not a zero, when the sample measured none or there is no sample', () => {
-    const none = targetHealthView(target, status({ capacity: null }))
+    const none = targetHealthView(target, status({ capacity: null }), nothing)
     expect('capacity' in none).toBe(false)
-    const never = targetHealthView(target, undefined)
+    const never = targetHealthView(target, undefined, nothing)
     expect('capacity' in never).toBe(false)
     expect(never.unknownBecause).toBe('never_sampled')
   })
@@ -487,7 +488,19 @@ describe('the health view and its capacity', () => {
     const view = targetHealthView(
       target,
       status({ capacity: { clientBackends: 0, usableSlots: 0 } }),
+      nothing,
     )
     expect(view.capacity).toMatchObject({ clientBackends: 0, usableSlots: 0 })
+  })
+
+  it('carries the node and the backups it is given, and why one is missing, beside any sample', () => {
+    const backups = { state: 'at_risk', source: 'inferred', observedAt: AT } as const
+    const companions = { node: null, backups, missing: { node: 'external' } } as const
+    for (const sample of [status(), status({ state: 'unreachable' }), undefined]) {
+      expect(targetHealthView(target, sample, companions)).toMatchObject(companions)
+    }
+    // The protection is never part of the state of the database.
+    expect(targetHealthView(target, status(), companions).state).toBe('healthy')
+    expect('missing' in targetHealthView(target, status(), nothing)).toBe(false)
   })
 })

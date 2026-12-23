@@ -11,6 +11,7 @@ import {
 } from '@exponetdb/ui'
 import {
   formatCount,
+  inSentence,
   ObservedTime,
   ReadableView,
   SourceLabel,
@@ -22,6 +23,7 @@ import { formatDuration } from '../connections/model.ts'
 import { readSourceOf } from '../target/gate.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import type { TargetHealth, TargetRead } from '../target/queries.ts'
+import { PROTECTION_KEYS, protectionStateOf } from '../wave9/model.ts'
 import { Block, HealthStateChip, NotObservedChip } from './block.tsx'
 import {
   type ConditionDetail,
@@ -342,28 +344,43 @@ function ConditionList(props: { readonly conditions: readonly HealthCondition[] 
   )
 }
 
-/** The node and the backup protection that come with the sample, each with its own source and age. */
+/**
+ * The node and the backup protection that come with the sample, each with its own source and age;
+ * a part that is not there says why, so that silence never reads as "all right".
+ */
 function Companions({ health }: { readonly health: TargetHealth }): ReactNode {
+  const { node, backups, missing } = health
   return (
     <div className="flex flex-col gap-2 text-sm text-foreground-light">
-      {/* Without the agent's part the answer says nothing about an agent, so neither does the page. */}
-      {health.node === null ? null : (
+      {node !== null ? (
         <p data-slot="node">
-          {t('overview.health.node', { state: health.node.state, source: health.node.source })}{' '}
-          <ObservedTime observedAt={health.node.observedAt} />
+          {t('overview.health.node', { state: node.state, source: node.source })}{' '}
+          <ObservedTime observedAt={node.observedAt} />
         </p>
-      )}
-      {health.backups === null ? (
-        <p>{t('overview.health.backups.none')}</p>
-      ) : (
-        <p data-slot="backups">
-          {t('overview.health.backups', {
-            state: health.backups.state,
-            source: health.backups.source,
-          })}{' '}
-          <ObservedTime observedAt={health.backups.observedAt} />
-        </p>
-      )}
+      ) : missing?.node === 'no_node' ? (
+        <p data-slot="node">{t('overview.health.node.none')}</p>
+      ) : missing?.node === 'not_permitted' ? (
+        <p data-slot="node">{t('overview.health.node.notPermitted')}</p>
+      ) : null}
+      <p data-slot="backups">
+        {backups !== null ? (
+          <>
+            {missing?.backups === 'no_repository'
+              ? t('overview.health.backups.noRepository')
+              : t('overview.health.backups', {
+                  state: inSentence(t(PROTECTION_KEYS[protectionStateOf(backups.state)])),
+                  source: backups.source,
+                })}{' '}
+            <ObservedTime observedAt={backups.observedAt} />
+          </>
+        ) : missing?.backups === 'not_permitted' ? (
+          t('overview.health.backups.notPermitted')
+        ) : missing?.backups === 'not_placed' ? (
+          t('overview.health.backups.notPlaced')
+        ) : (
+          t('overview.health.backups.none')
+        )}
+      </p>
     </div>
   )
 }

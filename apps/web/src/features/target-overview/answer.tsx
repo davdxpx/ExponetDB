@@ -9,10 +9,11 @@ import {
 } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
-import type { Level } from '../fleet/verdict.ts'
-import { LEVEL_ICON, SEAL } from '../fleet/verdict-card.tsx'
+import { type Level, PROTECTION_LEVEL } from '../fleet/verdict.ts'
+import { INK, LEVEL_ICON, SEAL } from '../fleet/verdict-card.tsx'
 import type { TargetHealth } from '../target/queries.ts'
 import { useTargetHref } from '../target-ops/links.ts'
+import { protectionStateOf } from '../wave9/model.ts'
 import { conditionKey, incidentGroups, seriousConditions } from './health-model.ts'
 import type { Findings } from './queries.ts'
 
@@ -90,6 +91,53 @@ function hasCritical(findings: Readable<Findings>): boolean {
 
 function openOf(findings: Readable<Findings>): readonly Finding[] {
   return (readableValue(findings)?.items ?? []).filter((finding) => finding.state === 'open')
+}
+
+const PROTECTION_TEXT = {
+  unprotected: 'overview.answer.backups.unprotected',
+  at_risk: 'overview.answer.backups.atRisk',
+  unproven: 'overview.answer.backups.unproven',
+  unknown: 'overview.answer.backups.unknown',
+} as const satisfies Readonly<Record<string, MessageKey>>
+
+/**
+ * What the sentence leaves out: a healthy database can stand without a backup. Nothing to say only
+ * when the protection was read and is good; the weight is the one the start page gives it.
+ */
+export function backupNote(health: TargetHealth): Answer | undefined {
+  if (health.backups === null && health.missing?.backups === 'not_permitted') {
+    return { level: 'unknown', text: 'overview.answer.backups.notPermitted' }
+  }
+  const state = protectionStateOf(health.backups?.state)
+  if (state === 'unknown' && health.missing?.backups === 'no_repository') {
+    return { level: PROTECTION_LEVEL.unknown, text: 'overview.answer.backups.none' }
+  }
+  return state === 'protected'
+    ? undefined
+    : { level: PROTECTION_LEVEL[state], text: PROTECTION_TEXT[state] }
+}
+
+function BackupNote({ health }: { readonly health: TargetHealth }): ReactNode {
+  const Link = useLinkComponent()
+  const href = useTargetHref()
+  const note = backupNote(health)
+  if (note === undefined) return null
+  const Icon = LEVEL_ICON[note.level]
+  return (
+    <p className="m-0 text-sm" data-slot="backup-note" data-level={note.level}>
+      <Link
+        href={href('/backups')}
+        className="inline-flex items-start gap-1.5 rounded-sm hover:underline focus-ring"
+      >
+        <Icon
+          aria-hidden="true"
+          className={cn('mt-0.5 size-4 shrink-0', INK[note.level])}
+          strokeWidth={2}
+        />
+        {t(note.text)}
+      </Link>
+    </p>
+  )
 }
 
 /** Why it is not all right, from the same sample: at most two causes, then how many more. */
@@ -171,7 +219,10 @@ export function TargetAnswer(props: {
           {t(answer.text)}
         </p>
         {health.state === 'ready' || health.state === 'partial' ? (
-          <Causes health={health.value} />
+          <>
+            <Causes health={health.value} />
+            <BackupNote health={health.value} />
+          </>
         ) : null}
         {answer.observedAt === undefined && open === undefined ? null : (
           <p className="m-0 flex flex-wrap gap-x-3 text-sm text-foreground-light">

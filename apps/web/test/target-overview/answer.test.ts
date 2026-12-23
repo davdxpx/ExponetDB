@@ -1,7 +1,7 @@
 import type { Readable } from '@exponetdb/ui-patterns'
 import { describe, expect, it } from 'vitest'
 import type { TargetHealth } from '../../src/features/target/queries.ts'
-import { answerOf } from '../../src/features/target-overview/answer.tsx'
+import { answerOf, backupNote } from '../../src/features/target-overview/answer.tsx'
 import { seriousConditions } from '../../src/features/target-overview/health-model.ts'
 import type { Findings } from '../../src/features/target-overview/queries.ts'
 import { findingFixture } from './support.tsx'
@@ -115,6 +115,41 @@ describe('the answer at the top of a database', () => {
         text: 'overview.answer.neverSampled',
       })
     }
+  })
+})
+
+describe('the line about the backups beside the answer', () => {
+  const protectedBy = (state: string) =>
+    backupNote(sample('healthy', { backups: { state, source: 'inferred', observedAt: AT } }))
+
+  it('is silent only for a protection that was read and is good', () => {
+    expect(protectedBy('protected')).toBeUndefined()
+    expect(protectedBy('at_risk')?.text).toBe('overview.answer.backups.atRisk')
+    expect(protectedBy('unprotected')?.text).toBe('overview.answer.backups.unprotected')
+    expect(protectedBy('unproven')?.text).toBe('overview.answer.backups.unproven')
+    for (const state of ['unknown', 'a state of a later version', 'constructor']) {
+      expect(protectedBy(state)).toEqual({
+        level: 'unknown',
+        text: 'overview.answer.backups.unknown',
+      })
+    }
+  })
+
+  it('tells a database without any backup set up from one whose protection is not known', () => {
+    const backups = { state: 'unknown', source: 'inferred', observedAt: AT }
+    const none = sample('healthy', { backups, missing: { backups: 'no_repository' } })
+    expect(backupNote(none)).toEqual({ level: 'unknown', text: 'overview.answer.backups.none' })
+  })
+
+  it('tells what may not be seen from what is not known, neither as good', () => {
+    const missing = (why?: string) =>
+      backupNote(
+        sample('healthy', { backups: null, ...(why ? { missing: { backups: why } } : {}) }),
+      )
+    expect(missing('not_permitted')?.text).toBe('overview.answer.backups.notPermitted')
+    expect(missing('not_placed')?.text).toBe('overview.answer.backups.unknown')
+    // A server of an earlier version gives no reason.
+    expect(missing()?.level).toBe('unknown')
   })
 })
 
