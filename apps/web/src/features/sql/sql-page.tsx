@@ -51,6 +51,7 @@ import type { Target } from '../target/queries.ts'
 import { ClassificationPanel, type ClassificationView } from './classification-panel.tsx'
 import { createCompletionProvider } from './completion.ts'
 import { DraftPanel } from './draft-panel.tsx'
+import { takeSqlText } from './handoff.ts'
 import { classifiable, classifyQuery, sqlKeys } from './keys.ts'
 import {
   type CancelState,
@@ -235,6 +236,13 @@ export function SqlBody(props: {
       return next.tabs
     })
   }, [search])
+
+  // Text the row browser handed over (its filter values are never in the address): opened, never run.
+  useEffect(() => {
+    const offered = takeSqlText(identityId, route.path)
+    if (offered === undefined) return
+    setTabs((current) => addTab(current, newTab('query', normalizeBreaks(offered), 'rows')))
+  }, [identityId, route.path])
 
   const tab = activeTab(tabs)
   const run = runs.get(tab.id) ?? IDLE
@@ -956,12 +964,14 @@ function OriginNote(props: { readonly tab: SqlTab; readonly onDismiss: () => voi
     history: t('sql.history.openedTitle'),
     saved: t('sql.saved.openedTitle'),
     template: t('sql.template.openedTitle'),
+    rows: t('sql.rows.openedTitle'),
   }[tab.origin]
   const body = {
     link: t('sql.link.body'),
     history: t('sql.history.openedBody'),
     saved: t('sql.saved.openedBody'),
     template: t('sql.template.openedBody'),
+    rows: t('sql.rows.openedBody'),
   }[tab.origin]
   return (
     <Admonition
