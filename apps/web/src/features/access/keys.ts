@@ -70,6 +70,19 @@ export function serviceAccountsQuery(client: ApiClient) {
   })
 }
 
+/** The active service accounts somebody left behind: nobody answers for them, or a key of theirs still works. */
+export function accountsLeftBehindQuery(client: ApiClient) {
+  return queryOptions({
+    queryKey: [...accessKeys.serviceAccounts, 'left-behind'] as const,
+    queryFn: ({ signal }) =>
+      client.operation('listServiceAccounts', {
+        query: { leftBehind: 'only', limit: ACCESS_PAGE_LIMIT },
+        signal,
+      }),
+    refetchInterval: (query) => pollUnless(query.state.error),
+  })
+}
+
 /** Every API key of every service account (metadata only; a secret is shown once, at creation). */
 export function apiKeysQuery(client: ApiClient) {
   return queryOptions({

@@ -397,7 +397,12 @@ role and scope with the scope's registry name, who granted it (the actor of
 the creating operation; none for the bootstrap owner), since (`createdAt`)
 and until (`expiresAt`, null without an end), the production targets it
 covers now (count and up to 50 paths) and flags for a reviewer: `no_end`,
-`global_scope`, `owner_role`, `service_account`. Bindings without an end come
+`global_scope`, `owner_role`, `service_account` and `no_responsible_person`
+(additive: a service account whose responsible person is no longer active;
+[identity.md §5](./identity.md#5-service-accounts)). The accounts somebody
+left behind, with or without a role, are listed above the bindings (`GET
+/service-accounts?leftBehind=only`): nobody answers for them, or a key or grant
+of a person who left still works and nobody decided to keep it. Bindings without an end come
 first. A binding reaches production when its scope is global, a product or
 project whose product has a production environment, a production
 environment, or a production target (live, not decommissioned).

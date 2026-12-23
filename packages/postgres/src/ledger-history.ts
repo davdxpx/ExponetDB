@@ -33,6 +33,8 @@ export interface LedgerRecord {
   readonly transactional: boolean | null
   readonly appliedSeq: string
   readonly appliedAt: string
+  /** How long the apply took, its checks included; null when it was not measured. */
+  readonly applyDurationMs?: number | null
   readonly planId: string | null
   readonly operationId: string
   readonly fingerprintBefore: string | null
@@ -70,7 +72,7 @@ const ROWS = sql`SELECT migration_id, origin, name, checksum, checksum_provenanc
        rollback_digest, manifest::text AS manifest, pg_catalog.to_jsonb(dependencies)::text AS dependencies,
        transactional, applied_seq::text AS applied_seq,
        to_char(applied_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS applied_at,
-       plan_id, operation_id, fingerprint_before, fingerprint_after,
+       apply_duration_ms, plan_id, operation_id, fingerprint_before, fingerprint_after,
        to_char(reverted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS reverted_at, reverted_by_op
   FROM exponetdb.schema_migrations ORDER BY applied_seq`
 
@@ -139,6 +141,7 @@ function recordOf(row: TargetRow): LedgerRecord {
     transactional: row.boolOrNull('transactional'),
     appliedSeq: row.text('applied_seq'),
     appliedAt: row.text('applied_at'),
+    applyDurationMs: row.intOrNull('apply_duration_ms'),
     planId: row.textOrNull('plan_id'),
     operationId: row.text('operation_id'),
     fingerprintBefore: row.textOrNull('fingerprint_before'),

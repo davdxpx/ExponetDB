@@ -2625,6 +2625,10 @@ export const InstallationHealthSchema = z
     observedAt: TimestampSchema.optional().meta({
       description: 'Wave 8, additive: when the server read these signals.',
     }),
+    accountsLeftBehind: z.int().min(0).optional().meta({
+      description:
+        'Active service accounts whose responsible person is no longer active, or with a live key or grant of a person who left that nobody decided to keep (additive). They keep working until a person decides; the state above does not include them.',
+    }),
   })
   .meta({
     id: 'InstallationHealth',

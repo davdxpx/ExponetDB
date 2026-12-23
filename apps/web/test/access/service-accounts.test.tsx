@@ -208,6 +208,33 @@ describe('the service accounts page', { timeout: 20_000 }, () => {
     expect(world.changes).toEqual([])
   })
 
+  it('says in words why the server refuses a key, and keeps what was typed', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.accounts = [serviceAccount()]
+    const refuse = (code: string) =>
+      world.failures.set('/oauth-client', {
+        status: 422,
+        code: 'VALIDATION_FAILED',
+        details: { errors: [{ path: '/keys/0', code, message: 'text of the server' }] },
+      })
+    refuse('key_of_former_person')
+    mountApp(accountPage(world), world)
+    await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
+    const jwks = card('Nightly checks').querySelector('textarea[name="jwks"]')
+    if (!(jwks instanceof HTMLTextAreaElement)) throw new Error('no jwks field')
+    fireEvent.change(jwks, { target: { value: JSON.stringify({ keys: [EC] }) } })
+    const register = within(card('Nightly checks')).getByRole('button', { name: 'Register client' })
+    await user.click(register)
+    expect(await screen.findByText(/registered by somebody who is no longer active/)).toBeVisible()
+    expect(jwks).toHaveValue(JSON.stringify({ keys: [EC] }))
+    expect(document.body.textContent).not.toContain('text of the server')
+    // A reason this page does not know reads as the catalog error.
+    refuse('something_new')
+    await user.click(register)
+    expect(await screen.findByText(/VALIDATION_FAILED/)).toBeVisible()
+  })
+
   it('shows a new API key once, never in the cache, and never again after it is hidden or the page is left', async () => {
     const user = userEvent.setup()
     const world = new World()

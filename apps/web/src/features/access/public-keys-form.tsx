@@ -4,12 +4,13 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { type ReactNode, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import * as z from 'zod'
+import { ApiError } from '../../lib/api/errors.ts'
 import { t } from '../../lib/i18n/i18n.ts'
 import { useAccessAction } from './actions.ts'
 import { type PublicJwks, parseJwks } from './jwks.ts'
 import { accessKeys } from './keys.ts'
 import type { ServiceAccount } from './model.ts'
-import { actionFailed, type StatusLine } from './status.tsx'
+import { ActionFailed, actionFailed, type StatusLine } from './status.tsx'
 
 /**
  * The public keys of a service account's client (identity.md §5): the
@@ -26,6 +27,24 @@ const DEFAULTS: KeysValues = { jwks: '' }
 
 function keysSchema() {
   return z.object({ jwks: z.string().trim().min(1, t('access.service.keys.required')) })
+}
+
+const REFUSALS = {
+  key_of_former_person: 'access.service.keys.formerPerson',
+  key_renamed: 'access.service.keys.renamed',
+  key_spelling: 'access.service.keys.spelling',
+} as const
+
+/** The sentence for a refusal of the keys themselves (`details.errors[].code`), never the server's text. */
+function keysRefusal(error: unknown): string | undefined {
+  if (!(error instanceof ApiError) || error.code !== 'VALIDATION_FAILED') return undefined
+  const issues = z
+    .object({ errors: z.array(z.object({ code: z.string() })) })
+    .safeParse(error.details)
+  const code = issues.data?.errors
+    .map((issue) => issue.code)
+    .find((c) => Object.hasOwn(REFUSALS, c))
+  return code === undefined ? undefined : t(REFUSALS[code as keyof typeof REFUSALS])
 }
 
 export function PublicKeysForm({
@@ -82,7 +101,9 @@ export function PublicKeysForm({
     try {
       await send(parsed.jwks)
     } catch (error) {
-      line.fail(error)
+      const refusal = keysRefusal(error)
+      if (refusal === undefined) line.fail(error)
+      else form.setError('jwks', { type: 'refused', message: refusal })
     } finally {
       inFlight.current = false
     }
@@ -135,7 +156,10 @@ export function PublicKeysForm({
             try {
               await send(replacing)
             } catch (error) {
-              throw actionFailed(error)
+              const refusal = keysRefusal(error)
+              throw refusal === undefined
+                ? actionFailed(error)
+                : new ActionFailed('VALIDATION_FAILED', refusal)
             }
           }}
         />

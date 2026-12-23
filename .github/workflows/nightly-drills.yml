@@ -69,14 +69,14 @@ jobs:
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
           docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:55432:5432 \
+            -p 127.0.0.1:15432:5432 \
             postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
             -c max_connections=400
           for _ in $(seq 1 90); do
             docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
             sleep 1
           done
-          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:55432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
+          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:15432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
 
       - name: Start the managed-target servers (TLS)
         run: |
@@ -179,14 +179,14 @@ jobs:
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
           docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:55432:5432 \
+            -p 127.0.0.1:15432:5432 \
             postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
             -c max_connections=400
           for _ in $(seq 1 90); do
             docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
             sleep 1
           done
-          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:55432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
+          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:15432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
 
       # Download cache only; --frozen-lockfile verifies every package.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
