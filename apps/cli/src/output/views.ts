@@ -392,8 +392,38 @@ export function approvalBlocks(o: Operation): Block[] {
   return blocks
 }
 
+/** Whether a resume plan and a forward fix exist for operations of this kind. */
+const isMigration = (o: Operation): boolean =>
+  o.kind.startsWith('migration.') || o.kind.startsWith('ledger.')
+
+/** A server of an earlier release advises a migration for every kind: its next step is not shown. */
+const migrationAdvice = (o: Operation): boolean =>
+  !isMigration(o) && (o.nextAction === 'forward_fix' || o.nextAction === 'resume')
+
 /** Plain statements of what happened (never "completed" for a failed verification). */
 function operationNotes(o: Operation): string[] {
+  // A backup, a drill or a node change is no migration: nothing was committed or left half-way.
+  const migration = isMigration(o)
+  const advice =
+    o.failure?.remediation === undefined ||
+    // A server of an earlier release sends the text for migrations.
+    /migration|verify\.sql/.test(o.failure.remediation)
+      ? []
+      : [o.failure.remediation]
+  if (!migration && o.state === 'verification_failed')
+    return [
+      'It ran, but the check afterwards did not pass. Nothing was rolled back; nothing runs again by itself.',
+      ...advice,
+    ]
+  if (
+    !migration &&
+    o.state === 'needs_attention' &&
+    (o.applyOutcome === 'applied' || o.applyOutcome === 'partially_applied')
+  )
+    return [
+      'It ran, but the check afterwards did not finish. Nothing runs again by itself.',
+      ...advice,
+    ]
   if (o.state === 'verification_failed') {
     return o.applyOutcome === 'partially_applied'
       ? ['The migration stopped part-way. Nothing was rolled back; nothing runs again by itself.']
@@ -413,6 +443,7 @@ function operationNotes(o: Operation): string[] {
 /** What to run next for an operation, from the server's next action. */
 export function operationNext(o: Operation & { readonly retryable?: boolean }): string[] {
   const inspect = `exponetdb operation show ${o.id}`
+  if (migrationAdvice(o)) return [inspect]
   switch (o.nextAction) {
     case 'approve':
       return [`exponetdb approval open ${o.id}`, `exponetdb operation watch ${o.id}`]
