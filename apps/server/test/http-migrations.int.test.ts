@@ -346,6 +346,8 @@ function bundle(spec: {
   readonly up: string
   readonly verify?: string
   readonly dependsOn?: readonly string[]
+  /** A data change that runs in pieces (ADR-0049). */
+  readonly pieces?: boolean
 }) {
   const yaml = [
     'schema: exponetdb.migration/v1',
@@ -354,9 +356,9 @@ function bundle(spec: {
     'description: "Adds what the lead inbox needs, tested on staging first."',
     `dependsOn: ${JSON.stringify(spec.dependsOn ?? [])}`,
     'execution:',
-    '  transactional: true',
+    `  transactional: ${spec.pieces !== true}`,
     'compatibility:',
-    '  declared: additive',
+    `  declared: ${spec.pieces === true ? 'data_rewrite' : 'additive'}`,
     'verification:',
     '  expectations: auto',
     `  runtimeChecks: ${spec.verify === undefined ? 'none' : 'verify.sql'}`,
@@ -1939,6 +1941,179 @@ describe('the purge of unreferenced bundle revisions (OD-70)', () => {
       .catch((e: unknown) => e)
     expect(flagged).toMatchObject({ code: expect.stringMatching(/^EX/) })
     expect(await revisionsOf(id)).toBeGreaterThan(0)
+  })
+})
+
+describe('a data change in pieces over REST (ADR-0049 §7)', () => {
+  const steer = (id: string, wish: string, headers?: never) =>
+    owner.browser.call('POST', `/api/v1/operations/${id}/${wish}`, {}, headers)
+  let database = ''
+  const count = () =>
+    superuserClient(pg17, database).then(async (c) => {
+      try {
+        const { rows } = await c.query(
+          'SELECT count(*) FILTER (WHERE cents IS NOT NULL)::int AS done, count(*)::int AS all FROM public.prices',
+        )
+        return rows[0] as { done: number; all: number }
+      } finally {
+        await c.end()
+      }
+    })
+  const until = async (id: string, ready: (o: { run?: { rows: number | null } }) => boolean) => {
+    for (let i = 0; i < 600; i++) {
+      const o = await operation(id)
+      if (ready(o)) return o
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    throw new Error(`the operation did not get there: ${JSON.stringify(await operation(id))}`)
+  }
+  const planned = async (migrationId: string) => {
+    const plan = await owner.browser.call(
+      'POST',
+      `/api/v1/targets/${ids.stagingTarget}/migrations/plans`,
+      { migrationIds: [migrationId], defaults: DEFAULTS },
+    )
+    expect([plan.status, plan.body.decision], plan.text).toEqual([201, 'allow'])
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${plan.body.id}/apply`, {})
+    expect(applied.status, applied.text).toBe(202)
+    return applied.body.id as string
+  }
+
+  it('shows the run, pauses, continues and stops it, and tells who waits for it', async () => {
+    const dbs = await owner.browser.call('GET', `/api/v1/clusters/${ids.cluster}/databases`)
+    database = dbs.body.items.find(
+      (d: { placement: { targetId: string } | null }) =>
+        d.placement?.targetId === ids.stagingTarget,
+    ).name
+    const [table, fill, other] = [ulid(), ulid(), ulid()]
+    const ingested = await owner.browser.call('POST', `/api/v1/projects/${ids.project}/bundles`, {
+      bundles: [
+        bundle({
+          id: table,
+          name: 'prices',
+          up: 'CREATE TABLE public.prices (id bigint PRIMARY KEY, total numeric, cents bigint);\n',
+        }),
+        bundle({
+          id: fill,
+          name: 'fill-cents',
+          up: 'PREPARE exponetdb_pieces (bigint, bigint) AS UPDATE public.prices SET cents = round(total * 100) WHERE id > $1 AND id <= $2 AND cents IS NULL AND total IS NOT NULL;\n',
+          verify:
+            '-- check: every row has its cents\nSELECT count(*) = 0 AS ok FROM public.prices WHERE cents IS DISTINCT FROM round(total * 100);\n',
+          dependsOn: [table],
+          pieces: true,
+        }),
+        bundle({
+          id: other,
+          name: 'notes',
+          up: 'CREATE TABLE public.price_notes (id bigint PRIMARY KEY);\n',
+        }),
+      ],
+      defaults: DEFAULTS,
+    })
+    expect(ingested.status, ingested.text).toBe(200)
+    const created = await planned(table)
+    await drive()
+    expect(await operation(created)).toMatchObject({ state: 'succeeded' })
+    expect((await steer(created, 'pause')).body).toMatchObject({
+      code: 'OPERATION_NOT_STEERABLE',
+      details: { reason: 'not_in_pieces' },
+    })
+    await runAsSuperuser(pg17, database, [
+      'INSERT INTO public.prices SELECT g, g / 100.0 FROM generate_series(1, 300000) g',
+      'ANALYZE public.prices',
+    ])
+
+    const id = await planned(fill)
+    expect((await steer(id, 'pause')).body).toMatchObject({
+      code: 'OPERATION_NOT_STEERABLE',
+      details: { reason: 'not_in_pieces' },
+    })
+    let working = drive()
+    const running = await until(id, (o) => (o.run?.rows ?? 0) > 0)
+    expect(running).toMatchObject({
+      state: 'running',
+      run: { state: 'running', estimatedRows: 300_000, pause: null, waiting: [] },
+    })
+    const paused = await steer(id, 'pause')
+    expect([paused.status, paused.body.run.state], paused.text).toEqual([200, 'paused'])
+    expect(paused.body.run.pause).toMatchObject({ reason: 'person', by: 'human #1' })
+    expect(Date.parse(paused.body.run.pause.endsAt) - Date.parse(paused.body.run.pause.since)).toBe(
+      24 * 3600_000,
+    )
+    await working
+    const half = await count()
+    expect(half.done).toBeGreaterThan(0)
+    expect(half.done).toBeLessThan(half.all)
+
+    // Another change of the database waits, and both sides say so.
+    const waits = await planned(other)
+    await drive()
+    expect(await operation(waits)).toMatchObject({
+      state: 'queued',
+      waitingFor: { operationId: id },
+    })
+    expect((await operation(id)).run).toMatchObject({
+      state: 'paused',
+      rows: half.done,
+      waiting: [{ operationId: waits }],
+    })
+    expect(await count()).toEqual(half)
+
+    working = (async () => {
+      expect((await steer(id, 'continue')).body.run).toMatchObject({ pause: null })
+      await drive()
+    })()
+    await until(id, (o) => (o.run?.rows ?? 0) > half.done)
+    const stopped = await steer(id, 'stop')
+    expect([stopped.status, stopped.body.run?.state], stopped.text).toEqual([200, 'stopping'])
+    expect((await steer(id, 'continue')).body).toMatchObject({
+      code: 'OPERATION_NOT_STEERABLE',
+      details: { reason: 'stopping' },
+    })
+    await working
+    await drive()
+    const ended = await operation(id)
+    expect(ended).toMatchObject({ applyOutcome: 'partially_applied', nextAction: 'resume' })
+    expect(ended.run).toBeUndefined()
+    expect((await steer(id, 'stop')).body).toMatchObject({
+      code: 'OPERATION_NOT_STEERABLE',
+      details: { reason: 'ended' },
+    })
+    // The database is free: what waited has run, although the first change is not complete.
+    expect(await operation(waits)).toMatchObject({ state: 'succeeded' })
+
+    const resume = await owner.browser.call(
+      'POST',
+      `/api/v1/targets/${ids.stagingTarget}/migrations/${fill}/resume-plans`,
+      {},
+    )
+    expect(resume.status, resume.text).toBe(201)
+    const again = await owner.browser.call('POST', `/api/v1/plans/${resume.body.id}/apply`, {})
+    expect(again.status, again.text).toBe(202)
+    const end = Date.now() + 60_000
+    while (Date.now() < end && (await operation(again.body.id)).state !== 'succeeded') await drive()
+    expect(await operation(again.body.id)).toMatchObject({
+      state: 'succeeded',
+      verificationOutcome: 'passed',
+    })
+    expect(await count()).toEqual({ done: 300_000, all: 300_000 })
+
+    const audit = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT action FROM audit.audit_events
+          WHERE action IN ('operation.pause', 'operation.continue', 'operation.stop') ORDER BY seq`,
+      ),
+    )
+    expect(audit.rows.map((x: { action: string }) => x.action)).toEqual([
+      'operation.pause',
+      'operation.continue',
+      'operation.stop',
+    ])
+  }, 180_000)
+
+  it('is not found for an operation that does not exist', async () => {
+    const r = await steer(`op_${newUlid(Date.now())}`, 'pause')
+    expect([r.status, r.body.code]).toEqual([404, 'OPERATION_NOT_FOUND'])
   })
 })
 

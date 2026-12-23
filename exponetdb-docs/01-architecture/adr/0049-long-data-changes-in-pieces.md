@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Accepted for development** (2026-12-23, decided under the owner's delegation); built are pieces 1 and 2 of [the work](#pieces-of-work): the plan and the engine. Planning still denies a run until piece 3, pause and stop for a person, is there |
+| Status | **Accepted for development** (2026-12-23, decided under the owner's delegation); built are all three [pieces of work](#pieces-of-work) |
 | Date | 2026-12-23 |
 | Builds on | [ADR-0007](./0007-migration-bundles.md) (bundles), [ADR-0009](./0009-checksum-semantics.md) (checksum `c1`), [ADR-0011](./0011-plan-apply-operations-engine.md) (operations), [ADR-0013](./0013-in-target-ledger.md) (ledger in the target) |
 | Related | [`failure-and-recovery.md` §2](../../04-migrations/failure-and-recovery.md#2-non-transactional-migrations), E30, [OD-83](../../00-product/open-decisions.md#od-83-worker-concurrency-lanes) |

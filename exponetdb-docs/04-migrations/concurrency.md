@@ -183,7 +183,7 @@ target lock view and the `locks_list` MCP tool show ExponetDB advisory locks as
   afterwards: the next plan or the periodic drift check sees a fingerprint that
   no ledger entry explains ([`../03-database-model/drift-detection.md`](../03-database-model/drift-detection.md)).
 
-- **[PLANNED]** ([ADR-0049](../01-architecture/adr/0049-long-data-changes-in-pieces.md)) A data
+- **[DECIDED]** ([ADR-0049](../01-architecture/adr/0049-long-data-changes-in-pieces.md)) A data
   change in pieces is one operation that holds the domain `target:<id>:schema` from its first piece to
   its last, also while it is paused: no other migration of the database starts meanwhile, and one that
   waits names the run, since when it runs or who paused it, and the two ways to free the database (let it

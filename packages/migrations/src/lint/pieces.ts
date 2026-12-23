@@ -317,12 +317,6 @@ export function pieceFindings(input: {
     })
   }
   if (out.some((f) => f.rule === 'pieces_refused')) return out
-  out.push({
-    rule: 'pieces_not_built',
-    message:
-      'This version can plan a data change in pieces, but not run it yet. The plan shows what it would do.',
-    file: 'up.sql',
-  })
   out.push(...effects(form, rows, input.code))
   if (form.overwrites.length > 0) {
     out.push({

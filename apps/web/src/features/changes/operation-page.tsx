@@ -467,6 +467,8 @@ function OperationView({
   const attention =
     operation.state === 'needs_attention' || operation.state === 'needs_reconciliation'
   const retryable = operation.retryable ?? null
+  // Paused between two pieces: nothing runs on the target, so the page does not say "Applying".
+  const paused = operation.run?.state === 'paused'
   const reconcileId = useId()
   return (
     <PlanFrame
@@ -481,9 +483,9 @@ function OperationView({
       ) : null}
       <ApplyVerifyIndicators
         headingLevel={2}
-        applyOutcome={operation.applyOutcome}
+        applyOutcome={paused ? 'paused' : operation.applyOutcome}
         verificationOutcome={operation.verificationOutcome}
-        operationState={operation.state}
+        operationState={paused ? null : operation.state}
       />
       <RunBlock operation={operation} />
       {operation.waitingFor === null ? null : (

@@ -140,6 +140,7 @@ describe('a data change in pieces', () => {
       'href',
       `/changes/operations/${OP2}`,
     )
+    expect(document.querySelector('[data-indicator="apply"]')).toHaveTextContent('Paused')
     expect(actions()).toEqual(['Continue', 'Stop'])
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Continue' }))

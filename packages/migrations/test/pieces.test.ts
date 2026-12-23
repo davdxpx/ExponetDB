@@ -72,10 +72,10 @@ const RANGE = 'id > $1 AND id <= $2'
 const GOOD = `UPDATE public.orders SET cents = round(total * 100) WHERE ${RANGE} AND cents IS NULL AND total IS NOT NULL`
 
 describe('a data change in pieces', () => {
-  it('is accepted in its form, tells what it means, and cannot be run yet', () => {
+  it('is accepted in its form, and tells what it means', () => {
     const found = findings(prepare(GOOD))
     expect(refusals(found)).toEqual([])
-    expect(blocking(found)).toEqual(['pieces_not_built'])
+    expect(blocking(found)).toEqual([])
     const told = found.filter((f) => f.rule === 'pieces_effect').map((f) => f.message)
     expect(told.join('\n')).toMatch(/looked at when the migration is planned/)
     expect(told.join('\n')).toMatch(/old and in the new form side by side/)
@@ -251,7 +251,6 @@ describe('a data change in pieces', () => {
     const found = findings(prepare(statement), { declared: 'destructive' })
     expect(refusals(found).join('\n')).toMatch(why)
     expect(blocking(found)).toContain('pieces_refused')
-    expect(found.some((f) => f.rule === 'pieces_not_built')).toBe(false)
   })
 
   it.each([

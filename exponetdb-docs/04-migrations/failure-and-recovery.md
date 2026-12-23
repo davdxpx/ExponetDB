@@ -44,7 +44,7 @@ automatically, nothing in the ledger is edited
 | E27 | Grant of the applying client revoked mid-operation | authorization re-check at dispatch, at execution start and before each further migration | remaining migrations not started (`GRANT_REVOKED` in their progress); operation `failed` with `GRANT_REVOKED` when nothing ran, else `verification_failed` (`partially_applied`) with what ran verified | Re-plan by an authorized actor |
 | E28 | Plan approved after the target changed | bindings re-checked at execution start | `PLAN_STALE`, nothing executed | Re-plan, re-approve |
 | E29 | `ALTER TYPE … ADD VALUE` and use of the new value in one migration | lint `enum_value_used_in_same_tx` | n/a | Split into two migrations |
-| E30 | Data migration too large for one transaction | statement timeout / lock contention | E1 | Use a data change in pieces ([§2.1](#21-a-data-change-in-pieces); it can be planned today, not run yet), a non-transactional bundle whose statements each process a bounded batch, or an application-side backfill job; ExponetDB does not run unbounded backfills in a schema transaction |
+| E30 | Data migration too large for one transaction | statement timeout / lock contention | E1 | Use a data change in pieces ([§2.1](#21-a-data-change-in-pieces)), a non-transactional bundle whose statements each process a bounded batch, or an application-side backfill job; ExponetDB does not run unbounded backfills in a schema transaction |
 | E31 | The start of a queued operation cannot finish (the binding read of a slow or unreachable target outlasts its deadline, the read throws, the worker dies between its claim and its start) | start deadline (`bindings_timeout`), a thrown start, an expired lease | nothing executed; each failed start is an event, the lease is given back, the claim backs off (5 s, doubling); after five failed starts `failed` / `not_started` (`TARGET_UNAVAILABLE` or `INTERNAL`, detail `start_attempts_exhausted`); a person may cancel it meanwhile, also after a worker died (STB-01, STB-02) | Re-plan once the target answers; see [`../02-control-plane/operations-engine.md` §4.2](../02-control-plane/operations-engine.md#42-workers-and-leases) |
 
 ### 1.1 A failed statement, explained (E1)
@@ -301,9 +301,13 @@ For `transactional: false`:
 **[DECIDED]** ([ADR-0049](../01-architecture/adr/0049-long-data-changes-in-pieces.md), 2026-12-23)
 A bundle whose only statement is `PREPARE exponetdb_pieces …` runs one `UPDATE` or `DELETE` in
 pieces cut by the primary key, each in a transaction of its own. The plan says why a change cannot run
-in pieces or what it means. The engine that runs it is built; planning still denies it with the rule
-`pieces_not_built` until a person can pause and stop a run in every interface [PLANNED]. Outside of such a
-bundle, `PREPARE` stays a forbidden statement.
+in pieces or what it means. Outside of such a bundle, `PREPARE` stays a forbidden statement.
+
+**Steering a run.** The operation shows how many rows are done, why it rests, and which operations wait for it.
+Whoever may apply the plan can pause it (`exponetdb operation pause`), continue it (`operation continue`; on
+production a person only) and stop it for good (`operation stop`), also in the Web App and over REST. Each takes
+effect after the piece at work. A pause keeps the database reserved, for 24 hours at most; only the end of the run
+or a stop frees it. MCP shows the operation without the progress and does not steer it: its list of tools has no room.
 
 **A run is not one transaction.** Until its end every reader sees a mixture of rows in the old and
 in the new form, and a stop leaves exactly that behind:

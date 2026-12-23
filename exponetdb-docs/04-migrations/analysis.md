@@ -390,7 +390,6 @@ blocker.
 | `extension_not_declared` | error | yes | uses an extension type/function not listed in `requires.extensions` |
 | `verify_statement_without_assertion` | error | yes | verify statement without an `ok` column (refused by admission, see [`verification.md` §4.2](./verification.md#42-admission-plan-time)); the finding carries `code` `MIGRATION_STATEMENT_FORBIDDEN` for a statement form, `VERIFY_CONSTRUCT_UNSUPPORTED` for the output columns |
 | `pieces_refused` | error | yes (fixed, every tier) | a data change in pieces that cannot be cut, or whose result would depend on the cutting (§6.1) |
-| `pieces_not_built` | error | yes (fixed, every tier) | a data change in pieces that is in order: this version has no engine to run it |
 | `pieces_effect` | info | no | what it means for readers, writers and other migrations while it runs |
 | `pieces_overwrite` | warn | no | it writes over values instead of filling empty ones |
 | `pieces_check_weak` | warn | no | `verify.sql` only looks for nulls, so it misses a row that was changed in the old way after its piece |
@@ -446,7 +445,7 @@ the statement analysis in `packages/postgres/src/parser/migration.ts`):
   `nontransactional_statement_in_transactional`, `needless_nontransactional`,
   `enum_value_used_in_same_tx`, `cic_on_partitioned_table`,
   `security_definer_without_search_path`, `verify_statement_without_assertion`,
-  `verify_admission`, `pieces_refused`, `pieces_not_built`, the graph rules, `compatibility_understated` and
+  `verify_admission`, `pieces_refused`, the graph rules, `compatibility_understated` and
   `checksum_mismatch`.
 - **Profiles.** `strict` uses the levels above; `standard` reports
   `function_search_path_mutable`, `drop_without_expand_contract` and

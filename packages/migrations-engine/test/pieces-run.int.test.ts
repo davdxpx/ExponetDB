@@ -8,7 +8,7 @@ import {
 } from '@exponetdb/postgres'
 import type { Connector } from '@exponetdb/registry'
 import { serverFor, superuserClient } from '@exponetdb/testkit'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { planMigrationGiveUp, planMigrationResume, readProgress } from '../src/index.ts'
 import { type DriveOptions, migrationWorld, OWNER, type Target, type World } from './world.ts'
 
@@ -16,16 +16,6 @@ import { type DriveOptions, migrationWorld, OWNER, type Target, type World } fro
  * A data change in pieces (ADR-0049) on real PostgreSQL. Every table counts in `touched` how often a
  * row was changed, so a row that was changed twice or left out shows.
  */
-// Planning refuses it until a person can pause and stop a run; here it is planned all the same.
-vi.mock(import('../../migrations/src/lint/pieces.ts'), async (original) => {
-  const real = await original()
-  return {
-    ...real,
-    pieceFindings: (input) =>
-      real.pieceFindings(input).filter((f) => f.rule !== 'pieces_not_built'),
-  }
-})
-
 const pg = serverFor(17)
 let w: World
 let t: Target

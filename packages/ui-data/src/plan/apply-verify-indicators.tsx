@@ -40,7 +40,7 @@ interface OutcomeText {
  * Apply outcomes: the contract's `ApplyOutcome` (`not_started`, `applied`,
  * `not_applied`, `partially_applied`, `unknown`) and the words a page may use
  * for an operation that has not finished applying (`pending`, `running`,
- * `failed`).
+ * `paused`, `failed`).
  */
 const APPLY: Readonly<Record<string, OutcomeText>> = {
   not_started: {
@@ -60,6 +60,12 @@ const APPLY: Readonly<Record<string, OutcomeText>> = {
     icon: Loader2,
     tone: 'progress',
     meaning: 'The change is running on the target.',
+  },
+  paused: {
+    label: 'Paused',
+    icon: Clock,
+    tone: 'waiting',
+    meaning: 'Finished pieces are on the target; the rest runs when a person continues it.',
   },
   applied: {
     label: 'Applied',
