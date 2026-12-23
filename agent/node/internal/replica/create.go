@@ -599,38 +599,6 @@ func hasEverything(ctx context.Context, c *pgwire.Conn, rec epochRecord, primary
 	}
 }
 
-// serverRunsIn reports whether a PostgreSQL server has the directory at name as
-// its data directory, under whatever name it was started.
-func serverRunsIn(parent *fsafe.Dir, name string) (bool, error) {
-	dir, err := parent.OpenDir(name)
-	if err != nil {
-		return false, err
-	}
-	defer dir.Close()
-	content, _, err := dir.ReadFile("postmaster.pid", 1<<12)
-	if errors.Is(err, fsafe.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	line, _, _ := strings.Cut(string(content), "\n")
-	pid, err := strconv.Atoi(strings.TrimSpace(line))
-	if err != nil || pid < 1 {
-		return false, nil
-	}
-	at, err := os.Stat("/proc/" + strconv.Itoa(pid) + "/cwd")
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		// Not allowed to look: it may be one.
-		return true, nil
-	}
-	here, err := os.Stat(parent.Path() + "/" + name)
-	return err == nil && os.SameFile(at, here), err
-}
-
 // DropSlot removes the slot of a standby that is replaced or given up from the
 // primary. That standby has to be stopped before, or it takes the slot again.
 func (m *Member) DropSlot(ctx context.Context, epoch int64, slot string) error {
@@ -701,11 +669,13 @@ func (m *Member) closeSlots(epoch int64) error {
 	return dir.Install(name, []byte(strconv.FormatInt(epoch, 10)), fsafe.Owner{UID: os.Geteuid(), GID: os.Getegid(), Mode: 0o600})
 }
 
+const slotsSuffix = ".slots"
+
 func (m *Member) slotsFile() (*fsafe.Dir, string, error) {
 	path, name, err := fsafe.Split(m.EpochFile)
 	if err != nil {
 		return nil, "", err
 	}
 	dir, err := fsafe.OpenDir(path)
-	return dir, name + ".slots", err
+	return dir, name + slotsSuffix, err
 }

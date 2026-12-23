@@ -21,6 +21,7 @@ import { targetListKeys } from '../targets/keys.ts'
 import { AttentionSection } from './attention.tsx'
 import { ControlPlane } from './control-plane.tsx'
 import { FindingsTriage } from './findings-triage.tsx'
+import { FirstDatabase } from './first-database.tsx'
 import { HealthStrip } from './health-strip.tsx'
 import { fleetQuery } from './keys.ts'
 import { KpiCards } from './kpi-cards.tsx'
@@ -49,6 +50,8 @@ export function FleetPage(): ReactNode {
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['fleet'] })
     void queryClient.invalidateQueries({ queryKey: targetListKeys.list() })
+    // The projects, environments and clusters the first steps are read from.
+    void queryClient.invalidateQueries({ queryKey: ['registry'] })
   }
   return (
     <>
@@ -109,6 +112,7 @@ export function FleetPage(): ReactNode {
 function FleetSummary({ model }: { readonly model: FleetModel }): ReactNode {
   return (
     <div className="flex flex-col gap-8">
+      {model.targets.count === 0 && !model.targets.lowerBound ? <FirstDatabase /> : null}
       <div className="flex flex-col gap-3">
         <p className="m-0 text-xs text-foreground-lighter" data-fleet-as-of>
           {t('fleet.counted', { source: model.targets.source })}{' '}

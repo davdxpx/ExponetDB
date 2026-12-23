@@ -395,6 +395,30 @@ describe('drift acceptance on a nonprod target', () => {
     expect(after.open).toEqual([])
   })
 
+  it('accepts that the expected schema is not known, only with a reason', async () => {
+    // How a check comes to this finding: migrations-engine, expected-schema.int.test.ts.
+    const unknown = newId('fnd', Date.now())
+    await rows(
+      `INSERT INTO observation.findings (finding_id, target_id, kind, code, severity, dedup_key, summary, state, details)
+       VALUES ($1, $2, 'drift', 'expected_schema_unknown', 'warning', 'C:expected_schema_unknown', 'Not known', 'open',
+               '{"driftKind":"C","bucket":"drifted","securityRelevant":true}')`,
+      [unknown, ids.stagingTarget],
+    )
+    const path = `/api/v1/findings/${unknown}/accept`
+    const refused = await owner.browser.call('POST', path, {})
+    expect([refused.status, refused.body.details.errors[0].code]).toEqual([422, 'reason_required'])
+    const planned = await owner.browser.call('POST', path, { reason: 'Looked through the schema' })
+    expect(planned.status, planned.text).toBe(201)
+    acceptPlans.push(planned.body.id)
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    expect(applied.status, applied.text).toBe(202)
+    acceptOperations.push(applied.body.id)
+    await drive()
+    expect(await operation(applied.body.id)).toMatchObject({ verificationOutcome: 'passed' })
+    const after = await driftFindings(ids.stagingTarget)
+    expect([after.check.status, after.open]).toEqual(['clean', []])
+  })
+
   it('refuses a finding that is already resolved (409 REGISTRY_CONFLICT, finding_resolved)', async () => {
     const again = await owner.browser.call('POST', `/api/v1/findings/${accepted}/accept`, {})
     expect([again.status, again.body.code, again.body.details]).toEqual([
@@ -670,7 +694,7 @@ describe('the audit of drift acceptances', () => {
       `SELECT event, operation_id FROM audit.audit_events
         WHERE action = 'drift.accept' AND phase = 'completed' ORDER BY seq`,
     )
-    expect(completed).toHaveLength(3)
+    expect(completed).toHaveLength(4)
     for (const row of completed) {
       const event = JSON.parse(row.event)
       expect(Object.keys(event.changes).sort()).toEqual([
@@ -684,7 +708,7 @@ describe('the audit of drift acceptances', () => {
       expect(event.changes.fingerprint).toMatch(/^fp1:/)
       expect(event.actor).toMatchObject({ kind: 'system' })
     }
-    expect(JSON.parse(completed[1]?.event ?? '{}').reason).toBe(
+    expect(JSON.parse(completed[2]?.event ?? '{}').reason).toBe(
       'Adopted after the incident review of the read grant',
     )
     const events = await rows<{ event: string }>(
