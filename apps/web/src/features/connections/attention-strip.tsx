@@ -403,9 +403,11 @@ function capacityText(facts: Extract<ConnectionFacts, { kind: 'capacity' }>): st
 
 function slotsText(facts: Extract<ConnectionFacts, { kind: 'slots' }>): string {
   if (facts.used === null) return t('connections.card.slots.unusedUnknown')
-  return facts.usable === null
-    ? t('connections.card.slots.usedOnly', { used: facts.used })
-    : t('connections.card.slots.value', { used: facts.used, usable: facts.usable })
+  if (facts.usable === null) return t('connections.card.slots.usedOnly', { used: facts.used })
+  const numbers = { used: facts.used, usable: facts.usable }
+  return facts.ofDatabase
+    ? t('connections.card.slots.database', numbers)
+    : t('connections.card.slots.value', numbers)
 }
 
 function SlotsCard({ health }: { readonly health: Readable<Health> }): ReactNode {

@@ -1,5 +1,10 @@
 import type { HealthCondition, ProbeResult, TargetHealthState } from '@exponetdb/contracts'
-import type { ActivitySummary, CapacitySettings, ProbeOutcome } from '@exponetdb/postgres'
+import type {
+  ActivitySummary,
+  CapacitySettings,
+  DatabaseLimit,
+  ProbeOutcome,
+} from '@exponetdb/postgres'
 
 /**
  * The health reducer ([health.md §1, §3, §4](../../../exponetdb-docs/10-observability/health.md)):
@@ -70,6 +75,8 @@ export interface HealthSample {
   readonly identity: IdentitySample
   readonly settings: ReadSample<CapacitySettings>
   readonly activity: ReadSample<ActivitySummary>
+  /** The database's own connection limit; null: it has none, or no session could read it. */
+  readonly databaseLimit?: DatabaseLimit | null
   readonly observedAt: string
 }
 
@@ -398,6 +405,21 @@ export function reduceHealth(
     if (a.plaintextRemote > 0) {
       add('plaintext_connections', 'warning', 'none', { count: a.plaintextRemote })
     }
+  }
+
+  // The database's own limit leaves one more connection at most. That one is what this sample
+  // needs twice, so its other reads usually failed as well: this says why. The server's slots come
+  // first.
+  const own = sample.databaseLimit ?? null
+  if (
+    own !== null &&
+    own.others >= own.limit - 1 &&
+    !conditions.some((c) => c.condition.startsWith('connections_'))
+  ) {
+    add('connections_high', 'warning', 'degraded', {
+      count: own.others,
+      values: { clientBackends: own.others, usableSlots: own.limit, databaseLimit: true },
+    })
   }
 
   const byEffect: Record<Effect, TargetHealthState> = {

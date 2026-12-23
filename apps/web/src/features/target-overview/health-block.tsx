@@ -259,6 +259,11 @@ function detailText(detail: ConditionDetail): string {
         used: formatCount(detail.used),
         usable: formatCount(detail.usable),
       })
+    case 'databaseSlots':
+      return t('overview.health.condition.databaseSlots', {
+        used: formatCount(detail.used),
+        usable: formatCount(detail.usable),
+      })
     case 'oldest':
       return t('overview.health.condition.oldest', {
         duration: formatDuration(detail.seconds * 1_000),

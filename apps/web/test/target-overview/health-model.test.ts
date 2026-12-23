@@ -229,6 +229,12 @@ describe('conditionDetails', () => {
     expect(
       conditionDetails({
         ...base,
+        values: { clientBackends: 4, usableSlots: 5, databaseLimit: true },
+      }),
+    ).toEqual([{ kind: 'databaseSlots', used: 4, usable: 5 }])
+    expect(
+      conditionDetails({
+        ...base,
         condition: 'idle_in_transaction',
         values: { oldestSeconds: 720 },
       }),

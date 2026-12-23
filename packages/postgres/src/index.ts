@@ -156,6 +156,7 @@ export {
 export {
   type ActivitySummary,
   type CapacitySettings,
+  type DatabaseLimit,
   type IdentityProbe,
   type ProbeOutcome,
   probeExtended,
@@ -163,6 +164,7 @@ export {
   probeSimple,
   readActivity,
   readCapacity,
+  readDatabaseLimit,
   requireActivityVisibility,
   type SessionNote,
 } from './probes.ts'

@@ -301,6 +301,36 @@ describe('activity and capacity rules (health.md §3)', () => {
     expect(r.conditions.map((c) => c.condition)).toEqual(conditions)
   })
 
+  it.each([
+    [
+      { limit: 5, others: 4 },
+      12,
+      ['connections_high'],
+      { clientBackends: 4, usableSlots: 5, databaseLimit: true },
+    ],
+    [{ limit: 5, others: 3 }, 12, [], undefined],
+    // One statement about connections: the one about the server comes first.
+    [{ limit: 5, others: 5 }, 80, ['connections_high'], { clientBackends: 80, usableSlots: 97 }],
+    [
+      { limit: 5, others: 5 },
+      90,
+      ['connections_critical'],
+      { clientBackends: 90, usableSlots: 97 },
+    ],
+  ] as const)(
+    'judges a database whose own limit is %j',
+    (databaseLimit, backends, names, values) => {
+      const r = reduceHealth(
+        sample({
+          databaseLimit,
+          activity: { status: 'ok', value: activity({ clientBackends: backends }) },
+        }),
+      )
+      expect(r.conditions.map((c) => c.condition)).toEqual(names)
+      expect(r.conditions[0]?.values).toEqual(values)
+    },
+  )
+
   it('treats zero usable slots as critical', () => {
     const r = reduceHealth(
       sample({

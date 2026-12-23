@@ -63,7 +63,7 @@ export const targetOverviewMessages = {
   'overview.health.condition.settings_unreadable':
     'The capacity settings could not be read, so capacity is not judged',
   'overview.health.condition.connections_high':
-    'Connections are at 75 percent of the usable slots or more',
+    'Connections are at 75 percent of the usable slots or more, or the limit of this database is almost reached',
   'overview.health.condition.connections_critical':
     'Connections are at 90 percent of the usable slots or more',
   'overview.health.condition.stalled_sessions': 'Sessions are stalled waiting on the client',
@@ -84,6 +84,8 @@ export const targetOverviewMessages = {
   'overview.health.condition.tls_expiring': 'The server certificate expires soon',
   'overview.health.condition.count': '{count} affected',
   'overview.health.condition.slots': 'Slots: {used} of {usable} in use',
+  'overview.health.condition.databaseSlots':
+    'Limit of this database: {used} of {usable} connections in use',
   'overview.health.condition.oldest': 'Oldest: {duration}',
   'overview.health.condition.xidAge': 'Transaction ID age: {age}',
   'overview.health.condition.unknown': 'A condition this page does not know',

@@ -356,6 +356,27 @@ describe('the health conditions about connections', () => {
     expect(read).toHaveTextContent('Observed 2 min ago')
   })
 
+  it("names the database's own limit when that is what is full, not the server's slots", async () => {
+    const w = incident()
+    w.sample(TARGET, {
+      state: 'degraded',
+      capacity: { clientBackends: 12, usableSlots: 97, source: 'sampled', observedAt: at() },
+      conditions: [
+        {
+          condition: 'connections_high',
+          severity: 'warning',
+          count: 4,
+          observedAt: at(),
+          values: { clientBackends: 4, usableSlots: 5, databaseLimit: true },
+        },
+      ],
+    })
+    mountDiagnostics(PATH, w)
+    const slots = await card('Connection slots')
+    await waitFor(() => expect(slots).toHaveTextContent('4 of 5, the limit of this database'))
+    expect(slots.querySelector('[data-severity]')).toHaveAttribute('data-severity', 'warning')
+  })
+
   it('takes the color of the measured capacity only from the condition the server raised', async () => {
     const w = incident()
     w.sample(TARGET, {

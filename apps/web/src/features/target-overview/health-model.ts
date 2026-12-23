@@ -91,6 +91,8 @@ const KNOWN_CONDITIONS: ReadonlySet<string> = new Set([
  */
 export type ConditionDetail =
   | { readonly kind: 'slots'; readonly used: number; readonly usable: number }
+  /** The same two numbers for the database's own connection limit, not the server's slots. */
+  | { readonly kind: 'databaseSlots'; readonly used: number; readonly usable: number }
   | { readonly kind: 'oldest'; readonly seconds: number }
   | { readonly kind: 'xidAge'; readonly age: number }
 
@@ -103,7 +105,10 @@ export function conditionDetails(condition: HealthCondition): readonly Condition
   const details: ConditionDetail[] = []
   const used = finite(condition, 'clientBackends')
   const usable = finite(condition, 'usableSlots')
-  if (used !== undefined && usable !== undefined) details.push({ kind: 'slots', used, usable })
+  if (used !== undefined && usable !== undefined) {
+    const kind = condition.values?.['databaseLimit'] === true ? 'databaseSlots' : 'slots'
+    details.push({ kind, used, usable })
+  }
   const oldest = finite(condition, 'oldestSeconds')
   if (oldest !== undefined) details.push({ kind: 'oldest', seconds: oldest })
   const age = finite(condition, 'xidAge')
