@@ -96,7 +96,10 @@ func (n *node) settle(ctx context.Context) error {
 func launching(data string) bool {
 	all, _ := filepath.Glob("/proc/[0-9]*/cmdline")
 	for _, f := range all {
-		if args, err := os.ReadFile(f); err == nil && bytes.Contains(args, []byte("\x00-D\x00"+data+"\x00")) {
+		if _, err := os.Readlink(filepath.Dir(f) + "/exe"); err != nil {
+			continue // a thread of the kernel, or gone
+		}
+		if args, err := commandLine(filepath.Dir(f)); err == nil && bytes.Contains(args, []byte("\x00-D\x00"+data+"\x00")) {
 			return true
 		}
 	}
