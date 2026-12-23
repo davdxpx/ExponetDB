@@ -417,6 +417,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	return nil
 }
 
+// firstHeartbeatWait is how long the end of a session waits for its first
+// heartbeat.
+const firstHeartbeatWait = 5 * time.Second
+
 func (a *Agent) session(ctx context.Context) error {
 	if a.takeRedial() {
 		if err := a.connect(); err != nil {
@@ -432,11 +436,14 @@ func (a *Agent) session(ctx context.Context) error {
 	sctx, stop := context.WithCancel(ctx)
 	// The first heartbeat is let through before the session ends: a claim that
 	// is refused at once, as for a node that is not bound yet, must not cut it
-	// off. A node without a heartbeat reads offline.
+	// off. A node without a heartbeat reads offline. The wait has a limit of its
+	// own: the heartbeat reads the mounts first, and one that hangs never
+	// answers. The gateway has just answered the claim, so it needs no longer.
 	first := make(chan struct{})
 	defer func() {
 		select {
 		case <-first:
+		case <-time.After(firstHeartbeatWait):
 		case <-ctx.Done():
 		}
 		stop()
