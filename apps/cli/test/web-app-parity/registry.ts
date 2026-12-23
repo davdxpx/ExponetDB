@@ -52,11 +52,6 @@ export const WEB_APP_ONLY: Readonly<Record<string, Difference>> = {
   ),
 
   // Migrations.
-  getMigrationStream: NOT_BUILT,
-  getBundle: NOT_BUILT,
-  getBundleFile: NOT_BUILT,
-  discardBundle: NOT_BUILT,
-  planRevisionPurge: NOT_BUILT,
 
   // The installation and its servers.
   getFleet: NOT_BUILT,
@@ -135,7 +130,7 @@ export const PAGES: Readonly<Record<string, readonly string[] | Difference>> = {
   '/changes All changes': ['plan list', 'operation list'],
   '/changes/plans Plans': ['plan list'],
   '/changes/operations Operations': ['operation list'],
-  '/changes/promotion Promotion': NOT_BUILT,
+  '/changes/promotion Promotion': ['migration promotion'],
   '/approvals Approvals': ['approval list'],
   '/infrastructure/servers Servers': ['server list'],
   '/infrastructure/clusters Clusters': ['cluster list'],

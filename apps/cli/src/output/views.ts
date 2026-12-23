@@ -92,6 +92,22 @@ function migrationRows(p: PlanView): Block[] {
   ]
 }
 
+/** The stored revisions a purge deletes, one row each: what a person judges before applying it. */
+function purgeRows(p: PlanView): Block[] {
+  const revisions = obj(p.change?.content)?.['revisions']
+  if (p.kind !== 'migration.revisions.purge' || !Array.isArray(revisions)) return []
+  return [
+    {
+      kind: 'table',
+      columns: [{ title: 'DELETED FOR GOOD' }, { title: 'REVISION', align: 'right' }],
+      rows: revisions.map((r) => [
+        dash(str(obj(r)?.['migrationId'])),
+        String(obj(r)?.['revision'] ?? '-'),
+      ]),
+    },
+  ]
+}
+
 function migrationFacts(p: PlanView): [string, string][] {
   const content = obj(p.change?.content)
   const facts = obj(content?.['facts'])
@@ -148,6 +164,7 @@ export function planBlocks(p: PlanView): Block[] {
     ],
   })
   blocks.push(...migrationRows(p))
+  blocks.push(...purgeRows(p))
   // The change of a node plan (TC-001): what a person judges before applying it.
   blocks.push(...nodeChangeBlocks(p))
   // What a recovery would leave out, measured when it was planned.

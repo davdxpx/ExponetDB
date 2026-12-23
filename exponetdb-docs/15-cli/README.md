@@ -471,3 +471,15 @@ last item shown.
 `drift accept <finding> --reason "…"` plans the acceptance
 of a target's open drift like the Web App does: the plan is applied, and
 approved where the policy asks for it, like every other plan.
+
+**Stored migrations.** **[OBSERVED]** (`apps/cli/src/commands/bundles.ts`,
+`apps/cli/test/bundles.test.ts`, `apps/server/test/cli-import.int.test.ts`)
+`migration promotion <project>` shows how far every stored migration is in each
+environment, from what ExponetDB recorded; `--environment <slug>` lists what a
+plan can take there with what the evidence environment says, counts what is
+reverted, failed or divergent, and names the command that plans. `migration bundle show` and `migration bundle file` show the
+stored revisions and their text; characters that cannot be seen are shown by
+their code point. `migration discard` takes a migration that is
+applied nowhere out of the pending ones: an audited record, not a plan, like in
+the Web App. `migration purge-revisions` plans deleting old revisions; the plan
+lists each one, and applying it needs the confirmation in the browser.
