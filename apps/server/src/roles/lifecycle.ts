@@ -105,6 +105,18 @@ export function shutdownSignal(logger: Logger): Promise<string> {
   })
 }
 
+/** After the drain: marking the heartbeat stopped and closing the pool and the internal listener. */
+export const SERVICES_STOP_MS = 3000
+/** At the very end: sending the last traces. */
+export const TRACING_STOP_MS = 1000
+/** What a container gets before it is killed when nobody sets more (Coolify; plain Docker: 10 s). */
+export const DEFAULT_STOP_GRACE_MS = 30_000
+
+/** The longest time a stop takes, from the signal to the exit. */
+export function stopWindowMs(drainMs: number): number {
+  return drainMs + SERVICES_STOP_MS + TRACING_STOP_MS
+}
+
 export interface ShutdownSteps {
   markStopping(): void
   closePublic(): Promise<void>

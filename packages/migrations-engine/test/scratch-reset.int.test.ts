@@ -101,6 +101,35 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         }),
       ])
 
+    it('runs no event trigger of the database', async () => {
+      await runAsSuperuser(server, database, [
+        'CREATE SCHEMA acme_events',
+        'CREATE TABLE acme_events.ran (at text)',
+        `CREATE FUNCTION acme_events.note() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO acme_events.ran VALUES (tg_tag); END $$`,
+        'CREATE EVENT TRIGGER acme_note ON ddl_command_start EXECUTE FUNCTION acme_events.note()',
+        'TRUNCATE acme_events.ran',
+      ])
+      const ran = async () =>
+        (
+          await withSuperuser(server, database, (c) =>
+            c.query('SELECT count(*)::int AS n FROM acme_events.ran'),
+          )
+        ).rows[0]?.n
+      if (server.major < 17) {
+        await expect(reset()).rejects.toMatchObject({
+          message: expect.stringMatching(/enabled event triggers \(acme_note\).*DISABLE/),
+        })
+        expect(await ran()).toBe(0)
+        await runAsSuperuser(server, database, ['ALTER EVENT TRIGGER acme_note DISABLE'])
+      }
+      await reset()
+      expect(await ran()).toBe(0)
+      await runAsSuperuser(server, database, [
+        'DROP EVENT TRIGGER acme_note',
+        'DROP SCHEMA acme_events CASCADE',
+      ])
+    })
+
     it('refuses, changing nothing, when a cascade would reach past the scope (security review)', async () => {
       // A server of a wrapper an extension of the scope holds, and a foreign table of it
       // outside the scope: no dependency names them, the cascade would drop both.

@@ -12744,6 +12744,7 @@
               "credential_missing",
               "lock_unavailable",
               "ledger_owner_cannot_create",
+              "event_trigger_function_owner",
               "stamp_failed"
             ]
           }
@@ -12945,7 +12946,8 @@
               "reason": {
                 "enum": [
                   "capability_unsupported",
-                  "capability_disabled"
+                  "capability_disabled",
+                  "capability_replaced"
                 ],
                 "type": "string"
               }
@@ -13192,6 +13194,38 @@
       "status": 409,
       "title": "pg_hba block would lock ExponetDB out",
       "type": "https://db.exponet.cloud/errors/hba-would-lock-out"
+    },
+    {
+      "code": "EVENT_TRIGGERS_ENABLED",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/EVENT_TRIGGERS_ENABLED",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "eventTriggers": {
+            "description": "The enabled event triggers by name, the first 64.",
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "eventTriggers"
+        ],
+        "type": "object"
+      },
+      "group": "targets_clusters_nodes",
+      "message": "The database has enabled event triggers, and its PostgreSQL version (16) cannot keep them from running for one extension change.",
+      "remediation": "As a superuser, disable the named event triggers in that database (ALTER EVENT TRIGGER <name> DISABLE), inspect and plan the extension change again, apply it, then enable them again (ALTER EVENT TRIGGER <name> ENABLE). From PostgreSQL 17 on this is not needed.",
+      "retryable": false,
+      "status": 409,
+      "title": "Event triggers are enabled",
+      "type": "https://db.exponet.cloud/errors/event-triggers-enabled"
     },
     {
       "code": "NODE_OBSERVATION_STALE",
