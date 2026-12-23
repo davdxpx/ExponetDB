@@ -103,13 +103,22 @@ chmod 700 "$CONF_DIR"
 `
 
 // The new history file names the timeline that was asked for, not the one the replay ended on;
-// the checkpoint at the end of recovery names the latter.
-const WHICH_HISTORY = `ENDED_ON="$("$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SELECT prev_timeline_id FROM pg_control_checkpoint() WHERE prev_timeline_id <> timeline_id')"
-printf 'the replay ended on timeline %s\\n' "\${ENDED_ON:-unknown}"
-if [ "$RESTORE_TYPE" = default ] && [ "$ENDED_ON" != "$TIMELINE" ]; then
+// the checkpoint at the end of recovery names the latter, until the next checkpoint. So only another
+// timeline that was really read is a reason to stop; not knowing is said and stops nothing.
+const WHICH_HISTORY = `ENDED_ON="$("$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SELECT prev_timeline_id FROM pg_control_checkpoint() WHERE prev_timeline_id <> timeline_id' || :)"
+if [ -z "$ENDED_ON" ]; then
+  printf 'the timeline the replay ended on could not be read: compare the position above\\n'
+else
+  printf 'the replay ended on timeline %s\\n' "$ENDED_ON"
+fi
+if [ "$RESTORE_TYPE" = default ] && [ -n "$ENDED_ON" ] && [ "$ENDED_ON" != "$TIMELINE" ]; then
   # It looks like a restore and is another history: it never keeps running.
-  "$PG_BIN/pg_ctl" -D "$TARGET_DIR" -m fast -w stop >/dev/null 2>&1 || true
-  fail "the replay ended on timeline \${ENDED_ON:-unknown} and never reached timeline $TIMELINE: the archive lacks WAL before the change. The cluster was stopped; $TARGET_DIR holds the history only up to the position above. Restore from a later backup into another directory"
+  if "$PG_BIN/pg_ctl" -D "$TARGET_DIR" -m fast -w stop >/dev/null 2>&1; then
+    STOPPED="The cluster was stopped"
+  else
+    STOPPED="The cluster could not be stopped, see $CONF_DIR/restore.log: never use it"
+  fi
+  fail "the replay ended on timeline $ENDED_ON and never reached timeline $TIMELINE: the archive lacks WAL before the change. $STOPPED; $TARGET_DIR holds the history only up to the position above. Restore from a later backup into another directory"
 fi
 
 cat <<NEXT
@@ -124,7 +133,8 @@ const START_AND_CHECK = `
 # override what the restored postgresql.auto.conf says (it is read after the configuration file,
 # so only the command line wins over it): no preloaded library and no logical
 # replication worker runs restored code, so a restored subscription never connects to its
-# publisher and never moves its replication slot.
+# publisher and never moves its replication slot. No timed checkpoint either: the next one
+# overwrites which timeline the replay ended on.
 mkdir -p "$CONF_DIR/socket"
 printf 'local all all peer\\n' > "$CONF_DIR/pg_hba.conf"
 : > "$CONF_DIR/pg_ident.conf"
@@ -137,7 +147,7 @@ ident_file = '$CONF_DIR/pg_ident.conf'
 archive_mode = off
 CONF
 "$PG_BIN/pg_ctl" -D "$TARGET_DIR" -l "$CONF_DIR/restore.log" -w -t "$RECOVERY_WAIT_SECONDS" \\
-  -o "-c config_file=$CONF_DIR/postgresql.conf -c port=$PORT -c listen_addresses=localhost -c unix_socket_directories=$CONF_DIR/socket -c hba_file=$CONF_DIR/pg_hba.conf -c ident_file=$CONF_DIR/pg_ident.conf -c archive_mode=off -c hot_standby=off -c shared_preload_libraries= -c session_preload_libraries= -c local_preload_libraries= -c max_logical_replication_workers=0 -c max_wal_senders=0" start
+  -o "-c config_file=$CONF_DIR/postgresql.conf -c port=$PORT -c listen_addresses=localhost -c unix_socket_directories=$CONF_DIR/socket -c hba_file=$CONF_DIR/pg_hba.conf -c ident_file=$CONF_DIR/pg_ident.conf -c archive_mode=off -c hot_standby=off -c checkpoint_timeout=86400 -c shared_preload_libraries= -c session_preload_libraries= -c local_preload_libraries= -c max_logical_replication_workers=0 -c max_wal_senders=0" start
 
 # Without hot standby the server accepts no connection before recovery has ended (and PostgreSQL
 # does not compare these settings with the source's). Wait until it is promoted, so nothing this

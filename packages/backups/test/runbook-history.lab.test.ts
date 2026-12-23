@@ -4,8 +4,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
@@ -341,6 +343,22 @@ describe('the offline script and a change of timeline (lab)', () => {
     } finally {
       renameSync(`${promoted.dir}/hidden`, last)
     }
+  }, 60_000)
+
+  it('never stops a correct restore because the timeline cannot be read any more', () => {
+    // A checkpoint right after the recovery, as on a slow disk, before the script asks.
+    const bin = join(promoted.dir, 'bin')
+    mkdirSync(bin)
+    for (const name of readdirSync(PG ?? '')) {
+      if (name !== 'psql') symlinkSync(`${PG}/${name}`, join(bin, name))
+    }
+    writeFileSync(
+      join(bin, 'psql'),
+      `#!/bin/sh\ncase "$*" in *prev_timeline_id*) ${PG}/psql -h "$2" -p "$4" -d postgres -qc CHECKPOINT ;; esac\nexec ${PG}/psql "$@"\n`,
+      { mode: 0o755 },
+    )
+    expect(promoted.restore({ TIMELINE: '3', PG_BIN: bin })).toContain('given up, between, new')
+    expect(promoted.said).toContain('could not be read: compare the position above')
   }, 60_000)
 
   it('asks nothing for a backup taken after the change', () => {
