@@ -3,12 +3,17 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentrelease"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/nodecrypto"
 )
 
 // Test seams of the end-to-end test (apps/server/test/agent-e2e.int.test.ts),
@@ -38,10 +43,31 @@ func init() {
 		if os.Getenv("EXPONETDB_NODE_E2E_CLOCK") == "synchronized" {
 			d.clock = assumedSynchronized{}
 		}
+		if path := os.Getenv("EXPONETDB_NODE_E2E_UPDATE"); path != "" {
+			d.releaseKeys = func() ([]agentrelease.Key, error) { return labKeys(path) }
+		}
 		if path := os.Getenv("EXPONETDB_NODE_E2E_FAULTS"); path != "" {
 			d.boundary = func(capability, point string) { fault(path, capability, point) }
 		}
 	}
+}
+
+// labKeys reads the release key of the update lab (packaging/update-lab), the
+// one the end-to-end build of the root helper trusts too.
+func labKeys(path string) ([]agentrelease.Key, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var lab struct{ PublicKey string }
+	if err := json.Unmarshal(data, &lab); err != nil {
+		return nil, err
+	}
+	key, ok := nodecrypto.FromB64UOf(lab.PublicKey, ed25519.PublicKeySize)
+	if !ok {
+		return nil, fmt.Errorf("%s names no key", path)
+	}
+	return []agentrelease.Key{{ID: nodecrypto.KeyFingerprint(key), PublicKey: key}}, nil
 }
 
 // fault injects one failure at a job boundary (agent.Options.Boundary) for

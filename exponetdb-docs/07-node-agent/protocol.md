@@ -26,6 +26,7 @@ identifier `e2e`, so it never passes for a release. Message schemas are JSON Sch
 | `POST /agent/v1/jobs/{jobId}/start` | acknowledge start (lease begins) |
 | `POST /agent/v1/jobs/{jobId}/progress` | progress events, lease renewal |
 | `POST /agent/v1/jobs/{jobId}/complete` | final result |
+| `POST /agent/v1/jobs/{jobId}/package` | one piece of an agent release for the running `agent.update.start@1` job (§4.5) |
 | `POST /agent/v1/renew` | certificate renewal |
 
 ## 2. Hello
@@ -327,6 +328,26 @@ pending ──claim──▶ dispatched ──start──▶ running ──compl
   journals a step with the effect step's name, whichever comes first; a job
   that stops on a cancel after it completes `failed`, never `canceled`.
 
+### 4.5 Pieces of an agent release
+
+**[DECIDED]** ([ADR-0042 §3](../01-architecture/adr/0042-agent-updates-through-exponetdb.md))
+While `agent.update.start@1` runs, the agent asks for `part` (`manifest`,
+`signature` or `file`), `digest` (`sha256:…`) and `offset`. The manifest and
+its signature are named by the digest of the manifest, a file by its own. The
+answer is the part's whole `size` and at most 512 KiB of `data` (base64url)
+from `offset`; a request at the end of an empty file gets no data.
+
+- Only the running start job of the asking node is served, and each piece
+  renews its lease within its run limit and reports the step `download`;
+  anything else is `CONFLICT`. A part the gateway does not offer is
+  `NOT_FOUND`. Neither is retried. A late piece can replace a newer step in
+  what the gateway shows; only the signed statement counts.
+- The agent stops at the first piece that is too short, too long or belongs to
+  a larger file than the manifest names, and removes what it downloaded,
+  whatever the job's end is and again at its own start.
+- The gateway's answer proves nothing: the helper checks the signature and
+  every digest on its own copy (§7.7).
+
 ## 5. Security properties
 
 | Threat | Protection |
@@ -475,5 +496,6 @@ installed version reads but does not write, the new one must read every version
 the installed one reads.
 
 **[OBSERVED]** Implemented in `agent/node/internal/agentrelease` (check) and
-`tooling/release/agent-signature.ts` (signature at the release). No program
-calls the check yet; ADR-0042 §10 names the next pieces.
+`tooling/release/agent-signature.ts` (signature at the release). The agent checks a download with it, the root helper
+its own copy, and the build of the Control Plane's image what it takes in
+(the same signature code as the release).

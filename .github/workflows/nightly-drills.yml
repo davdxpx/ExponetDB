@@ -25,7 +25,9 @@ on:
       - agent/node/internal/journal/**
       - agent/node/internal/testdisk/**
       - agent/node/internal/replica/**
+      - agent/node/packaging/systemd/**
       - tooling/dev/mixed-versions.sh
+      - tooling/dev/node-clusters.sh
       - tooling/dev/slow-postgres.sh
 
 permissions:
@@ -149,6 +151,7 @@ jobs:
       matrix:
         scenario:
           - crash-points
+          - helper-crash-points
           - journal
           - partition
     steps:
@@ -249,16 +252,16 @@ jobs:
             go test -tags pglab -count=1 -parallel 8 -timeout 50m -run TestPglab ./internal/replica
 
   mixed-versions:
-    # A host keeps its agent when the server is updated, and the other way round.
+    # A host keeps its agent when the server is updated, and the other way round. Two pairs share a
+    # runner: an account has few of them.
     name: Drills mixed versions (${{ matrix.mix }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         mix:
-          - old-agent 1
-          - old-agent 2
+          - old-agent 1 2
           - old-server 1
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -307,36 +310,42 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
-      - name: Put the two versions together
+      - name: Every host scenario for each pair, one after the other
         env:
           MIX: ${{ matrix.mix }}
         run: |
-          read -r side nth <<<"$MIX"
-          mixed="$(tooling/dev/mixed-versions.sh "$side" "$nth" "$RUNNER_TEMP/mixed")"
-          printf '%s\n' "$mixed" | tee "$RUNNER_TEMP/mixed.env"
-          cd "$RUNNER_TEMP/mixed"
-          bun install --frozen-lockfile
-
-      # The scenarios recreate the cluster with their own release's script and expect the same one.
-      - name: Disposable cluster
-        run: |
-          sudo useradd --system --no-create-home --shell /usr/sbin/nologin exdbagent
-          sudo EXDB_NODE_PG_VERSIONS=17 EXDB_NODE_AGENT_USER="root exdbagent" "$RUNNER_TEMP/mixed/tooling/dev/node-clusters.sh" "$RUNNER_TEMP/exdb-node" | tee "$RUNNER_TEMP/clusters.env"
-
-      - name: Every host scenario, one after the other
-        run: |
-          eval "$(cat "$RUNNER_TEMP/clusters.env" "$RUNNER_TEMP/mixed.env")"
+          read -r side releases <<<"$MIX"
           test -d /run/systemd/system
-          cd "$RUNNER_TEMP/mixed/apps/server"
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin exdbagent
           failed=""
-          for scenario in test/host/*.host.test.ts; do
-            sudo -E env "PATH=$PATH" "EXDB_TEST_PG_URL=$EXDB_TEST_PG_URL" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
-              EXDB_NODE_E2E_AGENT_USER=exdbagent "EXDB_LAB_RUN_DIR=$RUNNER_TEMP/lab-runs" \
-              ${EXDB_NODE_AGENT_RELEASE:+"EXDB_NODE_AGENT_RELEASE=$EXDB_NODE_AGENT_RELEASE"} \
-              bun run test:host "$scenario" || failed="$failed $scenario"
+          for nth in $releases; do
+            mixed="$RUNNER_TEMP/mixed-$nth"
+            # The scenarios recreate the cluster with their own release's script and expect the same one.
+            # The units have the same names in every pair: each starts with an empty log.
+            if versions="$(tooling/dev/mixed-versions.sh "$side" "$nth" "$mixed")" &&
+              (cd "$mixed" && bun install --frozen-lockfile) &&
+              cluster="$(sudo EXDB_NODE_PG_VERSIONS=17 EXDB_NODE_AGENT_USER="root exdbagent" "$mixed/tooling/dev/node-clusters.sh" "$RUNNER_TEMP/exdb-node")" &&
+              sudo journalctl --quiet --rotate --vacuum-time=1s; then
+              eval "$versions"
+              eval "$cluster"
+            else
+              failed="$failed $side-$nth:setup"
+              continue
+            fi
+            for file in "$mixed"/apps/server/test/host/*.host.test.ts; do
+              scenario="$(basename "$file" .host.test.ts)"
+              # The agents up to 0.9 cannot update themselves (ADR-0042).
+              if [ "$scenario" = update ] && [[ "${EXDB_NODE_AGENT_RELEASE:-}" =~ ^0\.[0-9]\. ]]; then continue; fi
+              echo "::group::$side $nth: $scenario"
+              sudo -E env "PATH=$PATH" "EXDB_TEST_PG_URL=$EXDB_TEST_PG_URL" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
+                EXDB_NODE_E2E_AGENT_USER=exdbagent "EXDB_LAB_RUN_DIR=$RUNNER_TEMP/lab-runs/$side-$nth" \
+                ${EXDB_NODE_AGENT_RELEASE:+"EXDB_NODE_AGENT_RELEASE=$EXDB_NODE_AGENT_RELEASE"} \
+                bun run --cwd "$mixed/apps/server" test:host "test/host/$scenario.host.test.ts" || failed="$failed $side-$nth:$scenario"
+              echo "::endgroup::"
+            done
           done
           if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
 
       - name: Run record
         if: always()
-        run: sudo sh -c 'cat "$1"/*.json' _ "$RUNNER_TEMP/lab-runs" || echo "no run record written"
+        run: sudo sh -c 'cat "$1"/*/*.json' _ "$RUNNER_TEMP/lab-runs" || echo "no run record written"

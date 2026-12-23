@@ -60,6 +60,7 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'schema',
     'sql',
     'targetOverview',
+    'timeline',
     'connections',
     'draftExecution',
     'migrationRecovery',

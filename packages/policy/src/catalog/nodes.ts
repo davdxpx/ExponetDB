@@ -16,6 +16,7 @@ import type { Rule } from '../rules.ts'
  */
 export const NODE_APPLY_KINDS = [
   'credential.rotate',
+  'node.agent.update',
   'node.config.update',
   'packages.apply_update',
   'postgres.config.apply',
@@ -43,7 +44,8 @@ export const nodeProdApplyApproval: Rule = {
   // tier, the stricter of derived and declared; a declared nonprod cluster without a live
   // target is nonprod (it was unknown, so production).
   // Version 4 (maturation SEC-10, 2026-12-05): also packages.apply_update.
-  version: 4,
+  // Version 5 (ADR-0042 §8, 2026-12-22): also node.agent.update.
+  version: 5,
   description:
     'A change through the node agent on a production cluster or node needs a human approval.',
   appliesTo: NODE_APPLY_KINDS,

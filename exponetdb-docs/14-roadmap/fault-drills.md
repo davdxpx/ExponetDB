@@ -125,6 +125,13 @@ File: `apps/server/test/host/crash-points.host.test.ts`
 | 41 | Killed before the host changed | `effect, before the host changed: nothing is decided before the settle time, then not applied` |
 | 42 | Killed after the host changed | `executed, after the effect and before the statement: the journaled steps prove the reload (ADR-0025)` |
 | 43 | Killed at each of five points of the report | `the one stored statement decides; one job, one effect, never signed again` |
+
+### Node agent: the helper killed at its effect
+
+File: `apps/server/test/host/helper-crash-points.host.test.ts`
+
+| No. | Fault | Drill |
+|---|---|---|
 | 44 | The helper killed before its effect | `helper admitted: the helper recorded the effect and died before it: not applied, and the job is spent` |
 | 45 | The helper killed after its effect | `helper performed: the fragment was written and the agent never heard; applied, not proven, never run again` |
 
@@ -251,11 +258,17 @@ until it is explained: it is never repeated until it is green, and never switche
 **Old and new versions together.** The server is updated by itself and an agent by hand, so a host runs an
 older agent for a while, and after a way back the server is the older one. Every night the scenarios of
 `apps/server/test/host` run three more times, with systemd: this commit with the agents of the two
-newest agent releases, and the newest server release with the agent of this commit. The scenarios are
-those of the server's side, so the last pair runs the ones that release had. `tooling/dev/mixed-versions.sh` makes such a checkout from the release tags.
+newest agent releases (one after the other on one runner), and the newest server release with the agent
+of this commit. `tooling/dev/mixed-versions.sh` makes such a checkout from the release tags. The
+scenarios are those of the server's side, so the last pair runs the ones that release had. Only the
+world around them (`test/support/host-world.ts`, which rewrites the agent's shipped units for the test)
+is always the one of this commit, because an old one does not know the units of a newer agent. A change
+to that file must not work around something a released server really lacks.
+
 A scenario may expect less of an older agent only where that agent has no way to say something, up to a
-named version, and then it checks that nothing is claimed, or that the refusal names the reason (`EXDB_NODE_AGENT_RELEASE` is set for it). Not in this run:
-`agent-capabilities.host.test.ts`, and updating an agent in place.
+named version, and then it checks that nothing is claimed, or that the refusal names the reason
+(`EXDB_NODE_AGENT_RELEASE` is set for it). Left out: `update` with agents up to 0.9, which cannot update
+themselves, and `agent-capabilities.host.test.ts`.
 
 **PostgreSQL servers that start late.** The switchover lab (`agent/node/internal/replica`) runs with every
 server up 3 s later than usual, in PostgreSQL 16, 17 and 18. That shows time limits that are too short, and steps

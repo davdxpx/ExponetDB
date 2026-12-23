@@ -157,4 +157,8 @@ describe('a broken or lost journal and a lost helper ledger (host scenario)', ()
     // Read-only operations of the helper stay available.
     await w.inspect('postgres.config.inspect@2')
   })
+
+  it('nothing the agent or the helper logged, and no audit event, carries a secret', async () => {
+    await w.expectNoSecretLogged()
+  })
 })

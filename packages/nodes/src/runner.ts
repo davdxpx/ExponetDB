@@ -77,7 +77,7 @@ export type JobEnd =
    */
   | { readonly end: 'stale'; readonly jobId: ''; readonly changed: readonly string[] }
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
+export function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) {
       resolve()
