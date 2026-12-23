@@ -100,6 +100,10 @@ type Gateway struct {
 	retired map[string]bool
 	// SlowHeartbeat delays each heartbeat answer (an HTTP/2 stream kept open).
 	SlowHeartbeat time.Duration
+	// NoJournalFill refuses a heartbeat with the fill level of the journal, as
+	// an ExponetDB that does not know it yet does. Set it before the agent runs.
+	NoJournalFill bool
+	refusedFill   int
 }
 
 // DrainClaims retires every connection open now and waits until every
@@ -298,6 +302,12 @@ func (g *Gateway) heartbeat(w http.ResponseWriter, r *http.Request) {
 	var req protocol.HeartbeatRequest
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	g.mu.Lock()
+	if g.NoJournalFill && req.Agent.Journal != nil {
+		g.refusedFill++
+		g.mu.Unlock()
+		g.fail(w, http.StatusBadRequest, "VALIDATION_FAILED", false)
+		return
+	}
 	g.heartbeats++
 	g.lastBeat = req
 	slow := g.SlowHeartbeat
@@ -587,6 +597,13 @@ func (g *Gateway) Heartbeats() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.heartbeats
+}
+
+// RefusedFill returns how many heartbeats NoJournalFill refused.
+func (g *Gateway) RefusedFill() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.refusedFill
 }
 
 // LastHeartbeat returns the newest heartbeat.

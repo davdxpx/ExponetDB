@@ -43,6 +43,8 @@ export interface OperationalCounts {
   readonly nodes: Readonly<Record<string, number>>
   /** When the soonest certificate of a node that can still connect ends (epoch seconds). */
   readonly nodeCertificateNotAfter: number
+  /** The fullest job journal of an active or degraded node at its last heartbeat, 0 to 1 (0 when none reports it). */
+  readonly nodeJournalFillRatio: number
   readonly targets: Readonly<Record<string, number>>
   /**
    * STB-09: per non-terminal state, how long its oldest operation has been in that state (since
@@ -84,6 +86,12 @@ export async function readOperationalCounts(q: Queryable): Promise<OperationalCo
     'metrics.node_certificate',
     `SELECT floor(extract(epoch FROM min(certificate_expires_at)))::bigint AS ts
        FROM nodes.nodes WHERE state IN ('pending_binding', 'active', 'degraded')`,
+  )
+  const journal = await q.query(
+    'metrics.node_journal',
+    `SELECT coalesce(max((heartbeat #>> '{agent,journal,usedBytes}')::float8
+                         / (heartbeat #>> '{agent,journal,limitBytes}')::float8), 0)::text AS ratio
+       FROM nodes.nodes WHERE state IN ('active', 'degraded')`,
   )
   const targets = await q.query(
     'metrics.targets_by_health',
@@ -130,6 +138,7 @@ export async function readOperationalCounts(q: Queryable): Promise<OperationalCo
     nodes: counts(nodes.rows),
     nodeCertificateNotAfter:
       soonest === null || soonest === undefined ? NO_CERTIFICATE_TIMESTAMP : Number(soonest),
+    nodeJournalFillRatio: Number(journal.rows[0]?.text('ratio') ?? 0),
     targets: counts(targets.rows),
     oldestInStateSeconds: Object.fromEntries(
       inState.rows.map((r) => [r.text('state'), Number(r.text('s'))]),
@@ -166,6 +175,11 @@ export function operationalGauges(
   const certificate = metrics.gauge(
     'exdb_node_certificate_not_after_timestamp_seconds',
     'When the soonest certificate of a node that can connect ends, as a Unix time (the year 2100 when none). Alert on this minus time() below a day.',
+    {},
+  )
+  const journal = metrics.gauge(
+    'exdb_node_journal_fill_ratio',
+    'How full the fullest job journal of a node is, 0 to 1 (0 when no agent reports it). A full journal accepts no job.',
     {},
   )
   const refreshed = metrics.gauge(
@@ -209,6 +223,7 @@ export function operationalGauges(
     for (const state of TARGET_HEALTH_STATES) targets.set({ state }, counts.targets[state] ?? 0)
     oldest.set({}, counts.oldestWaitingSeconds)
     certificate.set({}, counts.nodeCertificateNotAfter)
+    journal.set({}, counts.nodeJournalFillRatio)
     refreshed.set({}, Math.floor(nowMs / 1000))
   }
 }

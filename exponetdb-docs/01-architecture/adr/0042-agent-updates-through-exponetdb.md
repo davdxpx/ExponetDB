@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed**; of §10, pieces 1 to 3 are built; nothing orders an update yet. The key question OD-102 is decided. Revised the same day after an independent review (systemd 255 and ext4 tested in containers) |
+| Status | **Proposed**; the four pieces of §10 are built. An image offers an update from the first agent release on that is signed; until the owner's release keys are in the repository there is none, and every plan is refused. The key question OD-102 is decided. Revised the same day after an independent review (systemd 255 and ext4 tested in containers) |
 | Date | 2026-12-22 |
 | Replaces | "No agent self-update in V1" ([`upgrades.md` §2](../../12-operations/upgrades.md#2-node-agent), [`07-node-agent/architecture.md` §6](../../07-node-agent/architecture.md#6-packaging-installation-and-upgrades)), once the last piece of §10 is merged |
 | Builds on | [ADR-0024](./0024-node-trust-model.md) (job keys, job identity), [ADR-0037](./0037-durable-long-running-node-capabilities.md) (short signed jobs around a supervised unit) |
@@ -102,11 +102,28 @@ Control Plane is not taken over as well (§8).
 ### 3. The way to the host
 
 - The Control Plane image carries the signed package of the newest
-  `node-agent` release that is an ancestor of the image's commit;
-  `publish-image` fetches it and checks it with the same code as the host. So
-  the offered agent is one this Control Plane was built after, no role needs
-  access to the internet for it, and nothing is stored in the Control Store.
-  An image without a package offers no update.
+  `node-agent` release that is an ancestor of the image's commit: the one
+  `agent/node/VERSION` names. So the offered agent is one this Control Plane
+  was built after, no role needs access to the internet for it, and nothing is
+  stored in the Control Store. An image without a package offers no update.
+- The **build of the image** fetches the package
+  (`tooling/release/image-agent-package.ts`, a step of the `Dockerfile`), not a
+  workflow: an image is also built on a server, straight from a release tag.
+  The files are public and need no credential. The step checks the signature
+  with the release keys of that commit, and the archives and every file against
+  the manifest, held to the same golden vectors as the host's check. A package
+  that is there but not what was signed stops the build. One signed with a key
+  this commit no longer lists is left out instead: the commit that removes a
+  stolen key (§2) still has the release signed with it in `VERSION`, and it
+  must build. Whoever could swap the signature could also take it away.
+- **A package that is not there never stops it**, nor does GitHub out of
+  reach: otherwise the agent could hold back an urgent release of the Control
+  Plane. The build then says so in a warning, the gateway logs
+  `gateway.agent_package` with `none`, and a plan is refused with
+  `agent_release_missing`. A cut publishes its releases some minutes before
+  the agent's package is attached, so the build waits for the package of a
+  release of the last 30 minutes, at most 15 minutes. CI builds without waiting:
+  its images are not deployed.
 - The gateway serves the package in pieces of at most 512 KiB on one new
   endpoint of the existing mutual-TLS session. A request names the job, a
   file digest from the manifest and an offset; never a path or an address. The
@@ -219,12 +236,14 @@ A running process proves little. The worker follows the update through the
 record, never through the first job's answer alone, which the switch may cut
 off:
 
-1. It waits for a hello of the **target** version that is later than the start
-   job. Before that it sends nothing, so the old agent cannot take the
-   confirmation.
-2. It runs `agent.update.status@1` on the new version and accepts its
-   node-signed statement: the new version can claim, call the helper, sign and
-   **deliver a result**. The helper itself answers with its own version.
+1. It runs `agent.update.status@1` again and again, whichever version answers,
+   and reads the host's record from the node-signed statement. (As built; a
+   first draft waited for a hello of the target version. The statement says
+   the same and is signed by the node; a hello only the gateway saw.)
+2. When the record is `watching` and the statement names the **target** version
+   for agent and helper, the new version has shown that it can claim, call the
+   helper, sign and **deliver a result**. The helper itself answers with its own
+   version. Before that no confirmation is sent, so the old agent cannot take it.
 3. It sends `agent.update.confirm@1` with the update's id and manifest digest.
    The new helper verifies the job against its own trust, compares id, digest
    and its own version with the record, and writes `confirmed`, only from
@@ -281,7 +300,10 @@ the host returns) or pass a genuine one on.
   operation also holds the configuration, backup and restore domains of every
   cluster of the node; the helper refuses an update while a backup or restore
   run is active or a TLS installation is unsettled, and refuses every other
-  effect while an update record is open.
+  effect while an update record is open. The helper takes one request at a
+  time and the record is open before the guard looks for a run once more, so
+  none can begin in the switch. A run is a unit of its own with its state on
+  the host; ExponetDB reads its end by its id, whichever version answers.
 
 PostgreSQL is not touched by any step.
 
@@ -295,8 +317,10 @@ PostgreSQL is not touched by any step.
 | updated | rolled back to an older image | protocol changes are additive within a major; jobs name capability versions, and an agent keeps the versions its predecessor served for one release |
 | two nodes on different versions | any | each node is planned alone and judged by what it advertises |
 
-The first version with the guard has to be installed by hand once, because
-the links, the directory and the guard unit do not exist before.
+On a server that has an agent already, the first version with the guard is
+installed by hand once (`exponetdb-node-helper install`), because the links, the
+directory and the guard unit do not exist before; a new server has them from
+`setup`.
 
 ### 8. Who may approve
 
@@ -304,7 +328,7 @@ A new operation kind `node.agent.update`:
 
 - **Plan:** human only (no MCP tool, OD-29 (c)). It binds the node, its
   installed version and capabilities, the target version and the manifest
-  digest, and shows version, commit and changes. Any change makes it
+  digest, and shows both versions and the commit. Any change makes it
   `PLAN_STALE`.
 - **Apply:** class `high`, a fresh sign-in (300 s) like the other node
   changes.
@@ -329,7 +353,7 @@ what stands against that is that a person deploys images.
 | new version confirmed | `applied` | `agent.update.status@1`, signed by the node, names the target version for agent and helper, and a read job through the helper succeeds |
 | refused before the switch, or `abandoned` | `not_applied`, with the reason | not run |
 | `returned` | `not_applied`, with the reason of the return | not run |
-| node silent, or `return_failed` | `unknown` | reconciled by `agent.update.status@1` as soon as the node answers; never executed again |
+| node silent, or `return_failed` | `unknown` | reconciled by `agent.update.status@1` as soon as the node answers; never executed again. After `return_failed` an answer of agent and helper with one version other than the new one is `not_applied`: the node came back after all |
 
 The helper's version comes only from `agent.update.status@1`;
 `agent.diagnostics@2` does not name it and stays as it is.

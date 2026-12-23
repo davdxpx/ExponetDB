@@ -333,6 +333,39 @@ export const VerifyCheckAdmissionSchema = z.object({
     .nullable(),
 })
 
+const RowWorkSchema = z
+  .object({
+    items: z
+      .array(
+        z.object({
+          statement: z.int().min(1),
+          relation: z.string().max(300).meta({ untrusted: true }),
+          work: z.enum(['read', 'index', 'rewrite', 'possible_rewrite', 'change']),
+          bytes: z.int().min(0).nullable(),
+          rows: z.int().min(0).nullable(),
+          extraBytes: z.int().min(0).nullable(),
+          blocks: z.enum(['everything', 'writes', 'changed_rows', 'nothing', 'unknown']),
+        }),
+      )
+      .max(100),
+    more: z.int().min(0),
+  })
+  .meta({
+    description:
+      "What the statements (1-based) do with the rows that are there: read all of them, build an index, write the table again (rewrite; possible_rewrite when only the old type tells), or change rows. bytes and rows are the table's size when the plan was made (rows is the planner's estimate), extraBytes an estimate of the space needed beside it until COMMIT, without the write-ahead log; null means not known. blocks says who waits for the table meanwhile, with the locks earlier statements of the transaction hold. What a DO block, a function or a query does is not in it, nor the rows that WITH, ON CONFLICT or a cascading foreign key changes. more counts items beyond 100.",
+  })
+
+const EvidenceRunSchema = z
+  .object({
+    appliedAt: TimestampSchema,
+    durationMs: z.int().min(0),
+    bytes: z.int().min(0).nullable(),
+  })
+  .meta({
+    description:
+      'Measured, not estimated: how long the same bundle took on the evidence target (waiting for locks and the checks before COMMIT included), and the size today of its tables of rowWork there (null: not known). Production tables are often larger. Absent when it was not measured.',
+  })
+
 export const MigrationAnalysisSchema = z.object({
   migrationId: MigrationIdSchema,
   statements: z.array(StatementAnalysisSchema),
@@ -351,6 +384,8 @@ export const MigrationAnalysisSchema = z.object({
       estimate: z.literal(true),
     }),
   ),
+  rowWork: RowWorkSchema.optional(),
+  evidenceRun: EvidenceRunSchema.optional(),
   rollback: z.object({ available: z.boolean(), declaredSafety: RollbackSafetySchema.nullable() }),
   conditionalDdl: z.boolean(),
   structuralExpectations: z.int().min(0),
@@ -389,6 +424,7 @@ export const RollbackMigrationAnalysisSchema = z
     destructive: z.array(z.string().max(300)),
     lockSeverity: LockSeveritySchema,
     rewriteRisk: RewriteRiskSchema,
+    rowWork: RowWorkSchema.optional(),
     sizes: z.union([
       z.object({ status: z.literal('read') }),
       z.object({

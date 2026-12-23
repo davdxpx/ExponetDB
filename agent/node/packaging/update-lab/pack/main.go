@@ -3,7 +3,7 @@
 // manifest signed with a key everybody knows. Such a release is good for
 // nothing but the lab: no release build trusts the key.
 //
-//	pack -version V -agent ok|crash -helper FILE|broken [-broken-unit NAME] -out DIR
+//	pack -version V -agent ok|crash|FILE -helper FILE|broken [-broken-unit NAME] -out DIR
 //	pack -settings SECONDS        print the lab's settings with the public key
 //	pack -host DIR                write the configuration of an enrolled host
 //	pack -deliver DIR             put a release where the agent downloads it to
@@ -33,7 +33,7 @@ var key = ed25519.NewKeyFromSeed([]byte("the update lab's key; worthless."))
 
 func main() {
 	version := flag.String("version", "", "version")
-	agent := flag.String("agent", "ok", "ok or crash")
+	agent := flag.String("agent", "ok", "ok, crash or an agent binary")
 	helper := flag.String("helper", "broken", "helper binary, or broken")
 	unit := flag.String("broken-unit", "", "name of a unit file without its essential line")
 	out := flag.String("out", "", "directory")
@@ -73,8 +73,16 @@ func pack(version, agent, helper, unit, out string, public ed25519.PublicKey) er
 		programs[1]:           []byte("#!/bin/sh\nexit 3\n"),
 		"doc/node-runbook.md": []byte("lab\n"),
 	}
-	if agent == "crash" {
+	switch agent {
+	case "ok":
+	case "crash":
 		content[programs[0]] = []byte("#!/bin/sh\nexit 3\n")
+	default:
+		data, err := os.ReadFile(agent)
+		if err != nil {
+			return err
+		}
+		content[programs[0]] = data
 	}
 	if helper != "broken" {
 		data, err := os.ReadFile(helper)

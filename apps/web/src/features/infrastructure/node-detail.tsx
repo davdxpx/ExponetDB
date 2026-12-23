@@ -410,6 +410,21 @@ function NodeOperations({
   }
   return (
     <div className="flex flex-col gap-6">
+      <div className="flex max-w-md flex-col gap-1">
+        <CreatePlanButton
+          id="node-agent-update"
+          variant="default"
+          size="small"
+          label={t('infra.node.agentUpdate.button')}
+          data-tier={tier}
+          create={() =>
+            client.operation('planNodeAgentUpdate', { params: { nodeId: node.id }, body: {} })
+          }
+        />
+        <p className="m-0 text-xs text-foreground-light">
+          {t('infra.node.agentUpdate.description')}
+        </p>
+      </div>
       <ConfigUpdateForm nodeId={node.id} />
       {/* Creating either plan changes nothing (approval-ux P5); its Apply dialog asks for the node id typed. */}
       <div className="flex flex-wrap items-start gap-6">

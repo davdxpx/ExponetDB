@@ -182,8 +182,9 @@ As root on the host:
    does not write through it) and enable the units as in §3.
    In this layout do not use `systemctl enable` or `disable` for these units
    (use `--enable` here and plain `systemctl start` in §3) and do not copy files
-   over the links: that breaks them. **[PLANNED]** ExponetDB does not order updates
-   yet; until it does, the layout changes nothing else.
+   over the links: that breaks them. Later versions then come through ExponetDB
+   (`exponetdb node update-agent <node>`,
+   [`upgrades.md` §2](./upgrades.md)); an update that could not go back is in §8.3.
 
 2. PostgreSQL, for each cluster the agent manages. The rules come first and
    the role last: it is a superuser without a password, and before the rules
@@ -713,6 +714,39 @@ to 0.9.0 stay refusing until `exponetdb-node-helper.service` and
 stored, so it is reported as interrupted and the Control Plane looks at the
 host to find out what happened. It is never run again.
 
+### 8.3 An update that did not come back (`agent_return_failed`)
+
+**Symptom:** the operation `node.agent.update` needs attention with
+`OUTCOME_UNKNOWN`, reason `agent_return_failed`: the new version did not stay,
+and the earlier one was not healthy within two minutes after the return.
+PostgreSQL is not affected; backups and changes of this node wait. While the
+node does not answer at all, the reason is `no_answer` or `helper_unavailable`.
+`agent_update_open` means that the host names no end yet. Look at
+`systemctl status exponetdb-node-update-guard.service` first: while it runs, read
+its log and change nothing; if it does not run, start it
+(`systemctl start exponetdb-node-update-guard.service`), because only the guard
+ends an update, and an installation by hand is refused until it did.
+
+**Fix**, on the host:
+
+1. `journalctl -u exponetdb-node-update-guard -u exponetdb-node -u exponetdb-node-helper`
+   names the cause (a full disk, a wrong file mode, a unit that does not
+   start). `readlink /usr/lib/exponetdb-node/current` names the installed
+   version; after a return it is the earlier one.
+2. Correct the cause, then
+   `systemctl reset-failed exponetdb-node.service exponetdb-node-helper.socket exponetdb-node-helper.service`
+   and `systemctl start exponetdb-node-helper.socket exponetdb-node.service`.
+3. If the earlier version does not start at all, install its package by hand
+   (§2, "The layout for updates").
+
+**Verify:** `exponetdb-node status` answers and the node is active. ExponetDB
+asks it again by itself, first after 5 to 10 minutes and then at growing
+intervals of up to six hours, and closes the operation as not applied once
+agent and helper answer with one version other than the new one. If the node
+cannot come back, or you installed the new version by hand, record what you
+found: `exponetdb operation force-release <operation> --outcome <outcome>
+--reason "<what you found>"`.
+
 ## 9. Upgrading to the Wave 5 correction
 
 **[DECIDED]** (Wave 5 corrections F1 and F8, 2026-10-08;
@@ -809,7 +843,9 @@ agent is updated they are refused with `CAPABILITY_UNAVAILABLE`
 else keeps working. The same refusal comes from a current agent whose operator
 turned the capability off (`disabledCapabilities`, §2).
 
-**Update the agent**, as root on the database host:
+**Update the agent** through ExponetDB where that is offered: the node's page or
+`exponetdb node update-agent <node>` ([`upgrades.md` §2](./upgrades.md)).
+Otherwise as root on the database host:
 
 1. `readlink /usr/bin/exponetdb-node` prints a path below
    `/usr/lib/exponetdb-node` on a server made by `setup` (§2.1) or by
@@ -868,3 +904,9 @@ It can also be the sign of a failing disk: look at that first. Then, as root:
    layout for updates"), and start the socket and the agent again.
 
 **Verify:** `exponetdb node list` shows the node online with that version.
+
+An update that was open at that moment ends without its record: the host cannot
+say any more how it went, so its operation needs attention and holds the
+backups and the configuration of the server's clusters. End it with what you
+found: `exponetdb operation force-release <operation> --outcome <outcome>
+--reason "<what you found>"`.

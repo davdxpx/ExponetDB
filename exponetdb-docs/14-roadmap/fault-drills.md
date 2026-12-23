@@ -125,6 +125,13 @@ File: `apps/server/test/host/crash-points.host.test.ts`
 | 41 | Killed before the host changed | `effect, before the host changed: nothing is decided before the settle time, then not applied` |
 | 42 | Killed after the host changed | `executed, after the effect and before the statement: the journaled steps prove the reload (ADR-0025)` |
 | 43 | Killed at each of five points of the report | `the one stored statement decides; one job, one effect, never signed again` |
+
+### Node agent: the helper killed at its effect
+
+File: `apps/server/test/host/helper-crash-points.host.test.ts`
+
+| No. | Fault | Drill |
+|---|---|---|
 | 44 | The helper killed before its effect | `helper admitted: the helper recorded the effect and died before it: not applied, and the job is spent` |
 | 45 | The helper killed after its effect | `helper performed: the fragment was written and the agent never heard; applied, not proven, never run again` |
 

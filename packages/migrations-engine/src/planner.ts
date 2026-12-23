@@ -53,7 +53,13 @@ import {
   readBreakGlassGrant,
   type TargetRecord,
 } from '@exponetdb/registry'
-import { type LintEntry, lintEntry, migrationAnalysis, resolutionFinding } from './analysis.ts'
+import {
+  evidenceRun,
+  type LintEntry,
+  lintEntry,
+  migrationAnalysis,
+  resolutionFinding,
+} from './analysis.ts'
 import { isCoveredRow } from './baseline-covers.ts'
 import type { PlanContent, PlanItem } from './content.ts'
 import { discardedRevisions, holdDiscardLockShared } from './discard.ts'
@@ -305,6 +311,7 @@ async function evidenceSequence(
       ctx.installationId,
       evidence,
       `evidence/${target.targetId}`,
+      { sizes: target.tier === 'prod' },
     )
   } catch (error) {
     if (
@@ -1036,19 +1043,14 @@ export async function planMigrationApply(
     catalog: {
       source: 'live',
       observedAt: state.observedAt,
-      relations: new Map(
-        [...state.relations].map(([k, v]) => [
-          k,
-          { relkind: v.relkind, bytes: v.bytes, rows: v.rows },
-        ]),
-      ),
+      relations: state.relations,
       provenNotNull: state.provenNotNull,
       storedCode: live.storedCode,
-      ...(state.links === null ? {} : { links: state.links }),
+      links: state.links,
     },
   })
   const requirementsUnmet = new Set<'postgres' | 'extensions' | 'execution_role'>()
-  const perMigration = order.map((r, i) => {
+  const judged = order.map((r, i) => {
     const bundle = report.bundles[i]
     if (bundle === undefined) throw new MigrationError('INTERNAL')
     const verify = live.verify.get(r.migrationId)
@@ -1119,23 +1121,22 @@ export async function planMigrationApply(
     return migrationAnalysis(
       bundle,
       { checks: verify?.checks.checks ?? [], resolution },
-      state.relations,
       searchPathOf(r),
       extra,
     )
   })
   const blockingFindings =
-    perMigration.reduce((n, a) => n + a.lint.filter((l) => l.blocking).length, 0) +
+    judged.reduce((n, a) => n + a.lint.filter((l) => l.blocking).length, 0) +
     report.findings.filter((f) => f.blocking).length +
     (report.graph.valid ? 0 : 1)
   // Maturation F-02: the rules that block, and what a production plan of the same bundles would
   // refuse (on a production plan the same count), so a staging plan already says it.
-  const allLint = [...perMigration.flatMap((a) => a.lint), ...report.findings.map(lintEntry)]
+  const allLint = [...judged.flatMap((a) => a.lint), ...report.findings.map(lintEntry)]
   const blockingRules = [...new Set(allLint.filter((l) => l.blocking).map((l) => l.rule))].sort()
   const productionBlockingFindings =
     allLint.filter((l) => l.blocksProduction ?? l.blocking).length + (report.graph.valid ? 0 : 1)
-  const compatibility = worstCompatibility(perMigration.map((a) => a.compatibility.observed))
-  const lockSeverity: LockSeverity = worstSeverity(perMigration.map((a) => a.lockSeverity))
+  const compatibility = worstCompatibility(judged.map((a) => a.compatibility.observed))
+  const lockSeverity: LockSeverity = worstSeverity(judged.map((a) => a.lockSeverity))
   const lockDetail = lockBehind(order, report, lockSeverity)
   const strongestLock = strongestLockOf(order, report)
   const consumerCode = [...live.verify.values()].reduce(
@@ -1163,6 +1164,18 @@ export async function planMigrationApply(
     state.ledger,
     live.evidenceRead,
   )
+  const perMigration = judged.map((analysis, i) => {
+    const r = order[i]
+    const status = evidence.items[i]?.status
+    if (r === undefined || status === undefined || status === 'missing') return analysis
+    const run = evidenceRun(
+      live.evidenceRead?.ledger.find((row) => row.migrationId === r.migrationId),
+      analysis.rowWork,
+      live.evidenceRead?.sizes,
+      searchPathOf(r),
+    )
+    return run === null ? analysis : { ...analysis, evidenceRun: run }
+  })
 
   const executionRoles: Record<string, string> = {}
   // The declared exceptions the plan relies on (ADR-0034 §3): bound, shown, counted.

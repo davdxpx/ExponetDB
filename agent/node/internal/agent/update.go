@@ -49,6 +49,15 @@ func (updateStart) Precondition(args canon.Object) error {
 }
 
 func (u updateStart) Run(ctx context.Context, job *verify.Job, run *Run) (canon.Object, error) {
+	out, err := u.start(ctx, job, run)
+	if err != nil {
+		// ExponetDB shows only that the host did not begin; the cause is read here.
+		u.a.log.Warn("agent update not begun", "jobId", job.JobID, "error", err.Error())
+	}
+	return out, err
+}
+
+func (u updateStart) start(ctx context.Context, job *verify.Job, run *Run) (canon.Object, error) {
 	dir := u.a.o.Store.Path(helperproto.PackageDirectory)
 	defer func() { _ = os.RemoveAll(dir) }()
 	if err := u.download(ctx, job, run, dir); err != nil {

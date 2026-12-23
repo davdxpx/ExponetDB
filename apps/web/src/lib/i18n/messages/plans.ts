@@ -63,6 +63,8 @@ export const plansMessages = {
   'plans.title.node.decommission.byId': 'Decommission node {subject}',
   'plans.title.node.inspect': 'Inspect the node on server {subject}',
   'plans.title.node.inspect.byId': 'Inspect node {subject}',
+  'plans.title.node.agent.update': 'Update the node agent on server {subject}',
+  'plans.title.node.agent.update.byId': 'Update the agent of node {subject}',
   'plans.title.node.config.update': 'Change the agent configuration on server {subject}',
   'plans.title.node.config.update.byId': 'Change the agent configuration of node {subject}',
   'plans.title.packages.apply_update': 'Apply package updates on server {subject}',

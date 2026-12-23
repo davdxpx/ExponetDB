@@ -1,6 +1,7 @@
 /**
  * Messages of the Performance pages (`src/features/wave9/performance-page.tsx` and
- * `statement-page.tsx`): statement statistics, tables and indexes, the history of one statement.
+ * `statement-page.tsx`): statement statistics, tables and indexes, the history of one statement
+ * and the proposals for it.
  * They are a chunk of their own (`../chunks.ts`), so the backup and infrastructure pages do not
  * load them. A state never claims more than the server said.
  */
@@ -63,7 +64,7 @@ export const performanceMessages = {
   'wave9.statements.reset.deallocated': 'Statement entries were deallocated at',
   'wave9.statements.reset.note': 'No value is counted across it.',
   'wave9.statements.gap': 'No sample',
-  'wave9.statements.history': 'Show history',
+  'wave9.statements.history': 'Show history and proposals',
   'wave9.statement.description': 'One statement over time.',
   'wave9.statement.back': 'All statements',
   'wave9.statement.title': 'Statement history',
@@ -78,6 +79,27 @@ export const performanceMessages = {
     'The sampler holds no value of this statement on this target. It records the 200 statements with the most total time, every five minutes.',
   'wave9.statement.unknown.role':
     'The sampler holds no value of this statement for this role. A role is forgotten 30 days after its last call, and only the 200 most recent roles are kept apart; all roles together may still have a history.',
+  'wave9.advice.title': 'What could make it faster',
+  'wave9.advice.what': 'Proposals',
+  'wave9.advice.none': 'No proposal for this statement.',
+  'wave9.advice.likely': 'Likely to help',
+  'wave9.advice.possible': 'May help',
+  'wave9.advice.sql': 'Proposed SQL',
+  'wave9.advice.price': 'What it costs',
+  'wave9.advice.wayBack': 'The way back',
+  'wave9.advice.wayBack.copy': 'Copy the way back',
+  'wave9.advice.evidence': 'Evidence',
+  'wave9.advice.draft': 'Draft as a migration',
+  'wave9.advice.draft.note': 'Opens the SQL as a draft. Nothing changes before a plan is applied.',
+  'wave9.advice.rule.missing_index': 'Add an index',
+  'wave9.advice.rule.expression_index': 'Add an index on the expression',
+  'wave9.advice.rule.stale_statistics': 'Analyze the table sooner',
+  'wave9.advice.rule.dead_rows': 'Clean up the table sooner',
+  'wave9.advice.rule.function_on_column': 'Compare the plain column',
+  'wave9.advice.rule.pattern_search': 'Search text with a trigram index',
+  'wave9.advice.rule.large_offset': 'Page without OFFSET',
+  'wave9.advice.rule.many_rows': 'Ask for fewer rows',
+  'wave9.advice.rule.many_calls': 'Ask less often',
   'wave9.statement.role.only': 'Only the calls of the role',
   'wave9.statement.role.all': 'Show all roles',
   'wave9.statement.role.more': 'More roles ran it.',
