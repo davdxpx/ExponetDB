@@ -389,6 +389,11 @@ blocker.
 | `long_lock_timeout` | warn | no | `lockTimeout` above 60 s |
 | `extension_not_declared` | error | yes | uses an extension type/function not listed in `requires.extensions` |
 | `verify_statement_without_assertion` | error | yes | verify statement without an `ok` column (refused by admission, see [`verification.md` §4.2](./verification.md#42-admission-plan-time)); the finding carries `code` `MIGRATION_STATEMENT_FORBIDDEN` for a statement form, `VERIFY_CONSTRUCT_UNSUPPORTED` for the output columns |
+| `pieces_refused` | error | yes (fixed, every tier) | a data change in pieces that cannot be cut, or whose result would depend on the cutting (§6.1) |
+| `pieces_not_built` | error | yes (fixed, every tier) | a data change in pieces that is in order: this version has no engine to run it |
+| `pieces_effect` | info | no | what it means for readers, writers and other migrations while it runs |
+| `pieces_overwrite` | warn | no | it writes over values instead of filling empty ones |
+| `pieces_check_weak` | warn | no | `verify.sql` only looks for nulls, so it misses a row that was changed in the old way after its piece |
 | `comment_only_change` | info | no | source digest changed, checksum did not |
 | `renamed_applied_migration` | info | no | slug changed after apply |
 | `rewritten_unapplied_migration` | info | no | content changed before any apply |
@@ -441,7 +446,7 @@ the statement analysis in `packages/postgres/src/parser/migration.ts`):
   `nontransactional_statement_in_transactional`, `needless_nontransactional`,
   `enum_value_used_in_same_tx`, `cic_on_partitioned_table`,
   `security_definer_without_search_path`, `verify_statement_without_assertion`,
-  `verify_admission`, the graph rules, `compatibility_understated` and
+  `verify_admission`, `pieces_refused`, `pieces_not_built`, the graph rules, `compatibility_understated` and
   `checksum_mismatch`.
 - **Profiles.** `strict` uses the levels above; `standard` reports
   `function_search_path_mutable`, `drop_without_expand_contract` and
@@ -473,3 +478,45 @@ the statement analysis in `packages/postgres/src/parser/migration.ts`):
 The generic subset of the Supabase reference linter ("splinter") informs the
 live-schema advisors more than the migration linter; see
 [`../11-ui/supabase-reference-audit.md`](../11-ui/supabase-reference-audit.md#advisors-and-lints).
+
+### 6.1 A data change in pieces
+
+**[DECIDED]** ([ADR-0049](../01-architecture/adr/0049-long-data-changes-in-pieces.md), first piece of work, 2026-12-23)
+`up.sql` may hold one prepared statement of the name `exponetdb_pieces`:
+
+```sql
+PREPARE exponetdb_pieces (bigint, bigint) AS
+UPDATE public.orders
+   SET total_cents = round(total * 100)
+ WHERE id > $1 AND id <= $2
+   AND total_cents IS NULL
+   AND total IS NOT NULL;
+```
+
+It is analyzed as the `UPDATE` or `DELETE` it holds (class, locks, row work) and counts as a statement that needs
+`transactional: false`. The refusals are those of ADR-0049 §2. The ones about the text are found offline too
+(`packages/postgres/src/parser/pieces.ts`); the ones about the table are asked of the live catalog at
+planning (`packages/postgres/src/piece-table.ts`), and an offline lint says that they are open.
+
+- **Code.** What the statement calls, the checks, generated columns and indexes of the table, and the
+  enabled row triggers it sets off (an `UPDATE OF` trigger only when one of its columns is set; also those behind a
+  cascading foreign key) are judged like stored code (§2): not proven quiet is refused. So are the defaults of
+  columns set to `DEFAULT`.
+- **What it reads.** The statement, and quiet code, are refused too when they read a table that the change itself
+  changes: its own table, one a foreign key carries it on to, or one its triggers add rows to. A trigger may read what
+  triggers that run at the same time as itself add (all before the change, or all at its end): it sees the same however the table is cut.
+  A condition such as `NOT EXISTS` on a table whose rows a foreign key deletes along is refused too, although most of them would be
+  safe: nothing here can tell. Functions
+  and views are followed however far they lead. Which expression sets off a cast, an operator or
+  the check of a domain is not followed: one of them that reads such a table is enough.
+- **Row security** that holds for the execution role is refused: PostgreSQL would refuse every piece. Row security of a table that is
+  only read is not looked at; there the first piece fails and changes nothing.
+- **Not refused, only told:** the current time (`now()`), which moves on from piece to piece. **Not noticed:** a trigger that gives
+  a row another key (the test in the statement still keeps such a row from being changed twice), or that changes a column a
+  foreign key points at, which the statement does not set.
+- **The smallest key.** A row with the smallest value of the key's type is looked for at the start of the run only. The plan
+  reads as the observer, which has no right to read rows.
+- **Time.** The plan counts the fewest pieces from the table statistics and says how long they take with a
+  second each and a rest as long. Load, locks and smaller pieces make it longer. It is an estimate, not a measurement (§3).
+
+[OBSERVED] `pieces-plan.int.test.ts` plans more than 50 changes on PostgreSQL 17, at least one for each reason about the table.
