@@ -22,6 +22,7 @@ import { useTargetHref } from '../target-ops/links.ts'
 import { STATS_POLL_MS, statementHistoryQuery } from './keys.ts'
 import { formatMs, SAMPLING_KEYS } from './model.ts'
 import { RegressionNote } from './performance-page.tsx'
+import { StatementAdviceSection } from './statement-advice.tsx'
 import {
   chartPoints,
   DEFAULT_HISTORY_RANGE,
@@ -138,7 +139,12 @@ function StatementBody({
           what={nounPhrase('wave9.statement.what')}
           onRetry={() => void query.refetch()}
           busy={query.isFetching}
-          ready={(value) => <HistoryView history={value} />}
+          ready={(value) => (
+            <HistoryView
+              history={value}
+              advice={<StatementAdviceSection queryId={queryId} role={search.role} />}
+            />
+          )}
         />
       )}
     </section>
@@ -148,7 +154,13 @@ function StatementBody({
 const gapWords = (state: Exclude<HistoryPoint['state'], 'measured'>): string =>
   t(state === 'no_sample' ? 'wave9.statement.gap.noSample' : 'wave9.statement.gap.notRecorded')
 
-function HistoryView({ history }: { readonly history: StatementHistory }): ReactNode {
+function HistoryView({
+  history,
+  advice,
+}: {
+  readonly history: StatementHistory
+  readonly advice: ReactNode
+}): ReactNode {
   const problem = history.sampling.state === 'active' ? undefined : history.sampling.state
   const chart = (metric: 'meanTimeMs' | 'calls') => ({
     state: 'ready' as const,
@@ -214,6 +226,7 @@ function HistoryView({ history }: { readonly history: StatementHistory }): React
         </Figure>
       </dl>
       <RegressionNote regression={history.regression} />
+      {advice}
       <div className="flex min-w-0 flex-col gap-2">
         <h3 className="m-0 text-sm font-medium">{t('wave9.statement.chart.mean')}</h3>
         <TimeSeriesChart

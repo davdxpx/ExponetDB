@@ -154,6 +154,7 @@ exit codes are in [`README.md`](./README.md).
 | [`drift check`](#drift-check) | remote | plan | Run a drift check of a target now (expected vs. live schema). |
 | [`diagnose query-stats`](#diagnose-query-stats) | remote | read | Normalized statements of a target with calls, time, rows and I/O over a window (pg_stat_statements). |
 | [`diagnose query-history`](#diagnose-query-history) | remote | read | One statement over time: calls and mean time per interval, and the migrations of the same time. |
+| [`diagnose query-advice`](#diagnose-query-advice) | remote | read | Proposals for one statement with their evidence, price and way back, or why there is none. |
 | [`diagnose table-stats`](#diagnose-table-stats) | remote | read | Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target. |
 | [`diagnose advisors`](#diagnose-advisors) | remote | read | Run the live advisors of a target (read-only): security, performance, operations, change safety. |
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
@@ -2784,6 +2785,24 @@ Runs: against the server; effect: read; action: `query_stats.list`; scopes: `dia
 | `target` (required) | A target id or path. |
 | `query-id` (required) | The query id of pg_stat_statements. |
 | `--range <24h\|7d\|30d\|1y>` | How far back (default 7d). |
+| `--role <name>` | Only the calls of this database role. |
+
+### diagnose query-advice
+
+Proposals for one statement with their evidence, price and way back, or why there is none.
+
+The query id is the QUERY ID column of `diagnose query-stats`. Put `--` before an id that starts with a minus sign. The proposals rest on the last 7 days of samples and on the catalog and statistics of the tables, read now; the statement is not executed. Nothing is changed: take the SQL into a migration bundle and plan it.
+
+```text
+exponetdb diagnose query-advice <target> <query-id> [flags]
+```
+
+Runs: against the server; effect: read; action: `query_stats.list`; scopes: `diagnostics.read`; output: `StatementAdvice`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `query-id` (required) | The query id of pg_stat_statements. |
 | `--role <name>` | Only the calls of this database role. |
 
 ### diagnose table-stats

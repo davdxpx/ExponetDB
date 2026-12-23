@@ -13,6 +13,7 @@ import {
   mountWave9,
   placedWorld,
   queryStats,
+  statementAdvice,
   statementHistory,
   type Wave9World,
 } from './support.tsx'
@@ -29,8 +30,12 @@ const PATH = `${LIST}/-4711`
 function world(): Wave9World {
   const w = placedWorld()
   w.statementHistory = statementHistory()
+  w.statementAdvice = statementAdvice()
   return w
 }
+
+/** The last history that was asked for; the proposals beside it are a read of their own. */
+const asked = (w: Wave9World) => w.requests.filter((r) => r.includes('/history')).at(-1)
 
 describe('the statement page', () => {
   it('shows the statement, its totals and the migrations of the time as a coincidence', async () => {
@@ -50,10 +55,10 @@ describe('the statement page', () => {
     const w = world()
     mountWave9(`${PATH}?role=app_rw`, w)
     await screen.findByText('select * from orders where id = $1')
-    expect(w.requests.at(-1)).toContain('/query-stats/-4711/history?range=7d&role=app_rw')
+    expect(asked(w)).toContain('/query-stats/-4711/history?range=7d&role=app_rw')
     await userEvent.click(screen.getByRole('button', { name: '30 days' }))
     await waitFor(() =>
-      expect(w.requests.at(-1)).toContain('/query-stats/-4711/history?range=30d&role=app_rw'),
+      expect(asked(w)).toContain('/query-stats/-4711/history?range=30d&role=app_rw'),
     )
     expect(screen.getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true')
   })
@@ -161,7 +166,7 @@ describe('the statement page', () => {
     if (first === undefined) throw new Error('fixture')
     w.queryStats = queryStats({ statements: [{ ...first, queryId: '-4711' }] })
     mountWave9(LIST, w)
-    const link = await screen.findByRole('link', { name: 'Show history' })
+    const link = await screen.findByRole('link', { name: 'Show history and proposals' })
     expect(link).toHaveAttribute('href', `${PATH}?role=app_rw`)
   })
 })

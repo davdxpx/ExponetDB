@@ -119,6 +119,21 @@ describe('statement statistics, table statistics, advisors and findings', () => 
       const refused = await w.owner.browser.call('GET', `${at}/${path}`)
       expect([refused.status, refused.body.code], path).toEqual([422, 'VALIDATION_FAILED'])
     }
+    // Proposals for it: twelve calls are no reason to change anything, and that is said.
+    const advice = await w.owner.browser.call('GET', `${at}/${s.queryId}/advice`)
+    expect(advice.status, advice.text).toBe(200)
+    expect(advice.body).toMatchObject({
+      queryId: s.queryId,
+      digest: s.digest,
+      measured: { calls: 12 },
+      proposals: [],
+    })
+    expect(advice.body.notes.map((n: { code: string }) => n.code)).toContain('little_time')
+    const nobody = await w.owner.browser.call('GET', `${at}/123/advice`)
+    expect([nobody.status, nobody.body.code]).toEqual([404, 'NOT_FOUND'])
+    const without = await w.apiToken(['targets.read'], ['nonprod'])
+    const denied = await w.rest(without, 'GET', `${at}/${s.queryId}/advice`)
+    expect(denied.status).toBe(403)
     const bad = await w.owner.browser.call('GET', `/api/v1/targets/${t()}/query-stats?limit=501`)
     expect([bad.status, bad.body.code]).toEqual([422, 'VALIDATION_FAILED'])
   })
