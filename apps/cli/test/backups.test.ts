@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ROUTE_LIST } from '@exponetdb/contracts'
+import { RESTORED_COPY_STEPS, ROUTE_LIST } from '@exponetdb/contracts'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { EXIT } from '../src/cli/exit.ts'
 import { COMMANDS } from '../src/commands/index.ts'
@@ -404,6 +404,29 @@ describe('backup reads', () => {
     expect(text).toContain('can be lost with it')
     expect(text).not.toContain('checked: never')
     expect(await shown({ lastVerifiedBackupAt: null })).toContain('checked: never')
+  })
+
+  it('shows the times that can be restored where nothing counts as protection', async () => {
+    on('GET', `/clusters/${CLS}/backups`, (): Answer => {
+      const [status, body, operation] = catalog([backupEntry(1)], null) as [number, never, string]
+      const page = body as { repositories: object[] }
+      return [
+        status,
+        {
+          ...page,
+          protection: { ...protection, pitrWindow: null },
+          repositories: page.repositories.map((r) => ({
+            ...r,
+            recoverable: { from: '2026-10-20T00:00:00Z', to: '2026-10-26T09:00:00Z' },
+          })),
+        },
+        operation,
+      ]
+    })
+    const text = (await cli(['backup', 'list', CLS])).stdout.replace(/\s+/g, ' ')
+    expect(text).toContain('RESTORABLE FROM FIRST TIME LAST TIME')
+    expect(text).toContain(`${BKR} 2026-10-20T00:00:00Z 2026-10-26T09:00:00Z`)
+    expect(text).toContain('They do not count as protection')
   })
 
   it('pages the catalog with a cursor, keeps the facts of the first page and offers the next page', async () => {
@@ -903,7 +926,9 @@ describe('restores and drills', () => {
       'not measured (no counted drill passed)',
       'which rows were added, changed or deleted',
       'a_newer_code',
-      'The running database is not touched.',
+      'That database is not touched;',
+      'It is not the size of the damage',
+      ...RESTORED_COPY_STEPS.map((step) => step.slice(0, 60)),
     ]) {
       expect(out.stdout).toContain(text)
     }

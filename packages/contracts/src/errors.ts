@@ -1276,6 +1276,7 @@ export const ERRORS = {
       'This target is observed only: ExponetDB reads its catalogs and statistics as the observer and never writes to it or reads its rows.',
     remediation:
       'Observed targets (ADR-0039) allow health, schema, drift, statistics and session reads. To change the database, register it as a managed target once it may be written to.',
+    details: z.strictObject({ reason: z.enum(['recovery']) }).optional(),
   },
   TARGET_UNAVAILABLE: {
     group: 'targets_clusters_nodes',
@@ -1379,8 +1380,10 @@ export const ERRORS = {
     retryable: false,
     title: 'Registry conflict',
     message:
-      'The registry does not allow this change in its current state: the name, path or address is taken, or an object is in the wrong state.',
+      'This is not possible in the current state; the reason in the details says why (for example a name, path or address that is taken, or an object in the wrong state).',
     details: z.strictObject({
+      // Only with point_in_time_outside_window: the times that can be reached; null when none is proven.
+      window: z.object({ from: z.iso.datetime(), to: z.iso.datetime() }).nullable().optional(),
       reason: z
         .string()
         .regex(/^[a-z][a-z0-9_]{0,63}$/)
@@ -1677,7 +1680,7 @@ export const ERRORS = {
     message:
       'This installation has not activated the action for this tier: backup runs and restores stay off until the evidence they need exists.',
     remediation:
-      'An operator activates it with EXPONETDB_BACKUP_EXECUTION or EXPONETDB_RESTORE_EXECUTION after the pre-Wave-11 drills passed; until then plan it only.',
+      'An operator activates it with EXPONETDB_BACKUP_EXECUTION or EXPONETDB_RESTORE_EXECUTION after the pre-Wave-11 drills passed; until then plan it only. A recovery that cannot wait runs from the offline script of the repository (exponetdb restore runbook), with RESTORE_TYPE=time and RESTORE_TARGET just before the damage.',
     details: z.strictObject({
       setting: z.enum(['EXPONETDB_BACKUP_EXECUTION', 'EXPONETDB_RESTORE_EXECUTION']),
       current: z.enum(['disabled', 'nonprod', 'scratch', 'all']),

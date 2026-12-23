@@ -11885,7 +11885,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "backup.list",
-        "cloud.exponet.db/toolVersion": 8
+        "cloud.exponet.db/toolVersion": 9
       },
       "annotations": {
         "destructiveHint": false,
@@ -12551,6 +12551,34 @@
                     }
                   ]
                 },
+                "recoverable": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "from": {
+                          "description": "RFC 3339, UTC (Z).",
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "to": {
+                          "description": "RFC 3339, UTC (Z).",
+                          "format": "date-time",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Times a recovery can reach, also where nothing counts as protection."
+                },
                 "state": {
                   "enum": [
                     "registered",
@@ -12769,7 +12797,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "restore.plan",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -12778,7 +12806,7 @@
         "readOnlyHint": false,
         "title": "Plan a restore"
       },
-      "description": "Plans a recovery of a target into a new, stopped copy and says what it leaves out. Runs nothing: the stored plan is always denied, only a person can plan it again and apply it. Without backupId or pointInTime: the latest.",
+      "description": "Plans a recovery of a target into a new, stopped copy and says what it leaves out. Runs nothing: the stored plan is always denied, only a person can plan it again and apply it. Managed targets only. repositoryId: backups_list; nodeId: nodes_list, the node of its cluster. Without backupId or pointInTime: the latest.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
