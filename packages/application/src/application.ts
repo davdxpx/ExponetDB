@@ -41,6 +41,7 @@ import {
   type Outcome,
   oauth,
   oneStepSelfApproval,
+  ownApprovalAllowed,
   ownCliGrant,
   type Page,
   type PageRequest,
@@ -204,7 +205,6 @@ import {
   withdrawPlan,
 } from '@exponetdb/operations'
 import {
-  approvalSelfApproval,
   authorizationWindowLimits,
   PolicyEngine,
   principalFacts,
@@ -1451,27 +1451,9 @@ export class Application {
       }
       const operations = await operationsOfPlans(tx, [plan.planId])
       const read = planRead(await planView(tx, plan), operations.get(plan.planId))
-      // UXT-5 F10: whether the person behind this plan may approve it themselves, from the
-      // effective parameter of approval.self-approval at the plan's target (null: not knowable).
-      let selfApproval: boolean | null = null
-      const target =
-        read.subject.targetId === null ? undefined : await findTarget(tx, read.subject.targetId)
-      if (target !== undefined) {
-        const scope = {
-          productId: target.productId,
-          projectId: target.projectId,
-          environmentId: target.environmentId,
-          targetId: target.targetId,
-        }
-        const params = resolveParams(
-          approvalSelfApproval,
-          await readPolicySettings(tx, scope),
-          scope,
-        )
-        if (params.ok && typeof params.value['allowed'] === 'boolean') {
-          selfApproval = params.value['allowed']
-        }
-      }
+      // UXT-5 F10: whether the person behind this plan may approve it themselves, read as the
+      // approval reads it.
+      const selfApproval = await ownApprovalAllowed(tx, plan)
       return explainPlan(read, plan.body, principalOf(caller).client, { selfApproval })
     })
   }

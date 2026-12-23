@@ -46,6 +46,7 @@ import {
   parseParams,
   severityLabel,
   targetParams,
+  withoutEffect,
 } from './policy-model.ts'
 import { SettingsFrame } from './settings-frame.tsx'
 
@@ -465,7 +466,7 @@ function RuleCard({
   const [open, setOpen] = useState(false)
   const formId = useId()
   const settings = latestSettings(rule)
-  const changed = settings.length > 0
+  const changed = settings.some((setting) => !withoutEffect(rule, setting))
   return (
     <li data-rule={rule.id} data-state={changed ? 'changed' : 'default'}>
       <details
@@ -524,7 +525,15 @@ function RuleCard({
                         {t('settings.policies.revision', { revision: setting.revision })}
                       </span>
                       <TimestampInfo timestamp={setting.createdAt} />
+                      {withoutEffect(rule, setting) ? (
+                        <Badge>{t('settings.policies.settings.noEffect')}</Badge>
+                      ) : null}
                     </span>
+                    {withoutEffect(rule, setting) ? (
+                      <span className="text-xs text-foreground-light">
+                        {t('settings.policies.settings.noEffect.why')}
+                      </span>
+                    ) : null}
                     <UntrustedText
                       text={JSON.stringify(setting.params)}
                       mono
