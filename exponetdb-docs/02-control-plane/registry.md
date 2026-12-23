@@ -256,7 +256,12 @@ the adoption is applied, node capabilities stay unavailable for it.
   owner lacks `CREATE` (`TARGET_REGISTRATION_REFUSED`
   `ledger_owner_cannot_create`: the cluster's bootstrap SQL grants it per
   registered database, so it is run again after a database is registered);
-  nothing is recorded. A stamp transaction that fails before `COMMIT` was
+  nothing is recorded. **[DECIDED]** (2026-12-23) They also refuse a database
+  where an enabled event trigger calls a function that a role other than a
+  superuser owns (`event_trigger_function_owner`): the ledger is created with
+  the rights of its own owner, and a function there runs in that session. A
+  superuser's function, such as one that enables row security on new tables,
+  stays allowed. An observed target is written nothing and not asked. A stamp transaction that fails before `COMMIT` was
   rolled back by the server, so the operation is `failed`/`not_applied` with
   `stamp_failed`, and the target and its placement stay `registered` on
   purpose (the remediation says so): planning the same database again with

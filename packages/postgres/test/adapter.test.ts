@@ -301,9 +301,17 @@ describe('bootstrap SQL', () => {
     expect(script.split('\n').filter((l) => l === path)).toHaveLength(3)
     expect(script.indexOf(path)).toBeLessThan(script.indexOf('DO $exdb$'))
     expect(script.trimEnd().endsWith('RESET search_path;')).toBe(true)
-    for (const c of script.split(String.raw`\connect`).slice(1)) {
-      expect(c.split('\n')[1]).toBe(path)
+    // After the block of a \\connect (one line per branch) the path comes first.
+    const lines = script.split('\n')
+    const connects = lines.flatMap((l, i) => (l.startsWith(String.raw`\connect`) ? [i] : []))
+    expect(connects).toHaveLength(4)
+    for (const i of connects) {
+      expect(lines[lines.indexOf(String.raw`\endif`, i) + 1]).toBe(path)
     }
+    // A superuser on PostgreSQL 17 or later connects with event triggers off.
+    expect(script).toContain(
+      String.raw`\connect -reuse-previous=on 'dbname=''app'' options=''-c event_triggers=off'''`,
+    )
     // Each grant block checks that psql reached the database it names.
     expect(script).toContain(
       "IF pg_catalog.current_database() OPERATOR(pg_catalog.<>) E'app' THEN\n    RAISE EXCEPTION 'connected to database % instead of %",
