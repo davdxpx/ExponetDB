@@ -1,18 +1,14 @@
-import type { Node, NodeStatus } from '@exponetdb/sdk/operations'
+import type { Cluster, Node, NodeStatus } from '@exponetdb/sdk/operations'
 import { type Readable, readableValue } from '@exponetdb/ui-patterns'
 import type { MessageKey } from '../../lib/i18n/i18n.ts'
 import type { Level } from '../fleet/verdict.ts'
-import {
-  expiryState,
-  NODE_CERT_WARNING_HOURS,
-  nodeIsTerminal,
-  skewBeyondTolerance,
-} from './model.ts'
+import { expiryState, nodeIsTerminal, skewBeyondTolerance } from './model.ts'
 
 /**
- * "Is this server all right?" from what its node agent reports. Pure functions, no DOM. Good only
- * when the agent was read now, is active, and every value the answer speaks of was reported and is
- * fine (C-28); a server without an agent is unknown, never good.
+ * How a server is doing, from what its node agent reports. Pure functions, no DOM. Good only when
+ * the agent was read now, is active, and every value the answer speaks of was reported and is fine
+ * (C-28); a server without an agent is unknown, never good. The good sentence speaks of the agent
+ * and the disks it watches and of nothing else: whether PostgreSQL runs is not in the report.
  */
 
 /** Fill of a filesystem in percent: the condition `disk_high` of health.md §3. */
@@ -46,13 +42,23 @@ export function diskLevel(percent: number): Level {
   return percent >= DISK_WARNING_PERCENT ? 'attention' : 'ok'
 }
 
-/** The node that answers for a server, as the server itself picks it: the live one, else the one being bound. */
+/** The node that answers for a server: the live one, else the one being bound; an ended one never. */
 export function nodeOfServer<T extends Pick<Node, 'serverId' | 'state'>>(
   nodes: readonly T[],
   serverId: string,
 ): T | undefined {
   const own = nodes.filter((node) => node.serverId === serverId && !nodeIsTerminal(node.state))
   return own.find((node) => node.state !== 'pending_enrollment') ?? own[0]
+}
+
+/** The agent renews with 24 hours left; an hour of margin keeps a regular renewal silent. */
+const RENEWAL_MISSED_MS = 23 * 3_600_000
+
+/** The clusters on a server its agent should reach: registered, in use and managed through it. */
+export function expectedClusters(clusters: readonly Cluster[], serverId: string): string[] {
+  return clusters
+    .filter((c) => c.serverId === serverId && c.managementMode === 'agent' && c.state === 'active')
+    .map((c) => c.id)
 }
 
 export interface ServerAnswer {
@@ -67,7 +73,7 @@ export interface Cause {
   readonly text: MessageKey
 }
 
-function causesOf(node: NodeStatus, nowMs: number): Cause[] {
+function causesOf(node: NodeStatus, expected: readonly string[], nowMs: number): Cause[] {
   const causes: Cause[] = []
   const disk = hostValues(node.host).diskPercent
   if (disk !== undefined) {
@@ -75,10 +81,11 @@ function causesOf(node: NodeStatus, nowMs: number): Cause[] {
     if (level === 'problem') causes.push({ level, text: 'infra.server.cause.diskCritical' })
     if (level === 'attention') causes.push({ level, text: 'infra.server.cause.diskHigh' })
   }
-  // The agent tells whether a cluster runs when it connects, not with every report, and it also
-  // lists clusters nobody registered: a hint to look, not a verdict.
-  if (node.clusters.some((cluster) => cluster.clusterId !== null && !cluster.running)) {
-    causes.push({ level: 'attention', text: 'infra.server.cause.clusterStopped' })
+  // The agent lists the clusters that answered it when it connected, and nothing about them later.
+  // One that is missing there is worth a look; one that is listed may have stopped since.
+  const reached = new Set(node.clusters.filter((c) => c.running).map((c) => c.clusterId))
+  if (expected.some((id) => !reached.has(id))) {
+    causes.push({ level: 'attention', text: 'infra.server.cause.clusterNotReached' })
   }
   if (node.state === 'degraded') {
     causes.push({ level: 'attention', text: 'infra.server.cause.degraded' })
@@ -87,13 +94,11 @@ function causesOf(node: NodeStatus, nowMs: number): Cause[] {
     causes.push({ level: 'attention', text: 'infra.server.cause.clock' })
   }
   if (node.nodeCertificateExpiresAt !== null) {
-    const state = expiryState(
-      node.nodeCertificateExpiresAt,
-      nowMs,
-      NODE_CERT_WARNING_HOURS * 3_600_000,
-    )
-    if (state === 'expired' || state === 'soon') {
+    const state = expiryState(node.nodeCertificateExpiresAt, nowMs, RENEWAL_MISSED_MS)
+    if (state === 'soon')
       causes.push({ level: 'attention', text: 'infra.server.cause.certificate' })
+    if (state === 'expired') {
+      causes.push({ level: 'attention', text: 'infra.server.cause.certificateExpired' })
     }
   }
   return causes.sort((a, b) => Number(b.level === 'problem') - Number(a.level === 'problem'))
@@ -104,11 +109,13 @@ const LOADING: ServerAnswer = { level: 'loading', text: 'infra.server.answer.loa
 
 /**
  * The answer from two reads: the list that names the server's node (`GET /nodes`) and that node's
- * status (`GET /nodes/{id}`). `node` is only looked at once the list named one.
+ * status (`GET /nodes/{id}`), which is only looked at once the list named one. `expected` are the
+ * clusters the agent should reach, as far as they could be read.
  */
 export function serverAnswer(
   nodes: Readable<{ readonly items: readonly Node[] }>,
   node: Readable<NodeStatus>,
+  expected: readonly string[],
   serverId: string,
   nowMs: number,
 ): ServerAnswer {
@@ -129,11 +136,20 @@ export function serverAnswer(
     case 'failed':
       return unknown('infra.server.answer.failed')
     default:
-      return answerOfNode(node.value, node.state === 'ready', nowMs)
+      // A refresh that failed leaves an old word, of a silent agent as of a good one.
+      if (node.state === 'stale' && node.error !== undefined) {
+        return unknown('infra.server.answer.failed')
+      }
+      return answerOfNode(node.value, node.state === 'ready', expected, nowMs)
   }
 }
 
-function answerOfNode(node: NodeStatus, fresh: boolean, nowMs: number): ServerAnswer {
+function answerOfNode(
+  node: NodeStatus,
+  fresh: boolean,
+  expected: readonly string[],
+  nowMs: number,
+): ServerAnswer {
   // An agent that went silent: what it said last is no statement about the server now. The read
   // is old by its own time then, so this comes before the age.
   if (node.state === 'offline') {
@@ -144,7 +160,7 @@ function answerOfNode(node: NodeStatus, fresh: boolean, nowMs: number): ServerAn
     return unknown('infra.server.answer.unknown')
   }
   if (!fresh) return unknown('infra.server.answer.stale')
-  const causes = causesOf(node, nowMs)
+  const causes = causesOf(node, expected, nowMs)
   const worst = causes[0]
   if (worst !== undefined) {
     return {

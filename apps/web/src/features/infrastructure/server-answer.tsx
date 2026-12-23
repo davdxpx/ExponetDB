@@ -14,10 +14,11 @@ import { toReadable } from '../../lib/query/readable.ts'
 import { useSettled } from '../fleet/settled.ts'
 import type { Level } from '../fleet/verdict.ts'
 import { INK, LEVEL_ICON, SEAL } from '../fleet/verdict-card.tsx'
-import { nodeQuery, nodesQuery } from './keys.ts'
+import { clustersQuery, nodeQuery, nodesQuery } from './keys.ts'
 import { nodePath } from './model.ts'
 import {
   diskLevel,
+  expectedClusters,
   hostValues,
   nodeOfServer,
   type ServerAnswer,
@@ -25,23 +26,16 @@ import {
 } from './server-answer-model.ts'
 
 /**
- * The top of a server's page: whether the server is all right, in one sentence with its causes,
- * and under it the load, the memory and the fullest disk its agent reported last, with the time
- * of that report. Values of an agent that went silent stay, as what they are: the last ones.
+ * The top of a server's page: how the server is doing, in one sentence with its causes, and under
+ * it the load, the memory and the fullest disk its agent reported last, with the time of that
+ * report. Values of an agent that went silent stay, as what they are: the last ones.
  */
 export function ServerAnswerSection({ server }: { readonly server: Server }): ReactNode {
   const { client } = useApi()
-  const now = useResolvedNow()
   const nodes = toReadable(useSettled(useQuery(nodesQuery(client))), {
     missing: (v) => (v.nextCursor === null ? undefined : [t('infra.nodes.what')]),
   })
   const own = nodeOfServer(readableValue(nodes)?.items ?? [], server.id)
-  // Disabled by the query itself while no node is known: an empty id is outside its grammar.
-  const node = toReadable(useSettled(useQuery(nodeQuery(client, own?.id ?? ''))))
-  const answer = serverAnswer(nodes, node, server.id, now)
-  const status = own === undefined ? undefined : readableValue(node)
-  const current =
-    node.state === 'ready' && (status?.state === 'active' || status?.state === 'degraded')
   return (
     <section
       aria-labelledby="server-answer-title"
@@ -50,11 +44,35 @@ export function ServerAnswerSection({ server }: { readonly server: Server }): Re
       <h2 id="server-answer-title" className="sr-only">
         {t('infra.server.answer.title')}
       </h2>
-      <Sentence answer={answer} nodeId={own?.id} />
+      {/* A failed read stays failed until it answers, for one node: another node starts anew. */}
+      <NodeAnswer key={own?.id ?? 'none'} server={server} nodes={nodes} nodeId={own?.id} />
+    </section>
+  )
+}
+
+function NodeAnswer(props: {
+  readonly server: Server
+  readonly nodes: Parameters<typeof serverAnswer>[0]
+  readonly nodeId: string | undefined
+}): ReactNode {
+  const { client } = useApi()
+  const now = useResolvedNow()
+  const { server, nodeId } = props
+  // Disabled by the query itself while no node is known: an empty id is outside its grammar.
+  const node = toReadable(useSettled(useQuery(nodeQuery(client, nodeId ?? ''))))
+  const clusters = useQuery(clustersQuery(client))
+  const expected = expectedClusters(clusters.data?.items ?? [], server.id)
+  const answer = serverAnswer(props.nodes, node, expected, server.id, now)
+  const status = nodeId === undefined ? undefined : readableValue(node)
+  const current =
+    node.state === 'ready' && (status?.state === 'active' || status?.state === 'degraded')
+  return (
+    <>
+      <Sentence answer={answer} nodeId={nodeId} />
       {status === undefined || status.host === null ? null : (
         <HostTiles node={status} server={server} current={current} />
       )}
-    </section>
+    </>
   )
 }
 
@@ -87,6 +105,9 @@ function Sentence(props: {
         <p aria-live="polite" className="m-0 text-base font-medium">
           {t(answer.text)}
         </p>
+        {answer.level === 'ok' ? (
+          <p className="m-0 text-sm text-foreground-light">{t('infra.server.answer.okLimits')}</p>
+        ) : null}
         {answer.causes.length === 0 ? null : (
           <ul
             aria-label={t('infra.server.answer.causes')}
@@ -155,7 +176,10 @@ function HostTiles(props: {
           value={
             diskPercent === undefined
               ? undefined
-              : t('infra.server.host.percent', { percent: diskPercent.toFixed(0) })
+              : t('infra.server.host.percent', {
+                  // Rounded down: a disk is never shown at a limit it has not reached.
+                  percent: Math.floor(diskPercent),
+                })
           }
           percent={diskPercent}
           level={disk}

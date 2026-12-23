@@ -312,7 +312,7 @@ context.
 
 ### 2.3 Server, cluster and node level
 
-`/infrastructure/servers/<id>`: first whether the server is all right, in one
+`/infrastructure/servers/<id>`: first how the server is doing, in one
 sentence with its causes, and under it the load, the memory and the fullest
 disk its agent watches, with the time of the report. **[DECIDED]** The answer is
 good only when the agent was read now, is active and reported a disk below
@@ -321,8 +321,10 @@ good only when the agent was read now, is active and reported a disk below
 agent is a problem and leaves the server's state unknown: its values stay as the
 last ones, without a color. A server without an agent, a read that failed or
 does not hold every node, and a value that was not reported (the node read
-answers 0) are said as such, never as fine. A registered cluster that did not
-run when the agent last connected, a limited agent, a clock off by more than
+answers 0) are said as such, never as fine. The good sentence speaks
+of the agent and the disks it watches only: whether PostgreSQL runs is not in
+the report, and the page says so. A registered cluster that did not answer when
+the agent last connected, a limited agent, a clock off by more than
 30 s and a certificate that missed its renewal ask for a look. Then come the
 clusters and nodes on the server, its facts, enrollment and removal.
 

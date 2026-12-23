@@ -1,11 +1,13 @@
 import '@testing-library/jest-dom/vitest'
 import type { NodeStatus } from '@exponetdb/sdk/operations'
 import type { Readable } from '@exponetdb/ui-patterns'
+import type { QueryClient } from '@tanstack/react-query'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import { infraKeys } from '../../src/features/infrastructure/keys.ts'
 import {
+  expectedClusters,
   hostValues,
   nodeOfServer,
   serverAnswer,
@@ -33,24 +35,14 @@ function ready<T>(value: T): Readable<T> {
 }
 const FAILED = { state: 'failed', error: { code: 'X', message: 'Down.' } } as const
 
-function judged(over: Partial<NodeStatus> = {}) {
-  return serverAnswer(ready({ items: [node()] }), ready(nodeStatus(over)), SERVER, NOW)
+function judged(over: Partial<NodeStatus> = {}, expected: string[] = []) {
+  return serverAnswer(ready({ items: [node()] }), ready(nodeStatus(over)), expected, SERVER, NOW)
 }
 const host = (diskUsedPercent: number, memoryUsedBytes = 1024) => ({
   loadAverage1m: 0,
   memoryUsedBytes,
   diskUsedPercent,
 })
-const stopped = (clusterId: string | null) => [
-  {
-    clusterId,
-    localName: '15/old',
-    running: false,
-    pendingRestart: false,
-    serverCertificateExpiresAt: null,
-  },
-]
-
 describe('the answer about a server', () => {
   it('is good only for an active agent read now, with every disk below 80 %', () => {
     expect(judged()).toMatchObject({ level: 'ok', causes: [] })
@@ -80,23 +72,46 @@ describe('the answer about a server', () => {
   })
 
   it('names every cause, the worst first', () => {
-    const answer = judged({
-      state: 'degraded',
-      clockSkewMs: -31_000,
-      host: host(97),
-      clusters: stopped(CLUSTER),
-      nodeCertificateExpiresAt: new Date(NOW + 3_600_000).toISOString(),
-    })
+    const answer = judged(
+      {
+        state: 'degraded',
+        clockSkewMs: -31_000,
+        host: host(97),
+        clusters: [],
+        nodeCertificateExpiresAt: new Date(NOW + 3_600_000).toISOString(),
+      },
+      [CLUSTER],
+    )
     expect(answer.level).toBe('problem')
     expect(answer.causes.map((cause) => cause.text)).toEqual([
       'infra.server.cause.diskCritical',
-      'infra.server.cause.clusterStopped',
+      'infra.server.cause.clusterNotReached',
       'infra.server.cause.degraded',
       'infra.server.cause.clock',
       'infra.server.cause.certificate',
     ])
-    // A stopped cluster nobody registered is not ExponetDB's to complain about.
-    expect(judged({ clusters: stopped(null) }).level).toBe('ok')
+  })
+
+  it('misses a registered cluster the agent did not reach, and only one it should reach', () => {
+    expect(judged({}, [CLUSTER]).level).toBe('ok')
+    expect(judged({ clusters: [] }, [CLUSTER]).causes).toEqual([
+      { level: 'attention', text: 'infra.server.cause.clusterNotReached' },
+    ])
+    const listed = [
+      cluster({ id: 'kept' }),
+      cluster({ id: 'external', managementMode: 'external' }),
+      cluster({ id: 'pending', state: 'pending' }),
+      cluster({ id: 'elsewhere', serverId: 'srv_other' }),
+    ]
+    expect(expectedClusters(listed, SERVER)).toEqual(['kept'])
+  })
+
+  it('stays silent about a regular renewal of the certificate, and names a missed one', () => {
+    const until = (hours: number) =>
+      judged({ nodeCertificateExpiresAt: new Date(NOW + hours * 3_600_000).toISOString() })
+    expect(until(23.9).level).toBe('ok')
+    expect(until(22.9).causes[0]?.text).toBe('infra.server.cause.certificate')
+    expect(until(-1).causes[0]?.text).toBe('infra.server.cause.certificateExpired')
   })
 
   it.each([
@@ -124,7 +139,7 @@ describe('the answer about a server', () => {
     }
     const loading = { state: 'loading' } as const
     const text = (...reads: [Parameters<typeof serverAnswer>[0], Readable<NodeStatus>]) =>
-      serverAnswer(...reads, SERVER, NOW).text
+      serverAnswer(...reads, [], SERVER, NOW).text
     expect(text(FAILED, loading)).toBe('infra.server.answer.failed')
     expect(text(partial, loading)).toBe('infra.server.answer.failed')
     expect(text(ready({ items: [] }), loading)).toBe('infra.server.answer.noAgent')
@@ -132,6 +147,10 @@ describe('the answer about a server', () => {
     expect(text(list, loading)).toBe('infra.server.answer.loading')
     expect(text(list, FAILED)).toBe('infra.server.answer.failed')
     expect(text(list, old)).toBe('infra.server.answer.stale')
+    // Read as silent once, and every later read failed: the agent may be back.
+    const silent = { ...old, value: nodeStatus({ state: 'offline' }) }
+    expect(text(list, silent)).toBe('infra.server.answer.offline')
+    expect(text(list, { ...silent, error: FAILED.error })).toBe('infra.server.answer.failed')
   })
 
   it('asks the live node of the server, not a revoked one or one still being bound', () => {
@@ -142,6 +161,7 @@ describe('the answer about a server', () => {
     expect(nodeOfServer([other, revoked, pending, silent], SERVER)?.id).toBe('c')
     expect(nodeOfServer([other, revoked, pending], SERVER)?.id).toBe('b')
     expect(nodeOfServer([other, revoked], SERVER)).toBeUndefined()
+    expect(nodeOfServer([node({ state: 'binding_failed' })], SERVER)).toBeUndefined()
   })
 })
 
@@ -153,7 +173,9 @@ describe('the top of the server page', () => {
   it('answers first, with the values the agent reported, and passes axe', async () => {
     const { container } = mountApp(PAGE, new World())
     const root = await block()
-    expect(await within(root).findByText(/^This server is fine/)).toBeInTheDocument()
+    expect(await within(root).findByText(/^The agent reports, and the disks/)).toBeInTheDocument()
+    // What the good answer does not cover is said with it.
+    expect(within(root).getByText(/^Whether the databases run is not part/)).toBeInTheDocument()
     expect(tile(root, 'load')).toHaveTextContent('0.42(8 CPUs)')
     expect(tile(root, 'memory')).toHaveTextContent('4.0 GiB(of 32.0 GiB)')
     expect(tile(root, 'disk')).toHaveTextContent('37 % full')
@@ -175,6 +197,30 @@ describe('the top of the server page', () => {
     expect(await within(root).findByText('This server needs help now.')).toBeInTheDocument()
     expect(within(root).getByText(/^A disk is almost full/)).toBeInTheDocument()
     expect(tile(root, 'disk')).toHaveAttribute('data-level', 'problem')
+  })
+
+  it('never shows a disk at a limit it has not reached', async () => {
+    const world = new World()
+    world.status = nodeStatus({ host: host(79.6) })
+    mountApp(PAGE, world)
+    const root = await block()
+    expect(await within(root).findByText('79 % full')).toBeInTheDocument()
+    expect(tile(root, 'disk')).toHaveAttribute('data-level', 'ok')
+  })
+
+  it('starts anew with another node: a failed read of the old one says nothing about it', async () => {
+    const next = 'nod_01M4S9000000000000000000N2'
+    const world = new World()
+    world.failures.set(`GET /api/v1/nodes/${NODE}`, { status: 404, code: 'NOT_FOUND' })
+    let cache: QueryClient | undefined
+    mountApp(PAGE, world, (queryClient) => {
+      cache = queryClient
+    })
+    expect(await within(await block()).findByText(/could not be read/)).toBeInTheDocument()
+    world.hang.add(`GET /api/v1/nodes/${next}`)
+    world.nodes = [node({ id: next })]
+    await cache?.invalidateQueries({ queryKey: infraKeys.nodes(), exact: true })
+    expect(await within(await block()).findByText('Checking this server.')).toBeInTheDocument()
   })
 
   it('shows the values of a silent agent as the last ones, without a verdict on them', async () => {
@@ -206,7 +252,9 @@ describe('the top of the server page', () => {
     world.nodes = []
     mountApp(PAGE, world)
     const root = await block()
-    expect(await within(root).findByText(/^No agent runs on this server/)).toBeInTheDocument()
+    expect(
+      await within(root).findByText(/^No agent is connected for this server/),
+    ).toBeInTheDocument()
     expect(within(root).getByRole('link', { name: 'Enroll a node' })).toHaveAttribute(
       'href',
       '#server-enroll',

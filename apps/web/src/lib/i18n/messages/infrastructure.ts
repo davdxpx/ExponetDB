@@ -179,13 +179,15 @@ export const infrastructureMessages = {
   'infra.server.what': 'Server',
   'infra.server.answer.title': 'State of this server',
   'infra.server.answer.loading': 'Checking this server.',
-  'infra.server.answer.ok': 'This server is fine: its agent reports, and its disks have room.',
-  'infra.server.answer.attention': 'This server works, but something needs a look.',
+  'infra.server.answer.ok': 'The agent reports, and the disks it watches have room.',
+  'infra.server.answer.okLimits':
+    'Whether the databases run is not part of this report. Their own pages say it.',
+  'infra.server.answer.attention': 'Something on this server needs a look.',
   'infra.server.answer.problem': 'This server needs help now.',
   'infra.server.answer.offline':
     'The agent on this server is silent. How the server is doing is not known.',
   'infra.server.answer.noAgent':
-    'No agent runs on this server, so ExponetDB cannot see how it is doing.',
+    'No agent is connected for this server, so ExponetDB cannot see how it is doing.',
   'infra.server.answer.pending': 'The agent is enrolled but not connected yet.',
   'infra.server.answer.unknown': 'How this server is doing is not known.',
   'infra.server.answer.stale': 'The last report is too old to say how this server is doing.',
@@ -196,12 +198,13 @@ export const infrastructureMessages = {
   'infra.server.answer.openAgent': 'Open the agent',
   'infra.server.cause.diskCritical': 'A disk is almost full. PostgreSQL can stop when it is full.',
   'infra.server.cause.diskHigh': 'A disk is filling up.',
-  'infra.server.cause.clusterStopped':
-    'A PostgreSQL cluster was not running when the agent last connected.',
+  'infra.server.cause.clusterNotReached':
+    'A registered PostgreSQL cluster did not answer the agent when it last connected.',
   'infra.server.cause.degraded': 'The agent works with limits.',
   'infra.server.cause.clock': 'The clock of this server is off by more than 30 seconds.',
   'infra.server.cause.certificate':
     "The agent's certificate was not renewed in time. When it expires, the agent goes silent.",
+  'infra.server.cause.certificateExpired': "The agent's certificate has expired.",
   'infra.server.host.load': 'Load',
   'infra.server.host.cpus': '({count} CPUs)',
   'infra.server.host.memory': 'Memory used',

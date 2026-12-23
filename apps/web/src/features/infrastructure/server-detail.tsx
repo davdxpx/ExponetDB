@@ -26,7 +26,7 @@ import { ServerAnswerSection } from './server-answer.tsx'
 import { ServerFacts } from './servers-page.tsx'
 
 /**
- * `/infrastructure/servers/<srv_…>`: whether the server is all right
+ * `/infrastructure/servers/<srv_…>`: how the server is doing
  * (`server-answer.tsx`), then the clusters and nodes registered on it (from
  * the node and cluster lists), its facts (`GET /servers/{id}`) and its
  * enrollment: "Plan enrollment" and the tokens the person may reveal.
@@ -64,7 +64,7 @@ function ServerDetail({ serverId }: { readonly serverId: string }): ReactNode {
     >
       {/* A retired server left the registry: how the machine does is no longer read. */}
       {value === undefined || value.state === 'retired' ? null : (
-        <ServerAnswerSection server={value} />
+        <ServerAnswerSection key={serverId} server={value} />
       )}
       <InfraSection id="server-clusters" title={t('infra.server.clusters.title')}>
         {value === undefined ||
@@ -237,7 +237,7 @@ function ServerDetail({ serverId }: { readonly serverId: string }): ReactNode {
   )
 }
 
-/** A cluster by its name; the id stays as the link's title, and as text when it fails its grammar. */
+/** A cluster by its name, the id as the link's title; one outside the grammar is no link. */
 function ClusterLink({
   cluster,
 }: {
