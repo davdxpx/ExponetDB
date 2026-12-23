@@ -88,9 +88,19 @@ export interface PlanCommandSpec<Id extends PlanOperation>
   readonly body?: (input: CommandInput) => Record<string, unknown>
   /**
    * Like `body`, for flags that take a path or a name where the contract takes an id: the ids
-   * come from reads, so the request is checked after them and before the plan is sent.
+   * come from reads, so the request is checked after them and before the plan is sent. The
+   * context is for what must not stand on the command line (a secret typed or piped).
    */
-  readonly lookupBody?: (input: CommandInput, remote: Remote) => Promise<Record<string, unknown>>
+  readonly lookupBody?: (
+    input: CommandInput,
+    remote: Remote,
+    ctx: RunContext,
+  ) => Promise<Record<string, unknown>>
+  /**
+   * After the plan is made and before it is shown: names whom it touches, or reads it again where
+   * only the full read says what it changes.
+   */
+  readonly afterPlan?: (ctx: RunContext, remote: Remote, plan: PlanView) => Promise<PlanView>
   /** Whether `--file` is offered (default when the route has a body with fields). */
   readonly file?: boolean
   /**
@@ -103,7 +113,7 @@ export interface PlanCommandSpec<Id extends PlanOperation>
 
 /** A command that plans one change and, with `--apply`, applies and watches it. */
 export function planCommand<Id extends PlanOperation>(spec: PlanCommandSpec<Id>): CommandSpec {
-  const { operation, params, body, lookupBody, file, apply, ...rest } = spec
+  const { operation, params, body, lookupBody, afterPlan, file, apply, ...rest } = spec
   const offersFile = file !== false
   const offersApply = apply !== false
   // With `--file` the file is the whole body: the typed flags and body
@@ -146,13 +156,21 @@ export function planCommand<Id extends PlanOperation>(spec: PlanCommandSpec<Id>)
       const early = lookup === undefined ? checkedBody(operation, raw) : undefined
       const remote = await ctx.remote()
       const checked =
-        lookup === undefined ? early : checkedBody(operation, await lookup(input, remote))
-      const plan = must(
+        lookup === undefined ? early : checkedBody(operation, await lookup(input, remote, ctx))
+      const made = must(
         await remote.sdk.call(operation, {
           params: await params(input, remote),
           body: checked as Operations[Id]['body'],
         } as never),
       ) as PlanView
+      // The plan exists: whatever fails from here on, its id and state are still shown.
+      const plan =
+        afterPlan === undefined
+          ? made
+          : await afterPlan(ctx, remote, made).catch(() => {
+              ctx.hint(`Plan ${made.id} was made, but not everything about it could be read.`)
+              return made
+            })
       const name = rest.path.join(' ')
       if (!offersApply || input.flags['apply'] !== true || plan.decision === 'deny')
         return planResult(name, remote, plan)

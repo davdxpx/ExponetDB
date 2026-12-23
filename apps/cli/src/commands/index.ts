@@ -1,5 +1,6 @@
 import type { CommandSpec } from '../cli/spec.ts'
 import { accessCommands } from './access.ts'
+import { accessChangeCommands } from './access-change.ts'
 import { accessDetailCommands } from './access-detail.ts'
 import { authCommands } from './auth.ts'
 import { backupCommands } from './backup.ts'
@@ -36,6 +37,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   ...backupCommands,
   ...accessCommands,
   ...accessDetailCommands,
+  ...accessChangeCommands,
   ...settingsCommands,
   ...devCommands,
 ]

@@ -558,6 +558,7 @@ function planActor(caller: Caller): PlanActor {
     reauthAt: principal.stepUp?.reauthAt ?? null,
     client: 'cli',
     clientId: credential.clientId,
+    grantId: credential.grantId,
   }
 }
 
@@ -3620,7 +3621,9 @@ export class Application {
       // cannot give that proof (correction review of F2, rounds 1 and 2).
       if (
         caller.kind === 'session' &&
-        !plan.kind.startsWith('access.') &&
+        // An access plan of this session is released where it is applied; one made through the CLI
+        // has another client and is released here.
+        (!plan.kind.startsWith('access.') || plan.actor.client === 'cli') &&
         registry !== undefined &&
         plan.actor.identityId === caller.session.identityId
       ) {
@@ -3640,14 +3643,18 @@ export class Application {
       const window = windowed.window
       const result =
         plan.kind.startsWith('access.') || registry === undefined
-          ? // Every access kind needs a fresh re-authentication (or a window, D-8): only a session reaches here.
+          ? // Every access kind needs a fresh re-authentication (or a window, D-8): a session, or a
+            // person's CLI with the receipt redeemed for this request (ADR-0026).
             await applyAccessPlan(
               tx,
               this.#d.policy,
               this.#d.kinds,
-              sessionOf(caller),
+              {
+                actor: planActor(caller),
+                principal: principalOf(caller),
+                ...(caller.kind === 'session' ? { session: caller.session } : {}),
+              },
               planId,
-              window,
             )
           : await applyRegistryPlan(
               tx,

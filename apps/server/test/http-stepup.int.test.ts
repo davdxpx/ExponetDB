@@ -594,6 +594,116 @@ describe('CLI step-up (ADR-0026)', () => {
     )
   })
 
+  it('applies access plans of a person’s CLI only with the receipt of that plan', async () => {
+    await reauth()
+    const invited = await owner.browser.call('POST', '/api/v1/identities', {
+      email: 'second@example.test',
+      displayName: 'Second',
+    })
+    expect(invited.status, JSON.stringify(invited.body)).toBe(201)
+    await enrollWithLink(invited.body.invitation.link)
+    const identityId = invited.body.identity.id
+    const cliAccess = await cliToken(`${SCOPES} access.read access.manage`)
+    const bind = async (roleId: string) => {
+      const planned = await cli(cliAccess, 'POST', '/api/v1/role-bindings', {
+        identityId,
+        roleId,
+        scope: { kind: 'global' },
+      })
+      expect(planned.status, JSON.stringify(planned.body)).toBe(201)
+      return planned.body
+    }
+    const receipt = async (planId: string) => {
+      const requested = await cli(cliAccess, 'POST', '/api/v1/step-ups', {
+        action: 'plan.apply',
+        planId,
+      })
+      expect(requested.status, JSON.stringify(requested.body)).toBe(201)
+      await reauth()
+      expect((await confirm(requested.body.id, requested.body.userCode)).status).toBe(200)
+      return requested.body.id as string
+    }
+    const roles = async () =>
+      (
+        await cli(cliAccess, 'GET', `/api/v1/role-bindings?identity=${identityId}&state=active`)
+      ).body.items.map((b: { roleId: string }) => b.roleId)
+    const apply = (planId: string, stepUp?: string) =>
+      cli(cliAccess, 'POST', `/api/v1/plans/${planId}/apply`, {}, stepUp)
+
+    const viewer = await bind('viewer')
+    const auditor = await bind('auditor')
+    // No proof, and the proof for another plan: refused, and nothing changes.
+    expect((await apply(viewer.id)).body.code).toBe('REAUTH_REQUIRED')
+    const forViewer = await receipt(viewer.id)
+    expect((await apply(auditor.id, forViewer)).body.code).toBe('REAUTH_REQUIRED')
+    await drive()
+    expect(await roles()).toEqual([])
+    const applied = await apply(viewer.id, forViewer)
+    expect(applied.status, JSON.stringify(applied.body)).toBe(202)
+    // The receipt serves once, and never for the other plan.
+    expect((await apply(auditor.id, forViewer)).body.code).toBe('REAUTH_REQUIRED')
+    await drive()
+    expect(await roles()).toEqual(['viewer'])
+    const audited = await owner.browser.call(
+      'GET',
+      '/api/v1/audit-events?action=step_up.redeemed&limit=1',
+    )
+    expect(audited.body.items[0]?.action).toBe('step_up.redeemed')
+    // The audit names the grant the CLI acted through.
+    const grants = await db.asSuperuser((c) =>
+      c.query(
+        'SELECT event::text AS event FROM audit.audit_events WHERE action = $1 AND plan_id = $2',
+        ['operation.accepted', viewer.id],
+      ),
+    )
+    expect(grants.rows.map((r) => r.event).join()).toMatch(/"grt_[0-9A-Z]{26}"/)
+
+    // A critical plan: the CLI applies it, the person approves it in the browser, and only the
+    // browser releases it after the cooling period.
+    const erase = await cli(cliAccess, 'POST', `/api/v1/identities/${identityId}/erasure-plans`, {})
+    expect(erase.status, JSON.stringify(erase.body)).toBe(201)
+    const waiting = await apply(erase.body.id, await receipt(erase.body.id))
+    expect([waiting.status, waiting.body.state], JSON.stringify(waiting.body)).toEqual([
+      202,
+      'awaiting_approval',
+    ])
+    await reauth()
+    const approved = await owner.browser.call(
+      'POST',
+      `/api/v1/approvals/${waiting.body.id}/approve`,
+      { planHash: erase.body.planHash, acknowledgeSelfApproval: true },
+    )
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+    const release = () => owner.browser.call('POST', `/api/v1/plans/${erase.body.id}/apply`, {})
+    expect((await release()).body.code).toBe('APPROVAL_COOLING_PERIOD')
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        `UPDATE approvals.plan_approvals SET decided_at = decided_at - interval '11 minutes',
+                not_before = not_before - interval '11 minutes' WHERE operation_id = $1`,
+        [waiting.body.id],
+      )
+      await c.query('COMMIT')
+    })
+    const again = await apply(erase.body.id)
+    expect(again.body.code).toBe('REAUTH_REQUIRED')
+    await drive()
+    expect((await cli(cliAccess, 'GET', `/api/v1/identities/${identityId}`)).body.state).toBe(
+      'active',
+    )
+    await reauth()
+    const released = await release()
+    expect([released.status, released.body.state], JSON.stringify(released.body)).toEqual([
+      202,
+      'queued',
+    ])
+    await drive()
+    expect((await cli(cliAccess, 'GET', `/api/v1/identities/${identityId}`)).body.state).toBe(
+      'erased',
+    )
+  })
+
   it('searches the audit trail newest first, with filters and a cursor, pseudonymous', async () => {
     const all = await owner.browser.call('GET', '/api/v1/audit-events?limit=500')
     expect(all.status).toBe(200)

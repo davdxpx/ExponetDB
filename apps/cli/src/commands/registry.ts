@@ -44,7 +44,7 @@ const tierOf = (v: string): 'prod' | 'nonprod' => {
  * is looked up among the products the caller may read (not found is an
  * error naming the slug, never a guess).
  */
-async function productRef(remote: Remote, ref: string): Promise<string> {
+export async function productRef(remote: Remote, ref: string): Promise<string> {
   if (/^prd_[0-9A-HJKMNP-TV-Z]{26}$/.test(ref)) return ref
   for await (const page of remote.sdk.pages('listProducts', undefined, {} as never)) {
     const found = must(page).items.find((p) => p.slug === ref)
@@ -54,7 +54,11 @@ async function productRef(remote: Remote, ref: string): Promise<string> {
 }
 
 /** An environment reference (id or slug) within a product. */
-async function environmentRef(remote: Remote, productId: string, ref: string): Promise<string> {
+export async function environmentRef(
+  remote: Remote,
+  productId: string,
+  ref: string,
+): Promise<string> {
   if (/^env_[0-9A-HJKMNP-TV-Z]{26}$/.test(ref)) return ref
   for await (const page of remote.sdk.pages('listProductEnvironments', { productId }, {})) {
     const found = must(page).items.find((e) => e.slug === ref)

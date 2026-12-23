@@ -451,7 +451,8 @@ Differences that stay:
   hand-off (ADR-0026) is not built for, such as inviting a person or creating an
   API key.
 
-Everything else without a counterpart is marked `open` in the registry.
+Nothing else is missing today. A gap somebody means to close later is marked
+`open` in the registry.
 
 **Names.** The plain word of the Web App wins. A renamed command keeps its old
 name as an alias, for the command and its help. The `command` field of the JSON
@@ -512,6 +513,22 @@ effect, `notification list`, `notification acknowledge` and
 `plan authorizations` lists the windows `plan authorize` made, and
 `plan revoke-authorization` ends one. A use nobody recorded reads as "no use
 recorded", which does not prove that there was none.
+
+**Changing who may do what.** **[OBSERVED]** (`apps/cli/src/commands/access-change.ts`,
+`apps/cli/test/access-change.test.ts`, `apps/server/test/cli-import.int.test.ts`)
+`access bind-role`, `access remove-role`, `access enable-identity`, `access
+erase-identity`, `policy change`, `notification add-channel` and `notification
+change-channel` make the same plans as the Web App and stop there: none offers
+`--apply`. The plan shows whole what changes: the roles before and after, each
+parameter of a rule now and after, what an erasure removes for good. `plan apply`
+then asks for the confirmation in the browser (ADR-0026) and waits for the
+approvals the server requires. `policy change` sends only the parameters named
+with `--set`; the server keeps the others. The endpoint and the signing secret of
+a channel are typed or read with `--stdin`, never taken from the command line,
+and never shown; the plan names the host. `access enable-identity` names the
+roles that count again. A denied plan names the rule that denies it. `access add-oauth-client` and
+`access refresh-oauth-client` have the server fetch the metadata of a client,
+which a person then approves in the Web App.
 
 **Stored migrations.** **[OBSERVED]** (`apps/cli/src/commands/bundles.ts`,
 `apps/cli/test/bundles.test.ts`, `apps/server/test/cli-import.int.test.ts`)

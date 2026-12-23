@@ -82,6 +82,8 @@ async function cli(
      * one the CLI prints (link and code on stderr) in the browser, as a person at the terminal.
      */
     confirmStepUp?: boolean
+    /** What the command reads with `--stdin`. */
+    stdin?: string
   } = {},
 ): Promise<Run> {
   const child = spawn(CLI_COMMAND[0], [...CLI_COMMAND[1], ...args], {
@@ -92,8 +94,9 @@ async function cli(
       EXPONETDB_CONFIG_DIR: join(home, 'config'),
       NO_COLOR: '1',
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   })
+  child.stdin.end(options.stdin ?? '')
   let stdout = ''
   let stderr = ''
   child.stdout.setEncoding('utf8').on('data', (d: string) => {
@@ -218,6 +221,7 @@ beforeAll(async () => {
     'registry.manage',
     'audit.read',
     'access.read',
+    'access.manage',
     'policy.manage',
   ] as const
   const tokens = await w.apiTokens(scope, ['nonprod', 'prod'])
@@ -634,6 +638,102 @@ describe('the CLI for an external cluster and a legacy import', () => {
     expect(await read('notification', 'channels')).toContain('degraded mode')
     expect(await read('plan', 'authorizations')).toContain('authorization window')
   }, 60_000)
+
+  it('changes who may do what, a rule and a channel through plans, applied with the proof in the browser', async () => {
+    const viewer = await w.invitePerson('cli.viewer@example.test', 'viewer', {
+      kind: 'product',
+      productId: w.ids.product,
+    })
+    const run = async (args: readonly string[], options: Parameters<typeof cli>[1] = {}) => {
+      const r = await cli(args, options)
+      expect(r.code, args.join(' ') + r.stdout + r.stderr).toBe(0)
+      return r
+    }
+    const apply = async (r: Run) => {
+      const planId = /plan apply (pln_[0-9A-Z]{26})/.exec(r.stdout)?.[1]
+      expect(planId, r.stdout).toBeDefined()
+      const applied = await run(['plan', 'apply', String(planId), '--yes', '--json'], {
+        drive: true,
+        confirmStepUp: true,
+      })
+      // The command line never gives the proof itself: it sends the person to the browser.
+      expect(applied.stderr).toContain('step-up#id=')
+      expect(json(applied).data).toMatchObject({ state: 'succeeded' })
+    }
+    const bindings = async () =>
+      json(await run(['access', 'bindings', '--identity', viewer.identityId, '--json']))
+        .data.items.filter((b: { state: string }) => b.state === 'active')
+        .map((b: { roleId: string; id: string }) => [b.roleId, b.id])
+
+    const bind = await run([
+      ...['access', 'bind-role', viewer.identityId, '--role', 'developer'],
+      ...['--target', paths.imported, '--ends-in', '2h', '--reason', 'Try the import'],
+    ])
+    expect(bind.stdout).toMatch(/Gets the role:\s+developer/)
+    expect(bind.stdout).toMatch(/Applies to:\s+target tgt_/)
+    expect(bind.stdout).toMatch(/Covers production:\s+no/)
+    expect(bind.stdout).toMatch(/Reason:\s+Try the import/)
+    expect(bind.stdout).toMatch(/Roles now:\s+viewer on product prd_/)
+    expect(bind.stdout).not.toContain('not named by the server')
+    expect((await bindings()).map(([role]: string[]) => role)).toEqual(['viewer'])
+    await apply(bind)
+    const held = await bindings()
+    expect(held.map(([role]: string[]) => role).sort()).toEqual(['developer', 'viewer'])
+
+    const remove = await run([
+      ...['access', 'remove-role', held.find(([role]: string[]) => role === 'developer')[1]],
+    ])
+    expect(remove.stdout).toMatch(/Loses the role:\s+developer on target tgt_/)
+    expect(remove.stdout).not.toContain('not named by the server')
+    expect(remove.stderr).toContain(viewer.identityId)
+    await apply(remove)
+    // A denied plan names the rule.
+    const owners = json(await run(['access', 'bindings', '--json'])).data.items
+    const last = owners.find(
+      (b: { roleId: string; state: string }) => b.roleId === 'owner' && b.state === 'active',
+    )
+    const denied = await cli(['access', 'remove-role', last.id])
+    expect(denied.code).toBe(4)
+    expect(denied.stdout + denied.stderr).toContain('access.last-owner')
+    expect((await bindings()).map(([role]: string[]) => role)).toEqual(['viewer'])
+
+    const rule = await run([
+      ...['policy', 'change', 'data.read', '--target', paths.imported],
+      ...['--set', 'mode=humans_only', '--set', 'sensitiveColumns=["public.customers.email"]'],
+    ])
+    expect(rule.stdout).toMatch(/mode now:\s+"by_tier"/)
+    expect(rule.stdout).toMatch(/mode after:\s+"humans_only"/)
+    expect(rule.stdout).toContain('["public.customers.email"]')
+    await apply(rule)
+    expect((await run(['policy', 'show', 'data.read'])).stdout).toContain('humans_only')
+
+    const secret = 'n'.repeat(40)
+    const channel = await run(['notification', 'add-channel', 'On call', '--stdin'], {
+      stdin: `https://hooks.example.test/services/path-token\n${secret}\n`,
+    })
+    expect(channel.stdout).toContain('hooks.example.test')
+    expect(channel.stdout).toContain('On call')
+    for (const hidden of ['path-token', secret])
+      expect(channel.stdout + channel.stderr).not.toContain(hidden)
+    await apply(channel)
+    const added = json(await run(['notification', 'channels', '--json'])).data.items[0]
+    const off = await run([
+      'notification',
+      'change-channel',
+      added.channelId,
+      '--state',
+      'disabled',
+    ])
+    expect(off.stderr).toContain('is On call (enabled).')
+    expect(off.stdout).toMatch(/State:\s+disabled/)
+
+    const erase = await run(['access', 'erase-identity', viewer.identityId])
+    expect(erase.stderr).toContain(viewer.identityId)
+    expect(erase.stdout).toMatch(/State now:\s+active/)
+    expect(erase.stdout).toMatch(/Removed for good:/)
+    const enable = await cli(['access', 'enable-identity', viewer.identityId])
+    expect(enable.code).not.toBe(0)
+  }, 120_000)
 
   it('accepts a change made outside ExponetDB: a plan, applied only when it is asked for', async () => {
     await runAsSuperuser(pg17, importedDb, ['CREATE TABLE public.acme_by_hand (id int)'])

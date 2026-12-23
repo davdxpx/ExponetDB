@@ -126,6 +126,11 @@ checks.
   reaches it only with a redeemed receipt.
 - **[DECIDED]** Another signed-in person reads and confirms someone
   else's step-up as `NOT_FOUND` (tested with a second enrolled identity).
+- **[OBSERVED]** (2026-12-23) Access plans (`access.*`) a person made through
+  the CLI are applied with a receipt as decided above; before, the server
+  confirmed the step-up and then refused the apply. After the cooling period
+  of a critical self-approval only the Web App releases the operation, also
+  for a plan made through the CLI (OD-9). The audit names the CLI's grant.
 
 ## Addendum (maturation D-8, 2026-12-05): one step-up for a set of plans
 

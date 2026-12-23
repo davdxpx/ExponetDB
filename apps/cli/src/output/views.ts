@@ -1,4 +1,5 @@
 import type { Operation, PlanView } from '@exponetdb/sdk'
+import { accessChangeBlocks } from './access-plans.ts'
 import { dash, toneOf } from './format.ts'
 import type { Block } from './model.ts'
 import { nodeChangeBlocks } from './node-plans.ts'
@@ -50,6 +51,13 @@ const KIND_TITLES: Record<string, string> = {
   'migration.rollback': 'Migration rollback plan',
   'migration.import.replay': 'Legacy import analysis plan',
   'migration.baseline': 'Baseline plan',
+  'access.role_binding.create': 'Plan: create a role binding',
+  'access.role_binding.delete': 'Plan: delete a role binding',
+  'access.identity.enable': 'Plan: enable an identity',
+  'access.identity.erase': 'Plan: erase an identity',
+  'access.policy_settings.update': 'Plan: change the policy settings',
+  'notify.channel.create': 'Plan: add a notification channel',
+  'notify.channel.change': 'Plan: change a notification channel',
 }
 
 export function planTitle(p: Pick<PlanView, 'kind' | 'id'>): string {
@@ -167,6 +175,8 @@ export function planBlocks(p: PlanView): Block[] {
   blocks.push(...purgeRows(p))
   // The change of a node plan (TC-001): what a person judges before applying it.
   blocks.push(...nodeChangeBlocks(p))
+  // Who gets or loses what, whole: the person applies it by this.
+  blocks.push(...accessChangeBlocks(p))
   // What a recovery would leave out, measured when it was planned.
   blocks.push(...storedPreviewBlocks(p))
   const failing = (p.policyRules ?? []).filter(

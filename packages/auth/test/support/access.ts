@@ -20,6 +20,7 @@ import {
   loadSession,
   planRoleBindingCreate,
   type SessionContext,
+  sessionApplier,
   startPasskeyLogin,
 } from '../../src/index.ts'
 import {
@@ -92,7 +93,7 @@ export async function apply(
   plan: PlanRecord,
 ): Promise<ApplyResult> {
   return h.deps.store.transaction('test.apply', (tx) =>
-    applyAccessPlan(tx, a.context, a.kinds, session, plan.planId),
+    applyAccessPlan(tx, a.context, a.kinds, sessionApplier(session), plan.planId),
   )
 }
 
