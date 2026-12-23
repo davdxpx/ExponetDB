@@ -1,4 +1,5 @@
 import type { BackupProtection } from '@exponetdb/contracts'
+import { archiveOfMajor } from './timelines.ts'
 
 /**
  * The measured protection of a cluster ([architecture.md §4](../../../exponetdb-docs/09-backups-and-restore/architecture.md#4-freshness-rpo-and-rto-as-measured-values),
@@ -40,12 +41,14 @@ export interface BackupFact {
   readonly divergence: 'none' | 'missing_in_engine'
   /** The first WAL segment the backup needs (24 hex digits), when the engine said. */
   readonly walStart: string | null
+  readonly postgresMajor: number | null
   /** Older than a promotion or a switch: no restore to the end of the archive uses it. */
   readonly beforeTimelineChange: boolean
 }
 
 export interface WalFact {
   readonly repositoryId: string
+  readonly archiveId: string
   readonly timeline: number
   /** The timeline the archive goes on with; an older one says nothing about today. */
   readonly current: boolean
@@ -134,6 +137,7 @@ function pitrBase(
         w.repositoryId === base.repositoryId &&
         w.current &&
         w.timeline === timeline &&
+        archiveOfMajor(w.archiveId, base.postgresMajor) &&
         w.minSegment !== null &&
         w.maxSegment !== null &&
         w.maxArchivedAtMs !== null &&

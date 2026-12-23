@@ -257,7 +257,8 @@ So these are rules:
    timeline, and it is built again before it follows.
 4. A restore plan chooses the backup out of the history it means, and never leaves that
    to the engine. For a point after the opening that is a backup taken after it. An
-   older one is allowed only when the archive has everything of rule 2.
+   older one is allowed only when the archive has everything of rule 2. Until something
+   reports that, plans refuse every older one (built, 2026-12-23).
 5. The copy has no `restore_command` until it is open. It could otherwise fetch WAL of
    another history with the same name.
 6. The offline runbook never chooses between histories: when the backup is older than a

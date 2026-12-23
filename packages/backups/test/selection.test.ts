@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { CoverageRecord } from '../src/records.ts'
 import { windowOf } from '../src/restore-preview.ts'
 import {
+  coverageFor,
   PITR_MARGIN_MS,
   type SelectableBackup,
   type Selection,
@@ -279,6 +280,12 @@ describe('after a change of timeline (ADR-0047 §6)', () => {
       expect(highestTimeline([ahead])).toBe(2)
       expect(idOf(selectSource(THREE, [ahead], { kind: 'latest' }))).toBe(refusal)
     }
+  })
+
+  it("gives a backup of an older major no range of the new major's archive", () => {
+    const upgraded = coverage({ archiveId: '18-2' })
+    expect(coverageFor(NEWEST, [coverage()])).toBeDefined()
+    expect(coverageFor(NEWEST, [upgraded])).toBeUndefined()
   })
 
   it('names the end of the WAL of its own timeline', () => {

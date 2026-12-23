@@ -1,6 +1,6 @@
 import type { BackupEntryView, CoverageRecord } from './records.ts'
 import { segmentLsn } from './records.ts'
-import { beforeTimelineChange, timelineOf } from './timelines.ts'
+import { archiveOfMajor, beforeTimelineChange, timelineOf } from './timelines.ts'
 
 /**
  * Which backup and WAL range a restore uses (restore.md §2, ADR-0038 §1,
@@ -76,6 +76,7 @@ export function coverageFor(
     (c) =>
       c.repositoryId === b.view.repositoryId &&
       c.timeline === timeline &&
+      archiveOfMajor(c.archiveId, b.view.postgresMajor) &&
       c.minSegment !== null &&
       c.maxSegment !== null &&
       c.minSegment <= (b.walStart as string),

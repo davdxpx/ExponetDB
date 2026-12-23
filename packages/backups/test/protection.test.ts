@@ -38,12 +38,14 @@ const full = (over: Partial<BackupFact> = {}): BackupFact => ({
   verification: 'passed',
   divergence: 'none',
   walStart: '000000010000001A0000003B',
+  postgresMajor: 17,
   beforeTimelineChange: false,
   ...over,
 })
 
 const wal = (over: Partial<WalFact> = {}): WalFact => ({
   repositoryId: 'bkr_01M60000000000000000000001',
+  archiveId: '17-1',
   timeline: 1,
   current: true,
   minSegment: '000000010000001A00000030',
@@ -93,6 +95,12 @@ describe('protection after a change of timeline', () => {
     expect(p.reasons).toContain('checked_before_timeline_change')
     // A destructive change needs a backup the planner would restore.
     expect(verifiedBackupWithin(base({ backups: [old] }), 2 * DAY)).toBe(false)
+  })
+
+  it('takes no window from a backup of an older major, whose WAL names look the same', () => {
+    const upgraded = base({ wal: [wal({ archiveId: '18-2' })] })
+    expect(computeProtection(base()).pitrWindow).not.toBeNull()
+    expect(computeProtection(upgraded).pitrWindow).toBeNull()
   })
 
   it('names the obstacle a new backup would meet too, before the change', () => {

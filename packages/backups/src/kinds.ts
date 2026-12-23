@@ -43,7 +43,7 @@ import { PGBACKREST_LABEL, RUN_CAPABILITIES, SNAPSHOT_VERIFY_CAPABILITIES } from
 import { latestArchive, REPOSITORY_STATES, reconcileCatalog } from './reconcile.ts'
 import { getRepository, listCoverage, segmentLsn } from './records.ts'
 import { closeReleasedRuns, RUN_OPEN } from './released.ts'
-import { highestTimeline } from './timelines.ts'
+import { beforeTimelineChange, highestTimeline } from './timelines.ts'
 
 /**
  * Operation kinds of the backup domain ([operations-engine.md §2](../../../exponetdb-docs/02-control-plane/operations-engine.md#2-operation-kinds)).
@@ -1380,16 +1380,15 @@ abstract class RestoreRunKind extends RunKind {
     // inside the archived window.
     const source = obj(c.raw('source'))
     const walTo = typeof source['walTo'] === 'string' ? source['walTo'] : null
-    // The archive went on under a new timeline since: the end the plan meant is not today's.
+    // The archive went on under a new timeline since: the history the plan meant is not today's.
     const coverage = await listCoverage(this.d.store, c.text('clusterId'))
-    if (typeof source['timeline'] === 'number') {
-      const highest = highestTimeline(coverage)
-      if (highest !== null && highest > source['timeline'])
-        changed.push({ binding: 'timeline', expected: source['timeline'], actual: highest })
+    const planned = typeof source['timeline'] === 'number' ? source['timeline'] : null
+    if (beforeTimelineChange(planned, coverage)) {
+      changed.push({ binding: 'timeline', expected: planned, actual: highestTimeline(coverage) })
     }
     const pit = typeof source['pointInTime'] === 'string' ? Date.parse(source['pointInTime']) : null
     if (walTo !== null || pit !== null) {
-      const timeline = typeof source['timeline'] === 'number' ? source['timeline'] : 1
+      const timeline = planned ?? 1
       const range = coverage.find(
         (r) => r.repositoryId === c.text('repositoryId') && r.timeline === timeline,
       )

@@ -15,6 +15,13 @@ export const databaseIdOf = (archiveId: string) =>
   Number(archiveId.slice(archiveId.indexOf('-') + 1))
 
 /**
+ * Whether an archive id holds the WAL of a backup's major. After a stanza-upgrade the WAL names of
+ * an older major's backup look like today's. A backup whose major is not known is not refused here.
+ */
+export const archiveOfMajor = (archiveId: string, major: number | null) =>
+  major === null || Number.parseInt(archiveId, 10) === major
+
+/**
  * Without the archives of an older major: a stanza-upgrade raises the database id, and timelines
  * and WAL names restart, so the old rows look like today's.
  */

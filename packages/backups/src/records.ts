@@ -640,7 +640,7 @@ export async function protectionFacts(
   const { rows: backupRows } = await q.query(
     'backups.protection.backups',
     `SELECT c.repository_id, c.kind, c.state, c.started_at, c.finished_at, c.verification_state, c.divergence,
-            c.timeline, o.wal_start
+            c.pg_major, c.timeline, o.wal_start
        FROM backups.catalog c JOIN backups.repositories r USING (repository_id)
        LEFT JOIN LATERAL (
          SELECT b ->> 'walStart' AS wal_start
@@ -660,10 +660,12 @@ export async function protectionFacts(
     verification: row.text('verification_state') as BackupFact['verification'],
     divergence: row.text('divergence') as BackupFact['divergence'],
     walStart: row.textOrNull('wal_start'),
+    postgresMajor: row.intOrNull('pg_major'),
     beforeTimelineChange: beforeTimelineChange(row.intOrNull('timeline'), coverage),
   }))
   const wal: WalFact[] = coverage.map((c) => ({
     repositoryId: c.repositoryId,
+    archiveId: c.archiveId,
     timeline: c.timeline,
     current: c.timeline === highestTimeline(coverage),
     minSegment: c.minSegment,

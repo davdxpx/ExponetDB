@@ -97,10 +97,10 @@ Rules:
   and an unrelated database never fails it.
 
 - **[DECIDED]** (2026-12-23, [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md) §6)
-  **To the end of the archive only a backup of the highest timeline is used.** Every
+  **A plan uses only a backup of the highest timeline.** Every
   promotion, also of a restored copy, starts a new timeline. From a backup before it
   PostgreSQL can bring back the old data or a mixture without an error.
-  Planning (`latest`, `older`, `pitr_random`, a named backup) and the preview refuse such a
+  Planning (`latest`, `older`, a point in time, a named backup) and the preview refuse such a
   backup with `backup_before_timeline_change` and say what to do: choose a backup taken
   after the change, or take a new full backup first. A plan made before the change is
   stale at apply (binding `timeline`). What counts is the highest timeline that was
