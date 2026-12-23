@@ -507,17 +507,32 @@ describe('the WAL of several timelines', () => {
     })
   })
 
-  it('keeps the points before the promotion as far as the old timeline was listed', async () => {
+  // Retention can remove the end of an older timeline, and the engine's oldest and newest segment
+  // look the same afterwards (seen with pgBackRest 2.50).
+  it('claims no end for an older timeline: its points need the offline script', async () => {
     const w = await promotedWorld()
-    expect(await point(w, '2026-10-21T06:00:00.000Z')).toMatchObject({
-      ok: true,
-      source: { label: '20261020-010000F', timeline: 1, walTo: '0/7000000' },
+    expect(await row(w, 1)).toMatchObject({
+      minSegment: WAL_START,
+      maxSegment: null,
+      maxArchivedAt: null,
     })
-    // Between the last known copy of the old timeline and the first backup of the new one.
-    expect(await point(w, '2026-10-21T18:00:00.000Z')).toEqual({
-      ok: false,
-      reason: 'backup_before_timeline_change',
-    })
+    for (const at of ['2026-10-21T06:00:00.000Z', '2026-10-21T18:00:00.000Z']) {
+      expect(await point(w, at)).toEqual({ ok: false, reason: 'backup_before_timeline_change' })
+    }
+  })
+
+  it('claims nothing continuous on a new timeline the node could not list', async () => {
+    const w = await promotedWorld()
+    const backups = [...listing(w).backups, newBackup(w)]
+    await reconcile(
+      w,
+      listing(w, { backups, archive: [{ id: '17-1', min: WAL_START, max: LAST }] }),
+      { lastArchivedWal: LAST, lastArchivedAt: '2026-10-22T11:58:00.000Z' },
+      NOW,
+    )
+    expect((await row(w, 2))?.gapEnds).toEqual([LAST])
+    const got = await point(w, '2026-10-22T06:00:00.000Z')
+    expect(got.ok && got.source.walContinuous).toBe(false)
   })
 
   it('proves nothing before the first checked backup of a timeline, nor across a gap', async () => {

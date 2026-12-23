@@ -476,8 +476,7 @@ export const ProtectionReasonSchema = z
       'checked_logical_only',
       'checked_not_listed',
       'checked_catalog_stale',
-      // Every backup that passed its check is older than a promotion or a switch of the server.
-      'backup_before_timeline_change',
+      'checked_before_timeline_change',
       'wal_archive_failing',
       'wal_gap',
       'rpo_above_objective',
@@ -486,6 +485,8 @@ export const ProtectionReasonSchema = z
       'drill_overdue',
       // A counted drill passed, and no backup policy says when the next one is due.
       'drill_cadence_missing',
+      // The last counted drill restored a backup older than a promotion or a switch of the server.
+      'drill_before_timeline_change',
       'drill_failed',
       // Drills passed, but none counted what it restored.
       'drill_not_counted',

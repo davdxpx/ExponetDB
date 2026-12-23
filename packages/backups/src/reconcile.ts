@@ -416,7 +416,7 @@ export async function reconcileCatalog(tx: Tx, input: ReconcileInput): Promise<R
   )
   const { rows: knownRows } = await tx.query(
     'backups.wal_coverage.known',
-    `SELECT archive_id, timeline, max_segment, max_archived_at FROM backups.wal_coverage WHERE repository_id = $1`,
+    `SELECT archive_id, timeline FROM backups.wal_coverage WHERE repository_id = $1`,
     [repositoryId],
   )
   const archivedAt = input.archive?.lastArchivedAt ?? null
@@ -428,62 +428,47 @@ export async function reconcileCatalog(tx: Tx, input: ReconcileInput): Promise<R
     const lowest = segmentTimeline(oldest) ?? segmentTimeline(newest)
     const highest = segmentTimeline(newest) ?? lowest
     if (lowest === null || highest === null || !/^[0-9]{1,2}-[0-9]{1,5}$/.test(a.id)) continue
-    const known = new Map(
-      knownRows
-        .filter((row) => row.text('archive_id') === a.id)
-        .map((row) => [
-          row.int('timeline'),
-          { max: row.textOrNull('max_segment'), at: row.dateOrNull('max_archived_at') },
-        ]),
-    )
-    for (const timeline of new Set([lowest, highest, ...known.keys()])) {
-      const held = timeline >= lowest && timeline <= highest
-      const before = known.get(timeline)
-      // The engine names the oldest and the newest segment of all timelines together. The end of an
-      // older timeline is the last one listed while it was the newest.
-      const max = !held
-        ? null
-        : timeline === highest
-          ? newest
-          : segmentTimeline(before?.max ?? null) === timeline
-            ? (before?.max ?? null)
-            : null
+    const known = knownRows
+      .filter((row) => row.text('archive_id') === a.id)
+      .map((row) => row.int('timeline'))
+    for (const timeline of new Set([lowest, highest, ...known])) {
+      const isNewest = timeline === highest
+      // The engine names the oldest and the newest segment of all timelines together, so only the
+      // newest timeline has a known end: retention can remove the end of an older one unseen.
+      const max = isNewest ? newest : null
       // Nobody reports where a later timeline begins in the archive. The engine finishes a backup
       // only with its own WAL archived, and the node lists every gap after it: so the range counts
       // from the oldest checked backup of the timeline, and nothing before that is claimed.
-      const starts = passedStarts.filter((w) => segmentTimeline(w) === timeline).sort()
-      const min = !held ? null : timeline === lowest ? oldest : (starts[0] ?? null)
+      const starts = passedStarts
+        .filter((w) => segmentTimeline(w) === timeline && newest !== null && w <= newest)
+        .sort()
+      const min = timeline === lowest ? oldest : isNewest ? (starts[0] ?? null) : null
       // The archive reaches the archiver's time only when this repository holds the archiver's last
       // archived segment: a later one says nothing about when this repository got its newest
       // segment (a lagging copy, or archive-push moved to another repository: review findings
       // C-3/A-3). VC-062: one inside the repository, below its newest (an observation older than
       // the listing), is a lower bound, not a reason to show no window. A time later than now (plus
-      // the tolerated skew) is not believed. An older timeline keeps the time it had: a former
-      // primary that still runs says nothing about the end that was listed.
+      // the tolerated skew) is not believed.
       const maxArchivedAt =
-        timeline !== highest
-          ? max === null
-            ? null
-            : (before?.at?.toISOString() ?? null)
-          : databaseIdOf(a.id) === current &&
-              max !== null &&
-              min !== null &&
-              last !== null &&
-              SEGMENT.test(last) &&
-              segmentTimeline(last) === timeline &&
-              last >= min &&
-              last <= max &&
-              Number.isFinite(archivedAtMs) &&
-              archivedAtMs <= nowMs + FUTURE_TOLERANCE_MS
-            ? archivedAt
-            : null
+        databaseIdOf(a.id) === current &&
+        max !== null &&
+        min !== null &&
+        last !== null &&
+        SEGMENT.test(last) &&
+        segmentTimeline(last) === timeline &&
+        last >= min &&
+        last <= max &&
+        Number.isFinite(archivedAtMs) &&
+        archivedAtMs <= nowMs + FUTURE_TOLERANCE_MS
+          ? archivedAt
+          : null
       // VC-005: where the archive resumes after missing segments, as the node listed it: every gap of
       // backup.list@2, or the newest 64 gap ends of backup.list@1 (the holes newer backups depend
       // on). A listing the node could not make keeps the holes known before and adds an `unlisted`
       // end at the newest segment: nothing before it is proven continuous, also on a first listing
       // (VC-005 review).
       const ofTimeline = (end: string) => SEGMENT.test(end) && segmentTimeline(end) === timeline
-      const found = !held
+      const found = !isNewest
         ? []
         : // A start on another timeline is left out, never the gap.
           (a.gaps

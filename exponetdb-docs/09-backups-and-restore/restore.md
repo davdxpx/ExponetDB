@@ -104,14 +104,14 @@ Rules:
   backup with `backup_before_timeline_change` and say what to do: choose a backup taken
   after the change, or take a new full backup first. A plan made before the change is
   stale at apply (binding `timeline`). What counts is the highest timeline that was
-  listed or that the server's archiver reported. A lower report of the archiver never
+  listed in any repository of the cluster or that the server's archiver reported. A lower report of the archiver never
   counts against it: a former primary keeps reporting its last segment. So a
   copy that somebody opened with archiving on blocks these plans too, and the offline
   script is the way. A change neither listed nor reported yet is not known. A point in
-  time after the change can be planned from the first checked backup taken after it, and
-  one before the change up to the last copy that was recorded for the old timeline
+  time after the change can be planned from the first checked backup taken after it
   ([`architecture.md` §4](./architecture.md#4-freshness-rpo-and-rto-as-measured-values)).
-  Between the two lies a time only the offline script can restore.
+  Only the offline script restores an earlier one, because nobody reports where the WAL of
+  an older timeline ends today.
 
 ### 2.1 What a recovery would leave out
 

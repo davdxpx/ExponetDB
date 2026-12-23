@@ -72,6 +72,8 @@ export interface DrillFact {
   readonly measuredRtoSeconds: number | null
   /** The restored data was counted; a drill that only started a cluster proves no data. */
   readonly counted: boolean
+  /** It restored a backup older than a promotion or a switch: it says nothing about today's. */
+  readonly beforeTimelineChange: boolean
 }
 
 export interface PolicyFact {
@@ -130,6 +132,7 @@ function pitrBase(
     const coverage = wal.find(
       (w) =>
         w.repositoryId === base.repositoryId &&
+        w.current &&
         w.timeline === timeline &&
         w.minSegment !== null &&
         w.maxSegment !== null &&
@@ -167,6 +170,7 @@ function uncountedReason(
   const newest = checked.find((b) => b.kind !== 'logical')
   if (newest === undefined) return checked.length === 0 ? undefined : 'checked_logical_only'
   if (newest.divergence !== 'none') return 'checked_not_listed'
+  if (newest.beforeTimelineChange) return 'checked_before_timeline_change'
   const repository = repositories.get(newest.repositoryId)
   if (repository === undefined) return undefined
   if (!offHost(repository)) return 'checked_not_off_host'
@@ -204,8 +208,11 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
       offHostIds.has(b.repositoryId),
   )
   // A logical backup may hold some of the databases only, and nothing restored it: its own
-  // verification shows on it, but it proves nothing about the cluster.
-  const verified = counted.filter((b) => b.verification === 'passed' && b.kind !== 'logical')
+  // verification shows on it, but it proves nothing about the cluster. One of an older timeline
+  // leads to the end of a history that was given up, however new it is.
+  const verified = counted.filter(
+    (b) => b.verification === 'passed' && b.kind !== 'logical' && !b.beforeTimelineChange,
+  )
   const lastVerified = verified.reduce<BackupFact | undefined>(
     (best, b) =>
       best === undefined || (b.finishedAtMs ?? 0) > (best.finishedAtMs ?? 0) ? b : best,
@@ -215,8 +222,6 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     reasons.add('no_verified_backup')
     const uncounted = uncountedReason(input.backups, live, nowMs)
     if (uncounted !== undefined) reasons.add(uncounted)
-  } else if (verified.every((b) => b.beforeTimelineChange)) {
-    reasons.add('backup_before_timeline_change')
   }
 
   // WAL: the archive must be observed recently and not failing to count as a basis.
@@ -228,7 +233,7 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
   const wal = input.wal.filter(
     (w) => readableIds.has(w.repositoryId) && offHostIds.has(w.repositoryId),
   )
-  if (wal.some((w) => w.gapEnds.length > 0)) reasons.add('wal_gap')
+  if (wal.some((w) => w.current && w.gapEnds.length > 0)) reasons.add('wal_gap')
 
   const bases = counted.filter((b) => b.kind !== 'logical')
   const pitr = pitrBase(bases, wal)
@@ -307,6 +312,10 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
   } else if (lastPassed === undefined) {
     drillState = 'never'
     reasons.add(measured.some((d) => d.outcome === 'passed') ? 'drill_not_counted' : 'drill_never')
+  } else if (lastPassed.beforeTimelineChange) {
+    // `overdue` for the same reason as below: the list of states is closed.
+    drillState = 'overdue'
+    reasons.add('drill_before_timeline_change')
   } else if (cadenceDays === null) {
     // Nothing is late without a cadence, and nothing shows that the next drill will come: the
     // reason and the null cadence say so. The state stays one of the closed list, because a
@@ -328,12 +337,12 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     (readable.length < live.length && rpo.basis === 'none')
   ) {
     state = 'unknown'
-  } else if (rpo.basis === 'none') {
+  } else if (rpo.basis === 'none' && !has('checked_before_timeline_change')) {
     state = 'unprotected'
   } else if (
     has('wal_archive_failing') ||
     has('wal_gap') ||
-    has('backup_before_timeline_change') ||
+    has('checked_before_timeline_change') ||
     has('rpo_above_objective') ||
     has('rpo_unknown') ||
     has('drill_failed') ||

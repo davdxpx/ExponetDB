@@ -128,11 +128,11 @@ export function selectSource(
   const verified = bases.filter((b) => b.view.verification.state === 'passed')
   // Only a backup of the highest timeline leads to the end of today's history. A point in time may
   // still lie on an older one: the plan names the backup's own timeline, so it stays there.
-  const today = verified.filter((b) => !beforeTimelineChange(b.view, coverage))
+  const today = verified.filter((b) => !beforeTimelineChange(b.view.timeline, coverage))
   const refused = { ok: false, reason: 'backup_before_timeline_change' } as const
   switch (request.kind) {
     case 'latest': {
-      const b = today[0] ?? bases.find((x) => !beforeTimelineChange(x.view, coverage))
+      const b = today[0] ?? bases.find((x) => !beforeTimelineChange(x.view.timeline, coverage))
       if (b === undefined && bases.length > 0) return refused
       return b === undefined
         ? { ok: false, reason: 'no_backup_selectable' }
@@ -150,7 +150,7 @@ export function selectSource(
       // (review finding C-7). An entry missing in the engine is not offered by name either.
       const b = bases.find((x) => x.view.id === request.backupId)
       if (b === undefined) return { ok: false, reason: 'backup_not_found' }
-      if (beforeTimelineChange(b.view, coverage)) return refused
+      if (beforeTimelineChange(b.view.timeline, coverage)) return refused
       return { ok: true, source: resolved(b, coverageFor(b, coverage), null) }
     }
     case 'pitr': {
@@ -159,7 +159,7 @@ export function selectSource(
       const c = coverageFor(b, coverage)
       // Behind the last known copy of its own timeline the point may lie after the change.
       if (
-        beforeTimelineChange(b.view, coverage) &&
+        beforeTimelineChange(b.view.timeline, coverage) &&
         (c?.maxArchivedAt == null || c.maxArchivedAt.getTime() < request.atMs)
       ) {
         return refused

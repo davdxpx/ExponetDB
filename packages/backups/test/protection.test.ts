@@ -61,6 +61,7 @@ const drill = (over: Partial<DrillFact> = {}): DrillFact => ({
   finishedAtMs: NOW - 3 * DAY,
   measuredRtoSeconds: 1800,
   counted: true,
+  beforeTimelineChange: false,
   ...over,
 })
 
@@ -87,10 +88,41 @@ describe('protection after a change of timeline', () => {
 
   it('counts neither an old backup with the new archive nor the old archive as today', () => {
     const p = computeProtection(base({ backups: [old], wal: [lastOld, now2] }))
-    expect([p.state, p.rpo.basis, p.pitrWindow]).toEqual(['at_risk', 'verified_backup', null])
-    expect(p.reasons).toContain('backup_before_timeline_change')
+    expect([p.state, p.rpo.basis, p.pitrWindow]).toEqual(['at_risk', 'none', null])
+    expect(p.lastVerifiedBackupAt).toBeNull()
+    expect(p.reasons).toContain('checked_before_timeline_change')
     // A destructive change needs a backup the planner would restore.
     expect(verifiedBackupWithin(base({ backups: [old] }), 2 * DAY)).toBe(false)
+  })
+
+  it('takes no number from a former primary that still makes backups', () => {
+    const recent = full({ finishedAtMs: NOW - 60 * MIN, beforeTimelineChange: true })
+    const p = computeProtection(
+      base({
+        backups: [recent, full({ finishedAtMs: NOW - 30 * 60 * MIN })],
+        // The archiver of the former primary says nothing about the new timeline.
+        wal: [lastOld, { ...now2, maxArchivedAtMs: null }],
+        policy: {
+          rpoObjectiveSeconds: DAY / 1000,
+          rtoObjectiveSeconds: null,
+          drillCadenceDays: 30,
+        },
+      }),
+    )
+    expect(p.rpo).toMatchObject({ basis: 'verified_backup', achievableSeconds: 30 * 3600 })
+    expect(p.reasons).toContain('rpo_above_objective')
+  })
+
+  it('wants a new drill, and does not warn of gaps in the given up history', () => {
+    const p = computeProtection(
+      base({
+        drills: [drill({ beforeTimelineChange: true })],
+        wal: [wal({ current: false, gapEnds: ['000000010000001B00000001'] }), wal({ timeline: 2 })],
+      }),
+    )
+    expect(p.drill.state).toBe('overdue')
+    expect(p.reasons).toContain('drill_before_timeline_change')
+    expect(p.reasons).not.toContain('wal_gap')
   })
 
   it('is measured again with a checked backup of the new timeline', () => {
@@ -102,7 +134,7 @@ describe('protection after a change of timeline', () => {
     const p = computeProtection(
       base({ backups: [old, fresh], wal: [lastOld, { ...now2, minSegment: fresh.walStart }] }),
     )
-    expect(p.reasons).not.toContain('backup_before_timeline_change')
+    expect(p.reasons).not.toContain('checked_before_timeline_change')
     expect(p.rpo).toMatchObject({ basis: 'wal_archive', achievableSeconds: 120 })
     expect(p.pitrWindow?.from).toBe(new Date(NOW - 60 * MIN).toISOString())
   })

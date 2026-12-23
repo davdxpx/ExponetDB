@@ -332,7 +332,7 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
           WHERE c.cluster_id = r.cluster_id
           ORDER BY x.observed_at DESC LIMIT 1) o ON true
       WHERE r.cluster_id = $1 AND r.state <> 'retired'
-      ORDER BY w.repository_id, w.timeline LIMIT 64`,
+      ORDER BY w.max_segment IS NULL, w.repository_id, w.timeline DESC LIMIT 64`,
     [clusterId],
   )
   return rows.map((row) => {
@@ -658,15 +658,12 @@ export async function protectionFacts(
     verification: row.text('verification_state') as BackupFact['verification'],
     divergence: row.text('divergence') as BackupFact['divergence'],
     walStart: row.textOrNull('wal_start'),
-    beforeTimelineChange: beforeTimelineChange(
-      { repositoryId: row.text('repository_id'), timeline: row.intOrNull('timeline') },
-      coverage,
-    ),
+    beforeTimelineChange: beforeTimelineChange(row.intOrNull('timeline'), coverage),
   }))
   const wal: WalFact[] = coverage.map((c) => ({
     repositoryId: c.repositoryId,
     timeline: c.timeline,
-    current: c.timeline === highestTimeline(c.repositoryId, coverage),
+    current: c.timeline === highestTimeline(coverage),
     minSegment: c.minSegment,
     maxSegment: c.maxSegment,
     maxArchivedAtMs: c.maxArchivedAt?.getTime() ?? null,
@@ -711,9 +708,10 @@ export async function protectionFacts(
   }
   const { rows: drillRows } = await q.query(
     'backups.protection.drills',
-    `SELECT drill_id, mode, outcome, finished_at, measured_rto_seconds, ${DRILL_COUNTED} AS counted
-       FROM backups.drills d
-      WHERE cluster_id = $1 ORDER BY created_at DESC LIMIT 200`,
+    `SELECT d.drill_id, d.mode, d.outcome, d.finished_at, d.measured_rto_seconds, ${DRILL_COUNTED} AS counted,
+            s.timeline
+       FROM backups.drills d LEFT JOIN backups.restores s ON s.restore_id = d.restore_id
+      WHERE d.cluster_id = $1 ORDER BY d.created_at DESC LIMIT 200`,
     [clusterId],
   )
   const drills: DrillFact[] = drillRows.map((row) => ({
@@ -723,6 +721,7 @@ export async function protectionFacts(
     finishedAtMs: row.dateOrNull('finished_at')?.getTime() ?? null,
     measuredRtoSeconds: row.intOrNull('measured_rto_seconds'),
     counted: row.bool('counted'),
+    beforeTimelineChange: beforeTimelineChange(row.intOrNull('timeline'), coverage),
   }))
   const policyRecord = await activePolicy(q, clusterId)
   const policy: PolicyFact | null =

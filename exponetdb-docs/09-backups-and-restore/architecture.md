@@ -144,13 +144,17 @@ segment for all of them, and the node lists every gap inside a timeline, so:
   it that passed its check: pgBackRest finishes a backup only with the WAL it needs in the
   archive (`archive-check`, on by default), and every later gap is listed. Nothing before
   that backup is claimed, and without one there is no range.
-- An older timeline keeps the end and the time that were recorded while it was the newest.
-  WAL that came after the last listing before the change is not claimed.
-- A timeline the archive no longer holds loses its range.
-- Protection looks at the newest timeline only: the archive's age, the points in time and the
-  checked backups. When every checked backup is older than the change, the reason is
-  `backup_before_timeline_change` and the cluster is at risk, and the policy hook
-  `migration.destructive-backup` does not count such a backup.
+- An older timeline has no known end: retention can remove its last WAL, and the oldest and
+  the newest segment look the same afterwards (seen with pgBackRest 2.50). So no point in time
+  on it is offered; the offline script restores one.
+- Protection looks at the newest timeline of the cluster only, over all its repositories: the
+  archive's age, its gaps, the points in time, the checked backups and the drills. A checked
+  backup of an older one does not count (`checked_before_timeline_change`), however new it is:
+  a former primary can still make some. When there is no other, the cluster is at risk, and the
+  policy hook `migration.destructive-backup` finds no backup. A drill of an older one is no
+  proof for today (`drill_before_timeline_change`).
+- The range of a new backup appears with the first catalog refresh after its check, which
+  runs every 5 minutes.
 - Not noticed: somebody deletes the beginning of a timeline from the archive together with
   the first WAL of its oldest checked backup. pgBackRest's check calls such a backup valid
   (seen with 2.50), and there is no segment before the hole to compare with. A drill or a

@@ -1382,10 +1382,7 @@ abstract class RestoreRunKind extends RunKind {
     const walTo = typeof source['walTo'] === 'string' ? source['walTo'] : null
     // The archive went on under a new timeline since: the end the plan meant is not today's.
     if (typeof source['pointInTime'] !== 'string' && typeof source['timeline'] === 'number') {
-      const highest = highestTimeline(
-        c.text('repositoryId'),
-        await listCoverage(this.d.store, c.text('clusterId')),
-      )
+      const highest = highestTimeline(await listCoverage(this.d.store, c.text('clusterId')))
       if (highest !== null && highest > source['timeline'])
         changed.push({ binding: 'timeline', expected: source['timeline'], actual: highest })
     }
