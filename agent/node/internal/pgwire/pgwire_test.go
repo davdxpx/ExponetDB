@@ -50,6 +50,43 @@ func TestPasswordAuthenticationIsRefused(t *testing.T) {
 	}
 }
 
+// The context can end while the server's key is being read. Nothing runs yet, so
+// nothing is cancelled: a second connection would be the order to do that.
+func TestTheContextEndsDuringTheStartup(t *testing.T) {
+	dir := t.TempDir()
+	l, err := net.Listen("unix", filepath.Join(dir, ".s.PGSQL.5432"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	more := make(chan bool, 1)
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		// Once it wrote, the client waits for the answer.
+		_, _ = c.Read(make([]byte, 1))
+		_, _ = c.Write(message('K', make([]byte, 8)))
+		cancel()
+		_ = l.(*net.UnixListener).SetDeadline(time.Now().Add(300 * time.Millisecond))
+		second, err := l.Accept()
+		if err == nil {
+			_ = second.Close()
+		}
+		more <- err == nil
+	}()
+	if _, err := Connect(ctx, Options{SocketDirectory: dir, Port: 5432, User: "u", Database: "d"}); err == nil {
+		t.Fatal("connected although the context ended")
+	}
+	if <-more {
+		t.Fatal("a statement was cancelled that nobody started")
+	}
+}
+
 func TestOversizedMessageIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	l, err := net.Listen("unix", filepath.Join(dir, ".s.PGSQL.5432"))

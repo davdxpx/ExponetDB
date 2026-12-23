@@ -35,7 +35,7 @@ func within(ctx context.Context, d time.Duration, f func(context.Context) error)
 func crashInPromotion(t *testing.T, ctx context.Context, n *node, end Position, history bool) {
 	t.Helper()
 	for {
-		s, err := n.member.Inspect(ctx)
+		s, err := n.state(ctx)
 		if err == nil && s.LSN >= end.LSN {
 			break
 		}
@@ -55,10 +55,7 @@ func crashInPromotion(t *testing.T, ctx context.Context, n *node, end Position, 
 	}
 	put := func(name string, content []byte) {
 		t.Helper()
-		if err := os.WriteFile(data+"pg_wal/"+name, content, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chown(data+"pg_wal/"+name, int(n.cred.Uid), int(n.cred.Gid)); err != nil {
+		if err := n.put("pg_wal/"+name, content); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -74,7 +71,7 @@ func crashInPromotion(t *testing.T, ctx context.Context, n *node, end Position, 
 	if err := n.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	c, err := n.member.ready(ctx)
+	c, err := n.answers(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,11 +135,7 @@ func TestPglabFollowsPastATimelineThatNeverBegan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := a.dir + "/data/pg_wal/00000002.history"
-	if err := os.WriteFile(name, []byte("1\t"+end.LSN.String()+"\tno recovery target specified\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chown(name, int(a.cred.Uid), int(a.cred.Gid)); err != nil {
+	if err := a.put("pg_wal/00000002.history", []byte("1\t"+end.LSN.String()+"\tno recovery target specified\n")); err != nil {
 		t.Fatal(err)
 	}
 	for {
@@ -165,7 +158,7 @@ func TestPglabFollowsPastATimelineThatNeverBegan(t *testing.T) {
 	asks := "TIMELINE 2"
 	b.link.trap.Store(&asks)
 	for {
-		s, err := a.member.Inspect(ctx)
+		s, err := a.state(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -181,7 +174,7 @@ func TestPglabFollowsPastATimelineThatNeverBegan(t *testing.T) {
 			t.Fatal("the lab's server does not ask for the timeline that never began")
 		}
 	}
-	if s, err := a.member.Inspect(ctx); err != nil || s.Timeline != 1 {
+	if s, err := a.state(ctx); err != nil || s.Timeline != 1 {
 		t.Fatalf("%+v %v", s, err)
 	}
 	b.link.trap.Store(nil)
@@ -243,12 +236,12 @@ func TestPglabOldEndDoesNotPromote(t *testing.T) {
 				}
 				return
 			}
-			conn, err := a.member.ready(ctx)
+			conn, err := a.answers(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
 			_ = conn.Close()
-			if s, err := a.member.Inspect(ctx); err != nil || !s.InRecovery {
+			if s, err := a.state(ctx); err != nil || !s.InRecovery {
 				t.Fatalf("a second primary: %+v %v", s, err)
 			}
 		})
@@ -275,7 +268,7 @@ func TestPglabHeldStandbyWaitsForFollow(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Second) // a connected standby would be there long since
-	if s, err := b.member.Inspect(ctx); err != nil || !s.InRecovery || s.LSN > old.LSN || s.Timeline != old.Timeline {
+	if s, err := b.state(ctx); err != nil || !s.InRecovery || s.LSN > old.LSN || s.Timeline != old.Timeline {
 		t.Fatalf("the held standby went on by itself: %+v %v", s, err)
 	}
 	if err := b.member.Follow(ctx, 4, p.upstream(a, b), promo); err != nil {
@@ -476,31 +469,6 @@ func TestPglabHoldsAStandbyThatDoesNotStart(t *testing.T) {
 	})
 }
 
-// A standby that has to be built again takes its place in the pair.
-func TestPglabRebuiltStandbyFollows(t *testing.T) {
-	p, a, b, ctx := labPair(t)
-	end, err := a.member.Fence(ctx, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	promo, err := b.member.Promote(ctx, 2, end, slotOf(a))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.Stop(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.rebuild(ctx, b); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.member.Follow(ctx, 2, p.upstream(b, a), promo); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.check(b, a); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // The second promotion takes a server that accepted writes back into recovery.
 // When the agent ends there, Hold still knows that there is no way back.
 func TestPglabCutShortInTheSecondPromotion(t *testing.T) {
@@ -566,7 +534,7 @@ func TestPglabHoldRefusesARecoveryTarget(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		c, err := n.member.ready(ctx)
+		c, err := n.answers(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -623,7 +591,7 @@ func TestPglabHoldRefusesARecoveryTarget(t *testing.T) {
 		}
 		held, err := b.member.Hold(ctx, 2)
 		refused(t, held, err)
-		s, err := a.member.Inspect(ctx)
+		s, err := a.state(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1005,7 +973,7 @@ func TestPglabFenceAcrossAnUncleanStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.acked = []string{"confirmed"}
-	c, err := a.connect(ctx)
+	c, err := a.answers(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1190,14 +1158,9 @@ func TestPglabRepeatedFenceChecksAgain(t *testing.T) {
 	if _, err := a.member.Fence(ctx, 2); !errors.Is(err, errAgentEnded) {
 		t.Fatalf("the fence said %v", err)
 	}
-	if err := a.Start(ctx); err != nil {
+	if err := a.comesUp(ctx); err != nil {
 		t.Fatal(err)
 	}
-	c, err := a.member.ready(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = c.Close()
 	auto("recovery_target_xid = '900'\n")
 	if _, err := a.member.Fence(ctx, 2); !errors.Is(err, ErrConfiguration) {
 		t.Fatalf("the fence of a running primary said %v", err)
@@ -1244,7 +1207,7 @@ func TestPglabFollowsAfterACrashOnTheNewTimeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = s.Close()
-	st, err := a.member.Inspect(ctx)
+	st, err := a.state(ctx)
 	if err != nil || st.Timeline != 1 {
 		t.Fatalf("the lab's standby names its timeline: %+v %v", st, err)
 	}
@@ -1253,5 +1216,43 @@ func TestPglabFollowsAfterACrashOnTheNewTimeline(t *testing.T) {
 	}
 	if err := p.check(b, a); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The lab waits for a server that is starting, and for nothing else: what a server
+// refuses is seen at once.
+func TestPglabWaitsOnlyForAStart(t *testing.T) {
+	_, a, _, ctx := labPair(t)
+	hba := a.dir + "/hba.conf"
+	content, err := os.ReadFile(hba)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.WriteFile(hba, []byte("local all all reject\n"), 0o644), a.Stop(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan error, 1)
+	time.AfterFunc(time.Second, func() { started <- a.Start(ctx) })
+	refused := func() {
+		t.Helper()
+		var said *pgwire.Error
+		if err := a.exec(ctx, `SELECT 1`); !errors.As(err, &said) || said.Code != "28000" {
+			t.Fatalf("a server that refuses everybody: %v", err)
+		}
+	}
+	refused()
+	if err := <-started; err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	refused()
+	if took := time.Since(began); took > answerWait/3 {
+		t.Fatalf("the refusal took %s", took)
+	}
+	if err := errors.Join(os.WriteFile(hba, content, 0o644), a.Stop(ctx), a.comesUp(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := a.one(ctx, `SELECT 'here' AS v`); err != nil || v != "here" {
+		t.Fatalf("%q %v", v, err)
 	}
 }

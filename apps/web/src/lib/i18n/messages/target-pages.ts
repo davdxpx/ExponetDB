@@ -277,7 +277,7 @@ const driftMessages = {
   'drift.last.status.incomplete.note': 'Part of the schema could not be read.',
   'drift.last.status.no_baseline.note': 'There is no expected schema to compare with yet.',
   'drift.last.status.not_comparable.note':
-    'The expected and current schema come from different fingerprint or PostgreSQL versions, or the expected one was never stored.',
+    'The expected and current schema come from different fingerprint or PostgreSQL versions.',
   'drift.last.status.failed.note': 'The check failed.',
   'drift.last.status.nothing': 'Nothing was compared, so this is not a clean result.',
   'drift.last.status.unknown': 'This page does not know this status, so it shows no counts.',

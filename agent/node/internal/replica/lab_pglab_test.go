@@ -28,6 +28,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,7 @@ import (
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/procfs"
 )
 
 // ----- a server under a service manager -----
@@ -45,9 +47,12 @@ type node struct {
 	name     string
 	bin, dir string
 	port     int
+	conf     string   // the server's postgresql.conf
+	options  []string // of the service, with a configuration outside the data directory
 	cred     *syscall.Credential
 	link     *link // how the other node reaches this one
 	member   *Member
+	built    atomic.Int64 // the epoch it was last built in; its slot has that name
 	// down is held while the service is stopped or started on purpose, so that
 	// the crash of the lab does not race with it.
 	down sync.Mutex
@@ -76,25 +81,57 @@ func (n *node) running() bool {
 	return err == nil
 }
 
+// settle waits while the server is between its start and its lock file. A service
+// manager knows the process it started; pg_ctl sees none then, would start a second
+// one, and would wait for ever for the end of the first.
+func (n *node) settle(ctx context.Context) error {
+	for !n.running() && launching(n.dir+"/data") {
+		if err := pause(ctx); err != nil {
+			return fmt.Errorf("%s does not get to its lock file: %w", n.name, err)
+		}
+	}
+	return nil
+}
+
+// launching: some process was started for the data directory.
+func launching(data string) bool {
+	all, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, f := range all {
+		if _, err := os.Readlink(filepath.Dir(f) + "/exe"); err != nil {
+			continue // a thread of the kernel, or gone
+		}
+		if args, err := procfs.CommandLine(filepath.Dir(f)); err == nil && bytes.Contains(args, []byte("\x00-D\x00"+data+"\x00")) {
+			return true
+		}
+	}
+	return false
+}
+
 func (n *node) start(ctx context.Context) error {
+	if err := n.settle(ctx); err != nil {
+		return err
+	}
 	if n.running() {
 		return nil
 	}
-	out, err := n.run(ctx, "pg_ctl", "start", "-W", "-s", "-D", n.dir+"/data", "-l", n.dir+"/server.log")
+	out, err := n.run(ctx, "pg_ctl", "start", "-W", "-s", "-D", n.dir+"/data", "-l", n.dir+"/server.log", "-o", strings.Join(n.options, " "))
 	// A server that is just being started has not written its process id yet.
 	for i := 0; i < 50 && err != nil && !n.running() && strings.Contains(out, "is empty"); i++ {
 		if err := pause(ctx); err != nil {
 			return err
 		}
-		out, err = n.run(ctx, "pg_ctl", "start", "-W", "-s", "-D", n.dir+"/data", "-l", n.dir+"/server.log")
+		out, err = n.run(ctx, "pg_ctl", "start", "-W", "-s", "-D", n.dir+"/data", "-l", n.dir+"/server.log", "-o", strings.Join(n.options, " "))
 	}
 	if err != nil && !n.running() {
 		return fmt.Errorf("start %s: %w: %s", n.name, err, out)
 	}
-	return nil
+	return n.settle(ctx)
 }
 
 func (n *node) stop(ctx context.Context, mode string) error {
+	if err := n.settle(ctx); err != nil {
+		return err
+	}
 	if !n.running() {
 		return nil
 	}
@@ -117,7 +154,7 @@ func (n *node) Stop(ctx context.Context) error {
 }
 
 func (n *node) Setting(ctx context.Context, name string) (string, error) {
-	cmd := exec.CommandContext(ctx, n.bin+"/postgres", "-C", name, "-D", n.dir+"/data")
+	cmd := exec.CommandContext(ctx, n.bin+"/postgres", append([]string{"-C", name, "-D", n.dir + "/data"}, n.options...)...)
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: n.cred}
@@ -183,6 +220,14 @@ func (a *agent) do(ctx context.Context, what string, f func(context.Context) err
 func (a *agent) Stop(ctx context.Context) error  { return a.do(ctx, "stop", a.Server.Stop) }
 func (a *agent) Start(ctx context.Context) error { return a.do(ctx, "start", a.Server.Start) }
 
+// put lays a file into the data directory in one step: a server that runs would
+// give up over one that it finds there and may not read yet.
+func (n *node) put(name string, content []byte) error {
+	aside := n.dir + "/put"
+	return errors.Join(os.WriteFile(aside, content, 0o600), os.Chown(aside, int(n.cred.Uid), int(n.cred.Gid)),
+		os.Rename(aside, n.dir+"/data/"+name))
+}
+
 func (n *node) agent() *agent { return n.member.Server.(*agent) }
 
 func (n *node) connect(ctx context.Context) (*pgwire.Conn, error) {
@@ -191,8 +236,58 @@ func (n *node) connect(ctx context.Context) (*pgwire.Conn, error) {
 	return pgwire.Connect(ctx, pgwire.Options{SocketDirectory: n.dir, Port: n.port, User: "postgres", Database: "postgres"})
 }
 
+// answerWait is long for a slow machine. A test has a minute at least.
+const answerWait = 30 * time.Second
+
+// comingOrGoing are the answers of a server that is starting or about to stop.
+var comingOrGoing = []string{"57P03", "57P01", "57P02"}
+
+// answers waits for a server that is still starting. Every question of a test goes
+// through here: the lab starts a server as a service manager does, without waiting.
+// What a server that is up refuses is an answer, and is not asked again.
+func (n *node) answers(ctx context.Context) (*pgwire.Conn, error) {
+	wait, cancel := context.WithTimeout(ctx, answerWait)
+	defer cancel()
+	began := time.Now()
+	var last error
+	for {
+		c, err := n.connect(wait)
+		var said *pgwire.Error
+		if err == nil || errors.As(err, &said) && !slices.Contains(comingOrGoing, said.Code) || errors.Is(err, pgwire.ErrAuthentication) {
+			return c, err
+		}
+		if last == nil || wait.Err() == nil {
+			last = err
+		}
+		if pause(wait) != nil {
+			return nil, fmt.Errorf("%s does not answer for %s: %w", n.name, time.Since(began).Round(time.Millisecond), last)
+		}
+	}
+}
+
+// comesUp starts the server and waits until it answers.
+func (n *node) comesUp(ctx context.Context) error {
+	if err := n.Start(ctx); err != nil {
+		return err
+	}
+	c, err := n.answers(ctx)
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}
+
+func (n *node) state(ctx context.Context) (State, error) {
+	c, err := n.answers(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	defer c.Close()
+	return readState(ctx, c)
+}
+
 func (n *node) one(ctx context.Context, sql string) (string, error) {
-	c, err := n.connect(ctx)
+	c, err := n.answers(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -412,6 +507,7 @@ func newPair(t *testing.T, bin string, seed int64) *pair {
 		}
 		n := &node{name: name, bin: bin, dir: dir, port: freePort(t), cred: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
 		n.link = newLink(t, n.port)
+		n.conf = fmt.Sprintf(labConf, n.dir, n.port, senderTimeout)
 		epochs := filepath.Join(root, "epoch-"+name)
 		if err := os.Mkdir(epochs, 0o700); err != nil {
 			t.Fatal(err)
@@ -429,36 +525,27 @@ func newPair(t *testing.T, bin string, seed int64) *pair {
 			t.Fatalf("%v: %s", err, out)
 		}
 	}
-	configure := func(n *node) {
+	for _, n := range p.nodes {
 		must("", os.WriteFile(n.dir+"/hba.conf", []byte("local all all trust\nhost replication exponetdb_replica 127.0.0.1/32 trust\n"), 0o644))
-		must("", os.WriteFile(n.dir+"/data/postgresql.conf", []byte(fmt.Sprintf(labConf, n.dir, n.port, senderTimeout)), 0o644))
 	}
 	must(a.run(ctx, "initdb", "-D", a.dir+"/data", "-U", "postgres", "--auth=trust", "--no-sync", "-E", "UTF8", "--locale=C"))
-	configure(a)
+	must("", os.WriteFile(a.dir+"/data/postgresql.conf", []byte(a.conf), 0o644))
 	must("", a.Start(ctx))
-	c, err := a.member.ready(ctx)
+	c, err := a.answers(ctx)
 	must("", err)
 	must("", c.Exec(ctx, `CREATE ROLE exponetdb_replica LOGIN REPLICATION`))
 	must("", c.Exec(ctx, `CREATE TABLE public.w (id text PRIMARY KEY, node text NOT NULL)`))
 	_ = c.Close()
-	must("", a.member.EnsureSlot(ctx, 1, slotOf(b)))
-	must(b.run(ctx, "pg_basebackup", "-D", b.dir+"/data", "-h", "127.0.0.1", "-p", strconv.Itoa(a.port), "-U", "exponetdb_replica",
-		"-X", "stream", "-S", slotOf(b), "-c", "fast"))
-	configure(b)
-	must("", b.member.writeSignal())
-	must("", b.Start(ctx))
-	c, err = b.member.ready(ctx)
+	// The standby is made by the same steps as on a real host.
+	source, err := p.copy(ctx, a, b, 1)
 	must("", err)
-	_ = c.Close()
+	must("", b.member.Place(ctx, 1, source, p.upstream(a, b)))
 	p.epoch = 1
-	st, err := a.member.Inspect(ctx)
-	must("", err)
-	// The first standby follows timeline 1, which has no parent.
-	must("", b.member.Follow(ctx, 1, p.upstream(a, b), Promotion{Timeline: st.Timeline, LSN: st.LSN}))
+	must("", b.member.Follow(ctx, 1, p.upstream(a, b), source.Promotion))
 	return p
 }
 
-func slotOf(n *node) string { return SlotPrefix + n.name }
+func slotOf(n *node) string { return SlotPrefix + n.name + strconv.FormatInt(n.built.Load(), 10) }
 
 func (p *pair) upstream(primary, standby *node) Upstream {
 	return Upstream{Host: "127.0.0.1", Port: primary.link.port(), User: "exponetdb_replica", ApplicationName: slotOf(standby),
@@ -679,8 +766,10 @@ func (p *pair) switchover(from, to *node) (primary, standby *node) {
 		}
 	}
 	var promo Promotion
+	last, slot := e, slotOf(from)
 	for tries := 0; ; tries++ {
-		v, err := order(p, "promote "+to.name, func(ctx context.Context) (Promotion, error) { return to.member.Promote(ctx, e, end, slotOf(from)) })
+		// An order that runs late still has the epoch and the slot it was given.
+		v, err := order(p, "promote "+to.name, func(ctx context.Context) (Promotion, error) { return to.member.Promote(ctx, e, end, slot) })
 		if err == nil {
 			promo = v
 			break
@@ -691,28 +780,92 @@ func (p *pair) switchover(from, to *node) (primary, standby *node) {
 			}
 			// Hold said it is the primary: finish the promotion in a later epoch.
 			p.epoch++
+			last = p.epoch
 			promo = until(p, "finish the promotion of "+to.name, func(ctx context.Context) (Promotion, error) {
-				return to.member.Promote(ctx, p.epoch, end, slotOf(from))
+				return to.member.Promote(ctx, last, end, slot)
 			})
-			e = p.epoch
 			break
 		}
 	}
-	p.finish(to, from, e, promo)
+	p.finish(to, from, last, promo)
 	return to, from
 }
 
 func (p *pair) finish(primary, standby *node, e int64, promo Promotion) {
-	until(p, standby.name+" follows "+primary.name, noValue(func(ctx context.Context) error {
-		if standby.unstartable() {
-			p.stats["built again"]++
-			p.log("%s does not start any more and is built again", standby.name)
-			if err := standby.rebuild(ctx, primary); err != nil {
-				return err
-			}
+	p.epoch = max(p.epoch, e)
+	broken, was := standby.unstartable(), ""
+	if broken || p.rnd.Intn(8) == 0 {
+		p.stats["built again"]++
+		if broken {
+			p.stats["did not start"]++
 		}
+		was = slotOf(standby)
+		e, promo = p.build(primary, standby)
+	}
+	until(p, standby.name+" follows "+primary.name, noValue(func(ctx context.Context) error {
 		return standby.member.Follow(ctx, e, p.upstream(primary, standby), promo)
 	}))
+	if was != "" {
+		until(p, "drop the slot "+was, noValue(func(ctx context.Context) error { return primary.member.DropSlot(ctx, e, was) }))
+	}
+	if p.rnd.Intn(2) == 0 {
+		until(p, "discard what "+standby.name+" was", noValue(func(ctx context.Context) error {
+			now, err := primary.member.Source(ctx)
+			if err != nil {
+				return err
+			}
+			return standby.member.DiscardReplaced(ctx, e, now)
+		}))
+	}
+}
+
+// build makes the standby again from the primary, in an operation of its own.
+func (p *pair) build(primary, standby *node) (int64, Promotion) {
+	p.epoch++
+	e := p.epoch
+	p.log("%s is built again in epoch %d", standby.name, e)
+	for tries := 0; ; tries++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		source, err := p.copy(ctx, primary, standby, e)
+		cancel()
+		if err == nil {
+			until(p, "place the copy on "+standby.name, noValue(func(ctx context.Context) error {
+				return standby.member.Place(ctx, e, source, p.upstream(primary, standby))
+			}))
+			return e, source.Promotion
+		}
+		p.log("copy %s: %v", primary.name, err)
+		if tries > 20 {
+			p.t.Fatalf("copy %s: %v", primary.name, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// copy makes a base backup of the primary for the standby, with a new slot.
+func (p *pair) copy(ctx context.Context, primary, standby *node, e int64) (Source, error) {
+	standby.built.Store(e)
+	up := p.upstream(primary, standby)
+	if err := primary.member.EnsureSlot(ctx, e, up.Slot); err != nil {
+		return Source{}, err
+	}
+	source, err := primary.member.Source(ctx)
+	if err != nil {
+		return Source{}, err
+	}
+	if err := standby.member.DiscardCopies(ctx, e); err != nil {
+		return Source{}, err
+	}
+	dir := standby.member.CopyDirectory(e)
+	args, err := CopyArguments(up, dir)
+	if err != nil {
+		return Source{}, err
+	}
+	if out, err := standby.run(ctx, "pg_basebackup", args...); err != nil {
+		return Source{}, fmt.Errorf("%w: %s", err, out)
+	}
+	// On a real host the configuration lies outside the data directory.
+	return source, os.WriteFile(dir+"/postgresql.conf", []byte(standby.conf), 0o644)
 }
 
 // unstartable: PostgreSQL refuses to start this standby. After a crash early in
@@ -734,37 +887,6 @@ func (n *node) unstartable() bool {
 		strings.Contains(last, "shutting down due to startup process failure")
 }
 
-// rebuild makes the standby again from the primary.
-func (n *node) rebuild(ctx context.Context, primary *node) error {
-	n.down.Lock()
-	defer n.down.Unlock()
-	conf, err := os.ReadFile(n.dir + "/data/postgresql.conf")
-	if err != nil {
-		return err
-	}
-	fresh := n.dir + "/fresh"
-	if err := os.RemoveAll(fresh); err != nil {
-		return err
-	}
-	if out, err := n.run(ctx, "pg_basebackup", "-D", fresh, "-h", "127.0.0.1", "-p", strconv.Itoa(primary.port), "-U", "exponetdb_replica",
-		"-X", "stream", "-c", "fast"); err != nil {
-		return fmt.Errorf("%w: %s", err, out)
-	}
-	if err := os.WriteFile(fresh+"/postgresql.conf", conf, 0o644); err != nil {
-		return err
-	}
-	if err := os.WriteFile(fresh+"/"+signalFile, nil, 0o600); err != nil {
-		return err
-	}
-	if err := os.Chown(fresh+"/"+signalFile, int(n.cred.Uid), int(n.cred.Gid)); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(n.dir + "/data"); err != nil {
-		return err
-	}
-	return os.Rename(fresh, n.dir+"/data")
-}
-
 // ----- what must hold -----
 
 func (p *pair) ackedRows() []string {
@@ -775,7 +897,7 @@ func (p *pair) ackedRows() []string {
 
 // missing counts the confirmed rows a server does not have.
 func missing(ctx context.Context, n *node, acked []string) (int, error) {
-	c, err := n.member.ready(ctx)
+	c, err := n.answers(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -792,12 +914,12 @@ func missing(ctx context.Context, n *node, acked []string) (int, error) {
 func (p *pair) check(primary, standby *node) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	c, err := primary.member.ready(ctx)
+	c, err := primary.answers(ctx)
 	if err != nil {
 		return err
 	}
 	_ = c.Close()
-	ps, err := primary.member.Inspect(ctx)
+	ps, err := primary.state(ctx)
 	if err != nil {
 		return err
 	}
@@ -828,6 +950,10 @@ func (p *pair) check(primary, standby *node) error {
 	slots, err := standby.one(ctx, `SELECT count(*)::text AS v FROM pg_replication_slots`)
 	if err != nil || slots != "0" {
 		return fmt.Errorf("the standby keeps %s slots (%v)", slots, err)
+	}
+	slots, err = primary.one(ctx, `SELECT coalesce(string_agg(slot_name, ' '), 'none') AS v FROM pg_replication_slots`)
+	if err != nil || slots != slotOf(standby) {
+		return fmt.Errorf("the slots of the primary are %s, not %s (%v)", slots, slotOf(standby), err)
 	}
 	return nil
 }
@@ -924,7 +1050,7 @@ func TestPglabSwitchover(t *testing.T) {
 			}
 			p.stats["agent ended"] = primary.agent().ended + standby.agent().ended
 			// Rare, and PostgreSQL's own doing. Often would be a defect of a step.
-			if n := p.stats["built again"]; n > 1+share/20 {
+			if n := p.stats["did not start"]; n > 1+share/20 {
 				t.Fatalf("%d of %d rounds needed a new standby", n, share)
 			}
 			acked := len(p.ackedRows())
@@ -967,7 +1093,7 @@ func TestPglabFindsTwoPrimaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := b.member.Inspect(ctx)
+	s, err := b.state(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -998,7 +1124,7 @@ func TestPglabWaitsForTheLastWrite(t *testing.T) {
 	a.link.set(true, false)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	c, err := a.connect(ctx)
+	c, err := a.answers(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1085,7 +1211,7 @@ func holdEndsAPendingPromotion(t *testing.T, recorded bool) {
 		t.Fatalf("the record says %+v, %v", r, err)
 	}
 	time.Sleep(2 * time.Second)
-	after, err := b.member.Inspect(ctx)
+	after, err := b.state(ctx)
 	if err != nil || after.InRecovery != held.InRecovery {
 		t.Fatalf("held as %+v, later %+v (%v)", held, after, err)
 	}
@@ -1103,7 +1229,7 @@ func TestPglabFenceAcrossACrash(t *testing.T) {
 	a := p.nodes[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	c, err := a.connect(ctx)
+	c, err := a.answers(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1140,7 +1266,7 @@ func TestPglabFenceAcrossACrash(t *testing.T) {
 }
 
 func (n *node) exec(ctx context.Context, sql string) error {
-	c, err := n.connect(ctx)
+	c, err := n.answers(ctx)
 	if err != nil {
 		return err
 	}
@@ -1188,29 +1314,19 @@ func TestPglabRefusesConfiguration(t *testing.T) {
 	}
 	// Also when the server already runs with it.
 	auto(a, "hot_standby = off")
-	for _, f := range []func(context.Context) error{a.Stop, a.Start} {
+	for _, f := range []func(context.Context) error{a.Stop, a.comesUp} {
 		if err := f(ctx); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if c, err := a.member.ready(ctx); err != nil {
-		t.Fatal(err)
-	} else {
-		_ = c.Close()
 	}
 	if _, err := a.member.Fence(ctx, 19); !errors.Is(err, ErrConfiguration) {
 		t.Fatalf("hot_standby is off: the fence said %v", err)
 	}
 	auto(a, "")
-	for _, f := range []func(context.Context) error{a.Stop, a.Start} {
+	for _, f := range []func(context.Context) error{a.Stop, a.comesUp} {
 		if err := f(ctx); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if c, err := a.member.ready(ctx); err != nil {
-		t.Fatal(err)
-	} else {
-		_ = c.Close()
 	}
 	end, err := a.member.Fence(ctx, 20)
 	if err != nil {
@@ -1287,7 +1403,7 @@ func TestPglabKeepsTheWALOfTheOldPrimary(t *testing.T) {
 		if err := a.Start(ctx); err != nil {
 			t.Fatal(err)
 		}
-		st, err := b.member.Inspect(ctx)
+		st, err := b.state(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1374,7 +1490,7 @@ func TestPglabSlots(t *testing.T) {
 	// The standby gets the end and streams, then the link stalls: the sender on
 	// the fenced server keeps its slot.
 	for {
-		s, err := b.member.Inspect(ctx)
+		s, err := b.state(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

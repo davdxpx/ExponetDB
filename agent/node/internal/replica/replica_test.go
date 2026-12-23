@@ -39,11 +39,13 @@ func TestParseHistory(t *testing.T) {
 
 // A member never goes back an epoch, and within one it has one part.
 func TestEpochAdmits(t *testing.T) {
-	all := []action{actionFence, actionFenced, actionPromote, actionRepromote, actionHold, actionHoldAsked, actionFollow}
+	all := []action{actionFence, actionFenced, actionPromote, actionRepromote, actionHold, actionHoldAsked, actionFollow, actionPlace, actionConvert, actionUpgraded}
 	allowed := map[string]bool{
 		"fence>fence": true, "fence>follow": true, "fence>fenced": true, "fenced>fenced": true, "fenced>follow": true, "promote>promote": true,
 		"promote>repromote": true, "repromote>promote": true, "repromote>repromote": true,
 		"hold>hold": true, "hold>follow": true, "hold-asked>hold-asked": true, "hold-asked>hold": true, "follow>follow": true,
+		"place>place": true, "place>follow": true,
+		"convert>convert": true, "convert>upgraded": true, "upgraded>upgraded": true, "upgraded>promote": true,
 	}
 	for _, last := range all {
 		r := epochRecord{Epoch: 5, Action: last}

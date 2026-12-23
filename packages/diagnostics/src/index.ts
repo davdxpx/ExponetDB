@@ -134,12 +134,15 @@ export {
 export { DiagnosticsError, DocumentCorrupt, failureCodeOf } from './errors.ts'
 export {
   type AppliedMigration,
+  carryForward,
+  chainSeen,
   type ExpectedChain,
   type ExpectedState,
   expectedChain,
   expectedState,
   followMigrations,
   hasUnproven,
+  runsBehindGaps,
 } from './expected-schema.ts'
 export {
   clip,
