@@ -11855,7 +11855,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "backup.list",
-        "cloud.exponet.db/toolVersion": 5
+        "cloud.exponet.db/toolVersion": 6
       },
       "annotations": {
         "destructiveHint": false,
@@ -11900,14 +11900,14 @@
                 "type": "null"
               }
             ],
-            "description": "Measured, never assumed (C-30)."
+            "description": "Measured, never assumed."
           },
           "backups": {
             "items": {
               "additionalProperties": false,
               "properties": {
                 "divergence": {
-                  "description": "missing_in_engine: the latest engine catalog did not list it; never counted as protection.",
+                  "description": "missing_in_engine: the engine no longer lists it; never counts as protection.",
                   "enum": [
                     "none",
                     "missing_in_engine"
@@ -12170,7 +12170,7 @@
           },
           "protection": {
             "additionalProperties": false,
-            "description": "Wave 9 Part B, additive: the measured protection and the reasons it is not protected.",
+            "description": "The measured protection and why it is not protected.",
             "properties": {
               "drill": {
                 "additionalProperties": false,
@@ -12200,6 +12200,7 @@
                     ]
                   },
                   "state": {
+                    "description": "overdue with a null cadenceDays: a drill passed, but no cadence is set.",
                     "enum": [
                       "passed_in_cadence",
                       "overdue",
@@ -12264,12 +12265,17 @@
                     "repository_unreadable",
                     "catalog_stale",
                     "no_verified_backup",
+                    "checked_not_off_host",
+                    "checked_logical_only",
+                    "checked_not_listed",
+                    "checked_catalog_stale",
                     "wal_archive_failing",
                     "wal_gap",
                     "rpo_above_objective",
                     "rpo_unknown",
                     "drill_never",
                     "drill_overdue",
+                    "drill_cadence_missing",
                     "drill_failed",
                     "drill_not_counted",
                     "lock_not_proven",
@@ -12296,7 +12302,7 @@
                         "type": "null"
                       }
                     ],
-                    "description": "Measured (C-30): now minus the latest archived WAL time of a healthy, reconciled repository, else the newest verified off-host backup; null when neither is known."
+                    "description": "Measured: now minus the latest archived WAL time of a healthy repository, else the newest verified off-host backup; null when unknown."
                   },
                   "basis": {
                     "enum": [
@@ -12422,7 +12428,7 @@
             "type": "object"
           },
           "repositories": {
-            "description": "Wave 9 Part B, additive: the repositories, without location or credential.",
+            "description": "Without location or credential.",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -12451,7 +12457,7 @@
                   "type": "string"
                 },
                 "lockCapability": {
-                  "description": "proven only after a recorded delete and overwrite attempt with the writer credential failed (ADR-0036 §2).",
+                  "description": "proven only after a recorded delete and overwrite attempt with the writer credential failed.",
                   "enum": [
                     "unknown",
                     "unsupported",
@@ -12461,7 +12467,7 @@
                   "type": "string"
                 },
                 "ownership": {
-                  "description": "external: known, not read; adopted_observed: read, and restored into scratch, never written; adopted_runs: also starts incremental backups and verifies with the host configuration, never changing configuration, schedules, keys or retention; owned: also writes configuration and schedules (not built, ADR-0036 §3).",
+                  "description": "external: known, not read; adopted_observed: read, and restored into scratch, never written; adopted_runs: also starts incremental backups and verifies, never changing configuration, schedules, keys or retention; owned: also writes configuration and schedules (not built).",
                   "enum": [
                     "external",
                     "adopted_observed",
@@ -12471,7 +12477,7 @@
                   "type": "string"
                 },
                 "provider": {
-                  "description": "A label only: it proves no lock or durability (ADR-0036 §2). posix: a directory on a host, for labs; never off-host.",
+                  "description": "A label only: it proves no lock or durability. posix: a directory on a host, never off-host.",
                   "enum": [
                     "hetzner_object_storage",
                     "cloudflare_r2",

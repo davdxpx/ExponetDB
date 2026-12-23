@@ -1321,7 +1321,12 @@ call the application use cases that REST calls.
 
 `nextAction` (what a person does) now answers `replan`, not `none`, for an
 operation canceled by a rejected or expired approval; a requester's own
-cancel stays `none`. The list of operations filters by `planId` (REST
+cancel stays `none`. Since 2026-12-23 only kinds that work on migrations
+(`migration.*`, `ledger.*`) answer `resume` or `forward_fix`; a backup, a restore
+drill, a node or a registry change that did not pass its verification answers
+`inspect`, and `failure.remediation` and `resolution` carry a text of their own
+(`packages/application/src/operation-advice.ts`): nothing there names `verify.sql`,
+a resume plan or a forward fix. The list of operations filters by `planId` (REST
 `GET /operations?planId=`, MCP `operation_list`): after a lost answer of an
 apply, the plan's operation is found without guessing (the plan read also
 names it, `operationId`). Tested in
