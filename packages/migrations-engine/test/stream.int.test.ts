@@ -347,6 +347,56 @@ describe('the stream of a project', () => {
   })
 })
 
+describe('discarded bundles', () => {
+  const discard = (projectId: string, id: string, revision = 1) =>
+    sql(
+      `INSERT INTO migrations.bundle_discards (project_id, migration_id, revision, discarded_by)
+       VALUES ($1, $2, $3, $4)`,
+      [projectId, id, revision, newId('idn', Date.now())],
+    )
+  const read = (projectId: string) => projectStream(db.store('exdb_serve'), projectId, all)
+  const ids = (s: Awaited<ReturnType<typeof read>>) => s.bundles.map((b) => b.migrationId)
+
+  it('are left out of the list, the count and the heads until a newer revision is stored', async () => {
+    const f = await fixture('discard')
+    const { a, b, c, d } = f.bundles
+    await discard(f.projectId, d)
+    const without = await read(f.projectId)
+    expect(ids(without)).toEqual([a, b, c])
+    expect([without.bundleCount, without.heads, without.graph.valid]).toEqual([3, [c], true])
+    await bundle(f.projectId, d, 'add-teams', [a], '5', 2)
+    expect(ids(await read(f.projectId))).toContain(d)
+  })
+
+  it('stay when a target may have them applied, and a reverted one goes', async () => {
+    const f = await fixture('discapplied')
+    const { b, c, d } = f.bundles
+    for (const id of [c, d]) await discard(f.projectId, id)
+    await mirror(f.targets.dev, [
+      { id: d, sum: 'd' },
+      { id: c, sum: 'c', reverted: true },
+    ])
+    const applied = await read(f.projectId)
+    expect(ids(applied)).toContain(d)
+    expect(ids(applied)).not.toContain(c)
+    // Its reverted row is a row of no bundle in this stream.
+    expect(applied.environments[0]?.mirror?.entriesOutsideStream).toBe(1)
+    await mirror(f.targets.staging, [], {
+      divergent: { missing: [], checksumDiffers: [], unrecorded: [c] },
+    })
+    expect(ids(await read(f.projectId))).toEqual(expect.arrayContaining([b, c, d]))
+  })
+
+  it('stay when a listed bundle needs them, so the graph stays whole', async () => {
+    const f = await fixture('discneeded')
+    const { a, b, c } = f.bundles
+    for (const id of [a, b]) await discard(f.projectId, id)
+    const stream = await read(f.projectId)
+    expect(ids(stream)).toEqual(expect.arrayContaining([a, b, c]))
+    expect(stream.graph.valid).toBe(true)
+  })
+})
+
 describe('a stream that is not a valid graph', () => {
   it('says so and lists the bundles by id, with no heads', async () => {
     const f = await fixture('bad')
