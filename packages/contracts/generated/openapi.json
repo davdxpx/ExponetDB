@@ -20143,10 +20143,11 @@
             "description": "Rows changed so far."
           },
           "state": {
-            "description": "waiting: it goes on by itself, waitsFor says why it rests; paused: a person continues it.",
+            "description": "waiting: it goes on by itself, waitsFor says why it rests; pausing: the piece at work finishes first; paused: it goes on only when it is continued.",
             "enum": [
               "running",
               "waiting",
+              "pausing",
               "paused",
               "stopping"
             ],
@@ -20166,13 +20167,13 @@
             ]
           },
           "updatedAt": {
-            "description": "RFC 3339, UTC (Z).",
+            "description": "When these numbers were written.",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
           },
           "waiting": {
-            "description": "Operations that start only when this one has ended.",
+            "description": "Operations that start only when this one has ended, as far as the caller may read them.",
             "items": {
               "properties": {
                 "operationId": {
@@ -20207,6 +20208,7 @@
                 "slower_than_before",
                 "waiting_unknown",
                 "target_unavailable",
+                "target_suspended",
                 "schema_locked"
               ],
               "type": "string"
@@ -43119,7 +43121,7 @@
           },
           "401": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+            "description": "Error codes: GRANT_REVOKED, REAUTH_REQUIRED, TOKEN_EXPIRED, UNAUTHENTICATED."
           },
           "403": {
             "$ref": "#/components/responses/Problem",
@@ -43161,7 +43163,7 @@
             "session": []
           }
         ],
-        "summary": "Continue a paused data change with the next piece of its approved plan (ADR-0049); on production by a person only.",
+        "summary": "Continue a paused data change with the next piece of its approved plan (ADR-0049); on production by a person in the Web App only, with a fresh proof of presence.",
         "tags": [
           "operations"
         ],
@@ -43177,6 +43179,7 @@
           "OPERATION_NOT_STEERABLE",
           "PERMISSION_DENIED",
           "RATE_LIMITED",
+          "REAUTH_REQUIRED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"

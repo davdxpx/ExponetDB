@@ -286,7 +286,10 @@ export function operationBlocks(o: Operation): Block[] {
       kind: 'fields',
       rows: [
         // Between two pieces the stored outcome is still `not_started`, although rows are changed.
-        ['Apply', o.run === undefined ? o.applyOutcome : 'running'],
+        [
+          'Apply',
+          o.run === undefined ? o.applyOutcome : o.run.state === 'paused' ? 'paused' : 'running',
+        ],
         ['Verification', o.verificationOutcome],
         [
           'Target',
@@ -455,6 +458,7 @@ const RUN_WAITS: Readonly<Record<Run['waitsFor'][number], string>> = {
   slower_than_before: 'the pieces have become slower',
   waiting_unknown: 'it is not known whether others wait for its locks',
   target_unavailable: 'the database does not answer',
+  target_suspended: 'the database is suspended in ExponetDB',
   schema_locked: 'another change of this database has its lock',
 }
 
@@ -480,14 +484,15 @@ export function runLine(run: Run): string {
 const RUN_WORDS: Readonly<Record<Run['state'], string>> = {
   running: 'Running in pieces',
   waiting: 'Resting, goes on by itself',
-  paused: 'Paused, a person continues it',
+  pausing: 'Pausing after the piece at work',
+  paused: 'Paused, goes on only when it is continued',
   stopping: 'Stopping after the piece at work',
 }
 
 /** How far a run in pieces is, and why it rests. */
 function runFacts(run: Run): string[] {
   return [
-    `${runLine(run)}.`,
+    `${runLine(run)} (as of ${run.updatedAt}).`,
     ...run.waitsFor.map((w) => `It rests because ${RUN_WAITS[w] ?? w}.`),
     ...(run.notMeasured.length === 0
       ? []
@@ -511,6 +516,9 @@ export function runBlocks(o: Operation): Block[] {
   if (run === undefined) return []
   const lines = [
     ...runFacts(run),
+    ...(run.state === 'paused' && o.subject.tier !== 'nonprod'
+      ? ['On production a person continues it in the Web App, on the page of this operation.']
+      : []),
     'Finished pieces are committed: until the end, readers see old and new rows side by side.',
   ]
   const blocks: Block[] = [
@@ -659,7 +667,11 @@ export function operationNext(o: Operation & { readonly retryable?: boolean }): 
       return [`exponetdb approval open ${o.id}`, `exponetdb operation watch ${o.id}`]
     case 'wait':
       if (o.run?.state === 'paused')
-        return [`exponetdb operation continue ${o.id}`, `exponetdb operation stop ${o.id}`]
+        return [
+          // On production it goes on in the Web App only.
+          ...(o.subject.tier === 'nonprod' ? [`exponetdb operation continue ${o.id}`] : []),
+          `exponetdb operation stop ${o.id}`,
+        ]
       return [`exponetdb operation watch ${o.id}`]
     case 'inspect':
       // The server decides what can be verified again (VC-049); anything else stuck is released

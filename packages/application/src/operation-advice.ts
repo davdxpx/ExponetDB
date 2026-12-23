@@ -149,6 +149,38 @@ export function stoppedAdvice(stopped: StoppedStatement): { message: string; rem
   }
 }
 
+/** Why a data change in pieces ended early (ADR-0049); `other` names the code its migration carries. */
+export interface EndedPieces {
+  readonly why: 'stopped' | 'paused_too_long' | 'other'
+  /** The catalog's message of that code. */
+  readonly message: string
+  /** Whether a piece had finished: then a rest is left. */
+  readonly partial: boolean
+}
+
+/** A data change in pieces that ended before its last piece: what is true now, and what next. */
+export function endedPiecesAdvice(e: EndedPieces): {
+  message: string
+  remediation: string
+  reason?: string
+} {
+  const where = e.partial ? 'between two pieces' : 'before its first piece'
+  return {
+    message:
+      e.why === 'stopped'
+        ? `It was stopped on request, ${where}.`
+        : e.why === 'paused_too_long'
+          ? `It was paused for more than 24 hours, so it ended ${where}.`
+          : `It ended ${where}. ${e.message}`,
+    remediation: e.partial
+      ? 'The finished pieces stay and are not undone. Plan a resume to change the rest (migration_resume_plan), or give the migration up (giveUp: true). Until then no other migration of this database can be planned.'
+      : 'Nothing was changed, and nothing is left to resume. Plan it again if it is still wanted.',
+    ...(e.why === 'other'
+      ? {}
+      : { reason: e.why === 'stopped' ? 'stopped_on_request' : 'paused_too_long' }),
+  }
+}
+
 /**
  * A plan of several migrations that ended between two of them: some are applied, the others took
  * no effect or never started. Nothing is half done, so there is nothing to resume.

@@ -893,12 +893,12 @@ export const ROUTES = [
     method: 'post',
     path: '/operations/{operationId}/continue',
     summary:
-      'Continue a paused data change with the next piece of its approved plan (ADR-0049); on production by a person only.',
+      'Continue a paused data change with the next piece of its approved plan (ADR-0049); on production by a person in the Web App only, with a fresh proof of presence.',
     action: 'operation.continue',
     pathParams: z.strictObject({ operationId: OperationIdSchema }),
     body: z.strictObject({}),
     response: { status: 200, schema: OperationSchema },
-    errors: ['CSRF_FAILED', 'OPERATION_NOT_FOUND', 'OPERATION_NOT_STEERABLE'],
+    errors: ['REAUTH_REQUIRED', 'CSRF_FAILED', 'OPERATION_NOT_FOUND', 'OPERATION_NOT_STEERABLE'],
   },
   {
     operationId: 'stopOperation',

@@ -2402,6 +2402,78 @@ describe('a data change in pieces over REST (ADR-0049 §7)', () => {
     expect(r.status, r.text).toBe(202)
     return r.body.id as string
   }
+  /** The API key of a new service account that may read and apply migrations there. */
+  const robot = async (
+    displayName: string,
+    tiers: readonly string[],
+    targets: object = { kind: 'all' },
+  ) => {
+    const account = await owner.browser.call('POST', '/api/v1/service-accounts', {
+      displayName,
+    })
+    const binding = await owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: account.body.id,
+      roleId: 'operator',
+      scope: { kind: 'global' },
+    })
+    expect(binding.status, binding.text).toBe(201)
+    await reauth()
+    await owner.browser.call('POST', `/api/v1/plans/${binding.body.id}/apply`, {})
+    await drive()
+    await reauth()
+    const key = await owner.browser.call(
+      'POST',
+      `/api/v1/service-accounts/${account.body.id}/api-keys`,
+      {
+        scopes: [
+          'targets.read',
+          'migrations.read',
+          ...tiers.map((tier) => `migrations.apply:${tier}`),
+        ],
+        restrictions: { tiers, targets },
+        lifetimeDays: 30,
+        ...(tiers.includes('prod') ? { acknowledgeProductionWrite: true } : {}),
+      },
+    )
+    expect(key.status, key.text).toBe(201)
+    return key.body.secret as string
+  }
+
+  /** An operation of a target that has ended. */
+  const ended = async (target: string) => {
+    const all = await owner.browser.call(
+      'GET',
+      '/api/v1/operations?kind=migration.apply&state=succeeded&limit=100',
+    )
+    return all.body.items.find(
+      (o: { subject: { targetId: string } }) => o.subject.targetId === target,
+    ).id as string
+  }
+  /** Runs `run` while the store says that an ended operation is in `state`, after `sql` for it. */
+  const pretend = async (
+    operationId: string,
+    state: string,
+    as: { sql: string; args?: string[]; run: () => Promise<void> },
+  ) => {
+    const set = (to: string, sql?: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query(
+          `UPDATE operations.operations SET state = $2,
+                  lease_owner = CASE WHEN $2 = 'running' THEN 'prc_01M61X63D5HKCSD5HSRY5JH14P' END,
+                  lease_expires_at = CASE WHEN $2 = 'running' THEN clock_timestamp() END
+            WHERE operation_id = $1`,
+          [operationId, to],
+        )
+        if (sql !== undefined) await c.query(sql, [operationId, ...(as.args ?? [])])
+      })
+    await set(state, as.sql)
+    try {
+      await as.run()
+    } finally {
+      await set('succeeded')
+    }
+  }
 
   it('shows the run, pauses, continues and stops it, and tells who waits for it', async () => {
     const dbs = await owner.browser.call('GET', `/api/v1/clusters/${ids.cluster}/databases`)
@@ -2460,7 +2532,8 @@ describe('a data change in pieces over REST (ADR-0049 §7)', () => {
       run: { state: 'running', estimatedRows: 300_000, pause: null, waiting: [] },
     })
     const paused = await steer(id, 'pause')
-    expect([paused.status, paused.body.run.state], paused.text).toEqual([200, 'paused'])
+    // The worker is at a piece, which finishes first.
+    expect([paused.status, paused.body.run.state], paused.text).toEqual([200, 'pausing'])
     expect(paused.body.run.pause).toMatchObject({ reason: 'person', by: 'human #1' })
     expect(Date.parse(paused.body.run.pause.endsAt) - Date.parse(paused.body.run.pause.since)).toBe(
       24 * 3600_000,
@@ -2483,11 +2556,16 @@ describe('a data change in pieces over REST (ADR-0049 §7)', () => {
       state: 'queued',
       waitingFor: { operationId: id },
     })
-    expect((await operation(id)).run).toMatchObject({
+    const resting = await operation(id)
+    expect(resting.run).toMatchObject({
       state: 'paused',
       rows: half.done,
       waiting: [{ operationId: waits }],
     })
+    // Whoever only waits for it learns that waiting does not help.
+    for (const o of [resting, await operation(waits)]) {
+      expect(o.resolution).toMatchObject({ kind: 'ask_human', pollAfterSeconds: 300 })
+    }
     expect(await count()).toEqual(half)
 
     working = (async () => {
@@ -2504,7 +2582,15 @@ describe('a data change in pieces over REST (ADR-0049 §7)', () => {
     await working
     await drive()
     const ended = await operation(id)
-    expect(ended).toMatchObject({ applyOutcome: 'partially_applied', nextAction: 'resume' })
+    expect(ended).toMatchObject({
+      applyOutcome: 'partially_applied',
+      nextAction: 'resume',
+      failure: {
+        reason: 'stopped_on_request',
+        message: 'It was stopped on request, between two pieces.',
+      },
+      resolution: { kind: 'replan' },
+    })
     expect(ended.run).toBeUndefined()
     expect((await steer(id, 'stop')).body).toMatchObject({
       code: 'OPERATION_NOT_STEERABLE',
@@ -2549,47 +2635,12 @@ describe('a data change in pieces over REST (ADR-0049 §7)', () => {
   }, 180_000)
 
   it('lets a program pause and stop on production, never continue', async () => {
-    const account = await owner.browser.call('POST', '/api/v1/service-accounts', {
-      displayName: 'Release robot',
-    })
-    const binding = await owner.browser.call('POST', '/api/v1/role-bindings', {
-      identityId: account.body.id,
-      roleId: 'operator',
-      scope: { kind: 'global' },
-    })
-    expect(binding.status, binding.text).toBe(201)
-    await reauth()
-    await owner.browser.call('POST', `/api/v1/plans/${binding.body.id}/apply`, {})
-    await drive()
-    await reauth()
-    const key = await owner.browser.call(
-      'POST',
-      `/api/v1/service-accounts/${account.body.id}/api-keys`,
-      {
-        scopes: [
-          'targets.read',
-          'migrations.read',
-          'migrations.apply:prod',
-          'migrations.apply:nonprod',
-        ],
-        restrictions: { tiers: ['nonprod', 'prod'], targets: { kind: 'all' } },
-        lifetimeDays: 30,
-        acknowledgeProductionWrite: true,
-      },
-    )
-    expect(key.status, key.text).toBe(201)
-    const all = await owner.browser.call(
-      'GET',
-      '/api/v1/operations?kind=migration.apply&state=succeeded&limit=100',
-    )
-    const on = (target: string) =>
-      all.body.items.find((o: { subject: { targetId: string } }) => o.subject.targetId === target)
-        .id as string
+    const secret = await robot('Release robot', ['nonprod', 'prod'])
     const ask = async (id: string, wish: string) => {
       const r = await app.request(`/api/v1/operations/${id}/${wish}`, {
         method: 'POST',
         headers: {
-          authorization: `Bearer ${key.body.secret}`,
+          authorization: `Bearer ${secret}`,
           'content-type': 'application/json',
           'user-agent': UA,
         },
@@ -2598,12 +2649,25 @@ describe('a data change in pieces over REST (ADR-0049 §7)', () => {
       return ((await r.json()) as { code: string }).code
     }
     // Both runs have ended: what counts here is who may ask, before what the run says.
-    const production = on(ids.productionTarget)
+    const production = await ended(ids.productionTarget)
     expect(await ask(production, 'continue')).toBe('PERMISSION_DENIED')
     expect(await ask(production, 'pause')).toBe('OPERATION_NOT_STEERABLE')
     expect(await ask(production, 'stop')).toBe('OPERATION_NOT_STEERABLE')
-    expect(await ask(on(ids.stagingTarget), 'continue')).toBe('OPERATION_NOT_STEERABLE')
+    expect(await ask(await ended(ids.stagingTarget), 'continue')).toBe('OPERATION_NOT_STEERABLE')
     expect((await steer(production, 'continue')).body.code).toBe('OPERATION_NOT_STEERABLE')
+    // While one is open, a program may still not continue it, and a person proves their presence.
+    await pretend(production, 'running', {
+      sql: 'INSERT INTO operations.operation_slices (operation_id) VALUES ($1)',
+      run: async () => {
+        expect(await ask(production, 'pause')).toBeUndefined()
+        expect((await operation(production)).run.pause).toMatchObject({ reason: 'person' })
+        expect(await ask(production, 'continue')).toBe('PERMISSION_DENIED')
+        await ageReauth()
+        expect((await steer(production, 'continue')).body.code).toBe('REAUTH_REQUIRED')
+        await reauth()
+        expect((await steer(production, 'continue')).body.run).toMatchObject({ pause: null })
+      },
+    })
   }, 60_000)
 
   it('is not found for an operation that does not exist', async () => {

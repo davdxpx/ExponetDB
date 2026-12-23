@@ -275,7 +275,8 @@ row stays locked and how much is written at a time.
   continues, for 24 hours at most. Pausing needs no plan: it only makes things safer.
 - **Continue**: the same approved plan goes on with the next piece. It exists only for a run that
   paused **between** pieces, never after a statement that failed or an outcome that is unknown. Who may apply may continue.
-  On production it is offered to persons only. After 24 hours of pause the
+  On production it is offered to persons only, in the Web App and with a fresh proof of presence: it lets writes
+  go on, and a signed-in command line may be driven by a program (authorization.md §6.3). After 24 hours of pause the
   worker stops the run. Other migrations can be planned again once the rest is resumed or given up. What is left needs a resume plan with its own
   approval, because the approval was given for the state of that day.
 - **Stop**: when the target does not answer or is suspended, the stop is tried for five minutes. Then the

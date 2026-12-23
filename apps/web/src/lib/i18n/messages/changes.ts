@@ -191,7 +191,9 @@ export const changesMessages = {
   'changes.run.progress': 'Rows changed so far',
   'changes.run.state.running': 'Running',
   'changes.run.state.waiting': 'Resting; it goes on by itself',
+  'changes.run.state.pausing': 'Pausing after the piece at work',
   'changes.run.state.paused': 'Paused; a person continues it',
+  'changes.run.asOf': 'As of',
   'changes.run.state.stopping': 'Stopping after the piece at work',
   'changes.run.rows.none': 'No piece is finished yet.',
   'changes.run.rows.done': '{rows} rows changed.',
@@ -205,6 +207,7 @@ export const changesMessages = {
   'changes.run.waits.slower_than_before': 'The pieces have become slower.',
   'changes.run.waits.waiting_unknown': 'It is not known whether others wait for its locks.',
   'changes.run.waits.target_unavailable': 'The database does not answer.',
+  'changes.run.waits.target_suspended': 'The database is suspended in ExponetDB.',
   'changes.run.waits.schema_locked': 'Another change of this database has its lock.',
   'changes.run.blind':
     'Not everything can be read here, so the change goes on in its smallest pieces:',
@@ -244,7 +247,7 @@ export const changesMessages = {
   'changes.stop.button': 'Stop',
   'changes.stop.title': 'Stop this change for good?',
   'changes.stop.description':
-    'The piece at work finishes first. Finished pieces stay and are not undone. The rest needs a new plan: resume the migration or give it up. Until then no other migration of this database can be planned.',
+    'The piece at work finishes first. Finished pieces stay and are not undone. The rest needs a new plan: resume the migration or give it up. Until then no other migration of this database can be planned. If no piece has finished yet, nothing is left to do.',
   'changes.stop.action': 'Stop change',
   'changes.stop.done': 'Operation {id} stops after the piece at work.',
   // The promotion view.

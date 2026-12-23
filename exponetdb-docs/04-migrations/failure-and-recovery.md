@@ -305,10 +305,11 @@ in pieces or what it means. Outside of such a bundle, `PREPARE` stays a forbidde
 
 **Steering a run.** The operation shows how many rows are done, why it rests, and which operations wait for it.
 Whoever may apply the plan can pause it (`exponetdb operation pause`), continue it (`operation continue`; on
-production a person only) and stop it for good (`operation stop`), also in the Web App and over REST. Each takes
+production a person in the Web App only, with a fresh proof of presence) and stop it for good (`operation stop`), also in the Web App and over REST. Each takes
 effect after the piece at work. A pause keeps the database reserved, for 24 hours at most. A stop ends the operation, but
 a migration that is applied in part still keeps others from being planned (`MIGRATION_INCOMPLETE`, as for every
-non-transactional migration) until it is resumed or given up. MCP shows the operation without the progress and does not steer it: its list of tools has no room.
+non-transactional migration) until it is resumed or given up. When no piece had finished, nothing was changed and nothing is left to resume. Once the
+last piece is finished, only the result is checked, and there is nothing left to pause or to stop. MCP shows the operation without the progress and does not steer it: its list of tools has no room.
 
 **A run is not one transaction.** Until its end every reader sees a mixture of rows in the old and
 in the new form, and a stop leaves exactly that behind:

@@ -1676,15 +1676,16 @@ const PIECE_WAITS = [
   'slower_than_before',
   'waiting_unknown',
   'target_unavailable',
+  'target_suspended',
   'schema_locked',
 ] as const
 
 /** ADR-0049, additive: how far a data change in pieces is, and what waits for it. Not in MCP. */
 export const OperationRunSchema = z
   .object({
-    state: z.enum(['running', 'waiting', 'paused', 'stopping']).meta({
+    state: z.enum(['running', 'waiting', 'pausing', 'paused', 'stopping']).meta({
       description:
-        'waiting: it goes on by itself, waitsFor says why it rests; paused: a person continues it.',
+        'waiting: it goes on by itself, waitsFor says why it rests; pausing: the piece at work finishes first; paused: it goes on only when it is continued.',
     }),
     rows: z.int().min(0).nullable().meta({ description: 'Rows changed so far.' }),
     estimatedRows: z.int().min(0).nullable().meta({
@@ -1714,11 +1715,14 @@ export const OperationRunSchema = z
       })
       .nullable(),
     stopRequestedAt: TimestampSchema.nullable(),
-    updatedAt: TimestampSchema,
+    updatedAt: TimestampSchema.meta({ description: 'When these numbers were written.' }),
     waiting: z
       .array(z.object({ operationId: OperationIdSchema, since: TimestampSchema }))
       .max(20)
-      .meta({ description: 'Operations that start only when this one has ended.' }),
+      .meta({
+        description:
+          'Operations that start only when this one has ended, as far as the caller may read them.',
+      }),
   })
   .meta({ id: 'OperationRun' })
 

@@ -395,6 +395,11 @@ export const ERROR_GUIDANCE = {
         remediation:
           'Only a data change that runs in pieces can be paused or stopped, once its first piece is under way. Every other operation runs to its end.',
       },
+      finishing: {
+        resolution: 'none',
+        remediation:
+          'Every piece is finished; only its result is checked now. There is nothing left to pause or to stop.',
+      },
       ended: {
         resolution: 'none',
         remediation:

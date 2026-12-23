@@ -183,6 +183,7 @@ export function steerOffered(operation: OperationRead): readonly SteerWish[] {
     case 'running':
     case 'waiting':
       return ['pause', 'stop']
+    case 'pausing':
     case 'paused':
       return ['continue', 'stop']
     default:

@@ -951,7 +951,7 @@ export const ACTIONS = {
     {
       wave: '9',
       basis:
-        'ADR-0049 §7: only a run that paused between two pieces; on production by a person only',
+        'ADR-0049 §7: only a run that paused between two pieces; on production by a person in the Web App with a fresh proof of presence',
     },
   ),
   'operation.stop': record(

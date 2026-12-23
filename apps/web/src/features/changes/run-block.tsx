@@ -26,6 +26,7 @@ export type OperationRun = NonNullable<OperationRead['run']>
 const RUN_STATE: Readonly<Record<string, MessageKey>> = {
   running: 'changes.run.state.running',
   waiting: 'changes.run.state.waiting',
+  pausing: 'changes.run.state.pausing',
   paused: 'changes.run.state.paused',
   stopping: 'changes.run.state.stopping',
 }
@@ -39,6 +40,7 @@ const RUN_WAITS: Readonly<Record<string, MessageKey>> = {
   slower_than_before: 'changes.run.waits.slower_than_before',
   waiting_unknown: 'changes.run.waits.waiting_unknown',
   target_unavailable: 'changes.run.waits.target_unavailable',
+  target_suspended: 'changes.run.waits.target_suspended',
   schema_locked: 'changes.run.waits.schema_locked',
 }
 
@@ -71,7 +73,12 @@ function RunFacts({ run }: { readonly run: OperationRun }): ReactNode {
       <p className="m-0 text-sm font-medium" data-run-state={run.state}>
         {wordOf(RUN_STATE, run.state)}
       </p>
-      <p className="m-0 text-sm tabular-nums">{rowsText(run)}</p>
+      <p className="m-0 text-sm tabular-nums">
+        {rowsText(run)}{' '}
+        <span className="text-foreground-light" data-run-as-of="">
+          {t('changes.run.asOf')} <ObservedTime observedAt={run.updatedAt} withDate />
+        </span>
+      </p>
       {run.waitsFor.length === 0 ? null : (
         <div className="text-sm">
           <p className="m-0">{t('changes.run.waits.title')}</p>

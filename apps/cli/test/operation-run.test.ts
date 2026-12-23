@@ -1,5 +1,7 @@
 import type { Operation } from '@exponetdb/sdk'
 import { describe, expect, it } from 'vitest'
+import type { Remote, RunContext } from '../src/cli/types.ts'
+import { watchOperation } from '../src/cli/watch.ts'
 import { operationBlocks, operationNext, waitsForRunBlocks } from '../src/output/views.ts'
 
 /** A data change in pieces (ADR-0049 §7): what a person sees while it runs, rests or is paused. */
@@ -62,7 +64,7 @@ describe('operation show: a data change in pieces', () => {
   it('says how far it is and that readers see a mixture until the end', () => {
     const shown = text(operationBlocks(inPieces({})))
     expect(shown).toContain(
-      'Running in pieces: 12,000 rows changed, the table has about 1,000,000.',
+      'Running in pieces: 12,000 rows changed, the table has about 1,000,000 (as of 2026-12-23T10:00:00.000Z).',
     )
     const fields = operationBlocks(inPieces({})).flatMap((b) => (b.kind === 'fields' ? b.rows : []))
     expect(fields).toContainEqual(['Apply', 'running'])
@@ -100,6 +102,18 @@ describe('operation show: a data change in pieces', () => {
     ])
   })
 
+  it('says paused, and names the Web App as the way on for production', () => {
+    const paused = inPieces({
+      state: 'paused',
+      pause: { since: AT, endsAt: LATER, reason: 'no_progress', by: null },
+    })
+    const o = { ...paused, subject: { ...paused.subject, tier: 'prod' as const } }
+    const fields = operationBlocks(o).flatMap((b) => (b.kind === 'fields' ? b.rows : []))
+    expect(fields).toContainEqual(['Apply', 'paused'])
+    expect(text(operationBlocks(o))).toContain('On production a person continues it in the Web App')
+    expect(operationNext(o)).toEqual([`exponetdb operation stop ${ID}`])
+  })
+
   it('tells the one that waits which migration runs and how it can be ended early', () => {
     const shown = text(
       waitsForRunBlocks(inPieces({ state: 'waiting', waitsFor: ['schema_locked'] })),
@@ -109,5 +123,44 @@ describe('operation show: a data change in pieces', () => {
       `exponetdb operation stop ${ID}, then resume its migration or give it up.`,
     )
     expect(waitsForRunBlocks(inPieces(undefined))).toEqual([])
+  })
+})
+
+describe('operation watch: a data change in pieces', () => {
+  it('tells its progress, and at the end of the wait that a paused one does not go on by itself', async () => {
+    let now = 0
+    const lines: string[] = []
+    const paused = {
+      state: 'paused',
+      rows: 300,
+      pause: { since: AT, endsAt: LATER, reason: 'person', by: 'human #3' },
+    } as const
+    const reads = [{ rows: 100 }, { rows: 100 }, { rows: 200 }, paused]
+    const ctx = {
+      io: {
+        now: () => now,
+        sleep: async (ms: number) => {
+          now += ms
+        },
+        signal: new AbortController().signal,
+      },
+      global: { noInput: true },
+      progress: (line: string) => lines.push(line),
+      hint: () => undefined,
+    } as unknown as RunContext
+    const remote = {
+      context: {},
+      sdk: {
+        call: async () => ({ ok: true, value: inPieces(reads.shift() ?? paused) }),
+      },
+    } as unknown as Remote
+    const end = await watchOperation(ctx, remote, 'operation watch', inPieces({ rows: 0 }), 30_000)
+    expect(lines.map((l) => /: ([\d,]+) rows/.exec(l)?.[1])).toEqual(['0', '100', '200', '300'])
+    expect(end.error).toMatchObject({ code: 'WATCH_TIMEOUT' })
+    expect(end.error?.message).toContain(`goes on only when it is continued, until ${LATER}`)
+    expect(end.next).toEqual([
+      `exponetdb operation continue ${ID}`,
+      `exponetdb operation stop ${ID}`,
+    ])
   })
 })

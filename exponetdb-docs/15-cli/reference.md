@@ -2477,7 +2477,7 @@ Runs: against the server; effect: mutation; action: `operation.pause`; output: `
 
 Continue a paused data change with its next piece.
 
-It goes on with the plan that was approved; nothing is planned again. On production only a person may do it.
+It goes on with the plan that was approved; nothing is planned again. On production a person continues it in the Web App.
 
 ```text
 exponetdb operation continue <operation>
@@ -2493,7 +2493,7 @@ Runs: against the server; effect: mutation; action: `operation.continue`; output
 
 Stop a data change that runs in pieces for good, after the piece at work.
 
-Finished pieces stay committed. `migration resume` plans the rest, `migration resume --give-up` ends the migration; until one of them is applied, no other migration of this database can be planned.
+Finished pieces stay committed. `migration resume` plans the rest, `migration resume --give-up` ends the migration; until one of them is applied, no other migration of this database can be planned. When no piece had finished, nothing is left to do.
 
 ```text
 exponetdb operation stop <operation>

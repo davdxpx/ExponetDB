@@ -128,6 +128,15 @@ describe('a data change in pieces', () => {
     expect(within(run).getByText('Whether the archiving of the change log keeps up.')).toBeVisible()
   })
 
+  it('says that a piece is still at work while it is pausing, and when the numbers were written', async () => {
+    await open(inPieces(OP, { ...PAUSED, state: 'pausing' }))
+    const run = block('run') as HTMLElement
+    expect(run).toHaveTextContent('Pausing after the piece at work')
+    expect(run).toHaveTextContent(/As of .*2026-10-13 08:00 UTC/)
+    expect(document.querySelector('[data-indicator="apply"]')).not.toHaveTextContent('Paused')
+    expect(actions()).toEqual(['Continue', 'Stop'])
+  })
+
   it('names who paused it, its end and who waits, and continues it once', async () => {
     const { world } = await open(
       inPieces(OP, { ...PAUSED, waiting: [{ operationId: OP2, since: AT }] }),

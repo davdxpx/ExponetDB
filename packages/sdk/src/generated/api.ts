@@ -2913,14 +2913,14 @@ export type OperationRun = {
     readonly since: string
   }) | null
   readonly rows: number | null
-  readonly state: "running" | "waiting" | "paused" | "stopping"
+  readonly state: "running" | "waiting" | "pausing" | "paused" | "stopping"
   readonly stopRequestedAt: string | null
   readonly updatedAt: string
   readonly waiting: ReadonlyArray<{
     readonly operationId: string
     readonly since: string
   }>
-  readonly waitsFor: ReadonlyArray<"locks_refused" | "sessions_waiting" | "standby_behind" | "archiving_behind" | "connections_used" | "slower_than_before" | "waiting_unknown" | "target_unavailable" | "schema_locked">
+  readonly waitsFor: ReadonlyArray<"locks_refused" | "sessions_waiting" | "standby_behind" | "archiving_behind" | "connections_used" | "slower_than_before" | "waiting_unknown" | "target_unavailable" | "target_suspended" | "schema_locked">
 }
 
 export type OperationState = "awaiting_approval" | "queued" | "running" | "verifying" | "needs_reconciliation" | "needs_attention" | "succeeded" | "failed" | "verification_failed" | "canceled"
