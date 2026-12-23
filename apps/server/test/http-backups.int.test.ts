@@ -29,6 +29,13 @@ import { workerObservation } from '../src/composition/registry.ts'
 import { WORKER_TASKS } from '../src/composition/worker-tasks.ts'
 import type { BackupExecutionConfig, ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
+import { createCursorCodec } from '../src/interfaces/mcp/cursor.ts'
+import { mcpMetrics } from '../src/interfaces/mcp/edge.ts'
+import { createToolHost } from '../src/interfaces/mcp/registry.ts'
+import { createRequestStateCodec } from '../src/interfaces/mcp/request-state.ts'
+import { createResourceHost } from '../src/interfaces/mcp/resources.ts'
+import { mcpGrant } from './support/mcp-grant.ts'
+import { McpCaller } from './support/mcp-int-world.ts'
 import {
   enrollOwner,
   NodeFailure,
@@ -468,12 +475,14 @@ beforeAll(async () => {
   )
   expect((await access.roleCatalogCheck.run()).status).toBe('pass')
   expect((await access.scopeCatalogCheck.run()).status).toBe('pass')
+  const metrics = new MetricsRegistry()
+  const cursors = createCursorCodec(() => access.auth.keys.mcpKey('mcp.cursor_key'))
   app = createPublicApp(
     {
       readiness: () => ({ status: 'ready', evaluatedAt: new Date().toISOString(), checks: [] }),
       version: '0.0.0-test',
       logger,
-      metrics: httpMetrics(new MetricsRegistry()),
+      metrics: httpMetrics(metrics),
       clock: systemClock,
     },
     {
@@ -483,6 +492,21 @@ beforeAll(async () => {
         trustedProxies: [],
         logger,
         available: access.available,
+      },
+      mcp: {
+        application: access.application,
+        tools: createToolHost(access.application, logger, {
+          cursors,
+          states: createRequestStateCodec(() => access.auth.keys.mcpKeys('mcp.request_state_key')),
+        }),
+        resources: createResourceHost(access.application, logger, cursors),
+        publicOrigin: ORIGIN,
+        extraOrigins: [],
+        version: '0.0.0-test',
+        logger,
+        metrics: mcpMetrics(metrics),
+        available: access.available,
+        pseudonymizer: () => access.auth.keys.pseudonymizer(),
       },
     },
   )
@@ -1186,6 +1210,72 @@ describe('backups through REST, the worker and a simulated node', () => {
       notKnown: preview.body.notKnown,
     })
 
+    // An agent prepares the same recovery: it gets the measured facts and a plan nobody can apply.
+    const mcp = new McpCaller(
+      app,
+      await mcpGrant((input, init) => app.request(input, init), owner, {
+        name: 'recovery-agent',
+        scopes: ['targets.read', 'backups.read', 'restore.plan'],
+        tiers: ['nonprod'],
+      }),
+    )
+    const ask = { target: targetId, repositoryId, nodeId: node.nodeId, reason: 'incident test' }
+    const prepared = await mcp.call('restore_plan', { ...ask, pointInTime: at })
+    expect(prepared.isError, JSON.stringify(prepared)).not.toBe(true)
+    expect(prepared.structuredContent).toMatchObject({
+      deniedBy: ['restore.human-only'],
+      activated: false,
+      leavesOut: {
+        backupId: backup.id,
+        reachesAt: at,
+        bound: 'exact',
+        recordedSince: at,
+        recordedChanges: 3,
+        notKnown: preview.body.notKnown,
+      },
+    })
+    expect(JSON.stringify(prepared.content)).toContain('nothing was restored')
+    const planId = String(prepared.structuredContent?.['planId'])
+    expect((await readPlan(storeOf(db, 'exdb_worker'), planId))?.body).toMatchObject({
+      content: { purpose: 'recovery', targetId, source: { pointInTime: at } },
+    })
+    // Neither the agent nor a person can apply it; the person plans the same recovery again.
+    const operations = async () =>
+      (
+        await db.asSuperuser((c) =>
+          c.query('SELECT count(*)::int AS n FROM operations.operations WHERE plan_id = $1', [
+            planId,
+          ]),
+        )
+      ).rows[0]?.n
+    const applied = await mcp.call('plan_apply', { planId })
+    expect(applied.isError).toBe(true)
+    expect(JSON.stringify(applied.content)).toMatch(/PERMISSION_DENIED.*client_kind/)
+    const byPerson = await owner.browser.call('POST', `/api/v1/plans/${planId}/apply`, {})
+    expect([byPerson.status, byPerson.body?.code]).toEqual([403, 'PLAN_BINDING_ACTOR'])
+    expect(await operations()).toBe(0)
+    const two = await mcp.call('restore_plan', { ...ask, pointInTime: at, backupId: backup.id })
+    expect(JSON.stringify(two.content)).toContain('VALIDATION_FAILED')
+    // The end of the archive is no certain point: what is counted starts at the backup, and says so.
+    const newest = await mcp.call('restore_plan', ask)
+    expect(newest.structuredContent?.['leavesOut']).toMatchObject({
+      bound: 'last_known',
+      recordedSince: backup.finishedAt,
+    })
+    // A target the grant does not cover answers as an unknown one, whatever its own state.
+    const hidden = await placeTarget(db, await registryWorld(db), 'prod')
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query('DELETE FROM registry.placements WHERE target_id = $1', [hidden])
+    })
+    const concealed = await mcp.call('restore_plan', { ...ask, target: hidden })
+    expect(concealed.content[0]?.text).toMatch(/^Refused: TARGET_NOT_FOUND\./)
+    const early2020 = await mcp.call('restore_plan', {
+      ...ask,
+      pointInTime: '2020-01-01T00:00:00Z',
+    })
+    expect(JSON.stringify(early2020.content)).toContain('point_in_time_outside_window')
+
     // WAL missing after the backup: no copy to describe at that time; the latest point stays open.
     const gap = (...marks: string[]) =>
       db.asSuperuser((c) =>
@@ -1211,6 +1301,10 @@ describe('backups through REST, the worker and a simulated node', () => {
     })
     expect([denied.status, denied.body.decision]).toEqual([201, 'deny'])
     expect(denied.body.change.analysis).not.toHaveProperty('preview')
+    const without = await mcp.call('restore_plan', { ...ask, pointInTime: at })
+    expect(without.structuredContent).toMatchObject({ leavesOut: null })
+    expect(without.structuredContent?.['deniedBy']).toHaveLength(2)
+    expect(JSON.stringify(without.content)).toContain('refused for a person too')
     const broken = await read('')
     expect(broken.body).toMatchObject({
       reaches: { at: backup.finishedAt, bound: 'at_least' },
