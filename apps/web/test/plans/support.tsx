@@ -33,6 +33,8 @@ export const IDENTITY = 'idn_01M4S9000000000000000000AD'
 export const OTHER_IDENTITY = 'idn_01M4S9000000000000000000AZ'
 export const OP = 'op_01M4S9000000000000000000AA'
 export const PLAN = 'pln_01M4S9000000000000000000AA'
+/** The one a request for a new migration plan makes. */
+export const NEW_PLAN = 'pln_01M4S9000000000000000000AN'
 export const HASH = `sha256:ph1:${'ab'.repeat(32)}`
 export const MIGRATION = '01M4S9000000000000000000AB'
 export const TARGET = 'tgt_01M4S9000000000000000000AC'
@@ -261,6 +263,11 @@ export function answer(world: World, sent: Sent): Response {
   m = /^\/api\/v1\/plans\/([^/]+)\/apply$/.exec(p)
   if (m !== null && method === 'POST') {
     return json(202, operationFor(OP, { state: 'queued' }))
+  }
+  if (/^\/api\/v1\/targets\/[^/]+\/migrations\/plans$/.test(p) && method === 'POST') {
+    const made = hostilePlan({ id: NEW_PLAN, state: 'active', operationId: null })
+    world.plans.set(NEW_PLAN, made)
+    return json(200, made)
   }
   m = /^\/api\/v1\/plans\/([^/]+)\/withdraw$/.exec(p)
   if (m !== null && method === 'POST') {

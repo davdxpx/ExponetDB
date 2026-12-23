@@ -53,6 +53,7 @@ import { RestorePreviewView, storedPreviewOf } from '../wave9/restore-preview.ts
 import { ApplyAction, DecisionActions, type PageMessage } from './decision-actions.tsx'
 import { GiveUpBlock, giveUpOf } from './give-up-block.tsx'
 import { approvalQueueQuery, operationQuery, planKeys, planQuery } from './keys.ts'
+import { PlanAgainAction, planAgainOf } from './plan-again.tsx'
 import { type DecisionState, PlanChecks } from './plan-checks.tsx'
 import {
   ActorLine,
@@ -405,6 +406,7 @@ function PlanHeader({
             me={me}
             stale={stale}
             binding={decision.binding}
+            operation={operation}
             onMessage={onMessage}
           />
         )}
@@ -417,7 +419,8 @@ function PlanHeader({
  * The plan's actions in the header: Apply while the plan is active, before its
  * expiry, with a known hash and from a current read (`planActionAvailability`);
  * Approve and Reject when the server lets the person decide an operation that
- * waits; Withdraw on the person's own active plan made in the Web App. The
+ * waits; Withdraw on the person's own active plan made in the Web App; Plan
+ * again on a migration plan that ended before anything ran. The
  * actions are the existing ones, with their confirmations and re-authentication.
  */
 function PlanHeaderActions({
@@ -425,12 +428,14 @@ function PlanHeaderActions({
   me,
   stale,
   binding,
+  operation,
   onMessage,
 }: {
   readonly data: PageData
   readonly me: Me
   readonly stale: boolean
   readonly binding: ApprovalBinding | null
+  readonly operation: OperationRead | undefined
   readonly onMessage: PageMessage
 }): ReactNode {
   const { plan, item } = data
@@ -454,6 +459,14 @@ function PlanHeaderActions({
       : undefined
   const withdraw = availability.offered && canOfferWithdraw(plan, me.identity.id)
   if (!availability.offered && binding === null) {
+    const again = stale ? undefined : planAgainOf(plan, operation)
+    if (again !== undefined) {
+      return (
+        <PageHeaderAside className="sm:max-w-sm">
+          <PlanAgainAction again={again} me={me} />
+        </PageHeaderAside>
+      )
+    }
     // An active plan whose actions are withheld for a reason of this view (an out-of-date read,
     // a hash or an expiry that is not known) says why where the actions would be; a plan that
     // can no longer be applied says so in its expiry row.
