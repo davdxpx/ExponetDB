@@ -609,7 +609,8 @@ else on this page still holds.
   State kept in browser storage beyond the page is also keyed by the signed-in
   person: the SQL tabs live under `exdb.sql.tabs.<identityId>.<targetId>`, and
   sign-out or an ended session removes every `exdb.sql.tabs.*` key, so unsent
-  SQL text never waits for the next person on the same browser.
+  SQL text never waits for the next person on the same browser. A sign-out the
+  server did not confirm removes the keys of its own person only.
 - Route metadata declares requirements (`requires: ['target.reachable']`,
   `requires: ['capability:backup.list']`); the shell renders a named state
   (unreachable, suspended, node offline, not supported on this version) instead
@@ -721,7 +722,8 @@ text (never a result) is kept in this browser's `localStorage` per person and
 target id (`exdb.sql.tabs.<identityId>.<targetId>`; a key of the older
 by-target shape is never read and is removed when seen); sign-out (the account
 menu) and an ended session (the client's `onSessionGone`, `leaveForSignIn` in
-`apps/web/src/lib/session/session.ts`) remove every `exdb.sql.tabs.*` key, and
+`apps/web/src/lib/session/session.ts`) remove every `exdb.sql.tabs.*` key (a
+sign-out the server did not confirm only those of its own person), and
 every storage access tolerates a storage that throws.
 Query mode sends one statement (the selection, if any) to
 `POST /targets/{t}/queries` or `/explain` with a `qry_` id the page chooses;

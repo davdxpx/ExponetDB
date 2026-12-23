@@ -5,9 +5,9 @@
 export const SQL_TABS_PREFIX = 'exdb.sql.tabs.'
 
 /**
- * Removes every SQL tab this browser kept, of any person and any target (or of `identityId`
- * only, when somebody else is signed in now), including keys of an older shape. Storage that
- * is unavailable or throws is left as it is.
+ * Removes every SQL tab this browser kept, of any person and any target, including keys of an
+ * older shape; or, with `identityId`, only the tabs of that person (keys of the older shape
+ * name nobody and stay). Storage that is unavailable or throws is left as it is.
  */
 export function forgetSqlTabs(identityId?: string): void {
   const prefix = identityId === undefined ? SQL_TABS_PREFIX : `${SQL_TABS_PREFIX}${identityId}.`
