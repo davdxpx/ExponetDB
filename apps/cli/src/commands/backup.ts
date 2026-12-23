@@ -60,6 +60,26 @@ const SOURCE_FLAGS: FlagSpec[] = [
   },
 ]
 
+/** A time with its zone. Strict: Date.parse alone takes one without as this machine's, and 30 February as 2 March. */
+function zonedTime(name: string, value: string): string {
+  const day =
+    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.exec(
+      value,
+    )?.[1]
+  const midnight = new Date(`${day}T00:00:00Z`)
+  const ms = Date.parse(value)
+  if (
+    day === undefined ||
+    Number.isNaN(ms) ||
+    Number.isNaN(midnight.getTime()) ||
+    midnight.toISOString().slice(0, 10) !== day
+  )
+    throw new UsageError(
+      `--${name} needs a time with its zone, like 2026-11-04T21:15:00Z, not ${JSON.stringify(value)}.`,
+    )
+  return new Date(ms).toISOString()
+}
+
 /** The source of a recovery: a time, a backup, or the latest recoverable point. */
 function sourceOf(
   input: CommandInput,
@@ -70,23 +90,23 @@ function sourceOf(
     throw new UsageError('Give --at or --backup, not both.')
   if (backup !== undefined) return { backupId: backup }
   if (at === undefined) return { latest: true }
-  // Strict: Date.parse alone takes a time without a zone as this machine's, and 30 February as 2 March.
-  const day =
-    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.exec(
-      at,
-    )?.[1]
-  const midnight = new Date(`${day}T00:00:00Z`)
-  const ms = Date.parse(at)
-  if (
-    day === undefined ||
-    Number.isNaN(ms) ||
-    Number.isNaN(midnight.getTime()) ||
-    midnight.toISOString().slice(0, 10) !== day
-  )
-    throw new UsageError(
-      `--at needs a time with its zone, like 2026-11-04T21:15:00Z, not ${JSON.stringify(at)}.`,
-    )
-  return { pointInTime: new Date(ms).toISOString() }
+  return { pointInTime: zonedTime('at', at) }
+}
+
+/** What the last finished check found, and that another one waits or runs now. */
+function filesChecked(b: BackupCatalog['backups'][number], now: number): string {
+  const check = b.latestCheck
+  const last = b.verification.state
+  switch (check?.state) {
+    case 'waiting':
+      return `${last}; check waits, ${ago(check.requestedAt, now)}`
+    case 'running':
+      return `${last}; being checked, ${ago(check.startedAt ?? check.requestedAt, now)}`
+    case 'needs_attention':
+      return `${last}; check needs a person: ${check.operationId}`
+    default:
+      return last
+  }
 }
 
 const KINDS = ['full', 'differential', 'incremental', 'logical']
@@ -131,6 +151,18 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
     'The files of a backup were checked and passed. It does not count for the protection: the list of its repository is out of date. Run `exponetdb backup refresh`.',
   checked_before_timeline_change:
     'The files of a backup were checked and passed. It does not count for the protection: it is older than the last promotion or switch of the server, or comes from the former one, or its place in the history is not known. Take a full backup now and check it.',
+  wal_gap:
+    'The WAL archive misses segments that a backup in the list needs: nothing after the gap can be restored from it. Take a full backup now.',
+  wal_continuity_unproven:
+    'No WAL is missing from the list of the archive, but nothing read all of it: the check of a backup reads only the WAL that backup needs.',
+  lock_not_proven:
+    'Nobody recorded in the last year that the provider refuses to delete a backup. Try it by hand and record it with `exponetdb backup record-check`.',
+  lock_ineffective:
+    'The backups can be deleted or overwritten with the credential of the host: the provider has no lock, or a recorded check found that it does not hold.',
+  subkey_check_missing:
+    'The encryption sub-keys were not checked since the advisory for pgBackRest before 2.59.3. Run the published check on the host and record it with `exponetdb backup record-check`.',
+  subkeys_weak:
+    'A recorded check found a weak encryption sub-key, or could not be made. Make a new stanza in a new repository and a full backup into it.',
   drill_before_timeline_change:
     'The last restore drill used a backup from before the last promotion or switch of the server. Run one with a new backup.',
 }
@@ -174,6 +206,23 @@ function recoverableBlocks(c: BackupCatalog): Block[] {
   ]
 }
 
+/** Reasons that name a proof nobody recorded yet: nothing is known to be wrong. */
+const UNPROVEN_REASONS: ReadonlySet<string> = new Set([
+  'wal_continuity_unproven',
+  'lock_not_proven',
+  'subkey_check_missing',
+])
+
+/** What is wrong, and apart from it which proof is missing. */
+function whyText(reasons: readonly string[]): string {
+  const wrong = reasons.filter((r) => !UNPROVEN_REASONS.has(r))
+  const missing = reasons.filter((r) => UNPROVEN_REASONS.has(r))
+  return [
+    ...(wrong.length === 0 ? [] : [`because ${wrong.join(', ')}`]),
+    ...(missing.length === 0 ? [] : [`not proven yet: ${missing.join(', ')}`]),
+  ].join('; ')
+}
+
 /** The measured protection of a cluster: the state, why it is not protected, RPO, RTO, drills. */
 export function protectionBlocks(p: BackupProtection, now: number): Block[] {
   const words = p.reasons.flatMap((r) =>
@@ -184,7 +233,7 @@ export function protectionBlocks(p: BackupProtection, now: number): Block[] {
       kind: 'status',
       word: p.state,
       tone: protectionTone(p.state),
-      ...(p.reasons.length === 0 ? {} : { text: `because ${p.reasons.join(', ')}` }),
+      ...(p.reasons.length === 0 ? {} : { text: whyText(p.reasons) }),
     },
     {
       kind: 'fields',
@@ -226,6 +275,36 @@ export function protectionBlocks(p: BackupProtection, now: number): Block[] {
 
 const lockText = (l: BackupRepository['lock']) =>
   `${l.mode} (${l.capability === 'proven' ? 'proven' : 'not proven'})`
+
+/** What people checked by hand: who, when and what they saw. */
+function recordedChecks(repositories: readonly BackupRepository[], now: number): Block[] {
+  const rows = repositories.flatMap((r) =>
+    (r.checks ?? []).map((c) => [
+      r.id,
+      c.subject.replaceAll('_', ' '),
+      c.outcome,
+      ago(c.checkedAt, now),
+      c.recordedBy.name ?? c.recordedBy.identityId,
+      c.observed,
+    ]),
+  )
+  if (rows.length === 0) return []
+  return [
+    {
+      kind: 'table',
+      columns: [
+        { title: 'REPOSITORY' },
+        { title: 'CHECKED BY HAND' },
+        { title: 'RESULT' },
+        { title: 'WHEN' },
+        { title: 'RECORDED BY' },
+        { title: 'SEEN', flexible: true },
+      ],
+      rows,
+      empty: '',
+    },
+  ]
+}
 
 function locationText(r: BackupRepository): string {
   const l = r.location
@@ -494,7 +573,7 @@ export const backupCommands: readonly CommandSpec[] = [
       b.repositoryId,
       b.kind,
       b.state,
-      b.verification.state,
+      filesChecked(b, now),
       b.restoreTest === undefined
         ? '-'
         : b.restoreTest.state === 'passed'
@@ -502,7 +581,11 @@ export const backupCommands: readonly CommandSpec[] = [
           : b.restoreTest.state,
       bytes(b.sizeBytes),
       ago(b.startedAt, now),
-      b.divergence === 'none' ? '-' : 'missing in engine',
+      b.divergence === 'missing_in_engine'
+        ? 'missing in engine'
+        : b.latestCheck?.state === 'not_finished'
+          ? `last check gave no answer: ${b.latestCheck.operationId}`
+          : '-',
       b.engineLabel,
     ],
     empty: 'No backups in the catalog mirror.',
@@ -555,6 +638,7 @@ export const backupCommands: readonly CommandSpec[] = [
         ]),
         empty: 'No repositories.',
       },
+      ...recordedChecks(l.repositories, now),
     ],
   }),
   showCommand({
@@ -787,6 +871,62 @@ export const backupCommands: readonly CommandSpec[] = [
     file: false,
   }),
   planCommand({
+    path: ['backup', 'record-check'],
+    summary:
+      'Plan the record of a check you made by hand: the deletion lock or the encryption sub-keys of a backup repository.',
+    description:
+      'High: a person applies it with a fresh re-authentication, and a production repository also needs an approval. Record a failed check too. The newest record counts; a lock is checked again within a year. ExponetDB reads no key and touches nothing in the bucket.',
+    group: 'backup',
+    args: [{ name: 'repository', description: 'A backup repository id (bkr_…).', required: true }],
+    flags: [
+      {
+        name: 'subject',
+        type: 'enum',
+        values: ['deletion_lock', 'encryption_subkeys'],
+        description:
+          'deletion_lock: deleting and overwriting a protected object with the credential of the host were refused, rewriting backup.info was accepted, and that credential cannot change or bypass the lock; encryption_subkeys: the check published with pgBackRest 2.59.3.',
+        required: true,
+      },
+      {
+        name: 'outcome',
+        type: 'enum',
+        values: ['passed', 'failed'],
+        description:
+          'What the check showed. A check of the sub-keys that was not possible is recorded as failed.',
+        required: true,
+      },
+      {
+        name: 'checked-at',
+        type: 'string',
+        placeholder: 'time',
+        description: 'When it was made, with its zone, like 2026-11-04T21:15:00Z.',
+        required: true,
+      },
+      {
+        name: 'observed',
+        type: 'string',
+        placeholder: 'text',
+        description:
+          'What you did and saw. Everybody who may read the backups sees it: name no bucket or address, never a key.',
+        required: true,
+      },
+    ],
+    action: 'backup.repository.record_check.plan',
+    scopes: MANAGE,
+    operation: 'planBackupRepositoryCheck',
+    params: (i) => ({ repositoryId: arg(i, 'repository') }),
+    body: (i) => ({
+      subject: flag(i, 'subject'),
+      outcome: flag(i, 'outcome'),
+      checkedAt: zonedTime('checked-at', String(flag(i, 'checked-at'))),
+      observed: flag(i, 'observed'),
+    }),
+    examples: [
+      'exponetdb backup record-check bkr_01J… --subject deletion_lock --outcome passed --checked-at 2026-11-04T21:15:00Z --observed "Delete and overwrite of a WAL file refused with the host key, backup.info rewritten"',
+    ],
+    file: false,
+  }),
+  planCommand({
     path: ['backup', 'policy', 'set'],
     summary:
       'Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication).',
@@ -856,7 +996,8 @@ export const backupCommands: readonly CommandSpec[] = [
     path: ['backup', 'verify'],
     summary:
       'Verify one backup with the engine’s verify command; its files count as checked only after the run passed.',
-    description: 'An inline operation (low). Waits by default; exit 0 only when the verify passed.',
+    description:
+      'An inline operation (low). A check of this backup that is already open is followed instead of a second one. Waits by default; exit 0 only when the verify passed.',
     group: 'backup',
     args: [CLUSTER_ARG, { name: 'backup', description: 'A backup id (bkp_…).', required: true }],
     flags: WAIT_FLAGS,

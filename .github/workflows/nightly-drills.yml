@@ -142,6 +142,7 @@ jobs:
       matrix:
         scenario:
           - crash-points
+          - helper-crash-points
           - journal
           - partition
     steps:

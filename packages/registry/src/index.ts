@@ -71,6 +71,7 @@ export {
   EXPECTED_REACH,
   type HandOverMode,
   handOverMode,
+  NEW_CREDENTIAL_ROUND_MS,
   recordActivation,
   recordVerification,
   refusedLogin,
@@ -85,6 +86,7 @@ export {
   type VerificationResult,
   type VerificationTaskDeps,
   verifyCredentialLogin,
+  verifyNewCredentials,
   verifyPendingCredentials,
 } from './credentials.ts'
 export {

@@ -22,6 +22,8 @@ import {
   isErrorCode,
   JobCompleteRequestSchema,
   JobCompleteResponseSchema,
+  JobPackageRequestSchema,
+  JobPackageResponseSchema,
   JobProgressRequestSchema,
   JobProgressResponseSchema,
   JobStartRequestSchema,
@@ -129,7 +131,8 @@ interface Route {
   readonly handle: Handler
 }
 
-const JOB_PATH = /^\/agent\/v1\/jobs\/(job_[0-7][0-9A-HJKMNP-TV-Z]{25})\/(start|progress|complete)$/
+const JOB_PATH =
+  /^\/agent\/v1\/jobs\/(job_[0-7][0-9A-HJKMNP-TV-Z]{25})\/(start|progress|complete|package)$/
 
 function routes(api: AgentApi): {
   readonly fixed: Readonly<Record<string, Route>>
@@ -210,6 +213,13 @@ function routes(api: AgentApi): {
         // the members as sent, not a schema's output.
         handle: (b, p, j) =>
           api.complete(node(p), job(j), JobCompleteRequestSchema.parse(b), b as JsonValue),
+      },
+      package: {
+        request: JobPackageRequestSchema,
+        response: JobPackageResponseSchema,
+        limit,
+        anonymous: false,
+        handle: (b, p, j) => api.package(node(p), job(j), JobPackageRequestSchema.parse(b)),
       },
     },
   }
