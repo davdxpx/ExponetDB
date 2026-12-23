@@ -394,6 +394,80 @@ describe('discarding a pending bundle over REST (F-10)', () => {
   })
 })
 
+describe('migration numbers over REST', () => {
+  const path = () => `/api/v1/projects/${world.projectId}/migration-numbers`
+  const reserve = (who: Person, body: object) => who.browser.call('POST', path(), body)
+  const release = (who: Person, number: string) =>
+    who.browser.call('POST', `${path()}/${number}/release`, {})
+
+  it('needs migrations.plan on the whole project to reserve, migrations.read to list', async () => {
+    const body = { name: 'add-index', after: 640 }
+    expect((await reserve(vic, body)).status).toBe(403)
+    for (const who of [bob, carl, nora]) {
+      const r = await reserve(who, body)
+      expect([r.status, r.body.code], r.text).toEqual([404, 'NOT_FOUND'])
+    }
+    const first = await reserve(alice, { name: 'add-index' })
+    expect([first.status, first.body.code]).toEqual([422, 'VALIDATION_FAILED'])
+    expect(first.text).toContain('after_required')
+
+    for (const note of ['a\u0000b', '   ']) {
+      expect((await reserve(alice, { ...body, note })).status).toBe(422)
+    }
+    const made = await reserve(alice, { ...body, note: 'feat/index' })
+    expect(made.status, made.text).toBe(200)
+    const { reservation, directory } = made.body as unknown as {
+      reservation: { number: number; migrationId: string }
+      directory: string
+    }
+    expect(reservation).toMatchObject({ number: 641, state: 'reserved', note: 'feat/index' })
+    expect(directory).toBe(`${reservation.migrationId}_add-index`)
+
+    // The answer got lost: the same id gets the same number, the name alone is refused.
+    const again = await reserve(alice, { ...body, migrationId: reservation.migrationId })
+    expect(again.body).toMatchObject({ status: 'unchanged', reservation: { number: 641 } })
+    const named = await reserve(owner, body)
+    expect([named.status, named.body.code]).toEqual([409, 'MIGRATION_NUMBER_CONFLICT'])
+    expect(named.text).toContain('"reason":"name_reserved"')
+
+    expect((await reserve(owner, { name: 'second' })).body).toMatchObject({
+      reservation: { number: 642 },
+      open: [{ number: 641 }],
+    })
+    const page = await vic.browser.call('GET', `${path()}?limit=1`)
+    expect(page.status, page.text).toBe(200)
+    expect(page.body).toMatchObject({ items: [{ number: 642 }] })
+    const next = (page.body as unknown as { nextCursor: string }).nextCursor
+    const rest = await vic.browser.call('GET', `${path()}?limit=1&cursor=${next}`)
+    expect(rest.body).toMatchObject({ items: [{ number: 641 }], nextCursor: null })
+    expect((await nora.browser.call('GET', path())).status).toBe(404)
+  })
+
+  it('gives a number back once and audits what it did', async () => {
+    expect((await release(vic, '642')).status).toBe(403)
+    expect((await release(alice, '642')).body).toMatchObject({
+      status: 'released',
+      reservation: { number: 642, state: 'released' },
+    })
+    expect((await release(alice, '642')).body).toMatchObject({ status: 'unchanged' })
+    expect((await release(alice, '9999')).status).toBe(404)
+    expect((await release(alice, '0')).status).toBe(422)
+    const open = await vic.browser.call('GET', `${path()}?open=true`)
+    expect((open.body as unknown as { items: { number: number }[] }).items).toMatchObject([
+      { number: 641 },
+    ])
+    const { rows } = await storeOf(db, 'exdb_worker').query(
+      'test.numbers.audit',
+      `SELECT action, count(*)::int AS n FROM audit.audit_events
+        WHERE action LIKE 'migration.number.%' GROUP BY action ORDER BY action`,
+    )
+    expect(rows.map((r) => [r.text('action'), r.int('n')])).toEqual([
+      ['migration.number.released', 1],
+      ['migration.number.reserved', 2],
+    ])
+  })
+})
+
 describe('verify-check details follow the data-read policy (D-MIG-5)', () => {
   const CANARY = 'cnry9Zp-row-value'
   const layer = (detail: string | null) => ({

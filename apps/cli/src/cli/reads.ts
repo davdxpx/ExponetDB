@@ -45,6 +45,27 @@ export interface ListSpec<Id extends ListId> extends ReadBase {
   readonly empty?: string
 }
 
+/** The command that reads the next page of the same list: its arguments and flags as given. */
+function nextPage(
+  spec: Pick<ReadBase, 'path' | 'args' | 'flags'>,
+  input: CommandInput,
+  cursor: string,
+): string {
+  const quote = (text: string) =>
+    /^[\w./:@,+-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`
+  const args = (spec.args ?? []).flatMap((a) => {
+    const value = input.args[a.name]
+    return value === undefined ? [] : [value].flat().map((v) => quote(String(v)))
+  })
+  const flags = (spec.flags ?? []).flatMap((f) => {
+    const value = input.flags[f.name]
+    if (value === undefined || value === false || value === f.default) return []
+    if (value === true) return [`--${f.name}`]
+    return [`--${f.name}`, quote([value].flat().join(','))]
+  })
+  return ['exponetdb', ...spec.path, ...args, ...flags, '--cursor', cursor].join(' ')
+}
+
 export function listCommand<Id extends ListId>(spec: ListSpec<Id>): CommandSpec {
   const { operation, noun, params, query, keep, columns, row, empty, title, ...rest } = spec
   return {
@@ -81,8 +102,7 @@ export function listCommand<Id extends ListId>(spec: ListSpec<Id>): CommandSpec 
           command: name,
           items: listing.items,
           blocks,
-          next:
-            listing.nextCursor === null ? [] : [`exponetdb ${name} --cursor ${listing.nextCursor}`],
+          next: listing.nextCursor === null ? [] : [nextPage(rest, input, listing.nextCursor)],
         })
       )
     },
@@ -169,10 +189,6 @@ export function fieldListCommand<
               nextCursor: listing.nextCursor,
               ...(listing.partial ? { partial: true } : {}),
             }
-      const words = (rest.args ?? []).flatMap((a) => {
-        const v = input.args[a.name]
-        return typeof v === 'string' ? [v] : []
-      })
       return (
         listingFailure(name, listing, { blocks, ...(data === undefined ? {} : { data }) }) ??
         result({
@@ -180,10 +196,7 @@ export function fieldListCommand<
           items: listing.items,
           ...(data === undefined ? {} : { data }),
           blocks,
-          next:
-            listing.nextCursor === null
-              ? []
-              : [`exponetdb ${[name, ...words].join(' ')} --cursor ${listing.nextCursor}`],
+          next: listing.nextCursor === null ? [] : [nextPage(rest, input, listing.nextCursor)],
         })
       )
     },

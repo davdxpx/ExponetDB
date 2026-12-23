@@ -156,6 +156,16 @@ describe('requests', () => {
     )
   })
 
+  it('puts a whole number into the path', async () => {
+    const { fetch, calls } = fakeFetch()
+    const sdk = client(fetch, { kind: 'apiKey', key: KEY })
+    await sdk.call('releaseMigrationNumber', { params: { projectId: 'prj_x', number: 641 } })
+    expect(calls[0]?.url).toBe(`${BASE}/api/v1/projects/prj_x/migration-numbers/641/release`)
+    await expect(
+      sdk.call('releaseMigrationNumber', { params: { projectId: 'prj_x', number: 1.5 } }),
+    ).rejects.toThrow(/missing path parameter/)
+  })
+
   it('refuses a missing path parameter before sending anything', async () => {
     const { fetch, calls } = fakeFetch()
     const sdk = client(fetch, { kind: 'apiKey', key: KEY })

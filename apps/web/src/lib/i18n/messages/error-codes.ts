@@ -103,6 +103,8 @@ export const errorCodeMessages = {
   'errorCode.MIGRATION_BUNDLE_INVALID': 'The bundle layout, encoding or file set is invalid.',
   'errorCode.MIGRATION_BUNDLE_NOT_DISCARDABLE':
     'The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.',
+  'errorCode.MIGRATION_NUMBER_CONFLICT':
+    'The migration number, its name or its migration id is reserved or used already.',
   'errorCode.MIGRATION_CHECKSUM_MISMATCH':
     'This migration id is already known with a different checksum. Applied history is immutable.',
   'errorCode.MIGRATION_DEPENDENCY_CYCLE': 'The declared dependencies form a cycle.',

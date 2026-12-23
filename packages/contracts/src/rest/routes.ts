@@ -166,6 +166,10 @@ import {
   LedgerReconcileRequestSchema,
   MIGRATION_BODY_LIMIT_BYTES,
   MigrationDetailSchema,
+  MigrationNumberReleaseResultSchema,
+  MigrationNumberReservationSchema,
+  MigrationNumberReserveRequestSchema,
+  MigrationNumberReserveResultSchema,
   MigrationPlanRequestSchema,
   MigrationResumeRequestSchema,
   MigrationRollbackRequestSchema,
@@ -2654,6 +2658,49 @@ export const MIGRATION_ROUTES = [
     body: BundleDiscardRequestSchema,
     response: { status: 200, schema: BundleDiscardResultSchema },
     errors: ['CSRF_FAILED', 'NOT_FOUND', 'MIGRATION_BUNDLE_NOT_DISCARDABLE'],
+  },
+  {
+    operationId: 'reserveMigrationNumber',
+    method: 'post',
+    path: '/projects/{projectId}/migration-numbers',
+    summary:
+      'Reserve the next migration number of a project and the migration id that belongs to it. Each number is given out once; the same migration id gets the same number again.',
+    action: 'migration.number.reserve',
+    pathParams: projectParams,
+    body: MigrationNumberReserveRequestSchema,
+    response: { status: 200, schema: MigrationNumberReserveResultSchema },
+    errors: ['CSRF_FAILED', 'NOT_FOUND', 'MIGRATION_NUMBER_CONFLICT'],
+  },
+  {
+    operationId: 'listMigrationNumbers',
+    method: 'get',
+    path: '/projects/{projectId}/migration-numbers',
+    summary:
+      'The migration numbers of a project, highest first: which have a bundle, which are only reserved, released or were skipped.',
+    action: 'migration.bundle.get',
+    pathParams: projectParams,
+    query: z.strictObject({
+      ...page(200, 50),
+      open: z.enum(['true']).optional().meta({
+        description: 'true: only the numbers that are reserved and have no bundle.',
+      }),
+    }),
+    response: { status: 200, schema: pageSchema(MigrationNumberReservationSchema) },
+    errors: ['NOT_FOUND'],
+  },
+  {
+    operationId: 'releaseMigrationNumber',
+    method: 'post',
+    path: '/projects/{projectId}/migration-numbers/{number}/release',
+    summary:
+      'Give back a reserved number nobody needs any more. It is not given out again; refused when its bundle was submitted.',
+    action: 'migration.number.reserve',
+    pathParams: z.strictObject({
+      projectId: ProjectIdSchema,
+      number: z.coerce.number().int().min(1).max(9_999_999),
+    }),
+    response: { status: 200, schema: MigrationNumberReleaseResultSchema },
+    errors: ['CSRF_FAILED', 'NOT_FOUND', 'MIGRATION_NUMBER_CONFLICT'],
   },
   {
     operationId: 'checkScratchTarget',

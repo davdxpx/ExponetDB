@@ -423,6 +423,151 @@ describe("a project's home", () => {
     expect(await screen.findByText(/This project is not among the 1,000 projects/)).toBeVisible()
   })
 
+  const NUMBERS = `/api/v1/projects/${PROJECT}/migration-numbers`
+  const migrationNumber = (number: number, over: object = {}) => ({
+    number,
+    migrationId: '01M4S90000000000000000000C',
+    name: 'add-index',
+    note: null,
+    state: 'reserved',
+    reservedAt: iso(60_000),
+    reservedBy: 'idn_01M4S9000000000000000000D1',
+    releasedAt: null,
+    overtaken: false,
+    skippedBefore: 0,
+    ...over,
+  })
+  const reply = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'content-type': status < 400 ? 'application/json' : 'application/problem+json' },
+    })
+
+  it('lists the migration numbers with their gaps and gives one back', async () => {
+    const user = userEvent.setup()
+    const world = homeWorld()
+    world.permissions = ['migrations.plan']
+    let released = false
+    world.handlers.push(({ method, path }) => {
+      if (method === 'GET' && path.startsWith(NUMBERS)) {
+        const items = [
+          migrationNumber(651, { name: 'done', state: 'stored', skippedBefore: 8 }),
+          migrationNumber(642, {
+            state: released ? 'released' : 'reserved',
+            overtaken: !released,
+            note: `feat/${BIDI}`,
+          }),
+        ]
+        return reply(200, { items, nextCursor: null })
+      }
+      if (method === 'POST' && path === `${NUMBERS}/642/release`) {
+        released = true
+        return reply(200, { status: 'released', reservation: migrationNumber(642) })
+      }
+      return undefined
+    })
+    mountApp('/p/shop/platform', world)
+    const table = await screen.findByRole('table', { name: 'Migration numbers' })
+    expect(table).toHaveTextContent('Numbers 643 to 650 were never reserved here')
+    expect(table).toHaveTextContent('Gap: a later number already has its migration')
+    expect(within(table).getAllByRole('button', { name: /^Give back/ })).toHaveLength(1)
+    expect(await axeViolations(document.body)).toEqual([])
+    await user.click(within(table).getByRole('button', { name: 'Give back number 642' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Give back' }),
+    )
+    expect(await screen.findByText('Number 642 was given back.')).toBeVisible()
+    await waitFor(() => expect(screen.getByText('Given back')).toBeVisible())
+  })
+
+  it('reserves a number, and asks again with the same id after a lost answer', async () => {
+    const user = userEvent.setup()
+    const world = homeWorld()
+    world.permissions = ['migrations.plan']
+    const ids: string[] = []
+    world.handlers.push(({ method, path, body }) => {
+      if (method === 'GET' && path.startsWith(NUMBERS)) {
+        return reply(200, { items: [], nextCursor: null })
+      }
+      if (method !== 'POST' || path !== NUMBERS) return undefined
+      const { migrationId } = body as { migrationId: string }
+      ids.push(migrationId)
+      if (ids.length === 1) return reply(503, { code: 'INTERNAL', message: 'Lost.' })
+      return reply(200, {
+        status: 'unchanged',
+        reservation: migrationNumber(641, { migrationId }),
+        directory: `${migrationId}_add-index`,
+        open: [],
+      })
+    })
+    mountApp('/p/shop/platform', world)
+    expect(await screen.findByText('No number was reserved in this project.')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Reserve a number' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const submit = dialog.getByRole('button', { name: 'Reserve a number' })
+    await user.type(dialog.getByLabelText('Name of the migration'), 'add-index')
+    // The first number needs to know where the count stands.
+    await user.click(submit)
+    expect(dialog.getByRole('alert')).toHaveTextContent('0 or more')
+    await user.type(dialog.getByLabelText('Highest number in use elsewhere'), '640')
+    await user.click(submit)
+    await waitFor(() => expect(ids).toHaveLength(1))
+    await dialog.findByText(/INTERNAL/)
+    await user.click(submit)
+    expect(await screen.findByText(/^Number 641 is reserved/)).toBeVisible()
+    expect(ids).toHaveLength(2)
+    expect(ids[1]).toBe(ids[0])
+    expect(screen.getByText(`${ids[0]}_add-index`)).toBeVisible()
+  })
+
+  it('shows failed migration numbers as failed, a cut list as partial and an old one as stale', async () => {
+    const user = userEvent.setup()
+    const world = homeWorld()
+    let down = true
+    world.handlers.push(({ method, path }) => {
+      if (method !== 'GET' || !path.startsWith(NUMBERS)) return undefined
+      if (down) return reply(500, { code: 'INTERNAL', message: 'Down.' })
+      return path.includes('cursor=c2')
+        ? reply(200, { items: [migrationNumber(7)], nextCursor: null })
+        : reply(200, { items: [migrationNumber(8)], nextCursor: 'c2' })
+    })
+    const { queryClient } = mountApp('/p/shop/platform', world)
+    const section = await screen.findByRole('region', { name: 'Migration numbers' })
+    const state = (name: string) => section.querySelector(`[data-state="${name}"]`)
+    const refetch = () =>
+      act(async () => {
+        await queryClient.refetchQueries({ queryKey: ['target-ops', 'migration-numbers'] })
+      })
+    await waitFor(() => expect(state('failed')).not.toBeNull())
+    expect(section).not.toHaveTextContent('No number was reserved')
+
+    down = false
+    await refetch()
+    const table = await within(section).findByRole('table')
+    expect(table.querySelectorAll('[data-migration-number]')).toHaveLength(1)
+    await user.click(within(section).getByRole('button', { name: 'Show more' }))
+    await waitFor(() => expect(section.querySelectorAll('[data-migration-number]')).toHaveLength(2))
+    expect(within(section).queryByRole('button', { name: 'Show more' })).toBeNull()
+
+    down = true
+    await refetch()
+    await waitFor(() => expect(state('stale')).not.toBeNull())
+    expect(section.querySelectorAll('[data-migration-number]')).toHaveLength(2)
+  })
+
+  it('offers neither action without the right to plan', async () => {
+    const world = homeWorld()
+    world.handlers.push(({ method, path }) =>
+      method === 'GET' && path.startsWith(NUMBERS)
+        ? reply(200, { items: [migrationNumber(1)], nextCursor: null })
+        : undefined,
+    )
+    mountApp('/p/shop/platform', world)
+    await screen.findByRole('table', { name: 'Migration numbers' })
+    expect(screen.queryByRole('button', { name: /^Give back/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Reserve a number' })).toBeDisabled()
+  })
+
   it('has a breadcrumb back to the portfolio and no accessibility violations', async () => {
     mountApp('/p/shop/platform', homeWorld())
     await screen.findByRole('list', { name: 'Environments' })

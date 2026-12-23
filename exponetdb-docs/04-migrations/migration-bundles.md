@@ -100,6 +100,40 @@ from the dependency graph; the id only breaks ties deterministically
 ([`dependency-graph.md`](./dependency-graph.md)). Clock skew between authors'
 machines is therefore harmless.
 
+### Migration numbers
+
+**[DECIDED]** (2026-12-23) Identity stays the ULID and order stays `dependsOn`. A
+project may also **count** its migrations, for example because a legacy tool names its
+files `0641_name.sql`. Several people and agents who work on one project at once then
+need the next free number, and ExponetDB gives it out:
+
+- A reservation is one append-only record (`migrations.number_reservations`): number,
+  migration id, name, an optional note, who and when. One transaction per project at a
+  time decides, so two callers never get the same number.
+- The number comes **with a migration id**. The bundle with this id is the migration of
+  the number; nothing else links them, and the number is not in the manifest or a checksum.
+- The **migration id is the key of a retry**: the same id gets the same number again. A
+  caller that lets the server choose the id and loses the answer is refused by name
+  (`name_reserved`) and reads its number from the refusal.
+- `after` names the highest number in use outside ExponetDB. The next number is above it and
+  above every number reserved here, never below. A jump of more than 1,000 above the highest
+  reserved number is refused; the first reservation has nothing to compare with, so its
+  `after` needs a second look: it cannot be taken back.
+- The list shows the name the number was reserved for, also when the bundle is named otherwise.
+- A number is given out **once**. Releasing one records that nobody needs it; it is not
+  given out again. A number whose bundle is stored cannot be released: discarding the bundle
+  gives the number up too. A bundle that comes after the release is stored all the same, and
+  the number shows it.
+- **Gaps** are shown, not filled: a number without a bundle
+  although a later one has a bundle that is not discarded,
+  a released number, and numbers below a reservation that were never reserved here.
+- The revision purge can delete a bundle nobody ever planned. Its number then counts as one
+  without a bundle again; a discard stays known.
+- Reserving changes no database and is not a check: a plan does not ask for a number.
+
+REST: [`resources.md`](../06-rest-api/resources.md); CLI: `migration number reserve`, `list` and
+`release`; `migration new <name> --id <id>` then makes the directory with the reserved id.
+
 ## 2. Manifest `migration.yaml`
 
 **[DECIDED]** Schema identifier `exponetdb.migration/v1`. The JSON Schema is

@@ -1,0 +1,18 @@
+schema: exponetdb.migration/v1
+id: 01MAH87Q2JKX0156FZZGN353N3
+name: migration-numbers
+description: |
+  A project can count its migrations: several people and agents who work on it
+  at once each reserve the next number and the migration id that belongs to it.
+  A reservation and its release are append-only records that serve writes with
+  their audit event; a number is given out once. Additive: two tables, their
+  append-only triggers and grants; no earlier object changes.
+dependsOn:
+  - 01M96G9ST4PVC4CPVXT2PFJSH8
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

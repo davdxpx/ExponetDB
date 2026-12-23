@@ -150,6 +150,8 @@ function status(t: Terminal, b: Extract<Block, { kind: 'status' }>): string[] {
 
 /** The details a catalog code names as plain data, and how a list of them is joined. */
 const NAMED_DETAILS: readonly (readonly [key: string, joiner: string])[] = [
+  ['number', ', '],
+  ['name', ', '],
   ['migrationId', ', '],
   ['reason', ', '],
   ['capability', ', '],
@@ -185,14 +187,16 @@ function bindingLines(details: unknown): string[] {
   return bindings.length > 5 ? [...lines, `… ${bindings.length - 5} more changed`] : lines
 }
 
-/** `key: value` for each named detail that is a string or a list of strings (at most five entries). */
+/** `key: value` for each named detail that is a string, a number or a list of them (at most five entries). */
 function namedLines(details: unknown): string[] {
   if (typeof details !== 'object' || details === null) return []
   const data = details as Record<string, unknown>
   return NAMED_DETAILS.flatMap(([key, joiner]) => {
     const value = data[key]
     const items = Array.isArray(value) ? value : [value]
-    const texts = items.filter((v): v is string => typeof v === 'string')
+    const texts = items.flatMap((v) =>
+      typeof v === 'string' || typeof v === 'number' ? [String(v)] : [],
+    )
     if (texts.length === 0) return []
     const shown = texts.slice(0, 5).join(joiner)
     return [

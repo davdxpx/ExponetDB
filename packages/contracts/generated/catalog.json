@@ -1768,6 +1768,39 @@
       "wave": "M"
     },
     {
+      "basis": "migration-bundles.md \"Migration numbers\"",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "migration.number.reserve",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "migrations.plan"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "migrations.plan"
+      },
+      "subject": "project",
+      "tierSemantics": "none",
+      "title": "Reserve or release a migration number of a project",
+      "verification": "none",
+      "wave": "M"
+    },
+    {
       "basis": "resources.md, tool-catalog.md",
       "class": {
         "class": "read",
@@ -11505,6 +11538,56 @@
       "status": 409,
       "title": "Rollback blocked",
       "type": "https://db.exponet.cloud/errors/migration-rollback-blocked"
+    },
+    {
+      "code": "MIGRATION_NUMBER_CONFLICT",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/MIGRATION_NUMBER_CONFLICT",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "migrationId": {
+            "description": "Migration ULID.",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "name": {
+            "description": "Kebab-case slug, at most 64 characters; not hashed.",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "number": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "enum": [
+              "name_reserved",
+              "id_reserved",
+              "bundle_stored",
+              "released"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "number",
+          "migrationId",
+          "name"
+        ],
+        "type": "object"
+      },
+      "group": "migrations",
+      "message": "The migration number, its name or its migration id is reserved or used already.",
+      "remediation": "name_reserved: use the reserved number if it is yours (the details name it), else another name; id_reserved: this migration id has a number under another name; bundle_stored: a migration with this number was submitted, so discard its bundle if it was never applied; the number of an applied migration stays; released: the number of this id was given back, reserve again without the id.",
+      "retryable": false,
+      "status": 409,
+      "title": "Migration number conflict",
+      "type": "https://db.exponet.cloud/errors/migration-number-conflict"
     },
     {
       "code": "MIGRATION_BUNDLE_NOT_DISCARDABLE",

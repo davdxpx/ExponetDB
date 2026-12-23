@@ -134,6 +134,10 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason:
       'a key returned by a helper whose literal keys the analysis reaches (lifecycleLabelKey)',
   },
+  'src/features/projects/project-numbers.tsx': {
+    calls: 2,
+    reason: 'the label and hint of a form field, given as literal keys in this module',
+  },
   'src/features/schema/object-actions.tsx': {
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (QUERY_LABEL)',

@@ -317,6 +317,14 @@ describe('break-glass revoke, list, show, availability', () => {
     const mine = await api.cli(['break-glass', 'list', '--mine'])
     expect(mine.code, mine.stderr).toBe(0)
     expect(api.requests.at(-1)?.path).toBe('/me/break-glass-grants')
+    // The next page is one of the same list, not of everyone's grants.
+    api.on(
+      'GET',
+      '/me/break-glass-grants',
+      ok('listMyBreakGlassGrants', { ...page, nextCursor: 'c2' }),
+    )
+    const more = await api.cli(['break-glass', 'list', '--mine', '--state', 'active', '--limit=1'])
+    expect(more.stdout).toContain('break-glass list --state active --mine --cursor c2')
   })
 
   it('shows one grant with its timeline', async () => {

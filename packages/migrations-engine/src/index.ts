@@ -60,6 +60,12 @@ export {
   type LegacyLedgerDigest,
   legacyLedgerDigest,
 } from './legacy-ledger.ts'
+export {
+  migrationNumbers,
+  type NumberReservation,
+  releaseNumber,
+  reserveNumber,
+} from './numbers.ts'
 export { type MigrationPlanContext, planMigrationApply } from './planner.ts'
 export {
   PURGE_AGE_DAYS,

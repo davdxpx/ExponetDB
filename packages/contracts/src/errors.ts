@@ -10,6 +10,7 @@ import {
   TimestampSchema,
   untrustedText,
 } from './common.ts'
+import { MigrationNameSchema } from './manifest/migration.ts'
 import { CATALOG_READ_REASONS, NODE_FAILURE_REASONS } from './node-failures.ts'
 import { ResolutionSchema } from './resolution.ts'
 import { ScopeSchema } from './scopes.ts'
@@ -821,6 +822,21 @@ export const ERRORS = {
     details: z.strictObject({
       migrationId: MigrationIdSchema,
       reason: z.enum(['dependents_applied', 'not_latest', 'no_down_sql']),
+    }),
+  },
+  MIGRATION_NUMBER_CONFLICT: {
+    group: 'migrations',
+    status: 409,
+    retryable: false,
+    title: 'Migration number conflict',
+    message: 'The migration number, its name or its migration id is reserved or used already.',
+    remediation:
+      'name_reserved: use the reserved number if it is yours (the details name it), else another name; id_reserved: this migration id has a number under another name; bundle_stored: a migration with this number was submitted, so discard its bundle if it was never applied; the number of an applied migration stays; released: the number of this id was given back, reserve again without the id.',
+    details: z.strictObject({
+      reason: z.enum(['name_reserved', 'id_reserved', 'bundle_stored', 'released']),
+      number: z.int().min(1),
+      migrationId: MigrationIdSchema,
+      name: MigrationNameSchema,
     }),
   },
   // Maturation F-10 (2026-12-05): a pending bundle that cannot be discarded.

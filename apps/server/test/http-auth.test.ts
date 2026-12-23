@@ -134,6 +134,8 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       'lintMigrations',
       // Maturation AGT (2026-12-05): the stored bundles as a list, under the bundle read's action.
       'listBundles',
+      // Migration numbers (2026-12-23).
+      'listMigrationNumbers',
       'listPlans',
       'planBaseline',
       'planImportAnalysis',

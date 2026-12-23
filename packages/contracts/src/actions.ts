@@ -790,6 +790,13 @@ export const ACTIONS = {
     scopeOf('migrations.plan'),
     { wave: 'M', basis: 'migration-bundles.md "Discarding a pending bundle"' },
   ),
+  'migration.number.reserve': record(
+    'Reserve or release a migration number of a project',
+    'project',
+    perm('migrations.plan'),
+    scopeOf('migrations.plan'),
+    { wave: 'M', basis: 'migration-bundles.md "Migration numbers"' },
+  ),
   'migration.import.analyze': record(
     'Analyze a legacy import',
     'target',
