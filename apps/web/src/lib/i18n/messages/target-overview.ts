@@ -38,7 +38,7 @@ export const targetOverviewMessages = {
   'overview.answer.backups.unproven': 'Backup protection not proven',
   'overview.answer.backups.unknown': 'Backup protection not known',
   'overview.answer.backups.none': 'No backup is set up in ExponetDB',
-  'overview.answer.backups.notPermitted': 'Says nothing about backups, they are not shown to you',
+  'overview.answer.backups.notPermitted': 'Backup protection is not shown to you',
   'overview.answer.causes': 'What is wrong',
   'overview.answer.moreCauses': '{count} more below',
   'overview.answer.sampled': 'Last sample',
@@ -113,11 +113,13 @@ export const targetOverviewMessages = {
   'overview.health.condition.xidAge': 'Transaction ID age: {age}',
   'overview.health.condition.unknown': 'A condition this page does not know',
   'overview.health.node': 'Agent on its server: {state}, source {source}, observed',
-  'overview.health.node.none': 'No agent was enrolled on its server.',
+  'overview.health.node.none': 'No agent was enrolled for its cluster.',
+  'overview.health.node.failed': 'The agent on its server could not be read.',
   'overview.health.node.notPermitted': 'The agent on its server is not shown to you.',
   'overview.health.backups': 'Backup protection: {state}, source {source}, observed',
   'overview.health.backups.noRepository':
     'Backup protection: unknown, no backup repository is registered. Observed',
+  'overview.health.backups.failed': 'Backup protection could not be read.',
   'overview.health.backups.notPermitted': 'Backup protection is not shown to you.',
   'overview.health.backups.notPlaced':
     'Backup protection is not known: it is not recorded where this database runs.',
@@ -301,8 +303,8 @@ export const targetOverviewMessages = {
     'Not located. The health read failed ({reason}), so the node of this cluster is not known. This does not mean the host is fine.',
   'overview.host.noNode':
     'Not shown here. The health read does not name the agent of this cluster.',
-  'overview.host.noAgent':
-    'Not reported. No node agent was enrolled on the server of this cluster.',
+  'overview.host.noAgent': 'Not reported. No node agent was enrolled for this cluster.',
+  'overview.host.failed': 'Not known. The agent of this cluster could not be read.',
   'overview.host.notPermitted': 'Not shown to you (needs nodes.read)',
   'overview.host.badNode': 'Not reported. The node of this cluster could not be identified.',
   'overview.host.notReported': 'Not reported. The node agent has sent no host values.',

@@ -4169,8 +4169,8 @@ export type TargetHealthHistory = {
 }
 
 export type TargetHealthMissing = {
-  readonly backups?: "not_placed" | "not_permitted" | "no_repository"
-  readonly node?: "not_placed" | "external" | "no_node" | "not_permitted"
+  readonly backups?: "not_placed" | "not_permitted" | "read_failed" | "no_repository"
+  readonly node?: "not_placed" | "external" | "no_node" | "not_permitted" | "read_failed"
 }
 
 export type TargetHealthState = "healthy" | "degraded" | "unhealthy" | "unreachable" | "unknown" | "suspended"

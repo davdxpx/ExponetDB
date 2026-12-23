@@ -109,6 +109,15 @@ describe('read tools answer what their REST route answers', () => {
     expect(health.structuredContent).not.toHaveProperty('capacity')
     expect(health.structuredContent).not.toHaveProperty('missing')
     expect(missing).toMatchObject({ backups: 'not_permitted' })
+    // With the permission the tool carries the protection, unknown while nothing is set up.
+    const token = await w.mcpToken(clientId, [...READ_SCOPES, 'backups.read'], ['nonprod', 'prod'])
+    const withBackups = await new McpCaller(w.app, token.access_token).call('target_health', {
+      target: t,
+    })
+    expect(withBackups.structuredContent?.['backups']).toMatchObject({
+      state: 'unknown',
+      source: 'inferred',
+    })
     expect(capacity).toMatchObject({
       clientBackends: expect.any(Number),
       usableSlots: expect.any(Number),

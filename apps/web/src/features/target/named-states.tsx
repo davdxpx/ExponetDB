@@ -79,14 +79,29 @@ export function SuspendedState(): ReactNode {
 }
 
 /** What the node's state adds to an unreachable target (health.md section 1, "distinctions that must always be visible"). */
-function NodeNuance(props: { readonly node: TargetHealth['node'] }): ReactNode {
-  const node = props.node
-  if (node === null) return <p>{t('target.state.unreachable.noNode')}</p>
-  if (node.state === 'active' || node.state === 'degraded') {
-    return <p>{t('target.state.unreachable.nodeAlive')}</p>
+function NodeNuance({ health }: { readonly health: TargetHealth }): ReactNode {
+  const { node, missing } = health
+  if (node === null) {
+    switch (missing?.node) {
+      case 'external':
+      case 'no_node':
+        return <p>{t('target.state.unreachable.noNode')}</p>
+      case 'not_permitted':
+        return <p>{t('target.state.unreachable.nodeNotShown')}</p>
+      default:
+        return <p>{t('target.state.unreachable.nodeNotKnown')}</p>
+    }
   }
-  if (node.state === 'unknown') return null
-  return <p>{t('target.state.unreachable.nodeDown')}</p>
+  switch (node.state) {
+    case 'active':
+    case 'degraded':
+      return <p>{t('target.state.unreachable.nodeAlive')}</p>
+    case 'offline':
+      return <p>{t('target.state.unreachable.nodeDown')}</p>
+    default:
+      // Revoked, decommissioned or not bound: it is not expected to report, so its silence says nothing.
+      return <p>{t('target.state.unreachable.nodeNotKnown')}</p>
+  }
 }
 
 export function UnreachableState(props: {
@@ -104,7 +119,7 @@ export function UnreachableState(props: {
     >
       <p>{t('target.state.unreachable.body')}</p>
       <Observation source={health.source} observedAt={health.observedAt} />
-      <NodeNuance node={health.node} />
+      <NodeNuance health={health} />
     </StateMessage>
   )
 }

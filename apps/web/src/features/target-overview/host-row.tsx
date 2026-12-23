@@ -80,7 +80,9 @@ export function HostValue(props: {
               ? t('overview.host.noAgent')
               : why === 'not_permitted'
                 ? t('overview.host.notPermitted')
-                : t('overview.host.noNode')}
+                : why === 'read_failed'
+                  ? t('overview.host.failed')
+                  : t('overview.host.noNode')}
           </span>
         )
       }

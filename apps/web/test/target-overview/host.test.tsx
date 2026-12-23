@@ -109,7 +109,8 @@ describe('the host row of an agent-managed placement', () => {
 
   it('tells an agent that was never enrolled from one the person may not see', async () => {
     for (const [why, text] of [
-      ['no_node', 'Not reported. No node agent was enrolled on the server of this cluster.'],
+      ['no_node', 'Not reported. No node agent was enrolled for this cluster.'],
+      ['read_failed', 'Not known. The agent of this cluster could not be read.'],
       ['not_permitted', 'Not shown to you (needs nodes.read)'],
     ] as const) {
       const world = agentWorld()

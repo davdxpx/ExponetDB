@@ -43,6 +43,19 @@ function pid(input: CommandInput): string {
   return v
 }
 
+const ABSENT = {
+  not_placed: 'unknown (not recorded where the database runs)',
+  external: 'none (external cluster)',
+  no_node: 'none (no agent enrolled)',
+  no_repository: 'unknown (no repository registered)',
+  not_permitted: 'not shown to you',
+  read_failed: 'unknown (could not be read)',
+} as const
+
+/** Why a part of the health answer is missing; without a reason (an older server) it is unknown. */
+const absent = (why: string | undefined): string | null =>
+  why !== undefined && Object.hasOwn(ABSENT, why) ? ABSENT[why as keyof typeof ABSENT] : null
+
 /** A short form of a sha256 digest for a table (the JSON output keeps it whole). */
 const shortDigest = (d: string) => `${d.slice(0, 'sha256:'.length + 12)}…`
 
@@ -74,12 +87,14 @@ export const diagnoseCommands: readonly CommandSpec[] = [
           [
             'Node',
             h.node === null
-              ? null
+              ? absent(h.missing?.node)
               : `${h.node.state} (${h.node.nodeId}, ${ago(h.node.observedAt, now)})`,
           ],
           [
             'Backups',
-            h.backups === null ? null : `${h.backups.state} (${ago(h.backups.observedAt, now)})`,
+            h.backups === null
+              ? absent(h.missing?.backups)
+              : `${h.backups.state} (${h.missing?.backups === 'no_repository' ? 'no repository registered, ' : ''}${ago(h.backups.observedAt, now)})`,
           ],
         ],
       },

@@ -339,14 +339,20 @@ export const TargetCapacitySchema = z
  */
 export const TargetHealthMissingSchema = z
   .object({
-    node: z.enum(['not_placed', 'external', 'no_node', 'not_permitted']).optional().meta({
-      description:
-        'not_placed: no cluster is recorded for the target; external: the cluster is not managed by a node agent; no_node: no agent was enrolled on its server; not_permitted: the caller may not read the node.',
-    }),
-    backups: z.enum(['not_placed', 'not_permitted', 'no_repository']).optional().meta({
-      description:
-        'not_placed, not_permitted: `backups` is null, as for the node; no_repository: `backups` is `unknown` because no backup repository is registered for the cluster.',
-    }),
+    node: z
+      .enum(['not_placed', 'external', 'no_node', 'not_permitted', 'read_failed'])
+      .optional()
+      .meta({
+        description:
+          'not_placed: no cluster is recorded for the target; external: the cluster is not managed by a node agent; no_node: no agent was enrolled for it; not_permitted: the caller may not read the node; read_failed: the Control Store did not answer for this part.',
+      }),
+    backups: z
+      .enum(['not_placed', 'not_permitted', 'read_failed', 'no_repository'])
+      .optional()
+      .meta({
+        description:
+          'not_placed, not_permitted, read_failed: `backups` is null, as for the node; no_repository: `backups` is `unknown` because no backup repository is registered for the cluster.',
+      }),
   })
   .meta({ id: 'TargetHealthMissing' })
 
@@ -368,7 +374,7 @@ export const TargetHealthViewSchema = z
       }),
       missing: TargetHealthMissingSchema.optional().meta({
         description:
-          'Why `node` or `backups` is null or not known; absent when there is nothing to explain.',
+          'Why `node` or `backups` is null, or that no backup is set up; absent when there is nothing to explain.',
       }),
     }),
   )

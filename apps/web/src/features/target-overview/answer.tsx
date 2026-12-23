@@ -123,19 +123,29 @@ function BackupNote({ health }: { readonly health: TargetHealth }): ReactNode {
   const note = backupNote(health)
   if (note === undefined) return null
   const Icon = LEVEL_ICON[note.level]
+  const line = (
+    <>
+      <Icon
+        aria-hidden="true"
+        className={cn('mt-0.5 size-4 shrink-0', INK[note.level])}
+        strokeWidth={2}
+      />
+      {t(note.text)}
+    </>
+  )
+  // The backups page would refuse a person who may not see the protection: no way there.
   return (
     <p className="m-0 text-sm" data-slot="backup-note" data-level={note.level}>
-      <Link
-        href={href('/backups')}
-        className="inline-flex items-start gap-1.5 rounded-sm hover:underline focus-ring"
-      >
-        <Icon
-          aria-hidden="true"
-          className={cn('mt-0.5 size-4 shrink-0', INK[note.level])}
-          strokeWidth={2}
-        />
-        {t(note.text)}
-      </Link>
+      {health.missing?.backups === 'not_permitted' ? (
+        <span className="inline-flex items-start gap-1.5">{line}</span>
+      ) : (
+        <Link
+          href={href('/backups')}
+          className="inline-flex items-start gap-1.5 rounded-sm hover:underline focus-ring"
+        >
+          {line}
+        </Link>
+      )}
     </p>
   )
 }

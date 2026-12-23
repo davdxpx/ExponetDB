@@ -366,13 +366,14 @@ answers. Both come from the Control Store; the database is not read for them.
 
 | Part | Content | Needs, beside `diagnostics.read` |
 |---|---|---|
-| `node` | the agent on the cluster's server: `agent_reported` with the time of its last heartbeat; `offline` is `inferred` with that same time; a state without a heartbeat is `inferred` with the time it changed | `nodes.read` for the server |
+| `node` | the agent on the cluster's server: `agent_reported` with the time of its last heartbeat; `offline` is `inferred` with that same time (`GET /nodes/{id}` names the report itself, so it says `agent_reported` there); without a heartbeat, `inferred` with the time the state changed | `nodes.read` for the server |
 | `backups` | the protection state of the cluster, computed as for `GET /clusters/{id}/backups`: `inferred`, at the time of the answer | `backups.read` for the cluster |
 
 A part that is `null`, or a protection that is `unknown` because nothing is set
 up, says why in `missing` (REST only): `not_placed`, `external` (no agent
 manages the cluster), `no_node` (none was enrolled), `no_repository` (no backup
-repository is registered) and `not_permitted`. What the caller may not read is
+repository is registered), `read_failed` (the Control Store did not answer for
+this part; the health of the database is still served) and `not_permitted`. What the caller may not read is
 `not_permitted` whether or not it exists. A permission limited to nonprod does
 not reach a cluster that also holds a production database.
 

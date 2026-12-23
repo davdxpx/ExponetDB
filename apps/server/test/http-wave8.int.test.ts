@@ -813,6 +813,12 @@ describe('nodes: jobs, certificates and the gateway', () => {
       missing: { node: 'not_permitted', backups: 'not_permitted' },
     })
     expect(only.text).not.toContain(node.nodeId)
+    // The cluster also holds a production database: a grant for nonprod alone does not reach it.
+    const nonprod = await bearer(
+      await apiKey(reader, ['diagnostics.read', 'nodes.read', 'backups.read'], ['nonprod']),
+      healthOf(),
+    )
+    expect(nonprod.body.missing).toEqual({ node: 'not_permitted', backups: 'not_permitted' })
     const withBackups = await bearer(
       await apiKey(reader, ['diagnostics.read', 'backups.read'], ['nonprod', 'prod']),
       healthOf(),

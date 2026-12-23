@@ -403,7 +403,8 @@ describe('the top of a target overview', () => {
       missing: { node: 'not_permitted', backups: 'not_permitted' },
     })
     mountApp(OVERVIEW, world)
-    await within(await hero()).findByText('Says nothing about backups, they are not shown to you')
+    const note = await within(await hero()).findByText('Backup protection is not shown to you')
+    expect(note.closest('a')).toBeNull()
     const health = document.querySelector('[data-block="health"]') as HTMLElement
     expect(health).toHaveTextContent('The agent on its server is not shown to you.')
     expect(health).toHaveTextContent('Backup protection is not shown to you.')
@@ -419,7 +420,7 @@ describe('the top of a target overview', () => {
     await within(block).findByText('This database is healthy')
     expect(block.querySelector('[data-slot="backup-note"]')).toBeNull()
     expect(document.querySelector('[data-block="health"]')).toHaveTextContent(
-      'No agent was enrolled on its server.',
+      'No agent was enrolled for its cluster.',
     )
   })
 

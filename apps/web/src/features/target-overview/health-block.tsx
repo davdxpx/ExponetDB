@@ -20,6 +20,7 @@ import {
 import type { ReactNode } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { formatDuration } from '../connections/model.ts'
+import { knownNodeState } from '../infrastructure/model.ts'
 import { readSourceOf } from '../target/gate.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import type { TargetHealth, TargetRead } from '../target/queries.ts'
@@ -354,13 +355,18 @@ function Companions({ health }: { readonly health: TargetHealth }): ReactNode {
     <div className="flex flex-col gap-2 text-sm text-foreground-light">
       {node !== null ? (
         <p data-slot="node">
-          {t('overview.health.node', { state: node.state, source: node.source })}{' '}
+          {t('overview.health.node', {
+            state: inSentence(t(`infra.node.state.${knownNodeState(node.state)}`)),
+            source: node.source,
+          })}{' '}
           <ObservedTime observedAt={node.observedAt} />
         </p>
       ) : missing?.node === 'no_node' ? (
         <p data-slot="node">{t('overview.health.node.none')}</p>
       ) : missing?.node === 'not_permitted' ? (
         <p data-slot="node">{t('overview.health.node.notPermitted')}</p>
+      ) : missing?.node === 'read_failed' ? (
+        <p data-slot="node">{t('overview.health.node.failed')}</p>
       ) : null}
       <p data-slot="backups">
         {backups !== null ? (
@@ -375,6 +381,8 @@ function Companions({ health }: { readonly health: TargetHealth }): ReactNode {
           </>
         ) : missing?.backups === 'not_permitted' ? (
           t('overview.health.backups.notPermitted')
+        ) : missing?.backups === 'read_failed' ? (
+          t('overview.health.backups.failed')
         ) : missing?.backups === 'not_placed' ? (
           t('overview.health.backups.notPlaced')
         ) : (

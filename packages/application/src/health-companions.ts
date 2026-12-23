@@ -1,4 +1,5 @@
 import { computeProtection, protectionFacts } from '@exponetdb/backups'
+import { ControlStoreError } from '@exponetdb/control-store'
 import type { HealthCompanions } from '@exponetdb/diagnostics'
 import { nodeHealthOfServer } from '@exponetdb/nodes'
 import { brand, getCluster, type TargetRecord } from '@exponetdb/registry'
@@ -9,7 +10,8 @@ import type { CallerLike, RegistryHost } from './registry.ts'
  * Control Store holds: no read of the database. Each part needs its own permission, asked as the
  * node's and the backups' own reads ask it. A part that is not there says why (`missing`), so that
  * silence never reads as "all right"; what the caller may not read is `not_permitted`, whether or
- * not it exists.
+ * not it exists. A part the Control Store fails to answer (`read_failed`) does not take the health
+ * of the database with it: that sample was read, and it is what a person needs in an incident.
  */
 
 type Host = Pick<RegistryHost, 'store' | 'clock' | 'allowed'>
@@ -24,8 +26,13 @@ export async function healthCompanions(
   if (placement === null) {
     return { node: null, backups: null, missing: { node: 'not_placed', backups: 'not_placed' } }
   }
-  const node = await nodePart(host, caller, placement)
-  const backups = await backupPart(host, caller, placement.clusterId)
+  const [node, backups] = await Promise.all([
+    nodePart(host, caller, placement).catch((error: unknown) => failedRead(error)),
+    backupPart(host, caller, placement.clusterId).catch((error: unknown) => ({
+      value: null,
+      why: failedRead(error),
+    })),
+  ])
   const missing: Missing = {
     ...(typeof node === 'string' ? { node } : {}),
     ...(backups.why === undefined ? {} : { backups: backups.why }),
@@ -35,6 +42,12 @@ export async function healthCompanions(
     backups: backups.value,
     ...(Object.keys(missing).length === 0 ? {} : { missing }),
   }
+}
+
+/** Only a store that did not answer is a missing part; anything else is a defect and stays an error. */
+function failedRead(error: unknown): 'read_failed' {
+  if (error instanceof ControlStoreError) return 'read_failed'
+  throw error
 }
 
 async function nodePart(
