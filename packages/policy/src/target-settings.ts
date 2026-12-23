@@ -17,6 +17,7 @@ const TARGET_KINDS = [
   'ledger.reconcile',
   'migration.apply',
   'migration.baseline',
+  'migration.give_up',
   'migration.import.replay',
   'migration.resume',
   'migration.rollback',

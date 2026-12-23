@@ -35,6 +35,7 @@ export {
   HEARTBEAT_STALE_SECONDS,
   type LiveProcess,
   liveProcesses,
+  lostPredecessors,
   markStopped,
   type ProcessInfo,
   pruneHeartbeats,
@@ -51,6 +52,7 @@ export {
   schemaState,
 } from './ledger.ts'
 export {
+  ACCOUNTABILITY_LOCK,
   AUDIT_CHAIN_LOCK,
   BOOTSTRAP_OWNER_LOCK,
   EXDB_HASHED_LOCK_NAMESPACE,

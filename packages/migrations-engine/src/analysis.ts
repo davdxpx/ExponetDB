@@ -3,7 +3,10 @@ import type { ConsumerCode, RelationSize, VerifyResolution } from '@exponetdb/po
 import {
   COMPATIBILITY_ORDER,
   type CompatibilityClass,
+  cutLockName,
+  type LockFact,
   type LockSeverity,
+  lockedRelation,
   mostSevere,
   type StatementFacts,
   type VerifyCheckSpec,
@@ -77,7 +80,7 @@ export function statementKind(s: StatementFacts): string {
 export function statementAnalysis(
   s: StatementFacts,
   /** Whether a lock is on a table the same transactional bundle created (maturation F-12). */
-  isNew: (index: number, on: string) => boolean = () => false,
+  isNew: (index: number, lock: LockFact) => boolean = () => false,
 ) {
   const lock = s.locks.length === 0 ? null : s.locks
   return {
@@ -96,8 +99,8 @@ export function statementAnalysis(
               ''
             ).slice(0, 40),
             severity: worstSeverity(lock.map((l) => l.severity)),
-            objects: [...new Set(lock.map((l) => l.on.slice(0, 300)))],
-            onNewTable: lock.every((l) => isNew(s.index, l.on)),
+            objects: [...new Set(lock.map((l) => cutLockName(l.on, 300)))],
+            onNewTable: lock.every((l) => isNew(s.index, l)),
           },
     rewrite: s.rewrite,
     coverage: s.coverage,
@@ -228,13 +231,15 @@ export function migrationAnalysis(
   for (const s of statements) {
     if (s.rewrite !== 'table' && s.rewrite !== 'possible') continue
     for (const l of s.locks) {
-      const [schema, name] = l.on.includes('.') ? l.on.split('.', 2) : [null, l.on]
+      // A table that is only locked along is not rewritten.
+      if (l.duration !== 'rewrite') continue
+      const { schema, name } = lockedRelation(l.on) ?? { schema: null, name: l.on }
       const facts =
-        schema !== null && schema !== undefined
+        schema !== null
           ? sizes.get(`${schema}.${name}`)
           : searchPath.map((p) => sizes.get(`${p}.${name}`)).find((f) => f !== undefined)
       rewriteRisk.push({
-        relation: l.on.slice(0, 300),
+        relation: cutLockName(l.on, 300),
         bytes: facts?.bytes ?? null,
         rows: facts?.rows ?? null,
         estimate: true,
@@ -248,8 +253,8 @@ export function migrationAnalysis(
   return {
     migrationId: report.migrationId ?? '',
     statements: statements.map((s) =>
-      statementAnalysis(s, (index, on) =>
-        report.transactional === true ? onNewTable(statements, searchPath, index, on) : false,
+      statementAnalysis(s, (index, lock) =>
+        report.transactional === true ? onNewTable(statements, searchPath, index, lock) : false,
       ),
     ),
     compatibility: {

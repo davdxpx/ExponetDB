@@ -12,6 +12,7 @@ import {
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useId, useState } from 'react'
+import { ApiError } from '../../lib/api/errors.ts'
 import { usePlanAction } from '../../lib/api/plan-action.ts'
 import { t } from '../../lib/i18n/i18n.ts'
 import { nounPhrase } from '../target/phrases.ts'
@@ -22,7 +23,10 @@ import { AuthorityForm } from './authority-form.tsx'
 import { BindingForm } from './binding-form.tsx'
 import { DetailSection } from './detail-frame.tsx'
 import { ErasureImpact } from './erasure-impact.tsx'
+import { Field, NativeSelect } from './fields.tsx'
 import { accessKeys } from './keys.ts'
+import { responsibleFailed } from './leaving.ts'
+import { useSuccessors } from './leaving-choices.tsx'
 import {
   type ApiKey,
   apiKeyLine,
@@ -38,7 +42,11 @@ import { type Identity, identityName, reasonBody } from './people-model.ts'
 import { Bindings } from './person-card.tsx'
 import { PublicKeysForm } from './public-keys-form.tsx'
 import { ReasonField } from './reason-field.tsx'
-import { actionFailed, type StatusLine } from './status.tsx'
+import { ActionFailed, actionFailed, type StatusLine } from './status.tsx'
+
+/** Whether the responsible person can no longer answer for the account. */
+const responsibleGone = (account: ServiceAccount): boolean =>
+  account.responsibleState !== undefined && account.responsibleState !== 'active'
 
 /**
  * The body of one service account's page (`article[data-service]`, identity.md §5): its key
@@ -90,20 +98,42 @@ export function ServiceAccountDetail({
     {
       id: 'responsible',
       label: t('access.service.responsible'),
-      value:
-        responsible === undefined ? (
-          <code className="font-mono text-xs">{account.responsibleIdentityId}</code>
-        ) : (
-          <Link
-            href={`/access/people/${responsible.id}`}
-            className="text-foreground underline focus-ring"
-          >
-            <UntrustedName
-              name={identityName(responsible)}
-              label={t('access.service.responsible')}
-            />
-          </Link>
-        ),
+      value: (
+        <span className="flex flex-col gap-1">
+          {responsible === undefined ? (
+            <code className="font-mono text-xs">{account.responsibleIdentityId}</code>
+          ) : (
+            <Link
+              href={`/access/people/${responsible.id}`}
+              className="text-foreground underline focus-ring"
+            >
+              <UntrustedName
+                name={identityName(responsible)}
+                label={t('access.service.responsible')}
+              />
+            </Link>
+          )}
+          {account.state === 'active' && responsibleGone(account) ? (
+            <span role="alert" className="text-xs text-foreground" data-responsible-gone>
+              {t('access.service.responsible.gone')}
+            </span>
+          ) : null}
+          {(account.undecidedCredentialsOf ?? []).length === 0 ? null : (
+            <span role="alert" className="text-xs text-foreground" data-undecided>
+              {t('access.service.undecided')}{' '}
+              {(account.undecidedCredentialsOf ?? []).map((id) => (
+                <Link
+                  key={id}
+                  href={`/access/people/${id}`}
+                  className="mr-2 font-mono underline focus-ring"
+                >
+                  {id}
+                </Link>
+              ))}
+            </span>
+          )}
+        </span>
+      ),
       copyText: account.responsibleIdentityId,
     },
     {
@@ -452,6 +482,7 @@ function AccountActions({
       description={t('access.service.lifecycle.description')}
       empty={t('access.lifecycle.erased')}
     >
+      {account.state === 'erased' ? null : <ChangeResponsible account={account} line={line} />}
       {account.state === 'active' || account.state === 'invited' ? (
         <LifecycleAction
           title={t('access.service.disable')}
@@ -509,7 +540,16 @@ function AccountActions({
               description={t('access.service.enable.body')}
               actionLabel={t('access.service.enable.action')}
               onConfirm={() =>
-                plan(() => action.client.operation('planIdentityEnable', { params, body: {} }))
+                plan(() =>
+                  action.client
+                    .operation('planIdentityEnable', { params, body: {} })
+                    .catch((error: unknown) => {
+                      if (error instanceof ApiError && error.code === 'RESPONSIBLE_NOT_ELIGIBLE') {
+                        throw new ActionFailed(error.code, t('access.service.enable.nobody'))
+                      }
+                      throw error
+                    }),
+                )
               }
             />
           }
@@ -543,5 +583,80 @@ function AccountActions({
         />
       )}
     </LifecycleSection>
+  )
+}
+
+/** Names another responsible person: when somebody takes the account over, or when the person is gone. */
+function ChangeResponsible({
+  account,
+  line,
+}: {
+  readonly account: ServiceAccount
+  readonly line: StatusLine
+}): ReactNode {
+  const action = useAccessAction()
+  const id = useId()
+  const successors = useSuccessors(account.responsibleIdentityId)
+  const [person, setPerson] = useState('')
+  const [reason, setReason] = useState('')
+  const reset = () => {
+    setPerson('')
+    setReason('')
+  }
+  return (
+    <LifecycleAction
+      title={t('access.service.responsible.change')}
+      description={t('access.service.responsible.change.body')}
+      action={
+        <ConfirmDialog
+          trigger={
+            <Button type="button" variant="default" size="small">
+              {t('access.service.responsible.change')}
+            </Button>
+          }
+          title={t('access.service.responsible.change')}
+          description={t('access.service.responsible.change.body')}
+          actionLabel={t('access.service.responsible.change.action')}
+          onOpenChange={(open) => {
+            if (!open) reset()
+          }}
+          onConfirm={async () => {
+            line.clear()
+            if (person === '') {
+              throw new ActionFailed('VALIDATION_FAILED', t('access.service.responsible.choose'))
+            }
+            try {
+              await action.run(
+                () =>
+                  action.client.operation('changeServiceAccountResponsible', {
+                    params: { identityId: account.id },
+                    body: { responsibleIdentityId: person, ...reasonBody(reason) },
+                  }),
+                accessKeys.serviceAccounts,
+              )
+            } catch (error) {
+              throw responsibleFailed(error)
+            }
+            reset()
+            line.say(t('access.service.responsible.changed'))
+          }}
+        >
+          <Field id={`${id}-person`} label={t('access.service.responsible')}>
+            <NativeSelect
+              id={`${id}-person`}
+              value={person}
+              options={[{ value: '', label: t('people.leaving.choose') }, ...successors.options]}
+              onChange={(event) => setPerson(event.target.value)}
+            />
+          </Field>
+          {successors.gap === undefined ? null : (
+            <p role="status" className="m-0 text-sm text-foreground-light" data-people-gap>
+              {successors.gap}
+            </p>
+          )}
+          <ReasonField id={`${id}-reason`} value={reason} onChange={setReason} maxLength={1000} />
+        </ConfirmDialog>
+      }
+    />
   )
 }

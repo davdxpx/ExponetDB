@@ -194,7 +194,7 @@ later without changes).
 | `MIGRATION_LOCK_TIMEOUT` | 409 | no | Advisory lock or `lock_timeout` hit; nothing applied; the plan is consumed, so retrying means re-planning. |
 | `MIGRATION_EXECUTION_FAILED` | 422 | no | SQL error; `details.sqlstate`, `details.statementIndex`, `details.position`; apply outcome in `details.applyOutcome`. |
 | `MIGRATION_REQUIREMENT_UNMET` | 409 | no | PostgreSQL version or extension requirement not met. |
-| `MIGRATION_INCOMPLETE` | 409 | no | A non-transactional migration stopped part-way (`details.migrationId`); every further schema plan on the target is refused until `migration.resume` or a cleanup resolves it ([failure-and-recovery.md §2](../04-migrations/failure-and-recovery.md#2-non-transactional-migrations)). |
+| `MIGRATION_INCOMPLETE` | 409 | no | A non-transactional migration stopped part-way (`details.migrationId`); every further schema plan on the target is refused until `migration.resume` completes it or `migration.give_up` ends it ([failure-and-recovery.md §2](../04-migrations/failure-and-recovery.md#2-non-transactional-migrations)). |
 | `MIGRATION_REVERTED` | 409 | no | The id was rolled back on this target; it is neither applied nor verified there again. A fix is a new migration. |
 | `MIGRATION_ROLLBACK_BLOCKED` | 409 | no | `details.reason`: `dependents_applied` (an applied migration depends on it), `not_latest` (later migrations are applied; roll them back first), `no_down_sql` (no stored revision of the applied checksum has `down.sql`). |
 | `VERIFICATION_FAILED` | 200 in operation / 409 on sync calls | no | Verification ran and failed; `details.checks[]`. For `backup.catalog.refresh` `details.reason` instead: why a repository's list was not read, or not completely ([`backups`, §3](../09-backups-and-restore/architecture.md#3-catalog)). A migration the pre-commit gate (L0) rolled back shows the gate's counts and first failing object as `gate` on the operation's `migrations[]` entry ([`verification.md` §2](../04-migrations/verification.md#l0-pre-commit-structural-gate-transactional-bundles-only)). |
@@ -251,6 +251,8 @@ later without changes).
 | `BINDING_EXISTS` | 409 | no | A role binding plan names a role the identity already holds at that scope (Wave 3A). |
 | `LAST_FACTOR` | 409 | no | The last passkey cannot be removed without a replacement (Wave 3A). |
 | `OWNER_INVARIANT` | 409 | no | The change would leave no active owner (Wave 3A). |
+| `RESPONSIBILITIES_OPEN` | 409 | no | A person cannot be disabled or erased while service accounts they are responsible for, or keys and grants they set up, have no choice; or a client with a key of somebody who left would get a new grant or be approved again; `details` counts all of them and names at most 64 of each ([identity.md §5](../08-auth-and-security/identity.md#5-service-accounts)). |
+| `RESPONSIBLE_NOT_ELIGIBLE` | 409 | no | The person named for a service account is not active, is the one who gives it up, or lacks a permission of the account's roles; `details.reason`, `details.permissions`. |
 
 ### Targets, clusters, nodes
 

@@ -189,7 +189,7 @@ export const errorCodeMessages = {
   'errorCode.RECOVERY_REQUIRED':
     'This session was opened with a recovery code. Set up a new passkey and authenticator first.',
   'errorCode.REGISTRY_CONFLICT':
-    'The registry does not allow this change in its current state: the name, path or address is taken, or an object is in the wrong state.',
+    'This is not possible in the current state; the reason in the details says why (for example a name, path or address that is taken, or an object in the wrong state).',
   'errorCode.RESTORE_FAILED': 'The restore failed.',
   'errorCode.RESTORE_SOURCE_INVALID':
     'The backup is missing or incomplete, or the WAL range does not cover the requested point in time.',
@@ -198,6 +198,9 @@ export const errorCodeMessages = {
   'errorCode.SAMPLE_STALE':
     'The diagnostics are older than the freshness threshold and a live read failed.',
   'errorCode.SCHEMA_FINGERPRINT_MISMATCH': 'The schema fingerprint differs from the expectation.',
+  'errorCode.RESPONSIBILITIES_OPEN':
+    'Somebody who leaves or has left is responsible for service accounts, or set up keys, that would go on without them. Nothing was changed.',
+  'errorCode.RESPONSIBLE_NOT_ELIGIBLE': 'This person cannot take over the service account.',
   'errorCode.SCOPE_NOT_DELEGABLE':
     'A scope cannot be delegated: the identity does not hold its permission, or the client may never receive it.',
   'errorCode.SECRET_KEY_UNAVAILABLE':

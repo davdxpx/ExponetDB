@@ -53,13 +53,14 @@
             "$ref": "#/components/schemas/RoleBinding"
           },
           "flags": {
-            "description": "Why a reviewer should look: no end, the global scope, the owner role, a machine identity.",
+            "description": "Why a reviewer should look: no end, the global scope, the owner role, a machine identity, a machine identity whose responsible person is no longer active (additive).",
             "items": {
               "enum": [
                 "no_end",
                 "global_scope",
                 "owner_role",
-                "service_account"
+                "service_account",
+                "no_responsible_person"
               ],
               "type": "string"
             },
@@ -1009,6 +1010,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -1075,6 +1077,7 @@
               "access.identity.invite",
               "access.invitation.reissue",
               "access.identity.disable",
+              "access.identity.responsibilities.get",
               "access.identity.enable",
               "access.identity.erase",
               "access.role_binding.create.plan",
@@ -1154,6 +1157,7 @@
               "service_account.list",
               "service_account.get",
               "service_account.create",
+              "service_account.responsible.change",
               "service_account.client.register",
               "service_account.client.keys.replace",
               "service_account.grant.create",
@@ -5315,6 +5319,35 @@
                 "type": "null"
               }
             ]
+          },
+          "recoverable": {
+            "anyOf": [
+              {
+                "properties": {
+                  "from": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Times a recovery can reach, also where nothing counts as protection."
           },
           "state": {
             "$ref": "#/components/schemas/BackupRepositoryState"
@@ -12458,6 +12491,12 @@
       "InstallationHealth": {
         "description": "Control Plane health; distinct from target health (C-29).",
         "properties": {
+          "accountsLeftBehind": {
+            "description": "Active service accounts whose responsible person is no longer active, or with a live key or grant of a person who left that nobody decided to keep (additive). They keep working until a person decides; the state above does not include them.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "components": {
             "items": {
               "$ref": "#/components/schemas/InstallationComponent"
@@ -14378,6 +14417,10 @@
           "cleanup": {
             "description": "Plan a cleanup of the failed statement’s leftovers (an invalid concurrent index) before continuing.",
             "type": "boolean"
+          },
+          "giveUp": {
+            "description": "Plan giving the migration up instead (migration.give_up): it stays not applied, an invalid index that the stopped statement made is dropped (cleanup: false keeps it), what finished stays, and the target takes migrations again. Not with cleanup: true or a break-glass grant.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -14514,7 +14557,7 @@
             "type": "array"
           },
           "incompleteNontransactional": {
-            "description": "Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.",
+            "description": "Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.",
             "items": {
               "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
@@ -14564,6 +14607,34 @@
                   "description": "Apply checksum sha256:c1:<hex>.",
                   "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                   "type": "string"
+                },
+                "givenUp": {
+                  "description": "It stopped part-way here and was given up: not applied, what had finished stays. It can be planned again (from its first statement); revised or discarded only if no other target has it applied.",
+                  "properties": {
+                    "at": {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    "operationId": {
+                      "anyOf": [
+                        {
+                          "description": "op_ id (ULID).",
+                          "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "operationId"
+                  ],
+                  "type": "object"
                 },
                 "migrationId": {
                   "description": "Migration ULID.",
@@ -17993,6 +18064,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -18059,6 +18131,7 @@
               "access.identity.invite",
               "access.invitation.reissue",
               "access.identity.disable",
+              "access.identity.responsibilities.get",
               "access.identity.enable",
               "access.identity.erase",
               "access.role_binding.create.plan",
@@ -18138,6 +18211,7 @@
               "service_account.list",
               "service_account.get",
               "service_account.create",
+              "service_account.responsible.change",
               "service_account.client.register",
               "service_account.client.keys.replace",
               "service_account.grant.create",
@@ -19075,6 +19149,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -19141,6 +19216,7 @@
               "access.identity.invite",
               "access.invitation.reissue",
               "access.identity.disable",
+              "access.identity.responsibilities.get",
               "access.identity.enable",
               "access.identity.erase",
               "access.role_binding.create.plan",
@@ -19220,6 +19296,7 @@
               "service_account.list",
               "service_account.get",
               "service_account.create",
+              "service_account.responsible.change",
               "service_account.client.register",
               "service_account.client.keys.replace",
               "service_account.grant.create",
@@ -20354,6 +20431,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -20420,6 +20498,7 @@
               "access.identity.invite",
               "access.invitation.reissue",
               "access.identity.disable",
+              "access.identity.responsibilities.get",
               "access.identity.enable",
               "access.identity.erase",
               "access.role_binding.create.plan",
@@ -20499,6 +20578,7 @@
               "service_account.list",
               "service_account.get",
               "service_account.create",
+              "service_account.responsible.change",
               "service_account.client.register",
               "service_account.client.keys.replace",
               "service_account.grant.create",
@@ -20889,6 +20969,7 @@
                     "migration.baseline",
                     "migration.import.replay",
                     "migration.resume",
+                    "migration.give_up",
                     "migration.rebaseline",
                     "ledger.reconcile",
                     "drift.accept",
@@ -20955,6 +21036,7 @@
                     "access.identity.invite",
                     "access.invitation.reissue",
                     "access.identity.disable",
+                    "access.identity.responsibilities.get",
                     "access.identity.enable",
                     "access.identity.erase",
                     "access.role_binding.create.plan",
@@ -21034,6 +21116,7 @@
                     "service_account.list",
                     "service_account.get",
                     "service_account.create",
+                    "service_account.responsible.change",
                     "service_account.client.register",
                     "service_account.client.keys.replace",
                     "service_account.grant.create",
@@ -21371,6 +21454,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -21437,6 +21521,7 @@
               "access.identity.invite",
               "access.invitation.reissue",
               "access.identity.disable",
+              "access.identity.responsibilities.get",
               "access.identity.enable",
               "access.identity.erase",
               "access.role_binding.create.plan",
@@ -21516,6 +21601,7 @@
               "service_account.list",
               "service_account.get",
               "service_account.create",
+              "service_account.responsible.change",
               "service_account.client.register",
               "service_account.client.keys.replace",
               "service_account.grant.create",
@@ -21952,6 +22038,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -22018,6 +22105,7 @@
               "access.identity.invite",
               "access.invitation.reissue",
               "access.identity.disable",
+              "access.identity.responsibilities.get",
               "access.identity.enable",
               "access.identity.erase",
               "access.role_binding.create.plan",
@@ -22097,6 +22185,7 @@
               "service_account.list",
               "service_account.get",
               "service_account.create",
+              "service_account.responsible.change",
               "service_account.client.register",
               "service_account.client.keys.replace",
               "service_account.grant.create",
@@ -22730,6 +22819,8 @@
               "BINDING_EXISTS",
               "LAST_FACTOR",
               "OWNER_INVARIANT",
+              "RESPONSIBILITIES_OPEN",
+              "RESPONSIBLE_NOT_ELIGIBLE",
               "TARGET_NOT_FOUND",
               "TARGET_SUSPENDED",
               "TARGET_OBSERVED_ONLY",
@@ -24169,6 +24260,188 @@
           "none"
         ],
         "type": "string"
+      },
+      "Responsibilities": {
+        "properties": {
+          "credentials": {
+            "description": "Every live API key, machine grant and client key the person set up, on any active service account; without those kept on purpose after they left.",
+            "items": {
+              "properties": {
+                "expiresAt": {
+                  "anyOf": [
+                    {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Null for client keys."
+                },
+                "id": {
+                  "anyOf": [
+                    {
+                      "description": "key_ id (ULID).",
+                      "pattern": "^key_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                      "type": "string"
+                    },
+                    {
+                      "description": "grt_ id (ULID).",
+                      "pattern": "^grt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                      "type": "string"
+                    },
+                    {
+                      "description": "cli_ id (ULID).",
+                      "pattern": "^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "kind": {
+                  "description": "`client_keys`: public keys the person registered for the client of the account, with or without a grant; whoever holds the private key can use the next grant too.",
+                  "enum": [
+                    "api_key",
+                    "machine_grant",
+                    "client_keys"
+                  ],
+                  "type": "string"
+                },
+                "label": {
+                  "anyOf": [
+                    {
+                      "description": "Label of the key.",
+                      "maxLength": 64,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "serviceAccountId": {
+                  "description": "idn_ id (ULID).",
+                  "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                "serviceAccountLabel": {
+                  "description": "Pseudonymous label used in audit events.",
+                  "pattern": "^(?:human|service) #[1-9][0-9]{0,9}$",
+                  "type": "string"
+                },
+                "serviceAccountName": {
+                  "anyOf": [
+                    {
+                      "description": "Name of the service account.",
+                      "maxLength": 128,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "label",
+                "serviceAccountId",
+                "serviceAccountLabel",
+                "serviceAccountName",
+                "expiresAt"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "identityId": {
+            "description": "idn_ id (ULID).",
+            "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "observedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "serviceAccounts": {
+            "description": "Every active service account the person is responsible for.",
+            "items": {
+              "properties": {
+                "activeGrants": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "activeKeys": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "displayName": {
+                  "anyOf": [
+                    {
+                      "description": "Display name of the service account.",
+                      "maxLength": 128,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "description": "idn_ id (ULID).",
+                  "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "Pseudonymous label used in audit events.",
+                  "pattern": "^(?:human|service) #[1-9][0-9]{0,9}$",
+                  "type": "string"
+                },
+                "lastUsedAt": {
+                  "anyOf": [
+                    {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Last use of one of its API keys (coarse); grants record none here."
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "displayName",
+                "activeKeys",
+                "activeGrants",
+                "lastUsedAt"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "identityId",
+          "serviceAccounts",
+          "credentials",
+          "observedAt"
+        ],
+        "type": "object"
       },
       "Restore": {
         "properties": {
@@ -27398,8 +27671,24 @@
             "type": "string"
           },
           "responsibleIdentityId": {
-            "description": "idn_ id (ULID).",
+            "description": "The person responsible for the account now.",
             "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "responsibleSince": {
+            "description": "Since when this person is responsible (additive).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "responsibleState": {
+            "description": "State of the responsible person (additive). An active account whose person is not active needs another one: `POST /service-accounts/{identityId}/responsible`.",
+            "enum": [
+              "invited",
+              "active",
+              "disabled",
+              "erased"
+            ],
             "type": "string"
           },
           "state": {
@@ -27410,6 +27699,15 @@
               "erased"
             ],
             "type": "string"
+          },
+          "undecidedCredentialsOf": {
+            "description": "People who are no longer active and set up a key, client key or grant of this account that still works, without a decision to keep it (additive).",
+            "items": {
+              "description": "idn_ id (ULID).",
+              "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -27443,6 +27741,25 @@
         },
         "required": [
           "displayName"
+        ],
+        "type": "object"
+      },
+      "ServiceAccountResponsibleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why; recorded in the audit, permanent.",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "responsibleIdentityId": {
+            "description": "Another active person, who holds every permission of the account's roles in the same scope.",
+            "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "responsibleIdentityId"
         ],
         "type": "object"
       },
@@ -38358,11 +38675,110 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "credentials": {
+                    "description": "One choice for each live API key, machine grant or client (its public keys they registered) the person set up on an account that goes on (additive): they may have a copy of the secret. `keep` is recorded, also in the audit. Ending client keys removes them; a client without a key left is disabled.",
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "action": {
+                          "enum": [
+                            "end",
+                            "keep"
+                          ],
+                          "type": "string"
+                        },
+                        "id": {
+                          "anyOf": [
+                            {
+                              "description": "key_ id (ULID).",
+                              "pattern": "^key_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                              "type": "string"
+                            },
+                            {
+                              "description": "grt_ id (ULID).",
+                              "pattern": "^grt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                              "type": "string"
+                            },
+                            {
+                              "description": "cli_ id (ULID).",
+                              "pattern": "^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                              "type": "string"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "action"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 1000,
+                    "type": "array"
+                  },
+                  "endEverything": {
+                    "const": true,
+                    "description": "The one step for a stolen account (additive): disables the person and ends every service account they are responsible for and every key, client key and grant they set up. Needs no list, may be repeated, and never comes with single choices.",
+                    "type": "boolean"
+                  },
                   "reason": {
                     "description": "Why; recorded in the audit, permanent.",
                     "maxLength": 1000,
                     "type": "string",
                     "x-untrusted": true
+                  },
+                  "serviceAccounts": {
+                    "description": "One choice for each active service account the person is responsible for (additive): `end` disables the account with its keys and grants, `transfer` names another responsible person. A missing choice refuses the request with RESPONSIBILITIES_OPEN.",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "action": {
+                              "const": "end",
+                              "type": "string"
+                            },
+                            "serviceAccountId": {
+                              "description": "idn_ id (ULID).",
+                              "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "serviceAccountId",
+                            "action"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "action": {
+                              "const": "transfer",
+                              "type": "string"
+                            },
+                            "responsibleIdentityId": {
+                              "description": "idn_ id (ULID).",
+                              "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                              "type": "string"
+                            },
+                            "serviceAccountId": {
+                              "description": "idn_ id (ULID).",
+                              "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "serviceAccountId",
+                            "action",
+                            "responsibleIdentityId"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "maxItems": 1000,
+                    "type": "array"
                   }
                 },
                 "type": "object"
@@ -38396,7 +38812,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CONFLICT, OWNER_INVARIANT."
+            "description": "Error codes: CONFLICT, IDENTITY_STATE_INVALID, OWNER_INVARIANT, RESPONSIBILITIES_OPEN, RESPONSIBLE_NOT_ELIGIBLE."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -38436,6 +38852,7 @@
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",
           "GRANT_REVOKED",
+          "IDENTITY_STATE_INVALID",
           "INSUFFICIENT_SCOPE",
           "INTERNAL",
           "NOT_FOUND",
@@ -38444,6 +38861,8 @@
           "POLICY_DENIED",
           "RATE_LIMITED",
           "REAUTH_REQUIRED",
+          "RESPONSIBILITIES_OPEN",
+          "RESPONSIBLE_NOT_ELIGIBLE",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
@@ -38503,7 +38922,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CONFLICT."
+            "description": "Error codes: CONFLICT, RESPONSIBLE_NOT_ELIGIBLE."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -38549,6 +38968,7 @@
           "NOT_FOUND",
           "PERMISSION_DENIED",
           "RATE_LIMITED",
+          "RESPONSIBLE_NOT_ELIGIBLE",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
@@ -38608,7 +39028,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CONFLICT."
+            "description": "Error codes: CONFLICT, RESPONSIBILITIES_OPEN."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -38654,6 +39074,7 @@
           "NOT_FOUND",
           "PERMISSION_DENIED",
           "RATE_LIMITED",
+          "RESPONSIBILITIES_OPEN",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
@@ -38759,6 +39180,92 @@
           "PERMISSION_DENIED",
           "RATE_LIMITED",
           "REAUTH_REQUIRED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "3A"
+      }
+    },
+    "/identities/{identityId}/responsibilities": {
+      "get": {
+        "operationId": "getIdentityResponsibilities",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identityId",
+            "required": true,
+            "schema": {
+              "description": "idn_ id (ULID).",
+              "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Responsibilities"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "access.read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "What a person would leave behind: the service accounts they are responsible for and the live keys and grants they set up.",
+        "tags": [
+          "identities"
+        ],
+        "x-exponetdb-action": "access.identity.responsibilities.get",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
@@ -41936,7 +42443,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CONFLICT, PLAN_STALE."
+            "description": "Error codes: CONFLICT, IDENTITY_STATE_INVALID, PLAN_STALE, RESPONSIBILITIES_OPEN."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -41976,6 +42483,7 @@
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",
           "GRANT_REVOKED",
+          "IDENTITY_STATE_INVALID",
           "INSUFFICIENT_SCOPE",
           "INTERNAL",
           "NOT_FOUND",
@@ -41983,6 +42491,7 @@
           "PLAN_STALE",
           "RATE_LIMITED",
           "REAUTH_REQUIRED",
+          "RESPONSIBILITIES_OPEN",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
@@ -47671,6 +48180,18 @@
         "parameters": [
           {
             "in": "query",
+            "name": "leftBehind",
+            "required": false,
+            "schema": {
+              "description": "`only`: active accounts whose responsible person is no longer active, or with a live key or grant of a person who left that nobody decided to keep (additive).",
+              "enum": [
+                "only"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -47815,6 +48336,10 @@
             "$ref": "#/components/responses/Problem",
             "description": "Error codes: NOT_FOUND."
           },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: IDENTITY_STATE_INVALID."
+          },
           "422": {
             "$ref": "#/components/responses/Problem",
             "description": "Error codes: VALIDATION_FAILED."
@@ -47852,6 +48377,7 @@
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",
           "GRANT_REVOKED",
+          "IDENTITY_STATE_INVALID",
           "INSUFFICIENT_SCOPE",
           "INTERNAL",
           "NOT_FOUND",
@@ -48115,7 +48641,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: IDENTITY_STATE_INVALID."
+            "description": "Error codes: IDENTITY_STATE_INVALID, RESPONSIBILITIES_OPEN."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -48163,6 +48689,7 @@
           "PRODUCTION_CONFIRMATION_REQUIRED",
           "RATE_LIMITED",
           "REAUTH_REQUIRED",
+          "RESPONSIBILITIES_OPEN",
           "SCOPE_NOT_DELEGABLE",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
@@ -48371,6 +48898,110 @@
           "PERMISSION_DENIED",
           "RATE_LIMITED",
           "REAUTH_REQUIRED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "3B"
+      }
+    },
+    "/service-accounts/{identityId}/responsible": {
+      "post": {
+        "operationId": "changeServiceAccountResponsible",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identityId",
+            "required": true,
+            "schema": {
+              "description": "idn_ id (ULID).",
+              "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceAccountResponsibleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccount"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, REAUTH_REQUIRED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: IDENTITY_STATE_INVALID, RESPONSIBLE_NOT_ELIGIBLE."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "access.manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Name another person responsible for a service account (inline plan, re-authentication).",
+        "tags": [
+          "service-accounts"
+        ],
+        "x-exponetdb-action": "service_account.responsible.change",
+        "x-exponetdb-action-class": "low",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "IDENTITY_STATE_INVALID",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "REAUTH_REQUIRED",
+          "RESPONSIBLE_NOT_ELIGIBLE",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
@@ -52055,7 +52686,7 @@
             "session": []
           }
         ],
-        "summary": "Plan resuming a non-transactional bundle that stopped part-way (migration.resume), bound to its event log and partial state.",
+        "summary": "Plan resuming a non-transactional bundle that stopped part-way (migration.resume), or giving it up (migration.give_up, `giveUp`), bound to its event log and partial state.",
         "tags": [
           "targets"
         ],

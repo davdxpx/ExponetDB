@@ -103,7 +103,7 @@ phases as applicable):
 
 | Domain | Actions |
 |---|---|
-| Migrations | `migration.planned`, `migration.plan_denied`, `migration.apply` (per migration), `migration.verification` (per run), `migration.failed`, `migration.rollback`, `migration.baseline`, `migration.verify_revision`, `ledger.reconcile`, `ledger.mirror_healed`, `ledger.divergence.detected`, `ledger.divergence.cleared`, `ledger.hotfix_without_evidence.detected`, `ledger.hotfix_without_evidence.cleared` (the worker, E16), `ledger.applied_not_in_source.detected`, `ledger.applied_not_in_source.cleared` (the caller of the plan, E18; Wave 10 W10-3) |
+| Migrations | `migration.planned`, `migration.plan_denied`, `migration.apply` (per migration), `migration.verification` (per run), `migration.failed`, `migration.rollback`, `migration.given_up`, `migration.baseline`, `migration.verify_revision`, `ledger.reconcile`, `ledger.mirror_healed`, `ledger.divergence.detected`, `ledger.divergence.cleared`, `ledger.hotfix_without_evidence.detected`, `ledger.hotfix_without_evidence.cleared` (the worker, E16), `ledger.applied_not_in_source.detected`, `ledger.applied_not_in_source.cleared` (the caller of the plan, E18; Wave 10 W10-3) |
 | Plans / approvals | `plan.created`, `plan.invalidated`, `plan.withdrawn`, `plan.expired`, `approval.granted`, `approval.rejected`, `operation.accepted`, `operation.state_changed` (every transition, Wave 2: completion, reconciliation and failures are transitions), `operation.force_release` |
 | Break-glass | `breakglass.activated` (reason by SHA-256 and length only, BG-5), `breakglass.activation_refused`, `breakglass.used`, `breakglass.revoked` (person or system), `breakglass.expired`, `breakglass.escalated`, `breakglass.review_overdue`, `breakglass.reviewed`, `notification.acknowledged`, `notification.delivery_abandoned`, `notify.channel.create`, `notify.channel.change` (maturation BG, 2026-12) |
 | Connections | `connections.cancel`, `connections.terminate` |
@@ -158,6 +158,13 @@ existing members) **Who did what to whom in access changes.**
   `serviceAccountLabel`), the key's `label` and its `scopes`, `tiers`,
   `targets` and `lifetimeDays`; `api_key.revoked` names the key, the
   account and the label.
+- **[DECIDED]** (2026-12-23) When a person is disabled, one event each says what
+  became of what they left behind, beside `access.identity.disable`:
+  `service_account.responsible_changed` (account, `fromIdentityId`,
+  `toIdentityId`), `service_account.ended` (account, keys and grants ended),
+  `service_account.credential_ended` and `service_account.credential_kept`
+  (`credentialId`, `kind`, account, `setUpByIdentityId`). A kept credential is
+  recorded because somebody decided to keep it. Never a secret.
 - **A changed rule for an existing action** (REV-ACC R-4): before this change
   the completion events of these access kinds named `system:worker` as actor;
   from the ACC change on they name the applier. Consumers that count human

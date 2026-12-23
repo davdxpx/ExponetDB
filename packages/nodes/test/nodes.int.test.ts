@@ -43,6 +43,7 @@ import {
   createEnrollmentToken,
   createJob,
   type GatewayPki,
+  gatewayIdentityDue,
   getNode,
   initPki,
   jobEvidence,
@@ -260,6 +261,17 @@ describe('node agent control plane (control-plane.md)', () => {
     expect(leaf?.checkHost(SERVER_NAME)).toBe(SERVER_NAME)
     expect(keyFingerprint(new Uint8Array(root?.raw ?? []))).toBe(rootFingerprint)
     expect(identity.notAfter.getTime() - Date.now()).toBeLessThanOrEqual(72 * 3_600_000)
+  })
+
+  it('replaces the gateway identity after a day, and one that is not valid yet at once', () => {
+    const now = Date.now()
+    const identity = mintGatewayIdentity(pki, { nowMs: () => now })
+    const hour = 3_600_000
+    expect(gatewayIdentityDue(identity, now)).toBe(false)
+    expect(gatewayIdentityDue(identity, now + 23 * hour)).toBe(false)
+    expect(gatewayIdentityDue(identity, now + 24 * hour)).toBe(true)
+    // Minted while the clock was an hour ahead, then the clock was put right.
+    expect(gatewayIdentityDue(identity, now - hour)).toBe(true)
   })
 
   it('reveals a token once, to its identity only, and enrolls a node whose proofs hold', async () => {

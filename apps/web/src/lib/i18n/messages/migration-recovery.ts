@@ -27,6 +27,18 @@ export const migrationRecoveryMessages = {
     'The non-transactional migration stopped part-way. The plan continues from its recorded progress; its review page shows what runs.',
   'migrationRecovery.resume.cleanup':
     'Clean up what the failed statement left behind (an invalid concurrent index) before continuing.',
+  'migrationRecovery.giveUp': 'Give up {migration}',
+  'migrationRecovery.giveUp.title': 'Plan giving the migration up',
+  'migrationRecovery.giveUp.body':
+    'For a migration that shall not be completed. It stays not applied and the target takes migrations again.',
+  'migrationRecovery.giveUp.stays':
+    'What its finished statements changed stays; nothing is undone.',
+  'migrationRecovery.giveUp.dropped':
+    'Only an invalid index that the stopped statement left is dropped.',
+  'migrationRecovery.giveUp.keep':
+    'Leave that index where it is, for example when it cannot be dropped now. Drop it with your next migration: until then the verification of every migration fails.',
+  'migrationRecovery.giveUp.next':
+    'The plan names both before anything happens. Afterwards the same migration can be planned again; if it is applied nowhere else, it can also be revised or discarded.',
   'migrationRecovery.reconcile': 'Plan ledger reconciliation',
   'migrationRecovery.reconcile.title': 'Plan a ledger reconciliation',
   'migrationRecovery.reconcile.body':
