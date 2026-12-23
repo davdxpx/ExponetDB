@@ -2,6 +2,7 @@ import type { ControlStore, Tx } from '@exponetdb/control-store'
 import type { Clock } from '@exponetdb/kernel'
 import type { Snapshot } from '@exponetdb/postgres'
 import type { Connector, Keyring } from '@exponetdb/registry'
+import type { PieceHost } from './piece-runner.ts'
 import type { ManagedScope } from './target.ts'
 
 /** What the migration kinds need from the worker. */
@@ -26,6 +27,8 @@ export interface MigrationKindDeps {
    * from diagnostics). Never changes an operation's outcome.
    */
   readonly expected?: ExpectedSchema
+  /** Shorter slices and smaller pieces of a data change in pieces, for the tests. */
+  readonly pace?: PieceHost['pace']
 }
 
 export interface ExpectedSchema {

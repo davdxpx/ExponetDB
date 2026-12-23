@@ -529,6 +529,7 @@ export class MigrationApplyKind implements OperationKind {
     const { store } = this.#deps
     return {
       slice: ctx.slice,
+      ...(this.#deps.pace === undefined ? {} : { pace: this.#deps.pace }),
       ending: () => ctx.signal.aborted || ctx.stopping?.() === true,
       observer: async () =>
         (await this.#deps.connector.forTarget(target, 'observer', `pieces/${ctx.operationId}`))
