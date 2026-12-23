@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
  * Static analysis for the catalog chunks (`src/lib/i18n/chunks.ts`): which message keys each
  * route can show. A route shows what the modules reachable from its own route file and from
  * the route files of its layouts (`__root`, `_app`, `_session`, the target layout) render;
- * reachability follows every relative `import`, `export … from` and `import()`. A module uses
+ * reachability follows every relative `import`, `export … from` and `import()`, except an
+ * `import type` or `export type`, which vanishes in the build. A module uses
  * a key when its text holds the key as a string literal (a `t('…')` call, a map of keys) or a
  * template literal that starts with a key's prefix (`refusal.reason.${…}`), which counts every
  * key with that prefix. The analysis over-approximates on purpose: a route may load more than
@@ -19,6 +20,13 @@ const ROUTES = resolve(SRC, 'routes')
 
 const IMPORT =
   /(?:import|export)\s[^'"]*?from\s*'(\.[^']+)'|import\(\s*'(\.[^']+)'\s*\)|^import\s+'(\.[^']+)'/gm
+/**
+ * A statement of types only. Not `import { type A } from`: with `verbatimModuleSyntax` the build
+ * keeps that one as `import {} from`, so its module is still loaded.
+ */
+const TYPE_ONLY = /^(?:import|export)\s+type\s+(?!from\s*')[\w$*{]/
+/** A match may begin at an earlier `export type A = …` without a `from`; the last one counts. */
+const statementOf = (match: string): string => match.split(/^(?=(?:import|export)\s)/m).at(-1) ?? ''
 const LITERAL = /'([a-zA-Z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9_]+)+)'/g
 const TEMPLATE_PREFIX = /`([a-zA-Z][a-zA-Z0-9]*\.(?:[a-zA-Z0-9_]+\.)*)\$\{/g
 
@@ -32,12 +40,18 @@ function textOf(file: string): string {
   return text
 }
 
+/** The relative module specifiers a source text loads when it runs. */
+export function loadedSpecifiers(text: string): string[] {
+  return [...text.matchAll(IMPORT)]
+    .filter((match) => !TYPE_ONLY.test(statementOf(match[0])))
+    .map((match) => match[1] ?? match[2] ?? match[3])
+    .filter((spec) => spec !== undefined)
+}
+
 /** The relative imports of a module, resolved to files under `src` (messages are left out). */
 export function importsOf(file: string): string[] {
   const out: string[] = []
-  for (const match of textOf(file).matchAll(IMPORT)) {
-    const spec = match[1] ?? match[2] ?? match[3]
-    if (spec === undefined) continue
+  for (const spec of loadedSpecifiers(textOf(file))) {
     const target = resolve(dirname(file), spec)
     // The catalog itself is data, not a renderer of keys.
     if (target.includes('/lib/i18n/messages/') || target.endsWith('/lib/i18n/en.ts')) continue
