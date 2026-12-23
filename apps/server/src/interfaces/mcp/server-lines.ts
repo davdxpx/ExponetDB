@@ -248,10 +248,11 @@ function planLines(value: Json, id: string): string[] {
   const decision = value['decision']
   const path = token(record(value['subject'])['targetPath'], PATH)
   const expires = token(value['expiresAt'], TIME)
+  const operation = state === 'consumed' ? ident(value['operationId']) : undefined
   // The class an agent never applies (HUMAN_APPLY_REQUIRED).
   const critical = value['class'] === 'critical'
   const lines = [
-    `Plan ${id} (${String(value['kind'])}): decision ${String(decision)}, state ${state}, plan hash ${String(value['planHash'])}.${path === undefined ? '' : ` Target ${path}.`}${decision === 'deny' ? ' The policy denies it; it cannot be applied.' : state === 'active' && critical ? ' It is critical: a person applies it in the Web App, you cannot.' : state === 'active' ? ` Apply it with plan_apply${expires === undefined ? '' : ` before ${expires}`}.` : ` It is ${state} and can no longer be applied.`}`,
+    `Plan ${id} (${String(value['kind'])}): decision ${String(decision)}, state ${state}, plan hash ${String(value['planHash'])}.${path === undefined ? '' : ` Target ${path}.`}${decision === 'deny' ? ' The policy denies it; it cannot be applied.' : state === 'active' && critical ? ' It is critical: a person applies it in the Web App, you cannot.' : state === 'active' ? ` Apply it with plan_apply${expires === undefined ? '' : ` before ${expires}`}.` : operation === undefined ? ` It is ${state} and can no longer be applied.` : ` It was accepted as operation ${operation}: read that with operation_get before you plan again; it says whether the change ran and what comes next.`}`,
   ]
   // Maturation AGT (UXT-5 F2): a denied plan is a result, not a refusal; its blockers go on top.
   // Rule ids and requirement kinds are catalog values, never database or caller text.
