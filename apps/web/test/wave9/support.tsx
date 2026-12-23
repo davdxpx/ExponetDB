@@ -1,11 +1,11 @@
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { configure, render } from '@testing-library/react'
 import { vi } from 'vitest'
 import { AppProviders } from '../../src/app/providers.tsx'
+import { createAppRouter } from '../../src/app/router.ts'
 import { createReauthBridge } from '../../src/features/reauth/reauth.tsx'
 import { ApiClient, type ResponseOf } from '../../src/lib/api/client.ts'
 import { createQueryClient } from '../../src/lib/query/client.ts'
-import { routeTree } from '../../src/routeTree.gen.ts'
 import { answer, type FailureSpec, NOW_ISO, project, World } from '../target/support.tsx'
 
 export { NOW_ISO, project }
@@ -36,6 +36,7 @@ export const TARGET = 'shop/platform/staging'
 
 export type QueryStats = ResponseOf<'getQueryStats'>
 export type TableStats = ResponseOf<'getTableStats'>
+export type StatementHistory = ResponseOf<'getStatementHistory'>
 export type AdvisorRun = ResponseOf<'runAdvisors'>
 export type Catalog = ResponseOf<'listClusterBackups'>
 export type Protection = Catalog['protection']
@@ -92,6 +93,69 @@ export function queryStats(over: Partial<QueryStats> = {}): QueryStats {
       resets: [],
       gaps: [],
     },
+    ...over,
+  }
+}
+
+/** Three intervals of 2 hours: measured, nothing recorded, no sample. */
+export function statementHistory(over: Partial<StatementHistory> = {}): StatementHistory {
+  const start = Math.floor(Date.now() / 7_200_000) * 7_200_000 - 2 * 7_200_000
+  const at = (i: number) => new Date(start + i * 7_200_000).toISOString()
+  const none = {
+    calls: null,
+    totalTimeMs: null,
+    meanTimeMs: null,
+    rows: null,
+    sharedBlocksHit: null,
+    sharedBlocksRead: null,
+  }
+  return {
+    targetId: 'tgt_00000000000000000000000002',
+    queryId: '-4711',
+    digest: `sha256:${'cd'.repeat(32)}`,
+    normalizedText: 'select * from orders where id = $1',
+    textRedacted: false,
+    database: 'shop',
+    roles: ['app_rw'],
+    rolesTruncated: false,
+    range: '7d',
+    window: { from: at(0), to: NOW_ISO() },
+    bucketSeconds: 7200,
+    points: [
+      {
+        from: at(0),
+        to: at(1),
+        state: 'measured',
+        calls: 1200,
+        totalTimeMs: 3400.5,
+        meanTimeMs: 2.83,
+        rows: 1200,
+        sharedBlocksHit: 9000,
+        sharedBlocksRead: 12,
+      },
+      { from: at(1), to: at(2), state: 'not_recorded', ...none },
+      { from: at(2), to: NOW_ISO(), state: 'no_sample', ...none },
+    ],
+    total: { calls: 1200, totalTimeMs: 3400.5, meanTimeMs: 2.83 },
+    regression: {
+      state: 'none',
+      meanTimeMs24h: 2.8,
+      meanTimeMs7d: 2.7,
+      factor: 1.04,
+      thresholdFactor: 2,
+      minCalls: 50,
+      migrationsBetween: 0,
+    },
+    resets: [],
+    resetsTruncated: false,
+    migrations: [
+      { migrationId: '01M4S9000000000000000000AA', name: 'orders-status', appliedAt: at(1) },
+    ],
+    migrationsState: 'listed',
+    migrationsTruncated: false,
+    sampling: { state: 'active', lastSampleAt: NOW_ISO(), lastErrorCode: null },
+    source: 'sampled',
+    observedAt: NOW_ISO(),
     ...over,
   }
 }
@@ -480,6 +544,7 @@ type Paged = (url: URL) => unknown
 
 export class Wave9World extends World {
   queryStats: QueryStats | ((url: URL) => QueryStats) | undefined
+  statementHistory: StatementHistory | undefined
   tableStats: TableStats | undefined
   advisorRun: AdvisorRun | undefined
   advisorFindings: Paged | undefined
@@ -567,6 +632,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
     /\/(query-stats|table-stats|backup-repositories|backup-policy|backup-runs|drills|restores|restore-runbook|restore-preview|sessions|locks)$/.test(
       p,
     ) ||
+    /\/query-stats\/-?\d+\/history$/.test(p) ||
     /^\/api\/v1\/clusters\/[^/]+\/(backups|findings)$/.test(p) ||
     p === '/api/v1/backups/overview' ||
     p === '/api/v1/nodes' ||
@@ -584,6 +650,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
   }
   world.requests.push(request)
   if (p.endsWith('/query-stats')) return give(world.queryStats, url)
+  if (p.endsWith('/history')) return give(world.statementHistory, url)
   if (p.endsWith('/table-stats')) return give(world.tableStats, url)
   if (p === '/api/v1/findings') return give(world.advisorFindings, url)
   if (p.endsWith('/backups')) return give(world.catalog, url)
@@ -671,10 +738,7 @@ export function mountWave9(initialPath: string, world: Wave9World) {
     cookies: () => '__Host-exdb_csrf=t',
     onSessionGone: vi.fn(),
   })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [initialPath] }),
-  })
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }))
   const queryClient = createQueryClient()
   render(
     <AppProviders

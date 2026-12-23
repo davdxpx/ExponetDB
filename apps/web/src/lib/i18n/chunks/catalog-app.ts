@@ -4,6 +4,7 @@ import { connectSheetMessages } from '../messages/connect-sheet.ts'
 import { dialogMessages } from '../messages/dialogs.ts'
 import { executionRolesMessages } from '../messages/execution-roles.ts'
 import { fleetMessages } from '../messages/fleet.ts'
+import { fleetAnswerMessages } from '../messages/fleet-answer.ts'
 import { infrastructureMessages } from '../messages/infrastructure.ts'
 import { plansMessages } from '../messages/plans.ts'
 import { projectsMessages } from '../messages/projects.ts'
@@ -18,6 +19,7 @@ export const messages = {
   ...connectSheetMessages,
   ...executionRolesMessages,
   ...fleetMessages,
+  ...fleetAnswerMessages,
   ...infrastructureMessages,
   ...refusalMessages,
   ...targetMessages,

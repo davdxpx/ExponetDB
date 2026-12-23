@@ -32,7 +32,7 @@ only; the CLI runs on Node.
 
 | Version | Where it comes from | Where you see it |
 |---|---|---|
-| CLI version (`0.6.0`) | `apps/cli/package.json`, equal to `CLI_VERSION` (the pack refuses a mismatch) | `exponetdb --version`, `BUILD.json` |
+| CLI version (`<version>`) | `apps/cli/package.json`, equal to `CLI_VERSION` (the pack refuses a mismatch) | `exponetdb --version`, `BUILD.json` |
 | Build commit | the commit packed (`EXPONETDB_BUILD_COMMIT`, else the checkout's HEAD; `-dirty` when the tree had changes) | `exponetdb --version`, `doctor` |
 | Build time | the commit's time (`SOURCE_DATE_EPOCH` overrides): the same commit packs the same bundle | `exponetdb --version` |
 | Server version | the installation answering at the origin (`GET /api/v1/installation`) | `doctor`, `whoami` |
@@ -59,7 +59,7 @@ From a clean checkout at the commit to ship:
 bun install --frozen-lockfile
 bun run --cwd apps/cli pack
 cd apps/cli/dist/artifacts
-sha256sum -c exponetdb-cli-0.6.0.tgz.sha256
+sha256sum -c exponetdb-cli-*.tgz.sha256
 ```
 
 The pack prints the artifact, its SHA-256 and the build identity as JSON.
@@ -68,7 +68,7 @@ Whoever receives the tarball checks the same checksum before installing.
 ## 5. Install
 
 ```sh
-npm install --global --offline exponetdb-cli-0.6.0.tgz
+npm install --global --offline ./exponetdb-cli-*.tgz
 exponetdb --version
 exponetdb doctor
 ```
@@ -77,7 +77,7 @@ exponetdb doctor
 Without root, install below your home directory and put its `bin` on PATH:
 
 ```sh
-npm install --global --offline --prefix ~/.local exponetdb-cli-0.6.0.tgz
+npm install --global --offline --prefix ~/.local ./exponetdb-cli-*.tgz
 export PATH="$HOME/.local/bin:$PATH"
 ```
 

@@ -45,7 +45,7 @@ import {
   RegistryError,
   type TargetRecord,
 } from '@exponetdb/registry'
-import { statementAnalysis } from './analysis.ts'
+import { droppedObjects, statementAnalysis } from './analysis.ts'
 import type { PlanContent, PlanItem } from './content.ts'
 import { type MigrationKindDeps, projectRegistry } from './deps.ts'
 import { MigrationError } from './errors.ts'
@@ -66,7 +66,7 @@ import {
   writeVerificationMirror,
 } from './records.ts'
 import { readRevision, revisionsOf } from './store.ts'
-import { assertWritable, ledgerHashOf, readTargetState } from './target.ts'
+import { assertWritable, incompleteStarts, ledgerHashOf, readTargetState } from './target.ts'
 import { verifyMigration } from './verification.ts'
 
 /**
@@ -124,11 +124,12 @@ export async function planMigrationRollback(
     `rollback-plan/${target.targetId}`,
   )
   let state: Awaited<ReturnType<typeof readTargetState>>
+  let incomplete: readonly string[]
   try {
     await loadParser(opened.session.facts.major)
-    state = await opened.session.readOnly(
-      (rtx) =>
-        readTargetState(
+    ;({ state, incomplete } = await opened.session.readOnly(
+      async (rtx) => ({
+        state: await readTargetState(
           rtx,
           {
             installationId: ctx.installationId,
@@ -139,8 +140,10 @@ export async function planMigrationRollback(
           project.scope,
           { sizes: false },
         ),
+        incomplete: await incompleteStarts(rtx),
+      }),
       { statementTimeoutMs: 60_000 },
-    )
+    ))
   } finally {
     await opened.session.close()
   }
@@ -151,6 +154,10 @@ export async function planMigrationRollback(
   const sizes = await rollbackSizes(ctx, target)
   // A standby takes no writes and a copy of the database is another database (VC-073, VC-071).
   assertWritable(state, target.placement?.databaseOid ?? null)
+  // A migration that stopped part-way comes first: it may depend on this one, or be this one.
+  if (incomplete[0] !== undefined) {
+    throw new MigrationError('MIGRATION_INCOMPLETE', { migrationId: incomplete[0] })
+  }
   const row = state.ledger.find((r) => r.migrationId === migrationId)
   if (row === undefined || row.origin !== 'exponetdb') throw new MigrationError('NOT_FOUND')
   if (row.revertedAt !== null) throw new MigrationError('MIGRATION_REVERTED', { migrationId })
@@ -570,6 +577,13 @@ export class MigrationRollbackKind implements OperationKind {
           detail: { changedBindings: ['ledger'] },
         }
       }
+      if ((await session.readOnly(incompleteStarts)).length > 0) {
+        return {
+          outcome: 'not_applied',
+          errorCode: 'PLAN_STALE',
+          detail: { changedBindings: ['event_log'] },
+        }
+      }
       // The execution role again, on this session under the lock, against what the plan bound.
       const roleChange = await executionRolesChanged(
         session,
@@ -796,13 +810,7 @@ function rollbackAnalysis(
 ) {
   const sizes = read.status === 'read' ? read.sizes : new Map<string, never>()
   const lockSeverity = worstSeverity(statements.flatMap((s) => s.locks.map((l) => l.severity)))
-  const destructive = statements
-    .flatMap((s) =>
-      s.objects
-        .filter((o) => o.action === 'drop')
-        .map((o) => `${o.kind} ${o.schema === null ? o.name : `${o.schema}.${o.name}`}`),
-    )
-    .map((d) => d.slice(0, 300))
+  const destructive = droppedObjects(statements)
   let strongest: {
     migrationId: string
     statement: number

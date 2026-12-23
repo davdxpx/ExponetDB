@@ -15,8 +15,12 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-/** A fake server: a session whose CSRF token rotates when the re-authentication succeeds. */
-function world() {
+/**
+ * A fake server: a session whose CSRF token rotates when the re-authentication succeeds, and a
+ * page that knows its person, as every page behind the session guard does. `log` leaves out the
+ * questions who is signed in.
+ */
+async function world() {
   let csrf = 'before'
   let fresh = false
   const log: string[] = []
@@ -24,7 +28,7 @@ function world() {
   const fetchFn = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const path = String(url)
     const sentCsrf = ((init?.headers ?? {}) as Record<string, string>)[CSRF_HEADER]
-    log.push(`${path} ${sentCsrf}`)
+    if (path !== '/api/v1/me') log.push(`${path} ${sentCsrf}`)
     if (path === '/slow') {
       const gate = deferred<void>()
       pending.push({ path, release: () => gate.resolve() })
@@ -33,6 +37,7 @@ function world() {
     if (sentCsrf !== csrf) {
       return json(401, { code: 'SESSION_EXPIRED', message: 'Sign in again.' })
     }
+    if (path === '/api/v1/me') return json(200, { identity: { id: 'idn_a' } })
     if (path === '/auth/reauth/totp') {
       csrf = 'after'
       fresh = true
@@ -52,12 +57,13 @@ function world() {
     onSessionGone: gone,
     gate: new RequestGate(1_000),
   })
+  await client.operation('getMe')
   return { client, log, pending, gone }
 }
 
 describe('re-authentication', () => {
   it('confirms once and runs the action exactly once more', async () => {
-    const w = world()
+    const w = await world()
     const ask = vi.fn(async (c: ApiClient) => {
       await c.ceremonyBypassingGate('/auth/reauth/totp', { code: '123456' })
       return true
@@ -69,7 +75,7 @@ describe('re-authentication', () => {
   })
 
   it('reports a canceled confirmation as "nothing was changed" and does not retry', async () => {
-    const w = world()
+    const w = await world()
     const error = await withReauth(
       w.client,
       async () => false,
@@ -83,7 +89,7 @@ describe('re-authentication', () => {
   })
 
   it('never bounces a parallel request to the sign-in page around the rotation', async () => {
-    const w = world()
+    const w = await world()
     // A request is in flight when the re-authentication starts; another starts during it.
     const inFlight = w.client.send('GET', '/slow')
     const ask = async (c: ApiClient) => {
@@ -106,7 +112,7 @@ describe('re-authentication', () => {
   })
 
   it('shares one confirmation between two actions that need it at the same time', async () => {
-    const w = world()
+    const w = await world()
     const ask = vi.fn(async (c: ApiClient) => {
       await c.ceremonyBypassingGate('/auth/reauth/totp', { code: '123456' })
       return true
@@ -119,9 +125,9 @@ describe('re-authentication', () => {
     expect(ask).toHaveBeenCalledTimes(1)
   })
 
-  it('does not wait forever for a request that hangs', async () => {
-    const w = world()
-    void w.client.send('GET', '/slow')
+  it('does not wait forever for a request that hangs, which then goes through', async () => {
+    const w = await world()
+    const slow = w.client.send('GET', '/slow')
     const ask = async (c: ApiClient) => {
       await c.ceremonyBypassingGate('/auth/reauth/totp', { code: '123456' })
       return true
@@ -130,5 +136,13 @@ describe('re-authentication', () => {
       withReauth(w.client, ask, () => w.client.send('POST', '/needs-proof')),
     ).resolves.toEqual({ done: true })
     w.pending[0]?.release()
+    await vi.waitFor(() => expect(w.pending).toHaveLength(2))
+    w.pending[1]?.release()
+    await expect(slow).resolves.toEqual({ path: '/slow' })
+    expect(w.log.filter((line) => line.startsWith('/slow'))).toEqual([
+      '/slow before',
+      '/slow after',
+    ])
+    expect(w.gone).not.toHaveBeenCalled()
   })
 })

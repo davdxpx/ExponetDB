@@ -97,3 +97,11 @@ export function segmentLine(line: string): {
 export function splitLines(text: string): string[] {
   return text.split(/\r\n|\n|\r/)
 }
+
+/**
+ * Lines of a text, split on LF and CRLF only. A lone CR stays in its line, where `segmentLine`
+ * marks it: for text a person confirms, where nothing but an ordinary line end may pass unmarked.
+ */
+export function splitOrdinaryLines(text: string): string[] {
+  return text.split(/\r?\n/)
+}
