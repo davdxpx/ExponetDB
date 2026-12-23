@@ -615,6 +615,15 @@ describe('access management over HTTP', () => {
       { identityId: null, kind: 'system', via: 'system' },
     ])
     const listed = await owner.browser.call('GET', '/api/v1/operations?state=canceled')
+    // `actor=people` leaves the system's own operations out, and nothing else.
+    const everyId = (await owner.browser.call('GET', '/api/v1/operations')).body.items.map(
+      (o: { id: string }) => o.id,
+    )
+    const people = await owner.browser.call('GET', '/api/v1/operations?actor=people')
+    expect(everyId).toContain(system)
+    expect(people.body.items.map((o: { id: string }) => o.id)).toEqual(
+      everyId.filter((id: string) => id !== system),
+    )
     expect(listed.body.items.map((o: { id: string }) => o.id)).toContain(system)
     expect((await invitee.browser.call('GET', `/api/v1/operations/${system}`)).status).toBe(404)
   })

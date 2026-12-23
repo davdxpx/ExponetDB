@@ -144,7 +144,7 @@ afterAll(async () => {
   await db?.drop()
 })
 
-const SQL_ID = (prefix: 'op' | 'pln', ms = Date.now()) => newId(prefix, ms)
+const SQL_ID = (prefix: 'op' | 'pln' | 'idn', ms = Date.now()) => newId(prefix, ms)
 
 /**
  * Health in every source state: fresh and healthy, fresh and degraded, a
@@ -644,6 +644,103 @@ describe('GET /findings', () => {
         await c.query('ALTER TABLE observation.findings_hidden RENAME TO findings')
       })
     }
+  })
+})
+
+describe('the fleet operations that did not end well or do not move', () => {
+  /** An operation without a plan, `ageMinutes` old in its state; `event` is its last transition's detail. */
+  async function add(
+    state: string,
+    ageMinutes: number,
+    options: {
+      actor?: 'human' | 'system'
+      event?: Record<string, unknown>
+      renewed?: boolean
+    } = {},
+  ) {
+    const [apply, verification] = {
+      queued: ['not_started', 'pending'],
+      verifying: ['applied', 'pending'],
+      needs_reconciliation: ['unknown', 'pending'],
+      failed: ['not_applied', 'not_applicable'],
+      verification_failed: ['applied', 'failed'],
+    }[state] as [string, string]
+    const id = SQL_ID('op')
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query("SET LOCAL session_replication_role = 'replica'")
+      await c.query(
+        `INSERT INTO operations.operations (operation_id, kind, kind_version, state, apply_outcome,
+           verification_outcome, actor_kind, actor_id, client_kind, created_at, updated_at)
+         VALUES ($1, 'migration.apply', 1, $2, $3, $4, $5, $8, 'web',
+           now() - $6 * interval '1 minute', now() - $7 * interval '1 minute')`,
+        [
+          id,
+          state,
+          apply,
+          verification,
+          options.actor ?? 'human',
+          ageMinutes,
+          options.renewed === true ? 0 : ageMinutes,
+          options.actor === 'system' ? null : SQL_ID('idn'),
+        ],
+      )
+      await c.query(
+        `INSERT INTO operations.operation_events (operation_id, at, kind, to_state, detail)
+         VALUES ($1, now() - $2 * interval '1 minute', 'transition', $3, $4)`,
+        [id, ageMinutes, state, JSON.stringify(options.event ?? {})],
+      )
+      await c.query('COMMIT')
+    })
+  }
+  const read = async () => {
+    const r = await owner.browser.call('GET', '/api/v1/fleet')
+    expect(r.status, r.text).toBe(200)
+    const o = r.body.operations
+    return {
+      needs_reconciliation: o.needs_reconciliation,
+      slow: o.slow,
+      failed_recently: o.failed_recently,
+      verification_failed_recently: o.verification_failed_recently,
+    }
+  }
+  const NONE = {
+    needs_reconciliation: 0,
+    slow: 0,
+    failed_recently: 0,
+    verification_failed_recently: 0,
+  }
+
+  it('leaves out what is young, old, closed by a recovery or started by the system', async () => {
+    expect(await read()).toEqual(NONE)
+    await add('queued', 5)
+    await add('verifying', 5)
+    await add('failed', 49 * 60)
+    await add('verification_failed', 49 * 60)
+    await add('failed', 5, { event: { supersededBy: SQL_ID('op') } })
+    await add('verification_failed', 5, { event: { supersededBy: SQL_ID('op') } })
+    for (const state of ['queued', 'needs_reconciliation', 'failed', 'verification_failed']) {
+      await add(state, 60, { actor: 'system' })
+    }
+    expect(await read()).toEqual(NONE)
+  })
+
+  it('counts each other one once, a check from its start and not from the last lease renewal', async () => {
+    await add('needs_reconciliation', 1)
+    await add('queued', 45)
+    await add('verifying', 45, { renewed: true })
+    await add('failed', 47 * 60)
+    await add('failed', 5)
+    await add('verification_failed', 5)
+    expect(await read()).toEqual({
+      needs_reconciliation: 1,
+      slow: 2,
+      failed_recently: 2,
+      verification_failed_recently: 1,
+    })
+    // A caller who may read no such operation sees none, as in the list.
+    const r = await bearer(key.targetsOnly, '/api/v1/fleet')
+    expect(r.body.operations).toMatchObject(NONE)
   })
 })
 

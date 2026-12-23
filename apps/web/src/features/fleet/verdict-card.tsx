@@ -23,7 +23,8 @@ import { useMe } from '../../lib/session/guard.tsx'
 import { holdsAt } from '../../lib/session/holds-at.ts'
 import { holds } from '../access/fields.tsx'
 import { overviewCountsQuery } from '../wave9/keys.ts'
-import { controlPlaneQuery, fleetQuery, looseEndsQuery } from './keys.ts'
+import { controlPlaneQuery, fleetQuery } from './keys.ts'
+import { useSettled } from './settled.ts'
 import { type Area, type Check, checks, type Level, verdictOf } from './verdict.ts'
 
 const LEVEL_ICON: Readonly<Record<Level, LucideIcon>> = {
@@ -99,15 +100,13 @@ function useAreas(): readonly Check[] {
   const me = useMe()
   const mayReadHealth = holds(me, 'nodes.read')
   const now = useResolvedNow()
-  const fleet = useQuery(fleetQuery(client))
-  const backups = useQuery(overviewCountsQuery(client))
-  const looseEnds = useQuery(looseEndsQuery(client))
-  const health = useQuery({ ...controlPlaneQuery(client), enabled: mayReadHealth })
+  const fleet = useSettled(useQuery(fleetQuery(client)))
+  const backups = useSettled(useQuery(overviewCountsQuery(client)))
+  const health = useSettled(useQuery({ ...controlPlaneQuery(client), enabled: mayReadHealth }))
   return checks(
     {
       fleet: toReadable(fleet),
       backups: toReadable(backups),
-      looseEnds: toReadable(looseEnds),
       controlPlane: mayReadHealth ? toReadable(health) : 'not_permitted',
       seesEveryChange: CHANGE_READS.every((permission) => holdsAt(me, permission, {})),
     },

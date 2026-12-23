@@ -16,6 +16,7 @@ import { targetHrefOf } from '../targets/model.ts'
 import { criticalFindingsQuery, fleetQuery } from './keys.ts'
 import { FINDINGS_PATH } from './links.ts'
 import { SectionHeading } from './section-heading.tsx'
+import { useSettled } from './settled.ts'
 
 /**
  * The newest open critical findings, each a whole-row link to the findings of its database. The
@@ -24,7 +25,7 @@ import { SectionHeading } from './section-heading.tsx'
  */
 export function CriticalFindings(): ReactNode {
   const { client } = useApi()
-  const counts = useQuery(fleetQuery(client))
+  const counts = useSettled(useQuery(fleetQuery(client)))
   const part = counts.data?.findings
   // A counted zero hides the list, and so does a refusal, which the answer above already says.
   // While the count is missing for another reason the list says what it finds.

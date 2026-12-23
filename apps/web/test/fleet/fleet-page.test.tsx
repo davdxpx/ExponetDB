@@ -37,6 +37,10 @@ const NO_WORK = {
   awaiting_approval: 0,
   running: 0,
   needs_attention: 0,
+  needs_reconciliation: 0,
+  slow: 0,
+  failed_recently: 0,
+  verification_failed_recently: 0,
   lowerBound: false,
   lowerBoundReason: null,
   observedAt: iso(),
@@ -157,66 +161,44 @@ describe('the answer to "is everything all right?"', () => {
     expect(row('databases')).toHaveTextContent('Only part of it could be counted.')
   })
 
-  /** A good world in which `state` has these changes, given as [made, ended] in hours ago. */
-  function withChanges(
-    state: string,
-    changes: readonly (readonly [number, number])[],
-    nextCursor: string | null = null,
-  ): World {
+  it('names the changes that did not end well or do not move, from the one fleet read', async () => {
     const world = goodWorld()
-    world.handlers.push(({ path }) =>
-      path.startsWith('/api/v1/operations') && path.includes(`state=${state}&`)
-        ? json(200, {
-            items: changes.map(([made, ended], i) =>
-              operationFixture({
-                id: `op_01M4S9000000000000000000Q${i}`,
-                state,
-                createdAt: iso(made * 3_600_000),
-                updatedAt: iso(ended * 3_600_000),
-              }),
-            ),
-            nextCursor,
-          })
-        : undefined,
-    )
-    return world
-  }
-
-  it('counts a change that failed or did not pass its check, and forgets it after two days', async () => {
-    mountApp('/', withChanges('failed', [[4, 3]]))
-    await title('One thing is worth a look.')
-    expect(row('changes')).toHaveTextContent('1 change failed in the last two days.')
-    cleanup()
-    // Made long ago, ended lately: the end counts, wherever it stands in the list.
-    const mixed = [
-      [60, 59],
-      [90, 2],
-    ] as const
-    mountApp('/', withChanges('verification_failed', mixed))
-    await title('1 change did not pass the check afterwards.')
-    cleanup()
-    mountApp('/', withChanges('failed', [[73, 72]]))
-    await title('Everything is all right.')
-  })
-
-  it('does not trust a list of ended changes that was cut short (partial)', async () => {
-    mountApp('/', withChanges('failed', [[73, 72]], 'next'))
-    await title('No problem found, but not everything could be checked.')
-    cleanup()
-    // A page that reaches two weeks back is complete enough.
-    mountApp('/', withChanges('failed', [[24 * 20, 24 * 20]], 'next'))
-    await title('Everything is all right.')
-  })
-
-  it('notices a change that waits to start or is checked for too long', async () => {
-    for (const state of ['queued', 'verifying']) {
-      mountApp('/', withChanges(state, [[1, 1]]))
-      await title('One thing is worth a look.')
-      expect(row('changes')).toHaveTextContent('for over half an hour')
-      cleanup()
+    world.fleet = {
+      ...world.fleet,
+      operations: { ...NO_WORK, failed_recently: 2, slow: 1, verification_failed_recently: 1 },
     }
-    mountApp('/', withChanges('queued', [[0.1, 0.1]]))
-    await title('Everything is all right.')
+    mountApp('/', world)
+    await title('4 things are worth a look.')
+    expect(row('changes')).toHaveTextContent('2 changes failed in the last two days.')
+    expect(row('changes')).toHaveTextContent(
+      '1 change did not pass the check in the last two days.',
+    )
+    expect(row('changes')).toHaveTextContent('for over half an hour')
+    // The list below asks for what people started, not for the system's own regular reads.
+    const lists = world.gets('/api/v1/operations').map((r) => r.path)
+    expect(lists).toHaveLength(1)
+    expect(lists[0]).toContain('actor=people')
+  })
+
+  it('stays with its answer while a failed read is asked again', async () => {
+    const world = goodWorld()
+    world.failures.set('GET /api/v1/fleet', { status: 403, code: 'PERMISSION_DENIED' })
+    world.operations = [operationFixture()]
+    const { queryClient } = mountApp('/', world)
+    await title('No problem found, but not everything could be checked.')
+    await screen.findByRole('heading', { name: 'Operations that need a person' })
+    let release: () => void = () => {}
+    world.delays.set('/api/v1/fleet', new Promise<void>((resolve) => (release = resolve)))
+    const asked = world.gets('/api/v1/fleet').length
+    void queryClient.refetchQueries({ queryKey: ['fleet', 'counts'] })
+    await expect.poll(() => queryClient.getQueryState(['fleet', 'counts'])?.status).toBe('pending')
+    expect(screen.queryByText('Checking…')).toBeNull()
+    expect(
+      screen.getByText('No problem found, but not everything could be checked.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Operations that need a person' })).toBeVisible()
+    release()
+    await expect.poll(() => world.gets('/api/v1/fleet').length).toBeGreaterThan(asked)
   })
 
   it('does not say all right to a person who may not see every kind of change', async () => {
@@ -296,7 +278,7 @@ describe('the recent changes', () => {
   const world = (over: Record<string, unknown> = {}): World => {
     const w = goodWorld()
     w.handlers.push(({ path }) =>
-      path.startsWith('/api/v1/operations') && !path.includes('state=')
+      path.startsWith('/api/v1/operations') && path.includes('actor=people')
         ? json(200, {
             items: [operationFixture({ state: 'succeeded', ...over })],
             nextCursor: null,

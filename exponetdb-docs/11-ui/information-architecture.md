@@ -431,28 +431,28 @@ else on this page still holds.
   words, with a link to the list filtered the same way.
   - "Everything is all right." is said only when all five were read now and all
     are good. An area that could not be read, that the person may not see, that
-    is old (the fleet's counts after two minutes, the other reads after one) or
-    was counted only in part is "not known": it never counts as good, and the
+    is more than a minute old or was counted only in part is "not known": it never counts as good, and the
     sentence then says that not everything could be checked. The server leaves
     out changes a person may not read without saying so; whoever cannot read
     every kind of change for the whole installation is told so and never sees
     "all right".
   - A problem is said as soon as it is known, even while other areas still load:
     a database that does not answer or is unhealthy, a cluster without
-    protection, a stopped change, a change that did not pass its check, a
-    critical finding, and a part of ExponetDB that is down or cannot do its work
+    protection, a stopped change, a critical finding, and a part of ExponetDB that is down or cannot do its work
     (no worker, a missing key, an audit log that failed its check, refused
     migrations).
   - "Worth a look" is what is open or did not work: a warning, a plan that
-    waits for approval, a failed change, one that waited to start or was checked
-    for over half an hour, a backup no restore has proven, a degraded part, and
+    waits for approval, a change that failed or did not pass its check in the last
+    48 hours, one that waited to start or was checked for over half an hour, a backup no restore has proven, a degraded part, and
     databases that are all suspended. A running change, a suspended database
     beside healthy ones and an info finding are not.
-  - Failed changes and those that did not pass their check count for 48 hours
-    after they ended. The list is ordered by when a change was made; one made
-    more than 14 days ago, with 50 newer ones of its state, that ends only now is
-    not seen here. Findings are those of databases; what concerns a whole
-    cluster shows through its protection.
+  - The server counts the changes (`GET /fleet`,
+    [`health.md` §10](../10-observability/health.md#10-fleet-overview-and-findings-across-targets)):
+    one that a recovery closed is not counted, nor are the operations the system
+    starts by itself, whose results show through the backups. A finished change
+    keeps its state for good, so after 48 hours it is no longer named here.
+    Findings are those of databases; what concerns a whole cluster shows through
+    its protection.
   - Two settings are needed for "all right": the size of ExponetDB's own volume
     (`EXPONETDB_CONTROL_STORE_VOLUME_BYTES`) and a second place for the audit log.
   - While no database is connected the first steps take the place of the answer;

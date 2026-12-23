@@ -1624,12 +1624,16 @@ export type FleetFindings = ({
 export type FleetOperations = ({
   readonly available: true
   readonly awaiting_approval: number
+  readonly failed_recently: number
   readonly lowerBound: boolean
   readonly lowerBoundReason: string | null
   readonly needs_attention: number
+  readonly needs_reconciliation: number
   readonly observedAt: string
   readonly running: number
+  readonly slow: number
   readonly source: string
+  readonly verification_failed_recently: number
 }) | ({
   readonly available: false
   readonly reason: string
@@ -4954,7 +4958,7 @@ export interface Operations {
   }
   listOperations: {
     readonly params: Record<string, never>
-    readonly query: { readonly actor?: "self" | "any"; readonly client?: string; readonly cursor?: string; readonly kind?: string; readonly limit?: number; readonly planId?: string; readonly state?: OperationState; readonly target?: string }
+    readonly query: { readonly actor?: "self" | "any" | "people"; readonly client?: string; readonly cursor?: string; readonly kind?: string; readonly limit?: number; readonly planId?: string; readonly state?: OperationState; readonly target?: string }
     readonly body: never
     readonly response: {
       readonly items: readonly OperationRead[]

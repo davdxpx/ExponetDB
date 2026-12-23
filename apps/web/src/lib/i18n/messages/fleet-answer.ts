@@ -60,7 +60,7 @@ export const fleetAnswerMessages = {
   'verdict.changes.stopped':
     '{count, plural, one {# change} other {# changes}} stopped and cannot go on without a person.',
   'verdict.changes.unproven':
-    '{count, plural, one {# change} other {# changes}} did not pass the check afterwards.',
+    '{count, plural, one {# change} other {# changes}} did not pass the check in the last two days.',
   'verdict.changes.unsettled':
     'The outcome of {count, plural, one {# change} other {# changes}} is not settled yet.',
   'verdict.changes.failed':
@@ -118,6 +118,12 @@ export const fleetAnswerMessages = {
   'component.reason.not_recorded': 'Nothing is recorded about it yet.',
   'component.reason.export_skipped': 'The copy to the second place was skipped.',
   'component.reason.schema': 'Its structure is not the one this version expects.',
+  'component.reason.schema_pending': 'An update of its structure has not been applied yet.',
+  'component.reason.schema_newer': 'A newer version of ExponetDB has already changed it.',
+  'component.reason.installation': 'It does not belong to this installation.',
+  'component.reason.checkpoint_copies_unreadable': 'The copies to compare with could not be read.',
+  'component.reason.task_interrupted': 'The task did not finish.',
+  'component.reason.verification_unfinished': 'It could not be checked for tampering.',
   'component.reason.role_credential': 'ExponetDB’s own sign-in to it has a problem.',
   'component.reason.never_registered': 'It has never run yet.',
   'fleet.databases.title': 'Databases',

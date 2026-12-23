@@ -54,24 +54,9 @@ export const AREA_PATHS: Readonly<Record<Area, string>> = {
   exponetdb: '/settings/installation',
 }
 
-/** What the changes area needs beside the fleet's counts. */
-export interface LooseEnds {
-  /** Changes that ended `failed` recently. */
-  readonly failed: number
-  /** Changes that have waited to start, or been checked, for longer than is normal. */
-  readonly slow: number
-  /** Changes whose outcome is not known yet (`needs_reconciliation`). */
-  readonly unsettled: number
-  /** Changes that did not pass their check recently (`verification_failed`). */
-  readonly unproven: number
-  /** More exist than were read: the numbers are floors. */
-  readonly more: boolean
-}
-
 export interface VerdictReads {
   readonly fleet: Readable<Fleet>
   readonly backups: Readable<BackupOverview>
-  readonly looseEnds: Readable<LooseEnds>
   /**
    * Whether the person may read every kind of change of the whole installation. The server leaves
    * out what a person may not read without saying so, so a zero proves nothing without this.
@@ -209,21 +194,11 @@ function backups(overview: Readable<BackupOverview>): Check {
   )
 }
 
-function changes(
-  fleet: Readable<Fleet>,
-  loose: Readable<LooseEnds>,
-  seesEveryChange: boolean,
-  now: number,
-): Check {
+function changes(fleet: Readable<Fleet>, seesEveryChange: boolean, now: number): Check {
   if (!wasRead(fleet)) return unread('changes', fleet)
   const { operations } = fleet.value
   if (!operations.available) return unavailable('changes', operations.reason, fleet.observedAt)
-  // Nothing is known to wait: the area is as unread as its second read. Else what is known is said.
-  if (!wasRead(loose) && operations.needs_attention + operations.awaiting_approval === 0) {
-    return unread('changes', loose)
-  }
   const at = (state: string) => `${OPERATIONS_PATH}?state=${state}`
-  const ends = wasRead(loose) ? loose : undefined
   const lines: Line[] = [
     ...counted(
       'problem',
@@ -232,17 +207,17 @@ function changes(
       at('needs_attention'),
     ),
     ...counted(
-      'problem',
+      'attention',
       'verdict.changes.unproven',
-      ends?.value.unproven ?? 0,
+      operations.verification_failed_recently,
       at('verification_failed'),
     ),
-    ...counted('attention', 'verdict.changes.failed', ends?.value.failed ?? 0, at('failed')),
-    ...counted('attention', 'verdict.changes.slow', ends?.value.slow ?? 0, OPERATIONS_PATH),
+    ...counted('attention', 'verdict.changes.failed', operations.failed_recently, at('failed')),
+    ...counted('attention', 'verdict.changes.slow', operations.slow, OPERATIONS_PATH),
     ...counted(
       'attention',
       'verdict.changes.unsettled',
-      ends?.value.unsettled ?? 0,
+      operations.needs_reconciliation,
       at('needs_reconciliation'),
     ),
     ...counted(
@@ -252,7 +227,7 @@ function changes(
       APPROVALS_PATH,
     ),
   ]
-  if (operations.lowerBound || ends === undefined || ends.state === 'stale' || ends.value.more) {
+  if (operations.lowerBound) {
     lines.push({ level: 'unknown', text: t('verdict.partly'), href: OPERATIONS_PATH, count: 1 })
   }
   if (!seesEveryChange) {
@@ -350,10 +325,23 @@ const REASONS: Readonly<Record<string, MessageKey>> = {
   ingest_refused: 'component.reason.ingest_refused',
   volume_size_not_configured: 'component.reason.volume_size_not_configured',
   not_applicable: 'component.reason.not_applicable',
+  verification_unfinished: 'component.reason.verification_unfinished',
   not_recorded: 'component.reason.not_recorded',
   export_skipped: 'component.reason.export_skipped',
   schema: 'component.reason.schema',
+  schema_pending: 'component.reason.schema_pending',
+  schema_unverified: 'component.reason.schema',
+  schema_newer: 'component.reason.schema_newer',
+  schema_mismatch: 'component.reason.schema',
   role_credential: 'component.reason.role_credential',
+  wrong_login: 'component.reason.role_credential',
+  login_unverified: 'component.reason.role_credential',
+  installation: 'component.reason.installation',
+  installation_missing: 'component.reason.installation',
+  installation_mismatch: 'component.reason.installation',
+  checkpoint_copies_unreadable: 'component.reason.checkpoint_copies_unreadable',
+  lease_lost: 'component.reason.task_interrupted',
+  task_failed: 'component.reason.task_interrupted',
   never_registered: 'component.reason.never_registered',
 }
 
@@ -369,6 +357,27 @@ const BROKEN: ReadonlySet<string> = new Set([
   'incremental_verification_failed',
   'ingest_refused',
 ])
+
+/** With one of these the check of the audit log did not finish; it did not find anything. */
+const UNFINISHED = ['checkpoint_copies_unreadable', 'lease_lost', 'task_failed'] as const
+
+/** The reasons of a part, with a check that did not finish named so instead of failed. */
+function honestReasons(reasons: readonly string[]): readonly string[] {
+  return UNFINISHED.some((reason) => reasons.includes(reason))
+    ? reasons.map((reason) =>
+        reason.endsWith('_verification_failed') ? 'verification_unfinished' : reason,
+      )
+    : reasons
+}
+
+function isBroken(component: string, state: string, reasons: readonly string[]): boolean {
+  return (
+    state === 'down' ||
+    // Every check behind this part is critical for the server.
+    component === 'control_store' ||
+    reasons.some((reason) => BROKEN.has(reason))
+  )
+}
 
 /** A word of the server the page has no text for: marked, cut, never guessed at. */
 const raw = (word: string): string => inlineName(word, 80) ?? ''
@@ -409,20 +418,21 @@ function exponetdb(health: VerdictReads['controlPlane']): Check {
   const lines: Line[] = [
     ...components
       .filter((component) => component.state !== 'operational')
-      .map((component) => ({
-        level:
-          component.state === 'down' ||
-          (component.reasons ?? []).some((reason) => BROKEN.has(reason))
+      .map((component) => {
+        const reasons = honestReasons(component.reasons ?? [])
+        return {
+          level: isBroken(component.component, component.state, reasons)
             ? ('problem' as const)
             : ('attention' as const),
-        count: 1,
-        text: sentence(
-          component.component,
-          component.reasons ?? [],
-          component.state === 'down' ? 'verdict.exponetdb.down' : 'verdict.exponetdb.degraded',
-        ),
-        href,
-      })),
+          count: 1,
+          text: sentence(
+            component.component,
+            reasons,
+            component.state === 'down' ? 'verdict.exponetdb.down' : 'verdict.exponetdb.degraded',
+          ),
+          href,
+        }
+      }),
     ...expectedUnobserved(health.value).map((part) => ({
       level: 'unknown' as const,
       text: sentence(part.component, [part.reason], 'verdict.exponetdb.unobserved'),
@@ -449,7 +459,7 @@ export function checks(reads: VerdictReads, now: number): readonly Check[] {
   return [
     databases(reads.fleet, now),
     backups(reads.backups),
-    changes(reads.fleet, reads.looseEnds, reads.seesEveryChange, now),
+    changes(reads.fleet, reads.seesEveryChange, now),
     findings(reads.fleet, now),
     exponetdb(reads.controlPlane),
   ]

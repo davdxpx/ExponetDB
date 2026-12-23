@@ -7,7 +7,6 @@ import {
   type Check,
   checks,
   componentName,
-  type LooseEnds,
   reasonText,
   type VerdictReads,
   verdictOf,
@@ -50,6 +49,10 @@ function goodFleet(
       awaiting_approval: 0,
       running: 0,
       needs_attention: 0,
+      needs_reconciliation: 0,
+      slow: 0,
+      failed_recently: 0,
+      verification_failed_recently: 0,
       ...over.operations,
     },
     findings: {
@@ -71,19 +74,10 @@ function backups(over: Partial<BackupOverview['counts']> = {}): BackupOverview {
   }
 }
 
-const NO_ENDS: LooseEnds = {
-  unsettled: 0,
-  slow: 0,
-  failed: 0,
-  unproven: 0,
-  more: false,
-}
-
 function reads(over: Partial<VerdictReads> = {}): VerdictReads {
   return {
     fleet: ready(goodFleet()),
     backups: ready(backups()),
-    looseEnds: ready(NO_ENDS),
     seesEveryChange: true,
     controlPlane: ready(healthFixture()),
     ...over,
@@ -140,11 +134,6 @@ describe('"everything is all right"', () => {
       },
       'backups unknown': { backups: ready(backups({ unknown: 1 })) },
       'no cluster visible': { backups: ready(backups({ protected: 0 })) },
-      'loose ends failed': { looseEnds: FAILED },
-      'loose ends stale': {
-        looseEnds: { state: 'stale', value: NO_ENDS, source: 'live', observedAt: iso() },
-      },
-      'more loose ends than read': { looseEnds: ready({ ...NO_ENDS, more: true }) },
       'changes the person may not see': { seesEveryChange: false },
       'health not permitted': { controlPlane: 'not_permitted' },
       'health failed': { controlPlane: FAILED },
@@ -164,7 +153,7 @@ describe('"everything is all right"', () => {
   })
 
   it('waits for every area', () => {
-    for (const key of ['fleet', 'backups', 'looseEnds', 'controlPlane'] as const) {
+    for (const key of ['fleet', 'backups', 'controlPlane'] as const) {
       expect(answer({ [key]: { state: 'loading' } }), key).toMatchObject({ level: 'loading' })
     }
   })
@@ -196,9 +185,6 @@ describe('what needs a person', () => {
     for (const other of [{ state: 'loading' } as const, FAILED]) {
       expect(answer({ fleet: broken, backups: other, controlPlane: other }).level).toBe('problem')
     }
-    expect(area('changes', { fleet: broken, looseEnds: FAILED }).lines.map((l) => l.level)).toEqual(
-      ['problem', 'unknown'],
-    )
   })
 
   it('calls what is open or did not work "worth a look", and never says that nothing is broken', () => {
@@ -210,9 +196,10 @@ describe('what needs a person', () => {
       },
       { backups: ready(backups({ atRisk: 1 })) },
       { backups: ready(backups({ unproven: 1 })) },
-      { looseEnds: ready({ ...NO_ENDS, failed: 1 }) },
-      { looseEnds: ready({ ...NO_ENDS, slow: 1 }) },
-      { looseEnds: ready({ ...NO_ENDS, unsettled: 1 }) },
+      { fleet: ready(goodFleet({ operations: { failed_recently: 1 } })) },
+      { fleet: ready(goodFleet({ operations: { slow: 1 } })) },
+      { fleet: ready(goodFleet({ operations: { verification_failed_recently: 1 } })) },
+      { fleet: ready(goodFleet({ operations: { needs_reconciliation: 1 } })) },
     ]
     for (const over of cases) {
       expect(answer(over)).toMatchObject({
@@ -223,26 +210,12 @@ describe('what needs a person', () => {
   })
 
   it('says both when something is worth a look and something could not be checked', () => {
-    expect(answer({ looseEnds: ready({ ...NO_ENDS, failed: 2 }), backups: FAILED })).toMatchObject({
+    expect(
+      answer({ fleet: ready(goodFleet({ operations: { failed_recently: 2 } })), backups: FAILED }),
+    ).toMatchObject({
       level: 'attention',
       title: '2 things are worth a look, and not everything could be checked.',
     })
-  })
-
-  it('calls a change that did not pass its check a problem', () => {
-    expect(answer({ looseEnds: ready({ ...NO_ENDS, unproven: 1 }) })).toMatchObject({
-      level: 'problem',
-      title: '1 change did not pass the check afterwards.',
-    })
-  })
-
-  it('keeps what is known when the second read of the changes failed', () => {
-    const fleet = ready(goodFleet({ operations: { awaiting_approval: 2 } }))
-    const lines = area('changes', { fleet, looseEnds: FAILED }).lines
-    expect(lines.map((line) => line.text)).toEqual([
-      '2 changes wait for approval.',
-      'Only part of it could be counted.',
-    ])
   })
 
   it('does not call it good when every database is suspended', () => {
@@ -314,6 +287,7 @@ describe('ExponetDB itself', () => {
       ['audit_chain', 'incremental_verification_failed'],
       ['keyring', 'keyring_missing_key'],
       ['control_store_volume', 'ingest_refused'],
+      ['control_store', 'schema_mismatch'],
     ] as const) {
       const controlPlane = health({
         state: 'degraded',
@@ -321,6 +295,21 @@ describe('ExponetDB itself', () => {
       })
       expect(answer({ controlPlane }).level, reason).toBe('problem')
     }
+  })
+
+  it('does not speak of tampering when the check of the audit log did not finish', () => {
+    const controlPlane = health({
+      state: 'degraded',
+      components: [
+        component('audit_chain', 'degraded', ['full_verification_failed', 'lease_lost']),
+      ],
+    })
+    expect(area('exponetdb', { controlPlane }).lines).toMatchObject([
+      {
+        level: 'attention',
+        text: 'Audit log: It could not be checked for tampering. The task did not finish.',
+      },
+    ])
   })
 
   it('never says better than the overall state of the server', () => {

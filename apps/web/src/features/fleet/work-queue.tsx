@@ -16,6 +16,7 @@ import { fleetQuery, workQueueQuery } from './keys.ts'
 import { OPERATIONS_PATH } from './links.ts'
 import { kindWords } from './operation-words.ts'
 import { SectionHeading } from './section-heading.tsx'
+import { useSettled } from './settled.ts'
 
 /**
  * The operations that stopped and wait for a person (`needs_attention`), newest first, each a
@@ -25,7 +26,7 @@ import { SectionHeading } from './section-heading.tsx'
  */
 export function WorkQueue(): ReactNode {
   const { client } = useApi()
-  const counts = useQuery(fleetQuery(client))
+  const counts = useSettled(useQuery(fleetQuery(client)))
   const part = counts.data?.operations
   // Only a counted zero hides the list: while the count is missing the list says what it finds.
   const none = part?.available === true && part.needs_attention === 0 && !part.lowerBound
