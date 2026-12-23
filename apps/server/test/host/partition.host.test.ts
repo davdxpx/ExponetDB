@@ -94,4 +94,8 @@ describe('a partition, a lost lease and a late result (host scenario)', () => {
     expect(await w.psql('SHOW work_mem')).toBe('8MB')
     expect((await w.applyJobs(held)).length).toBe(1)
   })
+
+  it('nothing the agent or the helper logged, and no audit event, carries a secret', async () => {
+    await w.expectNoSecretLogged()
+  })
 })
