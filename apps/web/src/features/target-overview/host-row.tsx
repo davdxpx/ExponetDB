@@ -97,8 +97,8 @@ function HostNode(props: {
 }
 
 /** Rounded down, so that a value just below a limit does not read as having reached it. */
-function percent(value: number | null): string {
-  return value === null
+function percent(value: number | undefined): string {
+  return value === undefined
     ? t('overview.host.value.none')
     : t('overview.host.value.percent', { count: Math.floor(value) })
 }
@@ -122,8 +122,8 @@ function HostFacts(props: {
             memory: missing('memory')
               ? t('overview.host.value.none')
               : formatBytes(host.memoryUsedBytes),
-            disk: percent(missing('disk') ? null : host.diskUsedPercent),
-            inodes: percent(host.diskInodesUsedPercent ?? null),
+            disk: percent(missing('disk') ? undefined : host.diskUsedPercent),
+            inodes: percent(host.diskInodesUsedPercent),
           })}
           {props.disk === undefined ? null : (
             <span className="text-foreground-light" data-slot="host-disk-condition">

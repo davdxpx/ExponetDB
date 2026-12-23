@@ -158,8 +158,7 @@ describe('the node page', () => {
         loadAverage1m: 0,
         memoryUsedBytes: 0,
         diskUsedPercent: 0,
-        diskInodesUsedPercent: null,
-        notReported: ['memory', 'disk'],
+        notReported: ['memory', 'disk', 'inodes'],
       },
     })
     mountApp(DETAIL, world)

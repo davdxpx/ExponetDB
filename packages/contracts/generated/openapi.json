@@ -16841,11 +16841,11 @@
                   "x-untrusted": true
                 },
                 "pendingRestart": {
-                  "description": "Kept for older clients: false also when it is not known. Read restart.",
+                  "description": "Old: read restart.",
                   "type": "boolean"
                 },
                 "restart": {
-                  "description": "Whether settings wait for a restart, as the last heartbeat says.",
+                  "description": "By the last heartbeat.",
                   "maxLength": 64,
                   "minLength": 1,
                   "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -16857,7 +16857,7 @@
                   ]
                 },
                 "running": {
-                  "description": "Kept for older clients: it has no word for \"not known\" and may be as old as the connection of the agent. Read serviceState.",
+                  "description": "Old: read serviceState.",
                   "type": "boolean"
                 },
                 "serverCertificateExpiresAt": {
@@ -16874,7 +16874,7 @@
                   ]
                 },
                 "serviceState": {
-                  "description": "As the last heartbeat says; not_known: the agent does not report it, could not tell, or is no longer heard.",
+                  "description": "By the last heartbeat.",
                   "maxLength": 64,
                   "minLength": 1,
                   "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -16902,20 +16902,11 @@
               {
                 "properties": {
                   "diskInodesUsedPercent": {
-                    "anyOf": [
-                      {
-                        "maximum": 100,
-                        "minimum": 0,
-                        "type": "number"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "Share of the inodes in use on the filesystem that has used the largest share; at 100 no file can be created, however many bytes are free. null: not reported."
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "number"
                   },
                   "diskUsedPercent": {
-                    "description": "Bytes of the fullest filesystem the agent reports.",
                     "maximum": 100,
                     "minimum": 0,
                     "type": "number"
@@ -16930,9 +16921,8 @@
                     "type": "integer"
                   },
                   "notReported": {
-                    "description": "Values the agent did not report; their number above is 0 and says nothing.",
                     "items": {
-                      "description": "A host value.",
+                      "description": "Its number says nothing.",
                       "maxLength": 64,
                       "minLength": 1,
                       "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -16940,7 +16930,8 @@
                       "x-extensible-enum": [
                         "load",
                         "memory",
-                        "disk"
+                        "disk",
+                        "inodes"
                       ]
                     },
                     "maxItems": 8,

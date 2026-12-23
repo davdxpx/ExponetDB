@@ -39,8 +39,8 @@ export interface NodeStatusRead extends NodeRead {
     loadAverage1m: number
     memoryUsedBytes: number
     diskUsedPercent: number
-    diskInodesUsedPercent: number | null
-    notReported: ('load' | 'memory' | 'disk')[]
+    diskInodesUsedPercent?: number
+    notReported: ('load' | 'memory' | 'disk' | 'inodes')[]
   } | null
   readonly nodeCertificateExpiresAt: string | null
   readonly source: 'agent_reported' | 'inferred'
@@ -186,6 +186,7 @@ function statusRead(
     const total = num(m['totalBytes'])
     return used !== null && total !== null && total > 0 ? (100 * used) / total : null
   })
+  const inodes = fullest((m) => num(m['inodesUsedPercent']) || null)
   const current =
     HEARD.has(row.text('state')) && beat !== null && nowMs - beat.getTime() <= OFFLINE_AFTER_MS
   return {
@@ -198,11 +199,12 @@ function statusRead(
             loadAverage1m: load ?? 0,
             memoryUsedBytes: memory ?? 0,
             diskUsedPercent: disk ?? 0,
-            diskInodesUsedPercent: fullest((m) => num(m['inodesUsedPercent']) || null),
+            ...(inodes === null ? {} : { diskInodesUsedPercent: inodes }),
             notReported: [
               ...(load === null ? (['load'] as const) : []),
               ...(memory === null ? (['memory'] as const) : []),
               ...(disk === null ? (['disk'] as const) : []),
+              ...(inodes === null ? (['inodes'] as const) : []),
             ],
           },
     nodeCertificateExpiresAt: row.dateOrNull('certificate_expires_at')?.toISOString() ?? null,
