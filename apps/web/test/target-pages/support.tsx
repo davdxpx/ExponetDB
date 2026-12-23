@@ -439,10 +439,30 @@ export function withDefaults(world: OpsWorld, path = TARGET): OpsWorld {
   })
   world.on('GET', /\/api\/v1\/findings\?/, { items: [], nextCursor: null })
   world.on('GET', /\/api\/v1\/operations\?/, { items: [operation(1)], nextCursor: null })
+  world.on('GET', /\/health\/history\?/, () => ({ status: 200, body: healthHistory() }))
   world.on('GET', /\/api\/v1\/audit-events\?/, { items: [auditEvent(1)], nextCursor: null })
   world.on('GET', new RegExp(`/api/v1/targets/${encoded}/settings$`), pgSettings())
   world.on('GET', new RegExp(`/api/v1/targets/${encoded}/roles$`), pgRoles())
   return world
+}
+
+/** `GET /targets/{t}/health/history`: fourteen days without a bad sample or a pause. */
+export function healthHistory(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    targetId: 'tgt_00000000000000000000000002',
+    from: AGO(14 * 86_400_000),
+    to: NOW(),
+    bucketSeconds: 2_400,
+    samplePeriodSeconds: 15,
+    gapThresholdSeconds: 30,
+    firstSampleAt: AGO(3 * 86_400_000),
+    buckets: [],
+    gaps: [],
+    gapsTruncated: false,
+    source: 'sampled',
+    observedAt: NOW(),
+    ...over,
+  }
 }
 
 /** `GET /targets/{t}/settings` (maturation DBX): one changed, one default, one withheld setting. */

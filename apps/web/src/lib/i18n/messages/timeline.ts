@@ -1,0 +1,60 @@
+/** The timeline of one database: its changes, its problems and its health, day by day. */
+export const timelineMessages = {
+  'timeline.title': 'What happened',
+  'timeline.description':
+    'Changes, problems and times of bad health of this database, newest first. Times are UTC.',
+  'timeline.what': 'History',
+  'timeline.what.changes': 'Changes',
+  'timeline.what.problems': 'Problems',
+  'timeline.what.health': 'Health',
+  'timeline.show.label': 'What the list shows',
+  'timeline.show.all': 'Everything',
+  'timeline.show.changes': 'Changes',
+  'timeline.show.problems': 'Problems',
+  'timeline.today': 'Today',
+  'timeline.yesterday': 'Yesterday',
+  'timeline.unknownDay': 'Time unknown',
+  'timeline.unknownTime': 'Time unknown',
+  'timeline.empty.all': 'Nothing has happened yet',
+  'timeline.empty.changes': 'No change yet',
+  'timeline.empty.problems': 'No problem on record',
+  'timeline.empty.description':
+    'Everything ExponetDB keeps about this database was read. The first entry appears here by itself.',
+  'timeline.nothingYet': 'Nothing in the time read so far. Older entries exist.',
+  'timeline.until': 'The list is complete back to {time}. Older entries exist.',
+  'timeline.older': 'Show older entries',
+  'timeline.olderProblems':
+    'Problems found before that time are not read yet, so one that has ended since can be missing.',
+  'timeline.scope':
+    'Work on the whole cluster or its server, such as a backup, is listed under Operations. Changes you may not see are left out.',
+  'timeline.health.none': 'No health sample of this database is kept, so nothing is said about it.',
+  'timeline.health.since':
+    'Health is looked at over the last 14 days; the first sample kept is from {time}.',
+  'timeline.health.shortGaps':
+    '{count, plural, one {# pause} other {# pauses}} of less than 10 minutes without a health sample left out here; the health history on the overview shows every pause.',
+  'timeline.missing.failed': '{what}: could not be read. {reason}',
+  'timeline.missing.denied': '{what}: you may not see them (diagnostics.read is needed).',
+  'timeline.missing.old':
+    '{what}: could not be read again, so newer entries can be missing. {reason}',
+  'timeline.missing.gaps': 'Health: more pauses without samples exist than the server lists.',
+  'timeline.change.migration': 'Migration',
+  'timeline.change.more': '(+{count})',
+  'timeline.change.applied': 'Applied',
+  'timeline.change.appliedVerified': 'Applied and verified',
+  'timeline.change.outcome': '{applied}. {verified}.',
+  'timeline.problem.found': 'Problem found',
+  'timeline.problem.noted': 'Noted',
+  'timeline.problem.ended': 'Problem ended',
+  'timeline.problem.accepted': 'Problem accepted as it is',
+  'timeline.problem.superseded': 'Problem replaced by a newer one',
+  'timeline.problem.open': 'Still open',
+  'timeline.unwell.unreachable': 'Not reachable',
+  'timeline.unwell.unhealthy': 'Unhealthy',
+  'timeline.unwell.degraded': 'Limited',
+  'timeline.unwell.suspended': 'Suspended',
+  'timeline.unwell.unknown': 'Health could not be determined',
+  'timeline.unwell.detail':
+    'The worst of {count} bad health samples between {from} and {until}, of {samples} taken.',
+  'timeline.gap.title': 'Not observed',
+  'timeline.gap.detail': 'No health sample until {until}. {cause}.',
+} as const

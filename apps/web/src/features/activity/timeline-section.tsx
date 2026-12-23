@@ -1,0 +1,464 @@
+import { Check, CircleAlert, CircleHelp, Info, type LucideIcon, Unlink } from '@exponetdb/icons'
+import type { FleetFinding, OperationRead } from '@exponetdb/sdk/operations'
+import { Button, cn } from '@exponetdb/ui'
+import {
+  EmptyState,
+  formatUtc,
+  ReadableView,
+  ROW_LINK_ABOVE,
+  ROW_LINK_ROW,
+  RowLink,
+  UntrustedName,
+  useLinkComponent,
+} from '@exponetdb/ui-patterns'
+import type { ReactNode } from 'react'
+import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
+import { useMe } from '../../lib/session/guard.tsx'
+import { APPLY_TEXT, outcomeKey, stateTextKey, VERIFICATION_TEXT } from '../changes/model.ts'
+import { OperationMark, RoundMark } from '../fleet/operation-mark.tsx'
+import { kindWords } from '../fleet/operation-words.ts'
+import { ActorLine, type ActorWords } from '../plans/plan-heading.tsx'
+import { planPath } from '../plans/plan-model.ts'
+import { nounPhrase } from '../target/phrases.ts'
+import type { Target } from '../target/queries.ts'
+import { operationPath } from '../target-ops/ids.ts'
+import { useTargetHref } from '../target-ops/links.ts'
+import { Section } from '../target-ops/section.tsx'
+import { gapCauseKey } from '../target-overview/health-model.ts'
+import {
+  byDay,
+  dayName,
+  relativeDay,
+  type Show,
+  type TimelineDay,
+  type TimelineEntry,
+  type Unwell,
+  utcClock,
+  utcDay,
+} from './timeline.ts'
+import { type TimelineRead, useTimeline } from './use-timeline.ts'
+
+const RED = 'bg-destructive/10 text-destructive'
+const AMBER = 'bg-warning/10 text-warning-600'
+const GREEN = 'bg-success/10 text-success-600'
+const QUIET = 'bg-surface-200 text-foreground-light'
+
+const STARTED: ActorWords = {
+  you: 'changes.header.byYou',
+  person: 'changes.header.byPerson',
+  service: 'changes.header.byService',
+  system: 'changes.header.bySystem',
+}
+
+const FILTERS: readonly { readonly show: Show | undefined; readonly label: MessageKey }[] = [
+  { show: undefined, label: 'timeline.show.all' },
+  { show: 'changes', label: 'timeline.show.changes' },
+  { show: 'problems', label: 'timeline.show.problems' },
+]
+
+/** What happened to this database, newest first, day by day. */
+export function TimelineSection(props: {
+  readonly target: Target
+  readonly show: Show | undefined
+}): ReactNode {
+  const { show } = props
+  const Link = useLinkComponent()
+  const href = useTargetHref()
+  const timeline = useTimeline(props.target, show)
+  return (
+    <Section id="timeline" title={t('timeline.title')} description={t('timeline.description')}>
+      <nav aria-label={t('timeline.show.label')} className="mb-3 flex flex-wrap gap-1.5">
+        {FILTERS.map((filter) => {
+          const current = filter.show === show
+          return (
+            <Link
+              key={filter.label}
+              href={href(filter.show === undefined ? '/activity' : `/activity?show=${filter.show}`)}
+              aria-current={current ? 'true' : undefined}
+              className={cn(
+                'rounded-full border px-3 py-1 text-sm transition-colors focus-ring',
+                current
+                  ? 'border-foreground bg-foreground text-background'
+                  : 'bg-surface-100 text-foreground-light hover:text-foreground',
+              )}
+            >
+              {t(filter.label)}
+            </Link>
+          )
+        })}
+      </nav>
+      <ReadableView
+        readable={timeline.readable}
+        what={nounPhrase('timeline.what')}
+        onRetry={timeline.refetch}
+        onRefresh={timeline.refetch}
+        busy={timeline.busy}
+        headingLevel={3}
+        empty={{
+          // A list that ends before the beginning is not empty, whatever it shows.
+          isEmpty: (value) => value.entries.length === 0 && value.completeFromMs === undefined,
+          content: (
+            <EmptyState
+              title={t(EMPTY[show ?? 'all'])}
+              description={t('timeline.empty.description')}
+              headingLevel={3}
+            />
+          ),
+        }}
+        ready={(value) => (
+          <div className="flex min-w-0 flex-col gap-6">
+            {value.entries.length === 0 ? (
+              <p className="m-0 text-sm text-foreground-light">{t('timeline.nothingYet')}</p>
+            ) : (
+              byDay(value.entries).map((day) => <Day key={day.day ?? 'unknown'} day={day} />)
+            )}
+            <Notes read={value} show={show} />
+            {timeline.loadOlder === undefined ? null : (
+              <div>
+                <Button
+                  variant="default"
+                  size="small"
+                  loading={timeline.loadingOlder}
+                  onClick={timeline.loadOlder}
+                >
+                  {t('timeline.older')}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+      />
+    </Section>
+  )
+}
+
+const EMPTY: Readonly<Record<Show | 'all', MessageKey>> = {
+  all: 'timeline.empty.all',
+  changes: 'timeline.empty.changes',
+  problems: 'timeline.empty.problems',
+}
+
+/** How far the list reaches, in words: nothing below its end is claimed. */
+function Notes(props: { readonly read: TimelineRead; readonly show: Show | undefined }): ReactNode {
+  const { read } = props
+  const until =
+    read.completeFromMs === undefined
+      ? undefined
+      : formatUtc(new Date(read.completeFromMs).toISOString())
+  return (
+    <div className="flex flex-col gap-1 text-xs text-foreground-light" data-slot="timeline-notes">
+      {until === undefined ? null : <p className="m-0">{t('timeline.until', { time: until })}</p>}
+      {read.olderProblems ? <p className="m-0">{t('timeline.olderProblems')}</p> : null}
+      {read.healthSince === undefined ? null : (
+        <p className="m-0">
+          {read.healthSince === null
+            ? t('timeline.health.none')
+            : t('timeline.health.since', { time: formatUtc(read.healthSince) ?? read.healthSince })}
+        </p>
+      )}
+      {read.shortGaps === 0 ? null : (
+        <p className="m-0">{t('timeline.health.shortGaps', { count: read.shortGaps })}</p>
+      )}
+      {props.show === 'problems' ? null : <p className="m-0">{t('timeline.scope')}</p>}
+    </div>
+  )
+}
+
+function Day({ day }: { readonly day: TimelineDay }): ReactNode {
+  const id = `timeline-${day.day ?? 'unknown'}`
+  const relative = day.day === undefined ? undefined : relativeDay(day.day, Date.now())
+  return (
+    <section aria-labelledby={id} className="flex min-w-0 flex-col gap-2">
+      <h3 id={id} className="m-0 flex flex-wrap items-baseline gap-x-2 text-sm font-medium">
+        {relative === undefined ? null : (
+          <span>{t(relative === 'today' ? 'timeline.today' : 'timeline.yesterday')}</span>
+        )}
+        <span className={cn(relative !== undefined && 'font-normal text-foreground-light')}>
+          {day.day === undefined ? t('timeline.unknownDay') : dayName(day.day)}
+        </span>
+      </h3>
+      <ol className="m-0 flex list-none flex-col overflow-hidden rounded-lg border bg-surface-100 p-0 shadow-xs">
+        {day.entries.map((entry) => (
+          <Entry key={entryKey(entry)} entry={entry} />
+        ))}
+      </ol>
+    </section>
+  )
+}
+
+function entryKey(entry: TimelineEntry): string {
+  switch (entry.kind) {
+    case 'change':
+      return entry.operation.id
+    case 'problem_found':
+    case 'problem_ended':
+      return `${entry.kind}-${entry.finding.id}`
+    default:
+      return `${entry.kind}-${entry.atMs}`
+  }
+}
+
+function Entry({ entry }: { readonly entry: TimelineEntry }): ReactNode {
+  switch (entry.kind) {
+    case 'change':
+      return <Change atMs={entry.atMs} operation={entry.operation} />
+    case 'problem_found':
+      return <Problem atMs={entry.atMs} finding={entry.finding} ended={false} />
+    case 'problem_ended':
+      return <Problem atMs={entry.atMs} finding={entry.finding} ended />
+    case 'unwell':
+      return <UnwellRow atMs={entry.atMs} stretch={entry.stretch} />
+    case 'gap':
+      return (
+        <Row
+          atMs={entry.atMs}
+          data={{ 'data-gap': '' }}
+          mark={<RoundMark icon={CircleHelp} tint={QUIET} />}
+          title={t('timeline.gap.title')}
+          detail={t('timeline.gap.detail', {
+            until: moment(Date.parse(entry.gap.to), entry.atMs),
+            cause: t(gapCauseKey(entry.gap.cause)),
+          })}
+        />
+      )
+  }
+}
+
+function Row(props: {
+  readonly atMs: number
+  readonly mark: ReactNode
+  readonly title: ReactNode
+  readonly detail?: ReactNode
+  readonly aside?: ReactNode
+  readonly linked?: boolean
+  readonly data: Readonly<Record<`data-${string}`, string>>
+}): ReactNode {
+  const known = !Number.isNaN(props.atMs)
+  return (
+    <li
+      {...props.data}
+      className={cn(
+        'flex items-start gap-3 border-b px-4 py-3 text-sm last:border-b-0',
+        props.linked === true && ROW_LINK_ROW,
+      )}
+    >
+      {props.mark}
+      <div className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-1 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="min-w-0 font-medium">{props.title}</div>
+          {props.detail === undefined ? null : (
+            <div className="min-w-0 text-xs text-foreground-light">{props.detail}</div>
+          )}
+        </div>
+        {props.aside === undefined ? null : (
+          <div className="shrink-0 text-xs text-foreground-light sm:text-right">{props.aside}</div>
+        )}
+      </div>
+      {known ? (
+        <time
+          dateTime={new Date(props.atMs).toISOString()}
+          className="shrink-0 pt-px font-mono text-xs text-foreground-light tabular-nums"
+        >
+          {utcClock(props.atMs)}
+        </time>
+      ) : (
+        <span className="shrink-0 text-xs text-foreground-light">{t('timeline.unknownTime')}</span>
+      )}
+    </li>
+  )
+}
+
+/** Applied and verified stay two statements (C-28): "Succeeded" alone never stands for both. */
+function outcomeWords(operation: OperationRead): string | undefined {
+  if (operation.applyOutcome === 'not_started') return undefined
+  if (operation.applyOutcome === 'applied' && operation.verificationOutcome === 'passed') {
+    return t('timeline.change.appliedVerified')
+  }
+  const apply = outcomeKey(APPLY_TEXT, operation.applyOutcome)
+  const verification = outcomeKey(VERIFICATION_TEXT, operation.verificationOutcome)
+  return t('timeline.change.outcome', {
+    applied:
+      operation.applyOutcome === 'applied'
+        ? t('timeline.change.applied')
+        : apply === undefined
+          ? operation.applyOutcome
+          : t(apply),
+    verified: verification === undefined ? operation.verificationOutcome : t(verification),
+  })
+}
+
+/** The kind in words and the first migration it runs, as text: names are data, never markup. */
+function ChangeTitle({ operation }: { readonly operation: OperationRead }): ReactNode {
+  const migrations = operation.migrations ?? []
+  const first = migrations[0]
+  return (
+    <>
+      {kindWords(operation.kind)}
+      {first === undefined ? null : (
+        <>
+          {' '}
+          <UntrustedName
+            name={first.name}
+            expandable={false}
+            className="font-normal"
+            label={t('timeline.change.migration')}
+          />
+        </>
+      )}
+      {migrations.length < 2 ? null : (
+        <span className="font-normal">
+          {' '}
+          {t('timeline.change.more', { count: migrations.length - 1 })}
+        </span>
+      )}
+    </>
+  )
+}
+
+function Change(props: { readonly atMs: number; readonly operation: OperationRead }): ReactNode {
+  const { operation } = props
+  const Link = useLinkComponent()
+  const me = useMe()
+  const href = operationPath(operation.id)
+  const plan = planPath(operation.planId)
+  const state = stateTextKey(operation.state)
+  const outcome = outcomeWords(operation)
+  const title = <ChangeTitle operation={operation} />
+  return (
+    <Row
+      atMs={props.atMs}
+      data={{ 'data-operation': operation.id, 'data-state': operation.state }}
+      linked={href !== undefined}
+      mark={<OperationMark state={operation.state} />}
+      title={href === undefined ? title : <RowLink href={href}>{title}</RowLink>}
+      detail={
+        <span className="flex flex-wrap gap-x-3">
+          <ActorLine actor={operation.actor} meId={me.identity.id} words={STARTED} />
+          {plan === undefined ? null : (
+            <Link
+              href={plan}
+              className={cn(
+                ROW_LINK_ABOVE,
+                'rounded-sm underline hover:text-foreground focus-ring',
+              )}
+            >
+              {t('activity.viewPlan')}
+            </Link>
+          )}
+        </span>
+      }
+      aside={
+        <span className="flex flex-col">
+          <span className="font-medium text-foreground">
+            {state === undefined ? operation.state : t(state)}
+          </span>
+          {outcome === undefined ? null : <span>{outcome}</span>}
+          {operation.errorCode === null ? null : (
+            <span className="font-mono">{operation.errorCode}</span>
+          )}
+        </span>
+      }
+    />
+  )
+}
+
+function problemMark(finding: FleetFinding): readonly [LucideIcon, string] {
+  if (finding.severity === 'critical') return [CircleAlert, RED]
+  return finding.severity === 'warning' ? [CircleAlert, AMBER] : [Info, QUIET]
+}
+
+const SEVERITY: Readonly<Record<string, MessageKey>> = {
+  critical: 'findings.severity.critical',
+  warning: 'findings.severity.warning',
+  info: 'findings.severity.info',
+}
+
+function endedKey(resolution: string | null): MessageKey {
+  if (resolution === 'accepted') return 'timeline.problem.accepted'
+  return resolution === 'superseded' ? 'timeline.problem.superseded' : 'timeline.problem.ended'
+}
+
+function Problem(props: {
+  readonly atMs: number
+  readonly finding: FleetFinding
+  readonly ended: boolean
+}): ReactNode {
+  const { finding, ended } = props
+  const href = useTargetHref()
+  const mark: readonly [LucideIcon, string] = !ended
+    ? problemMark(finding)
+    : finding.resolution === 'accepted' || finding.resolution === 'superseded'
+      ? [Check, QUIET]
+      : [Check, GREEN]
+  const severity = Object.hasOwn(SEVERITY, finding.severity)
+    ? SEVERITY[finding.severity]
+    : undefined
+  return (
+    <Row
+      atMs={props.atMs}
+      data={{ [ended ? 'data-problem-ended' : 'data-problem']: finding.id }}
+      linked
+      mark={<RoundMark icon={mark[0]} tint={mark[1]} />}
+      title={
+        <RowLink href={href(finding.state === 'open' ? '/findings' : '/findings?state=resolved')}>
+          <UntrustedName
+            name={finding.summary}
+            maxCodePoints={200}
+            expandable={false}
+            label={t('findings.column.finding')}
+          />
+        </RowLink>
+      }
+      detail={
+        ended
+          ? t(endedKey(finding.resolution))
+          : t(finding.severity === 'info' ? 'timeline.problem.noted' : 'timeline.problem.found')
+      }
+      aside={
+        ended ? undefined : (
+          <span className="flex flex-col">
+            <span className="font-medium text-foreground">
+              {severity === undefined ? finding.severity : t(severity)}
+            </span>
+            {finding.state === 'open' ? <span>{t('timeline.problem.open')}</span> : null}
+          </span>
+        )
+      }
+    />
+  )
+}
+
+const UNWELL: Readonly<Record<string, readonly [MessageKey, LucideIcon, string]>> = {
+  unreachable: ['timeline.unwell.unreachable', Unlink, RED],
+  unhealthy: ['timeline.unwell.unhealthy', CircleAlert, RED],
+  degraded: ['timeline.unwell.degraded', CircleAlert, AMBER],
+  suspended: ['timeline.unwell.suspended', Info, QUIET],
+}
+const UNWELL_UNKNOWN = ['timeline.unwell.unknown', CircleHelp, QUIET] as const
+
+function UnwellRow(props: { readonly atMs: number; readonly stretch: Unwell }): ReactNode {
+  const { stretch } = props
+  const [key, icon, tint] =
+    (Object.hasOwn(UNWELL, stretch.worst) ? UNWELL[stretch.worst] : undefined) ?? UNWELL_UNKNOWN
+  return (
+    <Row
+      atMs={props.atMs}
+      data={{ 'data-unwell': stretch.worst }}
+      mark={<RoundMark icon={icon} tint={tint} />}
+      title={t(key)}
+      detail={t('timeline.unwell.detail', {
+        count: stretch.notHealthy,
+        samples: stretch.samples,
+        from: moment(stretch.fromMs, stretch.fromMs),
+        until: moment(stretch.toMs, stretch.fromMs),
+      })}
+    />
+  )
+}
+
+/** `14:03`, or with its day when that is not the day the entry stands under. */
+function moment(atMs: number, entryMs: number): string {
+  if (Number.isNaN(atMs)) return t('timeline.unknownTime')
+  const day = utcDay(atMs)
+  return day === utcDay(entryMs) ? utcClock(atMs) : `${day} ${utcClock(atMs)}`
+}

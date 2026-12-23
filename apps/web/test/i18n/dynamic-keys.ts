@@ -25,6 +25,15 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (USE_CLASS)',
   },
+  'src/features/activity/timeline-section.tsx': {
+    calls: 6,
+    reason:
+      'keys looked up in the literal key maps of this module (FILTERS, EMPTY, SEVERITY, UNWELL) and helpers whose literal keys the analysis reaches (stateTextKey, outcomeKey, gapCauseKey)',
+  },
+  'src/features/activity/use-timeline.ts': {
+    calls: 1,
+    reason: 'the name of a source: key literals of the list of sources in this module',
+  },
   'src/features/approvals/approvals-page.tsx': {
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (CLIENTS)',

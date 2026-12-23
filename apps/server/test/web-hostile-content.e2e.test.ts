@@ -302,7 +302,7 @@ describe('hostile content in every surface that shows it', () => {
 
     // Activity of the target and the installation-wide audit log.
     await visit(`/t/${w.ids.slug}/platform/production/activity`)
-    await page.locator(`tr[data-operation="${operationId}"]`).waitFor()
+    await page.locator(`li[data-operation="${operationId}"]`).waitFor()
     await expectInert('activity')
     await visit('/audit?action=access.identity.disable')
     const reasonRow = page.locator('#audit-events tr[data-event]').first()

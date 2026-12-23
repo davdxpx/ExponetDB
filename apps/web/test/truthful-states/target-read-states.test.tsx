@@ -56,28 +56,30 @@ async function staleAfterFailure(
 }
 
 describe('the activity page', () => {
-  it('shows an old read of the audit events and operations as stale, with their age and a refresh', async () => {
+  it('shows an old read of the audit events and the history as stale, with their age and a refresh', async () => {
     const w = world()
     const { queryClient } = mountOps(`/t/${TARGET}/activity`, w)
     await screen.findByRole('list', { name: 'Audit events of this target, newest first' })
     // Both reads must have succeeded once before they fail: on a loaded machine the
     // operations read could still be in its first fetch, which would then fail with no
     // earlier read to show (a failed state, rightly not a stale one).
-    await screen.findByRole('table', { name: 'Operations on this target, newest first' })
+    await waitFor(() => expect(document.querySelector('#timeline [data-operation]')).not.toBeNull())
     await staleAfterFailure(w, queryClient, [AUDIT, OPERATIONS], 'Audit events')
     expect(
       screen.getByRole('list', { name: 'Audit events of this target, newest first' }),
     ).toBeVisible()
-    expect(screen.getAllByText(/Showing an earlier read of operations/i).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/Showing an earlier read of history/i).length).toBeGreaterThan(0)
+    expect(document.querySelector('#timeline [data-operation]')).not.toBeNull()
   })
 
-  it('names what is missing when more operations exist than the pages read, never as empty', async () => {
+  it('says how far the history reaches when more operations exist than the pages read, never as empty', async () => {
     const w = world()
     w.on('GET', OPERATIONS, { items: [operation(1)], nextCursor: 'c2' })
     mountOps(`/t/${TARGET}/activity`, w)
-    expect(await screen.findByText(/Showing part of operations/)).toBeInTheDocument()
-    expect(screen.getByText(/More operations exist than the pages read so far/)).toBeInTheDocument()
-    expect(screen.queryByText(/found no operations/)).toBeNull()
+    expect(
+      await screen.findByText(/The list is complete back to .* Older entries exist/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Nothing has happened yet')).toBeNull()
   })
 
   it('names what is missing when more audit events exist than the pages read, never as empty', async () => {

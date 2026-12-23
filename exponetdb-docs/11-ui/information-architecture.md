@@ -232,7 +232,7 @@ distinct states (§6); a failed read is never an empty list.
 | `…/performance`, `…/advisors`, `…/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) performance: sampled statement statistics (window, order, limit; regressions with a time coincidence, never a cause; resets and gaps) and live table and index statistics; advisors: a run per chosen category, skipped rules listed as not a pass, open advisor findings; backups: protection (RPO with basis and uncertainty, RTO only from a passed drill, PITR window, WAL coverage), repositories (lock green only when proven), policy, paged backups, drills (offline ones labeled attestations), restores, runs and cluster findings, and the actions refresh and verify (inline), run, drill, recovery, discard and policy (plans), the runbook download checked against its sha256 and the offline drill record; a refused activation stays disabled with the server's reason. **[DECIDED, maturation WEB-1]** Each live repository row has "Allow runs" (adopted_observed only, with the acknowledgement that the host configuration stays), "Attest offline key" (not for an unencrypted one; a key-like statement is refused before the request) and "Retire" (two acknowledgements, optional reason), each a plan that opens its review page; retired records are hidden by default and listed with `?repositories=all`, without actions **[OBSERVED]** (UXT-2 F3) Above the actions, "Before a backup can run" lists each prerequisite as in place, missing or not known (a word before the line, no badge or box), read now: a node agent serving the cluster's server (link to the server for enrollment, or to the node), its capabilities `backup.run@1`, `run.status@1`, `backup.list@1`, a repository that allows runs (the same `runnableRepositories` rule as "Plan a backup run"; an observed-only one points to "Allow runs", REV-WEB1 R2-2), a repository to restore from (observed), and the server's `EXPONETDB_BACKUP_EXECUTION`, which the Web App cannot read and so never shows as in place; it ends with what the Web App cannot do yet (create a repository, install the agent or engine). A failed read is "not known", never "missing". |
 | `…/connections`, `…/locks` | `features/connections/` | Sessions grouped by role and application, blockers, endpoints with probe results; the lock graph as tree and table; cancel query (inline, bound to backend and query start) and terminate session (a plan with a condition) for a chosen pid, disabled for sessions of an ExponetDB operation and without `connections.operate` (Wave 9 Part B); the raw statement view is human only and re-authenticated |
 | `…/configuration` | `features/configuration/` | Registry facts with copy actions, the data-read policy that applies, the PostgreSQL settings and the cluster's roles read live as the observer (source and time shown, secrets withheld, filterable; maturation DBX), ExponetDB's own credentials on the cluster; for registry administrators a Connect panel without secrets and the target's lifecycle (suspend, resume, decommission) as plans (§2.4) |
-| `…/activity` | `features/activity/` | Operations and audit events of the target (`audit.read`) |
+| `…/activity` | `features/activity/` | **[OBSERVED]** The history of the database: one timeline by UTC day of its changes, problems and times of bad health, `?show=changes` or `?show=problems` for one part (§3.2), then the audit events of the target (`audit.read`) |
 | `/settings/*`, `/access/*`, `/audit`, `/account/*` | see the paragraphs above | Settings, access, audit and the account tabs |
 
 **[DECIDED]** (Wave 8 order D6) Every earlier URL stays valid with the
@@ -290,7 +290,7 @@ immutable, so URLs are stable; ids are used for API calls).
 | **Backups** | `/backups` | cluster backups relevant to this target, PITR window, restore plans and drills |
 | **Configuration** | `/configuration` | target settings (data reads, maintenance windows, lock timeout defaults), PostgreSQL settings (read; changes are cluster plans), roles relevant to this database |
 | **Advisors** | `/advisors` | findings with remediation and draft fixes |
-| **Activity** | `/activity` | audit and operations filtered to this target |
+| **Activity** | `/activity` | the timeline of the database (changes, problems, bad health; §3.2) and its audit events |
 
 **[DECIDED]** (owner, 2026-10-21) The target's rail groups its sections as
 Studio groups a project's: the work on the data (Overview, Schema, SQL), the
@@ -710,6 +710,36 @@ above the commands in the same list, so arrow keys and Enter work alike.
 - Commands match by whole words or parts of them; letters scattered over a name
   no longer match. An entry a person sees selected stays selected when more
   results arrive.
+
+### 3.2 The history of a database
+
+**[OBSERVED]** `/t/…/activity` answers "what happened to this database" with one
+list, newest first, grouped by UTC day. It is put together in the browser from
+three reads that exist for other pages, so it adds no endpoint:
+
+| Entry | Read | Time |
+|---|---|---|
+| a change: its kind in words, the first migration's name, who started it, its state, and applied and verified as two statements | `GET /operations?target=` | when it was started |
+| a problem found, and the same problem ended, accepted or replaced | `GET /findings?target=&state=all` | first seen; resolved |
+| a time of bad health: neighboring history buckets that hold a sample that was not healthy, named by the worst state, with the number of such samples | `GET /targets/{t}/health/history`, the last 14 days | start of the first bucket |
+| a pause of 10 minutes or more without a health sample, with its cause | the same | start of the pause |
+
+Rules:
+
+- **The list claims only what was read.** Operations and findings come in pages.
+  The list ends at the latest point to which every paged read is complete, says so
+  ("complete back to …") and "Show older entries" reads the page that ends it. A
+  problem that began before the findings read so far may have ended since; the page
+  says that too.
+- **A read that failed or is not permitted is named** and the others are shown. The
+  list is called empty only when every read answered in full. An earlier answer whose
+  refresh failed is shown as an earlier read with its age.
+- **Limits are said, not hidden:** since when health samples are kept, how many
+  shorter pauses are left out, that work on the whole cluster or its server is listed
+  under Operations, and that changes the person may not see are left out.
+- "Applied and verified" is said only when both are true; every other pair of
+  outcomes is written out (C-28).
+- Migration names and problem texts are untrusted text (C-26).
 
 ## 4. SQL
 
