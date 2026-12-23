@@ -93,6 +93,31 @@ export async function liveProcesses(
 }
 
 /**
+ * Earlier processes of this process's role that fell silent around or after its start without
+ * having been marked stopped: killed before their stop was complete, crashed, or cut off from the
+ * Control Store. By database time, from two minutes before the start of `processId`.
+ */
+export async function lostPredecessors(
+  q: Queryable,
+  processId: ProcessInstanceId,
+): Promise<string[]> {
+  const { rows } = await q.query(
+    'heartbeat.lost_predecessors',
+    `SELECT p.process_id
+       FROM control.process_heartbeats me
+       JOIN control.process_heartbeats p
+         ON p.role = me.role AND p.started_at < me.started_at AND p.stopped_at IS NULL
+      WHERE me.process_id = $1
+        AND p.heartbeat_at > me.started_at - interval '2 minutes'
+        AND p.heartbeat_at < clock_timestamp() - make_interval(secs => $2)
+      ORDER BY p.process_id
+      LIMIT 10`,
+    [processId, HEARTBEAT_STALE_SECONDS],
+  )
+  return rows.map((r) => r.text('process_id'))
+}
+
+/**
  * Deletes rows of processes that stopped more than a day ago or have not
  * beaten for seven days (worker only; row-level security enforces the
  * bounds). Bounded per call.

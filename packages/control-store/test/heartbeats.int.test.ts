@@ -5,6 +5,7 @@ import {
   claimDueTask,
   finishTask,
   liveProcesses,
+  lostPredecessors,
   markStopped,
   overdueTasks,
   pruneHeartbeats,
@@ -48,6 +49,44 @@ describe('process heartbeats', () => {
     expect(
       (await liveProcesses(db.store('exdb_serve'))).find((p) => p.processId === id),
     ).toBeUndefined()
+  })
+
+  it('names the earlier processes of the role that never finished their stop, and no other', async () => {
+    const worker = db.store('exdb_worker')
+    const start = async (role: 'worker' | 'serve') => {
+      const processId = prc()
+      await registerProcess(db.store(role === 'worker' ? 'exdb_worker' : 'exdb_serve'), {
+        processId,
+        role,
+        buildVersion: '0.1.0',
+        buildCommit: 'unknown',
+      })
+      return processId
+    }
+    const [killed, longGone, stopped, alive] = [
+      await start('worker'),
+      await start('worker'),
+      await start('worker'),
+      await start('worker'),
+    ]
+    const otherRole = await start('serve')
+    await markStopped(worker, stopped)
+    const me = await start('worker')
+    const later = await start('worker')
+    const silentFor = (id: string, seconds: number) =>
+      db.asSuperuser((c) =>
+        c.query(
+          `UPDATE control.process_heartbeats
+              SET heartbeat_at = clock_timestamp() - make_interval(secs => $2) WHERE process_id = $1`,
+          [id, seconds],
+        ),
+      )
+    for (const id of [killed, stopped, otherRole, later]) await silentFor(id, 60)
+    await silentFor(longGone, 600)
+    const lost = await lostPredecessors(worker, me)
+    expect(lost).toEqual([killed])
+    expect(lost).not.toContain(alive)
+    for (const id of [killed, longGone, alive, me, later]) await markStopped(worker, id)
   })
 
   it('row-level security: a login cannot write heartbeats of another role', async () => {

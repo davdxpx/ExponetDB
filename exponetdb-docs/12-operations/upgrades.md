@@ -68,8 +68,11 @@ about 6 s after the gateway.
    running step finish within `EXPONETDB_SHUTDOWN_TIMEOUT_MS` (**[DECIDED]**
    VC-043: set it to 120000 on the worker and the container's stop grace
    period above it, for example 130 s; Docker's default 10 s cuts any step).
-   A step cut short is reconciled after the restart; the heartbeat is marked
-   stopped either way.
+   A step cut short is reconciled after the restart. The heartbeat is marked
+   stopped also when the window ran out, but not when the container was killed
+   before that: then the next process logs `process.predecessor_lost` within
+   about two minutes. Read `StopTimeout` of the running container
+   (`docker inspect`), not only the platform's setting.
 5. **Backup.** Dump the Control Store (`pg_dumpall` of the resource, or the
    provider's dump), copy it off the host, check it (`gzip -t`) and restore it
    once into a scratch resource with `psql -v ON_ERROR_STOP=1` before you go

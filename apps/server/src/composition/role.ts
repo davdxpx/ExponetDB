@@ -11,6 +11,7 @@ import {
   HEARTBEAT_STALE_SECONDS,
   liveProcesses,
   loadBundleSet,
+  lostPredecessors,
   markStopped,
   PROCESS_ROLE_LOGIN,
   readInstallationId,
@@ -72,6 +73,8 @@ export interface ComposeOptions {
 
 /** A process clock this far from the Control Store's is reported (self-observability.md §5). */
 const MAX_CLOCK_SKEW_MS = 5000
+/** How long a new process looks for one that never finished its stop: the longest drain and more. */
+const PREDECESSOR_WATCH_MS = 600_000
 
 export async function composeRole(
   config: RoleConfig,
@@ -256,6 +259,26 @@ export async function composeRole(
     }
   }
 
+  // An earlier process that never finished its stop is told once. The usual cause after an update
+  // is a container that is killed before its drain window is over (deployment.md §3).
+  // Told at the second look, because after an outage of the Control Store this process may write
+  // its heartbeat before a healthy one of the same role does.
+  const lostLooks = new Map<string, number>()
+  const startedAt = performance.now()
+  async function tellLostPredecessors(): Promise<void> {
+    if (!registered || performance.now() - startedAt > PREDECESSOR_WATCH_MS) return
+    for (const id of await lostPredecessors(store, processId).catch(() => [])) {
+      const looks = (lostLooks.get(id) ?? 0) + 1
+      lostLooks.set(id, looks)
+      if (looks !== 2) continue
+      runtime.logger.warn('process.predecessor_lost', {
+        processId: id,
+        reason: 'ended_without_a_complete_stop',
+        remedy: 'compare_the_stop_grace_period_with_the_stop_window',
+      })
+    }
+  }
+
   async function gate(): Promise<void> {
     try {
       await store.query('startup.ping', 'SELECT 1 AS one')
@@ -305,7 +328,7 @@ export async function composeRole(
       await heartbeat()
       await readiness.evaluate()
       timers = [
-        setInterval(() => void heartbeat(), HEARTBEAT_INTERVAL_MS),
+        setInterval(() => void heartbeat().then(tellLostPredecessors), HEARTBEAT_INTERVAL_MS),
         setInterval(() => void readiness.evaluate(), options.readinessIntervalMs ?? 5000),
       ]
     },
