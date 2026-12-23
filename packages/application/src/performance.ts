@@ -13,6 +13,9 @@ import {
   type QueryStatsRequest,
   queryStats,
   runAdvisors,
+  type StatementHistory,
+  type StatementHistoryRequest,
+  statementHistory,
   type TableStats,
   type TableStatsRequest,
   type TerminateCondition,
@@ -121,6 +124,28 @@ export class PerformanceUseCases {
       this.#h.store,
       target,
       { ...request, reader: readerOf(caller) },
+      this.#h.clock.nowMs(),
+    )
+  }
+
+  /**
+   * The history of one statement: the same samples, so the same action (`query_stats.list`).
+   * The names of the migrations beside it need what the migration status needs.
+   */
+  async statementHistory(
+    caller: CallerLike,
+    ref: string,
+    request: Omit<StatementHistoryRequest, 'reader' | 'mayReadMigrations'>,
+  ): Promise<StatementHistory> {
+    const target = await this.#target('query_stats.list', caller, ref)
+    const mayReadMigrations = await this.#h.allowed(this.#h.store, 'migration.status.get', caller, {
+      kind: 'target',
+      targetId: target.targetId,
+    })
+    return statementHistory(
+      this.#h.store,
+      target,
+      { ...request, reader: readerOf(caller), mayReadMigrations },
       this.#h.clock.nowMs(),
     )
   }
