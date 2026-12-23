@@ -14,33 +14,55 @@ export interface PlanAgain {
   readonly target: string
   readonly projectId: string
   readonly targetId: string
-  readonly body: { readonly migrationIds: string[]; readonly forwardFixFor?: string[] }
+  readonly body: {
+    readonly migrationIds: string[]
+    readonly forwardFixFor?: string[]
+    readonly lockWaitSeconds?: number
+  }
+  /** The ended plan used a break-glass grant; the new one does not. */
+  readonly hadGrant: boolean
 }
 
 /**
  * A plan that ended without its migrations having run can be made again in one step: it expired,
- * went stale, was denied or withdrawn, or its operation ended and the server says to plan again.
- * A used plan whose operation did something is no such case: the operation page names what fits.
+ * went stale, was denied or withdrawn, or its operation never started and the server says to
+ * plan again. One that started is no such case: the operation page names what fits, and a failed
+ * statement needs its text changed first.
  */
 export function planAgainOf(
   plan: Pick<PlanSource, 'kind' | 'state' | 'change' | 'subject'>,
-  operation: Pick<OperationRead, 'nextAction'> | undefined,
+  operation: Pick<OperationRead, 'nextAction' | 'applyOutcome'> | undefined,
 ): PlanAgain | undefined {
   if (plan.kind !== 'migration.apply' || plan.state === 'active') return undefined
-  if (plan.state === 'consumed' && operation?.nextAction !== 'replan') return undefined
+  if (
+    plan.state === 'consumed' &&
+    (operation?.nextAction !== 'replan' || operation.applyOutcome !== 'not_started')
+  ) {
+    return undefined
+  }
   const bundles = planBundlesOf(plan)
   const { targetId } = plan.subject
   if (bundles === undefined || targetId == null) return undefined
   const migrationIds = bundles.items.map((item) => item.migrationId)
   if (migrationIds.length === 0 || migrationIds.length > PLAN_MIGRATION_CAP) return undefined
-  const facts = (plan.change?.content as { readonly facts?: unknown } | undefined)?.facts
-  const fixes = (facts as { readonly forwardFixFor?: unknown } | null | undefined)?.forwardFixFor
+  const content = (plan.change?.content ?? {}) as {
+    readonly facts?: { readonly forwardFixFor?: unknown } | null
+    readonly execution?: { readonly lockWaitSeconds?: unknown } | null
+    readonly breakGlass?: unknown
+  }
+  const fixes = content.facts?.forwardFixFor
   const forwardFixFor = Array.isArray(fixes) ? fixes.filter(isMigrationId) : []
+  const wait = content.execution?.lockWaitSeconds
   return {
     target: targetId,
     targetId,
     projectId: bundles.projectId,
-    body: { migrationIds, ...(forwardFixFor.length === 0 ? {} : { forwardFixFor }) },
+    body: {
+      migrationIds,
+      ...(forwardFixFor.length === 0 ? {} : { forwardFixFor }),
+      ...(typeof wait === 'number' ? { lockWaitSeconds: wait } : {}),
+    },
+    hadGrant: content.breakGlass !== undefined,
   }
 }
 
@@ -68,7 +90,10 @@ export function PlanAgainAction({
           })
         }
       />
-      <p className="m-0 text-xs text-foreground-light">{t('plans.again.hint')}</p>
+      <p className="m-0 text-xs text-foreground-light">
+        {t('plans.again.hint')}
+        {again.hadGrant ? ` ${t('plans.again.noGrant')}` : ''}
+      </p>
     </div>
   )
 }

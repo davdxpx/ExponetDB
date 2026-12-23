@@ -304,9 +304,11 @@ detail `start_window`, nothing ran). The start asks it itself before anything el
 that comes back after days does not run an old approval; the same worker task ends those nobody
 starts. An operation that needed no approval has no such limit: its bindings are
 checked again at the start.
-A plan that ended before anything ran is made again in one step: "Plan again" on its page, or
-`exponetdb plan again <plan>`. It is a new plan of the same stored migrations, with every check
-and approval anew.
+A migration plan that ended before anything ran (expired, stale, denied, withdrawn, rejected, approval
+too old; not one whose requester canceled its operation) is made again in one step: "Plan again" on
+its page, or `exponetdb plan again <plan>`. It is a new plan of the same stored migrations, with every check
+and approval anew, without the lint settings and invariants of a project file and without a
+break-glass grant.
 
 ### 3.4 Plan states
 

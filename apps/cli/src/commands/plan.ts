@@ -257,9 +257,10 @@ export const planCommands: readonly CommandSpec[] = [
   },
   {
     path: ['plan', 'again'],
-    summary: 'Plan the migrations of an ended plan again (expired, stale, denied, or not started).',
+    summary:
+      'Plan the migrations of an ended plan again (expired, stale, denied, or never started).',
     description:
-      'Makes a new plan of the same stored migrations on the same target. Every check runs anew and the new plan needs its own approval; nothing is applied. It uses the latest stored revision of each migration, and no lint settings or invariants of a project file: with those, run `migration plan` in the project. Only for a plan of migrations of which nothing ran.',
+      'Makes a new plan of the same stored migrations on the same target. Every check runs anew and the new plan needs its own approval; nothing is applied. It uses the latest stored revision of each migration; lint settings and invariants of a project file and a break-glass grant are not carried over: with those, run `migration plan` in the project. Only for a plan of migrations of which nothing ran.',
     group: 'plan',
     args: [{ name: 'plan', description: 'The ended plan id (pln_…).', required: true }],
     locality: 'remote',
@@ -276,6 +277,8 @@ export const planCommands: readonly CommandSpec[] = [
       const content = (old.change?.content ?? {}) as {
         readonly migrations?: readonly { readonly migrationId?: string }[]
         readonly facts?: { readonly forwardFixFor?: readonly string[] }
+        readonly execution?: { readonly lockWaitSeconds?: number }
+        readonly breakGlass?: unknown
       }
       const migrationIds = (content.migrations ?? []).flatMap((m) => m.migrationId ?? [])
       if (old.kind !== 'migration.apply' || target === null || migrationIds.length === 0) {
@@ -295,19 +298,27 @@ export const planCommands: readonly CommandSpec[] = [
                   params: { operationId: old.operationId },
                 }),
               )
-        if (operation?.nextAction !== 'replan') {
+        if (
+          operation?.nextAction !== 'replan' ||
+          (operation.applyOutcome !== 'not_started' && operation.applyOutcome !== 'not_applied')
+        ) {
           throw new UsageError(
             `The plan was used. See what its operation did and what fits next: exponetdb ${operation === undefined ? 'operation list --mine' : `operation show ${operation.id}`}`,
           )
         }
       }
       const fixes = content.facts?.forwardFixFor ?? []
+      if (content.breakGlass !== undefined) {
+        ctx.hint('The new plan does not use the break-glass grant of the old one.')
+      }
+      const wait = content.execution?.lockWaitSeconds
       const plan = must(
         await remote.sdk.call('planMigrations', {
           params: { target },
           body: {
             migrationIds,
             ...(fixes.length === 0 ? {} : { forwardFixFor: [...fixes] }),
+            ...(wait === undefined ? {} : { lockWaitSeconds: wait }),
           },
         }),
       )

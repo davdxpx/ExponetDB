@@ -59,6 +59,7 @@ async function raw(): Promise<HTMLElement> {
 
 describe('plan again', () => {
   const again = { name: 'Plan again' }
+  const plain = hostilePlan().change?.content as Record<string, unknown>
   const world = (over: Partial<PlanRead>) => {
     const w = new World()
     w.permissions = ['migrations.plan']
@@ -80,6 +81,25 @@ describe('plan again', () => {
     expect(screen.queryByRole('button', again)).toBeNull()
   })
 
+  it('keeps the wait for locks and says that a grant is not carried over', async () => {
+    const user = userEvent.setup()
+    const change = {
+      content: { ...plain, execution: { lockWaitSeconds: 600 }, breakGlass: { rules: [] } },
+      analysis: {},
+    }
+    const w = world({ state: 'expired', change } as unknown as Partial<PlanRead>)
+    mountApp(`/changes/plans/${PLAN}`, w)
+    const button = await within(await header()).findByRole('button', again)
+    expect(screen.getByText(/does not use the break-glass grant/)).toBeInTheDocument()
+    await user.click(button)
+    await waitFor(() =>
+      expect(w.posts('/migrations/plans')[0]?.body).toEqual({
+        migrationIds: [MIGRATION],
+        lockWaitSeconds: 600,
+      }),
+    )
+  })
+
   it.each([
     ['an active plan', { state: 'active' }, ['migrations.plan']],
     ['another kind', { state: 'expired', kind: 'migration.resume' }, ['migrations.plan']],
@@ -92,12 +112,16 @@ describe('plan again', () => {
   })
 
   it('follows what the server says of a used plan', async () => {
-    for (const nextAction of ['replan', 'resume'] as const) {
+    for (const [nextAction, applyOutcome] of [
+      ['replan', 'not_started'],
+      ['replan', 'partially_applied'],
+      ['resume', 'not_started'],
+    ] as const) {
       const w = world({ state: 'consumed', operationId: OP })
-      w.operations.set(OP, operationFor(OP, { state: 'canceled', nextAction }))
+      w.operations.set(OP, operationFor(OP, { state: 'canceled', nextAction, applyOutcome }))
       mountApp(`/changes/plans/${PLAN}`, w)
       const block = await header()
-      if (nextAction === 'replan') {
+      if (nextAction === 'replan' && applyOutcome === 'not_started') {
         expect(await within(block).findByRole('button', again)).toBeInTheDocument()
       } else {
         await waitFor(() => expect(block.textContent).toMatch(/canceled/i))
