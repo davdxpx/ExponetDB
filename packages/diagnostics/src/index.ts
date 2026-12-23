@@ -1,3 +1,11 @@
+export { accessTurns } from './access/turns.ts'
+export {
+  type AccessRead,
+  databaseAccessView,
+  readDatabaseAccess,
+  relationAccessView,
+  roleAccessView,
+} from './access/views.ts'
 export { listSessions, lockGraph, type SessionFilter } from './activity.ts'
 export {
   ADVICE_WINDOW_DAYS,
