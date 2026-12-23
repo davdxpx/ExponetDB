@@ -50,6 +50,8 @@ export class ChangesWorld extends World {
   readonly held = new Set<string>()
   cancelAnswer: (operationId: string) => OperationRead = (operationId) =>
     operationFor(operationId, { state: 'canceled' })
+  steerAnswer: (operationId: string, wish: string) => OperationRead = (operationId) =>
+    operationFor(operationId, { state: 'running' })
   /** The plan `POST /targets/{t}/migrations/plans` answers with (the plan page opens). */
   migrationPlanAnswer: (target: string) => unknown = () => ({ id: PLAN_ID })
 }
@@ -85,6 +87,13 @@ function changesAnswer(world: ChangesWorld, sent: Sent): Response | Promise<Resp
   let m = /^\/api\/v1\/operations\/([^/]+)\/cancel$/.exec(p)
   if (m !== null && method === 'POST' && !world.needsProof()) {
     return json(200, world.cancelAnswer(decodeURIComponent(m[1] ?? '')))
+  }
+  m = /^\/api\/v1\/operations\/([^/]+)\/(pause|continue|stop)$/.exec(p)
+  if (m !== null && method === 'POST' && !world.needsProof()) {
+    const id = decodeURIComponent(m[1] ?? '')
+    const after = world.steerAnswer(id, m[2] ?? '')
+    world.operations.set(id, after)
+    return json(200, after)
   }
   m = /^\/api\/v1\/operations\/([^/]+)\/force-release$/.exec(p)
   if (m !== null && method === 'POST' && !world.needsProof()) {

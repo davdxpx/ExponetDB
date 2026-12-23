@@ -154,6 +154,8 @@ export const errorCodeMessages = {
     'Only an operation that needs attention can be force-released; any other state has its own exit or is finished.',
   'errorCode.OPERATION_NOT_RETRYABLE':
     'Only an operation that needs attention after an applied change whose verification could not run or did not finish can be verified again.',
+  'errorCode.OPERATION_NOT_STEERABLE':
+    'Only a data change that runs in pieces can be paused, continued or stopped, and only while it is open.',
   'errorCode.ORDER_DIVERGES_FROM_EVIDENCE':
     'Production state makes the evidence order of unordered, overlapping migrations impossible.',
   'errorCode.OUTCOME_UNKNOWN':

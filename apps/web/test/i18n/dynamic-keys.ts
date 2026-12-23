@@ -42,8 +42,13 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 3,
     reason: 'fields of the entry and link tables of key literals in this module',
   },
-  'src/features/changes/operation-actions.tsx': {
+  'src/features/changes/run-block.tsx': {
     calls: 1,
+    reason:
+      'a key looked up in the literal key maps of this module (RUN_STATE, RUN_WAITS, RUN_BLIND)',
+  },
+  'src/features/changes/operation-actions.tsx': {
+    calls: 6,
     reason: 'a key looked up in a literal key map of this module',
   },
   'src/features/changes/operation-page.tsx': {

@@ -535,7 +535,7 @@ export function waitsForRunBlocks(blocker: Operation): Block[] {
     {
       kind: 'text',
       lines: [
-        `It waits for ${blocker.id}${names.length === 0 ? '' : `, which runs ${names.join(', ')}`} (since ${blocker.createdAt}).`,
+        `It waits for ${blocker.id}${names.length === 0 ? '' : `, which runs ${names.join(', ')}`} (requested at ${blocker.createdAt}).`,
         ...runFacts(blocker.run),
         `To free the database, stop that run: exponetdb operation stop ${blocker.id}. A pause does not free it.`,
       ],
