@@ -260,7 +260,7 @@ describe('limiting an API key or a machine grant to targets', () => {
     mountApp(accountPage(world), world)
     const keys = await openKeyForm()
     await user.selectOptions(within(keys).getByLabelText('Limit to targets'), 'list')
-    expect(await within(keys).findByText(/Could not read Target list/)).toBeInTheDocument()
+    expect(await within(keys).findByText(/Could not read target list/)).toBeInTheDocument()
     expect(within(keys).queryByText(/The read succeeded/)).toBeNull()
     expect(within(keys).queryByRole('checkbox', { name: /shop/ })).toBeNull()
     fireEvent.change(within(keys).getByLabelText('Add a target by its ID'), {
@@ -289,7 +289,7 @@ describe('limiting an API key or a machine grant to targets', () => {
     keys = await openKeyForm()
     await user.selectOptions(within(keys).getByLabelText('Limit to targets'), 'list')
     expect(
-      await within(keys).findByText(/The read succeeded and Target list is empty/),
+      await within(keys).findByText(/The read succeeded and the target list is empty/),
     ).toBeInTheDocument()
   })
 

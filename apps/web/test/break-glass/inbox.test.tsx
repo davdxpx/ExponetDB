@@ -96,14 +96,14 @@ describe('the notification inbox', () => {
     w.on('GET', INBOX, () => problem(503, 'CONTROL_PLANE_DEGRADED', 'Down.'))
     mountApp('/settings/notifications', w)
     expect(
-      await screen.findByText('Could not read Notifications', {}, { timeout: 10_000 }),
+      await screen.findByText('Could not read notifications', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
     expect(screen.queryByText('No notifications')).toBeNull()
     cleanup()
     const more = inboxWorld()
     more.on('GET', INBOX, notificationList([notification()], 'next'))
     mountApp('/settings/notifications', more)
-    expect(await screen.findByText('Showing part of Notifications')).toBeInTheDocument()
+    expect(await screen.findByText('Showing part of notifications')).toBeInTheDocument()
   })
 })
 

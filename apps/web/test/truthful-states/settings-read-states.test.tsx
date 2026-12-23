@@ -64,7 +64,7 @@ describe('the audit screens', () => {
     const { queryClient } = mountApp('/audit', world)
     await waitFor(() => expect(document.querySelector('[data-event]')).not.toBeNull())
     await refetchFailing(world, queryClient, ['/api/v1/audit-events'], ['audit', 'events'])
-    await expectStaleBanner('Audit events')
+    await expectStaleBanner('audit events')
     expect(document.querySelector('[data-event]')).not.toBeNull()
   })
 
@@ -93,7 +93,7 @@ describe('the settings screens', () => {
       ['/api/v1/break-glass-grants'],
       breakGlassKeys.grants({ state: 'all', review: 'all' }),
     )
-    await expectStaleBanner('Break-glass grants')
+    await expectStaleBanner('break-glass grants')
     expect(document.querySelector('li[data-grant]')).not.toBeNull()
   })
 
@@ -118,7 +118,7 @@ describe('the settings screens', () => {
       [`/api/v1/break-glass-grants/${grant.grantId}`],
       breakGlassKeys.grant(grant.grantId),
     )
-    await expectStaleBanner('Break-glass grant')
+    await expectStaleBanner('break-glass grant')
     expect(document.querySelector('[data-grant-detail]')).not.toBeNull()
   })
 
@@ -145,7 +145,7 @@ describe('the settings screens', () => {
       ['/api/v1/me/notifications'],
       breakGlassKeys.notifications('unacknowledged'),
     )
-    await expectStaleBanner('Notifications')
+    await expectStaleBanner('notifications')
   })
 
   it('says a partial break-glass grant list is partial, never complete or empty', async () => {
@@ -156,7 +156,7 @@ describe('the settings screens', () => {
     })
     world.on('GET', '/api/v1/products', { items: [], nextCursor: null })
     mountApp('/settings/break-glass', world)
-    expect(await screen.findByText('Showing part of Break-glass grants')).toBeInTheDocument()
+    expect(await screen.findByText('Showing part of break-glass grants')).toBeInTheDocument()
     expect(screen.queryByText('No break-glass grants')).toBeNull()
   })
 
@@ -172,7 +172,7 @@ describe('the settings screens', () => {
     const first = mountApp('/settings/products', world)
     await screen.findByText('Shop')
     await refetchFailing(world, first.queryClient, ['/api/v1/products'], settingsKeys.products)
-    await expectStaleBanner('Product list')
+    await expectStaleBanner('product list')
     expect(screen.getByText('Shop')).toBeInTheDocument()
     cleanup()
 
@@ -187,7 +187,7 @@ describe('the settings screens', () => {
       [`/api/v1/products/${PRODUCT}/environments`],
       settingsKeys.environments(PRODUCT),
     )
-    await expectStaleBanner('Environment list')
+    await expectStaleBanner('environment list')
   })
 
   it('shows an old policy read as stale with its age and a refresh', async () => {
@@ -198,7 +198,7 @@ describe('the settings screens', () => {
     const { queryClient } = mountApp('/settings/policies', world)
     await waitFor(() => expect(queryClient.getQueryData(settingsKeys.policies)).toBeDefined())
     await refetchFailing(world, queryClient, ['/api/v1/policy-settings'], settingsKeys.policies)
-    await expectStaleBanner('Policy settings')
+    await expectStaleBanner('policy settings')
   })
 
   it('shows an old installation and health read as stale with their age and a refresh', async () => {
@@ -238,7 +238,7 @@ describe('the settings screens', () => {
       ['/api/v1/installation', '/api/v1/installation/health'],
       settingsKeys.installation,
     )
-    await expectStaleBanner('Installation details')
+    await expectStaleBanner('installation details')
     await expectStaleBanner('Control Plane health')
   })
 })

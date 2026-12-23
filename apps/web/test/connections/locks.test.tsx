@@ -147,7 +147,7 @@ describe('the lock graph', () => {
     expect(
       await screen.findByRole('heading', { level: 3, name: 'Could not read lock waits' }),
     ).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no lock waits.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.queryByText('No session waits for a lock on the target.')).toBeNull()
   })
 

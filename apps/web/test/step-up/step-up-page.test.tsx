@@ -290,7 +290,7 @@ describe('the step-up page', () => {
   it('reads a step-up of anybody else as a failed read, never as a form', async () => {
     const w = new World()
     await open(w)
-    expect(await screen.findByText('Could not read Confirmation request')).toBeInTheDocument()
+    expect(await screen.findByText('Could not read confirmation request')).toBeInTheDocument()
     expect(screen.queryByLabelText('Code from the terminal')).toBeNull()
   })
 

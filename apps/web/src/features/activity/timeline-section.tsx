@@ -1,31 +1,32 @@
-import { Check, CircleAlert, CircleHelp, Info, type LucideIcon, Unlink } from '@exponetdb/icons'
-import type { FleetFinding, OperationRead } from '@exponetdb/sdk/operations'
+import {
+  Check,
+  ChevronRight,
+  CircleAlert,
+  CircleHelp,
+  Info,
+  type LucideIcon,
+  Unlink,
+} from '@exponetdb/icons'
+import type { FleetFinding } from '@exponetdb/sdk/operations'
 import { Button, cn } from '@exponetdb/ui'
 import {
   EmptyState,
   formatUtc,
   NotPermittedState,
   ReadableView,
-  ROW_LINK_ABOVE,
-  ROW_LINK_ROW,
   RowLink,
   UntrustedName,
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
-import { useMe } from '../../lib/session/guard.tsx'
-import { APPLY_TEXT, outcomeKey, stateTextKey, VERIFICATION_TEXT } from '../changes/model.ts'
-import { OperationMark, RoundMark } from '../fleet/operation-mark.tsx'
-import { kindWords } from '../fleet/operation-words.ts'
-import { ActorLine, type ActorWords } from '../plans/plan-heading.tsx'
-import { planPath } from '../plans/plan-model.ts'
+import { RoundMark } from '../fleet/operation-mark.tsx'
 import { nounPhrase } from '../target/phrases.ts'
 import type { Target } from '../target/queries.ts'
-import { operationPath } from '../target-ops/ids.ts'
 import { useTargetHref } from '../target-ops/links.ts'
 import { Section } from '../target-ops/section.tsx'
 import { gapCauseKey } from '../target-overview/health-model.ts'
+import { Change, moment, Row } from './change-row.tsx'
 import {
   byDay,
   dayName,
@@ -37,7 +38,6 @@ import {
   type TimelineEntry,
   type Unwell,
   utcClock,
-  utcDay,
 } from './timeline.ts'
 import {
   type OlderOutcome,
@@ -50,13 +50,6 @@ const RED = 'bg-destructive/10 text-destructive'
 const AMBER = 'bg-warning/10 text-warning-600'
 const GREEN = 'bg-success/10 text-success-600'
 const QUIET = 'bg-surface-200 text-foreground-light'
-
-const STARTED: ActorWords = {
-  you: 'changes.header.byYou',
-  person: 'changes.header.byPerson',
-  service: 'changes.header.byService',
-  system: 'changes.header.bySystem',
-}
 
 const FILTERS: readonly { readonly show: Show | undefined; readonly label: MessageKey }[] = [
   { show: undefined, label: 'timeline.show.all' },
@@ -122,7 +115,7 @@ export function TimelineSection(props: {
                   headingLevel={3}
                 />
               )}
-              <Notes read={value} show={show} />
+              <Notes key={`notes-${show ?? 'all'}`} read={value} show={show} />
               <Older key={show ?? 'all'} load={timeline.loadOlder} />
             </div>
           )}
@@ -138,13 +131,30 @@ const EMPTY: Readonly<Record<Show | 'all', MessageKey>> = {
   problems: 'timeline.empty.problems',
 }
 
-/** What the list does not say, in words; an empty list needs it as much as a long one. */
+/**
+ * What the list does not say, in words. Where this read ended, what it held back and health that
+ * was not sampled from the start stand in sight; how the list is made folds behind one line.
+ */
 function Notes(props: { readonly read: TimelineRead; readonly show: Show | undefined }): ReactNode {
   const { read, show } = props
   const { health } = read
   const ends = read.readBackToMs
   const problems = read.problemsBackToMs
-  const notes = [
+  const since =
+    health === undefined || health.since === null
+      ? []
+      : [
+          t('timeline.health.since', {
+            time: formatUtc(health.since) ?? health.since,
+            minutes: Math.round(health.bucketSeconds / 60),
+          }),
+        ]
+  // Health that begins inside the 14 days is missing before it: that is said in sight.
+  const startsLate =
+    health?.since != null && Date.parse(health.since) > Date.now() - 14 * 24 * 3_600_000 + 3_600_000
+  // Open at first under an empty list; from then on it is the person's.
+  const [openAtFirst] = useState(read.entries.length === 0)
+  const left = [
     ...(ends === undefined
       ? []
       : [
@@ -159,12 +169,12 @@ function Notes(props: { readonly read: TimelineRead; readonly show: Show | undef
       ? []
       : health.since === null
         ? [t('timeline.health.none')]
-        : [
-            t('timeline.health.since', {
-              time: formatUtc(health.since) ?? health.since,
-              minutes: Math.round(health.bucketSeconds / 60),
-            }),
-          ]),
+        : startsLate
+          ? since
+          : []),
+  ]
+  const always = [
+    ...(startsLate ? [] : since),
     ...(health === undefined || health.shortPauses === 0
       ? []
       : [t('timeline.health.shortPauses', { count: health.shortPauses })]),
@@ -172,12 +182,30 @@ function Notes(props: { readonly read: TimelineRead; readonly show: Show | undef
     ...(show === 'problems' ? [] : [t('timeline.scope')]),
   ]
   return (
-    <ul
-      aria-label={t('timeline.notes')}
-      className="m-0 flex list-none flex-col gap-1 p-0 text-xs text-foreground-light"
-      data-slot="timeline-notes"
-    >
-      {notes.map((note) => (
+    <div className="flex flex-col gap-2 text-xs text-foreground-light" data-slot="timeline-notes">
+      {left.length === 0 ? null : <NoteList label={t('timeline.notes')} notes={left} />}
+      {always.length === 0 ? null : (
+        <details className="group" open={openAtFirst}>
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm hover:text-foreground focus-ring [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              aria-hidden="true"
+              className="size-3.5 shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none"
+            />
+            {t('timeline.about')}
+          </summary>
+          <div className="pt-2 pl-4.5">
+            <NoteList label={t('timeline.about')} notes={always} />
+          </div>
+        </details>
+      )}
+    </div>
+  )
+}
+
+function NoteList(props: { readonly label: string; readonly notes: readonly string[] }): ReactNode {
+  return (
+    <ul aria-label={props.label} className="m-0 flex list-none flex-col gap-1 p-0">
+      {props.notes.map((note) => (
         <li key={note}>{note}</li>
       ))}
     </ul>
@@ -199,7 +227,13 @@ function Older({ load }: { readonly load: TimelineState['loadOlder'] }): ReactNo
     if (document.activeElement === document.body) status.current?.focus()
   }, [outcome, gone])
   return (
-    <div className="flex flex-wrap items-center gap-3">
+    // With nothing to say it takes no room; the live line stays in the page to be heard later.
+    <div
+      className={cn(
+        'flex flex-wrap items-center gap-3',
+        load === undefined && outcome === undefined && 'sr-only',
+      )}
+    >
       {load === undefined ? null : (
         <Button
           variant="default"
@@ -284,161 +318,6 @@ function Entry({ entry }: { readonly entry: TimelineEntry }): ReactNode {
     case 'pause':
       return <PauseRow pause={entry.pause} />
   }
-}
-
-function Row(props: {
-  readonly atMs: number
-  readonly mark: ReactNode
-  readonly title: ReactNode
-  readonly detail?: ReactNode
-  readonly aside?: ReactNode
-  readonly linked?: boolean
-  /** The words in place of the clock time, for a stretch of time. */
-  readonly time?: string
-  readonly data: Readonly<Record<`data-${string}`, string>>
-}): ReactNode {
-  const known = !Number.isNaN(props.atMs)
-  return (
-    <li
-      {...props.data}
-      className={cn(
-        'flex items-start gap-3 border-b px-4 py-3 text-sm last:border-b-0',
-        props.linked === true && ROW_LINK_ROW,
-      )}
-    >
-      {props.mark}
-      <div className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-1 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="min-w-0 font-medium">{props.title}</div>
-          {props.detail === undefined ? null : (
-            <div className="min-w-0 text-xs text-foreground-light">{props.detail}</div>
-          )}
-        </div>
-        {props.aside === undefined ? null : (
-          <div className="shrink-0 text-xs text-foreground-light sm:text-right">{props.aside}</div>
-        )}
-      </div>
-      {known ? (
-        <time
-          dateTime={new Date(props.atMs).toISOString()}
-          className="shrink-0 pt-px font-mono text-xs text-foreground-light tabular-nums"
-        >
-          {props.time ?? utcClock(props.atMs)}
-        </time>
-      ) : (
-        <span className="shrink-0 text-xs text-foreground-light">{t('timeline.unknownTime')}</span>
-      )}
-    </li>
-  )
-}
-
-/** Applied and verified stay two statements (C-28): "Succeeded" alone never stands for both. */
-function outcomeWords(operation: OperationRead): string | undefined {
-  if (operation.applyOutcome === 'not_started') return undefined
-  if (operation.applyOutcome === 'applied' && operation.verificationOutcome === 'passed') {
-    return t('timeline.change.appliedVerified')
-  }
-  const apply = outcomeKey(APPLY_TEXT, operation.applyOutcome)
-  const verification = outcomeKey(VERIFICATION_TEXT, operation.verificationOutcome)
-  return t('timeline.change.outcome', {
-    applied:
-      operation.applyOutcome === 'applied'
-        ? t('timeline.change.applied')
-        : apply === undefined
-          ? operation.applyOutcome
-          : t(apply),
-    verified: verification === undefined ? operation.verificationOutcome : t(verification),
-  })
-}
-
-/** When a change began to run, if that was a minute or more after it was asked for. */
-function ranLater(operation: OperationRead): number | undefined {
-  const started = operation.steps
-    .flatMap((step) => (step.startedAt === null ? [] : [Date.parse(step.startedAt)]))
-    .filter((ms) => !Number.isNaN(ms))
-  const first = started.length === 0 ? undefined : Math.min(...started)
-  return first !== undefined && first - Date.parse(operation.createdAt) >= 60_000
-    ? first
-    : undefined
-}
-
-/** The kind in words and the first migration it runs, as text: names are data, never markup. */
-function ChangeTitle({ operation }: { readonly operation: OperationRead }): ReactNode {
-  const migrations = operation.migrations ?? []
-  const first = migrations[0]
-  return (
-    <>
-      {kindWords(operation.kind)}
-      {first === undefined ? null : (
-        <>
-          {' '}
-          <UntrustedName
-            name={first.name}
-            expandable={false}
-            className="font-normal"
-            label={t('timeline.change.migration')}
-          />
-        </>
-      )}
-      {migrations.length < 2 ? null : (
-        <span className="font-normal">
-          {' '}
-          {t('timeline.change.more', { count: migrations.length - 1 })}
-        </span>
-      )}
-    </>
-  )
-}
-
-function Change(props: { readonly atMs: number; readonly operation: OperationRead }): ReactNode {
-  const { operation } = props
-  const Link = useLinkComponent()
-  const me = useMe()
-  const href = operationPath(operation.id)
-  const plan = planPath(operation.planId)
-  const state = stateTextKey(operation.state)
-  const outcome = outcomeWords(operation)
-  const ran = ranLater(operation)
-  const title = <ChangeTitle operation={operation} />
-  return (
-    <Row
-      atMs={props.atMs}
-      data={{ 'data-operation': operation.id, 'data-state': operation.state }}
-      linked={href !== undefined}
-      mark={<OperationMark state={operation.state} />}
-      title={href === undefined ? title : <RowLink href={href}>{title}</RowLink>}
-      detail={
-        <span className="flex flex-wrap gap-x-3">
-          <ActorLine actor={operation.actor} meId={me.identity.id} words={STARTED} />
-          {plan === undefined ? null : (
-            <Link
-              href={plan}
-              className={cn(
-                ROW_LINK_ABOVE,
-                'rounded-sm underline hover:text-foreground focus-ring',
-              )}
-            >
-              {t('activity.viewPlan')}
-            </Link>
-          )}
-        </span>
-      }
-      aside={
-        <span className="flex flex-col">
-          <span className="font-medium text-foreground">
-            {state === undefined ? operation.state : t(state)}
-          </span>
-          {outcome === undefined ? null : <span>{outcome}</span>}
-          {ran === undefined ? null : (
-            <span>{t('timeline.change.ran', { time: moment(ran, props.atMs) })}</span>
-          )}
-          {operation.errorCode === null ? null : (
-            <span className="font-mono break-all">{operation.errorCode}</span>
-          )}
-        </span>
-      }
-    />
-  )
 }
 
 function problemMark(finding: FleetFinding): readonly [LucideIcon, string] {
@@ -576,11 +455,4 @@ function spanTime(span: Span): string {
   return span.toNow
     ? t('timeline.from', { time: moment(span.fromMs, span.toMs) })
     : t('timeline.to', { time: utcClock(span.toMs) })
-}
-
-/** `14:03`, or with its day when that is not the day the entry stands under. */
-function moment(atMs: number, entryMs: number): string {
-  if (Number.isNaN(atMs)) return t('timeline.unknownTime')
-  const day = utcDay(atMs)
-  return day === utcDay(entryMs) ? utcClock(atMs) : `${day} ${utcClock(atMs)}`
 }

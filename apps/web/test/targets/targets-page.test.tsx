@@ -132,7 +132,7 @@ describe('the targets list', () => {
     })
     mountApp('/targets', world)
     expect(await screen.findByText('The registry did not answer.')).toBeInTheDocument()
-    expect(screen.getByText(/Could not read Target list/)).toBeInTheDocument()
+    expect(screen.getByText(/Could not read target list/)).toBeInTheDocument()
     expect(screen.queryByText('No target is registered')).toBeNull()
     expect(screen.queryByText('No target matches')).toBeNull()
   })

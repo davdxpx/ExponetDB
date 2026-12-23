@@ -36,7 +36,7 @@ describe('ReadableTextDiff: a failed read is never an empty comparison (C-28)', 
       { onRetry },
     )
     expect(screen.getByText('Could not read migration text')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no migration text.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.getByText('TARGET_UNREACHABLE')).toBeInTheDocument()
     expect(container.querySelector('[data-exdb-diff]')).toBeNull()
     expect(container.querySelector('[data-exdb-editor]')).toBeNull()

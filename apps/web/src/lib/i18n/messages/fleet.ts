@@ -102,8 +102,8 @@ export const fleetMessages = {
   'globalFindings.target.filter': 'Only this database',
   'globalFindings.target.open': 'Open the findings of {target}',
   'globalFindings.target.badPath': 'Not linked: the server sent a path the page cannot link.',
-  'globalFindings.empty': 'The read succeeded: no open finding on the databases you may read.',
-  'globalFindings.emptyFiltered': 'The read succeeded: no finding matches these filters.',
+  'globalFindings.empty': 'No open finding on the databases you may read',
+  'globalFindings.emptyFiltered': 'No finding matches',
   'globalFindings.more': 'More findings exist than the pages read so far.',
   'globalFindings.loadMore': 'Load more findings',
   'globalFindings.column.severity': 'Severity',
@@ -256,5 +256,5 @@ export const fleetMessages = {
   'register.confirm.cancel': 'Cancel',
   'register.choose': 'Choose one.',
   'register.choices.more':
-    'More {what} exist than the server listed. Only the listed ones can be chosen here.',
+    'More entries exist than the server listed. Only the listed ones can be chosen here.',
 } as const satisfies Readonly<Record<string, string>>

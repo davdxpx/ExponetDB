@@ -21,7 +21,8 @@ export function Section({
   readonly children: ReactNode
 }): ReactNode {
   return (
-    <PageSection id={id}>
+    // The page's own gap stands above it already: 48 px between two parts, as on every page.
+    <PageSection id={id} className="pt-4 last:pb-6">
       <PageSectionMeta>
         <PageSectionSummary>
           <PageSectionTitle>{title}</PageSectionTitle>

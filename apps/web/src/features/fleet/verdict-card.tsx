@@ -27,7 +27,7 @@ import { controlPlaneQuery, fleetQuery } from './keys.ts'
 import { useSettled } from './settled.ts'
 import { type Area, type Check, checks, type Level, verdictOf } from './verdict.ts'
 
-const LEVEL_ICON: Readonly<Record<Level, LucideIcon>> = {
+export const LEVEL_ICON: Readonly<Record<Level, LucideIcon>> = {
   problem: CircleAlert,
   attention: AlertTriangle,
   unknown: CircleHelp,
@@ -52,7 +52,7 @@ const INK: Readonly<Record<Level, string>> = {
   ok: 'text-success-600',
 }
 
-const SEAL: Readonly<Record<Level, string>> = {
+export const SEAL: Readonly<Record<Level, string>> = {
   problem: 'bg-state-unhealthy text-state-unhealthy-foreground',
   attention: 'bg-state-degraded text-state-degraded-foreground',
   unknown: 'bg-state-unknown text-state-unknown-foreground',
