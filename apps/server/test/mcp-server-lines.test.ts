@@ -192,6 +192,42 @@ describe('answers without content say what that means', () => {
     expect(lines('locks_list', { waits })).not.toContain('starts at')
   })
 
+  it('a prepared restore says what is measured, what is open and who decides', () => {
+    const value = {
+      planId: 'pln_01M60000000000000000000001',
+      deniedBy: ['restore.human-only'],
+      activated: true,
+      leavesOut: {
+        backupId: 'bkp_01M60000000000000000000001',
+        reachesAt: '2026-10-26T09:00:00Z',
+        bound: 'exact',
+        seconds: 600,
+        recordedSince: '2026-10-26T09:00:00Z',
+        recordedChanges: 0,
+        notKnown: ['changed_rows'],
+      },
+    }
+    const exact = lines('restore_plan', value)
+    expect(exact).toContain('you cannot apply it')
+    expect(exact).toContain('changes of the 600 seconds since then would be missing')
+    expect(exact).toContain('Not known: changed_rows')
+    expect(exact).not.toContain('not activated')
+    const as = (bound: string) =>
+      lines('restore_plan', { ...value, leavesOut: { ...value.leavesOut, bound } })
+    expect(as('at_least')).toContain('at most 600 seconds')
+    expect(as('last_known')).toContain('no upper bound')
+    expect(as('last_known')).not.toContain('The copy reaches')
+    const none = lines('restore_plan', {
+      ...value,
+      activated: false,
+      leavesOut: null,
+      deniedBy: ['restore.human-only', 'restore.wal-continuous'],
+    })
+    expect(none).toContain('can be reached is not known')
+    expect(none).toContain('refused for a person too: restore.wal-continuous')
+    expect(none).toContain('not activated')
+  })
+
   it('no backup repository is said as such', () => {
     const value = { backups: [], repositories: [], protection: { state: 'unknown', reasons: [] } }
     expect(lines('backups_list', value)).toContain('No backup repository is registered')
