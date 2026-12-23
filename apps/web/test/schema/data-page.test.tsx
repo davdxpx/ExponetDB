@@ -320,6 +320,18 @@ describe('the data page', () => {
     expect(screen.queryByRole('list', { name: 'Tables of this database' })).toBeNull()
   })
 
+  it('says why a table that another page names can be missing here', async () => {
+    const w = world()
+    mountBrowse(`${PAGE}?object=%5B%22table%22%2C%22cron%22%2C%22job%22%5D`, w)
+    expect(await screen.findByText(/^Tables of an extension/)).toBeInTheDocument()
+    cleanup()
+    const none = world()
+    none.refs = []
+    mountBrowse(`${PAGE}?q=job&schema=cron`, none)
+    expect(await screen.findByText(/^Tables of an extension/)).toBeInTheDocument()
+    expect(none.runs()).toHaveLength(0)
+  })
+
   it('still leads to the structure of a linked table when its rows may not be read', async () => {
     const w = world()
     w.permissions = []

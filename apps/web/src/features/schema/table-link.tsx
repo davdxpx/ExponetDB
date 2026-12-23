@@ -4,8 +4,8 @@ import { useMe } from '../../lib/session/guard.tsx'
 import { useTargetScope } from '../target/scope.tsx'
 import { mayReadRows } from './browse-gate.ts'
 
-/** Two PostgreSQL names of 63 characters and the dot between them: shown whole inside a link. */
-const FULL_NAME_MAX = 127
+/** Three quoted PostgreSQL names (`"schema"."table" ("column")`), each quote doubled: always shown whole. */
+const FULL_NAME_MAX = 400
 
 /** Whether the person may read rows of the database the page belongs to; no while it is not known. */
 export function useMayReadRows(): boolean {

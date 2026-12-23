@@ -454,7 +454,9 @@ else on this page still holds.
   the schema page, the tables and indexes of the performance page, and the
   proposals for a slow statement. The table statistics do not say whether a name
   is a table or a materialized view, so their link narrows the list to the name
-  instead of choosing an object. Where the rows may not be read, the page still
+  instead of choosing an object. Statistics and proposals can name a table the
+  schema snapshot leaves out (one of an extension, or in a schema the project does
+  not manage); the data page then says why it is not listed. Where the rows may not be read, the page still
   leads to the structure of the table a link named.
 - **What a read costs.** **[DECIDED]** (2026-12-23) "What does this read
   cost?" on the row browser sends the same statement with the same values to
