@@ -54,7 +54,7 @@ export interface Sent {
   readonly body: unknown
 }
 
-const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
+export const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
 
 export function queryStats(over: Partial<QueryStats> = {}): QueryStats {
   return {
