@@ -13,6 +13,12 @@ import {
   type QueryStatsRequest,
   queryStats,
   runAdvisors,
+  type StatementAdvice,
+  type StatementAdviceRequest,
+  type StatementHistory,
+  type StatementHistoryRequest,
+  statementAdvice,
+  statementHistory,
   type TableStats,
   type TableStatsRequest,
   type TerminateCondition,
@@ -123,6 +129,41 @@ export class PerformanceUseCases {
       { ...request, reader: readerOf(caller) },
       this.#h.clock.nowMs(),
     )
+  }
+
+  /**
+   * The history of one statement: the same samples, so the same action (`query_stats.list`).
+   * The names of the migrations beside it need what the migration status needs.
+   */
+  async statementHistory(
+    caller: CallerLike,
+    ref: string,
+    request: Omit<StatementHistoryRequest, 'reader' | 'mayReadMigrations'>,
+  ): Promise<StatementHistory> {
+    const target = await this.#target('query_stats.list', caller, ref)
+    const mayReadMigrations = await this.#h.allowed(this.#h.store, 'migration.status.get', caller, {
+      kind: 'target',
+      targetId: target.targetId,
+    })
+    return statementHistory(
+      this.#h.store,
+      target,
+      { ...request, reader: readerOf(caller), mayReadMigrations },
+      this.#h.clock.nowMs(),
+    )
+  }
+
+  /**
+   * Proposals for one statement: the samples of `query_stats.list` and a live
+   * read of its tables' catalog and statistics. Executes and changes nothing.
+   */
+  async statementAdvice(
+    caller: CallerLike,
+    ref: string,
+    request: StatementAdviceRequest,
+  ): Promise<StatementAdvice> {
+    const target = await this.#target('query_stats.list', caller, ref)
+    return statementAdvice(this.#services().observation, target, request, this.#h.clock.nowMs())
   }
 
   /** `table_stats.list`: table and index statistics, read live. */

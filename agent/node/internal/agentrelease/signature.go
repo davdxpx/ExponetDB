@@ -17,7 +17,8 @@ const (
 	KeysSchema      = "exponetdb.agent-release-keys/v1"
 )
 
-const maxSignatureBytes = 4096
+// MaxSignatureBytes bounds a signature file.
+const MaxSignatureBytes = 4096
 
 // ErrSignature: the manifest is not signed by a trusted release key.
 var ErrSignature = errors.New("agent release: not signed by a trusted release key")
@@ -75,7 +76,7 @@ func SigningInput(manifest []byte) []byte {
 // Verify checks the signature over the manifest's bytes with the key it
 // names, and only then reads the manifest.
 func Verify(manifest, signature []byte, keys []Key) (*Manifest, error) {
-	if len(manifest) > MaxManifestBytes || len(signature) > maxSignatureBytes {
+	if len(manifest) > MaxManifestBytes || len(signature) > MaxSignatureBytes {
 		return nil, fmt.Errorf("%w: a file is too large", ErrSignature)
 	}
 	value, err := canon.Parse(signature)

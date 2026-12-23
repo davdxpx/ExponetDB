@@ -2,6 +2,7 @@ import * as z from 'zod'
 import {
   ApplyChecksumSchema,
   BreakGlassGrantIdSchema,
+  IdentityIdSchema,
   MigrationIdSchema,
   OperationIdSchema,
   PlanIdSchema,
@@ -10,7 +11,11 @@ import {
   TimestampSchema,
   untrustedText,
 } from './common.ts'
-import { CATALOG_READ_REASONS, NODE_FAILURE_REASONS } from './node-failures.ts'
+import {
+  AGENT_UPDATE_END_REASONS,
+  CATALOG_READ_REASONS,
+  NODE_FAILURE_REASONS,
+} from './node-failures.ts'
 import { ResolutionSchema } from './resolution.ts'
 import { ScopeSchema } from './scopes.ts'
 
@@ -608,7 +613,14 @@ export const ERRORS = {
     message: 'The operation needs reconciliation. Do not retry; wait for reconciliation.',
     // Additive: why a node could not say whether its job ran.
     details: z
-      .strictObject({ reason: z.enum([...NODE_FAILURE_REASONS, 'lease_expired']) })
+      .strictObject({
+        reason: z.enum([
+          ...NODE_FAILURE_REASONS,
+          'lease_expired',
+          'agent_return_failed',
+          'agent_update_open',
+        ]),
+      })
       .optional(),
   },
   PRECONDITION_FAILED: {
@@ -798,7 +810,7 @@ export const ERRORS = {
     message:
       'A non-transactional migration on this target stopped part-way; no other schema change is planned until it is resolved.',
     remediation:
-      'Plan migration.resume for it, or a cleanup migration and a fresh plan when it never recorded applied.',
+      'Look at its operation (operation_list for the target, then operation_get). Still running: wait for its end. Ended: it says why it stopped; correct that cause first, then resume the migration in details.migrationId (migration_resume_plan; CLI: migration resume), with cleanup when a failed index build left an INVALID index. If it shall not be completed, or no resume can be planned, plan giving it up (giveUp; CLI: --give-up): what finished stays, and the target takes migrations again.',
     details: z.strictObject({ migrationId: MigrationIdSchema }),
   },
   MIGRATION_REVERTED: {
@@ -832,7 +844,7 @@ export const ERRORS = {
     message:
       'The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.',
     remediation:
-      'applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or clean it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.',
+      'applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or give it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.',
     details: z.strictObject({
       migrationId: MigrationIdSchema,
       reason: z.enum(['applied', 'partially_applied', 'in_use', 'dependents']),
@@ -1244,6 +1256,32 @@ export const ERRORS = {
     title: 'Owner invariant',
     message: 'The change would leave the installation without an active owner.',
   },
+  RESPONSIBILITIES_OPEN: {
+    group: 'authentication_and_authorization',
+    status: 409,
+    retryable: false,
+    title: 'Responsibilities open',
+    message:
+      'Somebody who leaves or has left is responsible for service accounts, or set up keys, that would go on without them. Nothing was changed.',
+    details: z.strictObject({
+      serviceAccounts: z.int().min(0),
+      credentials: z.int().min(0),
+      serviceAccountIds: z.array(IdentityIdSchema).max(64),
+      credentialIds: z.array(z.string().max(64)).max(64),
+    }),
+  },
+  RESPONSIBLE_NOT_ELIGIBLE: {
+    group: 'authentication_and_authorization',
+    status: 409,
+    retryable: false,
+    title: 'Responsible person not eligible',
+    message: 'This person cannot take over the service account.',
+    details: z.strictObject({
+      serviceAccountId: IdentityIdSchema,
+      reason: z.enum(['not_active', 'same_person', 'missing_permissions']),
+      permissions: z.array(z.string().max(64)).max(64),
+    }),
+  },
   // ----- Targets, clusters, nodes -----
   TARGET_NOT_FOUND: {
     group: 'targets_clusters_nodes',
@@ -1276,6 +1314,7 @@ export const ERRORS = {
       'This target is observed only: ExponetDB reads its catalogs and statistics as the observer and never writes to it or reads its rows.',
     remediation:
       'Observed targets (ADR-0039) allow health, schema, drift, statistics and session reads. To change the database, register it as a managed target once it may be written to.',
+    details: z.strictObject({ reason: z.enum(['recovery']) }).optional(),
   },
   TARGET_UNAVAILABLE: {
     group: 'targets_clusters_nodes',
@@ -1367,6 +1406,7 @@ export const ERRORS = {
             'credential_missing',
             'lock_unavailable',
             'ledger_owner_cannot_create',
+            'event_trigger_function_owner',
             'stamp_failed',
           ],
         }),
@@ -1378,8 +1418,10 @@ export const ERRORS = {
     retryable: false,
     title: 'Registry conflict',
     message:
-      'The registry does not allow this change in its current state: the name, path or address is taken, or an object is in the wrong state.',
+      'This is not possible in the current state; the reason in the details says why (for example a name, path or address that is taken, or an object in the wrong state).',
     details: z.strictObject({
+      // Only with point_in_time_outside_window: the times that can be reached; null when none is proven.
+      window: z.object({ from: z.iso.datetime(), to: z.iso.datetime() }).nullable().optional(),
       reason: z
         .string()
         .regex(/^[a-z][a-z0-9_]{0,63}$/)
@@ -1463,12 +1505,18 @@ export const ERRORS = {
             'repository_unencrypted',
             // VC-062: no wal.archive_status@1 time for the archive yet; a catalog refresh records it.
             'archive_time_unknown',
+            // ADR-0047 §6: to the end of the archive only a backup of the newest timeline leads.
+            'backup_before_timeline_change',
             // OD-70 (d): no revision of the project is unreferenced and older than 90 days.
             'nothing_to_purge',
             // OD-54 (a), registry.cluster.adopt_agent: only an external cluster is adopted, by
             // an enrolled node that is live (active or degraded, with a recent heartbeat).
             'cluster_not_external',
             'node_not_served',
+            // ADR-0042 §8, node.agent.update: the release of this Control Plane's image.
+            'agent_release_missing',
+            'agent_release_not_newer',
+            'agent_release_incompatible',
           ],
         }),
     }),
@@ -1504,7 +1552,15 @@ export const ERRORS = {
           extension: z.enum(['pg_stat_statements']),
         }),
         // Additive: the node refused the job itself.
-        z.strictObject({ reason: z.enum(['capability_unsupported', 'capability_disabled']) }),
+        // agent_update_by_hand: this agent cannot be updated through ExponetDB yet (ADR-0042 §7).
+        z.strictObject({
+          reason: z.enum([
+            'capability_unsupported',
+            'capability_disabled',
+            'capability_replaced',
+            'agent_update_by_hand',
+          ]),
+        }),
       ])
       .optional(),
   },
@@ -1563,7 +1619,18 @@ export const ERRORS = {
     title: 'Node capability failed',
     message:
       'The node did not carry out a step of the operation; the reason names why. This step changed nothing on the host.',
-    details: z.strictObject({ reason: z.enum(NODE_FAILURE_REASONS) }).optional(),
+    details: z
+      .strictObject({ reason: z.enum([...NODE_FAILURE_REASONS, 'agent_update_refused']) })
+      .optional(),
+  },
+  NODE_AGENT_UPDATE_NOT_KEPT: {
+    group: 'targets_clusters_nodes',
+    status: 409,
+    retryable: false,
+    title: 'Agent update not kept',
+    message:
+      'The new agent version did not stay: the host went back to the version that was installed before, or never left it.',
+    details: z.strictObject({ reason: z.enum(AGENT_UPDATE_END_REASONS) }).optional(),
   },
   HBA_WOULD_LOCK_OUT: {
     group: 'targets_clusters_nodes',
@@ -1587,6 +1654,23 @@ export const ERRORS = {
         .min(1)
         .max(64)
         .meta({ description: 'The 1-based planned rule that decides it.' }),
+    }),
+  },
+  EVENT_TRIGGERS_ENABLED: {
+    group: 'targets_clusters_nodes',
+    status: 409,
+    retryable: false,
+    title: 'Event triggers are enabled',
+    message:
+      'The database has enabled event triggers, and its PostgreSQL version (16) cannot keep them from running for one extension change.',
+    remediation:
+      'As a superuser, disable the named event triggers in that database (ALTER EVENT TRIGGER <name> DISABLE), inspect and plan the extension change again, apply it, then enable them again (ALTER EVENT TRIGGER <name> ENABLE). From PostgreSQL 17 on this is not needed.',
+    details: z.strictObject({
+      eventTriggers: z
+        .array(z.string().max(256))
+        .min(1)
+        .max(64)
+        .meta({ description: 'The enabled event triggers by name, the first 64.' }),
     }),
   },
   NODE_OBSERVATION_STALE: {
@@ -1655,7 +1739,7 @@ export const ERRORS = {
     message:
       'This installation has not activated the action for this tier: backup runs and restores stay off until the evidence they need exists.',
     remediation:
-      'An operator activates it with EXPONETDB_BACKUP_EXECUTION or EXPONETDB_RESTORE_EXECUTION after the pre-Wave-11 drills passed; until then plan it only.',
+      'An operator activates it with EXPONETDB_BACKUP_EXECUTION or EXPONETDB_RESTORE_EXECUTION after the pre-Wave-11 drills passed; until then plan it only. A recovery that cannot wait runs from the offline script of the repository (exponetdb restore runbook), with RESTORE_TYPE=time and RESTORE_TARGET just before the damage.',
     details: z.strictObject({
       setting: z.enum(['EXPONETDB_BACKUP_EXECUTION', 'EXPONETDB_RESTORE_EXECUTION']),
       current: z.enum(['disabled', 'nonprod', 'scratch', 'all']),

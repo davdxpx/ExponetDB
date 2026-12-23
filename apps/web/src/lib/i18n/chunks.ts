@@ -19,6 +19,7 @@ export const CHUNK_NAMES = [
   'ops',
   'admin',
   'break-glass',
+  'performance',
 ] as const
 export type ChunkName = (typeof CHUNK_NAMES)[number]
 
@@ -68,7 +69,7 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'rollbackDraft',
     'bundleDiscard',
   ],
-  // Backups, restores, performance and the infrastructure administration plans.
+  // Backups, restores, advisors and the infrastructure administration plans.
   ops: ['wave9', 'backupPrerequisites', 'nodeEnrollment', 'clusterAdmin', 'repositoryLifecycle'],
   // Access, settings and audit.
   admin: [
@@ -82,6 +83,8 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
   ],
   // The slot for the break-glass copy: its workstream adds its messages part here.
   'break-glass': ['breakGlass'],
+  // The Performance pages of a target: statements, tables and indexes, one statement's history.
+  performance: ['performance'],
 }
 
 type ChunkModule = { readonly messages: Readonly<Record<string, string>> }
@@ -96,6 +99,7 @@ export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule
   ops: () => import('./chunks/catalog-ops.ts'),
   admin: () => import('./chunks/catalog-admin.ts'),
   'break-glass': () => import('./chunks/catalog-break-glass.ts'),
+  performance: () => import('./chunks/catalog-performance.ts'),
 }
 
 /** The pages that work without a session: no shell, only the sign-in and enrollment words. */
@@ -103,6 +107,9 @@ const SESSIONLESS = ['/login', '/setup', '/invite', '/recover', '/oauth/error']
 
 /** The pages with a session but no shell (a hand-off from the CLI or an OAuth client). */
 const HANDOFF = ['/oauth/consent', '/oauth/device', '/credentials', '/step-up']
+
+/** A target's Performance page and the pages below it. */
+const PERFORMANCE = /^\/t\/[^/]+\/[^/]+\/[^/]+\/performance(?:\/|$)/
 
 const under = (path: string, prefix: string): boolean =>
   path === prefix || path.startsWith(`${prefix}/`)
@@ -150,6 +157,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   ) {
     chunks.add('break-glass')
   }
+  if (PERFORMANCE.test(path)) chunks.add('performance')
   return [...chunks]
 }
 
@@ -157,6 +165,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
  * The path whose chunks a navigation needs, from the router's matched route ids rather than the
  * typed address (REV-WEB-CATALOG-SPLIT F-1): the deepest match's id with its pathless segments
  * (`_app`, `_session`) left out, such as `/_app/access/people/$identityId` → `/access/people/$identityId`.
+ * A segment's trailing `_` (a page outside its parent's layout) is not part of the address either.
  * A page not found (the `$` splat or no match) falls back to the address, lowercased.
  */
 export function catalogPathOf(routeIds: readonly string[], pathname: string): string {
@@ -167,5 +176,6 @@ export function catalogPathOf(routeIds: readonly string[], pathname: string): st
   const segments = deepest
     .split('/')
     .filter((segment) => segment !== '' && !segment.startsWith('_'))
+    .map((segment) => segment.replace(/_$/, ''))
   return `/${segments.join('/')}`
 }

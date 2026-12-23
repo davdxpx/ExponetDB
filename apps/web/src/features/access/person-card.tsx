@@ -8,18 +8,29 @@ import {
   TimestampInfo,
   TypedConfirmDialog,
   UntrustedName,
+  useLinkComponent,
 } from '@exponetdb/ui-patterns'
+import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { usePlanAction } from '../../lib/api/plan-action.ts'
-import { t } from '../../lib/i18n/i18n.ts'
+import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import { useAccessAction } from './actions.ts'
 import { BindingForm } from './binding-form.tsx'
 import { DetailSection } from './detail-frame.tsx'
 import { ErasureImpact } from './erasure-impact.tsx'
 import { type RevealedInvitation, revealedOf } from './invitation-link.tsx'
-import { peopleKeys } from './people-keys.ts'
+import { accessKeys } from './keys.ts'
+import {
+  choicesBody,
+  missingChoices,
+  NO_CHOICES,
+  type Responsibilities,
+  responsibleFailed,
+} from './leaving.ts'
+import { ErasureBlocked, LeavingChoicesFields, somethingLeft } from './leaving-choices.tsx'
+import { peopleKeys, responsibilitiesQuery } from './people-keys.ts'
 import {
   factorParts,
   type Identity,
@@ -29,7 +40,7 @@ import {
   scopeText,
 } from './people-model.ts'
 import { ReasonField } from './reason-field.tsx'
-import { actionFailed, type StatusLine } from './status.tsx'
+import { ActionFailed, actionFailed, type StatusLine } from './status.tsx'
 
 /**
  * The body of one person's page (`article[data-identity]`): address as untrusted text, factors
@@ -133,6 +144,8 @@ export function PersonDetail({
         ) : null}
       </DetailSection>
 
+      <AnswersFor identityId={identity.id} />
+
       {canManage && isYou ? (
         // Your own lifecycle is decided by another owner or administrator, never from here.
         <LifecycleSection
@@ -144,6 +157,42 @@ export function PersonDetail({
         <PersonActions identity={identity} line={line} onRevealed={onRevealed} />
       ) : null}
     </article>
+  )
+}
+
+/** The active service accounts the person is responsible for; nothing while there is none. */
+function AnswersFor({ identityId }: { readonly identityId: string }): ReactNode {
+  const { client } = useApi()
+  const Link = useLinkComponent()
+  const { data, error } = useQuery(responsibilitiesQuery(client, identityId))
+  if (data === undefined && error !== null) {
+    return (
+      <DetailSection id="person-accounts" title={t('people.answersFor')}>
+        <p role="alert" className="m-0 text-sm text-foreground-light">
+          {t('people.leaving.unread', { reason: describeError(error) })}
+        </p>
+      </DetailSection>
+    )
+  }
+  if (data === undefined || data.serviceAccounts.length === 0) return null
+  return (
+    <DetailSection id="person-accounts" title={t('people.answersFor')}>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm">
+        {data.serviceAccounts.map((account) => (
+          <li key={account.id}>
+            <Link
+              href={`/access/service-accounts/${account.id}`}
+              className="text-foreground underline focus-ring"
+            >
+              <UntrustedName
+                name={account.displayName ?? account.label}
+                label={t('access.service.page.what')}
+              />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </DetailSection>
   )
 }
 
@@ -276,6 +325,77 @@ export function BindingRow({
   )
 }
 
+/**
+ * Disables a person with a decision about everything they leave behind; for
+ * somebody who left already (`live` false) only those decisions.
+ */
+function LeavingDialog({
+  identity,
+  line,
+  left,
+  live,
+}: {
+  readonly identity: Identity
+  readonly line: StatusLine
+  readonly left: Responsibilities | undefined
+  readonly live: boolean
+}): ReactNode {
+  const action = useAccessAction()
+  const reasonId = useId()
+  const [reason, setReason] = useState('')
+  const [choices, setChoices] = useState(NO_CHOICES)
+  const label = live ? t('people.disable') : t('people.leaving.decide')
+  return (
+    <ConfirmDialog
+      trigger={
+        <Button type="button" variant="danger" size="small">
+          {label}
+        </Button>
+      }
+      title={live ? t('people.disable.title') : t('people.leaving.decide')}
+      description={live ? t('people.disable.body') : t('people.leaving.decide.body')}
+      actionLabel={live ? t('people.disable.action') : t('people.leaving.decide.action')}
+      destructive
+      onOpenChange={(open) => {
+        if (open) return
+        setReason('')
+        setChoices(NO_CHOICES)
+      }}
+      onConfirm={async () => {
+        line.clear()
+        const missing = left === undefined ? 0 : missingChoices(left, choices)
+        if (missing > 0) {
+          throw new ActionFailed(
+            'RESPONSIBILITIES_OPEN',
+            t('people.leaving.missing', { count: missing }),
+          )
+        }
+        try {
+          await action.run(
+            () =>
+              action.client.operation('disableIdentity', {
+                params: { identityId: identity.id },
+                body: { ...reasonBody(reason), ...choicesBody(left, choices) },
+              }),
+            peopleKeys.identities,
+          )
+        } catch (error) {
+          // Something may have been set up since the list was read.
+          void action.refresh(accessKeys.serviceAccounts)
+          throw responsibleFailed(error)
+        }
+        void action.refresh(accessKeys.serviceAccounts)
+        setReason('')
+        setChoices(NO_CHOICES)
+        line.say(live ? t('people.disable.done') : t('people.leaving.decide.done'))
+      }}
+    >
+      <LeavingChoicesFields identityId={identity.id} choices={choices} onChange={setChoices} />
+      <ReasonField id={reasonId} value={reason} onChange={setReason} maxLength={1000} />
+    </ConfirmDialog>
+  )
+}
+
 function PersonActions({
   identity,
   line,
@@ -287,8 +407,8 @@ function PersonActions({
 }): ReactNode {
   const action = useAccessAction()
   const createPlan = usePlanAction()
-  const reasonId = useId()
-  const [reason, setReason] = useState('')
+  const left = useQuery(responsibilitiesQuery(action.client, identity.id)).data
+  const live = identity.state === 'active' || identity.state === 'invited'
   const params = { identityId: identity.id }
   // The name the person is known by; an address or the audit label stands in for a missing one.
   const typedName = identity.displayName ?? identity.email ?? identity.label
@@ -339,45 +459,18 @@ function PersonActions({
           }
         />
       ) : null}
-      {identity.state === 'active' || identity.state === 'invited' ? (
+      {live ? (
         <LifecycleAction
           title={t('people.disable')}
           description={t('people.disable.body')}
-          action={
-            <ConfirmDialog
-              trigger={
-                <Button type="button" variant="danger" size="small">
-                  {t('people.disable')}
-                </Button>
-              }
-              title={t('people.disable.title')}
-              description={t('people.disable.body')}
-              actionLabel={t('people.disable.action')}
-              destructive
-              onOpenChange={(open) => {
-                if (!open) setReason('')
-              }}
-              onConfirm={async () => {
-                line.clear()
-                try {
-                  await action.run(
-                    () =>
-                      action.client.operation('disableIdentity', {
-                        params,
-                        body: reasonBody(reason),
-                      }),
-                    peopleKeys.identities,
-                  )
-                } catch (error) {
-                  throw actionFailed(error)
-                }
-                setReason('')
-                line.say(t('people.disable.done'))
-              }}
-            >
-              <ReasonField id={reasonId} value={reason} onChange={setReason} maxLength={1000} />
-            </ConfirmDialog>
-          }
+          action={<LeavingDialog identity={identity} line={line} left={left} live />}
+        />
+      ) : left !== undefined && somethingLeft(left) ? (
+        // Left before every account and key needed a decision, or something came up since.
+        <LifecycleAction
+          title={t('people.leaving.decide')}
+          description={t('people.leaving.decide.body')}
+          action={<LeavingDialog identity={identity} line={line} left={left} live={false} />}
         />
       ) : null}
       {identity.state === 'disabled' ? (
@@ -423,6 +516,7 @@ function PersonActions({
                 plan(() => action.client.operation('planIdentityErasure', { params, body: {} }))
               }
             >
+              <ErasureBlocked identityId={identity.id} active={identity.state === 'active'} />
               <ErasureImpact identityId={identity.id} kind="person" />
             </TypedConfirmDialog>
           }

@@ -47,6 +47,7 @@ import {
   runsQuery,
 } from './keys.ts'
 import {
+  type BackupCheck,
   type BackupEntry,
   backupTone,
   type Drill,
@@ -54,6 +55,7 @@ import {
   type EngineRun,
   formatBytes,
   formatSeconds,
+  isCheckOpen,
   isDiscardable,
   type Restore,
   type Runbook,
@@ -65,6 +67,7 @@ import { flatPages, Missing, StartedNotice, ToneBadge, useRefusals } from './par
 import { PlanPolicy, PolicyFacts } from './policy.tsx'
 import { ProtectionView, WalCoverageList } from './protection.tsx'
 import { AdoptRepository, RepositoriesTable } from './repositories.tsx'
+import { RestoredCopySteps } from './restore-preview.tsx'
 
 /**
  * `/t/<product>/<project>/<environment>/backups`: the protection of the
@@ -170,7 +173,10 @@ function ClusterBackups({
           ready={(value) => (
             <div className="flex flex-col gap-4">
               <Observation source={value.first.source} observedAt={value.first.observedAt} />
-              <ProtectionView protection={value.first.protection} />
+              <ProtectionView
+                protection={value.first.protection}
+                repositories={value.first.repositories}
+              />
               <div className="flex flex-col gap-2">
                 <h3 className="m-0 text-sm font-medium">{t('wave9.wal.title')}</h3>
                 <WalCoverageList coverage={value.first.walCoverage} />
@@ -290,9 +296,6 @@ function ClusterBackups({
                 clusterId={clusterId}
                 tier={tier}
                 refusals={refusals}
-                onStarted={(operation) =>
-                  setStarted({ operation, message: t('wave9.verify.started') })
-                }
               />
               <LoadMore
                 more={value.more}
@@ -328,7 +331,17 @@ function ClusterBackups({
           what={nounPhrase('wave9.list.restores.what')}
           empty={t('wave9.list.restores.empty')}
           render={(items) => (
-            <RestoresTable restores={items} clusterId={clusterId} tier={tier} refusals={refusals} />
+            <>
+              <RestoresTable
+                restores={items}
+                clusterId={clusterId}
+                tier={tier}
+                refusals={refusals}
+              />
+              {items.some((r) => r.purpose === 'recovery' && r.state === 'ready') ? (
+                <RestoredCopySteps open />
+              ) : null}
+            </>
           )}
         />
       </Section>
@@ -405,12 +418,76 @@ function When({ at }: { readonly at: string | null }): ReactNode {
   )
 }
 
+const CHECK_KEYS = {
+  waiting: 'wave9.check.waiting',
+  running: 'wave9.check.running',
+  needs_attention: 'wave9.check.needsAttention',
+  not_finished: 'wave9.check.notFinished',
+} as const
+const CHECK_REASONS = {
+  backup_damaged: 'wave9.check.reason.damaged',
+  backup_check_failed: 'wave9.check.reason.problem',
+  backup_not_read: 'wave9.check.reason.notRead',
+} as const
+
+/**
+ * The newest check beside what the last finished one found: it waits, it runs (since when), it needs
+ * a person, or it ended without an answer. A result the badge above already gives is not repeated.
+ * The live region is there before anything is in it and holds the state only, so a screen reader
+ * hears each change of it and not the clock.
+ */
+function CheckNote({ check }: { readonly check: BackupCheck | undefined }): ReactNode {
+  const Link = useLinkComponent()
+  const words =
+    check === undefined
+      ? undefined
+      : check.finishedAt !== null &&
+          check.reason !== null &&
+          Object.hasOwn(CHECK_REASONS, check.reason)
+        ? t(CHECK_REASONS[check.reason as keyof typeof CHECK_REASONS])
+        : Object.hasOwn(CHECK_KEYS, check.state)
+          ? t(CHECK_KEYS[check.state as keyof typeof CHECK_KEYS])
+          : undefined
+  const href = check === undefined ? undefined : operationPath(check.operationId)
+  return (
+    <div className="mt-1 max-w-64" data-check={check?.state ?? 'none'}>
+      <span role="status" className={isCheckOpen(check) ? 'font-medium' : undefined}>
+        {words}
+      </span>
+      {check !== undefined && words !== undefined ? (
+        <>
+          {' '}
+          <span className={isCheckOpen(check) ? 'font-medium' : undefined}>
+            <ObservedTime
+              observedAt={
+                check.finishedAt ??
+                (check.state === 'waiting' ? null : check.startedAt) ??
+                check.requestedAt
+              }
+              withDate
+            />
+          </span>
+          {check.state === 'waiting' ? (
+            <div className="text-foreground-light">{t('wave9.check.waiting.why')}</div>
+          ) : null}
+          {href === undefined ? null : (
+            <div>
+              <Link href={href} className="text-primary underline focus-ring">
+                {t(isCheckOpen(check) ? 'wave9.check.follow' : 'wave9.check.why')}
+              </Link>
+            </div>
+          )}
+        </>
+      ) : null}
+    </div>
+  )
+}
+
 function BackupsTable(props: {
   readonly backups: readonly BackupEntry[]
   readonly clusterId: string
   readonly tier: 'prod' | 'nonprod'
   readonly refusals: ReturnType<typeof useRefusals>
-  readonly onStarted: (operation: Operation) => void
 }): ReactNode {
   return (
     <div className="min-w-0 overflow-x-auto">
@@ -455,6 +532,7 @@ function BackupsTable(props: {
                     <ObservedTime observedAt={backup.verification.verifiedAt} />
                   </div>
                 )}
+                <CheckNote check={backup.latestCheck} />
                 {backup.restoreTest === undefined ? null : (
                   <div className="mt-2">
                     <ToneBadge
@@ -497,7 +575,6 @@ function BackupsTable(props: {
                   backup={backup}
                   tier={props.tier}
                   refusals={props.refusals}
-                  onStarted={props.onStarted}
                 />
               </TableCell>
             </TableRow>

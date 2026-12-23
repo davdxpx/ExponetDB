@@ -120,6 +120,48 @@ If any input is missing or stale, the value is `unknown`, never a guess (C-28,
 C-30). A cluster whose last drill is older than its cadence shows "unproven"
 next to its backup status.
 
+**[DECIDED]** (2026-12-23) Two states say what is really missing instead of
+"overdue" and "never"; neither changes what counts as protected:
+
+- A drill passed and no backup policy sets a cadence: the reason is
+  `drill_cadence_missing`, not `drill_overdue`. Nothing is late, and nothing says
+  when the next drill is due, so the cluster stays "unproven" until a policy is
+  set. `drill.state` stays `overdue` with `cadenceDays: null` on the wire, because
+  the list is closed and a released CLI refuses an answer with an unknown value;
+  the CLI and the Web App show "Passed, no cadence set".
+- No checked backup counts, but the check of one passed: beside
+  `no_verified_backup` a reason names why the newest of them does not count (a physical backup before a
+  logical one):
+  `checked_not_off_host` (its repository is a directory on a server),
+  `checked_logical_only`, `checked_not_listed` (the engine no longer lists it) or
+  `checked_catalog_stale` (the list of its repository is out of date).
+
+**[DECIDED]** (2026-12-23) After a promotion or a switch the archive holds several
+timelines, and each has its own WAL range. pgBackRest names only one oldest and one newest
+segment for all of them, and the node lists every gap inside a timeline, so:
+
+- The newest timeline ends at the newest segment. Its range starts at the oldest backup of
+  it that passed its check: pgBackRest finishes a backup only with the WAL it needs in the
+  archive (`archive-check`, on by default), and every later gap is listed. Nothing before
+  that backup is claimed, and without one there is no range.
+- An older timeline has no known end: retention can remove its last WAL, and the oldest and
+  the newest segment look the same afterwards (seen with pgBackRest 2.50). So no point in time
+  on it is offered; the offline script restores one.
+- Protection looks at the newest timeline of the cluster only, over all its repositories: the
+  archive's age, its gaps, the points in time, the checked backups and the drills. A checked
+  backup of an older one does not count (`checked_before_timeline_change`), however new it is:
+  a former primary can still make some. When no other one counts, the cluster is at risk, and the
+  policy hook `migration.destructive-backup` finds no backup. A drill of an older one is no
+  proof for today (`drill_before_timeline_change`); the time it took stays as the measured RTO,
+  with its date. The drill findings do not look at the timeline: they open when the cadence
+  has run out.
+- The range of a new backup appears with the first catalog refresh after its check, which
+  runs every 5 minutes.
+- Not noticed: somebody deletes the beginning of a timeline from the archive together with
+  the first WAL of its oldest checked backup. pgBackRest's check calls such a backup valid
+  (seen with 2.50), and there is no segment before the hole to compare with. A drill or a
+  restore from it fails with an error. `wal_continuity_unproven` stays for that reason.
+
 Objectives are per **environment** (production may promise RPO 15 min / RTO
 4 h; staging may promise nothing). V1 recommendation for REOSA production:
 RPO ≤ 15 min, RTO ≤ 4 h, drill monthly for the first quarter, then quarterly.
@@ -174,6 +216,20 @@ A run is `succeeded` only if **all** hold:
 Verification (`backup.verify@1`, for logical backups `@2`) is separate and scheduled: engine `verify`,
 `pg_verifybackup` where applicable, and the restore drills in
 [`restore.md`](./restore.md). "Backed up" and "verified" are separate fields.
+
+**[DECIDED]** (2026-12-23) A check is told where it was asked for. Beside what the
+last finished check found (`verification`), the backup list carries the newest
+check asked for in the last 30 days, or still open (`latestCheck`): it waits, runs since a time, needs a
+person, passed, found a problem, or ended without an answer (`not_finished`,
+which says nothing about the backup). A run that ended by itself without
+reading the backup is such a check, and still sets `verification` to `failed`
+until a later one passes: what cannot be read does not count as checked. A check
+that never started, or whose run was canceled or lost, leaves `verification` as
+it was. It comes from the operation, so it is there
+after a reload and for a check somebody else started. While a check of a backup
+is open, another request for the same backup starts nothing: the open operation
+is the answer, decided in the server under a lock per backup. MCP leaves
+`latestCheck` out, because its tool list is close to the size limit.
 
 **[DECIDED]** (2026-12-22) A logical backup is verified by reading its whole
 snapshot (`backup.verify@2`): every file the engine lists arrives, every stored

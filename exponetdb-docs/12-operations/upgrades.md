@@ -68,8 +68,11 @@ about 6 s after the gateway.
    running step finish within `EXPONETDB_SHUTDOWN_TIMEOUT_MS` (**[DECIDED]**
    VC-043: set it to 120000 on the worker and the container's stop grace
    period above it, for example 130 s; Docker's default 10 s cuts any step).
-   A step cut short is reconciled after the restart; the heartbeat is marked
-   stopped either way.
+   A step cut short is reconciled after the restart. The heartbeat is marked
+   stopped also when the window ran out, but not when the container was killed
+   before that: then the next process of the role logs
+   `process.predecessor_lost` in its first minutes (up to a day later). Read `StopTimeout` of the running container
+   (`docker inspect`), not only the platform's setting.
 5. **Backup.** Dump the Control Store (`pg_dumpall` of the resource, or the
    provider's dump), copy it off the host, check it (`gzip -t`) and restore it
    once into a scratch resource with `psql -v ON_ERROR_STOP=1` before you go
@@ -109,13 +112,25 @@ about 6 s after the gateway.
 - The server publishes a supported agent version range; agents report their
   version in heartbeats; outside the range the node is `degraded` and only read
   capabilities are dispatched.
-- **No agent self-update in V1.** Updating the agent is a host package update
-  done by the operator (or, once available, the `packages.apply_update`
-  capability for the agent package itself is explicitly excluded: an agent does
-  not replace itself).
+- **By hand.** The operator installs
+  the package of a `node-agent` release on the host
+  ([`node-runbook.md` §2.2](./node-runbook.md#22-by-hand), "The layout for
+  updates": an agent whose files were only copied is never updated through
+  ExponetDB; a new server gets the layout from `setup`, §2.1). This stays the way for
+  the first version with the update guard, for an earlier version, and for a
+  release whose manifest names another layout.
+- **Through ExponetDB** ([ADR-0042](../01-architecture/adr/0042-agent-updates-through-exponetdb.md),
+  [`control-plane.md` §9.10](../07-node-agent/control-plane.md#910-updating-the-agent-nodeagentupdate)):
+  a person plans it on the node page or with `exponetdb node update-agent
+  <node>`; production needs an approval. The installed version guards the new
+  one and returns by itself. The offered release is the one in the image
+  ([`deployment.md` §6](./deployment.md#6-releases)). `packages.apply_update`
+  never touches the agent.
 - Protocol changes are additive within a major protocol version; capabilities
   carry their own versions (`backup.run@1`), and the server dispatches only
   versions the agent advertises.
+- A server release can need a newer agent for single capabilities; the refusal
+  names the step: [`node-runbook.md` §11](./node-runbook.md#11-a-newer-node-agent-after-a-server-update).
 
 ## 3. PostgreSQL minor upgrades
 

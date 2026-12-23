@@ -239,6 +239,17 @@ describe('the node page', () => {
     ])
   })
 
+  it('plans an agent update for this node and names no version of its own', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    const { router } = mountApp(DETAIL, world)
+    await user.click(await screen.findByRole('button', { name: 'Plan agent update' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+    expect(world.changes).toEqual([
+      { method: 'POST', path: `/api/v1/nodes/${NODE}/agent-updates`, body: {} },
+    ])
+  })
+
   it('shows a refused decommissioning below its button with the code', async () => {
     const user = userEvent.setup()
     const world = new World()

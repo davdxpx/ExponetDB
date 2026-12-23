@@ -28,6 +28,14 @@ the database that is down?**
 | **Control Plane** | `operational`, `degraded`, `down` (as seen by clients) | Control Store reachability, worker heartbeats, gateway status, sampler lag |
 | **Backups** (per cluster) | `protected`, `at_risk`, `unprotected`, `unproven`, `unknown` | [`../09-backups-and-restore/architecture.md` §4](../09-backups-and-restore/architecture.md#4-freshness-rpo-and-rto-as-measured-values) |
 
+**[OBSERVED]** (2026-12-23) The health of a cluster in `GET /clusters` is the worst
+health among the targets on it that are sampled (active, suspended and observed
+ones), with the source and time of that sample; worst first `unreachable`,
+`unhealthy`, `degraded`, `suspended`, `unknown`, `healthy`. A target without a
+sample beside others counts as `unknown`. It is `null` while no target on the
+cluster was sampled. It is read with `nodes.read` and names no target, no
+condition and no reason; those need `diagnostics.read`.
+
 Every state carries: `source` (`live`, `sampled`, `cached`, `agent_reported`,
 `inferred`; one enum for every observed state, see
 [`../06-rest-api/architecture.md` §2](../06-rest-api/architecture.md#2-resource-conventions)), `observedAt`, the **reasons** (list of named conditions below) and,
@@ -299,7 +307,9 @@ Store (serve's own readiness checks), workers, maintenance tasks and samplers
 (failing, overdue, lagging, from the task table), data-read workers, gateway
 (its heartbeat and the nodes' heartbeats), keyring (the loaded keyring against
 the store) and the audit chain (head, checkpoints, export progress, the
-outcome of the verification tasks). What the release cannot observe is listed
+outcome of the verification tasks, and a break one of them found until a full
+check has found its place whole, [`audit.md` §4.5](../02-control-plane/audit.md#45-verification)).
+What the release cannot observe is listed
 in `unobserved` with a reason and never counted as operational: the gateway
 while no node is enrolled and no gateway runs (`not_applicable`), a task
 family no worker has registered (`never_registered`). The gateway's own TLS

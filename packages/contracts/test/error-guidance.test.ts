@@ -3,15 +3,18 @@ import {
   buildProblem,
   buildToolError,
   ERROR_CODES,
+  ERROR_CODES_URI,
   ERROR_GUIDANCE,
   ERRORS,
   type ErrorDefinition,
   type ErrorGuidance,
   errorCatalogDocument,
+  errorGuidance,
   RESOLUTION_KINDS,
   ResolutionSchema,
   remediationOf,
   resolutionOf,
+  resourceRef,
   ToolErrorSchema,
 } from '../src/index.ts'
 
@@ -141,6 +144,31 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
     const doc = errorCatalogDocument() as { errors: { code: string; resolution: string }[] }
     expect(doc.errors.length).toBe(ERROR_CODES.length)
     for (const e of doc.errors) expect(RESOLUTION_KINDS).toContain(e.resolution)
+    // An agent reads it whole: the steps are on the page of each code.
+    expect(JSON.stringify(doc).length).toBeLessThan(32_000)
+  })
+
+  it('gives one code alone with its step per reason, and no page for anything else', () => {
+    const read = (uri: string) => resourceRef(uri)
+    for (const code of ERROR_CODES) {
+      const ref = read(`${ERROR_CODES_URI}/${code}`)
+      expect(ref?.kind, code).toBe('static')
+      if (ref?.kind !== 'static') continue
+      const page = JSON.parse(ref.resource.text()) as Record<string, unknown>
+      expect(page['code']).toBe(code)
+      expect(page['remediation']).toBe(remediationOf(code))
+      expect(page['byReason']).toEqual(errorGuidance(code).byReason)
+    }
+    for (const uri of [
+      '',
+      '/',
+      '/NOPE',
+      '/plan_denied',
+      '/PLAN_DENIED/',
+      '/__proto__',
+      '/PLAN_DENIED?x',
+    ])
+      expect(read(`${ERROR_CODES_URI}${uri}`)?.kind, uri).toBe(uri === '' ? 'static' : undefined)
   })
 
   it('guides DATA_READ_NOT_PERMITTED by its reason: no memory limit is an administrator task', () => {
@@ -170,10 +198,13 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
             : from === 'issue'
               ? schema?.safeParse({ errors: [{ path: '', code: reason, message: 'x' }] })
                   .success === true
-              : schema?.safeParse({ reason }).success === true ||
-                schema?.safeParse({ reason, action: 'plan.apply' }).success === true ||
-                schema?.safeParse({ reason, migrationId: '01JB2Z6G8M4Q7R9T1V3W5X7Y9Z' }).success ===
-                  true
+              : from === 'finding'
+                ? schema?.safeParse({ findings: [{ rule: reason, level: 'error', message: 'x' }] })
+                    .success === true
+                : schema?.safeParse({ reason }).success === true ||
+                  schema?.safeParse({ reason, action: 'plan.apply' }).success === true ||
+                  schema?.safeParse({ reason, migrationId: '01JB2Z6G8M4Q7R9T1V3W5X7Y9Z' })
+                    .success === true
         expect(accepted, `${code}/${reason}`).toBe(true)
       }
     }
@@ -253,6 +284,27 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
     expect(of('no_down_sql')[1]).not.toMatch(/dependent migrations first/)
     expect(of('not_latest')[1]).toMatch(/^Only the newest applied migration/)
     expect(of('dependents_applied')[1]).toMatch(/depend on it are applied/)
+    // The way forward is a new bundle, which an agent writes itself.
+    expect(of('not_latest')[0]).toBe('fix_input')
+    expect(of('dependents_applied')[0]).toBe('fix_input')
+  })
+
+  it('names the manifest lines a file needs, and a plan that only holds too many bundles', () => {
+    const text = (code: 'MIGRATION_BUNDLE_INVALID' | 'MIGRATION_LINT_BLOCKED', details: object) => {
+      const built = buildToolError(code, { requestId, details: details as never })
+      return built.ok ? built.value.remediation : undefined
+    }
+    expect(
+      text('MIGRATION_BUNDLE_INVALID', { reason: 'rollback_file_mismatch', file: 'down.sql' }),
+    ).toMatch(/script: down\.sql.*safety/)
+    expect(
+      text('MIGRATION_BUNDLE_INVALID', { reason: 'verify_file_mismatch', file: 'verify.sql' }),
+    ).toMatch(/runtimeChecks: none/)
+    const finding = (rule: string) => ({ findings: [{ rule, level: 'error', message: 'x' }] })
+    expect(text('MIGRATION_LINT_BLOCKED', finding('nontransactional_not_alone'))).toMatch(
+      /^The plan holds several bundles.*pending dependency/,
+    )
+    expect(text('MIGRATION_LINT_BLOCKED', finding('another_rule'))).toMatch(/^Run migration_lint/)
   })
 
   it('guides a refused registration and an adoption by their reason (UXT-2 round 2 F-N1, F-N8)', () => {

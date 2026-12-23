@@ -103,19 +103,28 @@ runners (unchanged), plus:
   scenarios) are skipped. The TypeScript and unit test jobs always run: the
   unit tests read the documentation (gate records, metrics, limits, third-party register). A
   push to `main` always runs everything, and an unreadable diff counts as
-  code.
+  code. The node agent's update lab (`update-lab`) is skipped too when nothing
+  under `agent/node`, `ci.yml` or `changes.ts` changed; `ci-ok` accepts that
+  skip only then.
 - **`workflows`**: a pinned actionlint over every workflow (with the
   runner's shellcheck for every `run:` script) and the parse of `labels.yml`.
-- **Parts** (2026-12-22). A check that is long because it is many suites runs
-  in parts on runners of their own, so a pull request waits for the longest
-  part, not for the sum: the unit tests (`unit`: the Web App in two shards,
-  every other package), the integration tests (`postgres`: the server, the
-  migration engine, every other package; each part with its own PostgreSQL
-  servers), the lab suites (`image`, `mcp-lab`) and the host scenarios. The
-  last part of a split is written as an exclusion, so a new package runs
-  without a change to `ci.yml`, and `tooling/test/workflows.test.ts` fails
-  when a part, a lab file or a host scenario is left out. Locally
-  `bun run test` and `bun run test:integration` still run everything.
+- **Parts** (2026-12-22, 2026-12-23). A check that is long because it is many
+  suites runs in parts on runners of their own, so a pull request waits for
+  the longest part, not for the sum: the unit tests (`unit`: the Web App in
+  two shards, every other package), the integration tests (`postgres`: the
+  server, the migration engine in two shards, every other package; each part
+  with its own PostgreSQL servers), the lab suites (`image`, `mcp-lab`) and
+  the host scenarios (groups of about the same length; a failed scenario does
+  not stop the next of its group). The last part of a split is written as an
+  exclusion, so a new package runs without a change to `ci.yml`, and
+  `tooling/test/workflows.test.ts` fails when a part, a lab file or a host
+  scenario is left out. Locally `bun run test` and
+  `bun run test:integration` still run everything.
+- **More parts are not always faster.** GitHub runs a limited number of jobs
+  of one account at a time. **[OBSERVED]** On 2026-12-23 that was 40: a run
+  alone took 11 to 13 minutes, but the median over the day was 19, because
+  jobs waited for a runner, up to 27 minutes. A short suite therefore shares
+  a runner with others, and only what decides the end of a run is split.
 - **Downloads**: installs in `ci.yml` go through `tooling/ci/download.sh`: a
   short time limit, and one more try after a try ran out of time (a slow
   mirror); a command that fails is not repeated, and a test never is. Actions,

@@ -2,10 +2,11 @@ import { ObservedTime, UntrustedName } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import {
-  DRILL_STATE_KEYS,
+  drillStateKey,
   formatSeconds,
   type Protection,
   protectionStateOf,
+  type RepositorySummary,
   RPO_BASIS_KEYS,
   reasonKey,
   rpoWithinObjective,
@@ -21,7 +22,17 @@ import { Fact, Facts, Missing, ProtectionBadge } from './parts.tsx'
  * the point-in-time window; the last verified backup; the drill state. Only
  * `protected` is drawn as good.
  */
-export function ProtectionView({ protection }: { readonly protection: Protection }): ReactNode {
+export function ProtectionView({
+  protection,
+  repositories = [],
+}: {
+  readonly protection: Protection
+  /** The repositories of the catalog: what a recovery can reach where nothing counts. */
+  readonly repositories?: readonly RepositorySummary[]
+}): ReactNode {
+  const restorable = repositories.flatMap((r) =>
+    r.recoverable == null ? [] : [{ id: r.id, ...r.recoverable }],
+  )
   const state = protectionStateOf(protection.state)
   const { rpo, rto } = protection
   const within = rpoWithinObjective(rpo)
@@ -95,25 +106,43 @@ export function ProtectionView({ protection }: { readonly protection: Protection
         </Fact>
         <Fact label={t('wave9.protection.pitr')} data-fact="pitr">
           {protection.pitrWindow === null ? (
-            <Missing>{t('wave9.protection.pitr.none')}</Missing>
+            <Missing>
+              {t(
+                restorable.length === 0
+                  ? 'wave9.protection.pitr.none'
+                  : 'wave9.protection.pitr.noneCounts',
+              )}
+            </Missing>
           ) : (
             <span>
               <ObservedTime observedAt={protection.pitrWindow.from} withDate /> –{' '}
               <ObservedTime observedAt={protection.pitrWindow.to} withDate />
             </span>
           )}
+          {restorable.length === 0 ? null : (
+            <span className="mt-1 block text-xs text-foreground-light">
+              {t(
+                protection.pitrWindow === null
+                  ? 'wave9.protection.pitr.restorable'
+                  : 'wave9.protection.pitr.byRepository',
+              )}
+            </span>
+          )}
+          {restorable.map((r) => (
+            <span key={r.id} className="block" data-restorable={r.id}>
+              <ObservedTime observedAt={r.from} withDate /> –{' '}
+              <ObservedTime observedAt={r.to} withDate />
+              <span className="block break-all font-mono text-xs text-foreground-light">
+                {r.id}
+              </span>
+            </span>
+          ))}
         </Fact>
         <Fact label={t('wave9.protection.lastVerified')} data-fact="verified">
-          {protection.lastVerifiedBackupAt === null ? (
-            <Missing>{t('wave9.protection.lastVerified.none')}</Missing>
-          ) : (
-            <ObservedTime observedAt={protection.lastVerifiedBackupAt} withDate />
-          )}
+          <LastChecked protection={protection} withDate />
         </Fact>
         <Fact label={t('wave9.protection.drill')} data-fact="drill">
-          <span data-drill-state={protection.drill.state}>
-            {t(DRILL_STATE_KEYS[protection.drill.state])}
-          </span>
+          <span data-drill-state={protection.drill.state}>{t(drillStateKey(protection))}</span>
           {protection.drill.lastPassedAt === null ? null : (
             <span className="block text-xs text-foreground-light">
               {t('wave9.protection.drill.lastPassed')}{' '}
@@ -128,6 +157,25 @@ export function ProtectionView({ protection }: { readonly protection: Protection
         </Fact>
       </Facts>
     </div>
+  )
+}
+
+/** When the newest backup that counts was checked; a check that passed and does not count is no "none". */
+export function LastChecked({
+  protection,
+  withDate = false,
+}: {
+  readonly protection: Protection
+  readonly withDate?: boolean
+}): ReactNode {
+  if (protection.lastVerifiedBackupAt !== null)
+    return <ObservedTime observedAt={protection.lastVerifiedBackupAt} withDate={withDate} />
+  return (
+    <Missing>
+      {protection.reasons.some((code) => code.startsWith('checked_'))
+        ? t('wave9.protection.lastVerified.noneCounts')
+        : t('wave9.protection.lastVerified.none')}
+    </Missing>
   )
 }
 

@@ -1,3 +1,5 @@
+export { type AgentPackage, type AgentRelease, loadAgentPackage } from './agent-package.ts'
+export { newerVersion } from './agent-version.ts'
 export { type BindingReport, bindPendingNodes } from './binding.ts'
 export {
   type CapabilityKindDeps,
@@ -8,6 +10,7 @@ export {
   fragmentHolds,
   hbaRuleShows,
   NODE_OPERATION_KINDS,
+  NodeAgentUpdateKind,
   NodeConfigUpdateKind,
   NodeInspectKind,
   RoleVerifierSetKind,
@@ -25,7 +28,9 @@ export {
   jobKeySetDigest,
   livePolicySubject,
   nodePolicySubject,
+  type OfferedAgentRelease,
   planCredentialRotation,
+  planNodeAgentUpdate,
   planNodeConfigUpdate,
   planNodeInspection,
   planNodeOperation,
@@ -94,6 +99,7 @@ export {
   GATEWAY_CERTIFICATE_HOURS,
   type GatewayIdentity,
   type GatewayPki,
+  gatewayIdentityDue,
   type InitializedPki,
   initPki,
   type JobKeyRead,

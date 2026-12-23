@@ -24,15 +24,16 @@ grep -Eq '^Requires=exponetdb-node-helper\.socket$' "$helper" || { echo "$helper
 
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
-mkdir -p "$root/usr/lib" "$root/usr/bin" "$root/usr/sbin" "$root/etc/systemd/system"
+mkdir -p "$root/usr/lib/exponetdb-node/guard" "$root/var/lib/exponetdb-node-update" "$root/usr/bin" "$root/usr/sbin" "$root/etc/systemd/system"
 cp -a /usr/lib/systemd "$root/usr/lib/"
-for b in usr/bin/exponetdb-node usr/sbin/exponetdb-node-helper; do
+for b in usr/bin/exponetdb-node usr/sbin/exponetdb-node-helper usr/lib/exponetdb-node/guard/exponetdb-node-helper; do
   printf '#!/bin/sh\nexit 0\n' > "$root/$b"
   chmod 0755 "$root/$b"
 done
 cp "$here"/systemd/* "$root/etc/systemd/system/"
 systemd-analyze verify --man=no --root="$root" \
-  exponetdb-node.service exponetdb-node-helper.service exponetdb-node-helper.socket
+  exponetdb-node.service exponetdb-node-helper.service exponetdb-node-helper.socket \
+  exponetdb-node-update-settle.service exponetdb-node-update-guard.service
 echo "units verified"
 
 # A fresh host enrolls the node before any unit started (node-runbook.md section 3), so the

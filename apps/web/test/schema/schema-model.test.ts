@@ -452,9 +452,11 @@ describe('key tokens and the primary key', () => {
     expect(primaryKeyOf(orders([]))).toEqual([])
   })
 
-  it('browses tables, views and materialized views only', () => {
-    expect(['table', 'view', 'materialized_view'].every(isBrowsableKind)).toBe(true)
-    expect(['function', 'index', 'schema', 'sequence', 'trigger'].some(isBrowsableKind)).toBe(false)
+  it('browses tables and materialized views only, never a plain view', () => {
+    expect(['table', 'materialized_view'].every(isBrowsableKind)).toBe(true)
+    expect(
+      ['view', 'function', 'index', 'schema', 'sequence', 'trigger'].some(isBrowsableKind),
+    ).toBe(false)
   })
 })
 

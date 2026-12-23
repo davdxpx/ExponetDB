@@ -18,12 +18,7 @@ import {
   readPolicySettings,
   transitionOperation,
 } from '@exponetdb/operations'
-import {
-  approvalSelfApproval,
-  PolicyEngine,
-  principalFacts,
-  resolveParams,
-} from '@exponetdb/policy'
+import { PolicyEngine, principalFacts } from '@exponetdb/policy'
 import type { AccessPolicyContext } from './access/operations.ts'
 import { operationActor } from './access/operations.ts'
 import { humanActor, webClient } from './audit.ts'
@@ -36,6 +31,7 @@ import {
 import { AuthError } from './errors.ts'
 import { requiredApprovals } from './plan-requirements.ts'
 import { alikeReasons, planSetDigest } from './plan-sets.ts'
+import { selfApprovalParams } from './self-approval.ts'
 import type { SessionContext } from './sessions.ts'
 
 /**
@@ -117,12 +113,23 @@ export async function approvalsOf(q: Queryable, operationId: string): Promise<Ap
 
 export { requiredApprovals } from './plan-requirements.ts'
 
+/** Whether a person made the plan with their own hands, not an agent for them. */
+const madeByHand = (plan: PlanRecord): boolean =>
+  plan.actor.kind === 'human' && (plan.actor.client === 'web' || plan.actor.client === 'cli')
+
 export function isSelfApproval(plan: PlanRecord, session: SessionContext): boolean {
-  return (
-    plan.actor.kind === 'human' &&
-    plan.actor.identityId === session.identityId &&
-    (plan.actor.client === 'web' || plan.actor.client === 'cli')
-  )
+  return madeByHand(plan) && plan.actor.identityId === session.identityId
+}
+
+/**
+ * Whether the rules let the person behind a plan approve it, as `approve` decides it: a plan an
+ * agent made for them always (the agent proposes, the person approves), one of their own hands
+ * when self-approval is allowed. Null when no person is behind it. Their permission is not looked at.
+ */
+export async function ownApprovalAllowed(q: Queryable, plan: PlanRecord): Promise<boolean | null> {
+  if (plan.actor.kind !== 'human') return null
+  const { allowed, readable } = await selfApprovalParams(q)
+  return readable && (allowed || !madeByHand(plan))
 }
 
 /**
@@ -192,27 +199,6 @@ async function pendingOperation(
     throw new AuthError('OPERATION_NOT_FOUND')
   }
   return { operation, plan }
-}
-
-async function selfApprovalParams(
-  tx: Queryable,
-  context?: AccessPolicyContext,
-): Promise<{ readonly allowed: boolean; readonly criticalCoolingSeconds: number }> {
-  const params = resolveParams(approvalSelfApproval, await readPolicySettings(tx, {}), {})
-  const allowed = params.ok ? params.value['allowed'] : undefined
-  const cooling = params.ok ? params.value['criticalCoolingSeconds'] : undefined
-  if (
-    typeof allowed !== 'boolean' ||
-    typeof cooling !== 'number' ||
-    !Number.isSafeInteger(cooling) ||
-    cooling < 0 ||
-    cooling > 86_400
-  ) {
-    // An unreadable configuration never weakens the rule: no self-approval.
-    return { allowed: false, criticalCoolingSeconds: 86_400 }
-  }
-  void context
-  return { allowed, criticalCoolingSeconds: cooling }
 }
 
 /**
@@ -496,7 +482,7 @@ export async function approve(
       },
     })
   }
-  const params = await selfApprovalParams(tx, context)
+  const params = await selfApprovalParams(tx)
   const cooling = self && plan.actionClass === 'critical' ? params.criticalCoolingSeconds : 0
   const approval = await record(
     tx,
