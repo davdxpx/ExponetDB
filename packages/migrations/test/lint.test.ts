@@ -314,6 +314,33 @@ describe('the manifest against the content', () => {
     expect(r.bundles[0]?.compatibility.observed).toBe('destructive')
   })
 
+  it('compares what is known of a statement that also calls an unknown function', () => {
+    const judged = (up: string) => {
+      const r = lint([bundle({ up })])
+      return [
+        r.bundles[0]?.compatibility.observed,
+        finding(r, 'compatibility_understated')?.message,
+        finding(r, 'compatibility_unknown') !== undefined,
+      ]
+    }
+    expect(judged('UPDATE public.t SET a = public.f(a);')).toEqual([
+      'unknown',
+      'Declared additive, observed data_rewrite.',
+      true,
+    ])
+    expect(judged('DELETE FROM public.t WHERE public.f(a);')).toEqual([
+      'destructive',
+      'Declared additive, observed destructive.',
+      false,
+    ])
+    expect(judged('EXPLAIN ANALYZE SELECT 1; DELETE FROM public.t WHERE a = 1;')).toEqual([
+      'unknown',
+      'Declared additive, observed destructive.',
+      true,
+    ])
+    expect(judged('INSERT INTO public.t SELECT public.f();')).toEqual(['unknown', undefined, true])
+  })
+
   it('treats a missing verify.sql as blocking on production only', () => {
     expect(
       finding(lint([bundle({ up: TABLE, verify: null })]), 'missing_verify_sql')?.blocking,

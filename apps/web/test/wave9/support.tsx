@@ -1,11 +1,11 @@
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { configure, render } from '@testing-library/react'
 import { vi } from 'vitest'
 import { AppProviders } from '../../src/app/providers.tsx'
+import { createAppRouter } from '../../src/app/router.ts'
 import { createReauthBridge } from '../../src/features/reauth/reauth.tsx'
 import { ApiClient, type ResponseOf } from '../../src/lib/api/client.ts'
 import { createQueryClient } from '../../src/lib/query/client.ts'
-import { routeTree } from '../../src/routeTree.gen.ts'
 import { answer, type FailureSpec, NOW_ISO, project, World } from '../target/support.tsx'
 
 export { NOW_ISO, project }
@@ -437,6 +437,63 @@ export function session(over: Partial<Session> = {}): Session {
   }
 }
 
+export function restorePreview(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
+  return {
+    targetId: 'tgt_00000000000000000000000002',
+    clusterId: CLUSTER,
+    repositoryId: REPO,
+    backup: {
+      id: 'bkp_01M4S900000000000000000T00',
+      finishedAt: at(600),
+      sizeBytes: 1_000_000,
+      verification: 'passed',
+    },
+    reaches: { at: at(90), basis: 'last_known_copy', bound: 'last_known' },
+    missing: { seconds: 5_400, uncertaintySeconds: 2 },
+    archive: {
+      lastCopyAt: at(90),
+      listedAt: at(5),
+      continuous: true,
+      failing: false,
+      checkedAt: at(5),
+    },
+    window: { from: at(600), to: at(90) },
+    recorded: {
+      since: at(600),
+      migrations: {
+        items: [
+          {
+            migrationId: '01M60000000000000000000001',
+            name: 'add-order-index',
+            change: 'applied',
+            at: at(30),
+          },
+        ],
+        total: 1,
+        observedAt: at(4),
+      },
+      otherMigrations: { total: 2, unread: 0 },
+      changes: {
+        items: [
+          {
+            kind: 'postgres.roles.apply',
+            operationId: 'op_01M60000000000000000000001',
+            outcome: 'applied',
+            at: at(20),
+          },
+        ],
+        total: 3,
+      },
+    },
+    otherDatabases: 1,
+    duration: null,
+    notKnown: ['changed_rows', 'changes_outside_exponetdb', 'archive_backlog'],
+    calculatedAt: at(0),
+    ...over,
+  }
+}
+
 export function planView(kind: string): unknown {
   return {
     id: PLAN,
@@ -500,6 +557,8 @@ export class Wave9World extends World {
   clusterFindings: unknown
   overview: Overview | ((url: URL) => Overview) | undefined
   runbook: unknown
+  /** What a recovery would leave out (`GET /targets/{t}/restore-preview`). */
+  restorePreview: unknown = restorePreview()
   nodes: unknown
   /** The cluster read (`GET /clusters/{id}`); unset answers 404. */
   cluster: unknown
@@ -570,7 +629,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
     return notFound()
   }
   const mine =
-    /\/(query-stats|table-stats|backup-repositories|backup-policy|backup-runs|drills|restores|restore-runbook|sessions|locks)$/.test(
+    /\/(query-stats|table-stats|backup-repositories|backup-policy|backup-runs|drills|restores|restore-runbook|restore-preview|sessions|locks)$/.test(
       p,
     ) ||
     /\/query-stats\/-?\d+\/history$/.test(p) ||
@@ -601,6 +660,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
   if (p.endsWith('/drills')) return give(world.drills, url)
   if (p.endsWith('/restores')) return give(world.restores, url)
   if (p.endsWith('/findings')) return give(world.clusterFindings, url)
+  if (p.endsWith('/restore-preview')) return give(world.restorePreview, url)
   if (p.endsWith('/restore-runbook')) return give(world.runbook, url)
   if (p === '/api/v1/backups/overview') return give(world.overview, url)
   if (p === '/api/v1/nodes') return give(world.nodes, url)
@@ -678,10 +738,7 @@ export function mountWave9(initialPath: string, world: Wave9World) {
     cookies: () => '__Host-exdb_csrf=t',
     onSessionGone: vi.fn(),
   })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [initialPath] }),
-  })
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }))
   const queryClient = createQueryClient()
   render(
     <AppProviders

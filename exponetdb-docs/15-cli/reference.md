@@ -173,6 +173,7 @@ exit codes are in [`README.md`](./README.md).
 | [`backup refresh`](#backup-refresh) | remote | mutation | Read the engine catalog of every observed repository of a cluster through its node into the mirror. |
 | [`backup run`](#backup-run) | remote | plan | Plan a backup run into one repository (refused unless backup execution is activated and the repository allows runs). |
 | [`backup verify`](#backup-verify) | remote | mutation | Verify one backup with the engine’s verify command; its files count as checked only after the run passed. |
+| [`restore preview`](#restore-preview) | remote | read | Show what a recovery of a target would leave out: the point the copy reaches, the span missing since then, and what cannot be known. Changes and plans nothing. |
 | [`restore plan`](#restore-plan) | remote | plan | Plan a recovery of a target into a new cluster directory on a node (never in place); a person applies it with `plan apply`. |
 | [`restore list`](#restore-list) | remote | read | Restores of a cluster (drills and recoveries) with their phases and checks. |
 | [`restore discard`](#restore-discard) | remote | plan | Plan discarding a scratch restore: stop its temporary cluster and remove its directory on the node. |
@@ -3174,11 +3175,35 @@ Runs: against the server; effect: mutation; action: `backup.verify`; scopes: `ba
 | `--no-wait` | Return once the server accepted the operation. |
 | `--timeout-wait <duration>` | How long to wait for the outcome (default 15m). (default 900000) |
 
+### restore preview
+
+Show what a recovery of a target would leave out: the point the copy reaches, the span missing since then, and what cannot be known. Changes and plans nothing.
+
+Without --at or --backup it reads the latest recoverable point. Every value is measured by the node or recorded by ExponetDB; what neither knows is listed as not known, never estimated.
+
+```text
+exponetdb restore preview <target> [flags]
+```
+
+Runs: against the server; effect: read; action: `restore.preview`; scopes: `restore.plan`; output: `RestorePreview`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `--repository <bkr_…>` | A backup repository id (bkr_…). (required) |
+| `--at <time>` | Restore to this point in time (ISO 8601 with a time zone). |
+| `--backup <bkp_…>` | Restore this backup, replayed to the end of the archive. |
+
+```sh
+exponetdb restore preview demo/platform/staging --repository bkr_01J…
+exponetdb restore preview demo/platform/staging --repository bkr_01J… --at 2026-11-04T21:15:00Z
+```
+
 ### restore plan
 
 Plan a recovery of a target into a new cluster directory on a node (never in place); a person applies it with `plan apply`.
 
-The file names purpose recovery, the repository, the source (backupId, pointInTime or latest: true), the destination (kind new_cluster, nodeId) and the reason (an incident reference). The plan is shown, never run here: a person reviews it and applies it with `exponetdb plan apply <plan>`, which asks for a fresh re-authentication in the browser (restore.execute, human only). Switching the target to the restored cluster is a separate placement plan.
+Without --at or --backup it plans the latest recoverable point. The plan shows what the recovery would leave out and is never run here: a person reviews it and applies it with `exponetdb plan apply <plan>`, which asks for a fresh re-authentication in the browser (restore.execute, human only). The running cluster is not touched: a checked, stopped copy stays on the node, and switching the target to it is not built (backup-runbooks.md, RB-08). With --file the file names purpose recovery, the repository, the source (backupId, pointInTime or latest: true), the destination (kind new_cluster, nodeId) and the reason.
 
 ```text
 exponetdb restore plan <target> [flags]
@@ -3189,9 +3214,15 @@ Runs: against the server; effect: plan; action: `restore.plan`; scopes: `restore
 | Argument or flag | Meaning |
 |---|---|
 | `target` (required) | A target id or path. |
+| `--repository <bkr_…>` | A backup repository id (bkr_…). Required unless --file is given. |
+| `--at <time>` | Restore to this point in time (ISO 8601 with a time zone). |
+| `--backup <bkp_…>` | Restore this backup, replayed to the end of the archive. |
+| `--node <nod_…>` | The node that receives the new cluster directory (nod_…). Required unless --file is given. |
+| `--reason <text>` | Why the recovery is needed (an incident reference). Required unless --file is given. |
 | `--file <path>` | The request as a JSON or YAML file (checked against the contract). |
 
 ```sh
+exponetdb restore plan demo/platform/staging --repository bkr_01J… --at 2026-11-04T21:15:00Z --node nod_01J… --reason "INC-42"
 exponetdb restore plan demo/platform/staging --file recovery.yaml
 exponetdb plan apply pln_01J…
 ```

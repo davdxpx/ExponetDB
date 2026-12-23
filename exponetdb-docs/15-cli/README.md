@@ -366,7 +366,7 @@ fake server only, not yet against a running installation.)
   first page. A repository location is shown only when the server returns
   it (callers with `registry.manage`); no key, passphrase or storage
   credential is ever read or shown.
-- **Plans.** `backup adopt`, `backup policy set` and `restore plan` take
+- **Plans.** `backup adopt` and `backup policy set` take
   their request only from `--file` (JSON or YAML), checked against the
   contract before anything is sent. `backup ownership --to adopted_runs`
   needs `--host-configuration-unchanged` and `backup retire-repository`
@@ -379,7 +379,10 @@ fake server only, not yet against a running installation.)
   is sent (exit 2). It is applied like every high plan, with
   `exponetdb plan apply <plan>` and its step-up; production also waits for
   an approval.
-- **No direct restore.** `restore plan` plans a recovery and shows it; it
+- **No direct restore.** `restore preview` shows what a recovery would leave
+  out and plans nothing. `restore plan` takes the repository, the node, the
+  reason and `--at` or `--backup` as flags, or the whole request with
+  `--file`; it plans a recovery and shows it with the same preview; it
   has no `--apply`. A person reviews it and applies it with
   `exponetdb plan apply <plan>`, which takes the fresh re-authentication
   through the browser step-up (ADR-0026); `restore.execute` is in no scope

@@ -121,7 +121,7 @@ the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3)
 | `restore.discard@1` | apply | helper (stop temporary cluster, remove scratch directory) | idempotent | stops a server only when the process named in `postmaster.pid` serves this directory; refuses while that is unclear or the server cannot be asked |
 
 Promoting a restored scratch cluster to serve a target is a **placement move**
-(registry operation), not a node capability.
+(registry operation, **[PLANNED]**), not a node capability.
 
 **[DECIDED]** (as built, Wave 9 Part B, 2026-10-27) The host side of these
 capabilities:
