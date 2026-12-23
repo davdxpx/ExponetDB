@@ -239,11 +239,35 @@ describe('schema list', () => {
     ])
   })
 
-  it('refuses a kind that does not exist before anything is sent', async () => {
-    const out = await api.cli(['schema', 'list', TGT, '--kinds', 'table,tabel'])
+  it('takes a value that begins with a dash after "=", as the offered command writes it', async () => {
+    await api.cli(['schema', 'list', TGT, '--name=-old'])
+    expect(api.requests.at(-1)?.query.get('q')).toBe('-old')
+    const count = api.requests.length
+    expect((await api.cli(['schema', 'list', TGT, '--name', '-old'])).code).toBe(EXIT.usage)
+    expect(api.requests).toHaveLength(count)
+  })
+
+  it('refuses an empty list of kinds, which the server would take as every kind', async () => {
+    const out = await api.cli(['schema', 'list', TGT, '--kinds', ''])
     expect(out.code).toBe(EXIT.usage)
-    expect(out.stderr).toContain('No object kind tabel.')
     expect(api.requests).toEqual([])
+  })
+
+  it('ends with an error when the server repeats the cursor it was given', async () => {
+    api.on('GET', `/targets/${TGT}/schema/objects`, () =>
+      ok('listSchemaObjects', {
+        items: [],
+        nextCursor: 'same',
+        total: 1,
+        fingerprint: FP,
+        complete: true,
+        source: 'cached',
+        observedAt: T,
+      }),
+    )
+    const out = await api.cli(['schema', 'list', TGT, '--cursor', 'same'])
+    expect(out.code).not.toBe(EXIT.ok)
+    expect(api.requests).toHaveLength(1)
   })
 
   it('goes on behind the last object shown, with the same filters', async () => {
@@ -278,7 +302,7 @@ describe('schema list', () => {
     const first = await page()
     expect(first.data.items).toHaveLength(250)
     expect(first.next).toEqual([
-      `exponetdb schema list ${TGT} --kinds table,view --name 'it'\\''s $x' --limit 250 --cursor 250`,
+      `exponetdb schema list ${TGT} --kinds=table,view --name='it'\\''s $x' --limit=250 --cursor 250`,
     ])
     const second = await page('--cursor', '250')
     expect(second.data.items.map((o: { name: string }) => o.name)).toEqual(
@@ -309,12 +333,17 @@ describe('health history', () => {
     healthStretches({
       from: at('00:00'),
       to: at('30:00'),
+      firstSampleAt: '2026-10-20T10:00:00.000Z',
       bucketSeconds: 300,
       buckets: [bucket('00', 'healthy'), bucket('05', 'healthy'), bucket('10', 'healthy')],
       gaps: [],
       gapsTruncated: false,
       ...over,
-    } as never).map((x) => [x.from.slice(14, 19), x.to.slice(14, 19), x.worst])
+    } as never).map((x) => [
+      x.from.slice(14, 19),
+      x.to.slice(14, 19),
+      x.single ? `${x.worst}, single` : x.worst,
+    ])
   const gap = (from: string, to: string) => ({ from: at(from), to: at(to) })
 
   it('joins neighbors of one state, and never across a bucket without samples', () => {
@@ -341,6 +370,22 @@ describe('health history', () => {
 
   it('stays inside the range the server served', () => {
     expect(history({ from: at('02:00'), to: at('12:30') })).toEqual([['02:00', '12:30', 'healthy']])
+  })
+
+  it('says nothing about the time before the first sample', () => {
+    expect(history({ firstSampleAt: at('04:00') })).toEqual([['04:00', '15:00', 'healthy']])
+  })
+
+  it('keeps a sample that lies alone between two gaps, and marks it', () => {
+    expect(
+      history({
+        buckets: [bucket('00', 'healthy'), bucket('05', 'unreachable')],
+        gaps: [gap('05:00', '07:00'), gap('07:00', '12:00')],
+      }),
+    ).toEqual([
+      ['00:00', '05:00', 'healthy'],
+      ['05:00', '10:00', 'unreachable, single'],
+    ])
   })
 
   it('ends where the server cut the list of gaps', () => {

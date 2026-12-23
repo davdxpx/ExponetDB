@@ -14,6 +14,8 @@ import { UsageError } from './usage.ts'
  */
 const MAX_ITEMS = 10_000
 const DEFAULT_LIMIT = 50
+/** Pages of one listing at most: a server that never ends is an error. */
+const MAX_PAGES = 10_000
 
 /** `--limit`: a whole number from 1 to 10000, never clamped silently (TC-064). */
 export function limitOf(flags: Readonly<Record<string, unknown>>): number {
@@ -62,7 +64,7 @@ export interface Listing<T> {
 /**
  * The pages for up to `max` items. The last page asks for no more than is still missing, so the
  * cursor it returns continues with the item after the last one shown. A server that repeats a
- * cursor is an error, never an endless loop.
+ * cursor, or does not end within {@link MAX_PAGES} pages, is an error, never an endless loop.
  */
 async function* pagesUpTo<Id extends keyof Operations>(
   remote: Remote,
@@ -72,9 +74,9 @@ async function* pagesUpTo<Id extends keyof Operations>(
   start: string | undefined,
   limit: () => number,
 ): AsyncGenerator<Result<Operations[Id]['response'], ApiError>> {
-  const seen = new Set<string>()
+  const seen = new Set(start === undefined ? [] : [start])
   let cursor = start
-  for (;;) {
+  for (let pages = 1; ; pages++) {
     const page = await remote.sdk.call(id, {
       ...(params === undefined ? {} : { params }),
       query: { ...query, limit: limit(), ...(cursor === undefined ? {} : { cursor }) },
@@ -83,7 +85,7 @@ async function* pagesUpTo<Id extends keyof Operations>(
     if (!page.ok) return
     const next = (page.value as { readonly nextCursor?: string | null }).nextCursor
     if (next === null || next === undefined) return
-    if (seen.has(next)) {
+    if (seen.has(next) || pages >= MAX_PAGES) {
       yield err({ code: 'RESPONSE_INVALID', status: null, requestId: null, retryable: false })
       return
     }
@@ -112,7 +114,7 @@ export function nextPage(
     if (name === 'limit' && v === DEFAULT_LIMIT) return []
     return v === true
       ? [`--${name}`]
-      : [`--${name}`, shellWord(Array.isArray(v) ? v.join(',') : String(v))]
+      : [`--${name}=${shellWord(Array.isArray(v) ? v.join(',') : String(v))}`]
   })
   return ['exponetdb', ...path, ...words, ...flags, '--cursor', shellWord(cursor)].join(' ')
 }
@@ -131,17 +133,34 @@ export async function collect<Id extends ListId>(
   const cursor = typeof flags['cursor'] === 'string' ? flags['cursor'] : undefined
   const items: ItemOf<Id>[] = []
   let nextCursor: string | null = null
-  const limit = () => Math.min(pageMax, max - items.length)
+  // With a filter of the CLI's own the items still missing do not say how many must be read.
+  const limit = () => (keep === undefined ? Math.min(pageMax, max - items.length) : pageMax)
+  let start = cursor
   for await (const page of pagesUpTo(remote, id, params, query, cursor, limit)) {
     if (!page.ok) {
       return { items, partial: items.length > 0, error: page.error, nextCursor }
     }
     const value = page.value as unknown as { items: ItemOf<Id>[]; nextCursor: string | null }
+    let used = 0
     for (const item of value.items) {
-      if (items.length < max && (keep === undefined || keep(item))) items.push(item)
+      if (items.length >= max) break
+      used++
+      if (keep === undefined || keep(item)) items.push(item)
     }
     nextCursor = value.nextCursor
-    if (items.length >= max) break
+    if (items.length >= max) {
+      if (used < value.items.length) {
+        // The page holds more than is shown: ask for the cursor behind the last item used.
+        const exact = await remote.sdk.call(id, {
+          ...(params === undefined ? {} : { params }),
+          query: { ...query, limit: used, ...(start === undefined ? {} : { cursor: start }) },
+        } as never)
+        if (!exact.ok) return { items, partial: true, error: exact.error, nextCursor: null }
+        nextCursor = (exact.value as unknown as { nextCursor: string | null }).nextCursor
+      }
+      break
+    }
+    start = nextCursor ?? undefined
   }
   return { items, partial: false, nextCursor: items.length >= max ? nextCursor : null }
 }

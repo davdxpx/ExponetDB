@@ -1,4 +1,3 @@
-import { SchemaObjectKindSchema } from '@exponetdb/contracts'
 import type { Operations } from '@exponetdb/sdk'
 import { planCommand } from '../cli/planning.ts'
 import { arg, fieldListCommand, flag, listCommand, showCommand } from '../cli/reads.ts'
@@ -78,47 +77,64 @@ type History = Operations['getTargetHealthHistory']['response']
 const gapsKnownUntil = (h: Pick<History, 'from' | 'to' | 'gaps' | 'gapsTruncated'>): string =>
   h.gapsTruncated ? (h.gaps.at(-1)?.to ?? h.from) : h.to
 
+interface Stretch {
+  readonly from: string
+  readonly to: string
+  readonly worst: string
+  /** Only samples too far apart to say anything about the time between them. */
+  readonly single: boolean
+}
+
 /**
- * The buckets as stretches of one worst state, inside the range the server served. A missing
- * bucket and a gap end a stretch, also a gap inside a bucket: nobody looked then, so the state
- * before it is not carried over. The stretches end where the gaps are no longer known.
+ * The buckets as stretches of one worst state, inside the range the server served and not before
+ * the first sample. A missing bucket and a gap end a stretch, also a gap inside a bucket: nobody
+ * looked then, so the state before it is not carried over. A bucket whose samples all lie between
+ * gaps stands alone and says so. The stretches end where the gaps are no longer known.
  */
 export function healthStretches(
-  h: Pick<History, 'from' | 'to' | 'buckets' | 'bucketSeconds' | 'gaps' | 'gapsTruncated'>,
-): { from: string; to: string; worst: string }[] {
-  const first = Date.parse(h.from)
+  h: Pick<
+    History,
+    'from' | 'to' | 'firstSampleAt' | 'buckets' | 'bucketSeconds' | 'gaps' | 'gapsTruncated'
+  >,
+): Stretch[] {
+  const first = Math.max(Date.parse(h.from), Date.parse(h.firstSampleAt ?? h.from))
   const end = Math.min(Date.parse(h.to), Date.parse(gapsKnownUntil(h)))
-  const out: { from: number; to: number; worst: string }[] = []
-  const add = (from: number, to: number, worst: string) => {
-    if (from >= to) return
-    const last = out.at(-1)
-    if (last !== undefined && last.worst === worst && last.to === from) last.to = to
-    else out.push({ from, to, worst })
-  }
+  const out: { from: number; to: number; worst: string; single: boolean }[] = []
   for (const b of h.buckets) {
-    let at = Math.max(Date.parse(b.start), first)
+    const start = Math.max(Date.parse(b.start), first)
     const stop = Math.min(Date.parse(b.start) + h.bucketSeconds * 1000, end)
+    if (start >= stop) continue
+    let covered = false
+    const add = (from: number, to: number) => {
+      if (from >= to) return
+      covered = true
+      const last = out.at(-1)
+      if (last !== undefined && !last.single && last.worst === b.worst && last.to === from) {
+        last.to = to
+      } else out.push({ from, to, worst: b.worst, single: false })
+    }
+    let at = start
     for (const g of h.gaps) {
       const [from, to] = [Date.parse(g.from), Date.parse(g.to)]
       if (to <= at || from >= stop) continue
-      add(at, from, b.worst)
+      add(at, from)
       at = to
     }
-    add(at, stop, b.worst)
+    add(at, stop)
+    // Cut inside this bucket: its samples may lie after the cut.
+    const cutHere = h.gapsTruncated && stop === end
+    if (!covered && !cutHere) {
+      out.push({ from: start, to: stop, worst: b.worst, single: true })
+    }
   }
   const iso = (t: number) => new Date(t).toISOString()
-  return out.map((x) => ({ from: iso(x.from), to: iso(x.to), worst: x.worst }))
+  return out.map((x) => ({ ...x, from: iso(x.from), to: iso(x.to) }))
 }
 
-const KINDS = (SchemaObjectKindSchema.meta()?.['x-extensible-enum'] ?? []) as readonly string[]
-
-/** The kinds as given; a word that is no kind is an error, because the server would find nothing. */
+/** The kinds as given; an empty list is an error, because the server would take it as "all". */
 function objectKinds(value: unknown): readonly string[] {
   const given = Array.isArray(value) ? value.map(String) : [String(value)]
-  const unknown = given.filter((k) => !KINDS.includes(k))
-  if (unknown.length > 0) {
-    throw new UsageError(`No object kind ${unknown.join(', ')}. Kinds: ${KINDS.join(', ')}.`)
-  }
+  if (given.length === 0) throw new UsageError('--kinds needs at least one object kind.')
   return given
 }
 
@@ -134,7 +150,7 @@ export const databaseCommands: readonly CommandSpec[] = [
     path: ['health', 'history'],
     summary: 'A target’s health over time: stretches of one state, and when nobody looked.',
     description:
-      'Without --from and --to, the range the server chooses. A stretch shows the worst state of its samples. A gap is a time without samples, not a healthy one.',
+      'Without --from and --to, the range the server chooses. The server answers in steps and names the worst state of each: a stretch had that state at some time, not all the time. A gap is a time without samples, not a healthy one.',
     group: 'diagnose',
     args: [TARGET_ARG],
     flags: [time('from', 'Range start (RFC 3339).'), time('to', 'Range end (RFC 3339).')],
@@ -172,8 +188,15 @@ export const databaseCommands: readonly CommandSpec[] = [
       {
         kind: 'table',
         columns: [{ title: 'FROM' }, { title: 'TO' }, { title: 'WORST STATE' }],
-        rows: healthStretches(h).map((s) => [s.from, s.to, s.worst]),
-        empty: 'No samples in this range.',
+        rows: healthStretches(h).map((s) => [
+          s.from,
+          s.to,
+          s.single ? `${s.worst} (single samples)` : s.worst,
+        ]),
+        empty:
+          h.buckets.length === 0
+            ? 'No samples in this range.'
+            : 'No samples before the gaps are no longer known.',
       },
       ...(h.gaps.length === 0
         ? []
@@ -216,7 +239,7 @@ export const databaseCommands: readonly CommandSpec[] = [
           { title: 'BLOCKING PIDS' },
           { title: 'LOCK MODE' },
           { title: 'RELATION', flexible: true },
-          { title: 'WAITING' },
+          { title: 'WAITING AT MOST' },
           { title: 'EXPONETDB OPERATION' },
         ],
         rows: l.waits.map((w) => [
@@ -362,7 +385,8 @@ export const databaseCommands: readonly CommandSpec[] = [
         name: 'kinds',
         type: 'list',
         placeholder: 'table,view',
-        description: 'Only these object kinds.',
+        description:
+          'Only these object kinds, as the KIND column names them, e.g. table, view, function, index, policy, trigger, column, constraint.',
       },
       { name: 'schema', type: 'string', placeholder: 'name', description: 'Only this schema.' },
       {
@@ -414,7 +438,7 @@ export const databaseCommands: readonly CommandSpec[] = [
       o.signature === null ? o.name : `${o.name}${o.signature}`,
       dash(o.parent),
     ],
-    empty: 'Nothing matches.',
+    empty: 'Nothing matches. A kind the server does not know matches nothing either.',
   }),
   listCommand({
     path: ['drift', 'list'],

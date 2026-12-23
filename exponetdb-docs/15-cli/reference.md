@@ -2910,7 +2910,7 @@ Runs: against the server; effect: plan; action: `connections.terminate.plan`; sc
 
 A target’s health over time: stretches of one state, and when nobody looked.
 
-Without --from and --to, the range the server chooses. A stretch shows the worst state of its samples. A gap is a time without samples, not a healthy one.
+Without --from and --to, the range the server chooses. The server answers in steps and names the worst state of each: a stretch had that state at some time, not all the time. A gap is a time without samples, not a healthy one.
 
 ```text
 exponetdb health history <target> [flags]
@@ -2983,7 +2983,7 @@ Runs: against the server; effect: read; action: `schema.search`; scopes: `schema
 | Argument or flag | Meaning |
 |---|---|
 | `target` (required) | A target id or path. |
-| `--kinds <table,view>` | Only these object kinds. |
+| `--kinds <table,view>` | Only these object kinds, as the KIND column names them, e.g. table, view, function, index, policy, trigger, column, constraint. |
 | `--schema <name>` | Only this schema. |
 | `--parent <name>` | Only what belongs to this table, view or type. |
 | `--name <text>` | Only names that contain this text. |

@@ -462,7 +462,8 @@ show`: the Web App says "Databases".
 `lock list`, `health history`, `schema list`, `drift list`, `target settings`
 and `target roles` show what the pages of a database show. What is read from the
 database names its source and time, and a list the server cut says so. `health
-history` leaves a time without samples out of its stretches, never as healthy; a
+history` leaves a time without samples out of its stretches, never as healthy,
+and marks samples that stand alone between two gaps; a
 setting that can carry a secret is listed without its values, and one that
 ExponetDB's own read session sets as not visible. The command offered for the
 next page repeats the arguments and filters of the list and goes on behind the
