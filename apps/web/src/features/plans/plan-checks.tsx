@@ -250,7 +250,15 @@ function approvalsCheck(
       case 'rejected':
         return { ...ended, state: 'blocked', line: t('plans.check.approvals.rejected') }
       case 'expired':
-        return { ...ended, state: 'blocked', line: t('plans.check.approvals.expired') }
+        return {
+          ...ended,
+          state: 'blocked',
+          line: t(
+            round.given >= round.required
+              ? 'plans.check.approvals.notStarted'
+              : 'plans.check.approvals.expired',
+          ),
+        }
       default:
         return { ...ended, state: 'neutral', line: t('plans.check.approvals.canceled') }
     }

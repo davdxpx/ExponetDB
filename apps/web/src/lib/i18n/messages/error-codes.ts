@@ -16,7 +16,7 @@ export const errorCodeMessages = {
     'A critical self-approval is in its cooling period. Apply again after the time in details, with a fresh re-authentication.',
   'errorCode.APPROVAL_DUPLICATE': 'This person already decided on this operation.',
   'errorCode.APPROVAL_EXPIRED':
-    'The operation waited for an approval longer than the approval window (4 hours); it is canceled and nothing ran.',
+    'The operation waited longer than 4 hours for an approval, or longer than a day for its start after it; it is canceled and nothing ran.',
   'errorCode.APPROVAL_NOT_PENDING': 'The operation does not await an approval.',
   'errorCode.APPROVAL_REQUIRED': 'The plan needs a human approval before it can run.',
   'errorCode.AUDIT_CLOCK_SKEW':

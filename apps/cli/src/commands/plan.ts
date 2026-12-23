@@ -244,10 +244,85 @@ export const planCommands: readonly CommandSpec[] = [
           exitCode: EXIT.failure,
           planId: p.id,
           error: { code, message: `The plan is ${p.state}; it cannot be applied. Plan again.` },
-          next: p.state === 'consumed' ? ['exponetdb operation list --mine'] : [],
+          next:
+            p.state === 'consumed'
+              ? ['exponetdb operation list --mine']
+              : p.kind === 'migration.apply'
+                ? [`exponetdb plan again ${p.id}`]
+                : [],
         })
       }
       return applyPlan(ctx, remote, 'plan apply', p, input.flags)
+    },
+  },
+  {
+    path: ['plan', 'again'],
+    summary:
+      'Plan the migrations of an ended plan again (expired, stale, denied, or never started).',
+    description:
+      'Makes a new plan of the same stored migrations on the same target. Every check runs anew and the new plan needs its own approval; nothing is applied. It uses the latest stored revision of each migration; lint settings and invariants of a project file and a break-glass grant are not carried over: with those, run `migration plan` in the project. Only for a plan of migrations of which nothing ran.',
+    group: 'plan',
+    args: [{ name: 'plan', description: 'The ended plan id (pln_…).', required: true }],
+    locality: 'remote',
+    effect: 'plan',
+    action: 'migration.plan',
+    output: 'PlanView',
+    examples: ['exponetdb plan again pln_01…'],
+    async run(ctx, input) {
+      const remote = await ctx.remote()
+      const old = must(
+        await remote.sdk.call('getPlan', { params: { planId: String(input.args['plan']) } }),
+      )
+      const target = old.subject.targetId
+      const content = (old.change?.content ?? {}) as {
+        readonly migrations?: readonly { readonly migrationId?: string }[]
+        readonly facts?: { readonly forwardFixFor?: readonly string[] }
+        readonly execution?: { readonly lockWaitSeconds?: number }
+        readonly breakGlass?: unknown
+      }
+      const migrationIds = (content.migrations ?? []).flatMap((m) => m.migrationId ?? [])
+      if (old.kind !== 'migration.apply' || target === null || migrationIds.length === 0) {
+        throw new UsageError(
+          'Only a plan that applies migrations can be planned again here; make the other kinds with the command that made them.',
+        )
+      }
+      if (old.state === 'active') {
+        throw new UsageError(`The plan is still active: exponetdb plan apply ${old.id}`)
+      }
+      if (old.state === 'consumed') {
+        const operation =
+          old.operationId == null
+            ? undefined
+            : must(
+                await remote.sdk.call('getOperation', {
+                  params: { operationId: old.operationId },
+                }),
+              )
+        if (
+          operation?.nextAction !== 'replan' ||
+          (operation.applyOutcome !== 'not_started' && operation.applyOutcome !== 'not_applied')
+        ) {
+          throw new UsageError(
+            `The plan was used. See what its operation did and what fits next: exponetdb ${operation === undefined ? 'operation list --mine' : `operation show ${operation.id}`}`,
+          )
+        }
+      }
+      const fixes = content.facts?.forwardFixFor ?? []
+      if (content.breakGlass !== undefined) {
+        ctx.hint('The new plan does not use the break-glass grant of the old one.')
+      }
+      const wait = content.execution?.lockWaitSeconds
+      const plan = must(
+        await remote.sdk.call('planMigrations', {
+          params: { target },
+          body: {
+            migrationIds,
+            ...(fixes.length === 0 ? {} : { forwardFixFor: [...fixes] }),
+            ...(wait === undefined ? {} : { lockWaitSeconds: wait }),
+          },
+        }),
+      )
+      return planResult('plan again', remote, plan)
     },
   },
   {

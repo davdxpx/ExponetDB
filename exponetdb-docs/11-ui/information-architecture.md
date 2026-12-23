@@ -824,7 +824,8 @@ in `apps/web/src/features/plans/` (`plan-page.tsx`, `plan-heading.tsx`,
    person" or "a service account", its ID only in the details). The one
    production chip sits beside the title. On the right, the actions: Apply
    (primary) while the plan is active, Approve and Reject for a person the
-   server lets decide, Withdraw on the person's own active plan made in the
+   server lets decide, Plan again (a new plan of the same stored migrations) on a
+   migration plan that ended before anything ran, Withdraw on the person's own active plan made in the
    Web App; on a phone they wrap below the title. The actions are the existing
    ones with their plan confirmation, typed target path, re-authentication and
    hash binding. An active plan whose actions are withheld for a reason of the
