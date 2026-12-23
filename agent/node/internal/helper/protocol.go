@@ -34,6 +34,9 @@ const (
 	OpRestoreExecute      = helperproto.OpRestoreExecute
 	OpRestoreVerify       = helperproto.OpRestoreVerify
 	OpRestoreDiscard      = helperproto.OpRestoreDiscard
+	OpUpdateStart         = helperproto.OpUpdateStart
+	OpUpdateStatus        = helperproto.OpUpdateStatus
+	OpUpdateConfirm       = helperproto.OpUpdateConfirm
 
 	CodeRequestInvalid       = helperproto.CodeRequestInvalid
 	CodeJobInvalid           = helperproto.CodeJobInvalid
@@ -113,6 +116,11 @@ var operations = map[string]operation{
 	OpRestoreExecute: {"restore.execute@1", true, []string{restoreExecuteCensus}},
 	OpRestoreVerify:  {"restore.verify@1", true, nil},
 	OpRestoreDiscard: {"restore.discard@1", true, nil},
+	// The update of the agent itself (ADR-0042): a start copies and checks the
+	// release and starts the guard, which switches after the answer.
+	OpUpdateStart:   {"agent.update.start@1", true, nil},
+	OpUpdateStatus:  {"agent.update.status@1", false, nil},
+	OpUpdateConfirm: {"agent.update.confirm@1", true, nil},
 }
 
 // Capability names the capability whose job authorizes op ("" if unknown).

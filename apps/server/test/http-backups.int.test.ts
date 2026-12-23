@@ -105,6 +105,8 @@ interface Host {
   listRefused?: boolean
   /** What a verification finds; null: the backup was not read to its end. */
   verifyErrors?: number | null
+  /** Every run still runs. */
+  busy?: boolean
 }
 
 const walSegment = (n: number) => `0000000100000000${n.toString(16).toUpperCase().padStart(8, '0')}`
@@ -314,6 +316,9 @@ function answer(host: Host) {
           host.labels.push(run.label)
         }
         const status = forMajor(capability, statusOf(runId, run, 'succeeded', args))
+        if (host.busy === true) {
+          return { ...status, state: 'running', finishedAt: null, exitCode: null, outcome: null }
+        }
         if (host.verifyErrors === undefined || host.verifyErrors === 0) return status
         return {
           ...status,
@@ -1872,6 +1877,148 @@ describe('backups through REST, the worker and a simulated node', () => {
     expect(verifiedSnapshot).toMatchObject({ snapshot: SNAPSHOT })
     expect(host.calls).not.toContain('backup.verify@1')
     await node.stop()
+  })
+
+  it('tells beside the backup that its check waits, runs and how it ended, and never queues a second one', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await adopt(w)
+    await refresh(w)
+    const entry = async () =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)).body.backups[0]
+    const backupId = (await entry()).id as string
+    expect((await entry()).latestCheck).toBeUndefined()
+    // Two at once, as two people press the button: one operation, and both are answered with it.
+    const [one, two] = await Promise.all([verifyOf(w, backupId), verifyOf(w, backupId)])
+    expect([one.status, two.status]).toEqual([202, 202])
+    expect(two.body.id).toBe(one.body.id)
+    expect((await entry()).latestCheck).toMatchObject({
+      operationId: one.body.id,
+      state: 'waiting',
+      reason: null,
+      startedAt: null,
+      finishedAt: null,
+    })
+    host.busy = true
+    const working = drive()
+    await vi.waitFor(
+      async () => {
+        const check = (await entry()).latestCheck
+        expect(check).toMatchObject({ operationId: one.body.id, state: 'running' })
+        expect(check.startedAt).not.toBeNull()
+      },
+      { timeout: 20_000, interval: 200 },
+    )
+    expect((await verifyOf(w, backupId)).body.id).toBe(one.body.id)
+    host.busy = false
+    await working
+    expect(await entry()).toMatchObject({
+      verification: { state: 'passed' },
+      latestCheck: { operationId: one.body.id, state: 'passed', reason: null },
+    })
+    // A check that ended is no answer to the next request; one that read nothing says so.
+    host.damage = 'deleted'
+    const lost = await verifyOf(w, backupId)
+    expect(lost.body.id).not.toBe(one.body.id)
+    await drive()
+    const after = await entry()
+    expect(after.verification.state).toBe('passed')
+    expect(after.latestCheck).toMatchObject({
+      operationId: lost.body.id,
+      state: 'not_finished',
+      reason: 'repository_missing',
+    })
+    expect(after.latestCheck.finishedAt).not.toBeNull()
+    // One that ran and could not read the backup proves nothing, and does not leave it checked.
+    host.damage = undefined
+    host.verifyErrors = null
+    await verifyOf(w, backupId)
+    await drive()
+    expect(await entry()).toMatchObject({
+      verification: { state: 'failed' },
+      latestCheck: { state: 'not_finished', reason: 'backup_not_read' },
+    })
+    host.verifyErrors = 2
+    const found = await verifyOf(w, backupId)
+    await drive()
+    expect((await entry()).latestCheck).toMatchObject({
+      operationId: found.body.id,
+      state: 'failed',
+      reason: 'backup_check_failed',
+    })
+    await node.stop()
+  })
+
+  it('does not show an open check to a caller that may not read it, only names it', async () => {
+    const { w, node } = await setup('nonprod')
+    await adopt(w)
+    await refresh(w)
+    const listed = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    const backupId = listed.body.backups[0].id as string
+    const open = await verifyOf(w, backupId)
+    expect(open.status).toBe(202)
+    await owner.reauth()
+    const account = await owner.browser.call('POST', '/api/v1/service-accounts', {
+      displayName: 'check robot',
+    })
+    expect(account.status, account.text).toBe(201)
+    const binding = await owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: account.body.id,
+      roleId: 'admin',
+      scope: { kind: 'global' },
+    })
+    expect(binding.status, binding.text).toBe(201)
+    await owner.reauth()
+    await owner.browser.call('POST', `/api/v1/plans/${binding.body.id}/apply`, {})
+    await drive()
+    const again = await verifyOf(w, backupId)
+    const ask = async (scopes: string[]) => {
+      await owner.reauth()
+      const key = await owner.browser.call(
+        'POST',
+        `/api/v1/service-accounts/${account.body.id}/api-keys`,
+        {
+          scopes,
+          restrictions: { tiers: ['nonprod'], targets: { kind: 'all' } },
+          lifetimeDays: 30,
+        },
+      )
+      expect(key.status, key.text).toBe(201)
+      const answer = await app.request(
+        `${ORIGIN}/api/v1/clusters/${w.clusterId}/backups/${backupId}/verify`,
+        {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${key.body.secret}`,
+            'content-type': 'application/json',
+          },
+          body: '{}',
+        },
+      )
+      return { status: answer.status, body: (await answer.json()) as Record<string, unknown> }
+    }
+    const narrow = await ask(['backups.run'])
+    expect([narrow.status, narrow.body['code']]).toEqual([409, 'OPERATION_CONFLICT'])
+    expect(narrow.body['details']).toEqual({ blockingOperationId: again.body.id })
+    expect(JSON.stringify(narrow.body)).not.toContain('actor')
+    const reads = await ask(['backups.run', 'backups.read'])
+    expect([reads.status, reads.body['id']]).toEqual([202, again.body.id])
+    await drive()
+    await node.stop()
+  })
+
+  it('does not name the open check of another cluster', async () => {
+    const { w, node } = await setup('nonprod')
+    await adopt(w)
+    await refresh(w)
+    const listed = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    const backupId = listed.body.backups[0].id as string
+    expect((await verifyOf(w, backupId)).status).toBe(202)
+    const other = await setup('nonprod')
+    const asked = await verifyOf(other.w, backupId)
+    expect([asked.status, asked.body?.code]).toEqual([404, 'NOT_FOUND'])
+    await drive()
+    await node.stop()
+    await other.node.stop()
   })
 
   it('does not call a pgBackRest backup damaged when its verification only reports a problem', async () => {

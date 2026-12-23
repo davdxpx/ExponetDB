@@ -583,7 +583,12 @@ export async function simulatedNode(
         nodeCertificateExpiresAt: enrolled.certificateExpiresAt,
         clockSkewMs: 0,
         inFlightJobs: [],
-        agent: { queueSize: 0, bufferedResults: 0, lastErrors: [] },
+        agent: {
+          queueSize: 0,
+          bufferedResults: 0,
+          lastErrors: [],
+          journal: { usedBytes: 16, limitBytes: 64 },
+        },
       }),
     )
   }

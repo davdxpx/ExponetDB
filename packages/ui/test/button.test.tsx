@@ -8,6 +8,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { Button, buttonVariants } from '../src/button.tsx'
 import { axeViolations } from './support/axe.ts'
 
+it('gives the letters of the label room inside its cut line, without growing the button', () => {
+  render(<Button>Check again</Button>)
+  expect(screen.getByText('Check again')).toHaveClass('truncate', 'py-0.5', '-my-0.5')
+})
+
 const SIZES = {
   tiny: 'h-[26px]',
   small: 'h-[34px]',

@@ -59,6 +59,14 @@ func CheckReplace(installed, next *Manifest, arch string) error {
 	return nil
 }
 
+// Older reports whether version a comes before b; a text that is no version
+// does not.
+func Older(a, b string) bool {
+	from, okFrom := parseVersion(a)
+	to, okTo := parseVersion(b)
+	return okFrom && okTo && from.compare(to) < 0
+}
+
 func formatIDs(m *Manifest) []string {
 	ids := make([]string, 0, len(m.Formats))
 	for id := range m.Formats {

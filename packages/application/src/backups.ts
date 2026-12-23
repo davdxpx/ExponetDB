@@ -10,12 +10,14 @@ import {
   generateRunbook,
   getCatalogEntry,
   getRepository,
+  latestChecks,
   listCatalog,
   listCoverage,
   listDrills,
   listRepositories,
   listRestores,
   listRuns,
+  openCheckOf,
   planBackupRun,
   planBackupVerify,
   planCatalogRefresh,
@@ -225,6 +227,10 @@ export class BackupUseCases {
       limit: request.limit,
       ...(after === undefined ? {} : { after }),
     })
+    const checks = await latestChecks(
+      q,
+      page.items.map((b) => b.view.id),
+    )
     const facts = await protectionFacts(q, clusterId, nowMs)
     const protection = computeProtection(facts)
     const repositories = await listRepositories(q, clusterId, { includeRetired: false })
@@ -242,7 +248,10 @@ export class BackupUseCases {
     return {
       clusterId: clusterId as never,
       state: protection.state,
-      backups: page.items.map((b) => b.view),
+      backups: page.items.map(({ view }) => {
+        const latestCheck = checks.get(view.id)
+        return latestCheck === undefined ? view : { ...view, latestCheck }
+      }),
       walWindow: window === null ? null : { from: window.from, to: window.to },
       achievableRpoSeconds: protection.rpo.achievableSeconds,
       lastDrillAt: rows[0]?.dateOrNull('at')?.toISOString() ?? null,
@@ -541,7 +550,7 @@ export class BackupUseCases {
     )
   }
 
-  /** `backup.verify` (inline, low, behind the backup activation). */
+  /** `backup.verify` (inline, low, behind the backup activation); an open check of the backup answers. */
   verify(
     caller: CallerLike,
     clusterId: string,
@@ -554,7 +563,13 @@ export class BackupUseCases {
       'backup.verify',
       idem,
       async () => ({ kind: 'cluster', clusterId }),
-      (tx, actor) => planBackupVerify(tx, context, actor, clusterId, backupId),
+      async (tx, actor) => {
+        // A second check of the same backup would only wait to read the same files again.
+        const open = await openCheckOf(tx, clusterId, backupId)
+        return open === undefined
+          ? planBackupVerify(tx, context, actor, clusterId, backupId)
+          : { openOperationId: open.operationId, openPlanId: open.planId }
+      },
     )
   }
 
