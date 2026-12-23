@@ -170,6 +170,9 @@ work with broader scopes ([`../08-auth-and-security/ai-agent-safety.md` §3](../
 6. Writers frozen on the consumer side (REOSA: workers and cron stopped); the
    placement move switches the target to the new cluster, bumps the target
    generation and stamps the identity marker.
+   How, and which backups are valid afterwards, is decided in
+   [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md) **[PLANNED]**: the cluster stays the
+   same one, and the copy becomes its data.
 7. Consumers reconnect; health and migration status green; old cluster kept
    stopped until discarded explicitly.
 
