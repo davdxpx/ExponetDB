@@ -80,6 +80,7 @@ export {
   type ObjectRef,
   outranks,
   type PlanCode,
+  pieceCode,
   planCode,
   SEVERITY_ORDER,
   type StatementDetails,
@@ -113,6 +114,15 @@ export {
   parseWith,
   walk,
 } from './parse.ts'
+export {
+  looksOnlyForNulls,
+  PIECE_KEY_TYPES,
+  PIECES_NAME,
+  type PieceForm,
+  type PieceProblem,
+  type PieceTable,
+  sameName,
+} from './pieces.ts'
 export {
   mergeProceduralReasons,
   PROCEDURAL_REASONS,

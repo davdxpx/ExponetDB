@@ -14,6 +14,7 @@ import {
   parseWith,
   walk,
 } from './parse.ts'
+import { type PieceForm, pieceForm, piecesOf } from './pieces.ts'
 import { isQuietBuiltin } from './quiet-functions.ts'
 import {
   type AddedKind,
@@ -21,6 +22,7 @@ import {
   relationsRead,
   StoredCode,
   type StoredCodeCatalog,
+  type StoredItem,
 } from './stored-code.ts'
 
 /**
@@ -512,6 +514,11 @@ export interface StatementDetails {
   readonly referencedNames: readonly string[]
   readonly dataChange?: 'insert' | 'update' | 'delete' | 'merge' | 'truncate'
   readonly unboundedDataChange?: boolean
+  /**
+   * `PREPARE exponetdb_pieces …` of a file that may hold one (ADR-0049): the change is the
+   * statement, and it runs in pieces.
+   */
+  readonly pieces?: PieceForm
   /**
    * A `DO` block or a created routine whose body runs dynamic SQL
    * (`EXECUTE` in its text; OD-55 (c)). Detected in the text only: a body
@@ -3737,6 +3744,11 @@ export interface AnalyzeOptions {
   readonly code?: PlanCode
   /** The search path the file runs with; only asked for together with `code`. */
   readonly searchPath?: readonly string[]
+  /**
+   * The file may hold a data change in pieces (ADR-0049): `up.sql` where it is judged. Everywhere
+   * else, above all where it would be executed, `PREPARE` stays forbidden.
+   */
+  readonly pieces?: boolean
 }
 
 /** The code a database has, and what the files of a plan have added so far, in their order. */
@@ -3847,6 +3859,39 @@ export function planCode(major: SupportedMajor, catalog: StoredCodeCatalog): Pla
   return { known: new KnownFunctions(major, catalog), stored: new Set(), quiet: new Set() }
 }
 
+/**
+ * What a change in pieces runs that can depend on how it is cut (ADR-0049 §2): code that is not
+ * proven quiet, and quiet code that reads the table or adds rows to it. Asked of the statement in
+ * `text`, of what every changed row of the table runs, and of `triggers`.
+ */
+export function pieceCode(
+  major: SupportedMajor,
+  text: string,
+  plan: PlanCode,
+  table: { readonly schema: string; readonly name: string },
+  triggers: readonly StoredItem[],
+): { readonly what: string; readonly touches: boolean }[] {
+  const { code } = plan.known
+  const parsed = parseWith(major, text, MAX_MIGRATION_PARSE_BYTES)
+  const change = parsed.ok
+    ? parsed.statements.map(piecesOf).find((c) => c !== undefined)
+    : undefined
+  if (code === undefined || change === undefined) return []
+  const { relation: _, ...parts } = change.node
+  const out = code.values.map((what) => ({ what, touches: false }))
+  const tree = Object.values(parts)
+  if (code.treeLoud(tree)) out.push({ what: 'a function in the statement', touches: false })
+  else if (code.leadsTo(tree, table)) {
+    out.push({ what: 'a function or a view in the statement', touches: true })
+  }
+  for (const item of [...code.rowItems(table), ...triggers]) {
+    const what = `${item.kind} ${item.name} of ${item.schema}.${item.relation}`.slice(0, 200)
+    if (code.itemLoud(item)) out.push({ what, touches: false })
+    else if (code.itemLeadsTo(item, table)) out.push({ what, touches: true })
+  }
+  return out
+}
+
 /** The most severe compatibility class of a list (`unknown` wins for gating, C-30). */
 export function mostSevere(classes: readonly CompatibilityClass[]): CompatibilityClass {
   if (classes.length === 0 || classes.includes('unknown')) return 'unknown'
@@ -3912,10 +3957,18 @@ export function analyzeMigrationSql(
   const statements: StatementFacts[] = []
   const firsts = parsed.statements.map((st) => firstToken(text, st.start, st.end))
   const positions = positionsOf(text, firsts)
-  for (const [index, statement] of parsed.statements.entries()) {
+  for (const [index, written] of parsed.statements.entries()) {
+    const form = options.pieces === true ? pieceForm(written) : undefined
+    const statement = (form === undefined ? undefined : piecesOf(written)) ?? written
     let d: Draft
     try {
       d = classify(statement, known, trusted)
+      if (form !== undefined) {
+        d.kind = `${d.kind} in pieces`
+        // Each piece commits by itself.
+        d.autocommitOnly = true
+        d.details.pieces = form
+      }
     } catch (error) {
       if (error instanceof RangeError) {
         return {
@@ -3972,7 +4025,7 @@ export function analyzeMigrationSql(
             : 'derived'
     statements.push({
       index,
-      type: statement.type,
+      type: written.type,
       kind: d.kind,
       start: firsts[index] ?? statement.start,
       end: statement.end,

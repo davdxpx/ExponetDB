@@ -627,6 +627,10 @@ plan. See [`failure-and-recovery.md`](./failure-and-recovery.md#3-downsql).
   - `transactional: false` with no statement that needs it → blocking lint
     `needless_nontransactional` (non-transactional mode is strictly more
     dangerous and must be justified by content).
+  - `PREPARE exponetdb_pieces (…) AS UPDATE|DELETE …`, a data change in pieces
+    ([ADR-0049](../01-architecture/adr/0049-long-data-changes-in-pieces.md)), needs `false`: each piece
+    commits by itself. Today it can be planned, not run
+    ([analysis.md §6.1](./analysis.md#61-a-data-change-in-pieces)).
 - Non-transactional bundles SHOULD contain exactly one non-transactional
   statement (lint `multiple_nontransactional_statements`, warn). The execution
   and partial-failure semantics are in

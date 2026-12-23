@@ -423,6 +423,10 @@ export class StoredCode {
     return this.#treeLoud(tree)
   }
 
+  itemLoud(item: StoredItem): boolean {
+    return this.#itemLoud(item)
+  }
+
   /** The same for an index by its own name, which goes with its table to another schema. */
   indexRuns(index: Ref): string[] {
     const named = this.#catalog.items.filter((i) => i.kind === 'index' && i.name === index.name)
@@ -688,6 +692,114 @@ export class StoredCode {
       if (error instanceof RangeError) return true
       throw error
     }
+  }
+
+  // ----- which tables code that is quiet reads or adds rows to -----
+
+  /**
+   * Whether what a tree runs reads `table` or adds rows to it, however far away: in a function, a
+   * view, or a trigger of a table it adds rows to. For code that is not loud; what cannot be read
+   * counts as yes.
+   */
+  leadsTo(tree: unknown, table: Named): boolean {
+    return this.#leads(table, (from) => from.tree(tree))
+  }
+
+  /** The same for a trigger, a check or an index of a table. */
+  itemLeadsTo(item: StoredItem, table: Named): boolean {
+    return this.#leads(table, (from) => from.item(item))
+  }
+
+  #leads(
+    table: Named,
+    ask: (from: {
+      tree: (part: unknown) => boolean
+      item: (item: StoredItem) => boolean
+    }) => boolean,
+  ): boolean {
+    // Whoever reads a table above reads its partitions.
+    const same = new Set([key(table)])
+    for (const at of same) for (const p of this.#parents.get(at) ?? []) same.add(key(p))
+    const seen = new Set<string>()
+    const text = (sql: string): boolean => {
+      if (sql.trim() === '') return false
+      const parsed = parseWith(this.#major, sql)
+      return !parsed.ok || inTree(parsed.statements.map((s) => ({ [s.type]: s.node })))
+    }
+    const inFunction = (ref: Ref): boolean =>
+      (this.#functions.get(ref.name) ?? [])
+        .filter((f) => ref.schema === null || f.schema === ref.schema || f.schema === '')
+        .some((f) => {
+          if (f.definition === null || seen.has(f.definition)) return false
+          seen.add(f.definition)
+          const created = parseWith(this.#major, f.definition)
+          if (!created.ok) return true
+          const node = created.statements[0]?.node ?? {}
+          if (inTree([node['parameters'], node['sql_body']])) return true
+          if (f.language === 'sql') return node['sql_body'] === undefined && text(f.source)
+          if (declaredValues(f.source).some((v) => text(`SELECT ${v}`))) return true
+          const body = parsePlpgsql(f.definition)
+          let found = body === undefined
+          walk(body, (type, expr) => {
+            if (found) return false
+            if (type !== 'PLpgSQL_expr') return undefined
+            const query = expr['query']
+            const mode = Number(expr['parseMode'] ?? 0)
+            if (typeof query !== 'string') found = true
+            else if (mode === 0) found = text(query)
+            else if (mode <= 2) found = text(`SELECT ${query}`)
+            else found = (assignment(query) ?? [query]).some((p) => text(`SELECT ${p}`))
+            return undefined
+          })
+          return found
+        })
+    const inRelation = (ref: Ref): boolean =>
+      this.#resolve(ref, null).some((r) => {
+        if (same.has(key(r))) return true
+        if (seen.has(key(r))) return false
+        seen.add(key(r))
+        if (r.query !== null && text(r.query)) return true
+        // Its triggers, checks and defaults, also where it is only read: more than needed.
+        return (this.#items.get(key(r)) ?? []).some((i) => inItem(i))
+      })
+    const inItem = (item: StoredItem): boolean =>
+      (item.function !== null && inFunction(item.function)) ||
+      (item.text !== null &&
+        (item.kind === 'trigger' ? text(item.text) : text(`SELECT ${item.text}`)))
+    const inTree = (part: unknown): boolean => {
+      let found = false
+      walk(part, (type, node) => {
+        if (found) return false
+        if (type === 'FuncCall') {
+          const called = nameOf(node['funcname'])
+          found = called === null || inFunction(called)
+        } else if (type === 'ColumnRef' || type === 'A_Indirection') {
+          // `t.f` can be the call f(t).
+          for (const p of names(node[type === 'ColumnRef' ? 'fields' : 'indirection']) ?? []) {
+            const takes = (this.#functions.get(p) ?? []).some((f) => f.takesRow)
+            if (takes && inFunction({ schema: null, name: p })) found = true
+          }
+        } else if (type === 'RangeVar') {
+          const ref = refOf(node)
+          found = ref !== null && inRelation(ref)
+        }
+        return undefined
+      })
+      return found
+    }
+    try {
+      return ask({ tree: inTree, item: inItem })
+    } catch (error) {
+      if (error instanceof RangeError) return true
+      throw error
+    }
+  }
+
+  /** What runs by itself for each changed row of `table`: checks, generated columns, indexes. */
+  rowItems(table: Named): readonly StoredItem[] {
+    return (this.#items.get(key(table)) ?? []).filter(
+      (i) => RUNS.check.has(i.kind) || i.kind === 'index',
+    )
   }
 
   #relationLoud(ref: Ref, use: RelationUse): boolean {
