@@ -64,6 +64,7 @@ import {
   type BrowseRequest,
   buildBrowse,
   editorSql,
+  filterFromCell,
   type IgnoredFilter,
   isTextType,
   MAX_LOADED_ROWS,
@@ -97,7 +98,8 @@ import {
  * reads the first page again, because the person pressed it to see the rows.
  * A refusal or a failure is shown as that, with the server's message and
  * code, never as an empty table; rows already read stay while a later page
- * fails.
+ * fails. A running read can be canceled on the database, and one that a new
+ * sort or filter replaces is canceled by itself.
  */
 const DataGrid = lazy(async () => {
   const module = await import('@exponetdb/ui-data/grid/data-grid')
@@ -107,11 +109,15 @@ const DataGrid = lazy(async () => {
 /** Rows read this long ago are shown as an earlier read, with a refresh. */
 export const BROWSE_STALE_MS = 5 * 60_000
 const HEADING = 5
+const CANCEL_ATTEMPTS = 10
+const CANCEL_RETRY_MS = 300
 
 interface Failure {
   readonly failure: ReadFailure
   /** The server answered "no" (a 4xx with its code), as opposed to a read that failed. */
   readonly refused: boolean
+  /** The read was canceled while it ran: neither a refusal nor a fault. */
+  readonly canceled: boolean
 }
 
 interface ResultColumn {
@@ -138,12 +144,12 @@ interface Loaded {
 
 type More =
   | { readonly kind: 'idle' }
-  | { readonly kind: 'reading' }
+  | { readonly kind: 'reading'; readonly queryId: string }
   | { readonly kind: 'failed'; readonly failure: Failure }
 
 type Phase =
   | { readonly kind: 'idle' }
-  | { readonly kind: 'reading' }
+  | { readonly kind: 'reading'; readonly queryId: string }
   | { readonly kind: 'failed'; readonly failure: Failure }
   | { readonly kind: 'loaded'; readonly data: Loaded; readonly more: More }
 
@@ -157,13 +163,18 @@ function failureOf(error: unknown): Failure {
     kind !== 'session' &&
     kind !== 'rate_limited' &&
     kind !== 'not_found'
-  return { failure: { code: shown.code, message: shown.message }, refused }
+  return {
+    failure: { code: shown.code, message: shown.message },
+    refused,
+    canceled: shown.code === 'QUERY_CANCELED',
+  }
 }
 
 function refusalFailure(reason: BrowseRefusal): Failure {
   return {
     failure: { code: 'BROWSE_NOT_BUILT', message: t(`schema.browse.refusal.${reason}`) },
     refused: false,
+    canceled: false,
   }
 }
 
@@ -199,27 +210,79 @@ function requestOf(
 export interface BrowseSession {
   readonly phase: Phase
   readonly setPhase: Dispatch<SetStateAction<Phase>>
-  /** The filters, all of which must hold: kept for the page only, never in an address or in storage. */
+  /**
+   * The filters, all of which must hold: kept for the page only, never in an address or in storage
+   * ("Open in SQL editor" makes them part of the text of an SQL tab, which this browser keeps).
+   */
   readonly filters: readonly RowFilter[]
   readonly setFilters: Dispatch<SetStateAction<readonly RowFilter[]>>
   /** The person pressed "Read rows" at least once. */
   readonly started: MutableRefObject<boolean>
   /** Counts the first-page reads; an answer of an older one is dropped. */
   readonly generation: MutableRefObject<number>
-  /** A page is being read. */
-  readonly inFlight: MutableRefObject<boolean>
+  /** The id of the page that is being read, by which it can be canceled. */
+  readonly inFlight: MutableRefObject<string | undefined>
+  /** The reads that have not been answered yet, replaced ones included. */
+  readonly running: MutableRefObject<Set<string>>
+  /** Ends a read nobody waits for any more, on the database. */
+  readonly end: (queryId: string) => void
   /** The sort and filters the rows (or the idle statement) are for; unset until the panel first shows. */
   readonly signature: MutableRefObject<string | undefined>
 }
 
-export function useBrowseSession(): BrowseSession {
+export function useBrowseSession(path: string): BrowseSession {
+  const { client } = useApi()
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [filters, setFilters] = useState<readonly RowFilter[]>([])
   const started = useRef(false)
   const generation = useRef(0)
-  const inFlight = useRef(false)
+  const inFlight = useRef<string | undefined>(undefined)
+  const running = useRef(new Set<string>())
   const signature = useRef<string | undefined>(undefined)
-  return { phase, setPhase, filters, setFilters, started, generation, inFlight, signature }
+
+  const end = useCallback(
+    (queryId: string): void => {
+      const ask = async (): Promise<void> => {
+        // "finished" also means "not started yet": asked again for as long as the read has no answer.
+        for (let n = 1; n <= CANCEL_ATTEMPTS && running.current.has(queryId); n += 1) {
+          const { outcome } = await client.operation('cancelQuery', {
+            params: { target: path, queryId },
+          })
+          if (outcome === 'canceled') return
+          await new Promise((resolve) => setTimeout(resolve, CANCEL_RETRY_MS))
+        }
+      }
+      // If no cancel arrives, the read ends at its own time limit.
+      ask().catch(() => undefined)
+    },
+    [client, path],
+  )
+
+  // Another table or another page: a person may run two reads at once, and one that is left
+  // behind would take a place from the next. Deferred, because StrictMode mounts twice.
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      setTimeout(() => {
+        if (!mounted.current && inFlight.current !== undefined) end(inFlight.current)
+      }, 0)
+    }
+  }, [end])
+
+  return {
+    phase,
+    setPhase,
+    filters,
+    setFilters,
+    started,
+    generation,
+    inFlight,
+    running,
+    end,
+    signature,
+  }
 }
 
 // ----- the gate -----
@@ -266,16 +329,24 @@ export function BrowsePanel(props: {
   const scope = useTargetScope()
   const target = readableValue(scope.read)
   if (target === undefined) return null
-  return <GatedBrowse {...props} target={target} />
+  return (
+    <BrowseGated route={props.route} target={target}>
+      <BrowseBody
+        route={props.route}
+        object={props.object}
+        session={props.session}
+        state={props.state}
+        onState={props.onState}
+      />
+    </BrowseGated>
+  )
 }
 
-function GatedBrowse(props: {
+/** What reads rows of a target, behind the gate: the named state instead of it when the gate is closed. */
+export function BrowseGated(props: {
   readonly route: TargetRoute
   readonly target: Target
-  readonly object: SchemaObject
-  readonly session: BrowseSession
-  readonly state: PanelState
-  readonly onState: (next: PanelState, options?: { readonly replace?: boolean }) => void
+  readonly children: ReactNode
 }): ReactNode {
   const Link = useLinkComponent()
   const { gate, settingUnread } = useBrowseGate(props.target)
@@ -323,13 +394,7 @@ function GatedBrowse(props: {
               })}
             </p>
           )}
-          <BrowseBody
-            route={props.route}
-            object={props.object}
-            session={props.session}
-            state={props.state}
-            onState={props.onState}
-          />
+          {props.children}
         </div>
       )
   }
@@ -349,19 +414,29 @@ const OP_LABEL: Readonly<Record<FilterOp, MessageKey>> = {
   ILIKE: 'schema.op.ilike',
 }
 
-function BrowseBody(props: {
+/** The rows of one object; the caller has passed the gate (`BrowseGated`). */
+export function BrowseBody(props: {
   readonly route: TargetRoute
   readonly object: SchemaObject
   readonly session: BrowseSession
   readonly state: PanelState
+  /**
+   * `page`: the rows are what the page is for, so they come first; the filter form opens on
+   * request, and the statement and the notes on order and paging stand below the rows.
+   */
+  readonly layout?: 'panel' | 'page'
+  /** Whether a press outside of this panel already asked for the rows; true at most once a press. */
+  readonly takePress?: () => boolean
   readonly onState: (next: PanelState, options?: { readonly replace?: boolean }) => void
 }): ReactNode {
   const { route, object, state, onState } = props
   const { client } = useApi()
   const me = useMe()
   const navigate = useNavigate()
-  const { phase, setPhase, filters, setFilters, started, generation, inFlight } = props.session
+  const { phase, setPhase, filters, setFilters, started, generation, inFlight, running, end } =
+    props.session
   const lastSignature = props.session.signature
+  const [filterOpen, setFilterOpen] = useState(false)
 
   const columns = object.columns ?? []
   const preview = useMemo(
@@ -380,7 +455,7 @@ function BrowseBody(props: {
 
   const readPage = useCallback(
     async (cursor: BrowseCursor | undefined, previous: Loaded | undefined): Promise<void> => {
-      if (inFlight.current) return
+      if (inFlight.current !== undefined) return
       const built = buildBrowse(requestOf(object, state, filters, cursor))
       const mine = generation.current
       if (!built.ok) {
@@ -390,13 +465,15 @@ function BrowseBody(props: {
         return
       }
       const { plan } = built
-      inFlight.current = true
-      if (previous === undefined) setPhase({ kind: 'reading' })
-      else setPhase({ kind: 'loaded', data: previous, more: { kind: 'reading' } })
+      const queryId = `qry_${newUlid()}`
+      inFlight.current = queryId
+      running.current.add(queryId)
+      if (previous === undefined) setPhase({ kind: 'reading', queryId })
+      else setPhase({ kind: 'loaded', data: previous, more: { kind: 'reading', queryId } })
       try {
         const result = await client.operation('runQuery', {
           params: { target: route.path },
-          body: { sql: plan.sql, params: [...plan.params], queryId: `qry_${newUlid()}` },
+          body: { sql: plan.sql, params: [...plan.params], queryId },
         })
         // A sort, a filter or another object arrived while this was read: the answer is not for the page any more.
         if (generation.current !== mine) return
@@ -429,19 +506,28 @@ function BrowseBody(props: {
         if (previous === undefined) setPhase({ kind: 'failed', failure })
         else setPhase({ kind: 'loaded', data: previous, more: { kind: 'failed', failure } })
       } finally {
+        running.current.delete(queryId)
         // Only the read that is current gives the slot back; a stale answer must not free it.
-        if (generation.current === mine) inFlight.current = false
+        if (generation.current === mine) inFlight.current = undefined
       }
     },
-    [client, object, route.path, state, filters, setPhase, generation, inFlight],
+    [client, object, route.path, state, filters, setPhase, generation, inFlight, running],
+  )
+
+  const cancelRead = useCallback(
+    (queryId: string) =>
+      client.operation('cancelQuery', { params: { target: route.path, queryId } }),
+    [client, route.path],
   )
 
   const readFirst = useCallback((): void => {
     started.current = true
     generation.current += 1
-    inFlight.current = false
+    // Nobody waits for the replaced read any more, so the database need not finish it.
+    if (inFlight.current !== undefined) end(inFlight.current)
+    inFlight.current = undefined
     void readPage(undefined, undefined)
-  }, [readPage, started, generation, inFlight])
+  }, [readPage, end, started, generation, inFlight])
 
   const loadMore = (): void => {
     if (phase.kind !== 'loaded' || phase.more.kind === 'reading') return
@@ -462,6 +548,13 @@ function BrowseBody(props: {
     else setPhase({ kind: 'idle' })
   }, [signature, setPhase, started, lastSignature])
 
+  // The press that chose this table on the data page is the press that reads it, once.
+  const { takePress } = props
+  useEffect(() => {
+    if (takePress?.() === true) readFirstRef.current()
+  }, [takePress])
+
+  const onPage = props.layout === 'page'
   const reading = phase.kind === 'reading'
   const loaded = phase.kind === 'loaded' ? phase.data : undefined
   const ignored = preview.ok ? preview.plan.ignoredFilters : []
@@ -474,27 +567,8 @@ function BrowseBody(props: {
     )
   }
 
-  return (
-    <div className="flex flex-col gap-3">
-      <p className="text-sm text-foreground-light">{t('schema.browse.intro')}</p>
-      <FilterEditor object={object} filters={filters} onFilters={setFilters} ignored={ignored} />
-      <SortChip state={state} columns={columns.map((column) => column.name)} onState={onState} />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          variant="primary"
-          size="tiny"
-          disabled={reading || !preview.ok}
-          onClick={readFirst}
-        >
-          {loaded === undefined ? t('schema.browse.read') : t('schema.browse.readAgain')}
-        </Button>
-        {editor === undefined ? null : (
-          <Button type="button" variant="outline" size="tiny" onClick={() => openInEditor(editor)}>
-            {t('schema.browse.openSql')}
-          </Button>
-        )}
-      </div>
+  const statement = (
+    <>
       <p className="text-xs text-foreground-light">{t('schema.browse.openSqlNote')}</p>
       {preview.ok ? (
         <details className="rounded-md border border-default p-3" data-slot="statement">
@@ -516,6 +590,46 @@ function BrowseBody(props: {
           {t(`schema.browse.refusal.${preview.reason}`)}
         </p>
       )}
+    </>
+  )
+
+  return (
+    <div className="flex flex-col gap-3">
+      {onPage ? null : <p className="text-sm text-foreground-light">{t('schema.browse.intro')}</p>}
+      {onPage && !filterOpen ? null : (
+        <FilterEditor object={object} filters={filters} onFilters={setFilters} ignored={ignored} />
+      )}
+      <SortChip state={state} columns={columns.map((column) => column.name)} onState={onState} />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="primary"
+          size="tiny"
+          disabled={reading || !preview.ok}
+          onClick={readFirst}
+        >
+          {loaded === undefined ? t('schema.browse.read') : t('schema.browse.readAgain')}
+        </Button>
+        {onPage ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="tiny"
+            aria-expanded={filterOpen}
+            onClick={() => setFilterOpen((open) => !open)}
+          >
+            {filters.length === 0
+              ? t('schema.browse.filter.title')
+              : t('schema.browse.filter.count', { count: filters.length })}
+          </Button>
+        ) : null}
+        {editor === undefined ? null : (
+          <Button type="button" variant="outline" size="tiny" onClick={() => openInEditor(editor)}>
+            {t('schema.browse.openSql')}
+          </Button>
+        )}
+      </div>
+      {onPage && preview.ok ? null : statement}
       {preview.ok && preview.plan.sortIgnored ? (
         <p role="note" className="text-xs text-foreground-light" data-slot="sort-ignored">
           {t('schema.browse.sort.ignored')}
@@ -529,9 +643,21 @@ function BrowseBody(props: {
             onState={onState}
             onRefresh={readFirst}
             onMore={loadMore}
+            onCancel={cancelRead}
+            onPage={onPage}
+            onFilterValue={
+              filters.length >= MAX_FILTERS
+                ? undefined
+                : (filter) => {
+                    setFilters((current) => [...current, filter])
+                    // A filter that is in force is never out of sight.
+                    setFilterOpen(true)
+                  }
+            }
           />
         )}
       </section>
+      {onPage && preview.ok ? statement : null}
     </div>
   )
 }
@@ -729,6 +855,15 @@ function FilterEditor(props: {
 
 // ----- the result -----
 
+function cellFilter(
+  columns: readonly ResultColumn[],
+  index: number,
+  value: CellValue,
+): RowFilter | undefined {
+  const column = columns[index]
+  return column === undefined ? undefined : filterFromCell(column, value)
+}
+
 function truncationText(truncation: QueryResult['truncation']): string {
   if (truncation === null) return t('schema.browse.truncation.unknown')
   return truncation.reason === 'rows'
@@ -742,11 +877,19 @@ function Results(props: {
   readonly onState: (next: PanelState, options?: { readonly replace?: boolean }) => void
   readonly onRefresh: () => void
   readonly onMore: () => void
+  readonly onCancel: CancelRead
+  readonly onPage: boolean
+  readonly onFilterValue: ((filter: RowFilter) => void) | undefined
 }): ReactNode {
   const { phase } = props
   switch (phase.kind) {
     case 'reading':
-      return <LoadingState what={nounPhrase('schema.browse.what')} lines={4} />
+      return (
+        <div className="flex flex-col gap-3">
+          <RunningRead key={phase.queryId} queryId={phase.queryId} onCancel={props.onCancel} />
+          <LoadingState what={nounPhrase('schema.browse.what')} lines={4} />
+        </div>
+      )
     case 'failed':
       return <FailureView failure={phase.failure} onRetry={props.onRefresh} />
     case 'loaded':
@@ -758,9 +901,81 @@ function Results(props: {
           onState={props.onState}
           onRefresh={props.onRefresh}
           onMore={props.onMore}
+          onCancel={props.onCancel}
+          onPage={props.onPage}
+          onFilterValue={props.onFilterValue}
         />
       )
   }
+}
+
+type CancelRead = (queryId: string) => Promise<{ readonly outcome: 'canceled' | 'finished' }>
+
+type CancelState =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'requested' }
+  | { readonly kind: 'canceled' }
+  | { readonly kind: 'missed' }
+  | { readonly kind: 'failed'; readonly message: string; readonly code: string }
+
+/** A read that is running and the button that ends it on the database, not only on the page. */
+function RunningRead(props: {
+  readonly queryId: string
+  readonly onCancel: CancelRead
+}): ReactNode {
+  const [cancel, setCancel] = useState<CancelState>({ kind: 'none' })
+  const shown = useRef(true)
+  useEffect(() => {
+    shown.current = true
+    return () => {
+      shown.current = false
+    }
+  }, [])
+  const press = async (): Promise<void> => {
+    setCancel({ kind: 'requested' })
+    try {
+      // "finished" also means "not started yet". While this is shown the read has not ended, so
+      // the cancel came too early for it and is asked for again.
+      for (let attempt = 1; attempt <= CANCEL_ATTEMPTS; attempt += 1) {
+        const { outcome } = await props.onCancel(props.queryId)
+        if (!shown.current) return
+        if (outcome === 'canceled') {
+          setCancel({ kind: 'canceled' })
+          return
+        }
+        await new Promise((resolve) => setTimeout(resolve, CANCEL_RETRY_MS))
+        if (!shown.current) return
+      }
+      setCancel({ kind: 'missed' })
+    } catch (error) {
+      const answer = actionError(error)
+      setCancel({ kind: 'failed', message: answer.message, code: answer.code })
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-sm" data-slot="running-read">
+      <Button
+        type="button"
+        size="tiny"
+        variant="outline"
+        disabled={cancel.kind === 'requested' || cancel.kind === 'canceled'}
+        onClick={() => void press()}
+      >
+        {t('schema.browse.cancel')}
+      </Button>
+      <p role="status" className="text-foreground-light">
+        {cancel.kind === 'none'
+          ? null
+          : cancel.kind === 'requested'
+            ? t('sql.cancel.requested')
+            : cancel.kind === 'canceled'
+              ? t('sql.cancel.canceled')
+              : cancel.kind === 'missed'
+                ? t('schema.browse.cancelMissed')
+                : t('sql.cancel.failed', { message: cancel.message, code: cancel.code })}
+      </p>
+    </div>
+  )
 }
 
 function FailureView(props: {
@@ -768,6 +983,13 @@ function FailureView(props: {
   readonly onRetry: () => void
 }): ReactNode {
   const { failure } = props
+  if (failure.canceled) {
+    return (
+      <p role="status" className="text-sm" data-state="canceled">
+        {t('schema.browse.canceled')}
+      </p>
+    )
+  }
   if (!failure.refused) {
     return (
       <FailedReadState
@@ -798,8 +1020,11 @@ function LoadedRows(props: {
   readonly onState: (next: PanelState, options?: { readonly replace?: boolean }) => void
   readonly onRefresh: () => void
   readonly onMore: () => void
+  readonly onCancel: CancelRead
+  readonly onPage: boolean
+  readonly onFilterValue: ((filter: RowFilter) => void) | undefined
 }): ReactNode {
-  const { data, more, state, onState } = props
+  const { data, more, state, onState, onFilterValue } = props
   const now = useResolvedNow()
   const gridColumns = useMemo<GridColumn[]>(
     () =>
@@ -817,7 +1042,7 @@ function LoadedRows(props: {
   const stale = Number.isFinite(age) && age > BROWSE_STALE_MS
   const rows: Readable<readonly (readonly CellValue[])[]> = stale
     ? { state: 'stale', value: data.rows, source: 'live', observedAt: data.loadedAt }
-    : data.hasMore
+    : data.hasMore && !props.onPage
       ? {
           state: 'partial',
           value: data.rows,
@@ -830,27 +1055,38 @@ function LoadedRows(props: {
   const sortIndex = data.columns.findIndex((column) => column.name === state.sort)
   const ordered = data.plan.order
 
+  const notes = (
+    <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs text-foreground-light">
+      <li data-note="order">{t(`schema.browse.order.${ordered}`)}</li>
+      {data.hasMore ? (
+        <li data-note="paging">
+          {data.fellBack
+            ? t('schema.browse.paging.fellBack')
+            : data.cursor.kind === 'keyset'
+              ? t('schema.browse.paging.keyset')
+              : t('schema.browse.paging.offset')}
+        </li>
+      ) : null}
+    </ul>
+  )
+
   return (
     <div className="flex min-w-0 flex-col gap-3" data-slot="rows" data-rows={loadedCount}>
       <p className="text-sm" data-result-meta="true">
-        {t('schema.browse.meta', {
-          rows: formatCount(data.lastPage),
-          ms: formatCount(data.durationMs),
-          total: formatCount(loadedCount),
-        })}
+        {props.onPage
+          ? data.hasMore
+            ? t('schema.browse.metaFirst', {
+                total: formatCount(loadedCount),
+                ms: formatCount(data.durationMs),
+              })
+            : t('schema.browse.metaAll', { ms: formatCount(data.durationMs) })
+          : t('schema.browse.meta', {
+              rows: formatCount(data.lastPage),
+              ms: formatCount(data.durationMs),
+              total: formatCount(loadedCount),
+            })}
       </p>
-      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs text-foreground-light">
-        <li data-note="order">{t(`schema.browse.order.${ordered}`)}</li>
-        {data.hasMore ? (
-          <li data-note="paging">
-            {data.fellBack
-              ? t('schema.browse.paging.fellBack')
-              : data.cursor.kind === 'keyset'
-                ? t('schema.browse.paging.keyset')
-                : t('schema.browse.paging.offset')}
-          </li>
-        ) : null}
-      </ul>
+      {props.onPage ? null : notes}
       {masked === 0 ? null : (
         <p className="text-sm text-foreground-light" data-note="masked">
           {t('schema.browse.masked', { count: masked })}
@@ -894,6 +1130,19 @@ function LoadedRows(props: {
                 { replace: true },
               ),
           }}
+          {...(onFilterValue === undefined
+            ? {}
+            : {
+                cellAction: {
+                  label: t('schema.browse.filterByValue'),
+                  isAvailable: (index: number, value: CellValue) =>
+                    cellFilter(data.columns, index, value) !== undefined,
+                  onSelect: (index: number, value: CellValue) => {
+                    const filter = cellFilter(data.columns, index, value)
+                    if (filter !== undefined) onFilterValue(filter)
+                  },
+                },
+              })}
           fileName="table-rows"
           what={nounPhrase('schema.browse.what')}
           onRefresh={props.onRefresh}
@@ -901,6 +1150,10 @@ function LoadedRows(props: {
           maxHeight={480}
         />
       </Suspense>
+      {more.kind === 'reading' ? (
+        <RunningRead key={more.queryId} queryId={more.queryId} onCancel={props.onCancel} />
+      ) : null}
+      {props.onPage ? notes : null}
       {capped && data.hasMore ? (
         <p role="note" className="text-sm font-medium" data-note="limit">
           {t('schema.browse.limit', { max: formatCount(MAX_LOADED_ROWS) })}
@@ -913,10 +1166,12 @@ function LoadedRows(props: {
           data-state="more-failed"
         >
           <p>
-            {t('schema.browse.loadMoreFailed', {
-              message: more.failure.failure.message,
-              code: more.failure.failure.code,
-            })}
+            {more.failure.canceled
+              ? t('schema.browse.canceledMore')
+              : t('schema.browse.loadMoreFailed', {
+                  message: more.failure.failure.message,
+                  code: more.failure.failure.code,
+                })}
           </p>
           <Button type="button" size="tiny" variant="outline" onClick={props.onMore}>
             {t('schema.browse.retryMore')}

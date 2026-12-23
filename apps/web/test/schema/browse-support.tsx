@@ -56,9 +56,14 @@ export interface RunBody {
 export class BrowseWorld extends OverviewWorld {
   readonly sent: Sent[] = []
   /** The data-read answer for a request; the default is one page of the orders. */
-  run: (body: RunBody, call: number) => Answer = (body) => ({
+  run: (body: RunBody, call: number) => Answer | Promise<Answer> = (body) => ({
     status: 200,
     body: resultFixture({ queryId: body.queryId }),
+  })
+  /** The answer to a cancel of a running read, by its id. */
+  cancel: (queryId: string) => Answer = (queryId) => ({
+    status: 200,
+    body: { queryId, outcome: 'finished' },
   })
   /** The body of `GET /policy-settings`; absent answers 404. */
   policy: unknown
@@ -90,7 +95,12 @@ export function mountBrowse(initialPath: string, world: BrowseWorld) {
     if (method === 'POST' && /^\/api\/v1\/targets\/[^/]+\/queries$/.test(url.pathname)) {
       world.requests.push(url.pathname)
       calls += 1
-      const answer = world.run(body as RunBody, calls)
+      const answer = await world.run(body as RunBody, calls)
+      return json(answer.status, answer.body)
+    }
+    const canceled = /^\/api\/v1\/targets\/[^/]+\/queries\/([^/]+)\/cancel$/.exec(url.pathname)
+    if (method === 'POST' && canceled !== null) {
+      const answer = world.cancel(canceled[1] ?? '')
       return json(answer.status, answer.body)
     }
     if (method === 'GET' && url.pathname === '/api/v1/policy-settings') {

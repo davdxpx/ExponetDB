@@ -69,7 +69,7 @@ export function ObjectDetail(props: {
 }): ReactNode {
   const read = useSchemaObject(props.target.path, props.object)
   // The rows the browser has read belong here, above the read state of the object (see `BrowseSession`).
-  const session = useBrowseSession()
+  const session = useBrowseSession(props.target.path)
   return (
     <ObjectDetailView
       read={read}

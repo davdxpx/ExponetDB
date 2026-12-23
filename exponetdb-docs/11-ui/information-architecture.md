@@ -281,6 +281,7 @@ immutable, so URLs are stable; ids are used for API calls).
 | Section | Route suffix | Content |
 |---|---|---|
 | **Overview** | `` | health in incident order (path, answers, stuck; [`../10-observability/health.md`](../10-observability/health.md)), version, size, placement, migration head vs other environments, recent operations, open findings |
+| **Data** | `/data` | the rows of a table, view or materialized view, read-only: the list of tables, the first 100 rows of the chosen one, filters, sort, cancel (§2.4 "Data") |
 | **Schema** | `/schema/...` | schemas, tables, views, materialized views, functions, triggers, types, sequences, extensions, indexes, policies, privileges, visualizer; fingerprint and drift status |
 | **Migrations** | `/migrations` | ledger (applied, verified, by whom, checksum), pending bundles, plans, evidence from the evidence environment, drift findings, legacy import status |
 | **SQL** | `/sql` | read-only query workspace and migration drafting (§4) |
@@ -293,7 +294,7 @@ immutable, so URLs are stable; ids are used for API calls).
 | **Activity** | `/activity` | audit and operations filtered to this target |
 
 **[DECIDED]** (owner, 2026-10-21) The target's rail groups its sections as
-Studio groups a project's: the work on the data (Overview, Schema, SQL), the
+Studio groups a project's: the work on the data (Overview, Data, Schema, SQL), the
 changes (Migrations, Compare, Drift), the running database (Connections,
 Locks, Performance, Activity, Findings, Advisors) and the target's settings
 (Backups, Configuration). The tabs above the target's pages are gone; the rail
@@ -394,11 +395,24 @@ else on this page still holds.
   because its value is often a value of a row and an address stays in the
   browser's history and in copied links: filters live in the page only, an
   older link loses its `filter` on opening, and "Open in SQL editor" hands
-  its text (with the filter values as literals) over in memory; copy name and link; key tokens and a foreign-key jump; "Query
+  its text (with the filter values as literals) over in memory, where it becomes a tab like any other; copy name and link; key tokens and a foreign-key jump; "Query
   this table", "Open definition in SQL editor" and "Draft a change" (opened,
   never run); a searchable schema selector; the visualizer finds a table with
   its neighbors and downloads an SVG built from the read (no
   `foreignObject`, remote font, script or style) or copies Markdown.
+- **Data.** **[DECIDED]** (2026-12-23) The rows of a table have a page of
+  their own beside Schema, because looking at rows is a task and not a detail
+  of a structure. It is the row browser of the schema pages with the same
+  statement, gate, limits and audit event (`data.read`); there is no second
+  read path. Choosing a table in the list is a press and reads its first page;
+  a link, a reload and the back button are none and read nothing. "Filter by
+  this value" makes a filter of the active cell (not of a masked, cut, JSON,
+  array or binary one; NULL becomes "is null"). A running read can be
+  canceled on the database, and a read that a new filter or sort replaces is
+  canceled by itself, as is one that is left behind for another table or page.
+  A person with `audit.read` gets a link to the reads of
+  this database in the audit. A schema change shows in the list after at most
+  30 seconds (the reuse of a schema read).
 - **Migrations and changes.** "Plan on <environment>" plans bundles that are
   already in the bundle store by their ids on another environment (the
   promotion of a migration verified on staging), after showing each bundle's
