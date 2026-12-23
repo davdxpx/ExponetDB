@@ -44,9 +44,7 @@ import {
   isUnusedIndex,
   ORDERS,
   type QueryStats,
-  RESET_KEYS,
   type Regression,
-  SAMPLING_KEYS,
   type Sampling,
   STATEMENT_LIMITS,
   type StatementLimit,
@@ -57,6 +55,7 @@ import {
   WINDOWS,
 } from './model.ts'
 import { Missing, SelectField } from './parts.tsx'
+import { RESET_KEYS, SAMPLING_KEYS } from './performance-model.ts'
 import { statementHref } from './statement-model.ts'
 
 const WINDOW_LABELS = {
