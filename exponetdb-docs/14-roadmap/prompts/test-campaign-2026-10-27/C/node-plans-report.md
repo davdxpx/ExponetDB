@@ -1,7 +1,7 @@
 # Node plan test report (plans only, nothing applied)
 
 Tester: node-plan subagent, 2026-10-27, 20:02 to 20:12 UTC.
-Node `nod_01M5XZ84V768SYCHZKRNGJFQP2` (agent 0.7.0, active), cluster `cls_01M5J4RDBP52B715X5HDFKDN5F` (REOSA staging, tier nonprod, endpoint 10.8.1.1:5432).
+Node `nod_01M00000000000000000000001` (agent 0.7.0, active), cluster `cls_01M00000000000000000000001` (REOSA staging, tier nonprod, endpoint 10.30.1.1:5432).
 CLI: wrapper `xdb` (origin/main d0229550 source, owner's stored login). Raw outputs: `C/node-plans/raw-<kind>.txt`.
 
 ## Safety record
@@ -15,14 +15,14 @@ Unwithdrawn plans of this test (all unapplied, expire by themselves):
 
 | Plan | Kind | Expires (UTC) |
 |---|---|---|
-| pln_01M5ZF9ZR9ZBHSCQ6RTT8MB6EV | postgres.reload | 20:32:27 |
-| pln_01M5ZFAWSG3BDTTN3HCQ8XD7KN | postgres.reload | 20:32:57 |
-| pln_01M5ZFC0X4E6104JH6HZ6GW0QY | postgres.restart | 20:33:34 |
-| pln_01M5ZFGQ3JPJTHVACYW7RKVW7R | postgres.hba.apply (harmless) | 20:21:08 |
-| pln_01M5ZFGZCMPKGV5997CFVQW2WP | postgres.hba.apply (reject all) | 20:21:16 |
-| pln_01M5ZFJ14SWPENN3GHKGQZBQN2 | postgres.extensions.apply (no-op update) | 20:21:51 |
-| pln_01M5ZFNCZK5RK5A1GM8ZEX36WM | node.revoke | 20:23:41 |
-| pln_01M5ZFPJP6SVNA3ZV2DEGHKKM8 | node.decommission | 20:24:20 |
+| pln_01M00000000000000000000010 | postgres.reload | 20:32:27 |
+| pln_01M00000000000000000000011 | postgres.reload | 20:32:57 |
+| pln_01M00000000000000000000012 | postgres.restart | 20:33:34 |
+| pln_01M00000000000000000000013 | postgres.hba.apply (harmless) | 20:21:08 |
+| pln_01M00000000000000000000014 | postgres.hba.apply (reject all) | 20:21:16 |
+| pln_01M00000000000000000000015 | postgres.extensions.apply (no-op update) | 20:21:51 |
+| pln_01M00000000000000000000016 | node.revoke | 20:23:41 |
+| pln_01M00000000000000000000017 | node.decommission | 20:24:20 |
 
 (`plan list --mine` also shows a postgres.reload and a postgres.restart plan from about 20:00 that are not mine; same identity.)
 
@@ -32,17 +32,17 @@ Common to every created plan: `decision: allow`, `requirements: []`, `approvals 
 
 | Kind | Outcome | Plan | Class | Expiry | Notes |
 |---|---|---|---|---|---|
-| postgres.reload | plan created | pln_01M5ZF9ZR9ZBHSCQ6RTT8MB6EV | standard | 30 min | basis `postgres.status@1` made with `node inspect --capability postgres.status@1 --cluster C` |
-| postgres.restart | plan created | pln_01M5ZFC0X4E6104JH6HZ6GW0QY | standard | 30 min | basis `postgres.restart.plan@2`. The observation shows 9 live connections of the staging app role, 0 backups, 0 maintenance, 0 slots; a restart would sever them. That is not visible in the plan (D1). |
+| postgres.reload | plan created | pln_01M00000000000000000000010 | standard | 30 min | basis `postgres.status@1` made with `node inspect --capability postgres.status@1 --cluster C` |
+| postgres.restart | plan created | pln_01M00000000000000000000012 | standard | 30 min | basis `postgres.restart.plan@2`. The observation shows 9 live connections of the staging app role, 0 backups, 0 maintenance, 0 slots; a restart would sever them. That is not visible in the plan (D1). |
 | postgres.config.apply | BLOCKED from CLI | none | n/a | n/a | NODE_OBSERVATION_STALE for `postgres.config.plan@2`; the basis cannot be created from the CLI (D2). |
-| postgres.hba.apply, harmless | plan created | pln_01M5ZFGQ3JPJTHVACYW7RKVW7R | high | 15 min | one `hostssl` scram rule for `tc_campaign_probe` from 192.0.2.1/32, `protectedAccess: []`. Basis `postgres.hba.inspect@2`. |
-| postgres.hba.apply, lockout | plan created, NOT refused | pln_01M5ZFGZCMPKGV5997CFVQW2WP | high | 15 min | managed block = `reject` for all users, all databases, address all and local (D3). |
+| postgres.hba.apply, harmless | plan created | pln_01M00000000000000000000013 | high | 15 min | one `hostssl` scram rule for `tc_campaign_probe` from 192.0.2.1/32, `protectedAccess: []`. Basis `postgres.hba.inspect@2`. |
+| postgres.hba.apply, lockout | plan created, NOT refused | pln_01M00000000000000000000014 | high | 15 min | managed block = `reject` for all users, all databases, address all and local (D3). |
 | postgres.roles.apply | BLOCKED from CLI | none | n/a | n/a | NODE_OBSERVATION_STALE for `postgres.roles.inspect@2`; basis needs `expectSettings: []` (D2). `set_password` step refused by the CLI contract check. |
-| postgres.extensions.apply | plan created (no-op) | pln_01M5ZFJ14SWPENN3GHKGQZBQN2 | high | 15 min | `update pg_trgm` to 1.6 on `reosa_staging_scratch` (already at 1.6, so a no-op if ever applied). Basis `postgres.extensions.inspect@1 --arg database=reosa_staging_scratch`. A `create pg_trgm` step was refused with CONFLICT (D7). |
+| postgres.extensions.apply | plan created (no-op) | pln_01M00000000000000000000015 | high | 15 min | `update pg_trgm` to 1.6 on `reosa_staging_scratch` (already at 1.6, so a no-op if ever applied). Basis `postgres.extensions.inspect@1 --arg database=reosa_staging_scratch`. A `create pg_trgm` step was refused with CONFLICT (D7). |
 | postgres.tls.rotate | refused | none | n/a | n/a | REGISTRY_CONFLICT `ca_bundle_lacks_postgres_ca`: the cluster's registered CA bundle lacks the ExponetDB PostgreSQL CA. Correct fail-closed behavior; the message is generic (D7). The name check (`tls_name_not_registered`) could not be reached because the CA check runs first. |
 | node.config.update (job-keys) | no flags: usage error; fake `--add`: refused | none | n/a | n/a | exit 2 `a job-key change adds or removes at least one key`; fake key id gives REGISTRY_CONFLICT `job_key_not_addable`. No way to learn real key ids (D9). |
-| node.revoke | plan created | pln_01M5ZFNCZK5RK5A1GM8ZEX36WM | high | 15 min | content `{nodeId}`, analysis null (D4). |
-| node.decommission | plan created | pln_01M5ZFPJP6SVNA3ZV2DEGHKKM8 | high | 15 min | same shape as revoke (D4). Same `contentChecksum` as revoke; the plan hash differs. |
+| node.revoke | plan created | pln_01M00000000000000000000016 | high | 15 min | content `{nodeId}`, analysis null (D4). |
+| node.decommission | plan created | pln_01M00000000000000000000017 | high | 15 min | same shape as revoke (D4). Same `contentChecksum` as revoke; the plan hash differs. |
 
 ## `plan show` content judgement
 
@@ -79,7 +79,7 @@ The table form of `plan show` (planBlocks, apps/cli/src/output/views.ts:111-162)
 
 - Repro: `xdb node postgres hba nod_… --cluster cls_… --file hba-cut.json --no-wait` with managedRules = hostssl all/all/all `reject` plus local all/all `reject`, `protectedAccess: []`.
 - Expected (from the task brief): refused at plan time by protectedAccess.
-- Actual: plan `pln_01M5ZFGZCMPKGV5997CFVQW2WP`, class high, decision allow, no requirements, "Next: plan apply … --wait". Per docs control-plane.md §9.6 the lockout protection is at apply: the agent refuses a block that locks out protected access and puts the previous file back. That was not tested (not applied).
+- Actual: plan `pln_01M00000000000000000000014`, class high, decision allow, no requirements, "Next: plan apply … --wait". Per docs control-plane.md §9.6 the lockout protection is at apply: the agent refuses a block that locks out protected access and puts the previous file back. That was not tested (not applied).
 - Suspected: packages/nodes/src/capability-plans.ts:723-733 (merges requested and derived protectedAccess, never simulates the rules against it) and :520-528 (analysis records counts only). The derived access (ownNetworkAccess, :618-655) could be matched against `managedRules` at plan time; the observation already lists all foreign rules and their line order. With D1 the human cannot see the reject-all rules either. Note the host's current file has no managed block and 16 foreign rules; ExponetDB's own access is a foreign rule, so where the agent places the managed block decides whether the rules would shadow it (unknown, not applied).
 
 ### D4 (P2) node.revoke / node.decommission plans do not state the effect or the impact
@@ -91,7 +91,7 @@ The table form of `plan show` (planBlocks, apps/cli/src/output/views.ts:111-162)
 
 ### D5 (P2) A `nodes.plan` user cannot withdraw their own node plans (E11 adjacent)
 
-- Repro: `xdb plan withdraw pln_01M5ZF9ZR9ZBHSCQ6RTT8MB6EV` gives INSUFFICIENT_SCOPE (needs `nodes.operate:nonprod`; the CLI prints a `login --scope …` line). `xdb plan withdraw pln_01M5ZFNCZK5RK5A1GM8ZEX36WM` (revoke) gives REAUTH_REQUIRED "A fresh passkey or TOTP proof is needed" (exit 3).
+- Repro: `xdb plan withdraw pln_01M00000000000000000000010` gives INSUFFICIENT_SCOPE (needs `nodes.operate:nonprod`; the CLI prints a `login --scope …` line). `xdb plan withdraw pln_01M00000000000000000000016` (revoke) gives REAUTH_REQUIRED "A fresh passkey or TOTP proof is needed" (exit 3).
 - Expected: the person who made a plan can cancel it with the scope that made it; withdrawing is the safe direction.
 - Actual: plans stay active until expiry (15 or 30 min) and cannot be cleaned up; a destructive revoke plan needs a stronger proof to withdraw than to create.
 - Suspected: scope of the `plan.withdraw` action vs `node.plan` (packages/contracts/src/actions.ts, node plan kinds are `nodes.operate`, tieredScope at :1088-1170).
@@ -120,7 +120,7 @@ The table form of `plan show` (planBlocks, apps/cli/src/output/views.ts:111-162)
 
 ### D10 (P3) `node show` reports no clusters
 
-`xdb node show nod_… ` prints "No clusters reported." and JSON `clusters: []`, although the node serves `cls_01M5J4RDBP52B715X5HDFKDN5F` (all cluster inspections and plans mapped to it). `RESTART PENDING` and `TLS UNTIL` columns are therefore never visible.
+`xdb node show nod_… ` prints "No clusters reported." and JSON `clusters: []`, although the node serves `cls_01M00000000000000000000001` (all cluster inspections and plans mapped to it). `RESTART PENDING` and `TLS UNTIL` columns are therefore never visible.
 
 ## Other findings
 

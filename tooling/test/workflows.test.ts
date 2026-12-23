@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { isDocsPath, needsHeavyJobs, needsUpdateLab } from '../ci/changes.ts'
+import { REFUSED_STEP } from '../release/main.ts'
 
 /**
  * The structure of the workflows that the process relies on (pull-requests.md
@@ -157,6 +158,28 @@ describe('ci.yml', () => {
     ).toEqual(['agent-capabilities.host.test.ts'])
   })
 
+  it('gives every step that only downloads a short limit of its own', () => {
+    const steps = [...all.values()].flatMap((job) =>
+      code(job)
+        .split(/^ {6}- /m)
+        .slice(1),
+    )
+    const downloads = steps.filter(
+      (step) =>
+        /^uses: /.test(step) || /docker run|dev\/targets\.sh|go run |tooling\/ci\/\w+/.test(step),
+    )
+    expect(downloads.length).toBeGreaterThan(50)
+    const limited =
+      /^ {8}timeout-minutes: 5$|tooling\/ci\/(download|install-chromium)\.sh|changes\.ts/m
+    expect(downloads.filter((step) => !limited.test(step))).toEqual([])
+    // An install outside download.sh has no limit and no second try.
+    const installs = code(ci).match(
+      /^.*(bun install|apt-get|playwright-core|install-postgresql).*$/gm,
+    )
+    expect(installs?.length).toBeGreaterThan(0)
+    for (const line of installs ?? []) expect(line).toContain('tooling/ci/download.sh "')
+  })
+
   it('caches only the Bun download cache, keyed on the lockfile', () => {
     const caches = ci.match(/uses: actions\/cache@/g) ?? []
     expect(caches.length).toBeGreaterThan(0)
@@ -230,6 +253,18 @@ describe('release.yml', () => {
   it('takes the immediate path only after a green CI run of a push to main', () => {
     expect(release).toContain("github.event.workflow_run.conclusion == 'success'")
     expect(release).toContain("github.event.workflow_run.event == 'push'")
+    expect(release).toContain("github.event.workflow_run.head_branch == 'main'")
+  })
+
+  it('marks a cut that CI refused with the step the release tool looks for', () => {
+    const job = jobs(release).get('cut') ?? ''
+    expect(job).toContain('- id: cut\n        name: Cut or bootstrap\n')
+    expect(job).toContain(
+      `- name: ${REFUSED_STEP}\n        if: ${'$'}{{ !cancelled() && steps.cut.outputs.refused == 'ci' }}\n`,
+    )
+    // Reading the runs and their steps needs this and nothing more.
+    expect(job).toContain('      actions: read\n')
+    expect(job).toContain('permission-actions: read\n')
   })
 
   it('passes inputs through the environment, never into the script text', () => {

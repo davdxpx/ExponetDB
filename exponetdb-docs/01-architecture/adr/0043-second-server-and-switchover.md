@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Accepted for development** (OD-12, 2026-12-22: option (b), decided under the owner's delegation). Built: the host-side steps and their lab (§8, piece 1). Not built: everything else in §8 |
+| Status | **Accepted for development** (OD-12, 2026-12-22: option (b), decided under the owner's delegation). Built: the host-side steps and their lab (§8, pieces 1 and 4a). Not built: everything else in §8 |
 | Date | 2026-12-22 |
 | Builds on | [ADR-0014](./0014-node-agent-outbound-mtls.md) (outbound agent, no shell), [ADR-0024](./0024-node-trust-model.md) (signed jobs, sealed values), [ADR-0037](./0037-durable-long-running-node-capabilities.md) (supervised engine runs) |
 | Related | OD-12, [OD-103](../../00-product/open-decisions.md#od-103-an-old-primary-that-comes-back-after-a-forced-takeover), [`registry.md` §3](../../02-control-plane/registry.md#3-changing-where-a-target-lives) |
@@ -41,7 +41,8 @@ the data and is on both servers.
 Replication is asynchronous. A standby that is down or slow never holds up
 writes; the price is that a forced takeover (§6) can lose the last moments,
 which the plan states in bytes and seconds. A switchover by hand loses
-nothing.
+nothing, except the content of **unlogged** tables: a standby has none of it,
+and the fence empties them on the old primary too. The pre-check names them.
 
 ### 2. The fence is PostgreSQL's own: `standby.signal`
 
@@ -105,6 +106,22 @@ The slot the old primary will read through is created on the standby **before**
 the promotion. Created afterwards, the new primary could already have removed
 WAL the old one still needs.
 
+An order with the end of an earlier switchover must not promote a standby that
+follows somebody since: that primary writes. PostgreSQL cannot say it in every
+case. After a crash a standby answers while WAL of the later timeline still waits
+to be replayed, its control file can name the earlier timeline, and its receiver
+names the one it asks for before the primary has agreed. So the epoch file (§4)
+also keeps the latest timeline the member belongs to: Follow writes it before it
+connects to the new primary, Fence when it reports its end. Promote refuses an
+end on an earlier timeline before it touches the server. A standby gets to a new
+timeline only through Follow: Hold empties ExponetDB's own connection file (§5).
+A connection that somebody set elsewhere (`ALTER SYSTEM`, the command line)
+still works after Hold; Promote refuses such a server.
+
+The Control Plane never uses an end again once the server that reported it was
+released or somebody was promoted from it. A standby that has heard nothing of
+all that cannot know, and only this rule stops such an order.
+
 If PostgreSQL crashes inside the promotion, it can come back as a primary that
 still writes on the old timeline, beside files of the timeline that never
 began. The old primary is fenced, so there is still only one writer. A repeated
@@ -120,11 +137,11 @@ given up (§5). After it, the only way back is another switchover.
 ### 4. Every step carries an epoch
 
 Each switchover has a number, the **epoch**, that only grows. Before a member
-acts it writes the epoch and its part durably to a file outside the data
-directory (a copy of the data never carries it along), and it refuses a step
-of a lower epoch. Within one epoch a member has one part: the primary is
-fenced and then follows, the standby is promoted, or it is held and then
-follows.
+acts it writes the epoch, its part and its latest timeline (§3) durably to a
+file outside the data directory (a copy of the data never carries it along),
+and it refuses a step of a lower epoch. Within one epoch a member has one part:
+the primary is fenced and then follows, the standby is promoted, or it is held
+and then follows, or a server is built from a copy (§7) and then follows.
 
 So a step may be repeated without harm, and a step that arrives late, after
 the switchover went on or was given up, does nothing. A damaged epoch file
@@ -142,28 +159,40 @@ leave it looking for a timeline that never began.
 The epoch file is read strictly. Under
 [ADR-0042 §6](./0042-agent-updates-through-exponetdb.md#6-what-has-to-hold-so-that-the-return-works)
 it is a state format: a new part or field needs a new format version, read by
-one release and written only by the next.
+one release and written only by the next. That holds from the first release
+that has a capability which writes it; until then the format is still `v1`.
 
 ### 5. Giving up
 
 A switchover is given up in three steps, in this order:
 
 1. **Hold** the standby in a new epoch. It refuses the earlier promotion from
-   then on, and a server with `standby.signal` is always restarted: PostgreSQL forgets a promotion
+   then on, follows nobody until step 3 is done and Follow comes, and a server
+   with `standby.signal` is always restarted: PostgreSQL forgets a promotion
    somebody asked for, and a setting that only the running server still had.
-   The slot made for the old primary is dropped. A standby that does
-   not accept connections within 10 s after that is held too, and
-   reported as down (its slot goes when it can be reached again): with `standby.signal` still there it was
-   never promoted, because PostgreSQL removes that file first. A server in
-   recovery without that file is about to be a primary: Hold waits for the end of
-   its promotion and never calls it held. If it turns out to have been promoted, giving up is no longer
-   possible, and the switchover goes forward with Promote in a later epoch.
+   The slot made for the old primary is dropped. A standby that does not accept
+   connections within 10 s after that is held too, and reported as down (its
+   slot goes when it can be reached again): with `standby.signal` still there
+   it was never promoted, because PostgreSQL removes that file first. A server
+   in recovery without that file is about to be a primary: Hold waits for the
+   end of its promotion and never calls it held. If it turns out to have been
+   promoted, giving up is no longer possible, and the switchover goes forward
+   with Promote in a later epoch.
 2. Fence the old primary in the same epoch (it may never have been). If the old
    primary was itself held since its fence, because the direction changed before
    any promotion, there is nothing to fence: Fence refuses it, and the end that
    its last fence reported still holds.
 3. Promote the old primary in the next epoch. It continues on a new timeline,
    and the standby follows it.
+
+A held standby gets no more WAL until Follow. If it did not have the old
+primary's last WAL, a later Promote of it answers "behind" however often it is
+repeated: either it has the end already, or the old primary is released. A
+standby that was held as down can wait, before it accepts connections, for the
+end of a transaction with more than 64 subtransactions. Follow gives it the
+connection it needs for that (§7). Hold also
+gives no answer when it cannot write the connection file (a full disk, for
+example); the old primary stays fenced until Hold was repeated.
 
 A standby with a recovery target is not held, because it could end its recovery
 after the old primary was released. Hold answers with the setting's name, and
@@ -210,16 +239,65 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
 ### 7. Creating, checking and rebuilding a standby
 
 - The host operator maps an **empty** instance for the standby in the agent's
-  configuration, as for every instance. The agent never overwrites a data
-  directory that holds a cluster; a rebuild removes only one that ExponetDB
-  created as a standby and that is not a primary, after a plan that says so.
+  configuration, as for every instance. The server's configuration lies outside
+  the data directory, and the data directory is not a mount point itself: it is
+  exchanged by a rename.
+- Creating and rebuilding are the same steps, in an epoch of their own. The base
+  backup is written beside the data directory while a standby that is there
+  goes on. Only a complete one on which no server ran takes the place
+  (`Place`). `standby.signal` is in it before that, and a file that names the
+  epoch, by which a repeated step knows what was placed.
+- The place has to be empty or hold a standby of the same cluster. Refused are:
+  a server without the signal, or whose control file says that it ran as a
+  primary; one whose last step was a fence and whose timeline is still the
+  source's; one with a promotion that was asked for and not settled; and
+  another cluster.
+- The two directories swap their names in one step (`renameat2` with
+  `RENAME_EXCHANGE`), so the data directory is never missing. A file system that
+  cannot do that refuses, and the old standby goes on. `Place` finishes when it is
+  repeated, wherever it ended, until Follow began: from then on it is superseded.
+- The new server turns to the primary from its first start: a copy taken beside a
+  transaction with many subtransactions accepts connections only after it got the
+  WAL of that transaction's end. Until then `Place` waits, and is repeated.
+  Follow gives a standby that does not answer the connection for the same reason,
+  before it can compare the histories. It does so only for a server whose last
+  step was no fence and no promotion. If somebody starts such a server by hand
+  between the stop and the new connection file, it has to be restarted by hand.
+- Two servers that were each promoted by hand can give one number to two
+  timelines, and PostgreSQL does not notice. So Follow also compares how both
+  servers came to the timeline. Two promotions by hand at the very same position
+  cannot be told apart that way: after promotions by hand the standby is rebuilt.
+- A data directory that is a mount point, or has one below it, is refused.
+- The agent never overwrites or deletes a data directory in that step. The
+  replaced one is kept, and the host needs room for both. It can hold the last
+  rows the primary confirmed. So the separate step that removes it
+  (`DiscardReplaced`) gets the primary's position, read after `Place`, and waits
+  until the new standby has replayed everything up to it, or was promoted.
+- It can also hold rows the primary never had: an old primary that wrote on after
+  a takeover. No step can tell that for certain, so nothing removes a replaced
+  directory by itself: a person orders it, and the plan of piece 4b says what may
+  be lost.
+- The copy gets a slot of its own from the start. A standby that is replaced
+  keeps the slot it reads through, and that slot is dropped afterwards
+  (`DropSlot`). A slot's name carries the epoch and is never used again: a late
+  drop then never meets a slot in use. An order to create a slot, or a repeated
+  Promote, that arrives after a drop of its epoch or a later one creates none.
+- What `ALTER SYSTEM` set on the primary comes along with the copy. A recovery
+  target, an upstream connection or `hot_standby` there is refused before the copy
+  is made. The
+  settings a standby needs (below) are for the pre-check of piece 4b.
+- A `pg_wal` that is a link on the standby becomes a plain directory: the link's
+  target stays on its disk and is the operator's to remove.
+- A primary with tablespaces of its own is refused: their directories lie at
+  paths of the primary's host.
 - A standby can break by itself. The lab saw it once on PostgreSQL 18: a standby
   crashed right after it began to stream a new timeline, and then refused every
   start ("according to history file, WAL location … belongs to timeline 7, but
   previous recovered WAL file came from timeline 8"). The primary has
   everything, so the answer is a rebuild and not a repair of its WAL files. The
   finding names the standby as not starting.
-- The base backup is a supervised engine run (ADR-0037) with fixed arguments.
+- The base backup (`pg_basebackup`) is a supervised engine run (ADR-0037) with
+  fixed arguments.
 - The standby logs in with its own role, which can only replicate. The worker
   generates the password when it dispatches the jobs, seals it for the
   standby's host and the SCRAM verifier for the primary's, and keeps neither.
@@ -238,7 +316,7 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
 
 "Follows" is reported only when the server streams from the new primary, on
 its timeline and through its slot, over a connection made by this very step that
-holds, and has replayed something the new primary wrote after the promotion. A
+holds and has brought an answer, and has replayed something the new primary wrote after the promotion. A
 repeated Follow makes a new connection too. Whether a server can follow is
 decided from the new primary's whole timeline history: one that missed a
 promotion still follows, one that wrote past the end of its timeline does not
@@ -266,14 +344,15 @@ Each can be merged by itself.
 | 1 | The host-side steps (`agent/node/internal/replica`) and their lab | built |
 | 2 | `replication.inspect@1`; role, timeline and lag of every member shown and recorded | planned |
 | 3 | Members of a cluster in the Control Store (a new, additive bundle), registration through a plan | planned |
-| 4 | Create, check, rebuild and remove a standby | planned |
+| 4a | The host-side steps that make a standby from a copy, rebuild it and drop its slot, and their lab | built |
+| 4b | Create, check, rebuild and remove a standby: capabilities, the supervised copy, operations and plans | planned |
 | 5 | The switchover: capabilities, operation, pre-check, giving up | planned |
 | 6 | Web App and CLI, both under the same names | planned |
 | 7 | The forced takeover (after OD-103) | planned |
 | 8 | One hundred switchovers through the Control Plane, with real agents in containers; the runbook for real servers | planned |
 
-A guided upgrade to a new major version of PostgreSQL gets its own decision;
-physical replication does not cross major versions.
+A guided upgrade to a new major version of PostgreSQL has its own decision,
+[ADR-0045](./0045-major-version-upgrade.md); physical replication does not cross major versions.
 
 ### 9. Automatic failover: not built, and not recommended with two servers
 
@@ -283,7 +362,8 @@ itself when it loses the majority. That is what Patroni with etcd does, and it
 makes the database's ability to write depend on a second system. The
 recommendation is: no automatic failover. If a commitment to customers ever
 needs it, adopt Patroni with three voters on three hosts instead of writing
-our own, and let ExponetDB observe it.
+our own, and let ExponetDB observe it. The examination, failure by failure, is in
+[`automatic-failover.md`](../../12-operations/automatic-failover.md).
 
 ## Evidence
 
@@ -299,19 +379,31 @@ promotion, a step cut short at every stop and start and then repeated, an
 unclean stop in a fence, a silent connection, WAL that is gone, a missed
 promotion, and slots that are lost or still in use.
 
-On 2026-12-22 the version described here passed a run of 240 rounds (seed
-20261222): 193 switchovers, 63 given up (some of them too late, then finished
-forward), and none of about 206,600 confirmed
+On 2026-12-22 the version of piece 1 passed a run of 240 rounds (seed
+20261223): 185 switchovers, 66 given up (some of them too late, then finished
+forward), and none of about 202,900 confirmed
 rows lost. Long runs of earlier versions had failed twice, without a lost row:
 one server was wrongly refused as foreign after a crash (that case has its own
 test now), and one standby did not start any more (§7). The lab builds such a
 standby again, and fails when that happens often. CI runs 12 rounds and the
 directed tests.
 
+With piece 4a the pair itself is made by those steps, and at random the
+standby is built again between two switchovers, with the same bad line. A run of
+300 rounds (seed 1797979940533779295) had 245 switchovers, 38 rebuilds and none of
+about 265,000 confirmed rows lost. The comparison of histories in Follow got
+stricter afterwards; 120 rounds on that version (seed 1797980623792387307) had 99
+switchovers, 14 rebuilds and again none of about 109,000 confirmed rows lost.
+Directed tests end `Place` at each of its write
+points and start the server there, and cover each refusal of §7, a copy that
+breaks off, a server that somebody starts in between, and a replaced directory
+that still holds what the new one does not.
+
 The lab was checked against broken versions of the steps. It fails when any of
 these is taken out:
 
-- the epoch rule, the promotion gate, `standby.signal`, the restart in Hold;
+- the epoch rule, the timeline in the epoch file and that a fence settles it, the
+  promotion gate, `standby.signal`, the restart in Hold;
 - the configuration check as a whole, before the fence and before its end is
   reported, and singly the parts for `primary_slot_name`, `hot_standby`, the
   command line and the included file; the clean stop; the refusal beside an
@@ -323,13 +415,18 @@ these is taken out:
 - Hold's answer for a standby that does not start, and its refusal to give one
   when the signal is gone, at first and after the stop; its check for a recovery
   target, the same check before a start, the restart of every standby,
-  "unchecked", and the rule that only a promotion that was asked for lets Hold
+  "unchecked", the end of its connection, and the rule that only a promotion that was asked for lets Hold
   start a server without the signal; the same rule in Follow and in a repeated
   fence;
 - in Follow: the proof that WAL arrives, the new connection, the timeline that is
-  really replayed, the comparison with the history, the restart of a server that
+  really replayed, the primary's answer, the comparison with the history, the restart of a server that
   was started to stay on its timeline or looks for one that never began;
-- the replacement of a lost slot, and the end of a sender that still holds one.
+- the replacement of a lost slot, and the end of a sender that still holds one;
+- in making a standby: the signal in the copy, the marks of a complete and an
+  unused copy, the epoch file in it, each refusal, the look again after the stop,
+  the exchange in one step, the upstream at the first start, the proof of which
+  server answers, the proof that nothing is missing before the replaced directory
+  goes, and the end of late orders for a slot.
 
 It does not fail without two others. The wait in §2 step 4 is a second
 safeguard: PostgreSQL accepts connections only after it replayed its local WAL.
@@ -368,7 +465,7 @@ looks 100 ms apart.
 - **`pg_rewind` for the old primary.** Not needed after a switchover by hand,
   because the old primary has nothing extra. After a forced takeover it would
   save time but silently discards the rows only the old server had; a rebuild
-  keeps that data directory until a person removes it.
+  keeps that data directory until a person orders its removal.
 - **Synchronous replication as the fence.** An isolated primary could then not
   confirm a write, but with two servers every outage of the standby would stop
   all writes.

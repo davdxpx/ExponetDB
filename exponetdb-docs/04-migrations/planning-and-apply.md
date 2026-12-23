@@ -220,7 +220,10 @@ cheap enough to repeat; re-planning is the answer to every staleness.
 3. **Fast staleness check**: read ledger state hash and fingerprint with the
    observer role. If either differs from `expectedState`, invalidate the plan
    and return `PLAN_STALE` immediately (most stale plans fail here, before any
-   queueing).
+   queueing). A target that cannot be read is refused with its cause instead
+   (`TARGET_UNAVAILABLE`, `TARGET_TLS_FAILED`, `TARGET_CREDENTIAL_INVALID`,
+   `STAGING_EVIDENCE_UNREACHABLE`), and the plan stays active
+   ([operations engine §3.2](../02-control-plane/operations-engine.md#32-bindings)).
 4. Re-evaluate policy; compare with the plan's decision.
 5. Atomically consume the plan and create the operation (`queued`, or
    `awaiting_approval` if approvals are missing).

@@ -5,7 +5,7 @@
 | 2026-10-27 19:55 | ssh_key | 131861135 | tc-campaign-20261027 | created |
 | 2026-10-27 19:55 | server cx33 nbg1 | 172883093 | tc-node-1 | created |
 
-Pre-existing, untouched: server 169416658 reos-db-01.
+Pre-existing, untouched: server db-01.
 | 2026-10-27 20:10 | server cx33 nbg1 | 172885262 | tc-node-2 | created |
 | 2026-10-27 20:15 | server cx33 nbg1 | 172885648 | tc-node-3 | created |
 | 2026-10-27 21:25 | server tc-node-3 | 172885648 | deleted after the gap-scenarios agent finished (evidence copied to D/gap-scenarios/) |

@@ -118,6 +118,10 @@ runners (unchanged), plus:
   without a change to `ci.yml`, and `tooling/test/workflows.test.ts` fails
   when a part, a lab file or a host scenario is left out. Locally
   `bun run test` and `bun run test:integration` still run everything.
+- **Downloads**: installs in `ci.yml` go through `tooling/ci/download.sh`: a
+  short time limit, and one more try after a try ran out of time (a slow
+  mirror); a command that fails is not repeated, and a test never is. Actions,
+  tools and test servers have a step limit of five minutes.
 - **Cache**: only Bun's download cache, keyed on `bun.lock`.
   `bun install --frozen-lockfile` checks every package against the lockfile's
   integrity hashes, and GitHub never shows a pull request's cache to `main`.

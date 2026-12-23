@@ -1100,6 +1100,32 @@
       ],
       "type": "object"
     },
+    "NodeCapBackupVerifyArgs2": {
+      "additionalProperties": false,
+      "properties": {
+        "cluster": {
+          "$ref": "#/$defs/NodeClusterRef"
+        },
+        "repository": {
+          "$ref": "#/$defs/NodeBackupRepositoryRef"
+        },
+        "runId": {
+          "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        "snapshot": {
+          "pattern": "^[0-9a-f]{8,64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cluster",
+        "repository",
+        "runId",
+        "snapshot"
+      ],
+      "type": "object"
+    },
     "NodeCapConfigApplyArgs2": {
       "additionalProperties": false,
       "properties": {
@@ -7358,6 +7384,24 @@
       "effectStep": "start_run",
       "kind": "apply",
       "major": 1,
+      "name": "backup.verify",
+      "path": "helper",
+      "reconcile": "idempotent",
+      "reloadStep": null,
+      "result": {
+        "$ref": "#/$defs/NodeCapRunStartedResult"
+      },
+      "runSeconds": 120,
+      "sealedFields": [],
+      "settleSeconds": 95
+    },
+    "backup.verify@2": {
+      "args": {
+        "$ref": "#/$defs/NodeCapBackupVerifyArgs2"
+      },
+      "effectStep": "start_run",
+      "kind": "apply",
+      "major": 2,
       "name": "backup.verify",
       "path": "helper",
       "reconcile": "idempotent",

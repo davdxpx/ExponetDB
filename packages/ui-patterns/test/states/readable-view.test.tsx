@@ -285,7 +285,7 @@ describe('ReadableView: partial', () => {
     value: ['b1'],
     source: 'agent_reported',
     observedAt: OBSERVED,
-    missing: ['Node reos-01 did not answer.', 'Backups of the staging cluster are not listed.'],
+    missing: ['Node app-01 did not answer.', 'Backups of the staging cluster are not listed.'],
   }
 
   it('shows the value under a banner saying what is missing', () => {
@@ -298,7 +298,7 @@ describe('ReadableView: partial', () => {
       within(banner)
         .getAllByRole('listitem')
         .map((li) => li.textContent),
-    ).toEqual(['Node reos-01 did not answer.', 'Backups of the staging cluster are not listed.'])
+    ).toEqual(['Node app-01 did not answer.', 'Backups of the staging cluster are not listed.'])
     expect(screen.getByText('b1')).toBeInTheDocument()
   })
 

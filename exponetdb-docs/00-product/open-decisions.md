@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | OD-2, OD-3, OD-9 and OD-19 resolved on 2026-10-05; OD-5 resolved on 2026-10-06; OD-17, OD-18 and OD-20 resolved on 2026-10-07 (Wave 5 entry conditions); OD-23, OD-24 and OD-25 resolved on 2026-10-07 (Wave 5 design); OD-20 and OD-21 added on 2026-10-05; OD-22 added on 2026-10-07 (G4 acceptance); OD-23 to OD-25 added on 2026-10-07 (Wave 5 design); OD-26 added on 2026-10-07 and OD-27 on 2026-10-08 (Wave 5 Phases 5 and 6); OD-28 added on 2026-10-08 (Wave 5 correction F1); OD-6, OD-14, OD-15, OD-16, OD-22 and OD-26 resolved on 2026-10-12 by the owner's Wave 6 order (OD-22's declared-tier field on clusters was an open limit of the G6 acceptance until Wave 8 part 2 implemented it on 2026-10-13); OD-28 resolved on 2026-10-12 at the G5 acceptance (nothing to do on the owner's installation); OD-13 resolved and OD-29 (F9) added and resolved on 2026-10-12 by the owner's Wave 7 order, which also decided the points listed in ["Decisions of the Wave 7 order"](#decisions-of-the-wave-7-order-2026-10-12); OD-30 to OD-37 added on 2026-10-13 (Wave 7 follow-up, after an external test of the live endpoint; OD-30 and OD-31 are already built and wait for the owner's confirmation, the others are not implemented); OD-8: Wave 2 design settled on 2026-10-05, legal setting open; OD-1 and OD-11 resolved and OD-38 and OD-39 added on 2026-10-13 by the owner's Wave 8 order (which named them OD-30 and OD-31; renumbered because the Wave 7 follow-up took OD-30 to OD-37 the same day), which also decided the points listed in ["Decisions of the Wave 8 order"](#decisions-of-the-wave-8-order-2026-10-13); OD-40 added on 2026-10-13 from the Wave 8 CSP spike and resolved the same day by the owner, who also extended OD-22 and decided the points listed in ["Owner decisions in the Wave 8 session"](#owner-decisions-in-the-wave-8-session-2026-10-13); OD-41 to OD-48 added on 2026-10-20 by the Wave 8 completion's Studio parity audit ([`../11-ui/studio-parity.md`](../11-ui/studio-parity.md)); OD-49 added on 2026-10-21 with the owner's decision on the provider list (S11 in ["Owner decisions after the Wave 8 session"](#owner-decisions-after-the-wave-8-session)); OD-50 added on 2026-10-21 with the CLI's scope presets; on 2026-10-21 the owner's Wave 9 order ([`../14-roadmap/orders/wave-9-order.md`](../14-roadmap/orders/wave-9-order.md)) split OD-7 into OD-7a (staging: yes) and OD-7b (production: no applies before Wave 11), decided the engine part of OD-4 (pgBackRest; the storage stays open until the measured spike B0), and added OD-51 (a declared `BYPASSRLS` execution-role exception) and OD-52 (adopting a running pgBackRest setup), both decided by the order's defaults; OD-53 (fingerprint lineage across per-environment owner roles) added on 2026-10-21 by Part A (A5); OD-54 (how an external cluster gains the node agent) added on 2026-10-22 by Part A (A8); OD-55 (procedural code in a migration session can act as any role the migrator holds) added on 2026-10-22 by Part A's review round 3; OD-56 (an excused value outside the fingerprint that changes after the review) added on 2026-10-24 by the review of Part A follow-up 3; on 2026-10-26 the owner's Wave 9 Part B order decided OD-8 (technical default option (a); the legal review stays open as EXTERNAL LEGAL REVIEW), OD-53 (a), OD-54 (a), OD-55 (c) with (d) and OD-56 (a), and kept the storage part of OD-4 open (it blocks the full G9 acceptance; see ["Owner decisions of the Wave 9 Part B order"](#owner-decisions-of-the-wave-9-part-b-order-2026-10-26)); OD-57 (an advisor run's scope) added on 2026-10-27 by the Part B review F-4; OD-58 to OD-67 added on 2026-10-28 by the test campaign fixes; OD-68 to OD-70 added on 2026-11-02 by the verification campaign fixes and decided the same day under the owner's delegation to the fix session; OD-71 (the Wave 11 path from an observed target to a managed one) added on 2026-11-04 by the reviews of ADR-0039; OD-72 (a production baseline that covers bundles) added and resolved on 2026-11-04 with the owner's decisions of the REOSA production session (P1 amends OD-7b for REOSA production on `reos-db-01`); OD-78 to OD-82 added on 2026-12-05 by the security workstream (SEC) of the maturation initiative (OD-74 to OD-77 are left to the proposals of its break-glass report); all other entries wait for the owner |
+| Status | OD-2, OD-3, OD-9 and OD-19 resolved on 2026-10-05; OD-5 resolved on 2026-10-06; OD-17, OD-18 and OD-20 resolved on 2026-10-07 (Wave 5 entry conditions); OD-23, OD-24 and OD-25 resolved on 2026-10-07 (Wave 5 design); OD-20 and OD-21 added on 2026-10-05; OD-22 added on 2026-10-07 (G4 acceptance); OD-23 to OD-25 added on 2026-10-07 (Wave 5 design); OD-26 added on 2026-10-07 and OD-27 on 2026-10-08 (Wave 5 Phases 5 and 6); OD-28 added on 2026-10-08 (Wave 5 correction F1); OD-6, OD-14, OD-15, OD-16, OD-22 and OD-26 resolved on 2026-10-12 by the owner's Wave 6 order (OD-22's declared-tier field on clusters was an open limit of the G6 acceptance until Wave 8 part 2 implemented it on 2026-10-13); OD-28 resolved on 2026-10-12 at the G5 acceptance (nothing to do on the owner's installation); OD-13 resolved and OD-29 (F9) added and resolved on 2026-10-12 by the owner's Wave 7 order, which also decided the points listed in ["Decisions of the Wave 7 order"](#decisions-of-the-wave-7-order-2026-10-12); OD-30 to OD-37 added on 2026-10-13 (Wave 7 follow-up, after an external test of the live endpoint; OD-30 and OD-31 are already built and wait for the owner's confirmation, the others are not implemented); OD-8: Wave 2 design settled on 2026-10-05, legal setting open; OD-1 and OD-11 resolved and OD-38 and OD-39 added on 2026-10-13 by the owner's Wave 8 order (which named them OD-30 and OD-31; renumbered because the Wave 7 follow-up took OD-30 to OD-37 the same day), which also decided the points listed in ["Decisions of the Wave 8 order"](#decisions-of-the-wave-8-order-2026-10-13); OD-40 added on 2026-10-13 from the Wave 8 CSP spike and resolved the same day by the owner, who also extended OD-22 and decided the points listed in ["Owner decisions in the Wave 8 session"](#owner-decisions-in-the-wave-8-session-2026-10-13); OD-41 to OD-48 added on 2026-10-20 by the Wave 8 completion's Studio parity audit ([`../11-ui/studio-parity.md`](../11-ui/studio-parity.md)); OD-49 added on 2026-10-21 with the owner's decision on the provider list (S11 in ["Owner decisions after the Wave 8 session"](#owner-decisions-after-the-wave-8-session)); OD-50 added on 2026-10-21 with the CLI's scope presets; on 2026-10-21 the owner's Wave 9 order ([`../14-roadmap/orders/wave-9-order.md`](../14-roadmap/orders/wave-9-order.md)) split OD-7 into OD-7a (staging: yes) and OD-7b (production: no applies before Wave 11), decided the engine part of OD-4 (pgBackRest; the storage stays open until the measured spike B0), and added OD-51 (a declared `BYPASSRLS` execution-role exception) and OD-52 (adopting a running pgBackRest setup), both decided by the order's defaults; OD-53 (fingerprint lineage across per-environment owner roles) added on 2026-10-21 by Part A (A5); OD-54 (how an external cluster gains the node agent) added on 2026-10-22 by Part A (A8); OD-55 (procedural code in a migration session can act as any role the migrator holds) added on 2026-10-22 by Part A's review round 3; OD-56 (an excused value outside the fingerprint that changes after the review) added on 2026-10-24 by the review of Part A follow-up 3; on 2026-10-26 the owner's Wave 9 Part B order decided OD-8 (technical default option (a); the legal review stays open as EXTERNAL LEGAL REVIEW), OD-53 (a), OD-54 (a), OD-55 (c) with (d) and OD-56 (a), and kept the storage part of OD-4 open (it blocks the full G9 acceptance; see ["Owner decisions of the Wave 9 Part B order"](#owner-decisions-of-the-wave-9-part-b-order-2026-10-26)); OD-57 (an advisor run's scope) added on 2026-10-27 by the Part B review F-4; OD-58 to OD-67 added on 2026-10-28 by the test campaign fixes; OD-68 to OD-70 added on 2026-11-02 by the verification campaign fixes and decided the same day under the owner's delegation to the fix session; OD-71 (the Wave 11 path from an observed target to a managed one) added on 2026-11-04 by the reviews of ADR-0039; OD-72 (a production baseline that covers bundles) added and resolved on 2026-11-04 with the owner's decisions of the REOSA production session (P1 amends OD-7b for REOSA production on `db-01`); OD-78 to OD-82 added on 2026-12-05 by the security workstream (SEC) of the maturation initiative (OD-74 to OD-77 are left to the proposals of its break-glass report); all other entries wait for the owner |
 | Read before | [`../14-roadmap/implementation-waves.md`](../14-roadmap/implementation-waves.md) |
 
 Only real decisions are listed: questions where the answer changes the design,
@@ -26,7 +26,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-4 | Backup engine | **engine decided 2026-10-21**; **storage open** (`OD-4-storage`, reaffirmed open by the owner on 2026-10-26: **blocks the full G9 acceptance**) | pgBackRest for L1, `pg_dump` for L2, restic for L3; the architecture is provider-neutral with several repositories per cluster ([ADR-0036](../01-architecture/adr/0036-backup-repositories-and-providers.md)); the provisional recommendation (Hetzner Object Storage with S3 Object Lock as the L1 candidate, Cloudflare R2 as the independent L3 candidate, existing R2 repositories adopted read-only) is **not** an owner decision; the comparison and the spike are in [`PRE-WAVE-11-REVIEW.md` W9-03](../14-roadmap/PRE-WAVE-11-REVIEW.md#w9-03-storage-choice-spike) | the full G9 acceptance and any productive activation of a repository | yes (after the spike) |
 | OD-5 | MCP client registration policy | **resolved 2026-10-06, revised 2026-10-13** | revised 2026-10-13 by the owner: new CIMD and DCR clients are approved automatically by default (`EXPONETDB_OAUTH_CLIENT_REGISTRATION=open`), a person still consents, an administrator can still disable a client; `review` keeps the 2026-10-06 rule. Option (a) of 2026-10-06: pre-registered first-party clients; third-party CIMD clients only after an admin approves the exact `client_id` URL, bound to a fingerprint of its security metadata; DCR as deprecated compatibility that creates a pending public client (`none`) until approved; service-account clients pre-registered with `private_key_jwt`; no client secrets; no third-party client trusted at bootstrap | (was Wave 3B) | decided |
 | OD-6 | Verified provenance for production migrations | **resolved 2026-10-12** | not in V1; add repository integration or signed artifacts after Wave 10 | Wave 6 (production policy), later | yes |
-| OD-7 | Manage REOSA's current databases before the move | **resolved 2026-10-21** (split by the owner's Wave 9 order) | OD-7a (staging, already self-managed on `reos-db-01`): **yes**, registered, imported and migrated through ExponetDB after Part A of Wave 9; OD-7b (production, still on the hosted provider until Wave 11): **no applies before Wave 11**, at most read-only observation | (was Wave 10) | decided |
+| OD-7 | Manage REOSA's current databases before the move | **resolved 2026-10-21** (split by the owner's Wave 9 order) | OD-7a (staging, already self-managed on `db-01`): **yes**, registered, imported and migrated through ExponetDB after Part A of Wave 9; OD-7b (production, still on the hosted provider until Wave 11): **no applies before Wave 11**, at most read-only observation | (was Wave 10) | decided |
 | OD-8 | Audit retention and personal data | **technical default decided 2026-10-26** (option (a)); **legal review open** (EXTERNAL LEGAL REVIEW, NOT PROVEN) | option (a) as the technical default: append-only, hash-chained audit kept permanently and pseudonymously; personal data in clear text outside the chain, resolved only with permission; IP addresses as installation-keyed HMAC, no raw user agents; a configured finite period never below 400 days. This is a technical default, **not legal advice**: the data-protection and erasure review is open and must pass before productive use | productive use of the audit with personal data (not Wave 9 development) | yes (legal) |
 | OD-9 | Approval model for a one-person organization | **resolved 2026-10-05** | option (a): agent proposes, a human approves in the Web App; human-initiated plans may be self-approved with fresh re-authentication; `critical` self-approvals add an explicit acknowledgement, a 10-minute cooling period and a fresh re-authentication at apply | (was Waves 3A, 6) | decided |
 | OD-10 | Future identity architecture | open | ExponetDB stays authorization server for its resources; federates login to the Exponet identity service later | later wave | yes |
@@ -202,7 +202,7 @@ History:
 - **Decision.** The L1 engine (physical backups and WAL archive) is
   **pgBackRest** (the Wave 9 order's default D-B1, which stands unless the
   owner overrules it). Reasons: the owner already runs pgBackRest 2.59.3 on
-  `reos-db-01` with client-side encryption, scheduled full, differential and
+  `db-01` with client-side encryption, scheduled full, differential and
   monthly backups to S3-compatible storage and passed PITR drills (also on a
   freshly built host); this document recommended pgBackRest as well. The
   version is pinned per [`backup-engines.md` §3](../09-backups-and-restore/backup-engines.md),
@@ -223,7 +223,7 @@ History:
   as the primary target. Part B therefore builds a provider-neutral
   architecture with several repositories per cluster
   ([ADR-0036](../01-architecture/adr/0036-backup-repositories-and-providers.md)):
-  existing repositories (the owner's R2 repository on `reos-db-01`) are
+  existing repositories (the owner's R2 repository on `db-01`) are
   first adopted read-only, nothing is migrated between buckets, and no lock
   capability is assumed from a provider label. **Provisional recommendation
   of the implementing session, not an owner decision:** for new managed
@@ -366,12 +366,12 @@ History:
 - **Decision date.** 2026-10-21
 - **Decision.** The question is overtaken by events: REOSA staging no
   longer runs on the hosted provider. It is split:
-  - **OD-7a (staging): yes.** REOSA staging already runs on `reos-db-01`
+  - **OD-7a (staging): yes.** REOSA staging already runs on `db-01`
     (self-managed, an external cluster without a node agent). After Part A
     of Wave 9 the owner registers it, imports its history and lets sessions
     apply staging migrations through ExponetDB. This is the owner's explicit
     authorization for exactly one real nonprod target set: REOSA staging and
-    its scratch database on `reos-db-01`. It does not close the G2 off-host
+    its scratch database on `db-01`. It does not close the G2 off-host
     evidence and authorizes no production target.
   - **OD-7b (production): no applies before Wave 11.** REOSA production
     still runs on the hosted provider and moves only in Wave 11; until then
@@ -387,7 +387,7 @@ History:
 History:
 
 - **Question.** Does ExponetDB register and manage REOSA's Supabase-hosted
-  databases (as external clusters) before REOSA moves to `reos-db-01`, or only
+  databases (as external clusters) before REOSA moves to `db-01`, or only
   after?
 - **Why it matters.** The legacy import, evidence chain and drift detection are
   most valuable on the real history; but hosted providers limit roles and grants,
@@ -1036,7 +1036,7 @@ History:
   correction no new such row is stored: the agent parks statements an
   earlier release held, and the gateway refuses a retired major's
   completion ([`capabilities.md` §6](../07-node-agent/capabilities.md#6-confidentiality-of-node-exports-wave-5-correction-f1)).
-- **Decision.** Resolved 2026-10-12 at the G5 acceptance: the owner adopted the recommendation. Nothing to do on the owner's installation, which ran Wave 5 only after the corrections ([deployment record](../12-operations/deployments/2026-10-12-reos-01-wave6.md)); where such rows exist the procedure above applies and they stay quarantined until then.
+- **Decision.** Resolved 2026-10-12 at the G5 acceptance: the owner adopted the recommendation. Nothing to do on the owner's installation, which ran Wave 5 only after the corrections ([deployment record](../12-operations/deployments/2026-10-12-app-01-wave6.md)); where such rows exist the procedure above applies and they stay quarantined until then.
 
 ## OD-29. Node changes by machine callers through MCP (G5 follow-up F9)
 
@@ -1326,7 +1326,7 @@ nothing is implemented. Line references are to commit `1966cf4`.
   adds a deployable resource; not publishing it keeps it a repository tool.
 - **Options.** (a) not deployed: built and checked locally (and in CI once
   a runner starts); agents read its Markdown index from the repository;
-  (b) a separate static resource on `reos-01` behind the same sign-in;
+  (b) a separate static resource on `app-01` behind the same sign-in;
   (c) served by `serve` under a path of the Web App.
 - **Recommendation.** (a) until somebody outside the repository needs it;
   (c) would put demo code in the product's origin.
@@ -1702,7 +1702,7 @@ History:
   capability on an external cluster is `CAPABILITY_UNAVAILABLE`
   (`packages/nodes/src/mapping.ts`), and no operation creates an
   agent-managed cluster record (the agent-managed flow of registry.md §2.1
-  ends at the node's cluster report). REOSA staging on `reos-db-01` is to
+  ends at the node's cluster report). REOSA staging on `db-01` is to
   be registered as an external cluster after Part A (OD-7a); Part B's node
   capabilities (backups through pgBackRest, role and `pg_hba` desired
   state) need that cluster to be agent-managed.
@@ -1724,7 +1724,7 @@ History:
   (b) costs a generation change and a marker re-stamp of every target for
   no change in what is managed.
 - **Blocks.** Node capabilities on a cluster first registered external
-  (Part B's B2 on `reos-db-01` if staging is registered external first).
+  (Part B's B2 on `db-01` if staging is registered external first).
   Nothing in Part A.
 
 ## OD-55. Procedural code in a migration session can act as any role the migrator holds
@@ -1845,7 +1845,7 @@ History:
   residual documented.
 - **Recommendation.** (a): it fails closed and records nothing a reader
   could reverse; (b) is useful on its own and later.
-- **Blocks.** Nothing in Part A; the reviewed baseline on `reos-db-01` is
+- **Blocks.** Nothing in Part A; the reviewed baseline on `db-01` is
   not affected beyond this residual.
 
 ## OD-57. `advisors_run` records a run, but its scope is a read scope
@@ -2020,7 +2020,7 @@ History:
 ## OD-64. How long an operation may wait for approval
 
 - **Status.** DECIDED on 2026-11-02 under the owner's delegation to the fix session: an apply request waits for an approval at most four hours (the documented approval window); a later approval is refused (`APPROVAL_EXPIRED`) and the worker cancels the operation (VC-057). The plan's lifetime ends when it is accepted; dispatch re-checks every binding. Previously: OPEN (found on 2026-10-27 by the test campaign, TC-034)
-- **Question.** An `access.identity.erase` operation (`op_01M5X74EJ0CD4BYGRZ9DM1KZYA`, created
+- **Question.** An `access.identity.erase` operation (`op_01M00000000000000000000001`, created
   2026-10-26T23:01Z) is `awaiting_approval` with a live approval URL although its plan was
   consumed, approved 1 of 1 and expired about 20 hours before the campaign. Is that the designed
   cooling flow, and may an operation wait for ever?
@@ -2114,7 +2114,7 @@ History:
   the stack); reads keep working. The fix of 2026-11-02 names it (503 `AUDIT_CLOCK_SKEW` with
   `headAt` and `databaseNow`, readiness check `audit_clock` warns `audit_clock_skew`, RB-16).
   Should the chain tolerate or clamp such a skew, and is a repair needed?
-- **Why it matters.** On one host (as `reos-01` runs it) the Control Store's clock and the
+- **Why it matters.** On one host (as `app-01` runs it) the Control Store's clock and the
   roles' clocks step together, so the events of the skew are accepted and the wedge follows the
   correction. Nothing detects a forward step while it happens (that needs another time source,
   the skew check of VC-040).
@@ -2154,14 +2154,14 @@ History:
   general REST rate limit per identity; (f) P0 or P1.
 - **Recommendation.** Confirm (1) to (3); (b) with a configured size; (d) with re-authentication;
   (e) only if (2) is not enough; P1 (control plane, not data plane), but the owner may weigh
-  `reos-01`, where the Control Store shares a host with other services.
+  `app-01`, where the Control Store shares a host with other services.
 - **Built.** 2026-11-02 on `fix/verification-campaign-group-a-followups`: (b) `EXPONETDB_CONTROL_STORE_VOLUME_BYTES`, the installation health component `control_store_volume` and the refusal `CONTROL_STORE_VOLUME_FULL` (507) at 90 %, measured as the database's own size (a lower bound: WAL and other files are not counted); (c) the restart policy `unless-stopped` and a WAL volume in the deployment rules (`deployment.md` §1); (d) the planned operation `migration.revisions.purge` (`POST /projects/{id}/bundle-revisions/purge`, permission `operations.recover`, human only, re-authentication; REST only, no CLI command or Web App page yet) and the additive bundle `migration-revision-purge`, whose guard refuses every other delete of a revision.
 - **Blocks.** Nothing.
 
 ## OD-71. Wave 11: from an observed target to a managed one
 
 - **Status.** OPEN. Added on 2026-11-04 by the reviews of ADR-0039. Nothing is built for it.
-  It does not arise for REOSA production: that database moved to `reos-db-01` and is registered
+  It does not arise for REOSA production: that database moved to `db-01` and is registered
   as a managed target directly ([P1](#owner-decisions-of-the-reosa-production-session-2026-11-04)).
 - **Question.** ADR-0039 registers REOSA production as an **observed** target until the Wave 11
   cutover. After the move the same logical target (`reosa/platform/production`) must become a
@@ -2211,7 +2211,7 @@ History:
 - **Status.** RESOLVED on 2026-11-09 by the owner ("ja wenn du empfiehlst", on the session's
   recommendation to let the worker refresh the catalog on its own). Built in this change.
 - **Question.** **[OBSERVED]** (2026-11-09, REOSA production cluster
-  `cls_01M5J4RDBP52B715X5HDFKDN5F`) The host's pgBackRest runs its backups on schedule and they
+  `cls_01M00000000000000000000001`) The host's pgBackRest runs its backups on schedule and they
   verify, yet the Web App shows the cluster's protection as `unknown` most of the time: nothing
   refreshes the catalog mirror unless a person does (the VC-038 decision), the protection state
   reads only repositories reconciled in the last 30 minutes, and plan acceptance of a
@@ -2508,7 +2508,7 @@ History:
 - **Question.** When does refusal become the default, given that it is a breaking change: an
   installation that set neither `disable` nor `verify-full` stops starting?
 - **Options.**
-  - (a) In the first release after every known installation (today `reos-01`) set `disable`
+  - (a) In the first release after every known installation (today `app-01`) set `disable`
     or `verify-full` and its readiness no longer shows the finding; announced in the release
     notes as a breaking change.
   - (b) At a fixed date or wave (for example Wave 11), whatever the installations show.
@@ -2688,8 +2688,8 @@ under that delegation here, with the option and the reason; the owner can revisi
 
 ## Owner decisions of the REOSA production session (2026-11-04)
 
-REOSA production moved from the hosted provider to `reos-db-01` on 2026-11-04 (18:54 UTC,
-database `reosa_production` on cluster `cls_01M5J4RDBP52B715X5HDFKDN5F`, the cluster that
+REOSA production moved from the hosted provider to `db-01` on 2026-11-04 (18:54 UTC,
+database `reosa_production` on cluster `cls_01M00000000000000000000001`, the cluster that
 already holds `reosa/platform/staging`). The observed-target plan for production on the hosted
 provider (ADR-0039, W10-D3) therefore no longer fits REOSA production. The owner decided the
 following in the session that connects production to ExponetDB. **[DECIDED]** 2026-11-04,
@@ -2697,7 +2697,7 @@ source: the owner's answers in that session (each with the session's recommendat
 
 | # | Topic | Decision | Consequence |
 |---|---|---|---|
-| P1 | OD-7b, W10-D3 for REOSA production | REOSA production on `reos-db-01` is registered as a **managed** target `reosa/platform/production` (identity marker, `exponetdb` schema, ledger), not observed and never observed first (a path is never reused, OD-71) | OD-7b is amended for this one target: applies through ExponetDB are allowed once its baseline verification passed, each step with the owner's yes; W10-D3 and W10-D4 are superseded for REOSA production; ADR-0039 stays in force for other hosted targets; OD-71 does not arise for REOSA production |
+| P1 | OD-7b, W10-D3 for REOSA production | REOSA production on `db-01` is registered as a **managed** target `reosa/platform/production` (identity marker, `exponetdb` schema, ledger), not observed and never observed first (a path is never reused, OD-71) | OD-7b is amended for this one target: applies through ExponetDB are allowed once its baseline verification passed, each step with the owner's yes; W10-D3 and W10-D4 are superseded for REOSA production; ADR-0039 stays in force for other hosted targets; OD-71 does not arise for REOSA production |
 | P2 | The 40 bundles already effective on production | OD-72 option (a): build a baseline that covers bundles, then import and baseline production | the import of production waits for that change, its review and its deploy (on the owner's word, W10-D10) |
 | P3 | Legacy ledgers of production | the import reads `supabase`, `drizzle` and `applied_migrations` (the last is absent on production and contributes nothing) through the project's hints file | one hints file for both environments |
 | P4 | Scratch for the production import | its own empty database `reosa_production_scratch` (owner `reosa_prd_owner`) with its own nonprod environment and target; the staging scratch stays as it is | the scratch owner resolves to the production owner (`differs_from_target` otherwise) |
@@ -2721,7 +2721,7 @@ above. They change no other DECIDED rule; OD-7b stays in force.
 | W10-D5 | `reosa/status/production` | later, not in Wave 10 | G10 covers the platform stream |
 | W10-D6 | SDK and CLI for REOSA | packed tarballs pinned by commit and checksum, committed in REOSA under `vendor/exponetdb/` | no package registry, no token in CI |
 | W10-D7 | Runtime schema contract | REOSA's health compares a bundle list baked into the build with the target's ledger directly (works when ExponetDB is down, C-29); production compares with the legacy ledgers until Wave 11 | no runtime dependency of REOSA on ExponetDB |
-| W10-D8 | Track B | the open G9 host items on `reos-db-01` are part of Wave 10 as a separate pull request, each host step with the owner's GO | the repository binding waits for OD-4-storage |
+| W10-D8 | Track B | the open G9 host items on `db-01` are part of Wave 10 as a separate pull request, each host step with the owner's GO | the repository binding waits for OD-4-storage |
 | W10-D9 | OD-4 storage | **not decided** (the order had no default) | `OPEN — BLOCKS G9 FULL ACCEPTANCE`, unchanged |
 | W10-D10 | Deploys | only on the owner's word | merged packages are not live until the owner says so |
 
@@ -2783,7 +2783,7 @@ OD-1 (D4) and OD-11 (D5) are above.
 | D10 | Browser transport | an app-local typed client over a browser-safe SDK subpath `@exponetdb/sdk/operations` (the operations table and types only); the SDK's token transport stays Node-only | DEFAULT |
 | D11 | Design-system app | a static Vite site; built, not deployed (OD-39) | DEFAULT |
 | D12 | Subagent models | Sonnet or Haiku for about 99% of the work, Opus only for an allowlist of security-bearing and decisive tasks, each logged in the G8 record | OWNER |
-| D13 | Deployment and acceptance | no deployment, no `reos-01` change and no gate acceptance by the session; only the owner accepts G8 | DEFAULT |
+| D13 | Deployment and acceptance | no deployment, no `app-01` change and no gate acceptance by the session; only the owner accepts G8 | DEFAULT |
 
 ## Owner decisions in the Wave 8 session (2026-10-13)
 

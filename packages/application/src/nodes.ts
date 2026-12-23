@@ -221,7 +221,14 @@ export class NodeUseCases {
       caller,
       'node.inspect',
       idem,
-      () => this.#nodeSubject(nodeId),
+      async (tx) => {
+        // Asked here, so that a repeated request is judged before it is answered from its record.
+        const { clusterId } = request
+        if (clusterId !== null) {
+          await this.#h.authorize(tx, 'node.inspect', caller, { kind: 'cluster', clusterId })
+        }
+        return this.#nodeSubject(nodeId)
+      },
       (tx, actor) => planNodeInspection(tx, { policy: plans.policy }, actor, nodeId, request),
     )
   }
@@ -234,8 +241,16 @@ export class NodeUseCases {
   ): Promise<{ items: NodeObservation[] }> {
     const subject = await this.#nodeSubject(nodeId)
     await this.#h.authorize(this.#h.store, 'node.get', caller, subject)
+    if (filter.clusterId !== undefined) {
+      const { clusterId } = filter
+      await this.#h.authorize(this.#h.store, 'node.get', caller, { kind: 'cluster', clusterId })
+    }
+    // What was read of a cluster is shown to whom that cluster may be shown.
     const items = await listObservations(this.#h.store, nodeId, filter)
-    return { items: items.map((o) => NodeObservationSchema.parse(o)) }
+    const readable = await this.#readableClusters(caller, items)
+    return {
+      items: items.filter((o) => readable(o.clusterId)).map((o) => NodeObservationSchema.parse(o)),
+    }
   }
 
   /** `node.plan`: a PostgreSQL operation through the node, bound to an observation (§9.3). */
@@ -310,7 +325,7 @@ export class NodeUseCases {
 
   /**
    * `node.list`. A grant restricted to tiers or targets sees the nodes whose
-   * server it covers (the server's derived tier; a server without a known
+   * server it covers (the server's tier, authorization.md §1; one without a known
    * tier passes only an unrestricted grant), never a refusal of the whole
    * list (authorization.md §1, Wave 7 decision). At most `SCAN_LIMIT` nodes
    * are examined per call; the cursor continues the scan.
@@ -477,6 +492,23 @@ export class NodeUseCases {
     if (node === undefined) {
       throw new NodeError('NOT_FOUND')
     }
-    return NodeStatusSchema.parse(node)
+    // A host can run a cluster that is registered elsewhere: it is named to whom it may be shown.
+    const readable = await this.#readableClusters(caller, node.clusters)
+    const clusters = node.clusters.filter((c) => readable(c.clusterId))
+    return NodeStatusSchema.parse({ ...node, clusters })
+  }
+
+  /** Which of the named clusters `node.get` covers; what names no cluster is the node's own. */
+  async #readableClusters(
+    caller: CallerLike,
+    items: readonly { readonly clusterId: string | null }[],
+  ): Promise<(clusterId: string | null) => boolean> {
+    const readable = new Set<string | null>([null])
+    for (const clusterId of new Set(items.map((i) => i.clusterId))) {
+      if (clusterId === null) continue
+      const cluster = { kind: 'cluster' as const, clusterId }
+      if (await this.#h.allowed(this.#h.store, 'node.get', caller, cluster)) readable.add(clusterId)
+    }
+    return (clusterId) => readable.has(clusterId)
   }
 }

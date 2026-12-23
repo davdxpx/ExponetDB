@@ -38,7 +38,7 @@ additive bundle.
 
 **Real databases.** These real targets are authorized, no other:
 
-- REOSA staging and its scratch database on `reos-db-01` (OD-7a).
+- REOSA staging and its scratch database on `db-01` (OD-7a).
 - REOSA production as a **managed** target, and its own scratch
   database (nonprod). The production baseline passed on 2026-11-05, so applies through ExponetDB are allowed; every step needs the owner's yes
   ([decisions P1 to P7](./exponetdb-docs/00-product/open-decisions.md#owner-decisions-of-the-reosa-production-session-2026-11-04)).

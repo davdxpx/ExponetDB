@@ -25,7 +25,7 @@ Conclusion: the refusal is about unqualified relation names, not about `current_
 
 ## E2 node view
 
-`exponetdb node show nod_01M5XZ84V768SYCHZKRNGJFQP2` (table and JSON), MCP `node_status`: `clusters: []`, certificate `2026-10-30T05:57:35Z`. The control-store column `nodes.nodes.clusters` could not be read live: the permission layer denied the read-only SSH `psql` into the Coolify control-store container (reason "Production Reads"); I did not work around it. The mismatch is proved instead on a disposable host with a real agent (`E/e2-e6-live-host-run.log`) and in code (`packages/nodes/src/views.ts:105`, `agent/node/internal/agent/agent.go:510`).
+`exponetdb node show nod_01M00000000000000000000001` (table and JSON), MCP `node_status`: `clusters: []`, certificate `2026-10-30T05:57:35Z`. The control-store column `nodes.nodes.clusters` could not be read live: the permission layer denied the read-only SSH `psql` into the Coolify control-store container (reason "Production Reads"); I did not work around it. The mismatch is proved instead on a disposable host with a real agent (`E/e2-e6-live-host-run.log`) and in code (`packages/nodes/src/views.ts:105`, `agent/node/internal/agent/agent.go:510`).
 
 ## Other MCP reads (scratch)
 

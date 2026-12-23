@@ -39,11 +39,13 @@ func TestParseHistory(t *testing.T) {
 
 // A member never goes back an epoch, and within one it has one part.
 func TestEpochAdmits(t *testing.T) {
-	all := []action{actionFence, actionFenced, actionPromote, actionRepromote, actionHold, actionHoldAsked, actionFollow}
+	all := []action{actionFence, actionFenced, actionPromote, actionRepromote, actionHold, actionHoldAsked, actionFollow, actionPlace, actionConvert, actionUpgraded}
 	allowed := map[string]bool{
 		"fence>fence": true, "fence>follow": true, "fence>fenced": true, "fenced>fenced": true, "fenced>follow": true, "promote>promote": true,
 		"promote>repromote": true, "repromote>promote": true, "repromote>repromote": true,
 		"hold>hold": true, "hold>follow": true, "hold-asked>hold-asked": true, "hold-asked>hold": true, "follow>follow": true,
+		"place>place": true, "place>follow": true,
+		"convert>convert": true, "convert>upgraded": true, "upgraded>upgraded": true, "upgraded>promote": true,
 	}
 	for _, last := range all {
 		r := epochRecord{Epoch: 5, Action: last}
@@ -75,18 +77,22 @@ func tempDir(t *testing.T) string {
 
 func TestEpochFile(t *testing.T) {
 	m := &Member{EpochFile: filepath.Join(tempDir(t), "epoch")}
-	if err := m.enter(3, actionPromote); err != nil {
-		t.Fatal(err)
-	}
-	r, err := m.readEpoch()
-	if err != nil || r != (epochRecord{3, actionPromote}) {
-		t.Fatalf("%+v %v", r, err)
+	// The timeline is kept by the steps that do not know one.
+	for _, s := range []struct{ epoch, timeline, want int64 }{{1, 0, 0}, {2, 5, 5}, {2, 6, 6}, {2, 4, 4}, {3, 0, 4}} {
+		if err := m.enterOn(s.epoch, actionPromote, s.timeline); err != nil {
+			t.Fatal(err)
+		}
+		r, err := m.readEpoch()
+		if err != nil || r != (epochRecord{s.epoch, actionPromote, s.want}) {
+			t.Fatalf("%+v %v", r, err)
+		}
 	}
 	if err := m.enter(2, actionFence); !errors.Is(err, ErrSuperseded) {
 		t.Fatalf("an earlier epoch: %v", err)
 	}
-	for _, damaged := range []string{"", "exponetdb.replica-epoch/v1 3 promote", "exponetdb.replica-epoch/v1 03 promote\n",
-		"exponetdb.replica-epoch/v1 3 other\n", "exponetdb.replica-epoch/v2 3 promote\n"} {
+	for _, damaged := range []string{"", "exponetdb.replica-epoch/v1 3 promote 1", "exponetdb.replica-epoch/v1 03 promote 1\n", "exponetdb.replica-epoch/v1 3 promote -1\n",
+		"exponetdb.replica-epoch/v1 3 promote\n", "exponetdb.replica-epoch/v1 3 promote 01\n",
+		"exponetdb.replica-epoch/v1 3 other 1\n", "exponetdb.replica-epoch/v2 3 promote 1\n"} {
 		if err := os.WriteFile(m.EpochFile, []byte(damaged), 0o600); err != nil {
 			t.Fatal(err)
 		}

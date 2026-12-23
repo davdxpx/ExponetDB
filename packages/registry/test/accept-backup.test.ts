@@ -46,10 +46,10 @@ describe('a backup requirement at plan acceptance (P6)', () => {
     expect(
       await deps.requirementMet?.(
         requirement,
-        plan({ clusterId: 'cls_01M5J4RDBP52B715X5HDFKDN5F' }),
+        plan({ clusterId: 'cls_01M00000000000000000000001' }),
       ),
     ).toBe(true)
-    expect(asked).toEqual([['cls_01M5J4RDBP52B715X5HDFKDN5F', 'PT24H']])
+    expect(asked).toEqual([['cls_01M00000000000000000000001', 'PT24H']])
   })
 
   it('is not met when the read says no, without a cluster, without a read, or for the system', async () => {

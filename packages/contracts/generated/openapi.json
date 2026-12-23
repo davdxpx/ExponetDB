@@ -42283,7 +42283,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: APPROVALS_PENDING_LIMIT, APPROVAL_COOLING_PERIOD, OWNER_INVARIANT, PLAN_ALREADY_USED, PLAN_EXPIRED, PLAN_STALE, SELF_APPROVAL_TWO_STEP."
+            "description": "Error codes: APPROVALS_PENDING_LIMIT, APPROVAL_COOLING_PERIOD, OWNER_INVARIANT, PLAN_ALREADY_USED, PLAN_EXPIRED, PLAN_STALE, SELF_APPROVAL_TWO_STEP, STAGING_EVIDENCE_UNREACHABLE."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -42299,7 +42299,7 @@
           },
           "503": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+            "description": "Error codes: CONTROL_PLANE_DEGRADED, TARGET_CREDENTIAL_INVALID, TARGET_TLS_FAILED, TARGET_UNAVAILABLE."
           }
         },
         "security": [
@@ -42341,6 +42341,10 @@
           "REAUTH_REQUIRED",
           "SELF_APPROVAL_TWO_STEP",
           "SELF_APPROVAL_UNACKNOWLEDGED",
+          "STAGING_EVIDENCE_UNREACHABLE",
+          "TARGET_CREDENTIAL_INVALID",
+          "TARGET_TLS_FAILED",
+          "TARGET_UNAVAILABLE",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"

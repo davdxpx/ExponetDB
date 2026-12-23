@@ -14,6 +14,7 @@ import (
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/procfs"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/verify"
 )
 
@@ -843,6 +844,12 @@ func backupVerify(ctx context.Context, h *Helper, job *verify.Job) (canon.Object
 	if (args.Label != nil && p.repo.logical()) || (args.Snapshot != nil && !p.repo.logical()) {
 		return nil, refuse(CodePreconditionFailed, "a label names a pgBackRest backup, a snapshot a restic one")
 	}
+	if job.Capability == backupVerifySnapshot {
+		// Before a whole snapshot is fetched for nothing.
+		if r := h.checkBinary(h.postgresBin(p.major) + "/pg_restore"); r != nil {
+			return nil, r
+		}
+	}
 	p.op, p.purpose, p.domain, p.runID = OpBackupVerify, "verify", "backup", args.RunID
 	return h.startRun(ctx, job, p)
 }
@@ -1196,7 +1203,7 @@ func restoreDiscard(ctx context.Context, h *Helper, job *verify.Job) (canon.Obje
 		return nil, r
 	}
 	wasRunning := false
-	if info.Kind == fsafe.KindDir && info.UID != h.rootUID() {
+	if info.Kind == fsafe.KindDir {
 		running, r := h.stopScratch(ctx, scratchRoot, args.RunID, scratchPath, info)
 		if r != nil {
 			return nil, r
@@ -1209,6 +1216,155 @@ func restoreDiscard(ctx context.Context, h *Helper, job *verify.Job) (canon.Obje
 	return answer(true, wasRunning)
 }
 
+// servesDirectory reports whether the process named in the directory's postmaster.pid is a server
+// on it. A postgres of the directory's owner is another cluster's only when the directory it names
+// says so with the same number in its own postmaster.pid; whatever stays unclear is an error, since
+// the files of a running server must not be removed.
+func (h *Helper) servesDirectory(dir *fsafe.Dir, path string, owner int) (bool, error) {
+	pid, err := lockFilePid(dir)
+	if errors.Is(err, fsafe.ErrNotExist) {
+		// The server ended just now and took its file along.
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if pid == 0 {
+		return false, nil
+	}
+	if pid == 1 {
+		return false, errors.New("a server that runs in a container")
+	}
+	proc := h.path("/proc/" + strconv.Itoa(pid))
+	info, err := os.Stat(proc)
+	if err == nil {
+		// PostgreSQL serves only a directory its own user owns: another user's is not this one, and
+		// what that user's command line names is not looked at.
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != owner {
+			return false, nil
+		}
+	}
+	argv, err := procfs.CommandLine(proc)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		// A host can hide other users' processes from /proc (hidepid).
+		if h.processGone(pid) {
+			return false, nil
+		}
+		return false, errors.New("a process that /proc does not show")
+	}
+	if err != nil {
+		return false, err
+	}
+	if len(argv) == 0 {
+		// It has ended, and nobody took notice of it yet.
+		return false, nil
+	}
+	args := strings.Split(string(argv), "\x00")
+	named := serverDirectories(args)
+	for _, n := range named {
+		if same, err := sameDirectory(n, path); same || err != nil {
+			return same, err
+		}
+	}
+	if filepath.Base(args[0]) != "postgres" {
+		return false, nil
+	}
+	for _, n := range named {
+		if lockedBy(n, pid) {
+			return false, nil
+		}
+	}
+	return false, errors.New("a postgres that does not show which directory it serves")
+}
+
+// processGone asks the kernel, without a signal, whether no process has the number.
+func (h *Helper) processGone(pid int) bool {
+	if h.noProcess != nil {
+		return h.noProcess(pid)
+	}
+	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+}
+
+// lockFilePid reads the process number of a data directory's postmaster.pid (0: none in it). A
+// single-user server writes its number negative.
+func lockFilePid(dir *fsafe.Dir) (int, error) {
+	data, _, err := dir.ReadFile("postmaster.pid", 4096)
+	if err != nil {
+		return 0, err
+	}
+	first, _, _ := strings.Cut(string(data), "\n")
+	pid, err := strconv.Atoi(strings.TrimSpace(first))
+	if err != nil {
+		return 0, nil
+	}
+	return max(pid, -pid), nil
+}
+
+// serverDirectories are the directories a postgres command line names: -D and data_directory, in
+// every form PostgreSQL reads.
+func serverDirectories(args []string) []string {
+	var named []string
+	for i, arg := range args {
+		if rest, ok := strings.CutPrefix(arg, "-D"); ok {
+			if rest == "" && i+1 < len(args) {
+				rest = args[i+1]
+			}
+			named = append(named, rest)
+			continue
+		}
+		for _, form := range []string{"--", "-c", ""} {
+			rest, ok := strings.CutPrefix(arg, form)
+			if name, value, set := strings.Cut(rest, "="); ok && set &&
+				strings.ReplaceAll(strings.ToLower(name), "-", "_") == "data_directory" {
+				named = append(named, value)
+				break
+			}
+		}
+	}
+	return named
+}
+
+// sameDirectory reports whether name is path, also through a symlink. A relative name or one that
+// cannot be found from here says nothing (the helper has its own /tmp and sees no /home).
+func sameDirectory(name, path string) (bool, error) {
+	if !filepath.IsAbs(name) {
+		return false, nil
+	}
+	if filepath.Clean(name) == path {
+		return true, nil
+	}
+	other, err := os.Stat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	own, err := os.Stat(path)
+	return err == nil && os.SameFile(own, other), err
+}
+
+// lockedBy reports whether the data directory name carries pid in its own postmaster.pid.
+func lockedBy(name string, pid int) bool {
+	if !filepath.IsAbs(name) {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return false
+	}
+	dir, err := fsafe.OpenDir(real)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	own, err := lockFilePid(dir)
+	return err == nil && own == pid
+}
+
+// pgCtlNotRunning is the exit code of `pg_ctl status` for a directory without a server.
+const pgCtlNotRunning = 3
+
 // stopScratch stops a scratch cluster that still runs (pg_ctl as the
 // directory's owner: fast, then immediate). It reports whether it ran.
 func (h *Helper) stopScratch(ctx context.Context, root *fsafe.Dir, runID, path string, info fsafe.Info) (bool, *Refusal) {
@@ -1218,8 +1374,24 @@ func (h *Helper) stopScratch(ctx context.Context, root *fsafe.Dir, runID, path s
 	}
 	defer dir.Close()
 	pid, err := dir.Lstat("postmaster.pid")
-	if err != nil || pid.Kind != fsafe.KindFile {
+	if err != nil {
+		return false, refuse(CodeFailed, "the scratch directory cannot be read; nothing was removed")
+	}
+	if pid.Kind != fsafe.KindFile {
 		return false, nil
+	}
+	// pg_ctl trusts the number in the file. After a reboot or a kill it can be another process's
+	// by now, even the running cluster's, and pg_ctl would stop that one.
+	serves, err := h.servesDirectory(dir, path, info.UID)
+	if err != nil {
+		return false, refuse(CodeFailed, "the process in the scratch directory's postmaster.pid may be a server on it; nothing was removed")
+	}
+	if !serves {
+		return false, nil
+	}
+	if info.UID == 0 {
+		// PostgreSQL's programs never run as root, and no server starts on a directory of root's.
+		return false, refuse(CodeFailed, "the scratch directory belongs to root, yet a server uses it; nothing was removed")
 	}
 	version, _, err := dir.ReadFile("PG_VERSION", 16)
 	major, convErr := strconv.Atoi(strings.TrimSpace(string(version)))
@@ -1234,18 +1406,19 @@ func (h *Helper) stopScratch(ctx context.Context, root *fsafe.Dir, runID, path s
 		out, err := h.sup().runAs(ctx, execSpec{UID: info.UID, GID: info.GID, Path: pgCtl, Args: args, Timeout: 2 * time.Minute})
 		return out.ExitCode, err
 	}
-	// pg_ctl status: 0 running, 3 not running.
+	// pg_ctl status: 0 running, 3 not running. Any other answer (it did not start, it cannot read
+	// the directory) says nothing about the server, and the process was just seen to be this copy's.
 	code, err := ctl("status", "-D", path)
-	if err != nil {
+	if err != nil || (code != 0 && code != pgCtlNotRunning) {
 		return false, refuse(CodeFailed, "the scratch cluster's state cannot be read; nothing was removed")
 	}
-	if code != 0 {
+	if code == pgCtlNotRunning {
 		return false, nil
 	}
 	if code, err = ctl("stop", "-D", path, "-m", "fast", "-w", "-t", "60"); err != nil || code != 0 {
 		_, _ = ctl("stop", "-D", path, "-m", "immediate", "-w", "-t", "30")
 	}
-	if code, err = ctl("status", "-D", path); err != nil || code == 0 {
+	if code, err = ctl("status", "-D", path); err != nil || code != pgCtlNotRunning {
 		return true, refuse(CodeFailed, "the scratch cluster could not be stopped; nothing was removed")
 	}
 	return true, nil

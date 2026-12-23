@@ -73,7 +73,9 @@ finding.
 
 ExponetDB does not need a declarative target schema to detect structural drift:
 every applied migration records `fingerprint_after`, and the canonical document
-for it is stored. **The last recorded document is the expected state.** If the
+for it is stored. **The state the last verified migration left is the expected
+state** (§7: the recorded baseline, carried forward through the verified
+migrations after it). If the
 current fingerprint differs and no ExponetDB operation explains it, something
 changed out of band. The diff of the two documents names the objects and
 attributes.
@@ -212,7 +214,7 @@ scope (counted as `unmanaged`).
 
 **[DECIDED]** (Wave 4, `packages/diagnostics`; order §137 to §142) Until the
 migration engine exists (Wave 6), the expected schema of a target is its
-latest **baseline**: the registration snapshot (taken by `target.register`
+latest **baseline** (since 2026-12-22 only its start, see below): the registration snapshot (taken by `target.register`
 after the identity read-back, stored as the baseline only when it is
 complete) or an accepted drift (`drift.accept`, Wave 8, §5). The provenance is
 recorded (`reason`, operation). Wave 6 supersedes it with the last verified
@@ -241,7 +243,8 @@ passed (or a rollback's), the worker takes a snapshot with the project's
 managed scope and, when it is complete and has exactly the fingerprint the
 verification saw (the last migration's `fingerprint_after`, or the
 rollback's verified fingerprint), stores it and records it as the target's
-baseline (reason `migration`). A drift check compares with that baseline, so
+baseline (reason `migration`). A drift check compares with that baseline (since
+2026-12-22 carried forward, below), so
 ExponetDB's own migrations are never drift and a change outside them is. A
 snapshot that differs or is incomplete is not adopted: the earlier baseline
 stays and the next check reports the difference; the operation's outcome
@@ -262,7 +265,8 @@ reports the migration's own change with the rest. Before this, the next
 verified migration recorded the live schema, out-of-band `GRANT ... TO
 PUBLIC` included, as expected: the critical finding was resolved `cleared`
 with nothing accepted. A baseline that adopts a schema as it is (the legacy
-import, `baseline:<slug>`) names no starting fingerprint and is unchanged.
+import, `baseline:<slug>`) names no starting fingerprint and is unchanged,
+except after an interrupted migration without proof (2026-12-22, below).
 Proven by `packages/diagnostics/test/diagnostics.int.test.ts` ("the expected
 schema after a verified migration") and
 `packages/migrations-engine/test/recovery.int.test.ts` (the kinds pass it).
@@ -276,7 +280,7 @@ verification saw becomes the target's baseline (reason `migration`, the
 operation that verified it). **[OBSERVED]** Before this change the baseline
 kind never recorded one, so every migration applied between the
 registration and the import analysis stayed a drift finding although the
-import reviewed it (348 open findings, 17 critical, on `reos-db-01`). Once a
+import reviewed it (348 open findings, 17 critical, on `db-01`). Once a
 baseline's verification passes, the next drift check compares with the
 reviewed schema and those findings resolve `cleared`, by that check. The
 operation that explains them is the one the new baseline names
@@ -288,6 +292,131 @@ a baseline verification that passes (through the chain of those verified
 migrations) records the end of that chain, the newest verified schema, so
 the reference never moves back to an older state; it catches up a
 migration verified later through `migration.verify`, which records none.
+
+**[DECIDED]** (2026-12-22, `packages/diagnostics/src/expected-schema.ts`) The
+expected schema follows the verified migrations. A migration whose verification
+failed records no baseline, and neither does the `migration.verify` that
+corrects it later. Until this change the baseline then stood still for good:
+each later migration started from a schema that was not the baseline, was
+refused as `drift_open`, and added its own objects to the findings.
+
+- The expected schema is the baseline, carried forward through the ledger
+  mirror: over each migration applied after it that is ExponetDB's own, that
+  passed its verification (a later failure is about the schema of that day, not
+  about the one the migration left), that was not changed around while it was
+  interrupted (below), and whose
+  `fingerprint_before` is exactly the
+  schema reached so far. It ends at the first migration that does not fit. A
+  rolled back migration is passed over; if the rollback did not bring the
+  schema back, the next migration does not fit.
+- **A change made outside before, between or after operations is not adopted.**
+  Before the first or between two of them it breaks the chain, because the next
+  migration did not start where the one before ended; after the last one the
+  current schema is not the end of the chain. The target then stays `drifted`
+  until a person accepts the drift or undoes the change. Undoing a verified
+  migration by hand is such a change, also when the next migration starts from the schema before it.
+- **One change made outside is one deviation**, however many migrations follow.
+  Behind a gap the expected schema moves on object by object: of each later
+  run of verified migrations without a gap, the check compares the schema it
+  started from with the one it left. An object the run changed becomes
+  expected in its new form if the run found it exactly as expected; of an
+  object somebody had changed before, only the attributes that were still as
+  expected move on, so it stays a deviation, whatever the run did to it.
+  Undoing what one of these migrations changed is a deviation as well, also when the
+  schema is then the recorded baseline again.
+- When the change made outside is undone, the target is `clean`, and the next
+  verified migration records a baseline, which closes the gap. That does not
+  hold where the two depend on each other: when a migration changed the very
+  attribute of an object, or an object as a whole, that was changed outside
+  before, nobody can
+  say what it would have left otherwise (all grants of an object are one
+  attribute). Such an object stays a deviation, or `expected_schema_unknown`
+  when it does not differ, until a person accepts it. So does a column that was
+  added behind a column added by hand: it keeps the later position, and
+  positions are structure.
+- **Renames.** The schemas know objects by name. When a migration changed or
+  removed an object that was changed outside, and the same run left another of
+  its class (table, column, index, …) new or changed and not as expected, or
+  removed the object while another looks exactly like it, the two may be one object
+  under a new name. The schema is then not known (`expected_schema_unknown`)
+  until a person accepts it. This is asked on purpose without looking at names or
+  definitions, so it is sometimes said without need. An object the run removed
+  without such another one is settled. Not known either is what a
+  migration created or granted something on while default privileges for its
+  schema, or for all schemas, were changed outside.
+- **Known limit [PLANNED].** What a migration copied or derived from a change
+  made outside is taken as the migration's own (`CREATE TABLE … (LIKE …)`, a
+  partition of a table with a column added by hand), and so is what was missing:
+  a table that had lost a part by hand, was archived under a new name and made
+  anew with that part, shows no deviation any more. The statements of a bundle
+  would tell; the schemas before and after it do not. The same goes for an index,
+  constraint, trigger or rule renamed onto the name of one that a migration
+  dropped and that had the definition the change made outside gave it.
+- The worker stores the schema an operation starts from when no snapshot saw it
+  before. Where one of the documents a run needs is missing, or was taken in
+  another scope or version, beyond 20 runs, and after an interrupted migration
+  that was resumed and verified without proof, the expected schema is not known
+  completely: the objects of those migrations are listed as drift too and no
+  finding is resolved. The check then has the finding `expected_schema_unknown`
+  next to those it can name, and is never `clean`: something
+  could be missing. It ends when the schema is known again or a person accepts
+  it.
+  `baselineFingerprint` of a check stays the state of the chain it started
+  from; the schema carried past a gap is not stored and has no fingerprint.
+- A migration that finishes during a check is compared as the snapshot saw it;
+  when the snapshot shows none of the new states, it is taken once more.
+- **A resumed migration** is adopted only when nothing changed while it stood
+  still: the worker stores a snapshot when a migration stops part-way, and the
+  partial schema the resume starts from must be that one. Without the snapshot,
+  or when an earlier resume of it had started, the target stays `drifted`
+  until a person accepts it; the re-verification of a legacy import
+  (`baseline:<slug>`) does not adopt it either. Before this, everything done by hand between the
+  interruption and the resume was adopted with it.
+- **A migration that never passed its verification** was never expected. If
+  somebody removes its objects by hand, the schema is back where it was
+  expected, so drift detection has nothing to report; the migration status keeps
+  showing it as applied and not verified.
+- **Known limit [PLANNED].** A change another session commits *while* an operation
+  runs is not told apart from the operation's own: the ledger records the
+  schema of the whole database after each migration, and the start of a later
+  migration of the same operation is taken from the one before it. This was so
+  before this change as well.
+- **Known limit [PLANNED].** A migration that finds its change already made by
+  hand (`CREATE INDEX IF NOT EXISTS` after the same index was created by hand,
+  `DROP … IF EXISTS`) changes nothing, so the schemas before and after it do not
+  show that it wanted the object as it is. The object stays a deviation. Accept
+  it: undoing it by hand instead ends the finding, although the migration's
+  object is then missing. This was so before this change as well; closing it
+  takes the objects a bundle's statements name.
+- "Applied after the baseline" is judged by the operation: a baseline that a
+  migration operation recorded stands right behind the migration that left it;
+  behind any other (registration, `drift.accept`) come the migrations whose
+  operation started running after it was recorded. An accepted drift is
+  therefore never undone by replaying older migrations.
+- The check computes this on each run and stores no baseline (`serve` runs
+  checks too and may not write one). `baselineFingerprint` of a check is the
+  state of the chain it started from. Findings that are explained this way resolve
+  `cleared`; findings a person accepted keep their resolution `accepted`.
+- The next verified migration records a baseline again when the chain ends at
+  the schema it left, or when it started at the end of the chain (a rollback);
+  behind a gap, when the schema is exactly what all verified migrations led to.
+  Otherwise the outcome is `drift_open` as in TC-006.
+- To name objects the document of the expected schema is needed. The worker
+  therefore stores the snapshot after a migration also when its verification
+  did not pass or its baseline is refused. When the last states of the chain
+  have no stored document, a target that is not at the end of the chain is compared
+  with the newest one that has (with `expected_schema_unknown` as above). An ordinary case is a plan whose
+  first migration passed and whose second did not: only the second one's schema
+  is stored, and until it is corrected the first one's objects are listed as well.
+  A target whose schema equals the end of the chain needs no document
+  and is `clean`, when nothing lies behind a gap and nothing is unknown.
+
+Proven by `packages/diagnostics/test/expected-schema.test.ts` (the rule) and
+`packages/migrations-engine/test/expected-schema.int.test.ts` (the real engine
+and store: a corrected verification, a change by hand before, between and after
+migrations and during an interruption, a migration undone by hand, a rollback, an
+accepted drift, 6,000 findings ended by one check).
+
 - Each drifted object is one finding (`object_added`, `object_removed`,
   `object_changed`), deduplicated by kind, code and object (`C:<code>:<class>:`
   SHA-256 of the canonical key): seen again it is the same row, written again

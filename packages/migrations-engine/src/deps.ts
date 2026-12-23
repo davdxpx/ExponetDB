@@ -39,6 +39,23 @@ export interface ExpectedSchema {
      * replaced when the target's was another (the schema had drifted, TC-006).
      */
     readonly preFingerprint?: string
+    /**
+     * The operation resumed an interrupted migration. Its start says nothing about the time the
+     * migration stood still, so the store decides from the snapshot taken at the interruption.
+     */
+    readonly resumed?: boolean
+  }): Promise<unknown>
+  /**
+   * Keeps the schema an operation started from, or left without a passed verification: the
+   * documents a later drift check tells its changes from others by, and the evidence a resume is
+   * judged by. Never changes what is expected.
+   */
+  observe?(input: {
+    readonly targetId: string
+    readonly generation: number
+    readonly operationId: string
+    /** The schema the plan or the ledger recorded; undefined for a migration that stopped part-way. */
+    readonly fingerprint?: string
   }): Promise<unknown>
 }
 

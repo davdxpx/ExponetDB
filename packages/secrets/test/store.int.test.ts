@@ -1,4 +1,9 @@
-import type { ControlStore, ControlStoreRole } from '@exponetdb/control-store'
+import {
+  type ControlStore,
+  type ControlStoreRole,
+  type Queryable,
+  rowsOf,
+} from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { expectOk, parseId, type SecretId, systemClock } from '@exponetdb/kernel'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -8,6 +13,7 @@ import {
   createSecret,
   type Keyring,
   keyringStatus,
+  openEverySecret,
   parseKeyring,
   readSecret,
   registerActiveKey,
@@ -344,6 +350,9 @@ describe('master key rotation (secrets.md §3)', () => {
     const referencedByK1 = before.references.get('k1') ?? 0
     expect(referencedByK1).toBeGreaterThan(5)
     expect(before.removable).toEqual([])
+    // A key that was never active waits for its activation: not a leftover.
+    const added = keyring({ keyId: 'k1', n: 0x11 }, { keyId: 'k9', n: 0x99 })
+    expect((await keyringStatus(as('exdb_worker'), added)).removable).toEqual([])
     expect((await keyringStatus(as('exdb_worker'), K2_ONLY)).missing).toEqual(['k1'])
 
     // Two workers re-wrap concurrently in small batches; SKIP LOCKED splits
@@ -385,6 +394,51 @@ describe('master key rotation (secrets.md §3)', () => {
     expect(
       (await readSecret(as('exdb_worker'), K2_ONLY, { secretId, consumer: 'worker' })).length,
     ).toBeGreaterThan(0)
+  })
+})
+
+describe('opening every secret of a restored copy', () => {
+  const K2 = keyring({ keyId: 'k2', n: 0x22 }, { keyId: 'k1', n: 0x11 })
+  const K1_ONLY = keyring({ keyId: 'k1', n: 0x11 })
+
+  it('opens all consumers with the right keyring, and names secret and key for each it cannot', async () => {
+    await db.asSuperuser(async (c) => {
+      const q: Queryable = {
+        query: async (_queryClass, sql, params = []) => {
+          const result = await c.query(sql, [...params])
+          return { rows: rowsOf(result.rows), rowCount: result.rowCount ?? 0 }
+        },
+      }
+      const { rows } = await c.query('SELECT count(*)::int AS n FROM secrets.secret_versions')
+      const opened = await openEverySecret(q, K2)
+      expect(opened.versions).toBe(rows[0]?.n)
+      expect(opened.versions).toBeGreaterThan(3)
+      // Only the row whose data key the substitution test replaced: it never moved to the new key.
+      expect(opened.unreadable).toMatchObject([{ keyId: 'k1', reason: 'secret_decrypt_failed' }])
+      const before = opened.unreadable.map((s) => s.secretId)
+      const refused = await openEverySecret(q, K1_ONLY)
+      expect(refused.unreadable).toHaveLength(refused.versions)
+      expect(refused.unreadable).toContainEqual({
+        secretId: expect.stringMatching(/^sec_/),
+        version: 1,
+        keyId: 'k2',
+        reason: 'secret_key_unavailable',
+        purpose: 'test.worker',
+      })
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        `UPDATE secrets.secret_blobs_worker SET ciphertext = set_byte(ciphertext, 0, get_byte(ciphertext, 0) # 1)
+          WHERE ctid = (SELECT min(ctid) FROM secrets.secret_blobs_worker WHERE secret_id <> ALL ($1::text[]))`,
+        [before],
+      )
+      const damaged = await openEverySecret(q, K2)
+      expect(damaged.unreadable.map((s) => s.reason)).toEqual([
+        'secret_decrypt_failed',
+        'secret_decrypt_failed',
+      ])
+      await c.query('ROLLBACK')
+    })
   })
 })
 

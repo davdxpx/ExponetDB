@@ -158,7 +158,7 @@ exit codes are in [`README.md`](./README.md).
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
 | [`session cancel`](#session-cancel) | remote | mutation | Cancel a session’s running query (inline, low): only while the same backend runs the same query. |
 | [`session terminate`](#session-terminate) | remote | plan | Plan terminating a session, bound to its pid and backend start; the condition is re-checked when it is terminated. |
-| [`backup overview`](#backup-overview) | remote | read | Backup protection of every cluster you may read: state, measured RPO, last verified backup and drills. |
+| [`backup overview`](#backup-overview) | remote | read | Backup protection of every cluster you may read: state, measured RPO, last physical backup checked and drills. |
 | [`backup list`](#backup-list) | remote | read | A cluster’s backups from the catalog mirror, with its protection, repositories and WAL coverage. |
 | [`backup repositories`](#backup-repositories) | remote | read | The backup repositories of a cluster: ownership, lock capability, engine advisory and reconciliation. |
 | [`backup policy show`](#backup-policy-show) | remote | read | The active backup policy of a cluster: schedules, retention, objectives, drill cadence. |
@@ -934,9 +934,10 @@ Runs: against the server; effect: plan; action: `target.register.plan`; scopes: 
 
 | Argument or flag | Meaning |
 |---|---|
-| `--project <prj_…>` | The project. Required unless --file is given. |
-| `--environment <env_…>` | The environment. Required unless --file is given. |
-| `--database <dbs_…>` | The registered database. Required unless --file is given. |
+| `--project <project>` | A project id (prj_…) or path (product/project). Required unless --file is given. |
+| `--environment <env>` | An environment of the project's product (id or slug). Required unless --file is given. |
+| `--database <database>` | The registered database: its id (dbs_…), or its name with --cluster. Required unless --file is given. |
+| `--cluster <cls_…>` | The cluster of a --database given by name. |
 | `--mode <managed\|observed>` | observed: needs the observer credential only, writes nothing to the database and never activates (ADR-0039). Default managed. |
 | `--file <path>` | The request as a JSON or YAML file (checked against the contract). |
 | `--apply` | Apply the plan at once and wait until applied and verified. |
@@ -1161,8 +1162,8 @@ Runs: against the server; effect: read; action: `cluster.bootstrap_sql.get`; sco
 | `cluster` (required) | A cluster id. |
 | `--file <path>` | A new file to write (0600). |
 | `--database <names>` | Databases of the cluster not registered yet. |
-| `--project <prj_…>` | A project whose targets will be placed here: its execution roles too (needs migrations.read on it). |
-| `--environment <env_…>` | Only this environment of --project. |
+| `--project <project>` | A project (id or product/project) whose targets will be placed here: its execution roles too (needs migrations.read on it). |
+| `--environment <env>` | Only this environment (id or slug) of --project. |
 | `--ledger <supabase,drizzle,applied_migrations>` | Legacy ledgers the observer may read during an import. |
 | `--roles <all\|observer>` | observer: only the observer role, for an observed target on a hosted provider whose administrator is not a superuser (ADR-0039). |
 
@@ -2868,7 +2869,7 @@ Runs: against the server; effect: plan; action: `connections.terminate.plan`; sc
 
 ### backup overview
 
-Backup protection of every cluster you may read: state, measured RPO, last verified backup and drills.
+Backup protection of every cluster you may read: state, measured RPO, last physical backup checked and drills.
 
 Computed by the server from the catalog mirror. The counts cover every cluster you may read; the table is a page (--limit, --all, --cursor).
 

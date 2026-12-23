@@ -75,8 +75,7 @@ export async function exportSinks(q: Queryable): Promise<ExportSinkRead[]> {
     'audit.status.sinks',
     `SELECT x.sink, max(x.checkpoint_seq) AS last_seq, max(x.exported_at) AS last_at,
             (SELECT count(*) FROM audit.audit_chain_checkpoints c
-              WHERE NOT EXISTS (SELECT 1 FROM audit.checkpoint_exports y
-                                 WHERE y.checkpoint_seq = c.seq AND y.sink = x.sink)) AS pending
+              WHERE c.seq > max(x.checkpoint_seq)) AS pending
        FROM audit.checkpoint_exports x
       GROUP BY x.sink
       ORDER BY max(x.exported_at) DESC, x.sink

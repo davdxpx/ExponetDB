@@ -210,7 +210,7 @@ holds the rules. What was built:
 ### U7. Supabase sources
 
 The pinned commit `8b9af568` was **not** in the local clone when this review started
-(`/home/david/Development/AttachmentRepos/Supabase` is 182 commits behind it;
+(`/home/dev/Development/AttachmentRepos/Supabase` is 182 commits behind it;
 `git fetch origin 8b9af5686750909eb594a4d5ff79e9217d07741a` brings it); the
 audit read the files at the pin through the GitHub API. No `apps/studio` file
 of ConnectSheet, ConnectButton, ProjectHome, OrganizationCard or the layouts is
@@ -288,7 +288,7 @@ outside Wave 9's domains.
 - **Merge order**: either order works; merging Wave 9 Part B first lets the
   backup slot and the backup port be wired in the second PR.
 
-### U10. Tests and checks (exact, on `/home/david` WSL2, Docker PostgreSQL 17.11)
+### U10. Tests and checks (exact, on `/home/dev` WSL2, Docker PostgreSQL 17.11)
 
 Final runs after the review fixes (U13), on the branch head before this
 document's last commit; earlier runs of the same suites are superseded.
@@ -453,7 +453,7 @@ closed by this session.
 |---|---|---|
 | OD-4-storage (provider choice for L1/L3) | **OPEN — BLOCKS G9 FULL ACCEPTANCE** | the owner's decision after the W9-03 experiments |
 | Lock proven on a real bucket (T-S3-1 to T-S3-6) | **NOT PROVEN** | the owner's run on disposable buckets; until then every repository shows `lock_not_proven` |
-| Real systemd run supervision (T-NODE-1, T-NODE-2) | **NOT PROVEN** | the owner's run on a disposable host (never `reos-db-01` before the evidence) |
+| Real systemd run supervision (T-NODE-1, T-NODE-2) | **NOT PROVEN** | the owner's run on a disposable host (never `db-01` before the evidence) |
 | Offline restore without ExponetDB (T-C35-1) | **NOT PROVEN** | the owner's drill from the generated runbook, Control Plane stopped |
 | A passed drill per repository | **NOT EXECUTED** | a drill on a disposable cluster with activation `scratch` |
 | OD-8 legal review | **EXTERNAL LEGAL REVIEW, NOT PROVEN** | outside counsel; this repository gives no legal advice |
@@ -609,7 +609,7 @@ each stays until its condition is met or the owner decides.
 | R-NODE-4 | the scratch postmaster of a drill or recovery keeps network access: `restore_command` must reach the repository; logical replication, background workers, preload libraries and WAL senders are off (C-2), but a restored function a check session calls could still connect out | `PrivateNetwork=` would cut off the archive | a pinned-egress unit (with R-NODE-3) or WAL staged locally before start |
 | R-BKP-6 | B-3 narrowed: a full backup that finishes between pgBackRest's dry run and the expiry can still remove a label the Control Plane asked to keep; the run then fails and names it | pgBackRest has no keep-label option and no lock that spans both commands | an engine option, or expiry only while the host's own timers are stopped |
 | R-BKP-7 | a truncated listing marks no entry `missing_in_engine`; it only makes the reconciliation stale (A-5) | marking inside the listed window needs an ordered, complete page from the node | a paged `backup.list`: **resolved** (2026-12-22) by `backup.list@2`, read page by page; an incomplete read names its reason |
-| R-BKP-8 | logical backups (restic, pg_dump) cannot be verified: `backup.verify` refuses them (A-7/B-7), so they never reach `verified_backup` | restic cannot check one snapshot's data | a snapshot-scoped check or a restore-and-list verification |
+| R-BKP-8 | **closed in code 2026-12-22, not run on a real host:** logical backups are verified by `backup.verify@2`, one whole snapshot; a passed one still counts for no protection claim | nothing has restored it | a drill that restores and counts a logical backup |
 | R-BKP-10 | every page of a `backup.list` is kept in `nodes.jobs` and `nodes.observations`, which are never pruned: a repository with thousands of WAL gaps adds several hundred KB per refresh | observations are append-only evidence | a retention for reads whose content the mirror holds |
 | R-BKP-11 | a refresh that read its list before a backup run finished can mark that new backup `missing_in_engine` until the next refresh (5 minutes); it only ever shows less protection | refreshes take no lock per repository | an order of reads per repository |
 | R-BKP-12 | the run row of a `backup.run` or `backup.verify` whose operation was force-released stays `unknown` and refuses later runs (`run_active`); a run whose list could not be read afterwards cannot be verified again | force-release changes the operation only; `backup.run` is no verification-retry kind | **resolved** (2026-12-22): the row of an operation that is over ends as `lost`, and `backup.run` can be verified again |
@@ -837,7 +837,7 @@ finding is wrong. Owner decisions are in [`open-decisions.md`](../00-product/ope
 | D0-01 a production verify that closes a stuck operation | IMPLEMENTED (rule `migration.verify-supersedes-production`), TESTED LOCALLY | `packages/policy/test/migration-rules.test.ts` | [policy-engine.md](../02-control-plane/policy-engine.md) |
 | VC-008 one blocked operation starves every younger one | IMPLEMENTED, TESTED LOCALLY on PostgreSQL 17 (red before: the younger operation was never claimed) | `driver.int.test.ts` | [operations-engine.md §4.2](../02-control-plane/operations-engine.md#42-workers-and-leases) |
 | VC-057 an approval after the plan expired started the change (OD-64) | IMPLEMENTED (four-hour window, `APPROVAL_EXPIRED`, worker task `operations.approvals_expire`), TESTED LOCALLY; OD-64 decided under the delegation | `packages/auth/test/access.int.test.ts`, `driver.int.test.ts` | [operations-engine.md §3.3](../02-control-plane/operations-engine.md#33-expiry) |
-| VC-058 (and VC-007) an unknown outcome is never reconciled again | IMPLEMENTED (a reconcile again after a wait; five minutes at first, 30 seconds for migrations since 2026-12-22), TESTED LOCALLY on PostgreSQL 17 with synthetic kinds; NOT EXECUTED: the stack reproduction `F-matrix.sh cell tx incommit pg_immediate` | `driver.int.test.ts` | [operations-engine.md §4.2](../02-control-plane/operations-engine.md#42-workers-and-leases) |
+| VC-058 (and VC-007) an unknown outcome is never reconciled again | IMPLEMENTED (a reconcile again after a wait; five minutes at first, 30 seconds for `migration.apply`, `resume` and `baseline` since 2026-12-22), TESTED LOCALLY on PostgreSQL 17 with synthetic kinds; NOT EXECUTED: the stack reproduction `F-matrix.sh cell tx incommit pg_immediate` | `driver.int.test.ts` | [operations-engine.md §4.2](../02-control-plane/operations-engine.md#42-workers-and-leases) |
 | VC-064 an old worker keeps claiming after the schema moved ahead | IMPLEMENTED, TESTED LOCALLY; NOT EXECUTED: `C/upgrade/scripts/91-inflight-across-migrate.sh` on a stack | `apps/server/test/operations-loop.test.ts` | [operations-engine.md §4.2](../02-control-plane/operations-engine.md#42-workers-and-leases) |
 
 ### VC-1c. Group C: backup and restore truth (branch `fix/verification-campaign-group-c`, stacked on group B)

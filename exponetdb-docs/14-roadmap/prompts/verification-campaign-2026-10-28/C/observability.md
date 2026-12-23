@@ -1,6 +1,6 @@
 # C1 / observability: what an operator can see at 3 a.m.
 
-Block C, static part (tester C1). Tree `T` = `/home/david/Development/ExponetDB-verify` at `d51da5d0`.
+Block C, static part (tester C1). Tree `T` = `/home/dev/Development/ExponetDB-verify` at `d51da5d0`.
 Everything below is **STATIC** (read from code and documents, no server was run) unless it says
 "ran". Paths are relative to `T`. Findings are referenced as **C1-n** and written out in
 `../F/findings-C1.md` (or in the lead's copy of the final message).

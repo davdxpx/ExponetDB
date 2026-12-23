@@ -22,6 +22,12 @@
 # hashes, and a pull request's cache is never visible to main (GitHub scopes
 # caches by branch). Go modules are not cached (the agent has no
 # dependencies); Docker images are pinned by digest and pulled.
+#
+# Downloads: the steps that fetch an action, a tool, a package or a test server have a short limit
+# of their own, so a slow mirror or registry costs minutes and not the job's whole time. Installs
+# go through tooling/ci/download.sh, which tries once more after a try ran out of time; that hides
+# no test result. What a build or a test fetches itself, for example the base images of the image
+# build, has the job's limit only.
 name: ci
 
 on:
@@ -44,6 +50,9 @@ concurrency:
 env:
   TURBO_TELEMETRY_DISABLED: '1'
   DO_NOT_TRACK: '1'
+  # actions/cache: a restore whose segment (128 MiB) stalls for two minutes is a cache miss, before
+  # the step's limit would end the job.
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
 
 jobs:
   changes:
@@ -55,11 +64,13 @@ jobs:
       agent: ${{ steps.classify.outputs.agent }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
           fetch-depth: 0
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
         with:
           bun-version: 1.4.4
 
@@ -77,20 +88,24 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        timeout-minutes: 5
         with:
           go-version-file: agent/node/go.mod
           cache: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
         with:
           bun-version: 1.4.4
 
       # Pinned like govulncheck below; checks every workflow's syntax, expressions and shell.
       - name: actionlint
+        timeout-minutes: 5
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -color
 
       - name: labels.yml
@@ -102,27 +117,31 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
           # Full history: the golden history guard reads the base commit.
           fetch-depth: 0
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
         with:
           bun-version: 1.4.4
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        timeout-minutes: 5
         with:
           node-version: 24.22.1
 
       # Download cache only; --frozen-lockfile verifies every package (see the header).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install (lockfile must be current)
-        run: bun install --frozen-lockfile
+        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
 
       - name: Lint and format (Biome)
         run: bunx biome ci .
@@ -214,32 +233,36 @@ jobs:
             run: bun run test --filter='!@exponetdb/web'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
           # Full history: tests of the tooling read earlier commits.
           fetch-depth: 0
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
         with:
           bun-version: 1.4.4
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        timeout-minutes: 5
         with:
           node-version: 24.22.1
 
       # Download cache only; --frozen-lockfile verifies every package (see the header).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install (lockfile must be current)
-        run: bun install --frozen-lockfile
+        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
 
       # Wave 8: the token contrast sweep measures colors in real Chromium.
       - name: Install Chromium for the pinned Playwright
         if: matrix.chromium
-        run: node apps/server/node_modules/playwright-core/cli.js install --with-deps chromium
+        run: bash tooling/ci/install-chromium.sh
 
       - name: Unit, contract, golden and generator tests
         run: ${{ matrix.run }}
@@ -276,22 +299,26 @@ jobs:
             filter: --filter=!@exponetdb/server --filter=!@exponetdb/migrations-engine
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
           # Full history: the packed CLI test reads main's previous token store.
           fetch-depth: 0
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
         with:
           bun-version: 1.4.4
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        timeout-minutes: 5
         with:
           node-version: 24.22.1
 
       # Wave 5: the agent end-to-end test builds the real Go agent (with the
       # e2e test seams only) and runs it against the gateway and worker roles.
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        timeout-minutes: 5
         with:
           go-version-file: agent/node/go.mod
           cache: false
@@ -299,6 +326,7 @@ jobs:
       # A disposable server with a password generated for this run only. Real
       # PostgreSQL, never an emulation (P-2); the image is pinned by digest.
       - name: Start PostgreSQL 17
+        timeout-minutes: 5
         run: |
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
@@ -323,6 +351,7 @@ jobs:
       # checkpoint export contract, with a root key generated for this run
       # only. It proves the protocol, not a real off-host store.
       - name: Start an S3-compatible test server
+        timeout-minutes: 5
         run: |
           secret="$(openssl rand -hex 24)"
           echo "::add-mask::$secret"
@@ -345,6 +374,7 @@ jobs:
       # a CA generated for this run, and one server without TLS for the
       # plaintext-refusal tests. Images pinned by digest in the script.
       - name: Start the managed-target servers (PostgreSQL 16, 17, 18 with TLS)
+        timeout-minutes: 5
         run: |
           out="$RUNNER_TEMP/exdb-targets"
           bash tooling/dev/targets.sh "$out"
@@ -352,12 +382,13 @@ jobs:
 
       # Download cache only; --frozen-lockfile verifies every package (see the header).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install (lockfile must be current)
-        run: bun install --frozen-lockfile
+        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
 
       - name: Integration tests against PostgreSQL 17 and the managed-target matrix
         env:
@@ -389,18 +420,22 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
         with:
           bun-version: 1.4.4
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        timeout-minutes: 5
         with:
           node-version: 24.22.1
 
       - name: Start PostgreSQL 17
+        timeout-minutes: 5
         run: |
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
@@ -423,6 +458,7 @@ jobs:
       # Wave 7: the approval round from MCP runs against real managed targets
       # (the same pinned servers as the integration job).
       - name: Start the managed-target servers (PostgreSQL 16, 17, 18 with TLS)
+        timeout-minutes: 5
         run: |
           out="$RUNNER_TEMP/exdb-targets"
           bash tooling/dev/targets.sh "$out"
@@ -430,17 +466,18 @@ jobs:
 
       # Download cache only; --frozen-lockfile verifies every package (see the header).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install (lockfile must be current)
-        run: bun install --frozen-lockfile
+        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
 
       # The Chromium build that belongs to the pinned playwright-core
       # (apps/server devDependency), from the Playwright download service.
       - name: Install Chromium for the pinned Playwright
-        run: node apps/server/node_modules/playwright-core/cli.js install --with-deps chromium
+        run: bash tooling/ci/install-chromium.sh
 
       - name: Build the Web App
         run: bun run --cwd apps/web build
@@ -487,6 +524,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
 
@@ -501,25 +539,31 @@ jobs:
       - name: Role-start smoke test (bootstrap, migrate, serve, worker, gateway, shutdown)
         run: bash tooling/smoke/roles.sh exponetdb:ci
 
+      - name: The Control Store is gone (its export is proven, damaged ones are refused, it comes back)
+        run: bash tooling/smoke/restore-check.sh exponetdb:ci
+
       # Order §57 and §58: the CLI's local test lab on this runner's Docker,
       # from the image just built (up, smoke runs, run lock, resume, refusal
       # of foreign containers, export, destroy).
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
         with:
           bun-version: 1.4.4
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        timeout-minutes: 5
         with:
           node-version: 24.22.1
 
       # Download cache only; --frozen-lockfile verifies every package (see the header).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install (lockfile must be current)
-        run: bun install --frozen-lockfile
+        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
 
       - name: Local test lab from the image
         run: EXDB_LAB_IMAGE=exponetdb:ci bun run --cwd apps/cli test:lab
@@ -530,7 +574,7 @@ jobs:
       # sign-in consent, role passwords, step-ups, approvals). Registry,
       # credentials, a staging migration and its production promotion.
       - name: Install Chromium for the pinned Playwright
-        run: node apps/server/node_modules/playwright-core/cli.js install --with-deps chromium
+        run: bash tooling/ci/install-chromium.sh
 
       - name: Quickstart acceptance run (installed CLI, lab, browser)
         run: |
@@ -550,25 +594,29 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
         with:
           bun-version: 1.4.4
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        timeout-minutes: 5
         with:
           node-version: 24.22.1
 
       # Download cache only; --frozen-lockfile verifies every package (see the header).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install (lockfile must be current)
-        run: bun install --frozen-lockfile
+        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
 
       - name: /mcp behind Traefik, and the stability of the stateless endpoint
         run: bun run --cwd apps/server test:lab test/traefik.lab.test.ts test/mcp-stability.lab.test.ts
@@ -584,10 +632,12 @@ jobs:
         working-directory: agent/node
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        timeout-minutes: 5
         with:
           go-version-file: agent/node/go.mod
           cache: false
@@ -625,6 +675,7 @@ jobs:
       # The Go vulnerability check of the G5 evidence: no known vulnerability
       # reachable from the agent or the helper (standard library included).
       - name: govulncheck
+        timeout-minutes: 5
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
       - name: Release build (archives, checksums, bill of materials, reproducible) and the systemd units
@@ -678,20 +729,19 @@ jobs:
         working-directory: agent/node
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        timeout-minutes: 5
         with:
           go-version-file: agent/node/go.mod
           cache: false
 
       - name: PostgreSQL 16, 17 and 18 from PGDG
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -q postgresql-16 postgresql-17 postgresql-18
+        working-directory: .
+        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-16 postgresql-17 postgresql-18
 
       # The capability tests run as root.
       - name: Disposable clusters
@@ -725,28 +775,29 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        timeout-minutes: 5
         with:
           go-version-file: agent/node/go.mod
           cache: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
         with:
           bun-version: 1.4.4
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        timeout-minutes: 5
         with:
           node-version: 24.22.1
 
       - name: PostgreSQL 17 from PGDG, pgBackRest and restic
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -q postgresql-17 pgbackrest restic
+          sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-17 pgbackrest restic
           pgbackrest version
           restic version
 
@@ -756,12 +807,13 @@ jobs:
 
       # Download cache only; --frozen-lockfile verifies every package (see the header).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install (lockfile must be current)
-        run: bun install --frozen-lockfile
+        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
 
       - name: The offline restore from the generated runbook (C-35)
         run: sudo -E env "PATH=$PATH" bun run --cwd packages/backups test:lab
@@ -798,20 +850,18 @@ jobs:
           - secrets
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        timeout-minutes: 5
         with:
           go-version-file: agent/node/go.mod
           cache: false
 
       - name: PostgreSQL 17 from PGDG
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -q postgresql-17
+        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-17
 
       - name: Disposable cluster
         run: |
@@ -819,14 +869,17 @@ jobs:
           sudo EXDB_NODE_PG_VERSIONS=17 EXDB_NODE_AGENT_USER="root exdbagent" tooling/dev/node-clusters.sh "$RUNNER_TEMP/exdb-node" | tee "$RUNNER_TEMP/clusters.env"
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
         with:
           bun-version: 1.4.4
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        timeout-minutes: 5
         with:
           node-version: 24.22.1
 
       - name: Start PostgreSQL 17 for the Control Store
+        timeout-minutes: 5
         run: |
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
@@ -844,12 +897,13 @@ jobs:
 
       # Download cache only; --frozen-lockfile verifies every package (see the header).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install (lockfile must be current)
-        run: bun install --frozen-lockfile
+        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
 
       - name: Scenario
         working-directory: apps/server

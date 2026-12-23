@@ -59,9 +59,9 @@ TargetSession (TLS verify-full, session guards, pinned settings)
 
 ## 2. Registration flows
 
-### 2.1 Agent-managed cluster (normal case for `reos-db-01`)
+### 2.1 Agent-managed cluster (normal case for `db-01`)
 
-1. Admin creates a **server** record (`reos-db-01`, provider, location).
+1. Admin creates a **server** record (`db-01`, provider, location).
 2. Admin creates an enrollment token; the node agent is installed and enrolls
    ([`../07-node-agent/enrollment.md`](../07-node-agent/enrollment.md)).
 3. The agent reports the clusters it finds (`postgres-main`, version,
@@ -287,7 +287,9 @@ the adoption is applied, node capabilities stay unavailable for it.
   cluster that became one after planning is never managed either.
 - Authorization chains come from the registry (`registryChains`): a target
   resolves to its product, project, environment and tier; a cluster or
-  server has no product chain (global bindings only) and its derived tier.
+  server has no product chain (global bindings only) and its tier
+  ([authorization.md §1](../08-auth-and-security/authorization.md)): a declared
+  `prod` counts like a production target.
   The target list applies the caller's covering bindings and a delegated
   grant's target and tier restrictions in SQL, so neither an item nor the
   cursor names a target the caller cannot see. The product and project
@@ -328,11 +330,14 @@ objects ([C-24](../00-product/constitution.md#c-24-production-is-its-own-authori
 
 - target tier = its environment's tier;
 - cluster tier = max tier of targets placed on it;
-- server and node tier = max tier of clusters on it.
+- server and node tier = max tier of clusters on it; for authorization a
+  cluster with neither a live target nor a declaration makes it `prod`.
 
 The derived tier is recomputed on every placement change and is part of the
-authorization of every cluster, server and node operation. **[OBSERVED]**
-(owner's Wave 9 order §6, 2026-10-21) `reos-db-01` runs and hosts
+authorization of every cluster, server and node operation; the declared
+tier (§4.1) counts there as well, and the stricter of the two governs
+([authorization.md §1](../08-auth-and-security/authorization.md)). **[OBSERVED]**
+(owner's Wave 9 order §6, 2026-10-21) `db-01` runs and hosts
 `reosa_staging`; **[PLANNED]** `reosa_production` moves onto the same cluster
 in Wave 11 (OD-7b), which then is `prod` tier as a whole
 ([`../01-architecture/control-plane-and-data-plane.md` §2.1](../01-architecture/control-plane-and-data-plane.md#21-v1-topology)).

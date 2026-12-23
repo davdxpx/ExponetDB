@@ -1101,6 +1101,13 @@ export function resolutionOfOperation(o: {
             'A backup repository was not read, or not completely; nothing on the host changed. failure.reason names why and failure.remediation the next step. Report both to your human.',
         }
       }
+      if (o.kind === 'backup.verify') {
+        return {
+          kind: 'ask_human',
+          reason:
+            'The backup did not pass its verification; nothing on the host changed. failure.reason names why and failure.remediation the next step. Report both to your human.',
+        }
+      }
       return o.applyOutcome === 'partially_applied' || o.errorCode === 'MIGRATION_INCOMPLETE'
         ? {
             kind: 'replan',
@@ -1114,7 +1121,14 @@ export function resolutionOfOperation(o: {
               'Applied, but verification failed; nothing is rolled back automatically. If verify.sql is wrong, store a verify revision (the same migration id and up.sql with a corrected verify.sql) and verify again (migration_verify); if the change itself is wrong, a forward fix is a new migration that depends on it. Report the failing expectations to your human.',
           }
     case 'failed':
-      if (o.applyOutcome === 'not_applied' || o.applyOutcome === 'not_started') {
+      if (o.applyOutcome === 'not_started') {
+        return {
+          kind: 'replan',
+          reason:
+            'Nothing ran and the plan is consumed. failure names the cause and what to do about it; once that is settled, plan again.',
+        }
+      }
+      if (o.applyOutcome === 'not_applied') {
         return {
           kind: 'replan',
           reason: o.kind.startsWith('migration.')
@@ -1158,7 +1172,7 @@ const SATISFY: Record<
   backup: () => ({
     satisfiedBy: 'admin',
     howToSatisfy:
-      'A verified backup newer than the required age must exist (an administrator runs and verifies it), then plan again.',
+      'A verified backup newer than the required age must exist (an administrator runs and verifies it; a logical backup does not count), then plan again.',
   }),
   maintenance_window: () => ({
     satisfiedBy: 'agent',

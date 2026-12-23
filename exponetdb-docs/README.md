@@ -6,7 +6,8 @@ never be violated. Implementation follows these documents; when code and
 documents disagree, that is a bug in one of them and is fixed in the same pull
 request.
 
-- Start here: [`00-product/constitution.md`](./00-product/constitution.md)
+- Try it: [`getting-started.md`](./getting-started.md), a first database in 20 minutes
+- Building or changing ExponetDB, start here: [`00-product/constitution.md`](./00-product/constitution.md)
 - Then: [`01-architecture/overview.md`](./01-architecture/overview.md)
 - Decisions: [`01-architecture/adr/README.md`](./01-architecture/adr/README.md)
 - Open questions: [`00-product/open-decisions.md`](./00-product/open-decisions.md)
@@ -221,6 +222,7 @@ task in order. "Must" means the implementation will be reviewed against it.
 - [`authorization.md`](./08-auth-and-security/authorization.md): RBAC, scopes, tiers, effective permission
 - [`federation.md`](./08-auth-and-security/federation.md): future `auth.exponet.cloud`
 - [`secrets.md`](./08-auth-and-security/secrets.md): envelope encryption, key management, rotation
+- [`attack-tests.md`](./08-auth-and-security/attack-tests.md): the attacks that are tried, each with its test
 - [`threat-model.md`](./08-auth-and-security/threat-model.md): trust boundaries, threats, mitigations
 - [`ai-agent-safety.md`](./08-auth-and-security/ai-agent-safety.md): safety model for AI clients
 
@@ -243,13 +245,14 @@ task in order. "Must" means the implementation will be reviewed against it.
 - [`third-party-register.md`](./11-ui/third-party-register.md): the license-compliance register of files copied into the Web App UI packages (ADR-0030)
 
 ### 12-operations
-- [`deployment.md`](./12-operations/deployment.md): V1 deployment on `reos-01` and `reos-db-01`
+- [`deployment.md`](./12-operations/deployment.md): V1 deployment on `app-01` and `db-01`
 - [`bootstrap.md`](./12-operations/bootstrap.md): from nothing to the first managed target
 - [`control-store-runbook.md`](./12-operations/control-store-runbook.md): first rollout on Coolify, Control Store backups, RB-10
 - [`node-runbook.md`](./12-operations/node-runbook.md): node agent host installation, enrollment, RB-13
 - [`backup-runbooks.md`](./12-operations/backup-runbooks.md): RB-06 WAL archive failing, RB-07 disk high, RB-08 recovery from backup
 - [`onboard-external-cluster.md`](./12-operations/onboard-external-cluster.md): an existing self-managed cluster without the agent, from `server create` to an active target (Wave 9, A8)
 - [`local-development.md`](./12-operations/local-development.md): developer environment
+- [`automatic-failover.md`](./12-operations/automatic-failover.md): why ExponetDB does not switch servers by itself, and when to look again
 - [`upgrades.md`](./12-operations/upgrades.md): upgrading ExponetDB, the agent, PostgreSQL
 - [`incident-model.md`](./12-operations/incident-model.md): runbooks and incident classes
 - [`versioning.md`](./12-operations/versioning.md): release components, version rules, the release train (bundled cuts by exponet-bot)
@@ -263,6 +266,7 @@ task in order. "Must" means the implementation will be reviewed against it.
 ### 14-roadmap
 - [`implementation-waves.md`](./14-roadmap/implementation-waves.md): waves 0 to 11
 - [`acceptance-gates.md`](./14-roadmap/acceptance-gates.md): gate catalog
+- [`fault-drills.md`](./14-roadmap/fault-drills.md): the faults drilled every night and what must be shown after each
 - [`gates/0.md`](./14-roadmap/gates/0.md): G0 gate record (accepted 2026-10-05)
 - [`gates/1.md`](./14-roadmap/gates/1.md): G1 gate record (accepted 2026-10-05)
 - [`gates/2.md`](./14-roadmap/gates/2.md): G2 gate record (accepted 2026-10-05; deployment not proven yet)

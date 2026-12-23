@@ -45,14 +45,16 @@ import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
  * - a CLI grant for nonprod only cannot declare a tier or record a
  *   database of a production cluster, and can on a cluster declared nonprod;
  * - the owner's existing untiered bindings (global) and a CLI grant for
- *   both tiers keep working: production authority.
+ *   both tiers keep working: production authority;
+ * - a cluster keeps its own tier where it is read through a node: a server is
+ *   production as soon as one of its clusters is, by a target or a declaration.
  */
 const ORIGIN = 'https://db.example.test'
 const RP_ID = 'db.example.test'
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36'
 const PASSWORD = 'tangerine fjord radiator 42'
 const CLI_REDIRECT = 'http://127.0.0.1:51234/callback'
-const CLI_SCOPES = ['targets.read', 'nodes.read', 'registry.manage']
+const CLI_SCOPES = ['targets.read', 'nodes.read', 'nodes.plan', 'registry.manage']
 const pg17 = serverFor(17)
 const slug = `tier${Date.now().toString(36)}`
 
@@ -288,12 +290,13 @@ async function cliToken(tiers: ('prod' | 'nonprod')[]): Promise<string> {
   return issued.body.access_token
 }
 
-async function cli(token: string, method: string, path: string, body?: unknown) {
+async function cli(token: string, method: string, path: string, body?: unknown, key?: string) {
   const response = await app.request(`${ORIGIN}${path}`, {
     method,
     headers: {
       authorization: `Bearer ${token}`,
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(key === undefined ? {} : { 'idempotency-key': key }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
@@ -664,5 +667,186 @@ describe('execution roles and declared exceptions over REST (ADR-0034)', () => {
       reason: 'Revoked a second time here.',
     })
     expect([again.status, again.body.details?.reason]).toEqual([409, 'exception_not_active'])
+  })
+})
+
+describe('a cluster read through the node of its server (control-plane.md §9.2)', () => {
+  const nodeId = newId('nod', Date.now())
+  const declared = newId('cls', Date.now())
+  const servers: string[] = []
+  const node = `/api/v1/nodes/${nodeId}`
+  const status = (clusterId: string) => ({
+    capability: 'postgres.status@1',
+    clusterId,
+    args: {},
+  })
+
+  /** Rows a gateway and the worker would have written, past the guards and the foreign keys. */
+  const store = (statements: readonly (readonly [string, readonly unknown[]])[]) =>
+    db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query("SET LOCAL session_replication_role = 'replica'")
+      for (const [text, values] of statements) await c.query(text, [...values])
+      await c.query('COMMIT')
+    })
+  const place = (clusterId: string, serverId: string | undefined) =>
+    store([
+      ['UPDATE registry.clusters SET server_id = $2 WHERE cluster_id = $1', [clusterId, serverId]],
+    ])
+
+  beforeAll(async () => {
+    for (const name of ['reads one', 'reads two']) {
+      await planAndApply(owner, '/api/v1/servers', { displayName: name, provider: 'other' })
+      const list = await owner.browser.call('GET', '/api/v1/servers')
+      servers.push(list.body.items.find((s: { displayName: string }) => s.displayName === name).id)
+    }
+    const identifiers = { declared: '7100000000000000777', staging: '7100000000000000778' }
+    await store([
+      // The cluster of the staging targets, now on the node's server with an agent.
+      [
+        `UPDATE registry.clusters SET server_id = $2, management_mode = 'agent', system_identifier = $3 WHERE cluster_id = $1`,
+        [ids.cluster, servers[0], identifiers.staging],
+      ],
+      // One that is declared production and holds no target yet.
+      [
+        `INSERT INTO registry.clusters (cluster_id, server_id, management_mode, display_name, state, ca_bundle,
+           created_by_operation_id, created_at, system_identifier, confirmed_at, confirmed_by_operation_id,
+           declared_tier, declared_tier_at, declared_tier_by_operation_id)
+         SELECT $1, $2, 'agent', 'reads', 'active', ca_bundle, created_by_operation_id, now(), $3, now(),
+                created_by_operation_id, 'prod', now(), created_by_operation_id
+           FROM registry.clusters WHERE cluster_id = $4`,
+        [declared, servers[1], identifiers.declared, ids.cluster],
+      ],
+      [
+        `INSERT INTO nodes.nodes (node_id, server_id, token_id, state, tls_key, node_signing_key, node_encryption_key,
+           bind_proof, bound_at, certificate, certificate_expires_at, host, agent_version, protocol_major,
+           capabilities, clusters, in_flight, heartbeat, last_hello_at, last_heartbeat_at, enrolled_at,
+           state_changed_at, trusted_job_keys)
+         VALUES ($1, $2, $3, 'active', decode(repeat('01', 32), 'hex'), decode(repeat('02', 32), 'hex'),
+                 decode(repeat('03', 32), 'hex'), NULL, now(), decode(repeat('ab', 100), 'hex'),
+                 now() + interval '30 days', '{}', '1.0.0', 1, '[{"name": "postgres.status", "major": 1}]', $4::jsonb,
+                 '[]', NULL, now(), now(), now(), now(), '["k1"]')`,
+        [
+          nodeId,
+          servers[0],
+          newId('ent', Date.now()),
+          JSON.stringify([
+            { localName: '17/staging', systemIdentifier: identifiers.staging },
+            { localName: '17/declared', systemIdentifier: identifiers.declared },
+          ]),
+        ],
+      ],
+      ...[ids.cluster, declared].map(
+        (clusterId, i) =>
+          [
+            `INSERT INTO nodes.observations (job_id, node_id, cluster_id, capability, args_hash, operation_id, result, observed_at)
+             SELECT $1, $2, $3, 'postgres.status@1', 'sha256:' || repeat('0', 64), created_by_operation_id, '{}', now()
+               FROM registry.clusters WHERE cluster_id = $4`,
+            [newId('job', Date.now() + i), nodeId, clusterId, ids.cluster],
+          ] as const,
+      ),
+    ])
+  })
+
+  it('judges the cluster itself, not the server the node is on', async () => {
+    // The declared cluster is on another server: the node's server counts as nonprod.
+    const shown = async (token: string) =>
+      (await cli(token, 'GET', node)).body.clusters.map((c: { localName: string }) => c.localName)
+    expect(await shown(tokens.nonprod)).toEqual(['17/staging'])
+    expect((await shown(tokens.both)).sort()).toEqual(['17/declared', '17/staging'])
+    const own = await cli(tokens.nonprod, 'POST', `${node}/inspections`, status(ids.cluster))
+    expect([own.status, own.body.kind], own.text).toEqual([202, 'node.inspect'])
+    const other = await cli(tokens.nonprod, 'POST', `${node}/inspections`, status(declared))
+    expect([other.status, other.body.code], other.text).toEqual([403, 'TIER_NOT_PERMITTED'])
+
+    const seen = async (token: string) =>
+      (await cli(token, 'GET', `${node}/observations`)).body.items
+        .map((o: { clusterId: string }) => o.clusterId)
+        .sort()
+    expect(await seen(tokens.both)).toEqual([declared, ids.cluster].sort())
+    expect(await seen(tokens.nonprod)).toEqual([ids.cluster])
+    const named = await cli(tokens.nonprod, 'GET', `${node}/observations?clusterId=${declared}`)
+    expect([named.status, named.body.code]).toEqual([403, 'TIER_NOT_PERMITTED'])
+  })
+
+  it('counts a server as production when a cluster on it is declared so', async () => {
+    await place(declared, servers[0])
+    const path = `${node}/inspections`
+    const read = await cli(tokens.both, 'POST', path, status(declared), 'reads-1')
+    expect([read.status, read.body.kind], read.text).toEqual([202, 'node.inspect'])
+    const refused = [
+      await cli(tokens.nonprod, 'POST', path, status(declared)),
+      // The recorded answer of the same person's other grant is not handed out either.
+      await cli(tokens.nonprod, 'POST', path, status(declared), 'reads-1'),
+      await cli(tokens.nonprod, 'GET', node),
+      await cli(tokens.nonprod, 'GET', `${node}/jobs`),
+      await cli(tokens.nonprod, 'GET', `${node}/observations`),
+      await cli(tokens.nonprod, 'GET', `/api/v1/servers/${servers[0]}`),
+    ]
+    expect(refused.map((r) => [r.status, r.body.code])).toEqual(
+      refused.map(() => [403, 'TIER_NOT_PERMITTED']),
+    )
+    // Nor where only the cluster stands in the way, because it is on another server by now.
+    await place(declared, servers[1])
+    const repeated = await cli(tokens.nonprod, 'POST', path, status(declared), 'reads-1')
+    expect([repeated.status, repeated.body.code]).toEqual([403, 'TIER_NOT_PERMITTED'])
+    await place(declared, servers[0])
+    const operation = await cli(tokens.nonprod, 'GET', `/api/v1/operations/${read.body.id}`)
+    expect(operation.status).toBe(404)
+    expect((await cli(tokens.nonprod, 'GET', '/api/v1/nodes')).body.items).toEqual([])
+    expect((await cli(tokens.both, 'GET', node)).status).toBe(200)
+
+    // A cluster nobody gave a tier counts as production, one declared nonprod does not.
+    const declare = (tier: string | null) =>
+      store([
+        [
+          `UPDATE registry.clusters SET declared_tier = $2, declared_tier_at = CASE WHEN $2::text IS NOT NULL THEN now() END,
+                  declared_tier_by_operation_id = CASE WHEN $2::text IS NOT NULL THEN created_by_operation_id END
+            WHERE cluster_id = $1`,
+          [declared, tier],
+        ],
+      ])
+    await declare(null)
+    expect((await cli(tokens.nonprod, 'GET', node)).status).toBe(403)
+    await declare('nonprod')
+    expect((await cli(tokens.nonprod, 'GET', node)).status).toBe(200)
+    expect((await cli(tokens.nonprod, 'GET', '/api/v1/nodes')).body.items).toHaveLength(1)
+    // Whoever may ask for the reading may follow it.
+    const own = await cli(tokens.nonprod, 'POST', path, status(declared))
+    expect(own.status, own.text).toBe(202)
+    const followed = await cli(tokens.nonprod, 'GET', `/api/v1/operations/${own.body.id}`)
+    expect(followed.status, followed.text).toBe(200)
+  })
+
+  it('plans for a cluster declared production are production plans, whatever its targets say', async () => {
+    const declare = (tier: string | null) =>
+      store([
+        [
+          `UPDATE registry.clusters SET declared_tier = $2, declared_tier_at = CASE WHEN $2::text IS NOT NULL THEN now() END,
+                  declared_tier_by_operation_id = CASE WHEN $2::text IS NOT NULL THEN created_by_operation_id END
+            WHERE cluster_id = $1`,
+          [ids.cluster, tier],
+        ],
+      ])
+    const tierOfPlan = async () => {
+      const read = await cli(tokens.both, 'POST', `${node}/inspections`, status(ids.cluster))
+      expect(read.status, read.text).toBe(202)
+      const { rows } = await db.asSuperuser((c) =>
+        c.query(
+          `SELECT p.tier FROM operations.operations o JOIN operations.plans p USING (plan_id)
+            WHERE o.operation_id = $1`,
+          [read.body.id],
+        ),
+      )
+      return rows[0].tier
+    }
+    const before = await db.asSuperuser((c) =>
+      c.query('SELECT declared_tier FROM registry.clusters WHERE cluster_id = $1', [ids.cluster]),
+    )
+    await declare('nonprod')
+    expect(await tierOfPlan()).toBe('nonprod')
+    await declare('prod')
+    expect(await tierOfPlan()).toBe('prod')
+    await declare(before.rows[0].declared_tier)
   })
 })

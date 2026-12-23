@@ -10,6 +10,7 @@ import {
   type OperationKind,
   type PlanRecord,
   type StoredActionClass,
+  unreadBinding,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
 import {
@@ -458,8 +459,8 @@ abstract class SignalKind implements OperationKind {
     if (target === undefined) return [{ binding: 'target' }]
     try {
       return sessionBindings(c, await this.#observe(target, c.pid))
-    } catch {
-      return [{ binding: 'target', actual: 'unreachable' }]
+    } catch (error) {
+      return [unreadBinding(error)]
     }
   }
 

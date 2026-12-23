@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Baseline (Wave 0), accepted 2026-10-05; G2 and G3A accepted; first rollout running 2026-10-06, owner invitation pending and off-host prerequisites open ([record](./deployments/2026-10-06-reos-01.md)) |
+| Status | Baseline (Wave 0), accepted 2026-10-05; G2 and G3A accepted; first rollout running 2026-10-06, owner invitation pending and off-host prerequisites open ([record](./deployments/2026-10-06-app-01.md)) |
 | Applies to | Wave 2 (Control Store, installation marker, keyring), Wave 3A (first owner: bootstrap command, setup link and first login), Wave 3B (first OAuth client), Wave 4 (first target), Wave 5 (first node) |
 | Read before | [`deployment.md`](./deployment.md), [`../02-control-plane/control-database.md`](../02-control-plane/control-database.md), [`../07-node-agent/enrollment.md`](../07-node-agent/enrollment.md) |
 
@@ -22,14 +22,14 @@ of migrations applied by REOSA's own tooling. Until ExponetDB takes over:
   [`../13-integrations/reosa-integration.md`](../13-integrations/reosa-integration.md)).
   Waves 4 to 9 are developed and tested against disposable databases only.
   **[DECIDED]** (owner, 2026-10-21, OD-7a) REOSA staging, which already runs
-  self-managed on `reos-db-01`, is the first real target: the owner
+  self-managed on `db-01`, is the first real target: the owner
   registers and imports it with what Part A of Wave 9 delivers; REOSA
   production stays untouched until Wave 11 (OD-7b).
-- The database host `reos-db-01` is prepared with REOSA's handbook (PostgreSQL
+- The database host `db-01` is prepared with REOSA's handbook (PostgreSQL
   from PGDG, private network, TLS). ExponetDB's agent is installed **after**
   that, on a working host; it does not provision hosts. **[OBSERVED]**
   (owner's Wave 9 order §6, 2026-10-21) The host runs: PostgreSQL 17.11,
-  private address `10.8.1.1`, TLS name `reosdb01.exponet.cloud` with its
+  private address `10.30.1.1`, TLS name `db-01.internal.example` with its
   own name-constrained CA, `hostssl` with SCRAM only, configured and backed
   up (pgBackRest 2.59.3) by the owner's shell scripts and systemd timers,
   with no node agent. Installing the agent there waits for the G5 waiver's
@@ -40,7 +40,7 @@ of migrations applied by REOSA's own tooling. Until ExponetDB takes over:
 ## 2. Control Store
 
 1. Create the Coolify PostgreSQL resource `exponetdb-control` (PostgreSQL 17)
-   on `reos-01`; not published.
+   on `app-01`; not published.
 2. As its superuser (only during bootstrap, inside Coolify's network), run the
    generated bootstrap SQL that creates the database `exponetdb_control`, the
    owner role `exdb_migrate` and the process roles `exdb_serve`, `exdb_worker`,
@@ -114,7 +114,7 @@ single-use recovery link (30 minutes) and is audited as
 ([`../08-auth-and-security/identity.md` §6 and §9](../08-auth-and-security/identity.md#6-bootstrap-and-recovery-of-the-first-owner)).
 
 **[DECIDED]** (Wave 3A) Before real production logins on
-`db.exponet.cloud`, the G2 deployment evidence (`reos-01`, Coolify, Traefik)
+`db.exponet.cloud`, the G2 deployment evidence (`app-01`, Coolify, Traefik)
 must be closed and `EXPONETDB_TRUSTED_PROXIES` set to the proxy network, so
 rate limits see the client address.
 
@@ -127,7 +127,7 @@ targets; revisit it before real managed targets are registered.
 
 **[DECIDED]** (owner, 2026-10-21, the Wave 9 order, OD-7a) Exactly one real
 nonprod target set is authorized: REOSA staging and its scratch database on
-`reos-db-01` (an external cluster without a node agent). The owner
+`db-01` (an external cluster without a node agent). The owner
 registers it, imports its history and lets sessions apply staging
 migrations through ExponetDB after Part A of Wave 9. This does not close
 the G2 off-host evidence and authorizes no production target (OD-7b: no
@@ -148,17 +148,17 @@ applies to REOSA production before Wave 11).
 
 The steps use REOSA's structure as the example. In Waves 4 to 9 the same steps
 register test databases. REOSA's first real targets are staging and its
-scratch database on `reos-db-01`, registered by the owner as an external
+scratch database on `db-01`, registered by the owner as an external
 cluster after Part A of Wave 9 (OD-7a; the commands and expected outputs are
 in [`onboard-external-cluster.md`](./onboard-external-cluster.md)); REOSA
 production stays on the hosted provider, at most observed read-only, until it
-moves to `reos-db-01` in Wave 11 (OD-7b).
+moves to `db-01` in Wave 11 (OD-7b).
 
 1. Web App → Settings: create product `reosa`, environments `staging` (nonprod)
    and `production` (prod, `evidence_from = staging`), project `platform`.
-2. Infrastructure: create server `reos-db-01` (provider Hetzner Cloud), cluster
-   (PostgreSQL 17.11, endpoint `10.8.1.1:5432` with TLS server name
-   `reosdb01.exponet.cloud`, TLS mode `verify-full`, the host's CA bundle).
+2. Infrastructure: create server `db-01` (provider Hetzner Cloud), cluster
+   (PostgreSQL 17.11, endpoint `10.30.1.1:5432` with TLS server name
+   `db-01.internal.example`, TLS mode `verify-full`, the host's CA bundle).
    `cluster register` creates an **external** cluster; declare its tier
    (`cluster declare-tier`).
 3. Credentials: on the database host, create ExponetDB's PostgreSQL roles
@@ -186,7 +186,7 @@ moves to `reos-db-01` in Wave 11 (OD-7b).
 
 ## 6. First node
 
-1. Web App → Infrastructure → `reos-db-01` → "Enroll node": creates an
+1. Web App → Infrastructure → `db-01` → "Enroll node": creates an
    enrollment token (shown once, 30 minutes, single use, includes gateway
    address and root fingerprint).
 2. On the host: install the agent package, run
@@ -234,7 +234,7 @@ moves to `reos-db-01` in Wave 11 (OD-7b).
 |---|---|
 | ExponetDB's PostgreSQL roles on managed clusters | `credential.rotate`: new SCRAM verifier applied via `postgres.roles.apply` (node); single-password rotation (existing sessions stay valid, new sessions use the new password); new secret version activated after a verified test login ([`../03-database-model/credentials-and-roles.md` §5](../03-database-model/credentials-and-roles.md#5-exponetdbs-own-credentials-lifecycle)) |
 | Control Store process-role passwords | rotate in Coolify and in the Control Store (`ALTER ROLE … PASSWORD` with a verifier, executed by `exdb_migrate` in a maintenance job), redeploy |
-| Keyring | add new active key, re-wrap job, retire old key ([`../08-auth-and-security/secrets.md` §3](../08-auth-and-security/secrets.md#3-rotation)) |
+| Keyring | three steps, so that no role stops being ready: add, activate, remove ([`../08-auth-and-security/secrets.md` §3.1](../08-auth-and-security/secrets.md#31-changing-the-master-key-without-an-outage)) |
 | Issuing CA | new intermediate from the offline root (ceremony §4), overlap |
 | Job-signing key | signed `config.update` announcing the new key, overlap 7 days |
 | Agent client certificates | automatic renewal at 48 h of 72 h |

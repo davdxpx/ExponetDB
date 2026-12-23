@@ -18,7 +18,8 @@ Every pull request merged into `main` is a changelog entry (its title) for
 every **release component** whose shipped files it touches. Merges collect
 into a **pending release** per component, always visible as a draft GitHub
 release with the predicted version and a grouped changelog. A **cut**
-publishes the pending releases: automatically once a day, at once for a merge
+publishes the pending releases: automatically once a day (a day that CI
+refused is made up for by the next green run), at once for a merge
 labeled `release: now` or `security`, or by hand for chosen components. A
 cut is one commit `chore(release): … [skip ci]` made through the GitHub API by
 the app **exponet-bot**, the tags `<component>@<version>` on it, and the
@@ -83,8 +84,8 @@ bundles are built by Bun and Vite from the sources, whose changes count.
 **Start versions [DECIDED]**: the versions in the tree when the train starts:
 `exponetdb` 0.2.0 (`apps/server/package.json`, the image label; since the
 owner decision of 2026-12-06 it stands for 0.9.5.1, §3a), `cli`
-0.6.0, `node-agent` 0.7.1 (the version built and installed on `reos-db-01`
-on 2026-11-05, [record](./deployments/2026-11-05-reos-01-cce2ee05-and-node-0.7.1.md);
+0.6.0, `node-agent` 0.7.1 (the version built and installed on `db-01`
+on 2026-11-05, [record](./deployments/2026-11-05-app-01-cce2ee05-and-node-0.7.1.md);
 it moves from the build argument into `agent/node/VERSION`), `sdk`
 1.0.0-alpha.1. They become the base tags (§7).
 
@@ -249,7 +250,7 @@ remaining window is the few milliseconds between that read and the write).
 | Trigger | Which components | Hold |
 |---|---|---|
 | schedule, daily 04:17 UTC | every automatic component with a pending version | deferred while held |
-| a successful CI run of a push to `main` | every automatic component with a pending merge labeled `release: now` or `security`, or titled `security:` (derived from all pending merges, not from the merge that triggered the run) | deferred while held |
+| a successful CI run of a push to `main` | every automatic component with a pending merge labeled `release: now` or `security`, or titled `security:` (derived from all pending merges, not from the merge that triggered the run); and every automatic component that a refused scheduled cut left pending (below) | deferred while held |
 | `workflow_dispatch` command `cut` | the chosen components (`all`: every pending one, the SDK included) | ignored (stated in the summary) |
 
 **[DECIDED]** `release: now` and `security` count only on a merge that changes the component's version (a fix, feature or breaking change); on a `test`, `docs` or `chore` merge the label releases nothing, so label a counted merge or cut by hand.
@@ -260,13 +261,32 @@ issue or clear the variable to release again.
 
 **CI gate.** A cut requires that the newest non-release commit on `main` has
 a successful `ci` push run. A missing, running or failed run makes the cut
-red with the run's link; the next scheduled run or a manual cut releases once
-CI is green. **While `main` is red, every cut is red** (no automatic release
-of an untested head): that is intended, and it is why the train is only
+red with the run's link; a manual cut releases once CI is green, and a refused
+scheduled cut is made up for (below). **While `main` is red, every cut is
+red** (no automatic release of an untested head): that is intended, and it is why the train is only
 switched on once `main` is green (§9). The repository variable
 `RELEASE_REQUIRE_CI=false` switches the gate off (a warning in every run)
-while CI cannot run at all. A merge shortly before 04:17 UTC can make that
-night's cut red ("in progress"); the next run or a manual cut releases it.
+while CI cannot run at all. A merge shortly before the scheduled cut can make
+it red ("in progress").
+
+**A refused scheduled cut is made up for.** When CI refused the last
+scheduled cut, the next green CI run of a push to `main` cuts every automatic
+component that had a pending merge on `main` when the refused run started and
+still has it. It follows the rules of the scheduled cut (the hold, the
+automatic components, a green head), names the refused run in the release
+commit, and runs in the same concurrency group, so never beside another cut.
+Once released, those merges are no longer pending: one refused cut is never
+made up for twice. A component is always released with everything pending in
+it, so later merges of the same component go along; a component whose first
+pending merge came only after the refused run started waits for its own
+scheduled cut. While a newer merge is still in CI, the run says so and stays green; the next
+one tries again. A scheduled run that is red for another reason is not made up
+for, and does not settle an earlier refused one; a successful one does. An
+older green commit is never released instead: the release commit has `main`'s
+head as its parent and would carry the unchecked merges.
+
+**[OBSERVED]** GitHub starts scheduled runs late: the runs of 2026-12-20 to
+2026-12-22 started between 10:04 and 11:43 UTC, not at 04:17.
 
 **The cut.**
 

@@ -119,6 +119,7 @@ func newBackupEnv(t testing.TB) *benv {
 		}
 		return "", fmt.Errorf("unknown uid")
 	}
+	e.h.noProcess = func(int) bool { return true }
 	b.run = &scriptRunner{fn: b.answer}
 	e.h.Runner = b.run
 	b.info = pgbrInfoFixture(sysid)
@@ -382,7 +383,7 @@ func TestRepositoryModesGateRuns(t *testing.T) {
 	verifyArgs := canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: pgbrRepo()}, {Name: "runId", Value: canon.String(ids[2])},
 		{Name: "label", Value: canon.Null{}}, {Name: "snapshot", Value: canon.Null{}}}
 	b.mode("")
-	b.mustCall(OpBackupVerify, b.job("backup.verify", verifyArgs))
+	b.mustCall(OpBackupVerify, b.job("backup.verify", verifyArgs, major(1)))
 	b.setUnit(UnitName(ids[2]), "failed")
 	b.mode(ModeOwned)
 	b.mustCall(OpBackupExpire, b.job("backup.expire", expire))
@@ -769,7 +770,11 @@ func TestRestoreDiscard(t *testing.T) {
 	scratch := b.root + "/var/lib/exponetdb-node-engine/scratch/" + runA
 	writeFile(t, scratch+"/base/1/1234", "data", 0o600)
 	writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
-	writeFile(t, scratch+"/postmaster.pid", "1\n", 0o600)
+	writeFile(t, scratch+"/postmaster.pid", "4711\n"+scratch+"\n", 0o600)
+	writeFile(t, b.root+"/proc/4711/cmdline", "/usr/lib/postgresql/17/bin/postgres\x00-D\x00"+scratch+"\x00-c\x00port=55402\x00", 0o600)
+	if err := os.Chown(b.root+"/proc/4711", b.uid, b.gid); err != nil {
+		t.Fatal(err)
+	}
 	outside := b.root + "/precious"
 	writeFile(t, outside+"/keep", "keep", 0o600)
 	if err := os.Symlink(outside, scratch+"/pg_tblspc_link"); err != nil {
@@ -789,13 +794,214 @@ func TestRestoreDiscard(t *testing.T) {
 	if data, err := os.ReadFile(outside + "/keep"); err != nil || string(data) != "keep" {
 		t.Fatal("the removal followed a symlink")
 	}
-	// The status of a stopped cluster was asked as the engine user (when the
-	// test runs as root; otherwise the test user owns everything).
-	if ctl := b.run.find(SystemdRun, "pg_ctl status -D "+scratch); len(ctl) != 1 && b.uid != b.h.rootUID() {
+	// The status of a stopped cluster was asked as the engine user.
+	if ctl := b.run.find(SystemdRun, "pg_ctl status -D "+scratch); len(ctl) != 1 {
 		t.Fatalf("%v", ctl)
 	}
 	if r := discard(runA); boolOf(r, "removed") {
 		t.Fatalf("idempotent: %v", r)
+	}
+}
+
+// leftCopy is a restored copy whose unit is over and whose postmaster.pid names process 4711,
+// a process of the engine user with this command line ("": there is no such process).
+func leftCopy(t *testing.T, pid string, argv func(b *benv, scratch string) string) (*benv, string) {
+	t.Helper()
+	b := newBackupEnv(t)
+	b.mustCall(OpRestoreExecute, b.job("restore.execute", restoreJobArgs(runA, 55402)))
+	scratch := b.root + "/var/lib/exponetdb-node-engine/scratch/" + runA
+	writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
+	writeFile(t, scratch+"/postmaster.pid", pid+"\n"+scratch+"\n", 0o600)
+	if line := argv(b, scratch); line != "" {
+		writeFile(t, b.root+"/proc/4711/cmdline", line, 0o600)
+		if err := os.Chown(b.root+"/proc/4711", b.uid, b.gid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.setUnit(UnitName(runA), "failed")
+	return b, scratch
+}
+
+func discardJob(b *benv) []byte {
+	return b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}})
+}
+
+// After a reboot the number in a left postmaster.pid can be the running cluster's: pg_ctl would
+// stop that one. The copy is removed without touching any process.
+func TestRestoreDiscardLeavesAForeignProcessAlone(t *testing.T) {
+	const bin = "/usr/lib/postgresql/17/bin/postgres\x00"
+	other := func(b *benv) string {
+		dir := b.root + "/var/lib/postgresql/17/other"
+		writeFile(t, dir+"/postmaster.pid", "4711\n"+dir+"\n", 0o600)
+		return dir
+	}
+	for name, argv := range map[string]func(b *benv, scratch string) string{
+		"production": func(b *benv, _ string) string { return bin + "-D\x00" + other(b) + "\x00" },
+		"production through a link": func(b *benv, _ string) string {
+			if err := os.Symlink(other(b), b.root+"/data"); err != nil {
+				t.Fatal(err)
+			}
+			return bin + "-D\x00" + b.root + "/data\x00"
+		},
+		"production with its configuration elsewhere": func(b *benv, _ string) string {
+			return bin + "-D\x00/etc/postgresql/17/main\x00-c\x00data_directory=" + other(b) + "\x00"
+		},
+		"a backend": func(*benv, string) string { return "postgres: app app [local] idle" },
+		"nobody":    func(*benv, string) string { return "" },
+	} {
+		b, _ := leftCopy(t, "4711", argv)
+		r := b.mustCall(OpRestoreDiscard, discardJob(b))
+		if !boolOf(r, "removed") || boolOf(r, "wasRunning") {
+			t.Fatalf("%s: %v", name, r)
+		}
+		if ctl := b.run.find(SystemdRun, "pg_ctl"); len(ctl) != 0 {
+			t.Fatalf("%s: %v", name, ctl)
+		}
+	}
+}
+
+// However its command line names the copy, the copy's server is asked to stop first.
+func TestRestoreDiscardStopsTheCopysServer(t *testing.T) {
+	const bin = "/usr/lib/postgresql/17/bin/postgres\x00"
+	for name, c := range map[string]struct {
+		pid  string
+		argv func(b *benv, scratch string) string
+	}{
+		"through a link": {"4711", func(b *benv, scratch string) string {
+			if err := os.Symlink(scratch, b.root+"/link"); err != nil {
+				t.Fatal(err)
+			}
+			return bin + "-D\x00" + b.root + "/link\x00"
+		}},
+		"in one word":          {"4711", func(_ *benv, scratch string) string { return bin + "-D" + scratch + "\x00" }},
+		"a single-user server": {"-4711", func(_ *benv, scratch string) string { return bin + "--single\x00-D\x00" + scratch + "\x00" }},
+		"data_directory": {"4711", func(_ *benv, scratch string) string {
+			return bin + "-D\x00/etc/postgresql/17/main\x00-c\x00data_directory=" + scratch + "\x00"
+		}},
+		"data_directory in one word": {"4711", func(_ *benv, scratch string) string {
+			return bin + "-cdata_directory=" + scratch + "\x00"
+		}},
+		"data_directory as a long option": {"4711", func(_ *benv, scratch string) string {
+			return bin + "--data-directory=" + scratch + "\x00"
+		}},
+	} {
+		b, _ := leftCopy(t, c.pid, c.argv)
+		b.mustCall(OpRestoreDiscard, discardJob(b))
+		if ctl := b.run.find(SystemdRun, "pg_ctl status"); len(ctl) == 0 {
+			t.Fatalf("%s: the copy's server was not looked for", name)
+		}
+	}
+}
+
+// A process that /proc hides, and a server that is the first process of a container, are there
+// although no command line can be read.
+func TestRestoreDiscardRefusesAProcessItCannotSee(t *testing.T) {
+	nobody := func(*benv, string) string { return "" }
+	hidden, _ := leftCopy(t, "4711", nobody)
+	hidden.h.noProcess = func(pid int) bool { return pid != 4711 }
+	hidden.mustRefuse(OpRestoreDiscard, discardJob(hidden), CodeFailed)
+	contained, _ := leftCopy(t, "1", nobody)
+	contained.mustRefuse(OpRestoreDiscard, discardJob(contained), CodeFailed)
+}
+
+// Linux shows no command line for a process that has ended, and none for a moment while a program
+// starts: one that lives may be the copy's server.
+func TestRestoreDiscardTellsAnEndedProcessFromAStartingOne(t *testing.T) {
+	for state, removed := range map[string]bool{"Z": true, "S": false} {
+		b, scratch := leftCopy(t, "4711", func(b *benv, _ string) string {
+			writeFile(t, b.root+"/proc/4711/stat", "4711 (a ) name) "+state+" 1 4711\n", 0o600)
+			return ""
+		})
+		writeFile(t, b.root+"/proc/4711/cmdline", "", 0o600)
+		if err := os.Chown(b.root+"/proc/4711", b.uid, b.gid); err != nil {
+			t.Fatal(err)
+		}
+		if removed {
+			if r := b.mustCall(OpRestoreDiscard, discardJob(b)); !boolOf(r, "removed") {
+				t.Fatalf("%s: %v", state, r)
+			}
+			continue
+		}
+		b.mustRefuse(OpRestoreDiscard, discardJob(b), CodeFailed)
+		if _, err := os.Stat(scratch + "/PG_VERSION"); err != nil {
+			t.Fatalf("%s: the copy was touched: %v", state, err)
+		}
+	}
+}
+
+// Another user's process neither is the copy's server nor can it block the removal.
+func TestRestoreDiscardIgnoresAnotherUsersProcess(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs a second user")
+	}
+	for named, uid := range map[string]int{"/etc/passwd/x": 1, "the copy": 1, "/etc/passwd/root": 0} {
+		b, scratch := leftCopy(t, "4711", func(_ *benv, scratch string) string {
+			if named == "the copy" {
+				return "/usr/lib/postgresql/17/bin/postgres\x00-D\x00" + scratch + "\x00"
+			}
+			return "postgres\x00-D\x00" + named + "\x00"
+		})
+		// Another user's, or root's (a setuid program anybody can start with these words).
+		other := uid * (b.uid + 1)
+		if err := os.Chown(b.root+"/proc/4711", other, other); err != nil {
+			t.Fatal(err)
+		}
+		if r := b.mustCall(OpRestoreDiscard, discardJob(b)); !boolOf(r, "removed") || boolOf(r, "wasRunning") {
+			t.Fatalf("%s: %v (%s)", named, r, scratch)
+		}
+	}
+}
+
+// Only pg_ctl's own "no server running" says so: a status that did not run says nothing about a
+// server that was just seen on the copy, before the stop as after it.
+func TestRestoreDiscardKeepsACopyWhoseServerCannotBeAsked(t *testing.T) {
+	for name, codes := range map[string][]int{"before the stop": {203}, "after the stop": {0, 4}} {
+		b, scratch := leftCopy(t, "4711", func(_ *benv, scratch string) string {
+			return "/usr/lib/postgresql/17/bin/postgres\x00-D\x00" + scratch + "\x00"
+		})
+		asked := 0
+		b.run.fn = func(c Command) (Output, error) {
+			if c.Path == SystemdRun && strings.Contains(strings.Join(c.Args, " "), "pg_ctl status") {
+				asked++
+				return Output{ExitCode: codes[asked-1]}, nil
+			}
+			return b.answer(c)
+		}
+		b.mustRefuse(OpRestoreDiscard, b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}}), CodeFailed)
+		if asked != len(codes) {
+			t.Fatalf("%s: asked %d times", name, asked)
+		}
+		if _, err := os.Stat(scratch + "/PG_VERSION"); err != nil {
+			t.Fatalf("%s: the copy was touched: %v", name, err)
+		}
+	}
+}
+
+// A server of the engine user that does not show which directory it serves may be the copy's: the
+// copy stays, because removing it would pull the files from under a running server.
+func TestRestoreDiscardRefusesAServerThatDoesNotShowItsDirectory(t *testing.T) {
+	const bin = "/usr/lib/postgresql/17/bin/postgres\x00"
+	for name, argv := range map[string]string{
+		"PGDATA only":         bin + "-p\x0055402\x00",
+		"a relative path":     bin + "-D\x00copy\x00",
+		"a link that is gone": bin + "-D\x00/nonexistent/link\x00",
+		"no lock file there":  bin + "-D\x00/etc\x00",
+	} {
+		b, scratch := leftCopy(t, "4711", func(*benv, string) string { return argv })
+		b.mustRefuse(OpRestoreDiscard, discardJob(b), CodeFailed)
+		if _, err := os.Stat(scratch + "/PG_VERSION"); err != nil {
+			t.Fatalf("%s: the copy was touched: %v", name, err)
+		}
+		if os.Geteuid() != 0 {
+			continue
+		}
+		// The same words from another user's server say that the number was reused.
+		if err := os.Chown(b.root+"/proc/4711", b.uid+1, b.gid+1); err != nil {
+			t.Fatal(err)
+		}
+		if r := b.mustCall(OpRestoreDiscard, discardJob(b)); !boolOf(r, "removed") {
+			t.Fatalf("%s: a foreign server kept the copy: %v", name, r)
+		}
 	}
 }
 
@@ -1035,27 +1241,47 @@ func TestEngineRunVerifyReadsWhatPgBackRestReports(t *testing.T) {
 		"  archiveId: 17-1, total WAL checked: 3, total valid WAL: 3\n" + counts(0, 0, 0, 0) +
 		"  backup: 20261007-010000F, status: ok, total files checked: 12, total valid files: 12\n" + counts(0, 0, 0, 0) +
 		"P00   INFO: verify command end: completed successfully\n"
+	named := func(label, status string, files int) string {
+		return "P00   INFO: stanza: main\n          status: ok\n            archiveId: 17-1, total WAL checked: 3, total valid WAL: 3\n" + counts(0, 0, 0, 0) +
+			fmt.Sprintf("            backup: %s, status: %s, total files checked: %d, total valid files: %d\n", label, status, files, files)
+	}
 	for _, c := range []struct {
 		name   string
 		out    string
 		errors int64
 		state  string
+		label  string
 	}{
-		{"clean", clean, 0, "succeeded"},
+		{"clean", clean, 0, "succeeded", ""},
+		// A named backup, in the words of pgBackRest 2.58: passed over means exit 0.
+		{"one backup", named("20261006-010000F", "valid", 12), 0, "succeeded", "20261006-010000F"},
+		{"another backup in progress", "P00   INFO: backup '20261007-010000F' appears to be in progress, skipping\n" + named("20261006-010000F", "valid", 12), 0, "succeeded", "20261006-010000F"},
+		{"a backup without its manifest", named("20261006-010000F", "manifest missing", 0), 1, "failed", "20261006-010000F"},
+		{"a block incremental whose base lost its manifest", strings.Replace(named("20261006-010000F_20261006-020000I", "valid", 12), "            backup: ",
+			"            backup: 20261006-010000F, status: manifest missing, total files checked: 0, total valid files: 0\n            backup: ", 1), 1, "failed", "20261006-010000F_20261006-020000I"},
+		{"a named backup that is invalid", named("20261006-010000F", "invalid", 12), 1, "failed", "20261006-010000F"},
+		{"a backup that seems to be in progress", named("20261006-010000F", "in-progress", 0), 1, "failed", "20261006-010000F"},
+		{"a backup the repository no longer has", "stanza: main\nstatus: error\n  backup set 20261007-010000F is not valid\n", 1, "failed", "20261007-010000F"},
+		{"a backup the catalog no longer lists", named("20261007-010000F", "valid", 12), 1, "failed", "20261007-010000F"},
+		{"a named backup that is not mentioned", "P00   INFO: verify command end: completed successfully\n", 1, "failed", "20261006-010000F"},
 		{"a corrupt WAL segment", "P01   WARN: invalid result 000000010000000100000023-0123456789abcdef: checksum mismatch, Data corruption detected\n" +
-			"stanza: main\nstatus: error\n  archiveId: 17-1, total WAL checked: 3, total valid WAL: 2\n" + counts(0, 1, 0, 0), 1, "failed"},
-		{"a deleted WAL segment", "stanza: main\nstatus: error\n  archiveId: 17-1, total WAL checked: 2, total valid WAL: 2\n" + counts(1, 0, 0, 0), 1, "failed"},
+			"stanza: main\nstatus: error\n  archiveId: 17-1, total WAL checked: 3, total valid WAL: 2\n" + counts(0, 1, 0, 0), 1, "failed", ""},
+		{"a deleted WAL segment", "stanza: main\nstatus: error\n  archiveId: 17-1, total WAL checked: 2, total valid WAL: 2\n" + counts(1, 0, 0, 0), 1, "failed", ""},
 		{"an invalid backup", "stanza: main\nstatus: error\n  archiveId: 17-1, total WAL checked: 3, total valid WAL: 3\n" + counts(0, 0, 0, 0) +
-			"  backup: 20261007-010000F, status: invalid, total files checked: 12, total valid files: 9\n" + counts(1, 2, 0, 0), 3, "failed"},
+			"  backup: 20261007-010000F, status: invalid, total files checked: 12, total valid files: 9\n" + counts(1, 2, 0, 0), 3, "failed", ""},
 		// No count line at all: an error status or an invalid result is still at least one error.
-		{"an error status without counts", "P01   WARN: invalid result 000000010000000100000023-0123: Data corruption detected\nstanza: main\nstatus: error\n", 2, "failed"},
+		{"an error status without counts", "P01   WARN: invalid result 000000010000000100000023-0123: Data corruption detected\nstanza: main\nstatus: error\n", 2, "failed", ""},
 		// VC-005 review: an archive the node cannot list is not proven free of holes.
-		{"the archive cannot be listed", clean, 1, "failed"},
+		{"the archive cannot be listed", clean, 1, "failed", ""},
 	} {
+		label := canon.Value(canon.Null{})
+		if c.label != "" {
+			label = canon.String(c.label)
+		}
 		b := newBackupEnv(t)
 		b.mode("")
 		b.mustCall(OpBackupVerify, b.job("backup.verify", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: pgbrRepo()},
-			{Name: "runId", Value: canon.String(runA)}, {Name: "label", Value: canon.Null{}}, {Name: "snapshot", Value: canon.Null{}}}))
+			{Name: "runId", Value: canon.String(runA)}, {Name: "label", Value: label}, {Name: "snapshot", Value: canon.Null{}}}, major(1)))
 		fx := &fakeExec{fn: func(e engineCmd) (int, string) {
 			argv := strings.Join(e.Args, " ")
 			switch {
@@ -1066,6 +1292,9 @@ func TestEngineRunVerifyReadsWhatPgBackRestReports(t *testing.T) {
 					return 1, ""
 				}
 				return 0, continuousListing("17-1", 1, 6)
+			}
+			if (c.label != "") != strings.Contains(argv, "--set="+c.label+" --verbose") {
+				t.Errorf("%s: %s", c.name, argv)
 			}
 			return 0, c.out
 		}}
@@ -1497,7 +1726,7 @@ func TestStartsCheckTheStanzasCluster(t *testing.T) {
 	b.info = pgbrInfoFixture("42")
 	b.mustRefuse(OpBackupRun, b.job("backup.run", runArgs(runA, "full", pgbrRepo())), CodePreconditionFailed)
 	b.mustRefuse(OpBackupVerify, b.job("backup.verify", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: pgbrRepo()},
-		{Name: "runId", Value: canon.String(runA)}, {Name: "label", Value: canon.Null{}}, {Name: "snapshot", Value: canon.Null{}}}), CodePreconditionFailed)
+		{Name: "runId", Value: canon.String(runA)}, {Name: "label", Value: canon.Null{}}, {Name: "snapshot", Value: canon.Null{}}}, major(1)), CodePreconditionFailed)
 	b.mustRefuse(OpBackupExpire, b.job("backup.expire", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: pgbrRepo()},
 		{Name: "runId", Value: canon.String(runA)},
 		{Name: "retention", Value: canon.Object{{Name: "fullCount", Value: canon.Number(1)}, {Name: "differentialCount", Value: canon.Null{}}, {Name: "logicalDays", Value: canon.Null{}}}},

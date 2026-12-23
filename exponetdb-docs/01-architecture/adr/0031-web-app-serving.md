@@ -65,7 +65,7 @@ content hashes with upper-case letters, `_` and `-`.
 - **Fallback for every unmatched path.** Rejected: an API client asking for
   an unknown resource would get an HTML page with status 200.
 - **Compression by the proxy (Traefik).** Not assumed: the Coolify proxy on
-  `reos-01` is not configured to compress, and precompressed files cost no
+  `app-01` is not configured to compress, and precompressed files cost no
   CPU per request.
 - **Everything `no-store`.** Rejected for hashed files: each navigation
   would download the whole bundle again; their content never changes under

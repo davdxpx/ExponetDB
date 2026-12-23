@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| Status | Baseline (Wave 0), accepted 2026-10-05; Wave 2 accepted with G2; first rollout running 2026-10-06, off-host evidence open ([record](./deployments/2026-10-06-reos-01.md)) |
-| Applies to | Wave 2 (first deployable skeleton), Wave 5 (gateway, agent on `reos-db-01`), every release |
+| Status | Baseline (Wave 0), accepted 2026-10-05; Wave 2 accepted with G2; first rollout running 2026-10-06, off-host evidence open ([record](./deployments/2026-10-06-app-01.md)) |
+| Applies to | Wave 2 (first deployable skeleton), Wave 5 (gateway, agent on `db-01`), every release |
 | Read before | [`../01-architecture/control-plane-and-data-plane.md`](../01-architecture/control-plane-and-data-plane.md), [`../01-architecture/overview.md`](../01-architecture/overview.md) |
+| Names | servers, addresses and ids in this documentation are neutral examples; the real ones are in the installation's private name table |
 
 ## 1. Topology
 
@@ -13,14 +14,14 @@ flowchart TB
   subgraph internet[Internet]
     U[People, AI clients, programs]
   end
-  subgraph reos01["reos-01 (Hetzner dedicated, Coolify + Traefik), 10.8.2.2"]
+  subgraph app01["app-01 (Hetzner dedicated, Coolify + Traefik), 10.30.2.2"]
     T[Traefik<br/>db.exponet.cloud]
     S[exponetdb serve<br/>Web, /api/v1, /mcp, /oauth]
     W[exponetdb worker<br/>operations, samplers]
-    G[exponetdb gateway<br/>agent mTLS :7443 on 10.8.2.2]
+    G[exponetdb gateway<br/>agent mTLS :7443 on 10.30.2.2]
     CS[(Control Store<br/>Coolify PostgreSQL resource)]
   end
-  subgraph db01["reos-db-01 (Hetzner Cloud, Falkenstein), 10.8.1.1"]
+  subgraph db01["db-01 (Hetzner Cloud, Falkenstein), 10.30.1.1"]
     PG[(PostgreSQL 17.11 + pgvector<br/>reosa staging; reosa production planned)]
     AG[exponetdb-node + helper<br/>planned, not installed]
   end
@@ -39,14 +40,14 @@ flowchart TB
 
 | Item | V1 value |
 |---|---|
-| Public domain | `db.exponet.cloud` (Traefik on `reos-01`, Let's Encrypt certificate) |
+| Public domain | `db.exponet.cloud` (Traefik on `app-01`, Let's Encrypt certificate) |
 | Paths | `/` Web App, `/api/v1` REST, `/mcp` MCP, `/oauth/*` and `/.well-known/*` authorization server and discovery, `/healthz/*` probes |
 | Image | one container image `exponetdb`, three Coolify resources from it: `serve`, `worker`, `gateway` (command argument selects the role) |
-| Control Store | dedicated Coolify PostgreSQL resource (PostgreSQL 17) on `reos-01`, database `exponetdb_control`, not published outside the Docker network |
+| Control Store | dedicated Coolify PostgreSQL resource (PostgreSQL 17) on `app-01`, database `exponetdb_control`, not published outside the Docker network |
 | Control Store restart and WAL | **[DECIDED]** ([OD-70](../00-product/open-decisions.md#od-70-control-store-disk-and-bundle-ingest) (c), 2026-11-02; RB-17): restart policy `unless-stopped` (a PostgreSQL that stopped on a full volume restarts by itself once the volume has room, and a person's stop stays a stop); WAL on its own volume where the platform allows it, else the data volume's size counts WAL too and `EXPONETDB_CONTROL_STORE_VOLUME_BYTES` names that one volume. Every deployment record states the restart policy, the volume (or volumes) and the size set in `EXPONETDB_CONTROL_STORE_VOLUME_BYTES`; the live installation is not changed by this document |
-| Gateway | from Wave 5: listens on the private address `10.8.2.2:7443` only, mTLS; not routed through Traefik ([OD-18](../00-product/open-decisions.md#od-18-agent-gateway-exposure)). Wave 2: process role without an agent listener |
-| Node agent | `exponetdb-node` + `exponetdb-node-helper` as systemd units on `reos-db-01`, installed from a signed package or a release binary with checksum. **[OBSERVED]** (owner's Wave 9 order §6, 2026-10-21) not installed: the host runs without an agent (an external cluster); installing it waits for the G5 waiver's expiry condition and [OD-54](../00-product/open-decisions.md#od-54-how-an-external-cluster-gains-the-node-agent) |
-| Managed PostgreSQL | on `reos-db-01`, PostgreSQL 17.11 installed from PGDG, systemd-managed, on the private address `10.8.1.1`; TLS name `reosdb01.exponet.cloud` with the host's own name-constrained CA (`DNS:exponet.cloud`, `IP:10.8.0.0/16`), `hostssl` with SCRAM only (**[OBSERVED]** owner's Wave 9 order §6, 2026-10-21) |
+| Gateway | from Wave 5: listens on the private address `10.30.2.2:7443` only, mTLS; not routed through Traefik ([OD-18](../00-product/open-decisions.md#od-18-agent-gateway-exposure)). Wave 2: process role without an agent listener |
+| Node agent | `exponetdb-node` + `exponetdb-node-helper` as systemd units on `db-01`, installed from a signed package or a release binary with checksum. **[OBSERVED]** (owner's Wave 9 order §6, 2026-10-21) not installed: the host runs without an agent (an external cluster); installing it waits for the G5 waiver's expiry condition and [OD-54](../00-product/open-decisions.md#od-54-how-an-external-cluster-gains-the-node-agent) |
+| Managed PostgreSQL | on `db-01`, PostgreSQL 17.11 installed from PGDG, systemd-managed, on the private address `10.30.1.1`; TLS name `db-01.internal.example` with the host's own name-constrained CA (`DNS:internal.example`, `IP:10.30.0.0/16`), `hostssl` with SCRAM only (**[OBSERVED]** owner's Wave 9 order §6, 2026-10-21) |
 
 **Why three resources and not one** ([ADR-0019](../01-architecture/adr/0019-process-roles-and-web-app.md)):
 the roles hold different secrets (only `worker` decrypts target credentials and
@@ -77,24 +78,26 @@ startup; problems name the variable and a reason, never a value.
 | Variable | Used by | Notes |
 |---|---|---|
 | `EXPONETDB_CONTROL_STORE_URL` | every role and command, **each with its own login** | `exdb_serve`, `exdb_worker`, `exdb_gateway`; `exdb_migrate` for `control-store migrate`; `exdb_audit_maint` for `audit prune`; secret |
-| `EXPONETDB_CONTROL_STORE_TLS` | every program that takes `EXPONETDB_CONTROL_STORE_URL` (optional) | **[OPEN: D-SEC-3]** (maturation SEC-07, 2026-12-05; staged rollout taken by the orchestrating session, built, a provisional [decision](../14-roadmap/maturation/decisions.md) the owner confirms) A Control Store URL whose host is not this machine should use TLS that verifies the server (`sslmode=verify-full`, with `sslrootcert` for a private CA): the connection carries the SCRAM exchange, grants, plans and audit. The URL is classified as the `pg` driver reads it (REV-SEC R-03): the last of a repeated parameter wins, a `host` query parameter overrides the authority, "this machine" is only a Unix socket or a literal `localhost`, `127.0.0.0/8` or `::1` (`127.evil.example` is a name), and in this driver `prefer`, `require`, `verify-ca` and `ssl=true` verify like `verify-full` while `uselibpqcompat=true` with `require`/`verify-ca` and `sslmode=no-verify` do not. **Unset** (the default of this release): a plaintext URL (no TLS, `sslmode=disable`, `ssl=0`) or an unverified one **still starts**; every program that takes the URL (the roles, `control-store migrate` and the other one-shot commands, REV-SEC R-04) logs `startup.control_store_transport` once, and each role's readiness check `control_store_transport` warns `control_store_plaintext` or `control_store_unverified` (degraded, never not ready). **`require`**: such a URL refuses startup (`tls_required`, `tls_verify_full_required`). **`disable`**: plaintext on a private network is acknowledged, no warning; this is what `reos-01` should set, where the roles reach `exponetdb-control` over the Coolify network (the `deploy/env` examples, the CLI lab and the role smoke test set it explicitly). **[PLANNED]** Refusal becomes the default in a later release, a breaking change for any installation that has not set `disable` or `verify-full` by then ([OD-82](../00-product/open-decisions.md#od-82-refusing-an-unverified-control-store-connection-by-default)) |
+| `EXPONETDB_CONTROL_STORE_TLS` | every program that takes `EXPONETDB_CONTROL_STORE_URL` (optional) | **[OPEN: D-SEC-3]** (maturation SEC-07, 2026-12-05; staged rollout taken by the orchestrating session, built, a provisional [decision](../14-roadmap/maturation/decisions.md) the owner confirms) A Control Store URL whose host is not this machine should use TLS that verifies the server (`sslmode=verify-full`, with `sslrootcert` for a private CA): the connection carries the SCRAM exchange, grants, plans and audit. The URL is classified as the `pg` driver reads it (REV-SEC R-03): the last of a repeated parameter wins, a `host` query parameter overrides the authority, "this machine" is only a Unix socket or a literal `localhost`, `127.0.0.0/8` or `::1` (`127.evil.example` is a name), and in this driver `prefer`, `require`, `verify-ca` and `ssl=true` verify like `verify-full` while `uselibpqcompat=true` with `require`/`verify-ca` and `sslmode=no-verify` do not. **Unset** (the default of this release): a plaintext URL (no TLS, `sslmode=disable`, `ssl=0`) or an unverified one **still starts**; every program that takes the URL (the roles, `control-store migrate` and the other one-shot commands, REV-SEC R-04) logs `startup.control_store_transport` once, and each role's readiness check `control_store_transport` warns `control_store_plaintext` or `control_store_unverified` (degraded, never not ready). **`require`**: such a URL refuses startup (`tls_required`, `tls_verify_full_required`). **`disable`**: plaintext on a private network is acknowledged, no warning; this is what `app-01` should set, where the roles reach `exponetdb-control` over the Coolify network (the `deploy/env` examples, the CLI lab and the role smoke test set it explicitly). **[PLANNED]** Refusal becomes the default in a later release, a breaking change for any installation that has not set `disable` or `verify-full` by then ([OD-82](../00-product/open-decisions.md#od-82-refusing-an-unverified-control-store-connection-by-default)) |
 | `EXPONETDB_INSTALLATION_ID` | serve, worker, gateway | printed by the first `control-store migrate`; must match the Control Store marker (else the role refuses to start) |
 | `EXPONETDB_KEYRING` or `EXPONETDB_KEYRING_FILE` | serve, worker, gateway, `keyring status`, `keyring rotate-mcp-key` (serve login), `node-pki init` | exactly one; the file must not be readable by group or others ([`../08-auth-and-security/secrets.md` §2.2](../08-auth-and-security/secrets.md#22-keyring)); secret |
+| `EXPONETDB_RESTORED_STORE_URL`, `EXPONETDB_REFERENCE_STORE_URL` | `control-store check-restore` (with the keyring) | superuser URLs of two throwaway servers, set by `deploy/check-control-store-dump.sh`; the command refuses every other server ([`control-store-runbook.md` §3a](./control-store-runbook.md#3a-prove-a-dump)) |
 | `EXPONETDB_ROLE` | serve, worker, gateway (optional) | if set, must equal the command's role |
 | `EXPONETDB_LISTEN` | serve | default `0.0.0.0:8080`; probes only in Wave 2 |
 | `EXPONETDB_PUBLIC_URL` | serve (**required since Wave 3A**), `bootstrap owner`, `auth recover-owner` | the public origin only (`https://db.exponet.cloud`, no path): the Web App, the exact `Origin` check of every mutating request, the WebAuthn origin and the setup and recovery links; `http:` only on a loopback host; also the OAuth issuer from Wave 3B. **[OPEN: D-SEC-1]** (maturation SEC-06, 2026-12-05; built, a provisional decision the owner confirms: the two-year lifetime with `includeSubDomains` is hard to undo for a browser that has seen it, so the owner confirms or shortens it, [decisions](../14-roadmap/maturation/decisions.md)) With an `https` origin every response of the public listener carries `Strict-Transport-Security: max-age=63072000; includeSubDomains` (no `preload`: that is the domain owner's decision); a loopback `http` origin (lab, development) gets none, nor does the internal listener. A reverse proxy that sets its own HSTS header should send the same value or none |
 | `EXPONETDB_WEBAUTHN_RP_ID` | serve, `bootstrap owner`, `auth recover-owner` (optional) | the WebAuthn relying-party ID: the host of `EXPONETDB_PUBLIC_URL` (default) or a parent domain of it; never taken from a request. Changing it later makes every registered passkey unusable |
-| `EXPONETDB_EGRESS_ADDRESSES` | serve (optional; needed before a `pg_hba` plan on an agent-managed cluster with active credentials) | up to 8 single IP addresses (comma separated, lowercase) from which `serve` and the worker connect to managed clusters; a `pg_hba` plan protects ExponetDB's own access from them ([control-plane.md §9.6](../07-node-agent/control-plane.md#96-verification-by-kind)). On `reos-01` that is the private address `10.8.2.2` (an owner setting; **[OBSERVED]** by the owner's Wave 9 order §6, 2026-10-21: containers on `reos-01` reach `reos-db-01` SNAT'ed from it) |
-| `EXPONETDB_TRUSTED_PROXIES` | serve (optional) | up to 16 addresses or CIDRs (comma separated) of the reverse proxies whose `X-Forwarded-For` is believed; the client address is the right-most hop that is not a trusted proxy. Empty (default): the peer address is the client address. On `reos-01` this is the Traefik network of Coolify (an owner setting) |
+| `EXPONETDB_EGRESS_ADDRESSES` | serve (optional; needed before a `pg_hba` plan on an agent-managed cluster with active credentials) | up to 8 single IP addresses (comma separated, lowercase) from which `serve` and the worker connect to managed clusters; a `pg_hba` plan protects ExponetDB's own access from them ([control-plane.md §9.6](../07-node-agent/control-plane.md#96-verification-by-kind)). On `app-01` that is the private address `10.30.2.2` (an owner setting; **[OBSERVED]** by the owner's Wave 9 order §6, 2026-10-21: containers on `app-01` reach `db-01` SNAT'ed from it) |
+| `EXPONETDB_TRUSTED_PROXIES` | serve (optional) | up to 16 addresses or CIDRs (comma separated) of the reverse proxies whose `X-Forwarded-For` is believed; the client address is the right-most hop that is not a trusted proxy. Empty (default): the peer address is the client address. On `app-01` this is the Traefik network of Coolify (an owner setting) |
 | `EXPONETDB_MCP_ALLOWED_ORIGINS` | serve (optional, Wave 7) | up to 8 exact HTTPS origins (comma separated; `http:` only on a loopback host; no path, no wildcard, never `null`) of browser-based MCP clients allowed to call `/mcp` besides the public origin. A request without `Origin` (a native client) is not affected; a request with any other `Origin` is `403`. Empty (default): only the public origin ([`../05-mcp/protocol-baseline.md` §5](../05-mcp/protocol-baseline.md#5-situation-http-status-json-rpc-code-body)) |
 | `EXPONETDB_OAUTH_CLIENT_REGISTRATION` | serve (optional, owner decision 2026-10-13) | `open` (default): new MCP clients (CIMD, DCR) are approved automatically and every person still consents; `review`: an administrator approves each new client on Admin → Clients first ([`../05-mcp/oauth.md` §3](../05-mcp/oauth.md#3-client-registration)) |
 | `EXPONETDB_CONTROL_STORE_VOLUME_BYTES` | serve (optional, OD-70) | the Control Store volume's size in bytes (at least 1 GiB): installation health warns at 80 % (`control_store_volume`) and bundle ingest is refused at 90 % (`CONTROL_STORE_VOLUME_FULL`), measured as the database's own size; absent: neither, and health lists the component as not observed. Anything that is not a whole number of at least 1 GiB refuses the start |
 | `EXPONETDB_BACKUP_EXECUTION`, `EXPONETDB_RESTORE_EXECUTION` | serve, worker (optional, Wave 9 Part B) | whether engine runs may execute ([`../09-backups-and-restore/adoption.md` §5](../09-backups-and-restore/adoption.md#5-activation)): backups `disabled` (default), `nonprod` or `all`; restores `disabled` (default), `scratch` (drills only) or `all` (also recovery into a new cluster). Set both processes to the same value; an unknown value refuses the start. Catalog reads need neither |
 | `EXPONETDB_INTERNAL_LISTEN` | serve, worker, gateway | default `127.0.0.1:9464`: `/healthz/detail`, `/metrics`; the container health probe asks it |
 | `EXPONETDB_SHUTDOWN_TIMEOUT_MS` | serve, worker, gateway | default 25000 (1000 to 300000): the drain window on SIGTERM; the role is not ready at once, claims nothing new and lets the running step finish; the heartbeat is marked stopped also when the window runs out. **[DECIDED]** (VC-043, 2026-11-02) the worker runs with 120000 and its container's stop grace period lies above the value (130 s), or a redeploy cuts a running apply ([`upgrades.md` §1.1](./upgrades.md#11-the-upgrade-card)) |
-| `EXPONETDB_AUDIT_EXPORT_DIR` or `EXPONETDB_AUDIT_S3_*` | worker | checkpoint export sink: a directory (development) or S3-compatible storage (`ENDPOINT`, `REGION`, `BUCKET`, optional `PREFIX`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, optional `OBJECT_LOCK_MODE` and `OBJECT_LOCK_DAYS`); without one, worker readiness is degraded |
+| `EXPONETDB_AUDIT_EXPORT_DIR` or `EXPONETDB_AUDIT_S3_*` | worker | checkpoint export sink: a directory (development; its file system must support hard links) or S3-compatible storage (`ENDPOINT`, `REGION`, `BUCKET`, optional `PREFIX`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, optional `OBJECT_LOCK_MODE` and `OBJECT_LOCK_DAYS`); without one, worker readiness is degraded. The worker also reads the copies back and compares them, so the S3 key needs to list the bucket and read its objects |
+| `EXPONETDB_AUDIT_ACCEPTED_GAPS` | worker (optional) | sequences of audit events lost by a restore of the Control Store, `<first>-<last>`, comma separated, ascending, at most 16; their exported checkpoints no longer count as a mismatch ([`../02-control-plane/audit.md` §4.5](../02-control-plane/audit.md#45-verification)). Set it only from the restore runbook; anything malformed refuses the start |
 | `EXPONETDB_LOG_LEVEL`, `EXPONETDB_OTLP_ENDPOINT` | all (OTLP: roles, migrate, prune) | |
-| `EXPONETDB_GATEWAY_LISTEN` | gateway (optional, Wave 5) | the private agent listener, e.g. `10.8.2.2:7443`: HTTP/2 over TLS 1.3 with client certificates ([`../07-node-agent/control-plane.md` §5](../07-node-agent/control-plane.md#5-gateway)). Unset: no agent listener. Set: the gateway opens it once the agent PKI exists (`exponetdb node-pki init`) and is not ready until then (check `agent_listener`). Never on a public interface |
+| `EXPONETDB_GATEWAY_LISTEN` | gateway (optional, Wave 5) | the private agent listener, e.g. `10.30.2.2:7443`: HTTP/2 over TLS 1.3 with client certificates ([`../07-node-agent/control-plane.md` §5](../07-node-agent/control-plane.md#5-gateway)). Unset: no agent listener. Set: the gateway opens it once the agent PKI exists (`exponetdb node-pki init`) and is not ready until then (check `agent_listener`). Never on a public interface |
 
 Coolify holds the values; the repository holds an `.env.example` per role
 (`deploy/env/`), with placeholders only.
@@ -125,7 +128,7 @@ to select the role while keeping one image digest. **[DECIDED]** (follow-up
 one-shot Compose service with `command: ["control-store", "migrate"]` and
 `restart: "no"`. The release is stored in a private registry bound to server
 loopback, so Coolify can pull the exact digest. The effective configuration
-and evidence are in the [deployment record](./deployments/2026-10-06-reos-01.md).
+and evidence are in the [deployment record](./deployments/2026-10-06-app-01.md).
 
 ## 2a. Memory
 
@@ -172,7 +175,7 @@ only) memory stays flat and parsing is as fast (1 200 parses of a 2 KiB file:
 **[DECIDED]** (follow-up 2, F4)
 
 - The image starts every role as `node --liftoff-only /app/bin/exponetdb.mjs`.
-  **On `reos-01` the Coolify resources override the entrypoint** (§2): their
+  **On `app-01` the Coolify resources override the entrypoint** (§2): their
   Custom Docker Options become `--entrypoint "node --liftoff-only
   /app/bin/exponetdb.mjs serve"` (`worker`, `gateway` likewise) with the
   release that carries this change. `NODE_OPTIONS` cannot carry the flag
@@ -280,11 +283,11 @@ only) memory stays flat and parsing is as fast (1 200 parses of a 2 KiB file:
 
 | Rule | Where |
 |---|---|
-| `reos-db-01` accepts PostgreSQL only from `10.8.2.2` (and loopback) | `pg_hba.conf` (managed by `postgres.hba.apply` on an agent-managed cluster; today by the owner's scripts, the cluster being external: [credentials-and-roles.md §8.2](../03-database-model/credentials-and-roles.md#82-pg_hba-and-network-for-an-external-cluster)) + host firewall. **[OBSERVED]** (owner's Wave 9 order §6) containers on `reos-01` arrive SNAT'ed from `10.8.2.2`, ExponetDB's and REOSA's alike |
-| `reos-01` accepts `:7443` only from `10.8.1.0/24` | host firewall |
+| `db-01` accepts PostgreSQL only from `10.30.2.2` (and loopback) | `pg_hba.conf` (managed by `postgres.hba.apply` on an agent-managed cluster; today by the owner's scripts, the cluster being external: [credentials-and-roles.md §8.2](../03-database-model/credentials-and-roles.md#82-pg_hba-and-network-for-an-external-cluster)) + host firewall. **[OBSERVED]** (owner's Wave 9 order §6) containers on `app-01` arrive SNAT'ed from `10.30.2.2`, ExponetDB's and REOSA's alike |
+| `app-01` accepts `:7443` only from `10.30.1.0/24` | host firewall |
 | Gateway is not reachable from the internet | listener bound to the private address |
 | MTU 1400 on the private path | as-built (REOSA handbook); the agent's `system.health` checks path MTU with a do-not-fragment probe |
-| Outbound from `reos-db-01` | apt/PGDG mirrors, object storage, NTP; nothing else required by ExponetDB |
+| Outbound from `db-01` | apt/PGDG mirrors, object storage, NTP; nothing else required by ExponetDB |
 
 **[DECIDED]** (Wave 4; architecture and configuration only, nothing was
 deployed and no real target was registered) What the target registry adds
@@ -297,8 +300,8 @@ to a deployment:
   TLS `verify-full` sessions to the endpoints in the registry: `serve` for
   live reads with the observer credential only, the worker for health
   samples, drift checks, credential verification and registry operations.
-  On `reos-01` that is the private path to `reos-db-01`
-  (from `10.8.2.2` to `10.8.1.1:5432`, TLS name `reosdb01.exponet.cloud`); `pg_hba` must allow the ExponetDB roles from
+  On `app-01` that is the private path to `db-01`
+  (from `10.30.2.2` to `10.30.1.1:5432`, TLS name `db-01.internal.example`); `pg_hba` must allow the ExponetDB roles from
   that source only (owner action with the deployment).
 - **Connections per cluster:** `serve` at most 3, the worker at most 5
   (one budget per process, postgres-adapter.md §3); a cluster's
@@ -315,12 +318,12 @@ to a deployment:
   through the write-only endpoint and verified by the worker
   ([`onboard-external-cluster.md`](./onboard-external-cluster.md)).
 
-## 5. Data plane host baseline (`reos-db-01`)
+## 5. Data plane host baseline (`db-01`)
 
 **[OBSERVED]** (owner's Wave 9 order §6, 2026-10-21; measured by the owner,
 ExponetDB has not connected to the host) The host runs: Hetzner Cloud in
-Falkenstein, PostgreSQL 17.11 from PGDG, private address `10.8.1.1`, TLS
-name `reosdb01.exponet.cloud` with its own name-constrained CA, `hostssl`
+Falkenstein, PostgreSQL 17.11 from PGDG, private address `10.30.1.1`, TLS
+name `db-01.internal.example` with its own name-constrained CA, `hostssl`
 with SCRAM only; external management (no node agent; configuration and
 backups by shell scripts and systemd timers); database `reosa_staging`;
 pgBackRest 2.59.3 with repository 1 on Cloudflare R2 (EU) and a monthly
@@ -335,7 +338,7 @@ sharing one host ([`../01-architecture/control-plane-and-data-plane.md`](../01-a
 
 ExponetDB's responsibilities on the host, in order of introduction:
 
-| Wave | What ExponetDB does on `reos-db-01` |
+| Wave | What ExponetDB does on `db-01` |
 |---|---|
 | 5 | agent enrolled; read capabilities (status, config inspect, disk/memory/CPU, service status, log inspect, WAL status); role and hba desired state; TLS inspect, plan and rotate |
 | 6 | migration engine exercised against test databases on the host (never REOSA's), via SQL from `worker` (not via the agent) |
@@ -371,21 +374,21 @@ owner's pgBackRest setup, adopted then owned in Part B of Wave 9 (OD-52).
   anonymous client can read the manifest. A merge pushes nothing (private
   packages count against the account's package storage). This is not a public
   release ([OD-19](../00-product/open-decisions.md#od-19-exponetdb-license)).
-  **[PLANNED]** `reos-01` pulls from it after the owner has logged in to
+  **[PLANNED]** `app-01` pulls from it after the owner has logged in to
   `ghcr.io` there with a read-only token (`read:packages`); until then the
   loopback registry stays the release path.
 
 ## 6a. Rolling out `/mcp` (Wave 7)
 
-**[OBSERVED]** Rolled out on `reos-01` on 2026-10-13
-([record](./deployments/2026-10-13-reos-01-wave7.md)). Coolify reads an
+**[OBSERVED]** Rolled out on `app-01` on 2026-10-13
+([record](./deployments/2026-10-13-app-01-wave7.md)). Coolify reads an
 image tag `sha256-<id>` as a digest: check that the `image:` line of the
 `exponetdb-migrate` Compose keeps `:` before the tag (an `@` there starts
 no container), and that a role's description has no `;` (Coolify refuses
 it on save).
 
 **[DECIDED]** `/mcp` is served by `serve` from the same image; nothing new
-runs. What changes on `reos-01`:
+runs. What changes on `app-01`:
 
 1. **Variables.** Only `EXPONETDB_MCP_ALLOWED_ORIGINS` is new and optional
    (§2; empty is right for native clients such as Claude Code, Codex, Cursor

@@ -21,6 +21,7 @@ export {
 } from './envelope.ts'
 export { SecretError, type SecretErrorCode } from './errors.ts'
 export {
+  activateKeyInKeyringText,
   addKeyToKeyringText,
   type GeneratedKey,
   generateKeyringText,
@@ -35,6 +36,7 @@ export {
   loadKeyring,
   MAX_KEYS,
   parseKeyring,
+  removeKeyFromKeyringText,
 } from './keyring.ts'
 export {
   addSecretVersion,
@@ -44,10 +46,12 @@ export {
   type KeyringStatus,
   keyringStatus,
   type NewSecret,
+  openEverySecret,
   type RewrapResult,
   readSecret,
   registerActiveKey,
   rewrapBatch,
   type SecretRef,
+  type UnreadableSecret,
   type WriteOptions,
 } from './store.ts'

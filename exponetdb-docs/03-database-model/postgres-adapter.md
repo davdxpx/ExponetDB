@@ -40,7 +40,7 @@ abstraction (P-11).
 
 | Major | Status for managed targets | Reason |
 |---|---|---|
-| 17 | primary (REOSA target) | `reos-db-01` runs 17 |
+| 17 | primary (REOSA target) | `db-01` runs 17 |
 | 18 | supported | current major (18.6); new features used where available (`uuidv7()`, NOT NULL `NOT VALID`, async I/O metrics) |
 | 16 | supported | `INHERIT/SET` options on role grants (needed for the migrator model) exist since 16 |
 | 15 and older | not supported | 14 reaches end of life on 2026-11-12; 15 lacks role grant options |
@@ -78,7 +78,7 @@ explicit protocol control.
 | `application_name` | `exponetdb/<path>/<request-or-operation-id>` |
 | Endpoint selection | registry rule: private before public; never a pooler endpoint for migrator, verifier or operator. **[DECIDED]** (ADR-0039) A cluster without an active direct endpoint (a hosted provider reachable through its session pooler only) serves observer sessions only through its **session-mode** poolers; every other role, the reader included, is refused (`REGISTRY_CONFLICT`, `cluster_pooler_only`). A transaction-mode pooler is never used for a session ExponetDB opens itself, only probed by health |
 | Login name | `exponetdb_<role>`; through a pooler endpoint with a login suffix (ADR-0039 §4, a pooler that routes by the login) `exponetdb_<role>.<suffix>`. The guards check the server side as on any path: the server-side `session_user` must be the plain role `exponetdb_<role>`, else `TARGET_CREDENTIAL_INVALID` (`session_user`); credential verification compares that `session_user` as well. **[OBSERVED]** (2026-11-03) Proven at the session specification only; not proven against a live Supavisor |
-| Circuit breaker | after 3 consecutive connection failures within 60 s, the target is marked `unreachable` for 30 s; callers get `TARGET_UNAVAILABLE` immediately instead of piling up |
+| Circuit breaker | after 3 consecutive connection failures within 60 s, the target is marked `unreachable` for 30 s; callers get `TARGET_UNAVAILABLE` immediately instead of piling up; a refused plan still names the failure behind it (`TARGET_TLS_FAILED`) |
 
 ### Session guards (on every new connection)
 
@@ -300,7 +300,7 @@ a guard changed by a function noticed, forged statements refused).
 |---|---|---|
 | `vector` (pgvector) | REOSA uses `vector(1024)` columns and an HNSW cosine index | typmod rendering, index options (`m`, `ef_construction`), opclasses; version tracking (`ALTER EXTENSION vector UPDATE` via node capability) |
 | `pg_trgm` | REOSA search indexes | trusted extension |
-| `pg_stat_statements` | performance views | requires `shared_preload_libraries` → configuration change + **restart**; enabling it on `reos-db-01` is a planned node operation. **[OBSERVED]** REOSA's migrations never create it, but the hosted provider has it enabled: REOSA's performance measurements read it on `reosa-production`, cumulative since 2026-07-02 (`REOSA/reosa-docs/09-operations/build-performance.md`). A move to `reos-db-01` must enable it there to keep that visibility. |
+| `pg_stat_statements` | performance views | requires `shared_preload_libraries` → configuration change + **restart**; enabling it on `db-01` is a planned node operation. **[OBSERVED]** REOSA's migrations never create it, but the hosted provider has it enabled: REOSA's performance measurements read it on `reosa-production`, cumulative since 2026-07-02 (`REOSA/reosa-docs/09-operations/build-performance.md`). A move to `db-01` must enable it there to keep that visibility. |
 | `amcheck` | restore drills (index/heap checks) | installed in drill clusters only |
 | `dblink`, `postgres_fdw` | a security concern for read paths (a separate read-write session or a remote call) | presence checked; reader and verifier must not have `EXECUTE` |
 

@@ -75,6 +75,8 @@ export interface McpWorld {
   readonly db: MigratedTestDatabase
   readonly app: ReturnType<typeof createPublicApp>
   readonly keyring: Keyring
+  /** The keyring as text, for a role that runs as a process of its own. */
+  readonly keyringText: string
   readonly logLines: string[]
   readonly owner: Person
   readonly ids: {
@@ -154,6 +156,8 @@ export async function mcpWorld(
     readonly web?: WebAssets
     /** The public origin (default `https://db.example.test`); the RP ID is its host. */
     readonly origin?: string
+    /** The port the cluster is registered with (a proxy in front of the PostgreSQL 17 server). */
+    readonly targetPort?: number
   } = {},
 ): Promise<McpWorld> {
   const site: Site =
@@ -163,7 +167,8 @@ export async function mcpWorld(
   const ORIGIN = site.origin
   const pg17 = serverFor(17)
   const db = await migratedTestDatabase(name)
-  const parsed = parseKeyring(generateKeyringText('test-key'))
+  const keyringText = generateKeyringText('test-key')
+  const parsed = parseKeyring(keyringText)
   if (!parsed.ok) throw new Error('keyring')
   const keyring = parsed.value
   const stores = { serve: db.store('exdb_serve'), worker: db.store('exdb_worker') }
@@ -426,7 +431,7 @@ export async function mcpWorld(
         {
           kind: 'private',
           host: '127.0.0.1',
-          port: pg17.port,
+          port: options.targetPort ?? pg17.port,
           tlsServerName: testTargets().serverName,
           label: 'direct',
         },
@@ -543,6 +548,7 @@ export async function mcpWorld(
     db,
     app,
     keyring,
+    keyringText,
     logLines,
     owner,
     ids,

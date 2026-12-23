@@ -15,19 +15,27 @@ import {
 } from '@exponetdb/kernel'
 import { sha256Hex } from '@exponetdb/kernel/hash'
 import {
-  type CanonicalDocument,
   type CanonicalEntry,
   criticalDrift,
   type DocumentDiff,
   diffDocuments,
   type EntryChange,
   entryId,
+  type ManagedScope,
   type Snapshot,
   securityRelevant,
 } from '@exponetdb/postgres'
 import { brand, type Page, type PageRequest, type TargetRecord } from '@exponetdb/registry'
 import { loadDocument } from './documents.ts'
 import { DiagnosticsError, DocumentCorrupt, failureCodeOf } from './errors.ts'
+import {
+  chainSeen,
+  type ExpectedChain,
+  type ExpectedDocument,
+  expectedChain,
+  expectedDocument,
+  expectedState,
+} from './expected-schema.ts'
 import {
   clip,
   type FindingRecord,
@@ -37,19 +45,13 @@ import {
   type Severity,
 } from './findings.ts'
 import { objectLabel } from './objects.ts'
-import {
-  currentBaseline,
-  observeSchema,
-  persistSnapshot,
-  type SnapshotDeps,
-  scopeOfHeader,
-} from './snapshots.ts'
+import { observeSchema, persistSnapshot, type SnapshotDeps, scopeOfHeader } from './snapshots.ts'
 
 /**
  * Drift kind C, expected ↔ actual ([drift-detection.md §1, §2, §4, §6](../../../exponetdb-docs/03-database-model/drift-detection.md),
- * order §137 to §142). Until Wave 6 the expected schema of a target is its
- * latest baseline (the registration snapshot, or an accepted drift); never
- * "whatever is there now".
+ * order §137 to §142). The expected schema of a target is its latest
+ * baseline, carried forward through ExponetDB's own verified migrations
+ * (`expected-schema.ts`); never "whatever is there now".
  *
  * - The current snapshot is taken with the baseline's own managed scope, so
  *   the two fingerprints are comparable; schemas outside that scope are
@@ -107,6 +109,8 @@ export function dedupKeyOf(code: DriftCode, entry: Pick<CanonicalEntry, 'class' 
 }
 
 const OVERFLOW_KEY = 'C:drift_overflow'
+/** The one finding of a check whose expected schema is not known completely. */
+const UNKNOWN_KEY = 'C:expected_schema_unknown'
 
 /** The drifted objects of a diff, security-relevant first, then in document order. */
 export function driftItems(diff: DocumentDiff): DriftItem[] {
@@ -394,15 +398,15 @@ export async function recordDriftFailure(
   })
 }
 
-/** Runs one drift check of a target against its baseline and records the outcome. */
+/** Runs one drift check of a target against its expected schema and records the outcome. */
 export async function runDriftCheck(
   deps: DriftDeps,
   target: TargetRecord,
   requestedBy: 'schedule' | IdentityId,
 ): Promise<DriftResult> {
   const startedAt = new Date().toISOString()
-  const baseline = await currentBaseline(deps.store, target)
-  if (baseline === undefined) {
+  const first = await expectedChain(deps.store, target)
+  if (first === undefined) {
     return recordWithoutFindings(deps, target, requestedBy, startedAt, {
       status: 'no_baseline',
       baselineFingerprint: null,
@@ -410,30 +414,39 @@ export async function runDriftCheck(
       snapshotId: null,
     })
   }
-  let expected: CanonicalDocument
-  try {
-    expected = await loadDocument(deps.store, baseline.fingerprint)
-  } catch (error) {
-    if (!(error instanceof DocumentCorrupt)) throw error
-    return recordWithoutFindings(deps, target, requestedBy, startedAt, {
+  let chain: ExpectedChain = first
+  const failedCheck = (fingerprint: string, errorCode: string) =>
+    recordWithoutFindings(deps, target, requestedBy, startedAt, {
       status: 'failed',
-      baselineFingerprint: baseline.fingerprint,
+      baselineFingerprint: fingerprint,
       currentFingerprint: null,
       snapshotId: null,
-      errorCode: 'INTERNAL',
+      errorCode,
     })
-  }
   let snapshot: Snapshot
-  try {
-    snapshot = await observeSchema(deps, target, 'drift_check', scopeOfHeader(expected.header))
-  } catch (error) {
-    return recordWithoutFindings(deps, target, requestedBy, startedAt, {
-      status: 'failed',
-      baselineFingerprint: baseline.fingerprint,
-      currentFingerprint: null,
-      snapshotId: null,
-      errorCode: failureCodeOf(error),
-    })
+  for (let attempt = 1; ; attempt++) {
+    let scope: ManagedScope
+    try {
+      scope = scopeOfHeader((await loadDocument(deps.store, chain.baseline.fingerprint)).header)
+    } catch (error) {
+      if (!(error instanceof DocumentCorrupt)) throw error
+      return failedCheck(chain.baseline.fingerprint, 'INTERNAL')
+    }
+    try {
+      snapshot = await observeSchema(deps, target, 'drift_check', scope)
+    } catch (error) {
+      return failedCheck(expectedState(chain).fingerprint, failureCodeOf(error))
+    }
+    if (!snapshot.complete) break
+    // A migration can finish between the read of the chain and the snapshot. The check then
+    // compares with the state the snapshot saw, or looks once more.
+    const now = (await expectedChain(deps.store, target)) ?? chain
+    const seen = chainSeen(chain, now, snapshot.fingerprint)
+    if (seen !== undefined || attempt === 2) {
+      chain = seen ?? chain
+      break
+    }
+    chain = now
   }
   const unmanaged = snapshot.excludedSchemas.length
   if (!snapshot.complete) {
@@ -444,7 +457,7 @@ export async function runDriftCheck(
       startedAt,
       {
         status: 'incomplete',
-        baselineFingerprint: baseline.fingerprint,
+        baselineFingerprint: expectedState(chain).fingerprint,
         currentFingerprint: snapshot.fingerprint,
         snapshotId: null,
         unmanaged,
@@ -452,8 +465,20 @@ export async function runDriftCheck(
       snapshot,
     )
   }
-  const diff = diffDocuments(expected, snapshot.document)
+  const current = snapshot.fingerprint
+  let expected: ExpectedDocument
+  try {
+    expected = await expectedDocument(deps.store, chain, snapshot)
+  } catch (error) {
+    if (!(error instanceof DocumentCorrupt)) throw error
+    return failedCheck(expectedState(chain).fingerprint, 'INTERNAL')
+  }
+  const { fingerprint: compared, whole, conflicts } = expected
+  const diff = diffDocuments(expected.document, snapshot.document)
   const matched = diff.matched
+  // Not all of the expected schema is known: a deviation could be there that nobody can name.
+  // Never `clean`; one finding says so, next to those that can be named, which a person can accept.
+  const differing = diff.added.length + diff.removed.length + diff.changed.length
   if (!diff.comparable) {
     return recordWithoutFindings(
       deps,
@@ -462,10 +487,10 @@ export async function runDriftCheck(
       startedAt,
       {
         status: 'not_comparable',
-        baselineFingerprint: baseline.fingerprint,
-        currentFingerprint: snapshot.fingerprint,
+        baselineFingerprint: compared,
+        currentFingerprint: current,
         snapshotId: null,
-        drifted: diff.added.length + diff.removed.length + diff.changed.length,
+        drifted: differing,
         matched,
         unmanaged,
       },
@@ -473,7 +498,8 @@ export async function runDriftCheck(
     )
   }
   const items = driftItems(diff)
-  const current = snapshot.fingerprint
+  const named = new Set(items.map((i) => objectKey(i.entry)))
+  const unnamed = !whole || conflicts.some((c) => !named.has(objectKey(c)))
   const checkId = newId('smp', Date.now())
   return deps.store.transaction('observation.drift.record', async (tx) => {
     await lockTarget(tx, target.targetId)
@@ -481,7 +507,6 @@ export async function runDriftCheck(
     const open = await openFindings(tx, target.targetId, 'drift')
     const openByKey = new Map<string, FindingRecord>(open.map((f) => [f.dedupKey, f]))
     const keys = new Set(items.map((i) => i.dedupKey))
-    const objects = new Set(items.map((i) => objectKey(i.entry)))
 
     const { recorded, fresh, omitted, omittedCritical, omittedSecurity } = capDriftItems(
       items,
@@ -489,24 +514,39 @@ export async function runDriftCheck(
       deps.maxFindings ?? MAX_DRIFT_FINDINGS,
     )
     const overflowOpen = openByKey.get(OVERFLOW_KEY)
+    // What a change made outside and a migration both did to an object cannot be told apart.
+    const inConflict = new Set(conflicts.map(objectKey))
     const recordedObjects = new Set(recorded.map((i) => objectKey(i.entry)))
     const toResolve = open.filter((f) => {
+      // Only a comparison with the expected schema itself shows that a deviation has ended.
+      if (!whole) return false
+      if (f.dedupKey === UNKNOWN_KEY) return !unnamed
       if (f.dedupKey === OVERFLOW_KEY || keys.has(f.dedupKey)) return false
       const objectPart = f.dedupKey.split(':').slice(2).join(':')
+      if (inConflict.has(objectPart)) return false
       // An object that still drifts another way keeps its open finding until the
       // new one is recorded (the cap may have left it out of this check).
-      return !objects.has(objectPart) || recordedObjects.has(objectPart)
+      return !named.has(objectPart) || recordedObjects.has(objectPart)
     })
-    const opened = fresh + (omitted > 0 && overflowOpen === undefined ? 1 : 0)
-    const updated = recorded.length - fresh + (omitted > 0 && overflowOpen !== undefined ? 1 : 0)
-    const resolvedCount = toResolve.length + (omitted === 0 && overflowOpen !== undefined ? 1 : 0)
+    const unknownOpen = openByKey.has(UNKNOWN_KEY)
+    const opened =
+      fresh +
+      (omitted > 0 && overflowOpen === undefined ? 1 : 0) +
+      (unnamed && !unknownOpen ? 1 : 0)
+    const updated =
+      recorded.length -
+      fresh +
+      (omitted > 0 && overflowOpen !== undefined ? 1 : 0) +
+      (unnamed && unknownOpen ? 1 : 0)
+    const resolvedCount =
+      toResolve.length + (whole && omitted === 0 && overflowOpen !== undefined ? 1 : 0)
 
     const check = await insertCheck(tx, checkId, target, requestedBy, startedAt, {
-      status: items.length === 0 ? 'clean' : 'drifted',
-      baselineFingerprint: baseline.fingerprint,
+      status: items.length === 0 && !unnamed ? 'clean' : 'drifted',
+      baselineFingerprint: compared,
       currentFingerprint: current,
       snapshotId: stored.snapshotId,
-      drifted: items.length,
+      drifted: items.length + (unnamed ? 1 : 0),
       matched,
       unmanaged,
       opened,
@@ -522,10 +562,30 @@ export async function runDriftCheck(
         severity: item.severity,
         dedupKey: item.dedupKey,
         summary: summaryOf(item),
-        details: findingDetails(item, baseline.fingerprint, current),
+        details: findingDetails(item, compared, current),
         checkId,
       })
       if (out.length < MAX_DRIFT_FINDINGS) out.push({ item, findingId: f.findingId })
+    }
+    if (unnamed) {
+      await recordFinding(tx, {
+        targetId: target.targetId,
+        kind: 'drift',
+        code: 'expected_schema_unknown',
+        severity: 'warning',
+        dedupKey: UNKNOWN_KEY,
+        summary:
+          'What verified migrations led to is not known completely, so it cannot be told whether something of it is missing',
+        details: {
+          driftKind: 'C',
+          bucket: 'drifted',
+          // A missing grant or policy could be behind it: accepting it takes a reason.
+          securityRelevant: true,
+          baselineFingerprint: compared,
+          currentFingerprint: current,
+        },
+        checkId,
+      })
     }
     if (omitted > 0) {
       await recordFinding(tx, {
@@ -543,12 +603,12 @@ export async function runDriftCheck(
           bucket: 'drifted',
           omitted,
           securityRelevant: omittedSecurity,
-          baselineFingerprint: baseline.fingerprint,
+          baselineFingerprint: compared,
           currentFingerprint: current,
         },
         checkId,
       })
-    } else if (overflowOpen !== undefined) {
+    } else if (whole && overflowOpen !== undefined) {
       await resolveFinding(tx, overflowOpen.findingId, 'cleared', checkId)
     }
     for (const f of toResolve) {
@@ -556,7 +616,7 @@ export async function runDriftCheck(
       await resolveFinding(
         tx,
         f.findingId,
-        objects.has(objectPart) ? 'superseded' : 'cleared',
+        named.has(objectPart) ? 'superseded' : 'cleared',
         checkId,
       )
     }

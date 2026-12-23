@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Tree under test | `T` = `/home/david/Development/ExponetDB-verify` at `d51da5d0` (read only; no edit, no build output) |
+| Tree under test | `T` = `/home/dev/Development/ExponetDB-verify` at `d51da5d0` (read only; no edit, no build output) |
 | Bundles | `01M61AGQKSBZ9VN71DHYFVCQHT_operation-supersession`, `01M61C90YHV706H2B8EW39TBAF_ledger-reconcile`, `01M61FKAJN5VP9H2E73K74NCZ2_offline-drill-record` (`packages/control-store/migrations/`) |
 | Method | static review of the bundles, the calling code, the frozen bundles they build on and the product documents; live exercise against a throwaway PostgreSQL 17.11 (`docker run postgres:17.11`, container `d0-pg`, `127.0.0.1:56500`, removed at the end); the product's own tests run against the same container |
 | Label | **All live results are exploratory.** Node 26.5 / Bun 1.3.14 on the lead's machine (not the pinned Node 24.22.1 / Bun 1.4.4). Where I applied bundles with my own `psql` harness (`D/d0/apply_bundles.py`) that is not the product runner; where I say "product runner" the repository's `migrateControlStore` ran (via the repository's vitest integration tests, in a scratch copy of `T`, not in `T`). |

@@ -1,6 +1,12 @@
 import { constants } from 'node:fs'
 import { open, unlink } from 'node:fs/promises'
-import { appendAuditEvent, pruneAuditPartitions, verifyAuditChain } from '@exponetdb/audit'
+import {
+  appendAuditEvent,
+  CheckpointExportError,
+  pruneAuditPartitions,
+  verifyAgainstArchive,
+  verifyAuditChain,
+} from '@exponetdb/audit'
 import { type McpKeyPurpose, rotateMcpKey } from '@exponetdb/auth'
 import {
   bootstrapPsqlScript,
@@ -31,14 +37,18 @@ import {
   stageJobKey,
 } from '@exponetdb/nodes'
 import {
+  activateKeyInKeyringText,
   addKeyToKeyringText,
   generateKeyringText,
   keyringStatus,
   loadKeyring,
+  removeKeyFromKeyringText,
+  SecretError,
 } from '@exponetdb/secrets'
 import { BUILD } from '../config/build-info.ts'
-import type { StoreConfig } from '../config/env.ts'
+import type { StoreConfig, WorkerConfig } from '../config/env.ts'
 import { openStore, type Runtime } from './runtime.ts'
+import { checkpointExporter } from './worker-tasks.ts'
 
 /**
  * The operator commands' work, composed here so that `commands/` stays a
@@ -195,8 +205,22 @@ export function keyringGenerate(keyId: string): string {
   return generateKeyringText(keyId)
 }
 
-export function keyringAddKey(text: string, keyId: string): string {
-  return addKeyToKeyringText(text, keyId)
+const KEYRING_STEPS = {
+  'add-key': addKeyToKeyringText,
+  'activate-key': activateKeyInKeyringText,
+  'remove-key': removeKeyFromKeyringText,
+} as const
+
+/** One rotation step of a keyring file (secrets.md §3.1); a refusal names its reason. */
+export function keyringStep(step: keyof typeof KEYRING_STEPS, text: string, keyId: string): string {
+  try {
+    return KEYRING_STEPS[step](text, keyId)
+  } catch (error) {
+    if (error instanceof SecretError && error.detail !== undefined) {
+      throw new CommandRefused(error.detail)
+    }
+    throw error
+  }
 }
 
 export interface KeyringReport {
@@ -459,6 +483,32 @@ export async function auditVerify(
       (tx) => verifyAuditChain(tx, fromCheckpointSeq === undefined ? {} : { fromCheckpointSeq }),
       { readOnly: true, isolation: 'repeatable read' },
     )
+  } finally {
+    await store.close()
+  }
+}
+
+/**
+ * `exponetdb audit verify-copies`: the chain against every checkpoint copy outside the database,
+ * with the worker's own configuration (its sink, credentials and accepted gaps).
+ */
+export async function auditVerifyCopies(config: WorkerConfig, runtime: Runtime) {
+  const archive = checkpointExporter(config.auditExport)
+  if (archive === undefined) {
+    throw new CommandRefused('audit_export_unconfigured')
+  }
+  const store = openStore(runtime, config.controlStoreUrl, 'exdb_worker', 1)
+  try {
+    await store.verifyLogin()
+    return await verifyAgainstArchive(store, config.installationId, archive, {
+      ...(config.auditAcceptedGaps === undefined ? {} : { acceptedGaps: config.auditAcceptedGaps }),
+    })
+  } catch (error) {
+    if (error instanceof CheckpointExportError) {
+      runtime.logger.error('audit.checkpoint_copies_unreadable', { reason: error.detailCode })
+      throw new CommandRefused('checkpoint_copies_unreadable')
+    }
+    throw error
   } finally {
     await store.close()
   }

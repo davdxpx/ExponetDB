@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { globSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import * as shared from '../../vitest.shared.ts'
 import { ENTRIES } from '../checks/verify-host.ts'
@@ -21,6 +21,52 @@ describe('TC-049: tests that format a time expect UTC', () => {
     for (const [name, config] of configs) {
       expect(config.test.env?.['TZ'], name).toBe('UTC')
     }
+  })
+})
+
+describe('passwords of the shared login roles', () => {
+  // The usual written forms: the name itself, a template of it, ROLE_NAMES or a constant LOGIN,
+  // also inside an escaping call. A text check cannot see through every variable; the rule is in
+  // local-development.md §5a.
+  const SETS_PASSWORD =
+    /ALTER\s+(?:ROLE|USER)\s+"?(exponetdb_(?:\w+|\$\{[^}]*\})|\$\{[^}]*\b(?:ROLE_NAMES|LOGIN)\b[^}]*\})"?[^;`'"]*?\bPASSWORD\b/gi
+  const rolesSet = (text: string) => [...text.matchAll(SETS_PASSWORD)].map((m) => m[1])
+
+  it('finds the statement that broke the logins of other suites (CI 2026-12-22)', () => {
+    for (const text of [
+      'ALTER ROLE exponetdb_reader PASSWORD x',
+      'alter user "exponetdb_reader"\n  with password x',
+      `ALTER ROLE exponetdb_\${role} PASSWORD x`,
+      `ALTER ROLE \${ROLE_NAMES.reader} PASSWORD x`,
+      `ALTER ROLE \${c.escapeIdentifier(ROLE_NAMES[role])} PASSWORD x`,
+      `ALTER ROLE \${LOGIN} NOCREATEDB PASSWORD x`,
+    ]) {
+      expect(rolesSet(text), text).toHaveLength(1)
+    }
+    for (const text of [
+      `ALTER ROLE \${ROLE_NAMES.reader} SET work_mem = x`,
+      `ALTER ROLE \${role} PASSWORD x`,
+    ]) {
+      expect(rolesSet(text), text).toEqual([])
+    }
+  })
+
+  it('are changed on the rotation server only: every suite logs in with them on the others', () => {
+    const files = globSync('{apps,packages}/*/test/**/*.ts', { cwd: root }).sort()
+    expect(files.length).toBeGreaterThan(100)
+    const setting = files
+      .filter((f) => !/\.lab\.test\.ts$/.test(f)) // a lab starts servers of its own
+      .flatMap((f) => rolesSet(readFileSync(new URL(f, root), 'utf8')).map((r) => `${f}: ${r}`))
+    // Everyone else calls the test kit's `setRolePassword`. The rotation of the verifier (`LOGIN`)
+    // holds the kit's verifier-password lock, which the integration suites against the target
+    // servers take.
+    const rotation = `apps/server/test/node-credential-rotation.int.test.ts: \${LOGIN}`
+    expect(setting).toEqual([
+      rotation,
+      rotation,
+      // The text of the product's statement; nothing runs it.
+      'packages/postgres/test/adapter.test.ts: exponetdb_reader',
+    ])
   })
 })
 

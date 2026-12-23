@@ -22,6 +22,7 @@ export type Program =
   | 'readonly_store'
   | 'auth_operator'
   | 'node_pki'
+  | 'restore_check'
 
 type Spec = { readonly programs: readonly Program[] }
 const ROLES: readonly Program[] = ['serve', 'worker', 'gateway']
@@ -62,8 +63,11 @@ const VARIABLES: Readonly<Record<string, Spec>> = {
     ],
   },
   EXPONETDB_INSTALLATION_ID: { programs: ROLES },
-  EXPONETDB_KEYRING: { programs: [...ROLES, 'keyring', 'node_pki'] },
-  EXPONETDB_KEYRING_FILE: { programs: [...ROLES, 'keyring', 'node_pki'] },
+  EXPONETDB_KEYRING: { programs: [...ROLES, 'keyring', 'node_pki', 'restore_check'] },
+  EXPONETDB_KEYRING_FILE: { programs: [...ROLES, 'keyring', 'node_pki', 'restore_check'] },
+  // Two throwaway servers of `control-store check-restore`; never a running Control Store.
+  EXPONETDB_RESTORED_STORE_URL: { programs: ['restore_check'] },
+  EXPONETDB_REFERENCE_STORE_URL: { programs: ['restore_check'] },
   EXPONETDB_LISTEN: { programs: ['serve'] },
   EXPONETDB_PUBLIC_URL: { programs: ['serve', 'auth_operator'] },
   EXPONETDB_WEBAUTHN_RP_ID: { programs: ['serve', 'auth_operator'] },
@@ -86,6 +90,8 @@ const VARIABLES: Readonly<Record<string, Spec>> = {
   EXPONETDB_AUDIT_S3_SECRET_ACCESS_KEY: { programs: ['worker'] },
   EXPONETDB_AUDIT_S3_OBJECT_LOCK_MODE: { programs: ['worker'] },
   EXPONETDB_AUDIT_S3_OBJECT_LOCK_DAYS: { programs: ['worker'] },
+  // Sequences lost by a restore of the Control Store, accepted by the operator (audit.md §4.5).
+  EXPONETDB_AUDIT_ACCEPTED_GAPS: { programs: ['worker'] },
   // The gateway's agent listener (Wave 5): HTTP/2 mTLS, private network.
   EXPONETDB_GATEWAY_LISTEN: { programs: ['gateway'] },
   // Wave 9 Part B (adoption.md §5): engine runs are off until an operator turns them on.
@@ -217,6 +223,8 @@ export interface BackupExecutionConfig {
 export interface WorkerConfig extends RoleConfig {
   readonly role: 'worker'
   readonly auditExport: AuditExportConfig
+  /** Absent: none. Kept outside the database, which must not excuse its own gaps. */
+  readonly auditAcceptedGaps?: readonly { readonly first: number; readonly last: number }[]
   /** Absent: both disabled. */
   readonly backupExecution?: BackupExecutionConfig
 }
@@ -652,15 +660,35 @@ function auditExport(r: Reader): AuditExportConfig {
   }
 }
 
+/** `<first>-<last>`, comma separated: ascending, not overlapping, at most 16. */
+function acceptedGaps(r: Reader): NonNullable<WorkerConfig['auditAcceptedGaps']> {
+  const text = r.raw('EXPONETDB_AUDIT_ACCEPTED_GAPS')
+  if (text === undefined) return []
+  const gaps = text.split(',').map((part) => {
+    const m = /^([1-9][0-9]{0,14})-([1-9][0-9]{0,14})$/.exec(part.trim())
+    return { first: Number(m?.[1] ?? 0), last: Number(m?.[2] ?? 0) }
+  })
+  const ordered = gaps.every(
+    (g, i) => g.first >= 1 && g.first <= g.last && g.first > (gaps[i - 1]?.last ?? 0),
+  )
+  if (gaps.length > 16 || !ordered) {
+    r.invalid('EXPONETDB_AUDIT_ACCEPTED_GAPS')
+    return []
+  }
+  return gaps
+}
+
 export function workerConfig(env: Env): WorkerConfig {
   const r = new Reader(env, 'worker')
   const base = roleBase(r, 'worker')
   const exportConfig = auditExport(r)
+  const gaps = acceptedGaps(r)
   const execution = backupExecution(r)
   return {
     ...present(r.done(base)),
     role: 'worker',
     auditExport: exportConfig,
+    auditAcceptedGaps: gaps,
     backupExecution: execution,
   }
 }
@@ -706,6 +734,36 @@ export function keyringCommandConfig(env: Env): StoreConfig & { keyringEnv: Env 
   return r.done({
     ...base,
     ...storeConnection(r),
+    keyringEnv: {
+      EXPONETDB_KEYRING: r.raw('EXPONETDB_KEYRING'),
+      EXPONETDB_KEYRING_FILE: r.raw('EXPONETDB_KEYRING_FILE'),
+    },
+  })
+}
+
+export interface RestoreCheckConfig {
+  readonly restoredUrl: string
+  readonly referenceUrl: string
+  readonly keyringEnv: Env
+}
+
+/**
+ * `exponetdb control-store check-restore`: two throwaway servers and the keyring. It has its own
+ * variables and no other command's `EXPONETDB_CONTROL_STORE_URL`, so the environment of a running role can
+ * never point it at the live store.
+ */
+export function restoreCheckConfig(env: Env): RestoreCheckConfig {
+  const r = new Reader(env, 'restore_check')
+  const url = (name: string): string => {
+    const value = r.required(name) ?? ''
+    if (value !== '' && !/^postgres(?:ql)?:\/\/[^/@]+@[^/@]+\//.test(value)) {
+      r.invalid(name)
+    }
+    return value
+  }
+  return r.done({
+    restoredUrl: url('EXPONETDB_RESTORED_STORE_URL'),
+    referenceUrl: url('EXPONETDB_REFERENCE_STORE_URL'),
     keyringEnv: {
       EXPONETDB_KEYRING: r.raw('EXPONETDB_KEYRING'),
       EXPONETDB_KEYRING_FILE: r.raw('EXPONETDB_KEYRING_FILE'),

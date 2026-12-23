@@ -600,6 +600,34 @@ func TestPglab(t *testing.T) {
 		t.Fatalf("verify: %v", st)
 	}
 
+	// A backup by its label; `verify --set` came with pgBackRest 2.55.
+	version, _ := exec.Command(PgBackRest, "version").Output()
+	if v := strings.Fields(string(version)); len(v) == 2 && v[1] >= "2.55" {
+		label := full
+		verify := func(run, label string) canon.Object {
+			return l.wait(run, l.must(OpBackupVerify, "backup.verify", canon.Object{{Name: "cluster", Value: l.cluster()}, {Name: "repository", Value: l.repo()},
+				{Name: "runId", Value: canon.String(run)}, {Name: "label", Value: canon.String(label)}, {Name: "snapshot", Value: canon.Null{}}}), 5*time.Minute)
+		}
+		if st := verify("run_01M70000000000000000000V04", incr); str(st, "state") != "succeeded" {
+			t.Fatalf("verify of %s: %v", incr, st)
+		}
+		// Without its manifests the engine passes the backup over and exits 0.
+		manifests := []string{dir + "/repo/backup/lab/" + label + "/backup.manifest", dir + "/repo/backup/lab/" + label + "/backup.manifest.copy"}
+		for _, m := range manifests {
+			if err := os.Rename(m, m+".away"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if st := verify("run_01M70000000000000000000V05", full); str(st, "state") != "failed" || !strings.Contains(str(st, "excerpt"), full+", status: manifest missing") {
+			t.Fatalf("verify of a backup without its manifest: %v", st)
+		}
+		for _, m := range manifests {
+			if err := os.Rename(m+".away", m); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
 	// 5. A point in time: rows 1..160 exist (151..160 committed after the
 	// incremental, replayed from the archive); rows after it do not.
 	l.sql("app", "INSERT INTO public.accounts SELECT g, 'c' || g FROM generate_series(151, 160) g")
@@ -752,8 +780,38 @@ func TestPglab(t *testing.T) {
 	if c := l.must(OpRunCancel, "run.cancel", canon.Object{{Name: "runId", Value: canon.String(runRestore)}}); str(c, "state") != "already_finished" {
 		t.Fatalf("cancel: %v", c)
 	}
-	d := l.must(OpRestoreDiscard, "restore.discard", canon.Object{{Name: "runId", Value: canon.String(runRestore)}})
-	if !boolOf(d, "removed") {
+	// A copy whose pid file names the running source cluster, as after a reboot: that one stays up.
+	source := strings.TrimSpace(l.sql("postgres", "SELECT split_part(pg_read_file('postmaster.pid'), E'\\n', 1)"))
+	runStale := "run_01M70000000000000000000R09"
+	stale := dir + "/engine/scratch/" + runStale
+	staleArgs := append(canon.Object{}, execArgs...)
+	staleArgs[2].Value = canon.String(runStale)
+	// Its backup was expired above, so the run fails: only its record is needed.
+	l.wait(runStale, l.must(OpRestoreExecute, "restore.execute@2", staleArgs), 5*time.Minute)
+	l.must(OpRestoreDiscard, "restore.discard", canon.Object{{Name: "runId", Value: canon.String(runStale)}})
+	if err := os.Mkdir(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"PG_VERSION": strings.TrimSpace(l.sql("postgres", "SELECT current_setting('server_version_num')::int / 10000")) + "\n", "postmaster.pid": source + "\n"} {
+		if err := os.WriteFile(stale+"/"+name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(stale+"/"+name, l.uid, l.gid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chown(stale, l.uid, l.gid); err != nil {
+		t.Fatal(err)
+	}
+	d := l.must(OpRestoreDiscard, "restore.discard", canon.Object{{Name: "runId", Value: canon.String(runStale)}})
+	if !boolOf(d, "removed") || boolOf(d, "wasRunning") {
+		t.Fatalf("discard of a stale copy: %v", d)
+	}
+	// The copy's own server, still running, is stopped first.
+	l.as(l.pgBin+"/pg_ctl", "-D", scratch, "-w", "-l", "/dev/null", "-o",
+		fmt.Sprintf("-c config_file=%s/%s -c port=%v", scratch, scratchConf, port), "start")
+	d = l.must(OpRestoreDiscard, "restore.discard", canon.Object{{Name: "runId", Value: canon.String(runRestore)}})
+	if !boolOf(d, "removed") || !boolOf(d, "wasRunning") {
 		t.Fatalf("discard: %v", d)
 	}
 	if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
@@ -822,6 +880,7 @@ func TestPglab(t *testing.T) {
 	if str(st, "state") != "succeeded" || len(l.labelOf(st)) != 64 {
 		t.Fatalf("logical: %v", st)
 	}
+	logicalSnapshot := l.labelOf(st)
 	list = l.list(l.resticRepo())
 	out, _ = canon.Canonicalize(list)
 	t.Logf("backup.list restic: %s", out)
@@ -835,6 +894,40 @@ func TestPglab(t *testing.T) {
 	if str(st, "state") != "succeeded" {
 		t.Fatalf("restic check: %v", st)
 	}
+	l.snapshots(logicalSnapshot)
+	// 9b. The index check calls no comparison function of the database itself: this one leaves a file.
+	e := &engineRun{rec: &runRecord{ScratchDirectory: l.sock, PostgresMajor: atoi(labMajor())}, out: &tail{n: 1024}}
+	e.rec.EngineUser.Name = "postgres"
+	if outcome, detail := e.amcheck(context.Background(), labPort); outcome != "passed" {
+		t.Fatalf("amcheck of the lab: %s, %s", outcome, detail)
+	}
+	called := dir + "/pg/compared"
+	l.sql("app", fmt.Sprintf(`CREATE FUNCTION public.cmp(int, int) RETURNS int LANGUAGE plpgsql VOLATILE AS $f$
+		BEGIN COPY (SELECT 1) TO '%s'; RETURN btint4cmp($1, $2); END $f$;
+		CREATE OPERATOR CLASS public.own_ops FOR TYPE int USING btree AS
+			OPERATOR 1 <, OPERATOR 2 <=, OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >, FUNCTION 1 public.cmp(int, int);
+		CREATE TABLE public.own (a int, b int[]); INSERT INTO public.own SELECT g, ARRAY[g] FROM generate_series(1, 50) g;
+		CREATE INDEX ON public.own (a public.own_ops); CREATE INDEX ON public.own (b);
+		CREATE EXTENSION hstore;
+		CREATE FUNCTION public.far_cmp(hstore, hstore) RETURNS int LANGUAGE c IMMUTABLE AS '$libdir/../lib/hstore', 'hstore_cmp';
+		ALTER EXTENSION hstore ADD FUNCTION public.far_cmp(hstore, hstore);
+		CREATE OPERATOR CLASS public.far_ops FOR TYPE hstore USING btree AS
+			OPERATOR 1 #<#, OPERATOR 2 #<=#, OPERATOR 3 =, OPERATOR 4 #>=#, OPERATOR 5 #>#, FUNCTION 1 public.far_cmp(hstore, hstore);
+		CREATE TABLE public.far AS SELECT 'a=>1'::hstore AS h;
+		CREATE INDEX ON public.far (h); CREATE INDEX ON public.far (h public.far_ops)`, called))
+	if err := os.Remove(called); err != nil {
+		t.Fatalf("building the index did not call the function: %v", err)
+	}
+	outcome, detail := e.amcheck(context.Background(), labPort)
+	if outcome != "not_run" || !strings.Contains(detail, "; 3 indexes compare with functions of the database itself") {
+		t.Fatalf("amcheck beside a foreign operator class: %s, %s", outcome, detail)
+	}
+	if _, err := os.Stat(called); !os.IsNotExist(err) {
+		t.Fatal("the index check ran a function of the database")
+	}
+	l.sql("app", `DROP TABLE public.own, public.far; DROP OPERATOR FAMILY public.own_ops USING btree CASCADE;
+		DROP FUNCTION public.cmp(int, int); DROP OPERATOR FAMILY public.far_ops USING btree CASCADE; DROP EXTENSION hstore`)
+
 	// 10. A cancel while a backup runs: the engine began its effect, so the
 	// run ends failed, never canceled (ADR-0037 §4).
 	l.sql("app", "CREATE TABLE public.filler AS SELECT g, repeat(md5(g::text), 20) AS pad FROM generate_series(1, 400000) g")
@@ -857,6 +950,84 @@ func TestPglab(t *testing.T) {
 	if path := os.Getenv("EXDB_PGLAB_LOG"); path != "" {
 		_ = os.WriteFile(path, []byte(l.log.String()), 0o644)
 	}
+}
+
+// snapshots proves backup.verify@2 against the real engines: a whole snapshot passes, and one
+// with a cut dump, without its globals or with a damaged stored block does not.
+func (l *lab) snapshots(whole string) {
+	l.t.Helper()
+	dir := l.dir + "/restic"
+	pw := dir + "/pw2"
+	_ = os.WriteFile(pw, []byte("lab-restic-password"), 0o600)
+	_ = os.Chown(pw, l.uid, l.gid)
+	defer func() { _ = os.Remove(pw) }()
+	restic := func(args ...string) string {
+		return l.as("/usr/bin/restic", append([]string{"--no-cache", "--repo", dir + "/repo", "--password-file", pw}, args...)...)
+	}
+	n := 0
+	verify := func(name, snapshot, state, errs, excerpt string) {
+		l.t.Helper()
+		n++
+		run := fmt.Sprintf("run_01M70000000000000000000S%02d", n)
+		st := l.wait(run, l.must(OpBackupVerify, "backup.verify@2", canon.Object{{Name: "cluster", Value: l.cluster()}, {Name: "repository", Value: l.resticRepo()},
+			{Name: "runId", Value: canon.String(run)}, {Name: "snapshot", Value: canon.String(snapshot)}}), 5*time.Minute)
+		v, _ := outcomeOf(st).Get("verifyErrors")
+		if str(st, "state") != state || fmt.Sprint(v) != errs || !strings.Contains(str(st, "excerpt"), excerpt) {
+			l.t.Fatalf("verification of %s: %s, errors %v, %q", name, str(st, "state"), v, str(st, "excerpt"))
+		}
+		fmt.Fprintf(&l.log, "backup.verify@2 %s: %s\n", name, str(st, "state"))
+	}
+	unread := fmt.Sprint(canon.Null{})
+	verify("a whole snapshot", whole, "succeeded", "0", "1 database dumps and the roles were read")
+
+	// The dump of the snapshot, cut in the rows of its last table: pg_restore --list still accepts it.
+	l.as("/bin/mkdir", "-m", "0700", dir+"/cut", dir+"/out")
+	restic("restore", whole, "--target", dir+"/out")
+	files := strings.Fields(l.as("/usr/bin/find", dir+"/out", "-type", "f"))
+	for _, f := range files {
+		l.as("/bin/cp", f, dir+"/cut/")
+	}
+	info, err := os.Stat(dir + "/cut/app.dump")
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	if err := os.Truncate(dir+"/cut/app.dump", info.Size()-20); err != nil {
+		l.t.Fatal(err)
+	}
+	l.as(l.pgBin+"/pg_restore", "--list", dir+"/cut/app.dump")
+	snap := func() string {
+		out := restic("backup", "--json", "--tag", "exponetdb", dir+"/cut")
+		_, id, _ := strings.Cut(out, `"snapshot_id":"`)
+		return id[:64]
+	}
+	verify("a cut dump", snap(), "failed", "1", "app.dump is damaged")
+	_ = os.Remove(dir + "/cut/globals.sql")
+	verify("a cut dump without globals", snap(), "failed", "2", "no globals.sql")
+
+	// One byte in the middle of every data pack of the repository.
+	packs := strings.Fields(l.as("/usr/bin/find", dir+"/repo/data", "-type", "f"))
+	flip := func() {
+		for _, p := range packs {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				l.t.Fatal(err)
+			}
+			data[len(data)/4] ^= 0xff
+			_ = os.Chmod(p, 0o600)
+			if err := os.WriteFile(p, data, 0o600); err != nil {
+				l.t.Fatal(err)
+			}
+		}
+	}
+	flip()
+	verify("a damaged repository", whole, "failed", unread, "restic could not read the snapshot to its end")
+	flip()
+	verify("the repaired repository", whole, "succeeded", "0", "nothing was restored")
+}
+
+func atoi(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
 }
 
 func list2(o canon.Object, name string) canon.Array {

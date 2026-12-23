@@ -124,7 +124,7 @@ every registry change (C-6):
 #### 3.1 `pg_database_owner` is not a protected reach (2026-10-22)
 
 **[DECIDED]** 2026-10-22, at the owner's request after the first real
-onboarding (`reos-db-01`, PostgreSQL 17.11, release `41ebcbb`). There the
+onboarding (`db-01`, PostgreSQL 17.11, release `41ebcbb`). There the
 scratch preflight refused `reosa_stg_owner` with `reaches_protected_role`,
 and so would every plan and replay. The role is `NOLOGIN`, a member of no
 role, and owns both of its databases, as Supabase-origin and most
