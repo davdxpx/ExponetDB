@@ -359,7 +359,9 @@ the server and, where the Control Store can, by its guards as well
   credential is checked, except the identity bucket at the second step,
   which fails like a wrong code. A lock of an identity's bucket notifies
   the person and every other active owner (§2). Failures are audited in aggregate (`auth.login.failures`,
-  `auth.reauth.failures`, `auth.enrollment.failures`): at 5, at every
+  `auth.reauth.failures`, `auth.enrollment.failures`, `access.person_lookup.failures`
+  for addresses without an account when a role is given,
+  [authorization.md §3.4](./authorization.md#34-roles-given-in-one-product-or-project)): at 5, at every
   doubling and at the lock, with the bucket kind and count, never the
   address. A successful sign-in clears the account and identity buckets.
 - The client address is the TCP peer, or the address reported by a

@@ -28,15 +28,21 @@ import {
   finishPasskeyReauth,
   freshProof,
   getIdentity,
+  holds,
   inviteIdentity,
+  isPartialRolePlan,
   isStepUpAction,
   listIdentities,
   listRoles,
   listWindows,
+  loadGrants,
   loadSession,
   logout,
+  lookUpPerson,
+  managesPartly,
   matchingReceipt,
   matchingWindow,
+  mayApprove,
   me,
   NOT_WINDOWABLE,
   type Outcome,
@@ -50,6 +56,7 @@ import {
   type PlanSetEntry,
   type Principal,
   pageRoleBindings,
+  pageScopeRoles,
   passwordLogin,
   planIdentityChange,
   planPolicySettingsUpdate,
@@ -70,10 +77,13 @@ import {
   releaseAfterCooling,
   revokeWindow,
   roleView,
+  type ScopeRole,
   type SessionContext,
   type StepUpAction,
   type StepUpBinding,
   type SubjectRef,
+  scopeChain,
+  scopeOfBinding,
   selfService,
   startPasskeyLogin,
   startPasskeyReauth,
@@ -1725,6 +1735,13 @@ export class Application {
     for (const item of items) {
       const plan = await readPlan(this.#d.auth.store, item.planId)
       if (plan === undefined) continue
+      // A role given in one product or project waits for somebody above the giver only.
+      if (
+        isPartialRolePlan(plan) &&
+        !(await mayApprove(this.#d.auth.store, plan, identityOf(caller)))
+      ) {
+        continue
+      }
       const decision = await this.#d.authorizer.authorize(
         this.#d.auth.store,
         { action: 'approval.approve', principal: principalOf(caller) },
@@ -3470,24 +3487,69 @@ export class Application {
     return done.view
   }
 
-  planRoleBinding(
+  /**
+   * Where a caller changes a role: at the installation when they manage access for all of it, or
+   * for none (refused as ever); otherwise at the scope of the role, which one of their own has to
+   * cover (authorization.md §3.4).
+   */
+  async #roleSubject(
+    q: Queryable,
+    caller: Caller,
+    scope: BindingScope | undefined,
+  ): Promise<SubjectRef> {
+    if (!managesPartly(await loadGrants(q, identityOf(caller)))) return INSTALLATION
+    if (scope === undefined) throw new AuthError('NOT_FOUND')
+    return scope.kind === 'global' ? INSTALLATION : scope
+  }
+
+  /** The live roles that reach one product or project, for whoever manages access there. */
+  async scopeRoles(
+    caller: Caller,
+    scope: Extract<BindingScope, { kind: 'product' | 'project' }>,
+    page: { readonly limit: number; readonly cursor?: string | undefined },
+  ): Promise<{ items: ScopeRole[]; nextCursor: string | null }> {
+    const store = this.#d.auth.store
+    await this.#authorize(store, `${scope.kind}.role.list`, caller, scope)
+    return pageScopeRoles(store, identityOf(caller), scope, page)
+  }
+
+  async planRoleBinding(
     caller: Caller,
     body: {
-      readonly identityId: IdentityId
+      readonly identityId?: IdentityId | undefined
+      readonly email?: string | undefined
       readonly roleId: BuiltInRoleId
       readonly scope: BindingScope
       readonly validForMinutes?: number | undefined
       readonly purpose?: 'incident' | undefined
       readonly reason?: string | undefined
     },
-    idempotency?: { readonly key: string; readonly requestHash: string },
+    idempotency: { readonly key: string; readonly requestHash: string } | undefined,
+    meta: RequestMeta,
   ): Promise<PlanView> {
+    const action = 'access.role_binding.create.plan'
+    const { email, ...change } = body
+    let { identityId } = body
+    if (email !== undefined) {
+      // Nobody asks about an address before they are known to manage access at this scope.
+      const store = this.#d.auth.store
+      await this.#authorize(
+        store,
+        action,
+        caller,
+        await this.#roleSubject(store, caller, body.scope),
+      )
+      identityId = await lookUpPerson(this.#d.auth, identityOf(caller), meta, email)
+    }
+    if (identityId === undefined) throw new AuthError('VALIDATION_FAILED')
+    const person = { identityId, byEmail: email !== undefined }
     return this.#plan(
       caller,
-      'access.role_binding.create.plan',
+      action,
       idempotency,
       planActor,
-      (tx, actor) => planRoleBindingCreate(tx, this.#d.policy, actor, body),
+      (tx, actor) => planRoleBindingCreate(tx, this.#d.policy, actor, { ...change, ...person }),
+      (tx) => this.#roleSubject(tx, caller, body.scope),
     )
   }
 
@@ -3502,6 +3564,17 @@ export class Application {
       idempotency,
       planActor,
       (tx, actor) => planRoleBindingDelete(tx, this.#d.policy, actor, bindingId),
+      async (tx) => {
+        const grants = await loadGrants(tx, identityOf(caller))
+        if (!managesPartly(grants)) return INSTALLATION
+        // A role outside one's own scopes answers like one that does not exist.
+        const scope = await scopeOfBinding(tx, bindingId)
+        const chain = scope === undefined ? undefined : await scopeChain(tx, scope)
+        if (scope === undefined || chain === undefined || !holds(grants, 'access.manage', chain)) {
+          throw new AuthError('NOT_FOUND')
+        }
+        return scope.kind === 'global' ? INSTALLATION : scope
+      },
     )
   }
 

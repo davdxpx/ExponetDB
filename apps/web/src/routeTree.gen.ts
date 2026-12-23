@@ -28,6 +28,7 @@ import { Route as SessionCredentialsRouteImport } from './routes/_session/creden
 import { Route as SessionStepUpRouteImport } from './routes/_session/step-up'
 import { Route as OauthErrorRouteImport } from './routes/oauth/error'
 import { Route as AppAccessConnectedAppsRouteImport } from './routes/_app/access/connected-apps'
+import { Route as AppAccessProjectRolesRouteImport } from './routes/_app/access/project-roles'
 import { Route as AppAccessReviewRouteImport } from './routes/_app/access/review'
 import { Route as AppAccessRolesRouteImport } from './routes/_app/access/roles'
 import { Route as AppAccountIndexRouteImport } from './routes/_app/account/index'
@@ -181,6 +182,11 @@ const OauthErrorRoute = OauthErrorRouteImport.update({
 const AppAccessConnectedAppsRoute = AppAccessConnectedAppsRouteImport.update({
   id: '/access/connected-apps',
   path: '/access/connected-apps',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccessProjectRolesRoute = AppAccessProjectRolesRouteImport.update({
+  id: '/access/project-roles',
+  path: '/access/project-roles',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAccessReviewRoute = AppAccessReviewRouteImport.update({
@@ -543,6 +549,7 @@ export interface FileRoutesByFullPath {
   '/step-up': typeof SessionStepUpRoute
   '/oauth/error': typeof OauthErrorRoute
   '/access/connected-apps': typeof AppAccessConnectedAppsRoute
+  '/access/project-roles': typeof AppAccessProjectRolesRoute
   '/access/review': typeof AppAccessReviewRoute
   '/access/roles': typeof AppAccessRolesRoute
   '/account/activity': typeof AppAccountActivityRoute
@@ -622,6 +629,7 @@ export interface FileRoutesByTo {
   '/step-up': typeof SessionStepUpRoute
   '/oauth/error': typeof OauthErrorRoute
   '/access/connected-apps': typeof AppAccessConnectedAppsRoute
+  '/access/project-roles': typeof AppAccessProjectRolesRoute
   '/access/review': typeof AppAccessReviewRoute
   '/access/roles': typeof AppAccessRolesRoute
   '/account/activity': typeof AppAccountActivityRoute
@@ -704,6 +712,7 @@ export interface FileRoutesById {
   '/oauth/error': typeof OauthErrorRoute
   '/_app/': typeof AppIndexRoute
   '/_app/access/connected-apps': typeof AppAccessConnectedAppsRoute
+  '/_app/access/project-roles': typeof AppAccessProjectRolesRoute
   '/_app/access/review': typeof AppAccessReviewRoute
   '/_app/access/roles': typeof AppAccessRolesRoute
   '/_app/account/activity': typeof AppAccountActivityRoute
@@ -786,6 +795,7 @@ export interface FileRouteTypes {
     | '/step-up'
     | '/oauth/error'
     | '/access/connected-apps'
+    | '/access/project-roles'
     | '/access/review'
     | '/access/roles'
     | '/account/activity'
@@ -865,6 +875,7 @@ export interface FileRouteTypes {
     | '/step-up'
     | '/oauth/error'
     | '/access/connected-apps'
+    | '/access/project-roles'
     | '/access/review'
     | '/access/roles'
     | '/account/activity'
@@ -946,6 +957,7 @@ export interface FileRouteTypes {
     | '/oauth/error'
     | '/_app/'
     | '/_app/access/connected-apps'
+    | '/_app/access/project-roles'
     | '/_app/access/review'
     | '/_app/access/roles'
     | '/_app/account/activity'
@@ -1152,6 +1164,13 @@ declare module '@tanstack/react-router' {
       path: '/access/connected-apps'
       fullPath: '/access/connected-apps'
       preLoaderRoute: typeof AppAccessConnectedAppsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/access/project-roles': {
+      id: '/_app/access/project-roles'
+      path: '/access/project-roles'
+      fullPath: '/access/project-roles'
+      preLoaderRoute: typeof AppAccessProjectRolesRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/access/review': {
@@ -1678,6 +1697,7 @@ interface AppRouteChildren {
   AppProjectsRoute: typeof AppProjectsRoute
   AppIndexRoute: typeof AppIndexRoute
   AppAccessConnectedAppsRoute: typeof AppAccessConnectedAppsRoute
+  AppAccessProjectRolesRoute: typeof AppAccessProjectRolesRoute
   AppAccessReviewRoute: typeof AppAccessReviewRoute
   AppAccessRolesRoute: typeof AppAccessRolesRoute
   AppAdminClientsRoute: typeof AppAdminClientsRoute
@@ -1728,6 +1748,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppProjectsRoute: AppProjectsRoute,
   AppIndexRoute: AppIndexRoute,
   AppAccessConnectedAppsRoute: AppAccessConnectedAppsRoute,
+  AppAccessProjectRolesRoute: AppAccessProjectRolesRoute,
   AppAccessReviewRoute: AppAccessReviewRoute,
   AppAccessRolesRoute: AppAccessRolesRoute,
   AppAdminClientsRoute: AppAdminClientsRoute,

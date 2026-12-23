@@ -77,6 +77,7 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'accessAdmin',
     'accessDetail',
     'accessLifecycle',
+    'projectRoles',
     'settings',
     'resourceForms',
     'audit',
