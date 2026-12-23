@@ -103,10 +103,6 @@ const (
 	workSuffix     = ".exponetdb-major-"
 	upgradedSuffix = ".exponetdb-upgraded-"
 	serverLog      = "server.log"
-	// privatePort only names the socket: no private server listens on a network.
-	privatePort = 50432
-	// socketPathMax is what the kernel takes for the path of a socket.
-	socketPathMax = 107
 	// firstTarget: older programs do not know --missing-stats-only and
 	// --no-data-checksums.
 	firstTarget = 180000
@@ -114,7 +110,10 @@ const (
 
 func (u *Major) suffix() string { return strconv.FormatInt(u.Copy, 10) }
 func (u *Major) work() string   { return u.New.DataDirectory + workSuffix + u.suffix() }
-func (u *Major) socket() string { return u.work() + "/run" }
+func (u *Major) socket() string { return u.room().socket() }
+func (u *Major) room() room {
+	return room{directory: u.work(), superuser: u.Superuser, programs: u.Programs}
+}
 
 // UpgradedDirectory holds the new cluster until PlaceNew. It lies beside the data
 // directory, so that one rename brings it there.
@@ -126,26 +125,16 @@ func (u *Major) UpgradedDirectory() string {
 func (u *Major) OldCopy() *Member {
 	data := u.work() + "/old"
 	return &Member{DataDirectory: data, ConnectionFile: u.work() + "/upstream.conf", EpochFile: u.New.EpochFile + "-copy-" + u.suffix(),
-		Server:  &privateServer{u: u, bin: u.OldBin, data: data, conf: u.work() + "/old.conf"},
+		Server:  &privateServer{room: u.room(), bin: u.OldBin, data: data, conf: u.work() + "/old.conf"},
 		Connect: func(ctx context.Context) (*pgwire.Conn, error) { return u.connect(ctx, "postgres") }}
 }
 
 func (u *Major) upgraded() *privateServer {
-	return &privateServer{u: u, bin: u.NewBin, data: u.UpgradedDirectory(), conf: u.work() + "/new.conf"}
+	return &privateServer{room: u.room(), bin: u.NewBin, data: u.UpgradedDirectory(), conf: u.work() + "/new.conf"}
 }
 
 func (u *Major) connect(ctx context.Context, database string) (*pgwire.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, askWait)
-	defer cancel()
-	c, err := pgwire.Connect(ctx, pgwire.Options{SocketDirectory: u.socket(), Port: privatePort, User: u.Superuser, Database: database})
-	if err != nil {
-		return nil, err
-	}
-	if err := setQuiet(ctx, c); err != nil {
-		_ = c.Close()
-		return nil, err
-	}
-	return c, nil
+	return u.room().connect(ctx, database)
 }
 
 // valid refuses what cannot be written into a configuration file or an option.
@@ -158,145 +147,10 @@ func (u *Major) valid() error {
 			return errors.New("replica: a directory of the new version is not valid")
 		}
 	}
-	if len(u.socket())+len("/.s.PGSQL.50432") > socketPathMax {
-		return fmt.Errorf("%w: the path of the data directory is too long for a socket beside it", ErrConfiguration)
-	}
-	return nil
+	return u.room().valid()
 }
 
 // ----- the private servers -----
-
-// privateServer is a server that no service starts and no client reaches. It is
-// started with a configuration file of its own, whatever its directory holds.
-type privateServer struct {
-	u               *Major
-	bin, data, conf string
-}
-
-func (s *privateServer) options() string { return "-c config_file=" + s.conf }
-
-// running does not ask pg_ctl: that one takes any living process with the number
-// in postmaster.pid for the server, and would stop it.
-func (s *privateServer) running(ctx context.Context) (bool, error) {
-	if ok, err := isThere(s.data); err != nil || !ok {
-		return false, err
-	}
-	parentPath, name, err := fsafe.Split(s.data)
-	if err != nil {
-		return false, err
-	}
-	parent, err := fsafe.OpenDir(parentPath)
-	if err != nil {
-		return false, err
-	}
-	defer parent.Close()
-	for {
-		pid, ours, err := serverProcess(parent, name)
-		// pg_ctl starts it as postgres, so another program is not this server.
-		if err != nil && !errors.Is(err, errRenamed) {
-			return false, err
-		}
-		if ours && pid < 0 {
-			// initdb was ended and the process it had started is not gone yet.
-			// Nothing can stop it but itself.
-			if err := pause(ctx); err != nil {
-				return false, err
-			}
-			continue
-		}
-		if pid != 0 && !ours {
-			// PostgreSQL would not start beside it.
-			data, err := parent.OpenDir(name)
-			if err != nil {
-				return false, err
-			}
-			defer data.Close()
-			if err := data.Remove(pidFile); err != nil && !errors.Is(err, fsafe.ErrNotExist) {
-				return false, err
-			}
-		}
-		return ours, nil
-	}
-}
-
-func (s *privateServer) Start(ctx context.Context) error {
-	if on, err := s.running(ctx); err != nil || on {
-		return err
-	}
-	work, err := fsafe.OpenDir(s.u.work())
-	if err != nil {
-		return err
-	}
-	defer work.Close()
-	// What it says from here on is about this start.
-	if err := work.Remove(serverLog); err != nil && !errors.Is(err, fsafe.ErrNotExist) {
-		return err
-	}
-	// It waits, and ends at once when the server does.
-	_, _, err = s.u.Programs.Run(ctx, s.u.work(), s.bin+"/pg_ctl", "start", "-w", "-t", "3600", "-s", "-D", s.data, "-l", s.u.work()+"/"+serverLog, "-o", s.options())
-	if err == nil || ctx.Err() != nil {
-		return errors.Join(err, ctx.Err())
-	}
-	said, _, readErr := work.ReadFile(serverLog, 16<<20)
-	return errors.Join(err, readErr, &RefusedError{Program: "postgres", Reason: tail(string(said))})
-}
-
-func (s *privateServer) Stop(ctx context.Context) error {
-	if on, err := s.running(ctx); err != nil || !on {
-		return err
-	}
-	_, _, stopErr := s.u.Programs.Run(ctx, s.u.work(), s.bin+"/pg_ctl", "stop", "-w", "-t", "600", "-s", "-m", "fast", "-D", s.data)
-	if on, err := s.running(ctx); err != nil {
-		return err
-	} else if on {
-		return fmt.Errorf("replica: the private server does not stop: %w", errors.Join(stopErr, errDown))
-	}
-	return nil
-}
-
-func (s *privateServer) Setting(ctx context.Context, name string) (string, error) {
-	out, _, err := s.u.Programs.Run(ctx, s.u.work(), s.bin+"/postgres", "-C", name, "-D", s.data, "-c", "config_file="+s.conf)
-	return strings.TrimSuffix(out, "\n"), err
-}
-
-func isThere(directory string) (bool, error) {
-	parentPath, name, err := fsafe.Split(directory)
-	if err != nil {
-		return false, err
-	}
-	parent, err := fsafe.OpenDir(parentPath)
-	if errors.Is(err, fsafe.ErrNotExist) || errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	defer parent.Close()
-	info, err := parent.Lstat(name)
-	return err == nil && info.Kind == fsafe.KindDir, err
-}
-
-// privateConfiguration: no network, no archive, no jobs of anybody. A promoted
-// copy with the primary's configuration would write into the primary's archive
-// and run its scheduled jobs a second time.
-func (u *Major) privateConfiguration(limits Limits, libraries []string, more string) ([]byte, error) {
-	var b strings.Builder
-	b.WriteString("# Written by the ExponetDB node for a server that nobody else reaches (ADR-0045).\n" +
-		"listen_addresses = ''\nport = " + strconv.Itoa(privatePort) + "\n" +
-		"unix_socket_directories = '" + u.socket() + "'\nunix_socket_permissions = 0700\n" +
-		"hba_file = '" + u.work() + "/hba.conf'\n" +
-		"archive_mode = off\nmax_logical_replication_workers = 0\nwal_level = replica\nhot_standby = on\n" +
-		"logging_collector = off\nshared_preload_libraries = '" + strings.Join(libraries, ",") + "'\n")
-	for _, name := range limitNames {
-		n, ok := limits[name]
-		if !ok || n < 0 {
-			return nil, fmt.Errorf("replica: the value of %s is not known", name)
-		}
-		b.WriteString(name + " = " + strconv.FormatInt(n, 10) + "\n")
-	}
-	b.WriteString(more)
-	return []byte(b.String()), nil
-}
 
 // upgradeLibraries may be loaded while pg_upgrade runs: some extensions cannot be
 // restored without their library. None of them starts work of its own.
@@ -343,79 +197,14 @@ func (u *Major) Prepare(ctx context.Context, limits Limits) error {
 	if err := u.placeIsFree(); err != nil {
 		return err
 	}
-	parentPath, _, err := fsafe.Split(u.New.DataDirectory)
+	if err := u.room().make(); err != nil {
+		return err
+	}
+	conf, err := u.room().configuration(limits, nil, "include_if_exists = '"+u.work()+"/upstream.conf'\n")
 	if err != nil {
 		return err
 	}
-	parent, err := fsafe.OpenDir(parentPath)
-	if err != nil {
-		return err
-	}
-	defer parent.Close()
-	o, err := parent.Owner()
-	if err != nil {
-		return err
-	}
-	if o.UID == 0 {
-		return fmt.Errorf("%w: the directory above the data directory belongs to root, not to the user of the server", ErrConfiguration)
-	}
-	o.Mode = 0o700
-	for _, d := range []string{u.work(), u.socket()} {
-		if err := makeDirectory(d, o); err != nil {
-			return err
-		}
-	}
-	conf, err := u.privateConfiguration(limits, nil, "include_if_exists = '"+u.work()+"/upstream.conf'\n")
-	if err != nil {
-		return err
-	}
-	work, err := fsafe.OpenDir(u.work())
-	if err != nil {
-		return err
-	}
-	defer work.Close()
-	o.Mode = 0o600
-	// The directory of the socket admits nobody but the servers' user and root.
-	if err := work.Install("hba.conf", []byte("local all all trust\nlocal replication all reject\n"), o); err != nil {
-		return err
-	}
-	return work.Install("old.conf", conf, o)
-}
-
-func makeDirectory(directory string, o fsafe.Owner) error {
-	parentPath, name, err := fsafe.Split(directory)
-	if err != nil {
-		return err
-	}
-	parent, err := fsafe.OpenDir(parentPath)
-	if err != nil {
-		return err
-	}
-	defer parent.Close()
-	err = parent.Mkdir(name, o)
-	if !errors.Is(err, fsafe.ErrExist) {
-		return err
-	}
-	dir, err := parent.OpenDir(name)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	if is, err := dir.Owner(); err != nil || is == o {
-		return err
-	}
-	names, err := dir.Names()
-	if err != nil {
-		return err
-	}
-	if len(names) != 0 {
-		return fmt.Errorf("%w: a working directory of the new version belongs to somebody else", ErrConfiguration)
-	}
-	// A cut left it between its creation and its owner.
-	if err := parent.RemoveDir(name); err != nil {
-		return err
-	}
-	return parent.Mkdir(name, o)
+	return u.room().install("old.conf", conf)
 }
 
 // PlaceCopy starts the base backup as a standby on the old version. What ALTER
@@ -816,7 +605,7 @@ func (u *Major) newConfiguration(ctx context.Context) ([]byte, error) {
 			libraries = append(libraries, l)
 		}
 	}
-	return u.privateConfiguration(limits, libraries, "")
+	return u.room().configuration(limits, libraries, "")
 }
 
 // unlinkOld makes the copy usable again after pg_upgrade was cut short while it
@@ -892,7 +681,7 @@ func (u *Major) upgradeArguments(jobs int) []string {
 		"--old-datadir=" + u.OldCopy().DataDirectory, "--new-datadir=" + u.UpgradedDirectory(),
 		"--old-bindir=" + u.OldBin, "--new-bindir=" + u.NewBin, "--socketdir=" + u.socket(),
 		"--old-port=" + port, "--new-port=" + port,
-		"--old-options=-c config_file=" + u.work() + "/old.conf", "--new-options=" + u.upgraded().options()}
+		"--old-options=-c config_file=" + u.work() + "/old.conf", "--new-options=" + strings.Join(u.upgraded().settings(), " ")}
 }
 
 func failed(ctx context.Context, err error, program, said string) error {
@@ -1017,7 +806,7 @@ func (u *Major) Trial(ctx context.Context, epoch int64) error {
 	if err := u.writeTrialConfiguration(ctx); err != nil {
 		return err
 	}
-	server := &privateServer{u: u, bin: u.NewBin, data: u.UpgradedDirectory(), conf: u.work() + "/trial.conf"}
+	server := &privateServer{room: u.room(), bin: u.NewBin, data: u.UpgradedDirectory(), conf: u.work() + "/trial.conf"}
 	trial := &Member{DataDirectory: server.data, ConnectionFile: u.New.ConnectionFile, Server: server, Connect: u.New.Connect}
 	if err := server.Stop(ctx); err != nil {
 		return err

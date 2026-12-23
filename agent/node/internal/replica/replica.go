@@ -306,9 +306,12 @@ func (m *Member) Fence(ctx context.Context, epoch int64) (Position, error) {
 	if !rec.admits(epoch, fence) {
 		return Position{}, ErrSuperseded
 	}
+	if rec.Action == actionReturning {
+		return Position{}, ErrUnfinished // a restored copy may still be in its place
+	}
 	// Only a primary is fenced. A server that was already being fenced, in this
 	// epoch or an earlier one, may be read-only or down by now.
-	begun := rec.Action == actionFence || rec.Action == actionFenced
+	begun := slices.Contains([]action{actionFence, actionFenced, actionClose, actionClosed, actionReturned}, rec.Action)
 	c, err := m.Connect(ctx)
 	if err != nil && !begun {
 		return Position{}, err

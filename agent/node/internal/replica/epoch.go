@@ -38,6 +38,17 @@ const (
 	actionConvert action = "convert"
 	// actionUpgraded: that cluster gets its place. It is read-only until Promote.
 	actionUpgraded action = "upgraded"
+	// actionClose: a server that cannot be fenced is ended by force (restored.go).
+	actionClose action = "close"
+	// actionClosed: it has the signal, and no process uses its data.
+	actionClosed action = "closed"
+	// actionRestored: a restored copy takes the place of the fenced or closed
+	// server's data. It is read-only until Promote.
+	actionRestored action = "restored"
+	// actionReturning: the copy is given up, and the old data goes back.
+	actionReturning action = "returning"
+	// actionReturned: it is back, and nobody was promoted in its place.
+	actionReturned action = "returned"
 )
 
 type epochRecord struct {
@@ -70,7 +81,7 @@ func parseEpoch(data []byte) (epochRecord, error) {
 	}
 	switch r.Action {
 	case actionFence, actionFenced, actionPromote, actionRepromote, actionHold, actionHoldAsked, actionFollow, actionPlace,
-		actionConvert, actionUpgraded:
+		actionConvert, actionUpgraded, actionClose, actionClosed, actionRestored, actionReturning, actionReturned:
 		return r, nil
 	}
 	return epochRecord{}, bad
@@ -102,6 +113,8 @@ func (m *Member) readEpoch() (epochRecord, error) {
 // one epoch a member has one part: the primary is fenced and then follows, the
 // standby is promoted, or it is held and then follows, or it is built from a copy
 // and then follows, or it is made from an older major version and then promoted.
+// Only for a switch to a restored copy it has three, one after the other and never
+// back: fenced or closed, then restored, then promoted (ADR-0047 §2).
 func (r epochRecord) admits(e int64, a action) bool {
 	if e < 1 || e < r.Epoch {
 		return false
@@ -113,6 +126,9 @@ func (r epochRecord) admits(e int64, a action) bool {
 		a == actionFollow && (r.Action == actionFence || r.Action == actionFenced || r.Action == actionHold || r.Action == actionPlace) ||
 		a == actionHold && r.Action == actionHoldAsked ||
 		a == actionUpgraded && r.Action == actionConvert || a == actionPromote && r.Action == actionUpgraded ||
+		a == actionClose && (r.Action == actionFence || r.Action == actionFenced) || a == actionClosed && r.Action == actionClose ||
+		a == actionRestored && (r.Action == actionFenced || r.Action == actionClosed) || a == actionPromote && r.Action == actionRestored ||
+		a == actionReturning && r.Action == actionHold || a == actionReturned && r.Action == actionReturning || a == actionFence && r.Action == actionReturned ||
 		a == actionRepromote && r.Action == actionPromote || a == actionPromote && r.Action == actionRepromote
 }
 

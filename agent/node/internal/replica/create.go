@@ -187,7 +187,7 @@ func (m *Member) Place(ctx context.Context, epoch int64, source Source, up Upstr
 	if source.Timeline < 1 || source.Timeline < rec.Timeline {
 		return ErrOtherHistory
 	}
-	if (rec.Action == actionFence || rec.Action == actionFenced) && source.Timeline == rec.Timeline {
+	if ended(rec.Action) && source.Timeline == rec.Timeline {
 		// Nobody was promoted in its place: it is still the one to release.
 		return ErrOtherHistory
 	}
@@ -441,11 +441,16 @@ func replaceable(parent *fsafe.Dir, name string, source Source, last action) (bo
 	}
 	state := binary.NativeEndian.Uint32(control[16:20])
 	unused := slices.Contains(names, labelFile)
-	if !unused && last != actionFence && last != actionFenced && last != actionPlace &&
+	if !unused && !ended(last) && last != actionPlace &&
 		(state == shutDown || state == shuttingDown || state == inProduction) {
 		return false, ErrWritable
 	}
 	return true, nil
+}
+
+// ended: the member was a primary, and a step took that from it.
+func ended(last action) bool {
+	return last == actionFence || last == actionFenced || last == actionClose || last == actionClosed
 }
 
 func sameCluster(dir *fsafe.Dir, source Source) error {

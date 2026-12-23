@@ -93,7 +93,7 @@ func TestMajorValid(t *testing.T) {
 func TestPrivateConfiguration(t *testing.T) {
 	u := fakeMajor(t)
 	limits := Limits{"max_connections": 30, "max_locks_per_transaction": 64, "max_prepared_transactions": 0, "max_wal_senders": 5, "max_worker_processes": 8}
-	conf, err := u.privateConfiguration(limits, nil, "")
+	conf, err := u.room().configuration(limits, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestPrivateConfiguration(t *testing.T) {
 		}
 	}
 	delete(limits, "max_wal_senders")
-	if _, err := u.privateConfiguration(limits, nil, ""); err == nil {
+	if _, err := u.room().configuration(limits, nil, ""); err == nil {
 		t.Error("a missing value was accepted")
 	}
 }
