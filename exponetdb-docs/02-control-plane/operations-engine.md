@@ -383,7 +383,7 @@ and since 2026-12-22 `backup.run`: the finished run is observed and looked up
 in the engine's list again, no second backup starts.
 **[DECIDED]** (test campaign TC-005, MIG-01; [OD-58](../00-product/open-decisions.md#od-58-how-an-operation-in-needs_attention-is-closed))
 An operation in `needs_attention` is closed by the recovery plan that names
-it. `migration.resume` names the operation that started the bundle (its
+it. `migration.resume` names the operation that ran last for the bundle (its
 binding already holds it); `migration.verify` names the operation in
 `needs_attention` that holds the target's schema domain and concerns the
 migration, in the plan's content (`supersedes`), so the person who accepts
