@@ -11,6 +11,7 @@ import {
   type SourceRequest,
   selectSource,
 } from './selection.ts'
+import { beforeTimelineChange } from './timelines.ts'
 
 /**
  * What a recovery would leave out ([`restore.md` §2](../../../exponetdb-docs/09-backups-and-restore/restore.md#2-restore-plan)),
@@ -76,6 +77,7 @@ export function windowOf(
     const { state, finishedAt, divergence, kind, verification } = b.view
     if (state !== 'succeeded' || divergence !== 'none' || kind === 'logical') return []
     if (verification.state !== 'passed' || finishedAt === null) return []
+    if (beforeTimelineChange(b.view.timeline, coverage)) return []
     const c = coverageFor(b, coverage)
     const from = Date.parse(finishedAt)
     const to = c?.maxArchivedAt?.getTime()

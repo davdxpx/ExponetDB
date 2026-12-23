@@ -136,6 +136,32 @@ next to its backup status.
   `checked_logical_only`, `checked_not_listed` (the engine no longer lists it) or
   `checked_catalog_stale` (the list of its repository is out of date).
 
+**[DECIDED]** (2026-12-23) After a promotion or a switch the archive holds several
+timelines, and each has its own WAL range. pgBackRest names only one oldest and one newest
+segment for all of them, and the node lists every gap inside a timeline, so:
+
+- The newest timeline ends at the newest segment. Its range starts at the oldest backup of
+  it that passed its check: pgBackRest finishes a backup only with the WAL it needs in the
+  archive (`archive-check`, on by default), and every later gap is listed. Nothing before
+  that backup is claimed, and without one there is no range.
+- An older timeline has no known end: retention can remove its last WAL, and the oldest and
+  the newest segment look the same afterwards (seen with pgBackRest 2.50). So no point in time
+  on it is offered; the offline script restores one.
+- Protection looks at the newest timeline of the cluster only, over all its repositories: the
+  archive's age, its gaps, the points in time, the checked backups and the drills. A checked
+  backup of an older one does not count (`checked_before_timeline_change`), however new it is:
+  a former primary can still make some. When no other one counts, the cluster is at risk, and the
+  policy hook `migration.destructive-backup` finds no backup. A drill of an older one is no
+  proof for today (`drill_before_timeline_change`); the time it took stays as the measured RTO,
+  with its date. The drill findings do not look at the timeline: they open when the cadence
+  has run out.
+- The range of a new backup appears with the first catalog refresh after its check, which
+  runs every 5 minutes.
+- Not noticed: somebody deletes the beginning of a timeline from the archive together with
+  the first WAL of its oldest checked backup. pgBackRest's check calls such a backup valid
+  (seen with 2.50), and there is no segment before the hole to compare with. A drill or a
+  restore from it fails with an error. `wal_continuity_unproven` stays for that reason.
+
 Objectives are per **environment** (production may promise RPO 15 min / RTO
 4 h; staging may promise nothing). V1 recommendation for REOSA production:
 RPO ≤ 15 min, RTO ≤ 4 h, drill monthly for the first quarter, then quarterly.

@@ -233,6 +233,10 @@ export const wave9Messages = {
     'The files of a backup were checked and passed. It does not count: its repository is a directory on a server and can be lost with it. Add a repository at a storage provider.',
   'wave9.reason.checkedLogicalOnly':
     'The files of a logical backup were checked and passed. It does not count: it may hold only some of the databases. Check a physical backup too.',
+  'wave9.reason.checkedBeforeTimelineChange':
+    'The files of a backup were checked and passed. It does not count: it is older than the last promotion or switch of the server, or comes from the former one, or its place in the history is not known. Take a full backup now and check it.',
+  'wave9.reason.drillBeforeTimelineChange':
+    'The last restore drill used a backup from before the last promotion or switch of the server. Run one with a new backup.',
   'wave9.reason.checkedNotListed':
     'The files of a backup were checked and passed. It does not count: the engine no longer lists it.',
   'wave9.reason.checkedCatalogStale':

@@ -257,7 +257,8 @@ So these are rules:
    timeline, and it is built again before it follows.
 4. A restore plan chooses the backup out of the history it means, and never leaves that
    to the engine. For a point after the opening that is a backup taken after it. An
-   older one is allowed only when the archive has everything of rule 2.
+   older one is allowed only when the archive has everything of rule 2. Until something
+   reports that, plans refuse every older one (built, 2026-12-23).
 5. The copy has no `restore_command` until it is open. It could otherwise fetch WAL of
    another history with the same name.
 6. The offline runbook never chooses between histories: when the backup is older than a
@@ -265,7 +266,8 @@ So these are rules:
    2026-12-23). After a switch through ExponetDB it is generated again, and names both
    histories and the first backup of the new one.
 
-**Protection** reads "unproven" from the opening on, and says why. It counts again when
+**Protection** reads "at risk" (without any checked backup "unprotected", as always) from the first listing after the opening on, and says why
+(`checked_before_timeline_change`, built, 2026-12-23). It counts again when
 WAL of the new timeline arrives and a backup **taken after the opening** was checked,
 and is proven again by the next drill of such a backup. A drill from before says nothing
 about it. The first backup is started as part of step 7.

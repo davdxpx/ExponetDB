@@ -51,7 +51,7 @@ import { PGBACKREST_LABEL, RUN_CAPABILITIES, SNAPSHOT_VERIFY_CAPABILITIES } from
 import { latestArchive, REPOSITORY_STATES, reconcileCatalog } from './reconcile.ts'
 import { getRepository, listCoverage, segmentLsn } from './records.ts'
 import { closeReleasedRuns, RUN_OPEN } from './released.ts'
-import { highestTimeline } from './selection.ts'
+import { beforeTimelineChange, highestTimeline } from './timelines.ts'
 
 /**
  * Operation kinds of the backup domain ([operations-engine.md §2](../../../exponetdb-docs/02-control-plane/operations-engine.md#2-operation-kinds)).
@@ -1535,24 +1535,19 @@ abstract class RestoreRunKind extends RunKind {
     // inside the archived window.
     const source = obj(c.raw('source'))
     const walTo = typeof source['walTo'] === 'string' ? source['walTo'] : null
-    // The archive went on under a new timeline since: the end the plan meant is not today's.
-    if (typeof source['pointInTime'] !== 'string' && typeof source['timeline'] === 'number') {
-      const highest = highestTimeline(
-        c.text('repositoryId'),
-        await listCoverage(this.d.store, c.text('clusterId')),
-      )
-      if (highest !== null && highest > source['timeline'])
-        changed.push({ binding: 'timeline', expected: source['timeline'], actual: highest })
+    // The archive went on under a new timeline since: the history the plan meant is not today's.
+    const coverage = await listCoverage(this.d.store, c.text('clusterId'))
+    const planned = typeof source['timeline'] === 'number' ? source['timeline'] : null
+    if (beforeTimelineChange(planned, coverage)) {
+      changed.push({ binding: 'timeline', expected: planned, actual: highestTimeline(coverage) })
     }
     const pit = typeof source['pointInTime'] === 'string' ? Date.parse(source['pointInTime']) : null
     if (walTo !== null || pit !== null) {
-      const { rows: cov } = await this.d.store.query(
-        'backups.kind.restore.coverage',
-        `SELECT max_segment, max_archived_at FROM backups.wal_coverage
-          WHERE repository_id = $1 AND timeline = $2 ORDER BY max_segment DESC NULLS LAST LIMIT 1`,
-        [c.text('repositoryId'), typeof source['timeline'] === 'number' ? source['timeline'] : 1],
+      const timeline = planned ?? 1
+      const range = coverage.find(
+        (r) => r.repositoryId === c.text('repositoryId') && r.timeline === timeline,
       )
-      const max = cov[0]?.textOrNull('max_segment') ?? null
+      const max = range?.maxSegment ?? null
       if (walTo !== null && (max === null || lsnValue(segmentLsn(max)) < lsnValue(walTo))) {
         changed.push({
           binding: 'walTo',
@@ -1560,7 +1555,7 @@ abstract class RestoreRunKind extends RunKind {
           actual: max === null ? null : segmentLsn(max),
         })
       }
-      const archivedAt = cov[0]?.dateOrNull('max_archived_at')?.getTime() ?? null
+      const archivedAt = range?.maxArchivedAt?.getTime() ?? null
       if (pit !== null && (archivedAt === null || archivedAt < pit)) {
         changed.push({ binding: 'pointInTime', actual: 'outside_window' })
       }

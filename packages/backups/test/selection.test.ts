@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { CoverageRecord } from '../src/records.ts'
+import { windowOf } from '../src/restore-preview.ts'
 import {
-  highestTimeline,
+  coverageFor,
   PITR_MARGIN_MS,
   type SelectableBackup,
   type Selection,
   selectSource,
 } from '../src/selection.ts'
+import { highestTimeline } from '../src/timelines.ts'
 
 /**
  * Which backup and WAL range a restore uses (restore.md §2; test campaign TC-028): the M-6 matrix
@@ -241,13 +243,27 @@ describe('after a change of timeline (ADR-0047 §6)', () => {
     expect(idOf(selectSource([...THREE, AFTER], [changed], { kind: 'older' }))).toBe(refusal)
   })
 
-  it('keeps a point the old timeline surely reached, on that timeline', () => {
-    const known = coverage({
+  it('gives no point in time from an older timeline, also of a former primary that goes on', () => {
+    const today = coverage({ timeline: 3, maxSegment: '000000030000000100000044' })
+    const former = coverage({ repositoryId: 'bkr_01M60000000000000000000099' })
+    const elsewhere = {
+      ...NEWEST,
+      view: { ...NEWEST.view, repositoryId: former.repositoryId as never },
+    }
+    const at = { kind: 'pitr', atMs: NOW - 0.5 * HOUR } as const
+    expect(idOf(selectSource([elsewhere], [today, former], at))).toBe(refusal)
+    expect(windowOf([elsewhere], [today, former])).toBeNull()
+  })
+
+  it('finds the backup of the new timeline behind a newer one of the former primary', () => {
+    const today = coverage({
+      timeline: 3,
+      minSegment: '000000030000000100000042',
       maxSegment: '000000030000000100000044',
-      maxArchivedAt: new Date(NOW - 20 * HOUR),
     })
-    const got = selectSource(THREE, [known], { kind: 'pitr', atMs: NOW - 22 * HOUR })
-    expect(got.ok && got.source).toMatchObject({ backupId: NEWEST.view.id, timeline: 1 })
+    const former = base(5, 0.5 * HOUR, '000000010000000100000050')
+    const at = { kind: 'pitr', atMs: NOW - 0.4 * HOUR } as const
+    expect(idOf(selectSource([former, AFTER], [today], at))).toBe(AFTER.view.id)
   })
 
   it('believes a higher timeline of the archiver, never a lower one', () => {
@@ -256,33 +272,43 @@ describe('after a change of timeline (ADR-0047 §6)', () => {
       maxSegment: '000000030000000100000044',
       archiverWal: '000000010000000100000050',
     })
-    expect(highestTimeline(REPO, [former])).toBe(3)
+    expect(highestTimeline([former])).toBe(3)
     expect(idOf(selectSource([...THREE, AFTER], [former], { kind: 'latest' }))).toBe(AFTER.view.id)
     // The server was promoted, and this repository does not hold anything of it yet.
     for (const archiverWal of ['00000002.history', '000000020000000100000041']) {
       const ahead = coverage({ archiverWal })
-      expect(highestTimeline(REPO, [ahead])).toBe(2)
+      expect(highestTimeline([ahead])).toBe(2)
       expect(idOf(selectSource(THREE, [ahead], { kind: 'latest' }))).toBe(refusal)
     }
   })
 
-  it('never takes the end of another timeline for the end of its own', () => {
-    const known = coverage({
-      maxSegment: '000000030000000100000044',
-      maxArchivedAt: new Date(NOW - 20 * HOUR),
-    })
-    const got = selectSource(THREE, [known], { kind: 'pitr', atMs: NOW - 22 * HOUR })
-    expect(got.ok && got.source.walTo).toBeNull()
+  it("gives a backup of an older major no range of the new major's archive", () => {
+    const upgraded = coverage({ archiveId: '18-2' })
+    expect(coverageFor(NEWEST, [coverage()])).toBeDefined()
+    expect(coverageFor(NEWEST, [upgraded])).toBeUndefined()
+  })
+
+  it('names the end of the WAL of its own timeline', () => {
     const plain = selectSource(THREE, [coverage()], { kind: 'latest' })
     expect(plain.ok && plain.source.walTo).toBe('1/40000000')
+  })
+
+  it('refuses the backups of a repository that receives only the former primary', () => {
+    const other = coverage({
+      repositoryId: 'bkr_01M60000000000000000000099',
+      timeline: 2,
+      maxSegment: '000000020000000100000044',
+    })
+    expect(highestTimeline([coverage(), other])).toBe(2)
+    expect(idOf(selectSource(THREE, [coverage(), other], { kind: 'latest' }))).toBe(refusal)
   })
 
   it('reads the timeline from the current archive id only', () => {
     const older = coverage({ archiveId: '16-1', maxSegment: '000000090000000100000044' })
     const now = coverage({ archiveId: '17-2' })
-    expect(highestTimeline(REPO, [older, now])).toBe(1)
-    expect(highestTimeline(REPO, [changed])).toBe(3)
-    expect(highestTimeline(REPO, [])).toBeNull()
+    expect(highestTimeline([older, now])).toBe(1)
+    expect(highestTimeline([changed])).toBe(3)
+    expect(highestTimeline([])).toBeNull()
     expect(idOf(selectSource(THREE, [older, now], { kind: 'latest' }))).toBe(NEWEST.view.id)
   })
 })
