@@ -283,6 +283,12 @@ the server and, where the Control Store can, by its guards as well
   configured trusted proxy (`EXPONETDB_TRUSTED_PROXIES`); `X-Forwarded-For`
   from any other peer is ignored.
 
+**Cookies of an ended session.** Only signing out and revoking the current
+session clear the session cookies. A refusal (`SESSION_EXPIRED`) never does:
+it can arrive after the person has signed in again in the same browser, and
+would then remove the cookies of the new session. The cookies of an ended
+session open nothing; the next sign-in replaces them.
+
 **Recovery codes.** Ten codes of 80 bits, shown once, stored as hashes bound
 to their set. Using one opens a `recovery` session (the code is its proof),
 marks the identity `recovery_required`, ends every other session and
