@@ -9,6 +9,7 @@
 #        LAB_IMAGE names an existing image; without it the Dockerfile next to
 #        this script is built. LAB_PARALLEL (4) scenarios run at a time.
 set -euo pipefail
+self="$(realpath "$0")"
 cd "$(dirname "$0")/../.."
 steps=(record install files user configuration postgres ident-16/main hba-16/main reload-16/main role-16/main
   enroll enrolled trust enable start complete)
@@ -39,7 +40,7 @@ if [ "${1:-}" != --one ]; then
   chmod -R go+rX "$work/lab"
   export work prefix image version
   [ $# -gt 0 ] || set -- "${all[@]}"
-  if printf '%s\n' "$@" | xargs -P "${LAB_PARALLEL:-4}" -I{} "$0" --one {}; then
+  if printf '%s\n' "$@" | xargs -P "${LAB_PARALLEL:-4}" -I{} "$self" --one {}; then
     echo "all $# scenarios passed"
   else
     echo "FAILED: see above" >&2
