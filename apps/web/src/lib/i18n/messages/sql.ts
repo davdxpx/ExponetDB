@@ -59,6 +59,9 @@ export const sqlMessages = {
   'sql.link.tooLongTitle': 'Link text not opened',
   'sql.link.tooLong':
     'The text in the link has {length} characters, more than the {max} a link may open. It was not opened and not run.',
+  'sql.rows.openedTitle': 'Opened from the rows of a table, not run',
+  'sql.rows.openedBody':
+    'This is the first page you were looking at, with your filter values written into the text. Nothing was run.',
   'sql.history.openedTitle': 'Opened from your history, not run',
   'sql.history.openedBody':
     'This is the redacted statement the audit kept: constants are replaced and it is cut at 256 characters, so it may not run as it is.',

@@ -55,10 +55,7 @@ func crashInPromotion(t *testing.T, ctx context.Context, n *node, end Position, 
 	}
 	put := func(name string, content []byte) {
 		t.Helper()
-		if err := os.WriteFile(data+"pg_wal/"+name, content, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chown(data+"pg_wal/"+name, int(n.cred.Uid), int(n.cred.Gid)); err != nil {
+		if err := n.put("pg_wal/"+name, content); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -138,11 +135,7 @@ func TestPglabFollowsPastATimelineThatNeverBegan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := a.dir + "/data/pg_wal/00000002.history"
-	if err := os.WriteFile(name, []byte("1\t"+end.LSN.String()+"\tno recovery target specified\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chown(name, int(a.cred.Uid), int(a.cred.Gid)); err != nil {
+	if err := a.put("pg_wal/00000002.history", []byte("1\t"+end.LSN.String()+"\tno recovery target specified\n")); err != nil {
 		t.Fatal(err)
 	}
 	for {
