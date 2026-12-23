@@ -200,9 +200,10 @@ function TableList(props: {
         empty={{
           isEmpty: (value) => value.complete && value.items.length === 0,
           content: (
-            <p className="text-sm" data-slot="list-empty">
-              {term === '' ? t('schema.list.emptyAll') : t('schema.list.empty')}
-            </p>
+            <div className="flex flex-col gap-2 text-sm" data-slot="list-empty">
+              <p>{term === '' ? t('schema.list.emptyAll') : t('schema.list.empty')}</p>
+              <p className="text-foreground-light">{t('schema.data.outside')}</p>
+            </div>
           ),
         }}
         ready={(value, meta) =>
@@ -317,31 +318,35 @@ function TableRows(props: {
     pressed.current = undefined
     return true
   }, [pressed, key])
+  const missing = read.readable.state === 'failed' && read.readable.error.code === 'NOT_FOUND'
   return (
-    <ReadableView
-      readable={read.readable}
-      what={nounPhrase('schema.object.what')}
-      onRetry={read.refetch}
-      onRefresh={read.refetch}
-      busy={read.fetching}
-      headingLevel={HEADING}
-      ready={(object) => (
-        <div className="flex flex-col gap-4">
-          <TableTitle route={route} object={object} />
-          <BrowseBody
-            route={route}
-            object={object}
-            session={session}
-            state={state}
-            onState={(next, options) =>
-              setSearch(withPanelState(search, next), { replace: options?.replace ?? true })
-            }
-            layout="page"
-            takePress={takePress}
-          />
-        </div>
-      )}
-    />
+    <div className="flex flex-col gap-2">
+      <ReadableView
+        readable={read.readable}
+        what={nounPhrase('schema.object.what')}
+        onRetry={read.refetch}
+        onRefresh={read.refetch}
+        busy={read.fetching}
+        headingLevel={HEADING}
+        ready={(object) => (
+          <div className="flex flex-col gap-4">
+            <TableTitle route={route} object={object} />
+            <BrowseBody
+              route={route}
+              object={object}
+              session={session}
+              state={state}
+              onState={(next, options) =>
+                setSearch(withPanelState(search, next), { replace: options?.replace ?? true })
+              }
+              layout="page"
+              takePress={takePress}
+            />
+          </div>
+        )}
+      />
+      {missing ? <p className="text-sm text-foreground-light">{t('schema.data.outside')}</p> : null}
+    </div>
   )
 }
 

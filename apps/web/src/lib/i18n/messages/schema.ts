@@ -271,6 +271,8 @@ export const schemaMessages = {
   'schema.data.none': 'No table chosen yet',
   'schema.data.noneBody': 'Its rows appear here once you choose one from the list.',
   'schema.data.structure': 'See its structure',
+  'schema.data.outside':
+    'Tables of an extension and tables in schemas this project does not manage are not listed here, even when another page names them.',
   'schema.data.notRows':
     'Only the rows of tables are shown here. The rows of a view are not read, because a view can run code that is not visible.',
 

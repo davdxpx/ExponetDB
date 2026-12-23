@@ -296,9 +296,15 @@ export function rowsHref(target: TargetPathParts, object: ObjectKey): string | u
 
 /**
  * The data page with its list narrowed to a name, for an answer that does not say whether the name
- * is a table or a materialized view: a link to the wrong kind would open "not found".
+ * is a table or a materialized view: a link to the wrong kind would open "not found". `undefined`
+ * for a name the filter does not take (a hidden character), because the list would show every table.
  */
-export function rowsListHref(target: TargetPathParts, schema: string, name: string): string {
+export function rowsListHref(
+  target: TargetPathParts,
+  schema: string,
+  name: string,
+): string | undefined {
+  if (queryOf(name) === undefined) return undefined
   const search: SchemaSearch = { schema, q: name }
   return `${targetHref(target, '/data')}${stringifySearch({ ...cleanSearch(search) })}`
 }
