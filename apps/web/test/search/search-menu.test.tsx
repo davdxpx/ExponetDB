@@ -14,12 +14,24 @@ afterEach(() => {
 
 const PAGE = '/settings/notifications'
 const ULID = '00000000000000000000000001'
-const STAGING = `/api/v1/targets/${encodeURIComponent('shop/platform/staging')}/schema/search`
-const PRODUCTION = `/api/v1/targets/${encodeURIComponent('shop/platform/production')}/schema/search`
+const STAGING = `/api/v1/targets/${encodeURIComponent('shop/platform/staging')}/schema/objects`
+const PRODUCTION = `/api/v1/targets/${encodeURIComponent('shop/platform/production')}/schema/objects`
 
 const page = (items: readonly unknown[], nextCursor: string | null = null) => ({
   items,
   nextCursor,
+})
+const objects = (
+  names: readonly string[],
+  over: { complete?: boolean; nextCursor?: string } = {},
+) => ({
+  items: names.map(table),
+  nextCursor: over.nextCursor ?? null,
+  total: names.length,
+  fingerprint: 'fp1:x',
+  complete: over.complete ?? true,
+  source: 'live',
+  observedAt: new Date().toISOString(),
 })
 const table = (name: string) => ({
   kind: 'table',
@@ -70,8 +82,8 @@ function fleet(): World {
         targetPath: 'shop/platform/staging',
       },
     ])
-  world.answers.set(STAGING, () => page([table('orders')]))
-  world.answers.set(PRODUCTION, () => page([table('orders')]))
+  world.answers.set(STAGING, () => objects(['orders']))
+  world.answers.set(PRODUCTION, () => objects(['orders']))
   return world
 }
 
@@ -147,16 +159,18 @@ describe('the search over everything', () => {
     expect(world.requests.filter((request) => /servers|schema/.test(request))).toEqual([])
     await userEvent.type(within(dialog).getByRole('combobox'), 'r')
     expect(
-      await within(dialog).findByText('Type one more letter to search tables too.'),
+      await within(dialog).findByText('Type a longer word to search tables too.'),
     ).toBeInTheDocument()
-    expect(world.requests.filter((request) => request.includes('schema/search'))).toEqual([])
+    expect(world.requests.filter((request) => request.includes('/schema/'))).toEqual([])
   })
 
   it('asks only for what the person may read', async () => {
     const world = fleet()
     world.permissions = ['targets.read']
     const { dialog } = await open(world, 'orders')
-    expect(await within(dialog).findByText('Nothing matches your search.')).toBeInTheDocument()
+    expect(
+      await within(dialog).findByText('Nothing matches in what you may read.'),
+    ).toBeInTheDocument()
     expect(
       world.requests.filter((r) => /servers|clusters|identities|findings|schema/.test(r)),
     ).toEqual([])
@@ -176,14 +190,14 @@ describe('what the search did not look at', () => {
   it('names a database that failed, keeps the rest, and never says nothing matches', async () => {
     const world = fleet()
     world.failures.set(PRODUCTION, { status: 503, code: 'TARGET_UNREACHABLE' })
-    world.answers.set(STAGING, () => page([]))
+    world.answers.set(STAGING, () => objects([]))
     const { user, dialog } = await open(world, 'invoices')
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'Could not be searched: Tables and objects in shop/platform/production. A match may exist there.',
     )
     expect(await within(dialog).findByText('Nothing found so far.')).toBeInTheDocument()
     world.failures.clear()
-    world.answers.set(PRODUCTION, () => page([table('invoices')]))
+    world.answers.set(PRODUCTION, () => objects(['invoices']))
     await user.click(within(dialog).getByRole('button', { name: 'Try again' }))
     expect(await within(dialog).findByRole('option', { name: /invoices/ })).toBeInTheDocument()
   })
@@ -192,8 +206,8 @@ describe('what the search did not look at', () => {
     const world = fleet()
     let release: () => void = () => {}
     world.delays.set(PRODUCTION, new Promise<void>((resolve) => (release = resolve)))
-    world.answers.set(STAGING, () => page([]))
-    world.answers.set(PRODUCTION, () => page([]))
+    world.answers.set(STAGING, () => objects([]))
+    world.answers.set(PRODUCTION, () => objects([]))
     const { dialog } = await open(world, 'invoices')
     expect(
       await within(dialog).findByText(
@@ -205,20 +219,89 @@ describe('what the search did not look at', () => {
     expect(await within(dialog).findByText('Nothing matches your search.')).toBeInTheDocument()
   })
 
-  it('says when a list was cut and when a database is not active', async () => {
+  it('says when a list was cut and when a database is suspended', async () => {
     const world = fleet()
     world.update('shop/platform/production', { state: 'suspended' })
     world.answers.set('/api/v1/identities', () => page([], 'more'))
     const { dialog } = await open(world, 'invoices')
     expect(
       await within(dialog).findByText(
-        'Only part of these lists could be read: People. A match may be missing.',
+        'Only part could be read of: People. A match may be missing.',
       ),
     ).toBeInTheDocument()
     expect(
       await within(dialog).findByText(
-        'Tables of 1 database were not searched, because it is not active.',
+        'Tables of 1 database were not searched, because it is suspended.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it('never says nothing matches before it has searched, or when a word is too short', async () => {
+    const world = fleet()
+    const { user, dialog } = await open(world, 'q')
+    const field = within(dialog).getByRole('combobox')
+    expect(within(dialog).getByText('Nothing found so far.')).toBeInTheDocument()
+    expect(within(dialog).getByText(/one more letter to search everything/)).toBeInTheDocument()
+    await user.clear(field)
+    await user.type(field, 'qqq')
+    // The typing has not rested: no table was asked for yet.
+    expect(within(dialog).queryByText('Nothing matches your search.')).toBeNull()
+    expect(await within(dialog).findByText('Nothing matches your search.')).toBeInTheDocument()
+    for (const short of ['staging zz', 'public.']) {
+      await user.clear(field)
+      await user.type(field, short)
+      expect(await within(dialog).findByText(/Type a longer word/), short).toBeInTheDocument()
+      expect(within(dialog).queryByText('Nothing matches your search.'), short).toBeNull()
+    }
+  })
+
+  it('says when part of a schema is missing from the answer', async () => {
+    const world = fleet()
+    world.answers.set(STAGING, () => objects([], { complete: false }))
+    const { dialog } = await open(world, 'invoices')
+    expect(
+      await within(dialog).findByText(/Only part could be read of: .*staging\./),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText('Nothing matches your search.')).toBeNull()
+  })
+})
+
+describe('what a search asks a database', () => {
+  const schemaReads = (world: World) => world.requests.filter((r) => r.includes('/schema/'))
+
+  it('asks each database once while a person goes on typing the same word', async () => {
+    const world = fleet()
+    const { user, dialog } = await open(world, 'ord')
+    await within(dialog).findAllByRole('option', { name: /public\.orders/ })
+    await user.type(within(dialog).getByRole('combobox'), 'ers')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(within(dialog).getAllByRole('option', { name: /public\.orders/ })).toHaveLength(2)
+    expect(schemaReads(world)).toHaveLength(2)
+  })
+
+  it('asks again with the whole word when the first answer was cut', async () => {
+    const world = fleet()
+    world.answers.set(STAGING, (url) =>
+      url.searchParams.get('q') === 'invoices'
+        ? objects(['invoices'])
+        : objects(['inventory'], { nextCursor: 'more' }),
+    )
+    const { dialog } = await open(world, 'invoices')
+    expect(await within(dialog).findByRole('option', { name: /invoices/ })).toBeInTheDocument()
+    expect(schemaReads(world)).toHaveLength(3)
+  })
+
+  it('drops the hits of the word before, and selects what is left', async () => {
+    const world = fleet()
+    world.globalFindings = () => page([])
+    const { user, dialog } = await open(world, 'orders')
+    await within(dialog).findAllByRole('option', { name: /public\.orders/ })
+    const field = within(dialog).getByRole('combobox')
+    await user.clear(field)
+    await user.type(field, 'theme')
+    expect(within(dialog).queryByRole('option', { name: /public\.orders/ })).toBeNull()
+    await waitFor(() =>
+      expect(within(dialog).getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true'),
+    )
   })
 })

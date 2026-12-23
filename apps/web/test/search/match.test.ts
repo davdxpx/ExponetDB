@@ -4,7 +4,6 @@ import {
   idLink,
   normalTerm,
   objectHits,
-  objectScore,
   rank,
   SCHEMA_DATABASES_MAX,
   schemaPlan,
@@ -68,36 +67,46 @@ describe('where tables are looked for', () => {
     target('shop/app/staging'),
     target('crm/app/staging'),
     target('crm/app/old', 'suspended'),
+    target('crm/app/new', 'registered'),
   ]
 
-  it('looks into every active database, the one a person is on first, and counts the others', () => {
+  it('looks into every database that is not suspended, the one a person is on first', () => {
     const plan = schemaPlan('orders', targets, ['crm/app/staging'])
-    expect(paths(plan)).toEqual(['crm/app/staging', 'shop/app/production', 'shop/app/staging'])
-    expect(plan).toMatchObject({ q: 'orders', schema: undefined, skipped: 0, inactive: 1 })
+    expect(paths(plan)[0]).toBe('crm/app/staging')
+    expect(paths(plan)).toHaveLength(4)
+    expect(plan).toMatchObject({
+      words: { main: 'orders', others: [] },
+      schema: undefined,
+      skipped: 0,
+      suspended: 1,
+    })
   })
 
-  it('narrows to a database that is named beside the table', () => {
-    const plan = schemaPlan('Staging shop orders', targets, [])
-    expect(paths(plan)).toEqual(['shop/app/staging'])
-    expect(plan).toMatchObject({ q: 'orders', inactive: 0 })
+  it('puts a database that is named beside the table first, and still looks into the others', () => {
+    const plan = schemaPlan('Staging shop orders', targets, ['crm/app/staging'])
+    expect(paths(plan)[0]).toBe('shop/app/staging')
+    expect(paths(plan)).toHaveLength(4)
+    expect(plan.words).toEqual({ main: 'orders', others: ['staging', 'shop'] })
   })
 
-  it('does not narrow when only a place is typed', () => {
-    expect(schemaPlan('staging', targets, []).q).toBe('staging')
-    expect(paths(schemaPlan('staging', targets, []))).toHaveLength(3)
-    expect(schemaPlan('shop staging', targets, []).q).toBe('shop staging')
+  it('takes a place as a name when nothing else is typed', () => {
+    expect(schemaPlan('shop staging', targets, []).words).toEqual({
+      main: 'staging',
+      others: ['shop'],
+    })
   })
 
   it('reads `schema.name` as a schema and a name', () => {
     expect(schemaPlan('Public.orders', targets, [])).toMatchObject({
-      q: 'orders',
+      words: { main: 'orders' },
       schema: 'public',
     })
-    expect(schemaPlan('public.', targets, []).q).toBeUndefined()
   })
 
-  it('asks for nothing when too little is left beside the place', () => {
-    expect(schemaPlan('staging or', targets, []).q).toBeUndefined()
+  it('has nothing to ask for when no word is long enough', () => {
+    for (const term of ['staging or', 'public.', 'or', 'a b c']) {
+      expect(schemaPlan(term, targets, []).words, term).toBeUndefined()
+    }
   })
 
   it('reads a bounded number of databases and says how many it left out', () => {
@@ -112,16 +121,35 @@ describe('the objects of a database', () => {
   const route = splitTargetPath('shop/app/staging') as TargetRoute
   const object = (kind: string, schema: string, name: string): SchemaObjectRef =>
     ({ kind, schema, name, signature: null, parent: null, key: [schema, name] }) as SchemaObjectRef
+  const hits = (term: string, objects: readonly SchemaObjectRef[]) =>
+    rank(
+      objectHits(route, objects, schemaPlan(term, [target('shop/app/staging')], [])),
+      (hit) => hit.score,
+      9,
+    ).shown.map((hit) => `${hit.object.schema}.${hit.object.name}`)
 
   it('lists a table before what hangs on it', () => {
-    const hits = objectHits(
-      route,
-      [object('index', 'public', 'orders_pkey'), object('table', 'public', 'orders_all')],
-      undefined,
-    )
     expect(
-      rank(hits, (hit) => objectScore('orders', hit), 9).shown.map((hit) => hit.object.name),
-    ).toEqual(['orders_all', 'orders_pkey'])
+      hits('orders', [
+        object('index', 'public', 'orders_pkey'),
+        object('table', 'public', 'orders_all'),
+      ]),
+    ).toEqual(['public.orders_all', 'public.orders_pkey'])
+  })
+
+  it('needs every word in the name, or as a place of the database', () => {
+    const objects = [
+      object('table', 'public', 'order_items'),
+      object('table', 'public', 'items'),
+      object('table', 'public', 'staging_items'),
+    ]
+    expect(hits('order items', objects)).toEqual(['public.order_items'])
+    expect(hits('staging items', objects)).toEqual([
+      'public.items',
+      'public.staging_items',
+      'public.order_items',
+    ])
+    expect(hits('production items', objects)).toEqual([])
   })
 
   it('keeps only the schema that was typed, and leaves out what has no page', () => {
@@ -130,12 +158,16 @@ describe('the objects of a database', () => {
       object('table', 'archive', 'orders'),
       object('cast', 'public', 'orders'),
     ]
-    expect(objectHits(route, objects, 'pub').map((hit) => hit.object.schema)).toEqual(['public'])
-    expect(objectHits(route, objects, undefined)).toHaveLength(2)
+    expect(hits('pub.orders', objects)).toEqual(['public.orders'])
+    expect(hits('orders', objects)).toHaveLength(2)
   })
 
   it('carries a hostile name in the query of the link, never in its path', () => {
-    const [hit] = objectHits(route, [object('table', 'public', '../../x?y#z')], undefined)
+    const [hit] = objectHits(
+      route,
+      [object('table', 'public', '../../orders?y#z')],
+      schemaPlan('orders', [], []),
+    )
     const url = new URL(hit?.href ?? '', 'http://localhost')
     expect(url.pathname).toBe('/t/shop/app/staging/schema/tables')
     expect(url.hash).toBe('')

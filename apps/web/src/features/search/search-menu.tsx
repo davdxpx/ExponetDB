@@ -51,7 +51,7 @@ export function SearchMenu(): ReactNode {
   const result = useSearch(typed, me, first)
   const complete =
     result.loading.length + result.failed.length + result.cut.length === 0 &&
-    result.skipped + result.inactive === 0 &&
+    result.skipped + result.suspended === 0 &&
     !result.more &&
     !result.short
   return (
@@ -64,11 +64,15 @@ export function SearchMenu(): ReactNode {
         found={result.searching ? <Results result={result} /> : null}
         foundCount={result.count}
         statusText={({ searching, count }) => {
-          if (count > 0) return searching ? t('search.count', { count }) : ''
-          return complete ? t('search.none') : t('search.none.unsure')
+          if (count > 0) {
+            if (!searching) return ''
+            return t(complete ? 'search.count' : 'search.count.unsure', { count })
+          }
+          if (!complete) return t('search.none.unsure')
+          return t(result.limited ? 'search.none.limited' : 'search.none')
         }}
       />
-      {result.searching ? <Notes result={result} /> : null}
+      <Notes result={result} />
     </>
   )
 }
@@ -273,9 +277,9 @@ function Notes({ result }: { readonly result: SearchResult }): ReactNode {
   if (result.loading.length > 0) notes.push(t('search.loading', { what: list(result.loading) }))
   if (result.cut.length > 0) notes.push(t('search.cut', { what: list(result.cut) }))
   if (result.skipped > 0) notes.push(t('search.skipped', { count: result.skipped }))
-  if (result.inactive > 0) notes.push(t('search.inactive', { count: result.inactive }))
+  if (result.suspended > 0) notes.push(t('search.suspended', { count: result.suspended }))
   if (result.more) notes.push(t('search.more'))
-  if (result.short) notes.push(t('search.short'))
+  if (result.short) notes.push(t(result.searching ? 'search.short' : 'search.short.all'))
   if (notes.length === 0 && result.failed.length === 0) return null
   return (
     <div className="flex shrink-0 flex-col gap-1 border-t border-default px-4 py-2 text-xs text-foreground-light">

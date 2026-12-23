@@ -160,10 +160,6 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (OBJECT_KINDS)',
   },
-  'src/features/search/use-search.ts': {
-    calls: 3,
-    reason: 'the `what` fields of the list of reads in this module, key literals',
-  },
   'src/features/sql/side-panel.tsx': {
     calls: 2,
     reason: 'fields of the SQL templates, whose key literals are in sql/templates.ts',

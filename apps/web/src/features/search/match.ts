@@ -12,7 +12,7 @@ import { splitTargetPath, type TargetRoute } from '../target/params.ts'
 
 /** Lists are searched from this many characters on. */
 export const LIST_MIN = 2
-/** The schemas of databases are searched from this many characters on. */
+/** A word is looked for in databases from this many characters on. */
 export const SCHEMA_MIN = 3
 /** The longest text the server's schema search takes. */
 const TERM_MAX = 128
@@ -43,11 +43,14 @@ export function scoreOf(
   if (!words.every((word) => label.includes(word) || rest.some((field) => field.includes(word)))) {
     return undefined
   }
-  const whole = words.join(' ')
-  if (label === whole) return 4
-  if (label.startsWith(whole)) return 3
-  const at = label.indexOf(whole)
-  if (at > 0) return /[\p{L}\p{N}]/u.test(label[at - 1] ?? '') ? 1 : 2
+  // `order items` means `order_items` as well.
+  const spaced = (text: string) => text.replace(/[_\s-]+/gu, ' ')
+  const whole = spaced(words.join(' '))
+  const plain = spaced(label)
+  if (plain === whole) return 4
+  if (plain.startsWith(whole)) return 3
+  const at = plain.indexOf(whole)
+  if (at > 0) return /[\p{L}\p{N}]/u.test(plain[at - 1] ?? '') ? 1 : 2
   return 0
 }
 
@@ -103,21 +106,31 @@ export interface SearchedDatabase {
 }
 
 export interface SchemaPlan {
-  /** What is looked for in each database, or `undefined` when nothing is left to look for. */
-  readonly q: string | undefined
+  /**
+   * The words for objects, or `undefined` when none is long enough to ask a server for. `main`
+   * must be in the name; each of `others` in the name, or be the product, the project or the
+   * environment of the database.
+   */
+  readonly words: { readonly main: string; readonly others: readonly string[] } | undefined
   /** Only objects of schemas whose name begins so (`public.orders`). */
   readonly schema: string | undefined
   readonly databases: readonly SearchedDatabase[]
   /** Databases left out because one search reads only so many. */
   readonly skipped: number
-  /** Databases left out because they are not active: nothing connects to them. */
-  readonly inactive: number
+  /** Databases left out because they are suspended: nothing connects to them. */
+  readonly suspended: number
 }
 
+const slugsOf = (route: TargetRoute): readonly string[] => [
+  route.product,
+  route.project,
+  route.environment,
+]
+
 /**
- * Which databases to look into for tables, and for what. A word that is exactly the product, the
- * project or the environment of a database narrows the search to such databases ("staging
- * orders"). The database a person is on comes first, then the ones they opened lately.
+ * Which databases to look into for tables, and for which words. A database that is named in the
+ * search ("staging orders") comes first, then the one a person is on, then the ones they opened
+ * lately.
  */
 export function schemaPlan(
   term: string,
@@ -126,37 +139,32 @@ export function schemaPlan(
 ): SchemaPlan {
   const known = targets.flatMap((target) => {
     const route = splitTargetPath(target.path)
-    return route === undefined ? [] : [{ id: target.id, route, active: target.state === 'active' }]
-  })
-  const slugs = (route: TargetRoute) => [route.product, route.project, route.environment]
-  const words = term.split(' ')
-  const places =
-    words.length < 2
+    return route === undefined
       ? []
-      : words.filter((word) => known.some(({ route }) => slugs(route).includes(word.toLowerCase())))
-  // Only places typed: the words may as well be names, so nothing narrows.
-  const narrows = places.length > 0 && places.length < words.length
-  const rest = narrows ? words.filter((word) => !places.includes(word)).join(' ') : term
-  const dot = rest.lastIndexOf('.')
-  const name = dot > 0 ? rest.slice(dot + 1) : rest
-  const wanted = narrows
-    ? known.filter(({ route }) =>
-        places.every((place) => slugs(route).includes(place.toLowerCase())),
-      )
-    : known
-  const place = (path: string): number => {
-    const index = first.indexOf(path)
-    return index === -1 ? first.length : index
+      : [{ id: target.id, route, suspended: target.state === 'suspended' }]
+  })
+  const dot = term.lastIndexOf('.')
+  const words = wordsOf(dot > 0 ? term.slice(dot + 1) : term)
+  const isPlace = (word: string) => known.some(({ route }) => slugsOf(route).includes(word))
+  const names = words.filter((word) => !isPlace(word))
+  const longest = (list: readonly string[]) =>
+    [...list].sort((a, b) => b.length - a.length)[0] ?? ''
+  const main = longest(names.length > 0 ? names : words)
+  const others = words.filter((word) => word !== main)
+  const order = (route: TargetRoute): number => {
+    const recent = first.indexOf(route.path)
+    const named = others.filter((word) => slugsOf(route).includes(word)).length
+    return (recent === -1 ? first.length : recent) - named * (first.length + 1)
   }
-  const active = wanted
-    .filter((database) => database.active)
-    .sort((a, b) => place(a.route.path) - place(b.route.path))
+  const open = known
+    .filter((database) => !database.suspended)
+    .sort((a, b) => order(a.route) - order(b.route))
   return {
-    q: name.length < SCHEMA_MIN && !(dot > 0 && name !== '') ? undefined : name,
-    schema: dot > 0 ? rest.slice(0, dot).toLowerCase() : undefined,
-    databases: active.slice(0, SCHEMA_DATABASES_MAX).map(({ id, route }) => ({ id, route })),
-    skipped: Math.max(0, active.length - SCHEMA_DATABASES_MAX),
-    inactive: wanted.length - active.length,
+    words: main.length < SCHEMA_MIN ? undefined : { main, others },
+    schema: dot > 0 ? term.slice(0, dot).toLowerCase() : undefined,
+    databases: open.slice(0, SCHEMA_DATABASES_MAX).map(({ id, route }) => ({ id, route })),
+    skipped: Math.max(0, open.length - SCHEMA_DATABASES_MAX),
+    suspended: known.length - open.length,
   }
 }
 
@@ -181,26 +189,36 @@ export interface ObjectHit {
   readonly object: SchemaObjectRef
   readonly route: TargetRoute
   readonly href: string
+  readonly score: number
 }
 
-/** The objects of one database that have a page, best first within equal names. */
+/** The objects of one database that fit the words and have a page. */
 export function objectHits(
   route: TargetRoute,
   objects: readonly SchemaObjectRef[],
-  schema: string | undefined,
+  plan: Pick<SchemaPlan, 'words' | 'schema'>,
 ): readonly ObjectHit[] {
+  const { words, schema } = plan
+  if (words === undefined) return []
+  const slugs = slugsOf(route)
   return objects.flatMap((object) => {
     if (schema !== undefined && !object.schema.toLowerCase().startsWith(schema)) return []
+    const name = object.name.toLowerCase()
+    const inName = words.others.filter((word) => name.includes(word))
+    if (!name.includes(words.main)) return []
+    if (!words.others.every((word) => inName.includes(word) || slugs.includes(word))) return []
     const href = objectHref(route, { kind: object.kind, key: object.key })
     if (href === undefined) return []
-    return [{ key: JSON.stringify([route.path, object.kind, object.key]), object, route, href }]
+    const order = KIND_ORDER.indexOf(object.kind)
+    const kind = KIND_ORDER.length - (order === -1 ? KIND_ORDER.length : order)
+    return [
+      {
+        key: JSON.stringify([route.path, object.kind, object.key]),
+        object,
+        route,
+        href,
+        score: (scoreOf(words.main, object.name) ?? 0) + inName.length + kind / 100,
+      },
+    ]
   })
-}
-
-/** The score of an object: how well its name fits, then its kind. */
-export function objectScore(q: string, hit: ObjectHit): number {
-  const order = KIND_ORDER.indexOf(hit.object.kind)
-  const kind = order === -1 ? KIND_ORDER.length : order
-  // The server matched the name, also where it is part of a longer key: such a hit still counts.
-  return (scoreOf(q, hit.object.name) ?? 0) + (KIND_ORDER.length - kind) / 100
 }

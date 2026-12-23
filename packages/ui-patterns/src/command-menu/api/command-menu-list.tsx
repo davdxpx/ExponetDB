@@ -47,12 +47,12 @@ const CommandMenuList = forwardRef<
     0,
   )
 
-  // Results that arrive while no command matches would leave nothing selected, and Enter without
-  // effect: then the first entry is selected. A selection the person sees is never moved.
+  // Results that come or go could leave nothing selected, and Enter without effect: then the first
+  // entry is selected. A selection the person sees is never moved.
   const select = useContext(SelectionContext)
   const list = useRef<ComponentRef<typeof CommandList> | null>(null)
   useEffect(() => {
-    if (select === undefined || foundCount === 0) return
+    if (select === undefined) return
     const element = list.current
     if (!element || element.querySelector('[cmdk-item][aria-selected="true"]') !== null) return
     const first = element.querySelector('[cmdk-item]')?.getAttribute('data-value')

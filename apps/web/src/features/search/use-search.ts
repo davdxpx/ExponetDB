@@ -3,7 +3,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient, ResponseOf } from '../../lib/api/client.ts'
 import { useApi } from '../../lib/api/context.tsx'
-import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
+import { t } from '../../lib/i18n/i18n.ts'
 import type { Me } from '../../lib/session/guard.tsx'
 import { heldPermissions, holdsAt } from '../../lib/session/holds-at.ts'
 import { identitiesQuery } from '../access/people-keys.ts'
@@ -18,7 +18,6 @@ import {
   normalTerm,
   type ObjectHit,
   objectHits,
-  objectScore,
   rank,
   SCHEMA_MIN,
   schemaPlan,
@@ -27,8 +26,8 @@ import {
 
 /**
  * The reads of the search over everything. Nothing is requested before a person types: lists from
- * two characters on, the tables of databases from three, once the typing rests. Only what the
- * person may read is asked for, and every part says how far it got: "nothing matches" is said
+ * two characters on, the tables of databases from a word of three, once the typing rests. Only what
+ * the person may read is asked for, and every part says how far it got: "nothing matches" is said
  * only when every part answered in full.
  */
 
@@ -86,9 +85,11 @@ export interface SearchResult {
   readonly failed: readonly string[]
   readonly cut: readonly string[]
   readonly skipped: number
-  readonly inactive: number
-  /** The term is long enough for the lists, but not yet for tables. */
+  readonly suspended: number
+  /** Something was not searched because what was typed is too short for it. */
   readonly short: boolean
+  /** The person may not read everything that could be searched. */
+  readonly limited: boolean
   readonly retry: () => void
 }
 
@@ -113,151 +114,149 @@ function findingsQuery(client: ApiClient) {
   }
 }
 
-function objectsQuery(client: ApiClient, target: string, q: string) {
+/**
+ * The objects of a database whose name contains `q`. The search asks for the first letters only
+ * and picks from the answer, so going on typing asks nothing new; only an answer that was cut is
+ * asked again with the whole word.
+ */
+function objectsQuery(client: ApiClient, target: string, q: string, enabled: boolean) {
   return {
-    queryKey: ['search', 'objects', target, q.toLowerCase()] as const,
+    queryKey: ['search', 'objects', target, q] as const,
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      client.operation('searchSchema', {
+      client.operation('listSchemaObjects', {
         params: { target },
         query: { q, limit: OBJECT_LIMIT },
         signal,
       }),
+    enabled,
     staleTime: FRESH_MS,
     // A database that does not answer is said to be unsearched at once; the person may try again.
     retry: false,
   }
 }
 
+interface Part {
+  readonly what: string
+  /** The person may read it. */
+  readonly may: boolean
+  readonly read: { readonly data: unknown; readonly isError: boolean }
+  readonly cut: boolean
+}
+
 export function useSearch(typed: string, me: Me, first: readonly string[]): SearchResult {
   const { client } = useApi()
   const term = normalTerm(typed)
-  const rested = useRested(term)
+  const rested = useRested(term) === term
   const id = idLink(term)
   // An id leads to one page: nothing else is asked for.
   const lists = id === undefined && term.length >= LIST_MIN
   const held = useMemo(() => heldPermissions(me), [me])
   const mayInfra = held.has('nodes.read')
+  const mayPeople = held.has('access.read')
+  const mayFindings = held.has('diagnostics.read')
 
   const targets = useQuery({ ...targetListQuery(client), ...once, enabled: lists })
   const servers = useQuery({ ...serversQuery(client), ...once, enabled: lists && mayInfra })
   const clusters = useQuery({ ...clustersQuery(client), ...once, enabled: lists && mayInfra })
-  const people = useQuery({
-    ...identitiesQuery(client),
-    ...once,
-    enabled: lists && held.has('access.read'),
-  })
-  const findings = useQuery({
-    ...findingsQuery(client),
-    enabled: lists && held.has('diagnostics.read'),
-  })
+  const people = useQuery({ ...identitiesQuery(client), ...once, enabled: lists && mayPeople })
+  const findings = useQuery({ ...findingsQuery(client), enabled: lists && mayFindings })
 
-  const deep = lists && rested.length >= SCHEMA_MIN
-  const plan = useMemo(() => {
-    const readable = (targets.data?.items ?? []).filter((target) =>
-      holdsAt(me, 'schema.read', {
-        productId: target.productId,
-        projectId: target.projectId,
-        environmentId: target.environmentId,
-        targetId: target.id,
-      }),
-    )
-    return schemaPlan(rested, deep ? readable : [], first)
-  }, [targets.data, me, rested, deep, first])
-  const { q } = plan
-  const schemas = useQueries({
-    queries:
-      q === undefined
-        ? []
-        : plan.databases.map((database) => objectsQuery(client, database.route.path, q)),
+  // A decommissioned database has no page any more.
+  const known = useMemo(
+    () => (targets.data?.items ?? []).filter((target) => target.state !== 'decommissioned'),
+    [targets.data],
+  )
+  const readable = useMemo(
+    () =>
+      known.filter((target) =>
+        holdsAt(me, 'schema.read', {
+          productId: target.productId,
+          projectId: target.projectId,
+          environmentId: target.environmentId,
+          targetId: target.id,
+        }),
+      ),
+    [known, me],
+  )
+  const plan = useMemo(() => schemaPlan(term, readable, first), [term, readable, first])
+  const main = lists ? plan.words?.main : undefined
+  const searched = main === undefined ? [] : plan.databases
+  const start = (main ?? '').slice(0, SCHEMA_MIN)
+  const starts = useQueries({
+    queries: searched.map(({ route }) => objectsQuery(client, route.path, start, rested)),
   })
+  const cutAt = (index: number): boolean => main !== start && hasNext(starts[index]?.data)
+  const wholes = useQueries({
+    queries: searched.map(({ route }, index) =>
+      objectsQuery(client, route.path, main ?? '', rested && cutAt(index)),
+    ),
+  })
+  const objectReads = searched.map(({ route }, index) => ({
+    route,
+    read: cutAt(index) ? wholes[index] : starts[index],
+  }))
 
-  const settled = {
-    databases: useSettled(targets),
-    servers: useSettled(servers),
-    clusters: useSettled(clusters),
-    people: useSettled(people),
-    findings: useSettled(findings),
-  }
-  const asked: readonly {
-    readonly what: MessageKey
-    readonly on: boolean
-    readonly read: { readonly data: unknown; readonly isError: boolean }
-    readonly cut: boolean
-  }[] = [
+  const parts: readonly Part[] = [
     {
-      what: 'search.what.databases',
-      on: true,
-      read: settled.databases,
+      what: t('search.what.databases'),
+      may: true,
+      read: useSettled(targets),
       cut: targets.data?.more === true,
     },
     {
-      what: 'search.what.servers',
-      on: mayInfra,
-      read: settled.servers,
+      what: t('search.what.servers'),
+      may: mayInfra,
+      read: useSettled(servers),
       cut: hasNext(servers.data),
     },
     {
-      what: 'search.what.clusters',
-      on: mayInfra,
-      read: settled.clusters,
+      what: t('search.what.clusters'),
+      may: mayInfra,
+      read: useSettled(clusters),
       cut: hasNext(clusters.data),
     },
     {
-      what: 'search.what.people',
-      on: held.has('access.read'),
-      read: settled.people,
+      what: t('search.what.people'),
+      may: mayPeople,
+      read: useSettled(people),
       cut: hasNext(people.data),
     },
     {
-      what: 'search.what.findings',
-      on: held.has('diagnostics.read'),
-      read: settled.findings,
+      what: t('search.what.findings'),
+      may: mayFindings,
+      read: useSettled(findings),
       cut: hasNext(findings.data),
     },
+    ...objectReads.map(({ route, read }) => ({
+      what: t('search.what.objects', { database: route.path }),
+      may: true,
+      read: { data: read?.data, isError: read?.isError === true },
+      // Part of the schema could not be read, or more names match than one answer holds.
+      cut: read?.data !== undefined && (!read.data.complete || hasNext(read.data)),
+    })),
   ]
-  const loading: string[] = []
-  const failed: string[] = []
-  const cut: string[] = []
-  if (lists) {
-    for (const part of asked) {
-      if (!part.on) continue
-      if (part.read.isError) failed.push(t(part.what))
-      else if (part.read.data === undefined) loading.push(t(part.what))
-      else if (part.cut) cut.push(t(part.what))
-    }
-    schemas.forEach((read, index) => {
-      const database = plan.databases[index]?.route.path ?? ''
-      const what = t('search.what.objects', { database })
-      if (read.isError) failed.push(what)
-      else if (read.data === undefined) loading.push(what)
-    })
-  }
+  const asked = lists ? parts.filter((part) => part.may) : []
+  const names = (list: readonly Part[]) => list.map((part) => part.what)
 
+  const databases = lists ? databaseHits(known) : []
   const ranked = {
     databases: rank(
-      lists ? databaseHits(targets.data?.items ?? []) : [],
+      databases,
       (hit) => scoreOf(term, hit.route.environment, [hit.route.path]),
       SHOWN.databases,
     ),
     projects: rank(
-      lists ? projectHits(targets.data?.items ?? []) : [],
+      projectHits(databases),
       (hit) => scoreOf(term, hit.project, [hit.product]),
       SHOWN.projects,
     ),
     objects: rank(
-      q === undefined
-        ? []
-        : schemas.flatMap((read, index) => {
-            const database = plan.databases[index]
-            return database === undefined || read.data === undefined
-              ? []
-              : objectHits(database.route, read.data.items, plan.schema)
-          }),
-      (hit) => objectScore(q ?? '', hit),
+      objectReads.flatMap(({ route, read }) => objectHits(route, read?.data?.items ?? [], plan)),
+      (hit) => hit.score,
       SHOWN.objects,
     ),
     places: rank(
-      lists
+      lists && mayInfra
         ? [
             ...(servers.data?.items ?? []).map((server) => placeHit('server', server)),
             ...(clusters.data?.items ?? []).map((cluster) => placeHit('cluster', cluster)),
@@ -267,12 +266,12 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
       SHOWN.places,
     ),
     people: rank(
-      lists ? (people.data?.items ?? []).map(personHit) : [],
+      lists && mayPeople ? (people.data?.items ?? []).map(personHit) : [],
       (hit) => scoreOf(term, hit.name, [hit.email]),
       SHOWN.people,
     ),
     findings: rank(
-      lists ? findingHits(findings.data?.items ?? []) : [],
+      lists && mayFindings ? findingHits(findings.data?.items ?? []) : [],
       (hit) =>
         scoreOf(term, hit.finding.summary, [
           hit.finding.object,
@@ -283,6 +282,7 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
     ),
   }
   const groups = Object.values(ranked)
+  const limited = !mayInfra || !mayPeople || !mayFindings || readable.length < known.length
   return {
     searching: lists || id !== undefined,
     id,
@@ -293,15 +293,17 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
     people: ranked.people.shown,
     findings: ranked.findings.shown,
     count: groups.reduce((sum, group) => sum + group.shown.length, 0) + (id === undefined ? 0 : 1),
-    more: groups.some((group) => group.hidden > 0) || schemas.some((read) => hasNext(read.data)),
-    loading,
-    failed,
-    cut,
-    skipped: q === undefined ? 0 : plan.skipped,
-    inactive: q === undefined ? 0 : plan.inactive,
-    short: lists && term.length < SCHEMA_MIN && held.has('schema.read'),
+    more: groups.some((group) => group.hidden > 0),
+    loading: names(asked.filter(({ read }) => !read.isError && read.data === undefined)),
+    failed: names(asked.filter(({ read }) => read.isError)),
+    cut: names(asked.filter(({ read, cut }) => !read.isError && cut)),
+    skipped: main === undefined ? 0 : plan.skipped,
+    suspended: main === undefined ? 0 : plan.suspended,
+    short:
+      id === undefined && term !== '' && (!lists || (main === undefined && readable.length > 0)),
+    limited: id === undefined && limited,
     retry: () => {
-      for (const read of [targets, servers, clusters, people, findings, ...schemas]) {
+      for (const read of [targets, servers, clusters, people, findings, ...starts, ...wholes]) {
         if (read.isError) void read.refetch()
       }
     },
@@ -318,9 +320,9 @@ function databaseHits(targets: readonly TargetSummary[]): readonly DatabaseHit[]
   })
 }
 
-function projectHits(targets: readonly TargetSummary[]): readonly ProjectHit[] {
+function projectHits(databases: readonly DatabaseHit[]): readonly ProjectHit[] {
   const projects = new Map<string, ProjectHit>()
-  for (const { route } of databaseHits(targets)) {
+  for (const { route } of databases) {
     projects.set(`${route.product}/${route.project}`, {
       product: route.product,
       project: route.project,

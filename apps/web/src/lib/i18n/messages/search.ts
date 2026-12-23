@@ -8,7 +8,7 @@ export const searchMessages = {
   'search.group.servers': 'Servers and clusters',
   'search.group.people': 'People and service accounts',
   'search.group.findings': 'Open findings',
-  'search.what.databases': 'Databases',
+  'search.what.databases': 'Databases and their tables',
   'search.what.objects': 'Tables and objects in {database}',
   'search.what.servers': 'Servers',
   'search.what.clusters': 'Clusters',
@@ -42,13 +42,17 @@ export const searchMessages = {
   'search.loading': 'Still searching: {what}.',
   'search.failed': 'Could not be searched: {what}. A match may exist there.',
   'search.more': 'More matches exist. Type more to narrow them down.',
-  'search.cut': 'Only part of these lists could be read: {what}. A match may be missing.',
+  'search.cut': 'Only part could be read of: {what}. A match may be missing.',
   'search.skipped':
     '{count, plural, one {Tables of # database were} other {Tables of # databases were}} not searched. Add the name of a database to search there.',
-  'search.inactive':
-    '{count, plural, one {Tables of # database were} other {Tables of # databases were}} not searched, because {count, plural, one {it is} other {they are}} not active.',
-  'search.short': 'Type one more letter to search tables too.',
+  'search.suspended':
+    '{count, plural, one {Tables of # database were} other {Tables of # databases were}} not searched, because {count, plural, one {it is} other {they are}} suspended.',
+  'search.short': 'Type a longer word to search tables too.',
+  'search.short.all': 'Type one more letter to search everything.',
   'search.none': 'Nothing matches your search.',
   'search.none.unsure': 'Nothing found so far.',
+  'search.none.limited': 'Nothing matches in what you may read.',
+  'search.count.unsure':
+    '{count, plural, one {# match} other {# matches}} so far. Not everything was searched, see below the list.',
   'search.count': '{count, plural, one {# match} other {# matches}} for your search.',
 } as const
