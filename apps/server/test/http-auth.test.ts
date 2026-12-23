@@ -181,6 +181,7 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       'listRestores',
       'planBackupPolicy',
       'planBackupRepositoryAdoption',
+      'planBackupRepositoryCheck',
       'planBackupRepositoryOfflineKeyAttestation',
       'planBackupRepositoryOwnership',
       'planBackupRepositoryRetirement',

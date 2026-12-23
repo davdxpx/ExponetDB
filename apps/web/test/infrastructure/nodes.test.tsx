@@ -63,7 +63,7 @@ describe('the nodes page', () => {
     const world = new World()
     world.failures.set('GET /api/v1/nodes', { status: 500, code: 'INTERNAL', message: 'Boom.' })
     mountApp('/infrastructure/nodes', world)
-    expect(await screen.findByText('Could not read Node list')).toBeInTheDocument()
+    expect(await screen.findByText('Could not read node list')).toBeInTheDocument()
     expect(screen.queryByText('No nodes yet')).toBeNull()
   })
 
@@ -77,7 +77,7 @@ describe('the nodes page', () => {
         { updatedAt: Date.now() - 5 * 60_000 },
       ),
     )
-    expect(await screen.findByText('Showing an earlier read of Node list')).toBeInTheDocument()
+    expect(await screen.findByText('Showing an earlier read of node list')).toBeInTheDocument()
     expect(document.querySelector('[data-state="stale"]')?.textContent).toMatch(
       /Observed [45] min ago/,
     )
@@ -110,7 +110,7 @@ describe('the nodes page', () => {
     world.nodes = []
     mountApp('/infrastructure/nodes', world)
     expect(await screen.findByText('No nodes yet')).toBeInTheDocument()
-    expect(screen.queryByText('Could not read Node list')).toBeNull()
+    expect(screen.queryByText('Could not read node list')).toBeNull()
   })
 
   it('shows an old read of the node as stale with its age and a refresh', async () => {
@@ -197,7 +197,7 @@ describe('the node page', () => {
       message: 'Boom.',
     })
     mountApp(DETAIL, world)
-    expect(await screen.findByText('Could not read Job history')).toBeInTheDocument()
+    expect(await screen.findByText('Could not read job history')).toBeInTheDocument()
     expect(screen.queryByText('This node has run no job yet.')).toBeNull()
   })
 
@@ -504,7 +504,7 @@ describe('the enrollment token', () => {
     const world = new World()
     world.failures.set('GET /api/v1/plans', { status: 500, code: 'INTERNAL', message: 'Boom.' })
     mountApp('/infrastructure/nodes', world)
-    expect(await screen.findByText('Could not read Enrollment tokens')).toBeInTheDocument()
+    expect(await screen.findByText('Could not read enrollment tokens')).toBeInTheDocument()
     expect(
       screen.queryByText('You have no applied enrollment plan whose token can be revealed.'),
     ).toBeNull()

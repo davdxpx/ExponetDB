@@ -154,7 +154,7 @@ describe('the People list filter', () => {
     await waitFor(() => expect(cards()).toHaveLength(4))
     world.on('GET', '/api/v1/identities', () => problem(500, 'INTERNAL', 'The server failed.'))
     await user.selectOptions(screen.getByLabelText('State'), 'invited')
-    expect(await screen.findByText('Could not read People list')).toBeInTheDocument()
+    expect(await screen.findByText('Could not read people list')).toBeInTheDocument()
     expect(screen.queryByText('No match')).toBeNull()
   })
 })

@@ -562,9 +562,8 @@ describe('the object lists', () => {
     const user = await search('ord')
     const table = await screen.findByRole('table', { name: 'Schema objects' })
     await user.click(within(table).getByRole('button', { name: 'orders' }))
-    expect(
-      await screen.findByText(/This does not mean there is no object details/),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('Could not read object details')).toBeInTheDocument()
+    expect(screen.getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
   })
 
   it('flags a SECURITY DEFINER function without search_path and shows the body bounded', async () => {

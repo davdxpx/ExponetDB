@@ -52,7 +52,7 @@ export function TargetPage({
           </PageHeaderSummary>
         </PageHeaderMeta>
       </PageHeader>
-      <PageContainer size="large" className="flex flex-col gap-8 py-6">
+      <PageContainer size="large" className="py-6">
         <ContentWrapper
           requires={item?.requires ?? []}
           target={scope.read}
@@ -60,7 +60,10 @@ export function TargetPage({
           onRetry={scope.refetch}
           busy={scope.fetching}
         >
-          {value === undefined ? null : children(value)}
+          {/* Its own frame, so the distances hold when a banner stands above the page too. */}
+          {value === undefined ? null : (
+            <div className="flex min-w-0 flex-col gap-8">{children(value)}</div>
+          )}
         </ContentWrapper>
       </PageContainer>
     </>

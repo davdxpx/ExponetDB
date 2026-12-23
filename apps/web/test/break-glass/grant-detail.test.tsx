@@ -165,7 +165,7 @@ describe('the grant detail', () => {
     w.on('GET', DETAIL, () => problem(503, 'CONTROL_PLANE_DEGRADED', 'Down.'))
     mountApp(`/settings/break-glass/${GRANT}`, w)
     expect(
-      await screen.findByText('Could not read Break-glass grant', {}, { timeout: 10_000 }),
+      await screen.findByText('Could not read break-glass grant', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
     cleanup()
     const bad = ownerWorld()

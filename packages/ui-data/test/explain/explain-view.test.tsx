@@ -309,7 +309,7 @@ describe('ExplainView', () => {
     renderView(ready(value))
     expect(screen.getByRole('alert')).toHaveTextContent('Could not read query plan')
     expect(screen.getByText('INVALID_PLAN')).toBeInTheDocument()
-    expect(screen.getByText(/This does not mean there is no query plan\./)).toBeInTheDocument()
+    expect(screen.getByText(/This does not mean that nothing is there\./)).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('EXPLAIN (FORMAT JSON)')
     expect(screen.queryByText('Nothing to show')).toBeNull()
     expect(screen.queryByRole('tab')).toBeNull()

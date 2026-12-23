@@ -12,7 +12,7 @@ describe('truthful states', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Could not read target list')
     expect(screen.getByText('ExponetDB could not reach its own database.')).toBeInTheDocument()
     expect(screen.getByText('CONTROL_PLANE_DEGRADED')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no target list.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     expect(container).not.toHaveTextContent('Nothing to show')
     expect(container.querySelector('[data-state="empty"], [data-slot="empty-state"]')).toBeNull()
@@ -85,7 +85,8 @@ describe('truthful states', () => {
     const unknown = container.querySelector('[data-health="unknown"]')
     const healthy = container.querySelector('[data-health="healthy"]')
     expect(unknown).toHaveTextContent('Unknown')
-    expect(unknown?.className).not.toContain('state-healthy')
+    expect(healthy?.className).toMatch(/success/)
+    expect(unknown?.className).not.toMatch(/success/)
     expect(unknown?.innerHTML).not.toEqual(healthy?.innerHTML)
   })
 })
@@ -226,9 +227,11 @@ describe('charts', () => {
     const { container } = renderDemo('guidance/charts/gaps')
     const figure = screen.getByRole('figure', { name: 'query latency of shop/platform/production' })
     expect(figure.querySelector('figcaption')).toHaveTextContent('2 gaps without a value')
-    const gaps = figure.querySelector('[data-slot="gaps"]')
-    expect(gaps).toHaveTextContent('p50 latency (ms): no samples: node agent offline')
-    expect(gaps).toHaveTextContent('p95 latency (ms): no samples: node agent offline')
+    // Both series miss the same span for the same cause: the list says it once, for all of them.
+    const gaps = [...figure.querySelectorAll('[data-slot="gaps"] li')]
+    expect(gaps.map((gap) => gap.textContent)).toEqual([
+      'All series: no samples: node agent offline (Oct 13, 10:50 UTC to Oct 13, 11:00 UTC, 3 points)',
+    ])
     // The picture is hidden from assistive technology; the table is its text alternative.
     expect(figure.querySelector('[data-slot="plot"]')).toHaveAttribute('aria-hidden', 'true')
     const toggle = screen.getByRole('button', { name: 'Show data as table' })

@@ -93,7 +93,7 @@ describe('authorization windows: truthful states', () => {
     })
     await waitFor(() =>
       expect(section.querySelector('[data-state="stale"]')?.textContent).toMatch(
-        /Showing an earlier read of Authorization windows/,
+        /Showing an earlier read of authorization windows/,
       ),
     )
     expect(
@@ -162,7 +162,7 @@ describe('batch approval: truthful states', () => {
     })
     await waitFor(() =>
       expect(document.querySelector('[data-state="stale"]')?.textContent).toMatch(
-        /Showing an earlier read of Combined impact/,
+        /Showing an earlier read of combined impact/,
       ),
     )
   })
