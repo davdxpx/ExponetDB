@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (2026-12-23). Nothing is built. Revised the same day after an independent review that tried the first draft in containers |
+| Status | **Proposed** (2026-12-23). Nothing is built. Revised twice the same day after two independent reviews that tried it in containers |
 | Date | 2026-12-23 |
 | Builds on | [C-1](../../00-product/constitution.md) (ExponetDB is never in the data path), OD-20 (ExponetDB owns a managed include, not the file), [ADR-0014](./0014-node-agent-outbound-mtls.md) (typed capabilities), [ADR-0037](./0037-durable-long-running-node-capabilities.md) (transient units) |
 | Related | [`capabilities.md`](../../07-node-agent/capabilities.md), [`performance.md`](../../10-observability/performance.md) (limits per role), [`vision-and-scope.md`](../../00-product/vision-and-scope.md#non-goals) |
@@ -28,6 +28,8 @@ become one, and does not install one.
 | What if the reload meets a value it does not accept? | It stops there. Settings of `[pgbouncer]` after that line are at their built-in defaults from then on, in the running pooler |
 | Does a reload touch connections? | 1.22.0 replaces every server connection, also when nothing changed |
 | What does `SET key = value` on the console do? | It changes that one setting in the running pooler and nothing else. It works while the file beside it is broken. A value that is not a number and an unknown setting are refused, and the old value stays |
+| Which pools does `SET` reach? | All that exist and all that come later, but not a database or a user with a value of its own |
+| What if more clients are allowed than the process may open files? | `SET` and the next start both accept it. When the files are used up, new clients get no answer, **and neither does a new login to the console** |
 | Does it survive? | No. The next reload or start takes the file's value |
 | What if an included file is missing or cannot be read? | The reload stops there, and PgBouncer does not start |
 
@@ -67,22 +69,26 @@ fixed list of `SHOW` commands and ends. That login could also stop the pooler,
 so the commands are compiled in, and no text of a job becomes part of one. The
 agent's PostgreSQL client gets a console mode for it: the simple protocol, and
 none of the startup options it sends to PostgreSQL, which PgBouncer refuses.
+Every call has a time limit: a suspended pooler, or one without a free file, does
+not answer.
 
 A `stats_users` entry was not taken because it needs a password on the host;
 reading over the network, because it needs one in the Control Plane.
 
 | Read | Leaves the host | Does not |
 |---|---|---|
-| `SHOW VERSION`, `STATE`, state of the unit | all | |
-| `SHOW CONFIG` | the settings of §3 and the pool mode | every other setting is "withheld" |
-| `SHOW DATABASES` | name, sizes, limits, mode, paused, whether it points to this instance | host, port, database, forced user |
+| `SHOW VERSION`, state of the unit, the process's limit of open files | all | |
+| `SHOW CONFIG` | the settings of §3, `reserve_pool_timeout` and the pool mode | every other setting is "withheld" |
+| `SHOW DATABASES` | name, sizes in force, mode, paused, whether it points to this instance | host, port, database, forced user |
 | `SHOW POOLS`, `SHOW STATS` | connections by state, longest wait, totals | |
-| the files | for each setting of §3 its value, and whether it comes from ExponetDB's file, the administrator's or the default | every other line: `[databases]` can hold passwords |
+| the files | for each setting of §3 its value, and whether it comes from ExponetDB's file, the administrator's or the default; the names of databases with a size or limit of their own, with that number; whether any user has a limit of its own | every other line: `[databases]` can hold passwords |
 | not read | | `SHOW CLIENTS` and `SERVERS` (addresses, application names), the file of passwords |
 
-When the running value and the file's differ, both are shown: someone used the
-console, or an edit is not loaded yet. Names of databases and users are
-untrusted text, as everywhere.
+Whether a database has a size of its own cannot be seen on the console, so the
+helper takes it from the main file. When the running value and the file's differ,
+both are shown: someone used the console, or an edit is not loaded yet. The two
+are compared as PgBouncer reads them: `0x10` is 16, `010` is 8, `600.0` is 600.
+Names of databases and users are untrusted text, as everywhere.
 
 A read happens when a person opens the section or makes a plan, not on a timer.
 Every answer carries its time. A history needs a bundle of its own and is not
@@ -101,9 +107,16 @@ The range is checked in the contract, in the planner and in the helper:
 PgBouncer itself accepts `max_client_conn = 0`, which lets nobody in. A setting
 the running version does not list is refused.
 
-**Where a value stays.** ExponetDB owns one file, for example
-`/etc/pgbouncer/exponetdb.ini`. The administrator creates it, empty and readable
-by PgBouncer's user, and adds one line at the end of the section `[pgbouncer]`:
+**Open files.** Every client and every connection to PostgreSQL takes one. The
+helper reads the limit of the running process. A plan is refused when
+`max_client_conn`, plus the connections to PostgreSQL the pools can reach, plus a
+reserve of 100 is above it, and says which limit the administrator has to raise.
+Otherwise a number that looks generous would lock out every new client and
+ExponetDB too.
+
+**Where a value stays.** ExponetDB owns one file, `/etc/pgbouncer/exponetdb.ini`.
+The administrator creates it, empty and readable by PgBouncer's user, and adds one
+line at the end of the section `[pgbouncer]`:
 
 ```ini
 [pgbouncer]
@@ -111,11 +124,21 @@ by PgBouncer's user, and adds one line at the end of the section `[pgbouncer]`:
 %include /etc/pgbouncer/exponetdb.ini
 ```
 
-The file holds `name = number` lines of the table above and comments, never a
-section header: a second `[pgbouncer]` header sets everything before it back to
-defaults. ExponetDB never writes the main file. A plan is refused, with the step
-for the administrator, when the line is missing, stands twice or in another
-section, or when a planned setting stands after it and would win.
+The file holds `name = number` lines of the table above and comments on lines of
+their own (a comment behind a number stops the start), never a section header: a
+second `[pgbouncer]` header sets everything before it back to defaults. When
+ExponetDB replaces the file, owner and mode stay as they are.
+
+ExponetDB never writes the main file. The helper checks it, and a plan is refused,
+with the step for the administrator, unless all of this holds:
+
+- there is exactly one `[pgbouncer]` section, and exactly one `%include`, ours;
+- it stands in that section, alone on its line, with the absolute path and
+  without quotes;
+- no planned setting stands after it, where it would win.
+
+An administrator who uses includes of their own can see the pooler in ExponetDB,
+and changes it by hand.
 
 **Shown, not changed:**
 
@@ -125,7 +148,8 @@ section, or when a planned setting stands after it and would win.
   mode together with the application.
 - **A database's own sizes.** They stand in one line with the address and
   possibly a password, and need a reload. The plan names the databases with a
-  size of their own, which the general size does not reach.
+  size or limit of their own, which the general one does not reach, and says so
+  when users have limits of their own.
 - **PgBouncer's limit for one user.** It needs a reload; 1.18.0 and 1.22.0 do not
   show it, so nobody could verify it; and a second line for a user silently
   replaces the administrator's whole line. The limit of one role is set in
@@ -135,14 +159,17 @@ section, or when a planned setting stands after it and would win.
 ### 4. A change is a plan: `pooler.apply@1`
 
 A new plan kind, `pooler.settings.apply`, of class `high`, in the list of kinds
-that need a person's approval on production. It takes the exclusive place of the
-cluster's configuration, so it never runs beside a change of PostgreSQL's
+that need a person's approval on production. Only one change of the configuration
+runs at a time on a cluster, so it never runs beside a change of PostgreSQL's
 settings. It is available in the Web App, the REST API and the command line, and
 not through MCP (OD-29).
 
 **The plan shows** each value now and after; what it does to connections (§5);
-the pools there are now, times the size after, next to `max_connections` of the
-server less its reserved ones; and the way back.
+an estimate of the connections PgBouncer can take from PostgreSQL afterwards,
+next to `max_connections` of the server less its reserved ones; and the way back.
+The estimate adds the size in force and the reserve of every pool there is now,
+within the limits that apply. A new user or database adds a pool, and the plan
+says that.
 
 **It is bound to** the keyed digests of the main file and of ExponetDB's file,
 the version, and the running values of the planned settings. Apply reads them
@@ -150,22 +177,51 @@ again and refuses when one changed.
 
 **The steps.**
 
-1. The helper writes ExponetDB's file, atomically, and keeps the one before.
-2. It sends one `SET` for each planned setting, built from a compiled-in name
+1. The helper logs in to the console and reads the planned settings. If it does not
+   answer, nothing is changed.
+2. It writes ExponetDB's file, atomically, and keeps the one before.
+3. It sends one `SET` for each planned setting, built from a compiled-in name
    and a checked number.
-3. It reads `SHOW CONFIG` and compares the planned settings.
+4. It reads `SHOW CONFIG` and compares the planned settings.
 
 The file is written first: when the host stops between the steps, the next start
-takes the planned values, and the next read shows running and kept value side by
-side. PgBouncer is **not reloaded**, so nothing else in the administrator's file
-is loaded by ExponetDB.
+or reload takes the planned values, and the next read shows running and kept
+value side by side. PgBouncer is **not reloaded**, so nothing else in the
+administrator's file is loaded by ExponetDB.
 
-**If a `SET` is refused or the read shows another value**, the same job sends the
-values from before, puts the file from before back and reads again, as
-`postgres.hba.apply` puts back a file PostgreSQL does not accept. When all is as
-before, the operation is failed with nothing applied. When it is not, or the
-console does not answer, the outcome is unknown; a person has to look, and
-nothing is tried again.
+**If a `SET` is refused**, the same job puts the file from before back **first**,
+then sends the values from before, and reads again, as `postgres.hba.apply` puts
+back a file PostgreSQL does not accept. In this order a stop in between cannot
+leave refused values in the file for the next start.
+
+**If every `SET` was accepted and the read shows something else**, someone changed
+the setting at the same moment. The job changes nothing more: it would write over
+that person's value.
+
+In both cases the job ends as failed after it touched the host, so the operation
+is reconciled as below.
+
+**Values from before** are sent back exactly as they were, in quotes, after a
+strict check that they are a number, also when they are outside the range for new
+values: an administrator may have set `query_wait_timeout = 1.5` or `0`. When a
+value cannot be represented that way, the plan is refused.
+
+**If the host or the agent stops in between**, or the job failed after step 1, the
+operation has no result it could trust and becomes `needs_reconciliation`, as for
+every other change through a node (control-plane.md §9.4). The job is never run again. Once it has settled,
+the worker reads the file and the running pooler:
+
+| The file holds | The pooler runs with | Outcome |
+|---|---|---|
+| all values from before | all values from before | not applied; the operation is failed |
+| all planned values | all planned values | applied; verification follows |
+| anything else, for example because someone reloaded PgBouncer in between, or one of them cannot be read | | unknown; the operation needs attention, a person decides |
+
+In the last case the section shows both values of each setting, and says that a
+value that is only in the file takes effect at the next reload or start, without
+anybody doing anything in ExponetDB. The way out is a new plan: with the planned
+values to finish the change, or with the ones from before to take it back. A plan that finds a setting already as planned in one of
+the two places still writes and sets both.
 
 **Verified** means a separate read afterwards shows the planned values, running
 and in the file. It does not prove that the administrator's file loads at the
@@ -183,10 +239,12 @@ PgBouncer's default when there is none.
 
 | Change | Running statements | Open clients | New ones |
 |---|---|---|---|
-| smaller `default_pool_size` | finish | stay | wait until the pool is below the new size; a surplus connection closes when it becomes free |
+| smaller `default_pool_size` | finish | stay | wait until the pool is below the new size, and are disconnected at `query_wait_timeout`; a surplus connection closes within seconds after it became free |
 | larger `default_pool_size` | not touched | stay | those already waiting get a connection at once |
 | lower `max_client_conn` | not touched | all stay and go on | refused with "no more connections allowed" until enough have left. The console still answers |
-| lower `max_user_connections` or `max_db_connections` | finish | stay | **connections that are open go on being used**: only new ones to PostgreSQL are stopped. The number falls as they close, by `server_idle_timeout` or `server_lifetime` |
+| lower `max_user_connections` or `max_db_connections` | finish | stay | connections to PostgreSQL that are open go on being used, only further ones are stopped. The number falls as they close, by `server_idle_timeout` or `server_lifetime`. With `max_db_connections`, idle ones of one user are closed at once when another user needs a place |
+| higher `min_pool_size` | not touched | stay | opened ahead for pools that have a client (without one only where the database's line names a user), and never above the pool size |
+| higher `reserve_pool_size` | not touched | stay | used by clients that waited `reserve_pool_timeout`; the plan shows that time, and says that the reserve does nothing when it is `0` |
 | lower `query_wait_timeout` | not touched | **a client that has already waited longer is disconnected** with an error within seconds | the same after the new time |
 
 The plan puts this first whenever a number goes down, with the clients waiting
@@ -205,8 +263,11 @@ the list, and the administrator installs new versions.
   plan needs the one for changing it, for the cluster's tier. No new permission.
 - The operator can turn each capability off by name.
 - The helper's unit gets write access to `/etc/pgbouncer`, only where it exists.
-  ExponetDB's file has to be a regular file, not a link, in a directory only root
-  can write to; otherwise the plan is refused.
+  ExponetDB's file has to be a regular file, not a link, readable by PgBouncer's
+  user, in a directory only root can write to; otherwise the plan is refused.
+  **[OBSERVED]** the packages of all three versions install it that way:
+  `/etc/pgbouncer` belongs to `root` with mode 755, and `pgbouncer.ini` in it to
+  `postgres` with mode 640.
 - Every refused and every applied change is in the audit, like the other changes
   through a node.
 
