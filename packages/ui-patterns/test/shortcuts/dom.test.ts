@@ -42,6 +42,7 @@ describe('isTextEntryTarget', () => {
       'listbox',
       'menu',
       'menubar',
+      'tree',
     ]) {
       expect(isTextEntryTarget(append('div', { role })), role).toBe(true)
     }

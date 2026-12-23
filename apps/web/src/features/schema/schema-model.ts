@@ -3,6 +3,9 @@ import type { ErdRelation, ErdTable, SchemaErdData } from '@exponetdb/ui-data'
 import type { MessageKey } from '../../lib/i18n/i18n.ts'
 import type { SchemaKind } from '../target/params.ts'
 import { quoteIdent } from './identifiers.ts'
+import type { ObjectKey } from './object-key.ts'
+
+export type { ObjectKey } from './object-key.ts'
 
 /**
  * The pure part of the schema browser: which object kinds of the contract a
@@ -102,17 +105,6 @@ export const KIND_ORDER: readonly SchemaKind[] = [
 ]
 
 // ----- names -----
-
-/**
- * An object as a link and the detail read name it: its kind and the parts of
- * its canonical key (`['public', 'orders']`; a function has its identity
- * arguments as the third part). Names are not route-safe, so a key travels in
- * a validated search parameter and in a request path only percent-encoded.
- */
-export interface ObjectKey {
-  readonly kind: string
-  readonly key: readonly string[]
-}
 
 export function objectKeyOfRef(ref: SchemaObjectRef): ObjectKey {
   return { kind: ref.kind, key: ref.key }

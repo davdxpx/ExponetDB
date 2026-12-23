@@ -104,7 +104,7 @@ describe('the access review', () => {
       await screen.findByRole('heading', { level: 1, name: 'Access review' }),
     ).toBeInTheDocument()
     hold.resolve()
-    expect(await screen.findByText('Could not read Access review list')).toBeInTheDocument()
+    expect(await screen.findByText('Could not read access review list')).toBeInTheDocument()
     expect(screen.queryByText('No binding reaches production')).toBeNull()
     fail = false
     await user.click(screen.getByRole('button', { name: 'Try again' }))
@@ -145,7 +145,7 @@ describe('the access review', () => {
     fail = true
     await view.queryClient.refetchQueries({ queryKey: ['access', 'review', 'production'] })
     expect(
-      await screen.findByText('Showing an earlier read of Access review list'),
+      await screen.findByText('Showing an earlier read of access review list'),
     ).toBeInTheDocument()
     expect(document.querySelectorAll('#access-review > li')).toHaveLength(1)
   })
@@ -183,10 +183,10 @@ describe('the access review', () => {
           },
     )
     mountApp('/access/review', world)
-    expect(await screen.findByText('Showing part of Access review list')).toBeInTheDocument()
+    expect(await screen.findByText('Showing part of access review list')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Load more bindings' }))
     await waitFor(() => expect(document.querySelectorAll('#access-review > li')).toHaveLength(2))
-    expect(screen.queryByText('Showing part of Access review list')).toBeNull()
+    expect(screen.queryByText('Showing part of access review list')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Load more bindings' })).toBeNull()
     expect(world.reads('/api/v1/access-review').map((r) => r.search.get('limit'))).toContain('200')
   })

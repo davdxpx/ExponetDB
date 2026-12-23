@@ -25,7 +25,10 @@ export interface ReadSectionProps<T> {
   /** The permission a refused read names ("audit.read"): a refusal is a named state, never an empty list. */
   readonly permission: string
   readonly missing?: (value: T) => readonly string[] | undefined
-  readonly empty?: { readonly isEmpty: (value: T) => boolean; readonly content?: ReactNode }
+  readonly empty?: {
+    readonly isEmpty: (value: T) => boolean
+    readonly content?: ReactNode | ((meta: ReadMeta) => ReactNode)
+  }
   readonly ready: (value: T, meta: ReadMeta) => ReactNode
   readonly headingLevel?: HeadingLevel
 }

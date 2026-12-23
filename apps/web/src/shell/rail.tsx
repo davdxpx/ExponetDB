@@ -13,7 +13,12 @@ import {
   SidebarSeparator,
   useSidebar,
 } from '@exponetdb/ui'
-import { ShortcutKeys, useActiveShortcuts, useLinkComponent } from '@exponetdb/ui-patterns'
+import {
+  type CommandShortcutId,
+  ShortcutKeys,
+  useActiveShortcuts,
+  useLinkComponent,
+} from '@exponetdb/ui-patterns'
 import { Fragment, type ReactNode, useMemo } from 'react'
 import { ACCOUNT_TABS } from '../features/account/account-area.tsx'
 import { isRecoverySession } from '../features/account/account-model.ts'
@@ -23,8 +28,14 @@ import { openFindingCount, targetNavItems } from '../features/target/target-nav.
 import { t } from '../lib/i18n/i18n.ts'
 import { useLetterShortcuts } from '../lib/preferences/shortcuts.ts'
 import { useMe } from '../lib/session/guard.tsx'
-import { heldPermissions } from '../lib/session/holds-at.ts'
-import { isCurrent, type NavSection, sectionMenu, shownSections } from './navigation.ts'
+import { offeredPermissions } from '../lib/session/holds-at.ts'
+import {
+  isCurrent,
+  type NavSection,
+  sectionMenu,
+  shownSections,
+  TARGET_SHORTCUTS,
+} from './navigation.ts'
 
 /**
  * What the rail lists, by level (information-architecture.md §2): the fleet's
@@ -75,7 +86,7 @@ export function FleetRail({
   readonly current: NavSection | undefined
 }): ReactNode {
   const me = useMe()
-  const held = useMemo(() => heldPermissions(me), [me])
+  const held = useMemo(() => offeredPermissions(me), [me])
   const sections = shownSections(held)
   const blocks = ([1, 2, 3, 4] as const)
     .map((block) => sections.filter((item) => item.block === block))
@@ -98,6 +109,29 @@ export function FleetRail({
   )
 }
 
+/**
+ * The tooltip of a rail item: its name and, only while they work, its keys — the letter shortcuts
+ * are on and the shortcut has a handler on this page (the registry knows the keys and the platform).
+ */
+function useRailTooltip(): (
+  label: string,
+  shortcut: CommandShortcutId | undefined,
+) => string | { children: ReactNode } {
+  const letters = useLetterShortcuts()
+  const active = useActiveShortcuts()
+  return (label, shortcut) =>
+    shortcut !== undefined && letters && active.includes(shortcut)
+      ? {
+          children: (
+            <span className="flex items-center gap-3">
+              <span>{label}</span>
+              <ShortcutKeys shortcut={shortcut} />
+            </span>
+          ),
+        }
+      : label
+}
+
 function FleetRailItem({
   section,
   pathname,
@@ -111,30 +145,15 @@ function FleetRailItem({
 }): ReactNode {
   const Link = useLinkComponent()
   const { isMobile } = useSidebar()
-  const letters = useLetterShortcuts()
-  const active = useActiveShortcuts()
+  const tooltip = useRailTooltip()
   // On a phone the rail is a sheet: the section pages are listed under their section.
   const pages = isMobile ? sectionMenu(section.id, held) : []
-  // The keys go in the tooltip only while they work: the letter shortcuts are on and the
-  // shortcut has a handler on this page (the registry knows the keys and the platform).
-  const hint = letters && active.includes(section.shortcut)
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         asChild
         isActive={current}
-        tooltip={
-          hint
-            ? {
-                children: (
-                  <span className="flex items-center gap-3">
-                    <span>{section.label}</span>
-                    <ShortcutKeys shortcut={section.shortcut} />
-                  </span>
-                ),
-              }
-            : section.label
-        }
+        tooltip={tooltip(section.label, section.shortcut)}
       >
         <Link href={section.path} aria-current={currentness(section.path, pathname, current)}>
           <section.icon aria-hidden="true" strokeWidth={1.5} />
@@ -181,6 +200,7 @@ export function TargetRail({
   const Link = useLinkComponent()
   // The same read the layout and the header make (one query, one request).
   const read = useTarget(target.path)
+  const tooltip = useRailTooltip()
   if (read.notFound) return fallback
   const items = targetNavItems(target, pathname, openFindingCount(read.readable))
   const groups = ([1, 2, 3, 4] as const).map((group) =>
@@ -192,7 +212,11 @@ export function TargetRail({
         groups={groups}
         render={(item) => (
           <SidebarMenuItem key={item.href}>
-            <SidebarMenuButton asChild isActive={item.active} tooltip={item.label}>
+            <SidebarMenuButton
+              asChild
+              isActive={item.active}
+              tooltip={tooltip(item.label, TARGET_SHORTCUTS[item.section.id])}
+            >
               <Link href={item.href} aria-current={item.active ? 'page' : undefined}>
                 <item.section.icon aria-hidden="true" strokeWidth={1.5} />
                 <span>

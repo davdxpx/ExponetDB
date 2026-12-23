@@ -337,12 +337,12 @@ one the read is `CAPABILITY_UNAVAILABLE`, never an empty result
 
 | Surface | Content |
 |---|---|
-| REST `GET /targets/{id}/health` | state, conditions, probes per endpoint, sources, timestamps; **[OBSERVED]** (Wave 8 completion, additive) the optional `capacity` of the latest sample ([§2.1](#21-connection-capacity-wave-8-completion)) |
+| REST `GET /targets/{id}/health` | state, conditions, probes per endpoint, sources, timestamps; **[OBSERVED]** (Wave 8 completion, additive) the optional `capacity` of the latest sample ([§2.1](#21-connection-capacity-wave-8-completion)); **[OBSERVED]** (2026-12-23) `node` and `backups`, from the Control Store alone ([§9.1](#91-the-node-and-the-backups-beside-a-target)) |
 | REST `GET /fleet` and `GET /findings` (Wave 8) | the fleet overview and the findings across targets ([§10](#10-fleet-overview-and-findings-across-targets)); REST only |
 | REST `GET /targets/{id}/health/history?from&to` (Wave 8) | sampled history: buckets with the worst state and the count of each state, and gaps with a derived cause ([§6](#6-failed-reads-and-gaps)); REST only |
 | REST `GET /targets/{id}/sessions` (Wave 4) | live: client backends of the target's database (filters: state, minimum age, application), statements always redacted with a digest of the redaction, capped with `truncated`, the ExponetDB operation behind an `exponetdb/…` application name |
 | REST `GET /targets/{id}/locks` (Wave 4) | live: waiting sessions with the pids blocking them (`pg_blocking_pids`), lock mode and relation; detection only, nothing is terminated |
-| MCP `target_health` | same, compact (without the REST-only `capacity`); untrusted fields (application names, statement text) labeled. **[OBSERVED]** (2026-10-13) Served since Wave 7 through the same use case as the REST route; state, conditions and probes keep their `source` and `observedAt`, and its contract text says a failed read is an error, never a healthy state (`packages/contracts/src/mcp/tools.ts`; parity with REST in `apps/server/test/mcp.int.test.ts`) |
+| MCP `target_health` | same, compact (without the REST-only `capacity` and `missing`); untrusted fields (application names, statement text) labeled. **[OBSERVED]** (2026-10-13) Served since Wave 7 through the same use case as the REST route; state, conditions and probes keep their `source` and `observedAt`, and its contract text says a failed read is an error, never a healthy state (`packages/contracts/src/mcp/tools.ts`; parity with REST in `apps/server/test/mcp.int.test.ts`) |
 | MCP `sessions_list`, `locks_list` (Wave 7) | the same data as the two REST rows above; statements are redacted and at most 500 characters for MCP with `truncated` and the digest of the whole |
 | Web App target overview | three blocks in incident order (path, answers, stuck), then capacity, then history; **[OBSERVED]** (Wave 8 completion, 2026-10-20) a Refresh with an "Updated" stamp, each condition with the values the server sends (slots, oldest age, transaction id age), connection capacity from `capacity` with its source and age, a Host row from the node read for agent-managed placements ("Not reported" for external clusters), history presets from 1 hour to 14 days and a custom range clamped to what the server serves |
 | Web App connections and locks | **[OBSERVED]** (Wave 8 completion) a "needs attention" strip computed from the reads the page makes (blocked sessions, top blocker over the blocking tree, longest active and idle-in-transaction ages) and the server's connection conditions with their values; only the server's conditions color anything, the page compares no number with a threshold; Live, Pause and Refresh with the observation age; filters (state, blockers only, minimum age, role, application, text over the redacted statement) where a cut read sends what the server can filter and names what ran over a sample; the lock tree with each blocker's session joined by pid "as of" the sessions read |
@@ -356,6 +356,30 @@ fresh and blocks other workers' samples). Activity reads require
 other roles' state and backend type, so the read fails
 (`activity_unreadable`, or `PERMISSION_DENIED` for the session list and
 the lock graph) instead of counting zero sessions.
+
+### 9.1 The node and the backups beside a target
+
+**[OBSERVED]** (2026-12-23) `GET /targets/{id}/health` carries two states that
+are not the database's own. Neither changes `state`: a healthy database can
+stand without a backup, and an agent can be silent beside a database that
+answers. Both come from the Control Store; the database is not read for them.
+
+| Part | Content | Needs, beside `diagnostics.read` |
+|---|---|---|
+| `node` | the agent on the cluster's server: `agent_reported` with the time of its last heartbeat; `offline` is `inferred` with that same time (`GET /nodes/{id}` names the report itself, so it says `agent_reported` there); any other state, and a node that never sent a heartbeat, is `inferred` with the time the state changed | `nodes.read` for the server |
+| `backups` | the protection state of the cluster, computed as for `GET /clusters/{id}/backups`: `inferred`, at the time of the answer | `backups.read` for the cluster |
+
+A part that is `null`, or a protection that is `unknown` because nothing is set
+up, says why in `missing` (REST only): `not_placed`, `external` (no agent
+manages the cluster), `no_node` (none was enrolled), `no_repository` (no backup
+repository is registered), `read_failed` (the Control Store did not answer for
+this part; the health of the database is still served) and `not_permitted`. What the caller may not read is
+`not_permitted` whether or not it exists. A permission limited to nonprod does
+not reach a cluster that also holds a production database.
+
+The Web App says the protection in a line of its own beside "This database is
+healthy" unless it is `protected`, with the weight the start page gives the same
+state.
 
 ## 10. Fleet overview and findings across targets
 

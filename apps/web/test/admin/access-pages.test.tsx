@@ -105,12 +105,12 @@ describe('the People page', () => {
       return problem(503, 'CONTROL_PLANE_DEGRADED', 'The Control Store is degraded.')
     })
     const { container } = mountApp('/access/people', world)
-    expect(await screen.findByText('Loading People list')).toBeInTheDocument()
+    expect(await screen.findByText('Loading people list')).toBeInTheDocument()
     expect(screen.queryByText('No people yet')).toBeNull()
     expect(await axeViolations(container)).toEqual([])
     hold.resolve()
-    expect(await screen.findByText('Could not read People list')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no People list.')).toBeInTheDocument()
+    expect(await screen.findByText('Could not read people list')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.queryByText('No people yet')).toBeNull()
     expect(await axeViolations(container)).toEqual([])
   })
@@ -125,7 +125,7 @@ describe('the People page', () => {
     const partial = peopleWorld()
     partial.on('GET', '/api/v1/identities', { items: [identity()], nextCursor: 'next' })
     mountApp('/access/people', partial)
-    expect(await screen.findByText('Showing part of People list')).toBeInTheDocument()
+    expect(await screen.findByText('Showing part of people list')).toBeInTheDocument()
     expect(screen.queryByText('No people yet')).toBeNull()
     cleanup()
 
@@ -134,7 +134,7 @@ describe('the People page', () => {
     await waitFor(() => expect(card(OTHER)).toBeInTheDocument())
     stale.on('GET', '/api/v1/identities', () => problem(503, 'CONTROL_PLANE_DEGRADED', 'Down.'))
     await view.queryClient.refetchQueries({ queryKey: ['access', 'identities'] })
-    expect(await screen.findByText('Showing an earlier read of People list')).toBeInTheDocument()
+    expect(await screen.findByText('Showing an earlier read of people list')).toBeInTheDocument()
     expect(card(OTHER)).toBeInTheDocument()
     expect(first.container).toBeDefined()
   })
@@ -373,7 +373,7 @@ describe('the Roles page', () => {
       problem(503, 'CONTROL_PLANE_DEGRADED', 'Down.'),
     )
     mountApp('/access/roles', failing)
-    expect(await screen.findByText('Could not read Role bindings')).toBeInTheDocument()
+    expect(await screen.findByText('Could not read role bindings')).toBeInTheDocument()
     expect(document.querySelector('li[data-role="owner"]')?.textContent).toContain(
       'Who holds this role could not be read.',
     )
@@ -453,7 +453,7 @@ describe('the Connected applications page', () => {
     const world = appsWorld()
     world.on('GET', '/api/v1/grants', () => problem(403, 'PERMISSION_DENIED', 'Not permitted.'))
     mountApp('/access/connected-apps', world)
-    expect(await screen.findByText(/You do not have access to Grant list/)).toBeInTheDocument()
+    expect(await screen.findByText(/You do not have access to grant list/)).toBeInTheDocument()
     expect(screen.queryByText('No grants')).toBeNull()
   })
 

@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest'
+import { SHORTCUT_DEFINITIONS } from '@exponetdb/ui-patterns'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildSectionCommands } from '../../src/features/target/section-commands.tsx'
 import { SCHEMA_KINDS } from '../../src/lib/navigation/links.ts'
-import { TARGET_NAV } from '../../src/shell/navigation.ts'
+import { TARGET_NAV, TARGET_SHORTCUTS } from '../../src/shell/navigation.ts'
 import { mountApp, project, World } from './support.tsx'
 
 vi.mock('../../src/shell/app-shell.tsx', async () => ({
@@ -49,6 +50,36 @@ describe('the commands for the sections of a database', () => {
     expect(byId.get('target.sql.query')?.href).toBe('/t/shop/platform/staging/sql?mode=query')
     expect(byId.get('target.sql.draft')?.href).toBe('/t/shop/platform/staging/sql?mode=draft')
     expect(new Set(commands.map((c) => c.id)).size).toBe(commands.length)
+  })
+
+  it('gives every section keys of its own, whose words say the same as the command', () => {
+    const commands = buildSectionCommands(TARGET)
+    for (const item of TARGET_NAV) {
+      const command = commands.find((entry) => entry.id === `target.section.${item.id}`)
+      const shortcut = command?.shortcut
+      expect(shortcut, item.id).toBe(TARGET_SHORTCUTS[item.id])
+      if (shortcut !== undefined) {
+        expect(SHORTCUT_DEFINITIONS[shortcut].label).toBe(command?.name)
+        expect(SHORTCUT_DEFINITIONS[shortcut].group).toBe('In this database')
+      }
+    }
+    expect(Object.keys(TARGET_SHORTCUTS)).toHaveLength(14)
+  })
+
+  it('goes to another page of the database by its keys, and not from another page', async () => {
+    const user = userEvent.setup()
+    const { router } = mountApp('/t/shop/platform/staging', worldWithProject())
+    await screen.findByRole('heading', { level: 1 })
+    await user.keyboard('dl')
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/t/shop/platform/staging/locks'),
+    )
+    await user.keyboard('do')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/t/shop/platform/staging'))
+    await router.navigate({ to: '/targets' })
+    await screen.findByRole('heading', { level: 1, name: 'Databases' })
+    await user.keyboard('dl')
+    expect(router.state.location.pathname).toBe('/targets')
   })
 
   it('names them as commands, with "SQL" kept and the rest in sentence case', () => {

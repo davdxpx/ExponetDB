@@ -626,22 +626,29 @@ export function healthSummary(status: StatusRecord | undefined): HealthSummary |
   }
 }
 
+/** What a target's health carries beside the sample: its node and its backup protection. */
+export type HealthCompanions = Pick<TargetHealthView, 'node' | 'backups' | 'missing'>
+
 /**
  * The health of a target as the latest sample shows it (health.md §1, §9).
  * The REST view adds `capacity` (the MCP tool's schema drops it): present
  * only when the sample measured the connections, with that sample's source
- * and time.
+ * and time. The node and the backup protection come from the caller of this
+ * function, which knows what the reader may see; `missing` says why one of
+ * them is `null`.
  */
 export function targetHealthView(
   target: TargetRecord,
   status: StatusRecord | undefined,
+  companions: HealthCompanions,
   now: string = new Date().toISOString(),
 ): TargetHealthView {
   const base = {
     targetId: brand('tgt', target.targetId),
     lifecycle: target.state,
-    node: null,
-    backups: null,
+    node: companions.node,
+    backups: companions.backups,
+    ...(companions.missing === undefined ? {} : { missing: companions.missing }),
   }
   if (status === undefined) {
     return {

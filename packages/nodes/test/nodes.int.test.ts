@@ -51,6 +51,7 @@ import {
   loadGatewayPki,
   mintGatewayIdentity,
   NodeError,
+  nodeHealthOfServer,
   type Presented,
   retireJobKey,
   revealEnrollmentToken,
@@ -368,6 +369,58 @@ describe('node agent control plane (control-plane.md)', () => {
     expect(audit.rows.map((r) => r.action)).toEqual(
       expect.arrayContaining(['node.enrolled', 'node.bound', 'node.binding_failed']),
     )
+  })
+
+  it('names the state of the agent on a server: its live node, else the one that changed last', async () => {
+    const serverId = await server()
+    expect(await nodeHealthOfServer(serve, serverId)).toBeUndefined()
+    const enroll = async () =>
+      (
+        await gateway.enroll(
+          enrollRequest((await (await revealedToken(serverId)).reveal()).token, agentKeys()),
+        )
+      ).nodeId
+    const set = async (nodeId: string, state: string, beat: string | null) => {
+      const op = await operation()
+      await db.asSuperuser((c) =>
+        c.query(
+          `UPDATE nodes.nodes SET state = $2, state_changed_at = now(), last_heartbeat_at = now() - $3::interval,
+                  state_changed_by_operation_id = $4 WHERE node_id = $1`,
+          [nodeId, state, beat, op],
+        ),
+      )
+    }
+    const first = await enroll()
+    expect(await nodeHealthOfServer(serve, serverId)).toMatchObject({
+      nodeId: first,
+      state: 'pending_enrollment',
+      source: 'inferred',
+    })
+    await bindPendingNodes(worker, keyring, clock, db.installationId)
+    await set(first, 'active', '1 second')
+    expect(await nodeHealthOfServer(serve, serverId)).toMatchObject({
+      state: 'active',
+      source: 'agent_reported',
+    })
+    // Silent: offline is inferred, from the time it was last heard.
+    await set(first, 'active', '10 minutes')
+    const silent = await nodeHealthOfServer(serve, serverId)
+    expect(silent).toMatchObject({ state: 'offline', source: 'inferred' })
+    expect(Date.now() - Date.parse(silent?.observedAt ?? '')).toBeGreaterThan(9 * 60_000)
+    // A revoked node says so, with the time of the revocation and not of its last heartbeat.
+    await set(first, 'revoked', '10 minutes')
+    const revoked = await nodeHealthOfServer(serve, serverId)
+    expect(revoked).toMatchObject({ nodeId: first, state: 'revoked', source: 'inferred' })
+    expect(Date.now() - Date.parse(revoked?.observedAt ?? '')).toBeLessThan(5 * 60_000)
+    // The new node of the server takes its place, also when the old row changed after it.
+    const second = await enroll()
+    await bindPendingNodes(worker, keyring, clock, db.installationId)
+    await set(second, 'active', '1 second')
+    await set(first, 'decommissioned', null)
+    expect(await nodeHealthOfServer(serve, serverId)).toMatchObject({
+      nodeId: second,
+      state: 'active',
+    })
   })
 
   it('lists the clusters a node serves: from its hello, mapped to the registry, merged with the heartbeat (TC-016)', async () => {

@@ -115,7 +115,7 @@ describe('ContentWrapper: the target read', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('It broke.')).toBeInTheDocument()
     expect(screen.getByText('INTERNAL_ERROR')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no target.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.queryByText(PAGE)).not.toBeInTheDocument()
     expect(screen.queryByText(/nothing to show/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/page not found/i)).not.toBeInTheDocument()
@@ -243,9 +243,35 @@ describe('ContentWrapper: target.reachable', () => {
     showPlain({
       target: ready(target()),
       requires,
-      health: ready(sample({ state: 'unreachable', node: null })),
+      health: ready(sample({ state: 'unreachable', node: null, missing: { node: 'external' } })),
     })
     expect(screen.getByText(/cannot see its host/)).toBeInTheDocument()
+  })
+
+  it('never denies an agent it cannot speak of, nor blames the host for one that does not report', () => {
+    const show = (over: Parameters<typeof sample>[0]) => {
+      cleanup()
+      showPlain({
+        target: ready(target()),
+        requires,
+        health: ready(sample({ state: 'unreachable', ...over })),
+      })
+      expect(screen.queryByText(/has no node agent/)).toBeNull()
+      expect(screen.queryByText(/network or the host failed/)).toBeNull()
+    }
+    show({ node: null, missing: { node: 'not_permitted' } })
+    expect(screen.getByText(/not shown to you/)).toBeInTheDocument()
+    for (const over of [
+      { node: null },
+      { node: null, missing: { node: 'read_failed' as const } },
+      { node: node('revoked') },
+      { node: node('pending_enrollment') },
+    ]) {
+      show(over)
+      expect(
+        screen.getByText(/What a node agent sees of its host is not known/),
+      ).toBeInTheDocument()
+    }
   })
 
   it('reads the health again from the next action', async () => {

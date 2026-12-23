@@ -382,24 +382,105 @@ describe('the Control Plane health', () => {
   it('says quietly that the health needs nodes.read, and reads nothing (UXT-1 round 2 F-16)', async () => {
     mountApp('/', new World())
     expect(
-      await screen.findByText(/shown to people who may read the infrastructure \(nodes\.read\)/),
+      await screen.findByText(
+        /people who may read the servers of the whole installation \(nodes\.read\)/,
+      ),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('list', { name: 'Control Plane components' })).toBeNull()
+    expect(document.querySelector('[data-operational]')).toBeNull()
   })
 
-  it('lists the components with state, source and age', async () => {
+  it('asks for no health with a role in one product, and says so instead of a refusal', async () => {
+    const world = goodWorld()
+    for (const permission of EVERY_READ) {
+      world.permissionScopes.set(permission, [
+        { kind: 'product', productId: 'prd_01JZ0000000000000000000001' },
+      ])
+    }
+    mountApp('/', world)
+    expect(await screen.findByText(/people who may read the servers of the whole/)).toBeVisible()
+    await title('No problem found, but not everything could be checked.')
+    expect(world.gets('/api/v1/installation/health')).toHaveLength(0)
+  })
+
+  /** The parts of one list, whether or not the line above it is open. */
+  const parts = (name: string) => screen.queryByRole('list', { name, hidden: true })
+  const at = new Date().toISOString()
+
+  it('counts the operational parts in one closed line that opens to words, source and age', async () => {
     mountApp('/', cpWorld())
-    const list = await screen.findByRole('list', { name: 'Control Plane components' })
-    expect(within(list).getByText('control_store')).toBeInTheDocument()
-    expect(within(list).getByText('live')).toBeInTheDocument()
+    const line = await screen.findByText(/The one part observed is operational\./)
+    const fold = line.closest('details') as HTMLDetailsElement
+    expect(fold.open).toBe(false)
+    expect(line).toHaveTextContent('Oldest observation:')
+    const list = parts('Operational parts') as HTMLElement
+    expect(fold).toContainElement(list)
+    expect(list).toHaveTextContent('ExponetDB’s own database')
+    expect(list).toHaveTextContent('Read directly')
+    expect(list.querySelector('time')).not.toBeNull()
     expect(screen.getByText('Overall: Operational')).toBeInTheDocument()
+    expect(parts('Parts that are not operational')).toBeNull()
   })
 
-  it('lists unobserved components as not observed, never green', async () => {
+  it('keeps every part that is not operational open, with its reasons in words', async () => {
+    const world = cpWorld()
+    const old = new Date(Date.now() - 3 * 3_600_000).toISOString()
+    world.controlPlane = healthFixture({
+      state: 'down',
+      components: [
+        { component: 'keyring', state: 'operational', source: 'live', observedAt: at },
+        { component: 'samplers', state: 'operational', source: 'sampled', observedAt: old },
+        {
+          component: 'audit_chain',
+          state: 'degraded',
+          source: 'sampled',
+          observedAt: at,
+          reasons: ['checkpoint_stale', `odd${BIDI}`],
+        },
+        {
+          component: 'gateway',
+          state: 'down',
+          source: 'inferred',
+          observedAt: at,
+          reasons: ['gateway_not_live'],
+        },
+      ],
+    })
+    mountApp('/', world)
+    const list = await screen.findByRole('list', { name: 'Parts that are not operational' })
+    expect(list.closest('details')).toBeNull()
+    const [audit, gateway] = within(list).getAllByRole('listitem')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+    expect(audit).toHaveTextContent('Audit log')
+    expect(audit).toHaveTextContent('Degraded')
+    expect(audit).toHaveTextContent('The last checkpoint is more than two hours old.')
+    expect(audit).toHaveTextContent('odd⟨U+202E⟩')
+    expect(gateway).toHaveTextContent('Unhealthy')
+    expect(gateway).toHaveTextContent('The gateway is not running.')
+    expect(gateway).toHaveTextContent('Concluded from other signals')
+    expect(list.querySelector('[data-health="healthy"]')).toBeNull()
+    const line = screen.getByText(/2 other parts are operational\./)
+    // The line speaks for all of them, so it carries the oldest of their times.
+    expect(line.querySelector('time')).toHaveAttribute('datetime', old)
+    expect(screen.getByText('Overall: Down')).toBeInTheDocument()
+  })
+
+  it('shows no line of operational parts when there is none', async () => {
+    const world = cpWorld()
+    world.controlPlane = healthFixture({
+      state: 'degraded',
+      components: [{ component: 'workers', state: 'degraded', source: 'inferred', observedAt: at }],
+    })
+    mountApp('/', world)
+    await screen.findByRole('list', { name: 'Parts that are not operational' })
+    expect(parts('Operational parts')).toBeNull()
+    expect(document.querySelector('[data-operational]')).toBeNull()
+  })
+
+  it('lists unobserved parts as not observed, never green, and says why once', async () => {
     const world = cpWorld()
     world.controlPlane = healthFixture({
       unobserved: [
-        { component: 'audit-export', reason: 'No export is configured.' },
+        { component: 'maintenance', reason: 'never_registered' },
         { component: `worker${BIDI}`, reason: 'No heartbeat was received.' },
       ],
     })
@@ -408,10 +489,52 @@ describe('the Control Plane health', () => {
     const region = box.closest('[data-unobserved]') as HTMLElement
     expect(region.querySelectorAll('[data-health="unknown"]')).toHaveLength(2)
     expect(region.querySelector('[data-health="healthy"]')).toBeNull()
-    expect(region.textContent).toContain('audit-export')
+    expect(region.textContent).toContain('They are not healthy: nothing is known about them.')
+    expect(region.textContent).toContain('Regular tasks')
     expect(region.textContent).toContain('⟨U+202E⟩')
-    // The partial banner names the same components as missing.
-    expect(screen.getAllByText(/audit-export/).length).toBeGreaterThan(1)
+    // The partial banner names the same parts as missing, with the reason.
+    const section = region.closest('section') as HTMLElement
+    expect(section).toHaveTextContent('Regular tasks: It has never run yet.')
+    expect(section.textContent?.split('No heartbeat was received.')).toHaveLength(2)
+    expect(region.closest('details')).toBeNull()
+    expect(screen.getByText(/The one part observed is operational\./)).toBeInTheDocument()
+  })
+
+  it('still says why a part is missing while the values are old', async () => {
+    const world = cpWorld()
+    world.controlPlane = healthFixture({
+      observedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+      unobserved: [
+        { component: 'gateway', reason: 'not_applicable' },
+        { component: 'maintenance', reason: 'never_registered' },
+      ],
+    })
+    mountApp('/', world)
+    const box = await screen.findByText('Not observed')
+    const region = box.closest('[data-unobserved]') as HTMLElement
+    expect(document.querySelector('#fleet-cp ~ * [data-state="partial"]')).toBeNull()
+    const [gateway, tasks] = within(region).getAllByRole('listitem')
+    expect(gateway).toHaveTextContent('Not needed here.')
+    expect(tasks).toHaveTextContent('It has never run yet.')
+  })
+
+  it('takes an unreadable time for the oldest, and shows a source it does not know as it came', async () => {
+    const world = cpWorld()
+    world.controlPlane = healthFixture({
+      components: [
+        { component: 'keyring', state: 'operational', source: 'live', observedAt: at },
+        {
+          component: 'workers',
+          state: 'operational',
+          source: `guess${BIDI}` as 'live',
+          observedAt: 'never',
+        },
+      ],
+    })
+    mountApp('/', world)
+    const line = await screen.findByText(/All 2 parts observed are operational\./)
+    expect(line).toHaveTextContent('Oldest observation: time unknown')
+    expect(parts('Operational parts')).toHaveTextContent('guess⟨U+202E⟩')
   })
 
   it('shows a failed read as failed', async () => {
@@ -423,7 +546,7 @@ describe('the Control Plane health', () => {
     })
     mountApp('/', world)
     expect(await screen.findByText('Health is unavailable.')).toBeInTheDocument()
-    expect(screen.queryByRole('list', { name: 'Control Plane components' })).toBeNull()
+    expect(document.querySelector('[data-operational]')).toBeNull()
   })
 })
 
@@ -435,7 +558,7 @@ describe('accessibility', () => {
     world.permissions = ['nodes.read']
     mountApp('/', world)
     world.operations = [operationFixture()]
-    await screen.findByRole('list', { name: 'Control Plane components' })
+    await screen.findByText(/The one part observed is operational\./)
     await screen.findByRole('list', { name: 'Newest open critical findings' })
     expect(await axeViolations(document.body)).toEqual([])
   })

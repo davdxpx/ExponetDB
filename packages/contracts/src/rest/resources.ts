@@ -332,8 +332,33 @@ export const TargetCapacitySchema = z
   .meta({ id: 'TargetCapacity' })
 
 /**
+ * Why `node` or `backups` of a target's health is `null`, and whether an
+ * `unknown` protection means that no backup is set up (additive, REST only),
+ * so that a missing part never reads as "all right". What the caller may not
+ * read is `not_permitted`, whether or not it exists.
+ */
+export const TargetHealthMissingSchema = z
+  .object({
+    node: z
+      .enum(['not_placed', 'external', 'no_node', 'not_permitted', 'read_failed'])
+      .optional()
+      .meta({
+        description:
+          'not_placed: no cluster is recorded for the target; external: the cluster is not managed by a node agent; no_node: no agent was enrolled for it; not_permitted: the caller may not read the node; read_failed: the Control Store did not answer for this part.',
+      }),
+    backups: z
+      .enum(['not_placed', 'not_permitted', 'read_failed', 'no_repository'])
+      .optional()
+      .meta({
+        description:
+          'not_placed, not_permitted, read_failed: `backups` is null, as for the node; no_repository: `backups` is `unknown` because no backup repository is registered for the cluster.',
+      }),
+  })
+  .meta({ id: 'TargetHealthMissing' })
+
+/**
  * `GET /targets/{target}/health` (REST): the `TargetHealth` and, beside it,
- * the optional `capacity`. An intersection, so that `TargetHealth` stays one
+ * the optional `capacity` and `missing`. An intersection, so that `TargetHealth` stays one
  * schema with one definition: the MCP tool `target_health` keeps answering
  * with {@link TargetHealthSchema} (its catalog is frozen for this change, and
  * the extra member is stripped from its output by that schema), and the
@@ -346,6 +371,10 @@ export const TargetHealthViewSchema = z
       capacity: TargetCapacitySchema.optional().meta({
         description:
           'Wave 8 completion, additive: the connections in use and the usable slots from the latest sample, with that sample’s source and time. Absent when the latest sample did not measure them (never sampled, unreachable, a read that failed, or a sample taken before this member existed), never 0 as a stand-in. The database size is not sampled today and is not part of it.',
+      }),
+      missing: TargetHealthMissingSchema.optional().meta({
+        description:
+          'Why `node` or `backups` is null, or that no backup is set up; absent when there is nothing to explain.',
       }),
     }),
   )

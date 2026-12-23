@@ -26,6 +26,8 @@ export const targetMessages = {
   'target.switcher.loading': 'Loading environments',
   'target.switcher.failed':
     'Could not read the environments of this project: {reason} This does not mean there are no other environments.',
+  'emptyList.read': 'List read',
+  'emptyList.reset': 'Reset filters',
   'target.switcher.empty': 'The read succeeded and found no environments for this project.',
   'target.switcher.stale': 'Showing an earlier read of the environments, observed',
   'target.switcher.partial': 'Showing part of the environments. {missing}',
@@ -62,10 +64,14 @@ export const targetMessages = {
   'target.health.label': 'Health',
   'target.health.notRead': 'Health not read',
   'target.health.notReadWhy':
-    'The target could not be read, so ExponetDB cannot tell its health. This does not mean it is unhealthy.',
+    'The health could not be read, so ExponetDB cannot tell how this database is. This does not mean it is unhealthy.',
   'target.health.stale': 'Health out of date',
   'target.health.staleWhy':
-    'The latest read of this target failed. The last health read was {state}, {source}. It is not shown as current.',
+    'The latest read failed. The last health read was {state}, {source}. It is not shown as current.',
+  'target.health.oldWhy':
+    'No newer sample has arrived. The last one was {state}, {source}. It is not shown as current.',
+  'target.health.oldUnknownWhy':
+    'No newer sample has arrived, so the health is not known. The last one: {source}.',
   'target.health.noSample': 'No health sample',
   'target.health.noSampleWhy': 'The target has not been sampled yet, so its health is not known.',
   // The count on the Findings tab.
@@ -100,6 +106,10 @@ export const targetMessages = {
     'The node agent is not online either. ExponetDB cannot tell whether the network or the host failed.',
   'target.state.unreachable.noNode':
     'The cluster has no node agent, so ExponetDB cannot see its host.',
+  'target.state.unreachable.nodeNotShown':
+    'The node agent on its host is not shown to you, so this page cannot say whether the host is up.',
+  'target.state.unreachable.nodeNotKnown':
+    'What a node agent sees of its host is not known, so ExponetDB cannot say whether the host is up.',
   'target.state.cannotTell.title': 'Cannot tell whether the target is reachable',
   'target.state.cannotTell.failed':
     'Could not read the health of this target: {reason} This does not mean it is unreachable.',

@@ -6,7 +6,7 @@ import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { holds } from '../access/fields.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { clusterDatabasesQuery, clusterEndpointsQuery } from '../infrastructure/keys.ts'
 import { targetHealthQuery } from '../target/keys.ts'
 import { nounPhrase } from '../target/phrases.ts'
@@ -53,7 +53,7 @@ export function ConnectSection({ target }: { readonly target: Target }): ReactNo
 export function ConnectDetails({ target }: { readonly target: Target }): ReactNode {
   const me = useMe()
   const clusterId = target.placement?.clusterId
-  if (!holds(me, 'registry.manage')) return <ConnectNotPermitted />
+  if (!holdsForAll(me, 'registry.manage')) return <ConnectNotPermitted />
   if (clusterId === undefined) {
     return (
       <p className="m-0 text-sm text-foreground-light">{t('configuration.connect.noPlacement')}</p>

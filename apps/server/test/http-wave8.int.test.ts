@@ -708,6 +708,19 @@ describe('nodes: jobs, certificates and the gateway', () => {
     expect(list.status).toBe(200)
   })
 
+  const healthOf = () => `/api/v1/targets/${nonprodTarget}/health`
+
+  it('says in the health of a target that its server has no agent and its cluster no backup', async () => {
+    const r = await owner.browser.call('GET', healthOf())
+    expect(r.status, r.text).toBe(200)
+    // Nothing set up is an answer of its own, told from "not known" and never silent.
+    expect(r.body).toMatchObject({
+      node: null,
+      missing: { node: 'no_node', backups: 'no_repository' },
+      backups: { state: 'unknown', source: 'inferred', observedAt: expect.any(String) },
+    })
+  })
+
   it('lists a node, its jobs newest first and its certificate expiry once a node is enrolled', async () => {
     node = await simulatedNode(db, keyring, world, (capability) => answer(capability))
     node.start()
@@ -774,6 +787,49 @@ describe('nodes: jobs, certificates and the gateway', () => {
     expect(Date.parse(certificates.body.nodes[0].certificateExpiresAt)).toBeGreaterThan(Date.now())
   })
 
+  it('shows the node and the backups beside the health of a target, each to whom it may be shown', async () => {
+    const beat = async () =>
+      (await owner.browser.call('GET', `/api/v1/nodes/${node.nodeId}`)).body.lastHeartbeatAt
+    const lastBeat = await beat()
+    const seen = await owner.browser.call('GET', healthOf())
+    expect(seen.body.node).toMatchObject({
+      nodeId: node.nodeId,
+      state: 'active',
+      source: 'agent_reported',
+    })
+    expect(Date.parse(seen.body.node.observedAt)).toBeGreaterThanOrEqual(Date.parse(lastBeat))
+    expect(seen.body.missing).toEqual({ backups: 'no_repository' })
+    // The same protection as the page of the cluster's backups.
+    const catalog = await owner.browser.call('GET', `/api/v1/clusters/${world.clusterId}/backups`)
+    expect(seen.body.backups.state).toBe(catalog.body.protection.state)
+
+    // Each part needs its own permission: what is withheld says so and names nothing.
+    const reader = await serviceAccount('Health reader', 'viewer')
+    const only = await bearer(await apiKey(reader, ['diagnostics.read']), healthOf())
+    expect(only.status, only.text).toBe(200)
+    expect(only.body).toMatchObject({
+      node: null,
+      backups: null,
+      missing: { node: 'not_permitted', backups: 'not_permitted' },
+    })
+    expect(only.text).not.toContain(node.nodeId)
+    // The cluster also holds a production database: a grant for nonprod alone does not reach it.
+    const nonprod = await bearer(
+      await apiKey(reader, ['diagnostics.read', 'nodes.read', 'backups.read'], ['nonprod']),
+      healthOf(),
+    )
+    expect(nonprod.body.missing).toEqual({ node: 'not_permitted', backups: 'not_permitted' })
+    const withBackups = await bearer(
+      await apiKey(reader, ['diagnostics.read', 'backups.read'], ['nonprod', 'prod']),
+      healthOf(),
+    )
+    expect(withBackups.body.missing).toEqual({
+      node: 'not_permitted',
+      backups: 'no_repository',
+    })
+    expect(withBackups.body.backups.state).toBe(catalog.body.protection.state)
+  })
+
   it('reads the gateway from the heartbeats of the gateway process and of the node', async () => {
     const component = (body: { components: { component: string }[] }) =>
       body.components.find((c) => c.component === 'gateway')
@@ -806,6 +862,10 @@ describe('nodes: jobs, certificates and the gateway', () => {
     )
     r = await owner.browser.call('GET', '/api/v1/installation/health')
     expect(component(r.body)).toMatchObject({ state: 'degraded', reasons: ['no_agent_connected'] })
+    // Beside the health of its target the silent agent is offline, inferred from its last heartbeat.
+    const silent = await owner.browser.call('GET', healthOf())
+    expect(silent.body.node).toMatchObject({ state: 'offline', source: 'inferred' })
+    expect(Date.now() - Date.parse(silent.body.node.observedAt)).toBeGreaterThan(9 * 60_000)
   })
 
   it('refuses the certificates to a delegation restricted in tier, and shows them to a viewer without it', async () => {

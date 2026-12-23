@@ -153,6 +153,15 @@ function databases(fleet: Readable<Fleet>, now: number): Check {
   )
 }
 
+/** How much a backup protection state weighs, on the start page and beside one database. */
+export const PROTECTION_LEVEL = {
+  protected: 'ok',
+  at_risk: 'attention',
+  unprotected: 'problem',
+  unproven: 'attention',
+  unknown: 'unknown',
+} as const satisfies Readonly<Record<string, Level>>
+
 function backups(overview: Readable<BackupOverview>): Check {
   if (!wasRead(overview)) return unread('backups', overview)
   const { counts } = overview.value
@@ -163,10 +172,25 @@ function backups(overview: Readable<BackupOverview>): Check {
     'backups',
     overview,
     [
-      ...counted('problem', 'verdict.backups.unprotected', counts.unprotected, at('unprotected')),
-      ...counted('attention', 'verdict.backups.atRisk', counts.atRisk, at('at_risk')),
-      ...counted('attention', 'verdict.backups.unproven', counts.unproven, at('unproven')),
-      ...counted('unknown', 'verdict.backups.unknown', counts.unknown, at('unknown')),
+      ...counted(
+        PROTECTION_LEVEL.unprotected,
+        'verdict.backups.unprotected',
+        counts.unprotected,
+        at('unprotected'),
+      ),
+      ...counted(PROTECTION_LEVEL.at_risk, 'verdict.backups.atRisk', counts.atRisk, at('at_risk')),
+      ...counted(
+        PROTECTION_LEVEL.unproven,
+        'verdict.backups.unproven',
+        counts.unproven,
+        at('unproven'),
+      ),
+      ...counted(
+        PROTECTION_LEVEL.unknown,
+        'verdict.backups.unknown',
+        counts.unknown,
+        at('unknown'),
+      ),
       ...(total === 0
         ? [
             {
@@ -372,7 +396,7 @@ const NOT_A_RESULT = /^(no_checkpoint|checkpoint_stale|export_\w+|\w+_verificati
  * sends the reasons of both checks in one list, so this holds only where every failed check has
  * such a reason and no other reason is there: one that may be a finding keeps the word "failed".
  */
-function honestReasons(reasons: readonly string[]): readonly string[] {
+export function honestReasons(reasons: readonly string[]): readonly string[] {
   const failed = reasons.filter((reason) => reason.endsWith('_verification_failed'))
   const rest = reasons.filter(
     (reason) => !reason.endsWith('_verification_failed') && !NOT_A_RESULT.test(reason),

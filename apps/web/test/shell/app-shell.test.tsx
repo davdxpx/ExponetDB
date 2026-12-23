@@ -107,6 +107,30 @@ describe('the shell of signed-in pages', () => {
 })
 
 describe('the icon rail and the section menu', () => {
+  it('offers no page of the installation to an administrator of one product', async () => {
+    mount('/settings/products', {
+      ...ME,
+      effectivePermissions: ME.effectivePermissions.map(({ permission }) => ({
+        permission,
+        scopes: [{ kind: 'product', productId: 'prd_01JZ0000000000000000000001' }],
+      })),
+    })
+    await screen.findByRole('heading', { level: 1, name: 'Products' })
+    const rail = screen.getByRole('navigation', { name: 'Main navigation' })
+    const names = within(rail)
+      .getAllByRole('link')
+      .map((link) => link.textContent)
+    // Servers, people and policies belong to the installation; the audit of their databases does not.
+    expect(names).not.toContain('Infrastructure')
+    expect(names).toContain('Audit')
+    expect(within(rail).getByRole('link', { name: 'Access' })).toHaveAttribute(
+      'href',
+      '/access/connected-apps',
+    )
+    expect(screen.queryByRole('link', { name: 'Policies' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Installation' })).toBeNull()
+  })
+
   it('offers a viewer only the sections and pages the viewer can read (UXT-3 round 2 F-9)', async () => {
     mount('/settings/products', { ...ME, effectivePermissions: [] })
     await screen.findByRole('heading', { level: 1, name: 'Products' })
@@ -125,7 +149,7 @@ describe('the icon rail and the section menu', () => {
       within(menu)
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Products', 'Projects', 'Environments', 'Installation'])
+    ).toEqual(['Products', 'Projects', 'Environments'])
   })
 
   it('lists the sections of the rail and the pages of the current section beside the page', async () => {
