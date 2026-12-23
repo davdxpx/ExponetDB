@@ -70,7 +70,6 @@ describe('the words of the page "Database access" are those of the command', () 
     'dbAccess.rows.nothing',
     'dbAccess.way.public',
     'dbAccess.way.ownerRights',
-    'dbAccess.changesAll.title',
     'dbAccess.ownerOnly',
     'dbAccess.answer.none',
     'dbAccess.role.functions.attach',

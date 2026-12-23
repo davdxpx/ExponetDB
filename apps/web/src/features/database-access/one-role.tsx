@@ -188,7 +188,9 @@ function RoleFacts({ role }: { readonly role: RoleAccess['role'] }): ReactNode {
 
 function Relations({ relations }: { readonly relations: RoleAccess['relations'] }): ReactNode {
   const [typed, setTyped] = useState('')
-  const found = relations.items.filter((r) => matches(shownRelation(r), typed))
+  const found = relations.items.filter((r) =>
+    [shownRelation(r), `${r.schema}.${r.name}`].some((name) => matches(name, typed)),
+  )
   const drawn = found.slice(0, ROWS)
   // The answer itself can be cut: what the filter cannot find is counted too.
   const hidden = relations.total > relations.items.length
@@ -331,7 +333,7 @@ function Functions({ functions }: { readonly functions: RoleAccess['functions'] 
 
 function NewTables({ access }: { readonly access: RoleAccess }): ReactNode {
   const { newTables } = access
-  if (newTables.length === 0 && access.role.canSwitchTo.total === 0) return null
+  if (newTables.length === 0) return null
   // A line without a schema stands for every schema that has no line of its own.
   const anySchema = (createdBy: string) =>
     newTables.some((n) => n.createdBy === createdBy && n.schema !== null)
@@ -342,26 +344,22 @@ function NewTables({ access }: { readonly access: RoleAccess }): ReactNode {
       title={t('dbAccess.role.newTables.title')}
       description={t('dbAccess.role.newTables.description')}
     >
-      {newTables.length === 0 ? (
-        <p className="text-sm">{t('dbAccess.role.newTables.none')}</p>
-      ) : (
-        <ul data-list="new-tables" className="flex list-disc flex-col gap-1 pl-5 text-sm">
-          {newTables.map((n) => (
-            <li key={`${n.createdBy}/${n.schema ?? ''}`}>
-              {withNodes(t('dbAccess.role.newTables.line'), {
-                privileges: n.privileges.join(', '),
-                role: <RoleLink name={n.createdBy} />,
-                schema:
-                  n.schema === null ? (
-                    inside(anySchema(n.createdBy))
-                  ) : (
-                    <UntrustedName name={n.schema} mono expandable={false} />
-                  ),
-              })}
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul data-list="new-tables" className="flex list-disc flex-col gap-1 pl-5 text-sm">
+        {newTables.map((n) => (
+          <li key={JSON.stringify([n.createdBy, n.schema])}>
+            {withNodes(t('dbAccess.role.newTables.line'), {
+              privileges: n.privileges.join(', '),
+              role: <RoleLink name={n.createdBy} />,
+              schema:
+                n.schema === null ? (
+                  inside(anySchema(n.createdBy))
+                ) : (
+                  <UntrustedName name={n.schema} mono expandable={false} />
+                ),
+            })}
+          </li>
+        ))}
+      </ul>
     </Section>
   )
 }

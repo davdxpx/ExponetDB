@@ -316,18 +316,30 @@ describe('every role', () => {
     expect(out.textContent).toContain('Sees rows of 3 tables past their policies')
   })
 
-  it('names who can change everything by ordinary grants', async () => {
+  it('names who can change data, the most first, also of a role that stands out', async () => {
     mountOps(
       PAGE,
       world().on(
         'GET',
         ALL,
-        database([role('app', { changes: 12 }), role('half', { changes: 6 })]),
+        database([
+          role('monitor', { standouts: [standout('reads_query_texts')], changes: 12 }),
+          role('half', { changes: 6 }),
+          role('app', { changes: 11 }),
+          role('visitor'),
+        ]),
       ),
     )
-    const all = await list('changes-all')
-    expect(within(all).getAllByRole('listitem')).toHaveLength(1)
-    expect(all.textContent).toBe('appChanges all 12 tables and views')
+    const changing = await list('changes')
+    expect(
+      within(changing)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual([
+      'appMay change 11 of 12 tables and views',
+      'halfMay change 6 of 12 tables and views',
+    ])
+    expect((await list('standouts')).textContent).toContain('May change 12 of 12 tables and views')
   })
 
   it('counts a cut list and shows the rest on request', async () => {
@@ -533,9 +545,11 @@ describe('one role', () => {
     const shown = await screen.findByRole('table', { name: 'Tables and views this role reaches' })
     expect(within(shown).getByRole('link', { name: '"a.b"."c"' })).toBeVisible()
     expect(within(shown).getByRole('link', { name: '"a"."b.c"' })).toBeVisible()
+    await userEvent.type(screen.getByRole('searchbox'), 'a.b.c')
+    expect(within(shown).getAllByRole('link')).toHaveLength(2)
   })
 
-  it('names the schemas a default privilege stands for, and says when there is none', async () => {
+  it('names the schemas a default privilege stands for', async () => {
     const newTables = [
       { createdBy: 'owner', schema: 'public', privileges: ['INSERT'] },
       { createdBy: 'owner', schema: null, privileges: ['SELECT'] },
@@ -545,9 +559,6 @@ describe('one role', () => {
     expect(document.querySelector('[data-list="new-tables"]')?.textContent).toBe(
       'INSERT on a table that owner creates in publicSELECT on a table that owner creates in any other schema',
     )
-    cleanup()
-    mountOps(`${PAGE}?role=app`, world().on('GET', ROLE, roleAccess({ newTables: [] })))
-    expect(await screen.findByText('Nothing by itself.')).toBeVisible()
   })
 
   it('a failed read of a role keeps the name and shows the failure', async () => {

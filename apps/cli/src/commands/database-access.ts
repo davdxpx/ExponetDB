@@ -59,8 +59,11 @@ const standout = (s: Standout): string =>
     ...(s.through.length === 0 ? [] : [`through ${s.through.join(', ')}`]),
   ].join(', ')
 
-const relation = (r: { readonly schema: string; readonly name: string }): string =>
-  `${r.schema}.${r.name}`
+/** Quoted when a dot or a quote in a name would make two tables look alike. */
+const relation = ({ schema, name }: { readonly schema: string; readonly name: string }): string =>
+  /[."]/.test(schema + name)
+    ? [schema, name].map((part) => `"${part.replaceAll('"', '""')}"`).join('.')
+    : `${schema}.${name}`
 
 const held = (reach: Reach): string =>
   [
@@ -169,13 +172,10 @@ const moreSwitches = (who: string, { bySwitching: s }: Reaches): string[] =>
     ? [`${who}: ${s.total - s.items.length} more roles it can take on reach it.`]
     : []
 
-const standingOut = (roles: readonly Role[], relations = 0): Block => {
+const standingOut = (roles: readonly Role[]): Block => {
   const lines = roles.flatMap((r) => r.standouts.map((s) => `- ${r.name}: ${standout(s)}`))
   const near = roles.flatMap((r) =>
     r.oneStepFromStandingOut.total === 0 ? [] : [`- ${r.name}: ${some(r.oneStepFromStandingOut)}`],
-  )
-  const all = roles.flatMap((r) =>
-    r.standouts.length === 0 && relations > 0 && r.changes === relations ? [`- ${r.name}`] : [],
   )
   return text([
     ...(lines.length === 0
@@ -184,7 +184,6 @@ const standingOut = (roles: readonly Role[], relations = 0): Block => {
     ...(near.length === 0
       ? []
       : ['Can make itself a member of a role that stands out, or set its password:', ...near]),
-    ...(all.length === 0 ? [] : ['Can change every table and view:', ...all]),
   ])
 }
 
@@ -227,8 +226,8 @@ function switchesNotShown(items: OneRole['relations']['items']): Block[] {
   return lines.length === 0 ? [] : [text(lines)]
 }
 
-/** The ways around the policies of a table: the most important lines of the answer, never cut. */
-function pastPolicies(items: OneRole['relations']['items']): Block[] {
+/** The ways around the policies of a table; an answer that was cut can miss some, and says so. */
+function pastPolicies({ total, items }: OneRole['relations'], ways: number): Block[] {
   const lines = items.flatMap(({ leadsPast: l, ...r }) =>
     // A view the role cannot name today is not a way.
     !r.usableByName || l.items.length === 0
@@ -239,9 +238,21 @@ function pastPolicies(items: OneRole['relations']['items']): Block[] {
           }`,
         ],
   )
-  return lines.length === 0
+  const cut =
+    total > items.length
+      ? [
+          `Looked for in ${items.length} of the ${total} tables and views it reaches: further ways can be missing here.`,
+        ]
+      : []
+  return lines.length === 0 && (cut.length === 0 || ways === 0)
     ? []
-    : [text(['Past the row policies by another way, no policy of that table applies:', ...lines])]
+    : [
+        text([
+          'Past the row policies by another way, no policy of that table applies:',
+          ...lines,
+          ...cut,
+        ]),
+      ]
 }
 
 const functionRows = (items: OneRole['functions']['items']): string[][] =>
@@ -325,7 +336,7 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
         ]),
         empty: 'No role besides the ones PostgreSQL defines.',
       },
-      standingOut(a.roles, a.relations),
+      standingOut(a.roles),
       notKnown(a),
     ],
   }),
@@ -372,7 +383,7 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
       },
       ...shown('tables and views', a.relations.total, a.relations.items.length),
       ...switchesNotShown(a.relations.items),
-      ...pastPolicies(a.relations.items),
+      ...pastPolicies(a.relations, a.role.readsPastPoliciesElsewhere),
       ...(a.functions.total === 0
         ? []
         : [

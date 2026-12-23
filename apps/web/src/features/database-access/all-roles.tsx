@@ -74,9 +74,9 @@ function Answer({
   const around = access.roles.filter(
     (r) => r.standouts.length === 0 && r.readsPastPoliciesElsewhere > 0,
   )
-  const all = access.roles.filter(
-    (r) => r.standouts.length === 0 && access.relations > 0 && r.changes === access.relations,
-  )
+  const changing = access.roles
+    .filter((r) => r.standouts.length === 0 && r.changes > 0)
+    .sort((a, b) => b.changes - a.changes)
   return (
     <>
       <Section
@@ -106,6 +106,11 @@ function Answer({
                   <ElsewhereLine role={role} />
                 </li>
               )}
+              {role.changes === 0 || role.standouts.some((s) => s.kind === 'superuser') ? null : (
+                <li>
+                  <ChangesLine role={role} relations={access.relations} />
+                </li>
+              )}
               <NearLine role={role} />
             </ul>
           )}
@@ -121,18 +126,6 @@ function Answer({
         />
         <ReadLine answer={access} busy={busy} onRead={onRead} />
       </Section>
-      {all.length === 0 ? null : (
-        <Section
-          title={t('dbAccess.changesAll.title')}
-          description={t('dbAccess.changesAll.description')}
-        >
-          <NamedRoles
-            name="changes-all"
-            roles={all}
-            line={(role) => t('dbAccess.changesAll.line', { count: role.changes })}
-          />
-        </Section>
-      )}
       {around.length === 0 ? null : (
         <Section
           title={t('dbAccess.standouts.elsewhere.title')}
@@ -145,12 +138,34 @@ function Answer({
           />
         </Section>
       )}
+      {changing.length === 0 ? null : (
+        <Section
+          title={t('dbAccess.changes.title')}
+          description={t('dbAccess.changes.description')}
+        >
+          <NamedRoles
+            name="changes"
+            roles={changing}
+            line={(role) => <ChangesLine role={role} relations={access.relations} />}
+          />
+        </Section>
+      )}
     </>
   )
 }
 
 function ElsewhereLine({ role }: { readonly role: DbAccessRole }): ReactNode {
   return t('dbAccess.standouts.elsewhere.line', { count: role.readsPastPoliciesElsewhere })
+}
+
+function ChangesLine({
+  role,
+  relations,
+}: {
+  readonly role: DbAccessRole
+  readonly relations: number
+}): ReactNode {
+  return t('dbAccess.changes.line', { changes: role.changes, count: relations })
 }
 
 function NearLine({ role }: { readonly role: DbAccessRole }): ReactNode {
