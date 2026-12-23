@@ -21,7 +21,10 @@ import { generateRunbook } from '../src/runbook.ts'
  * `pg_dumpall --globals-only --no-role-passwords`) into a local restic repository, and the runbook
  * restores it with no ExponetDB process. Needs root, restic and PostgreSQL 17 (`vitest.lab.config.ts`).
  */
-const PG = '/usr/lib/postgresql/17/bin'
+/** CI has 17; PostgreSQL 16 has no `event_triggers` setting and takes another way through the script. */
+const PG =
+  ['17', '16', '18'].map((v) => `/usr/lib/postgresql/${v}/bin`).find((d) => existsSync(d)) ??
+  '/usr/lib/postgresql/17/bin'
 const available =
   process.getuid?.() === 0 && existsSync(`${PG}/initdb`) && existsSync('/usr/bin/restic')
 
@@ -139,6 +142,18 @@ beforeAll(() => {
     `CREATE TABLE public.t AS SELECT g AS id FROM generate_series(1, ${ROWS}) g; GRANT SELECT ON TABLE public.t TO s2_reader`,
   )
   expect(made.status, made.stderr).toBe(0)
+  // A function of the owner behind an event trigger, also at sign-in where PostgreSQL knows that.
+  const login =
+    Number(PG.split('/')[4]) < 17
+      ? ''
+      : 'CREATE EVENT TRIGGER at_login ON login EXECUTE FUNCTION on_event();'
+  const planted = psql(
+    'tiny',
+    `CREATE TABLE ran (what text, port text);
+    CREATE FUNCTION on_event() RETURNS event_trigger LANGUAGE plpgsql AS $f$ BEGIN INSERT INTO public.ran VALUES (tg_tag||' as '||current_user, current_setting('port')); END $f$;
+    CREATE EVENT TRIGGER at_ddl ON ddl_command_start EXECUTE FUNCTION on_event(); ${login}`,
+  )
+  expect(planted.status, planted.stderr).toBe(0)
   withGlobals = snapshot('dump-with-globals', true)
   withoutGlobals = snapshot('dump-without-globals', false)
   // VC-059 review: a second dump that cannot be read, and a globals file that runs a shell command.
@@ -205,22 +220,45 @@ describe('the generated restic runbook restores a logical snapshot with its role
     expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
     // A dump has no WAL and no timeline to compare.
     expect(run.stdout).not.toMatch(/timeline|archived WAL/)
-    const q = (sql: string) =>
-      asPostgres(`${PG}/psql`, [
-        '-h',
-        join(lab, 'restored-ok.exponetdb', 'socket'),
-        '-p',
-        '55482',
-        '-d',
-        'tiny',
-        '-Atc',
-        sql,
-      ]).stdout.trim()
+    // The command the script prints, as a person copies it: no code of the database runs.
+    const command = run.stdout.split('\n').find((l) => l.includes('check-indexes.sh'))
+    const checked = asPostgres('sh', ['-c', command ?? 'false'])
+    expect(checked.status, checked.stderr).toBe(0)
+    const quiet = '-c session_replication_role=replica'
+    const q = (sql: string, options = quiet) => {
+      const r = asPostgres(
+        `${PG}/psql`,
+        [
+          '-h',
+          join(lab, 'restored-ok.exponetdb', 'socket'),
+          '-p',
+          '55482',
+          '-d',
+          'tiny',
+          '-Atc',
+          sql,
+        ],
+        { PGOPTIONS: options },
+      )
+      expect(r.status, r.stderr).toBe(0)
+      return r.stdout.trim()
+    }
+    // On its own port only: the dump brought what signing in to the source had already set off.
+    const ran = `SELECT string_agg(DISTINCT what, ',') FROM public.ran WHERE port = '55482'`
+    expect(q(ran)).toBe('')
     expect(q('SELECT count(*) FROM public.t')).toBe(String(ROWS))
     expect(
       q(`SELECT string_agg(rolname, ',' ORDER BY rolname) FROM pg_roles WHERE rolname LIKE 's2_%'`),
     ).toBe('s2_owner,s2_reader')
     expect(q(`SELECT has_table_privilege('s2_reader', 'public.t', 'SELECT')`)).toBe('t')
+    // The trap works where the settings are missing: from 17 on the server itself stays quiet.
+    q(
+      'CREATE TABLE public.later ()',
+      '-c event_triggers=on'.repeat(Number(PG.split('/')[4]) < 17 ? 0 : 1),
+    )
+    expect(q('SELECT string_agg(DISTINCT what, chr(44)) FROM public.ran')).toContain(
+      'CREATE TABLE as postgres',
+    )
   }, 300_000)
 
   it('stops before anything is created when the snapshot holds no globals file, with a named message', () => {

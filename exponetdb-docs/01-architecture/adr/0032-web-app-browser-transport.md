@@ -41,11 +41,19 @@ around a step-up would see `SESSION_EXPIRED` and bounce to the sign-in page.
    requests then read the rotated token. The action that needed the proof
    runs **once** more; a canceled confirmation is "Canceled. Nothing was
    changed." (`withReauth`).
-4. **Rotation race.** A request that answers `SESSION_EXPIRED` while its
-   CSRF cookie changed under it was refused before anything ran; it is sent
-   once more. Any other `SESSION_EXPIRED` ends the session in the page: the
-   query cache is dropped and the page leaves for the sign-in page with a
-   safe return target.
+4. **Rotation race, for the same person only** (amended 2026-12-23). A
+   request that answers `SESSION_EXPIRED` while its CSRF cookie changed
+   under it was refused before anything ran; it is sent once more when the
+   page knows that the signed-in person is still the same, and not at all
+   when it does not know. A page belongs to the person its first `GET /me`
+   named. A CSRF token the page has not seen is checked with `GET /me`
+   before anything is sent with it, also after a read or a refusal, and when
+   the page comes back into view or gets the focus. When somebody else is
+   signed in, the page sends nothing more, is emptied with its cache and
+   what this browser kept for the earlier person, and the start page opens.
+   Any other `SESSION_EXPIRED` ends the session in the page: the query cache
+   is dropped and the page leaves for the sign-in page with a safe return
+   target.
 5. **The query cache** (TanStack Query) lives in memory only; reads are
    retried only when the server could not be reached or was unavailable;
    mutations are never retried by the cache; every read reaches a component

@@ -10,6 +10,7 @@ import (
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/journal"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/testdisk"
 )
 
 // Review finding F7 (replay state): the helper initializes its effect ledger
@@ -103,5 +104,30 @@ func TestALedgerWithoutItsRecordIsAdopted(t *testing.T) {
 	_ = os.Chmod(open, 0o777)
 	if _, err := OpenLedger(stateDir, filepath.Join(open, "trust.json"), os.Geteuid(), e.clk.Now); err == nil {
 		t.Fatal("a record in a directory others can write was used")
+	}
+}
+
+// A full disk refuses an effect; once there is room the same helper performs
+// the next one.
+func TestAFullDiskHealsTheLedger(t *testing.T) {
+	e := newEnv(t)
+	disk := testdisk.New(t, "1m")
+	ledger, err := journal.OpenLedger(disk.Path, LedgerFile, e.clk.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.h.Ledger = ledger
+	disk.Fill()
+	calls := len(e.runner.calls)
+	for range 2 {
+		e.mustRefuse(OpServiceRestart, e.job("postgres.restart", restartArgs()), CodeFailed)
+	}
+	if len(e.runner.calls) != calls {
+		t.Fatal("an effect ran that is not in the ledger")
+	}
+	disk.Empty()
+	e.mustCall(OpServiceRestart, e.job("postgres.restart", restartArgs()))
+	if err := ledger.Err(); err != nil {
+		t.Fatal(err)
 	}
 }
