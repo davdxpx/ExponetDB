@@ -213,7 +213,7 @@ describe('a data change in pieces', () => {
     ],
     [
       'its own table in FROM',
-      `UPDATE orders SET cents = 1 FROM public.orders o WHERE orders.id > $1 AND orders.id <= $2 AND orders.cents IS NULL AND o.id = orders.parent`,
+      `UPDATE orders SET cents = 1 FROM orders o WHERE orders.id > $1 AND orders.id <= $2 AND orders.cents IS NULL AND o.id = orders.parent`,
       /reads the table it changes/,
     ],
     [
@@ -222,6 +222,21 @@ describe('a data change in pieces', () => {
       /reads the table it changes/,
     ],
     ['a DELETE of everything', `DELETE FROM orders WHERE ${RANGE}`, /every row would be deleted/],
+    [
+      'the time as a constant',
+      `UPDATE orders SET at = 'now'::timestamptz WHERE ${RANGE} AND at IS DISTINCT FROM 'now'::timestamptz`,
+      /changed twice/,
+    ],
+    [
+      'a DELETE that only asks for the key',
+      `DELETE FROM orders WHERE ${RANGE} AND id IS NOT NULL`,
+      /every row would be deleted/,
+    ],
+    [
+      'its own table behind a WITH of that name',
+      `WITH orders AS (SELECT * FROM orders) UPDATE orders SET cents = 1 WHERE ${RANGE} AND cents IS NULL`,
+      /reads the table it changes/,
+    ],
     [
       'a DELETE with TRUE',
       `DELETE FROM orders WHERE ${RANGE} AND true`,
@@ -302,5 +317,38 @@ describe('a data change in pieces', () => {
     expect(told.join('\n')).toMatch(
       /deletes the rows that meet the condition when their piece runs/,
     )
+  })
+
+  it('tells a WITH query from a table, and names the time', () => {
+    const found = findings(
+      prepare(
+        `WITH r AS (SELECT id, max(cents) AS cents FROM public.rates WHERE at < now() GROUP BY id) UPDATE orders SET cents = r.cents FROM r WHERE orders.id > $1 AND orders.id <= $2 AND orders.cents IS NULL AND r.id = orders.rate`,
+      ),
+    )
+    expect(refusals(found)).toEqual([])
+    const told = found.filter((f) => f.rule === 'pieces_effect').map((f) => f.message)
+    expect(told.join('\n')).toMatch(/Each piece reads "public.rates" as/)
+    expect(told.join('\n')).toMatch(/uses the current time/)
+  })
+
+  it.each([
+    ['count', 'SELECT count(cents) = count(*) AS ok FROM public.orders;\n'],
+    ['num_nulls', 'SELECT count(*) = 0 AS ok FROM public.orders WHERE num_nulls(cents) > 0;\n'],
+  ])('sees that a check with %s only looks for nulls', (_, verify) => {
+    expect(findings(prepare(GOOD), { verify }).map((f) => f.rule)).toContain('pieces_check_weak')
+  })
+
+  it('answers a statement nested too deep with a finding', () => {
+    const deep = `${'('.repeat(3000)}a${' AND b)'.repeat(3000)}`
+    const casts = `UPDATE orders SET cents = 1${'::int'.repeat(4000)} WHERE ${RANGE} AND cents IS NULL`
+    for (const up of [
+      `UPDATE orders SET cents = 1 WHERE ${RANGE} AND cents IS NULL AND ${deep}`,
+      casts,
+    ]) {
+      for (const major of [16, 17, 18] as const) {
+        const read = () => analyzeMigrationSql(major, prepare(up), { pieces: true })
+        expect(read).not.toThrow()
+      }
+    }
   })
 })

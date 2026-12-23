@@ -79,6 +79,7 @@ export {
   type ObjectKind,
   type ObjectRef,
   outranks,
+  type PieceCode,
   type PlanCode,
   pieceCode,
   planCode,
@@ -121,7 +122,6 @@ export {
   type PieceForm,
   type PieceProblem,
   type PieceTable,
-  sameName,
 } from './pieces.ts'
 export {
   mergeProceduralReasons,

@@ -1,6 +1,7 @@
 import {
   looksOnlyForNulls,
   PIECE_KEY_TYPES,
+  type PieceCode,
   type PieceForm,
   type PieceProblem,
   type PieceTable,
@@ -79,7 +80,7 @@ function refusals(
   checks: number,
   table: PieceTable | null | undefined,
   rows: number | null,
-  code: readonly { readonly what: string; readonly touches: boolean }[],
+  code: PieceCode['against'],
 ): PieceFinding[] {
   const out: PieceFinding[] = []
   const refuse = (message: string, remediation: string, file: 'up.sql' | 'verify.sql' = 'up.sql') =>
@@ -139,9 +140,15 @@ function refusals(
       )
     }
   }
+  if (table.generatedKey) {
+    refuse(
+      `The primary key of ${quoted(name)} is computed from other columns, so a change of them can move a row behind a bound.`,
+      'Change the rows in one transaction.',
+    )
+  }
   if (table.missingRights !== null && table.missingRights.length > 0) {
     refuse(
-      `The execution role lacks ${list(table.missingRights)} on the whole of ${quoted(name)}: PostgreSQL would refuse to lock the rows of a piece.`,
+      `The execution role lacks ${list(table.missingRights)} on the whole of ${quoted(name)} (USAGE: on its schema): PostgreSQL would refuse to lock the rows of a piece.`,
       'Run it as the owner of the table (execution.role), or grant the right in a migration before it.',
     )
   }
@@ -177,12 +184,16 @@ function refusals(
       'Change the rows in one transaction, or from the application.',
     )
   }
-  for (const { what, touches } of code) {
+  for (const { what, why, table: read } of code) {
     refuse(
-      touches
-        ? `The change runs ${quoted(what)}, which reads ${quoted(name)} or adds rows to it: the result would depend on how the table is cut.`
-        : `The change runs ${quoted(what)}, and nothing proves that it leaves other rows alone.`,
-      'Write what it computes into the statement itself, or change the rows in one transaction.',
+      why === 'unproven' || read === null
+        ? `The change runs ${quoted(what)}, and nothing proves that it leaves other rows alone.`
+        : what === 'the statement'
+          ? `The statement reads ${quoted(read)}, which the change itself changes, directly or through a foreign key or a trigger: a later piece would read other rows.`
+          : `The change runs ${quoted(what)}, which reads ${quoted(read)} or adds rows to it, and the change itself changes that table: the result would depend on how the table is cut.`,
+      why === 'reads' && what === 'the statement'
+        ? 'Compute the values into another table first, and read them from there. When another table of that name is meant, write it with its schema.'
+        : 'Write what it computes into the statement itself, or change the rows in one transaction.',
     )
   }
   if (rows !== null && rows > PIECES_MAX_ROWS) {
@@ -200,16 +211,16 @@ function count(rows: number): string {
 }
 
 /** What a person has to know before approving the change. */
-function effects(form: PieceForm, rows: number | null): PieceFinding[] {
+function effects(form: PieceForm, rows: number | null, through: readonly string[]): PieceFinding[] {
   const out: PieceFinding[] = []
   const tell = (message: string, remediation: string) =>
     out.push({ rule: 'pieces_effect', message, remediation, file: 'up.sql' })
-  const pieces = rows === null ? null : Math.max(1, Math.ceil(rows / PIECE_ROWS))
+  const pieces = rows === null ? null : piecesFor(rows)
   tell(
     `This change runs in pieces, each in a transaction of its own${
       rows === null || pieces === null
         ? '. How many rows the table has is not known (it was never analyzed)'
-        : `: at least about ${count(pieces)} for about ${count(rows)} rows (an estimate from the table statistics). A piece takes at most about a second and rests as long, so without waiting for load that is up to about ${duration(pieces * 2)}`
+        : `: at least about ${count(pieces)} for about ${count(rows)} rows (an estimate from the table statistics). With a second for each piece and a rest as long, that takes about ${duration(pieces * 2)}; load, locks and smaller pieces make it longer`
     }. Until the end every reader sees rows in the old and in the new form side by side.`,
     'Make sure that every application that reads the table can read both forms.',
   )
@@ -228,10 +239,15 @@ function effects(form: PieceForm, rows: number | null): PieceFinding[] {
       'Read the condition once more. A check in verify.sql must leave out rows that can come to meet it later.',
     )
   }
-  if (form.reads.length > 0) {
-    const reads = form.reads.map((r) =>
-      quoted(r.schema === null ? r.name : `${r.schema}.${r.name}`),
+  if (form.usesTime) {
+    tell(
+      'It uses the current time, which moves on from piece to piece: the rows do not get one common time, and a limit such as "older than today" moves along.',
+      'Write a fixed time when all rows are to have the same.',
     )
+  }
+  const written = form.reads.map((r) => (r.schema === null ? r.name : `${r.schema}.${r.name}`))
+  const reads = [...new Set(through.length > 0 ? through : written)].map(quoted)
+  if (reads.length > 0) {
     tell(
       `Each piece reads ${list(reads)} as it is at that moment, so what is written can differ from piece to piece.${
         form.verb === 'update'
@@ -242,6 +258,17 @@ function effects(form: PieceForm, rows: number | null): PieceFinding[] {
     )
   }
   return out
+}
+
+/** The fewest pieces: they start with 500 rows and double up to the largest. */
+function piecesFor(rows: number): number {
+  let pieces = 0
+  let left = rows
+  for (let size = 500; left > 0 && size < PIECE_ROWS; size *= 2) {
+    pieces++
+    left -= size
+  }
+  return Math.max(1, pieces + Math.ceil(Math.max(0, left) / PIECE_ROWS))
 }
 
 function duration(seconds: number): string {
@@ -261,10 +288,11 @@ export function pieceFindings(input: {
   /** Null: the target has no such table. Undefined: nobody looked. */
   readonly table: PieceTable | null | undefined
   readonly rows: number | null
-  readonly code: readonly { readonly what: string; readonly touches: boolean }[]
+  /** Undefined: nobody looked. */
+  readonly code: PieceCode | undefined
 }): PieceFinding[] {
   const { form, checks, table, rows } = input
-  const out = refusals(form, input.statements, checks, table, rows, input.code)
+  const out = refusals(form, input.statements, checks, table, rows, input.code?.against ?? [])
   if (table === undefined) {
     out.push({
       rule: 'pieces_effect',
@@ -282,7 +310,7 @@ export function pieceFindings(input: {
       'This version can plan a data change in pieces, but not run it yet. The plan shows what it would do.',
     file: 'up.sql',
   })
-  out.push(...effects(form, rows))
+  out.push(...effects(form, rows, input.code?.reads ?? []))
   if (form.overwrites.length > 0) {
     out.push({
       rule: 'pieces_overwrite',
