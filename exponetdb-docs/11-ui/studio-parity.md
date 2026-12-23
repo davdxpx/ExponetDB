@@ -59,12 +59,12 @@ State values: **built** (merged in the Wave 8 completion with its tests),
 |---|---|---|
 | Go-to commands for every target section and schema kind in the command menu | UI gap | built |
 | Switch database (product and project switcher, a "Switch database…" command page, recent targets) | UI gap | built (hidden below the tablet width; the command menu covers phones) |
-| Breadcrumbs on detail pages | UI gap | built (drawn by the shell from the route) |
+| Breadcrumbs on detail pages | UI gap | built (drawn by the shell from the route, in the header) |
 | A crash page instead of the router's unstyled default | UI gap | built |
 | Health chip in the target header; open-findings badge on the Findings tab | UI gap | built |
 | A global findings page | UI gap | built (`/findings`, under Overview) |
 | Shortcut hints in the rail; scroll to top on navigation; remembered section menu width; app version in the account menu | UI gap | built |
-| Section chords with a third sequence leader | UI gap | open (the `g`/`e`-only rule is an accessibility decision) |
+| Section chords with a third sequence leader | UI gap | built (`D` then a letter, only on the pages of a database; the rule stays that a letter alone does nothing, and the letter shortcuts can be switched off, WCAG 2.1.4) |
 | The target in the page title | UI gap | open (titles take nothing from the address today) |
 | Docs search, AI, feature previews, feedback, support | non-goal | non-goal |
 
@@ -73,7 +73,7 @@ State values: **built** (merged in the Wave 8 completion with its tests),
 | Capability | Class | State |
 |---|---|---|
 | List every object of a kind without typing a filter | API gap | built (`GET /targets/{id}/schema/objects`); the diagram still waits for a schema or a filter |
-| Browse a table's rows, read-only (sort, filter, page) | UI gap | built on the query endpoint ([OD-42](../00-product/open-decisions.md#od-42-how-the-read-only-table-browser-reads-rows)); no cancel of a running read yet (the statement timeout ends it) |
+| Browse a table's rows, read-only (sort, filter, page) | UI gap | built on the query endpoint ([OD-42](../00-product/open-decisions.md#od-42-how-the-read-only-table-browser-reads-rows)); a page of its own (`/data`) since 2026-12-23, with cancel of a running read and a filter from a cell |
 | Deep links to an object, copy name and link | UI gap | built |
 | Key tokens on columns, foreign-key jump | UI gap | built ("referenced by" needs a read: open) |
 | Open a definition in the SQL editor, "Query this table" (never run) | UI gap | built |

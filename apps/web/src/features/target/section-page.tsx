@@ -3,7 +3,6 @@ import {
   PageContainer,
   PageHeader,
   PageHeaderAside,
-  PageHeaderDescription,
   PageHeaderMeta,
   PageHeaderSummary,
   PageHeaderTitle,
@@ -11,7 +10,6 @@ import {
   TierChip,
 } from '@exponetdb/ui-patterns'
 import { lazy, type ReactNode, Suspense } from 'react'
-import { t } from '../../lib/i18n/i18n.ts'
 import { TARGET_NAV, type TargetSection } from '../../shell/navigation.ts'
 import { RefreshBar } from '../target-overview/overview-refresh.tsx'
 import { ContentWrapper } from './content-wrapper.tsx'
@@ -26,6 +24,10 @@ const TargetOverviewBody = lazy(async () => {
   const module = await import('../target-overview/overview-page.tsx')
   return { default: module.TargetOverviewBody }
 })
+const DataBody = lazy(async () => {
+  const module = await import('../schema/data-page.tsx')
+  return { default: module.DataBody }
+})
 const SchemaBody = lazy(async () => {
   const module = await import('../schema/schema-page.tsx')
   return { default: module.SchemaBody }
@@ -38,7 +40,7 @@ const SqlBody = lazy(async () => {
 /**
  * The page of one target section: the title, then `ContentWrapper` with the
  * section's requirements from `TARGET_NAV`, then the section's body. It
- * serves the overview, the schema browser and the SQL editor; every other
+ * serves the overview, the data page, the schema browser and the SQL editor; every other
  * section has its own route and page.
  */
 export function TargetSectionPage({
@@ -69,9 +71,6 @@ export function TargetSectionPage({
             >
               {label}
             </PageHeaderTitle>
-            {kind === undefined ? null : (
-              <PageHeaderDescription>{t('target.schema.kind', { kind })}</PageHeaderDescription>
-            )}
           </PageHeaderSummary>
           {/* The overview's page action, at the top right as Studio places a page's actions. */}
           {section === 'overview' && value !== undefined ? (
@@ -101,7 +100,7 @@ export function TargetSectionPage({
 }
 
 /** The sections served by this page; every other section has a route of its own. */
-type SectionPageId = Extract<TargetSection, 'overview' | 'schema' | 'sql'>
+type SectionPageId = Extract<TargetSection, 'overview' | 'data' | 'schema' | 'sql'>
 
 /** The content of a section once `ContentWrapper` lets it through. */
 function SectionBody(props: {
@@ -114,6 +113,8 @@ function SectionBody(props: {
     case 'overview':
       // The wrapper only opens with a target read that has a value.
       return value === undefined ? null : <TargetOverviewBody target={value} />
+    case 'data':
+      return value === undefined ? null : <DataBody route={scope.target} target={value} />
     case 'schema':
       return <SchemaBody target={scope.target} kind={props.kind} />
     case 'sql':

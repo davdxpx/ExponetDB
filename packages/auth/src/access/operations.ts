@@ -45,12 +45,36 @@ import {
   resolveParams,
   takesTargetSettings,
 } from '@exponetdb/policy'
-import { bindingScope, liveBinding, scopeColumns } from '../authorization/scope.ts'
+import {
+  bindingScope,
+  covers,
+  type Grant,
+  liveBinding,
+  loadGrants,
+  type SubjectChain,
+  scopeColumns,
+} from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
 import { readIdentity } from '../identities.ts'
+import { holdAccountability } from '../oauth/responsible.ts'
+import { approvalsHold, isPartialRolePlan } from '../plan-approval.ts'
 import { endBreakGlassOfIdentity } from '../sessions.ts'
 import { bindingAuditSubject, expireLapsedBindings, identityAuditLabel } from './expiry.ts'
 import { type AccessChange, accessFactProvider, computeAccessFacts } from './facts.ts'
+import {
+  endOfReach,
+  isActiveMember,
+  managesEverywhere,
+  ROLES_GIVEN_SHOWN,
+  rolesGivenBy,
+  scopeChain,
+} from './reach.ts'
+import {
+  erasureBlocked,
+  hasActiveResponsible,
+  requireActiveResponsible,
+  requireErasable,
+} from './responsibilities.ts'
 
 /**
  * Planned access changes (operations-engine.md §2, `access.*`): role
@@ -254,6 +278,62 @@ async function rolesOf(q: Queryable, identityId: IdentityId): Promise<JsonValue[
   })
 }
 
+/**
+ * The scope a plan of a role is judged on: empty for somebody who manages access for the whole
+ * installation, as ever; the role's own scope for the administrator of one product or project, so
+ * reading, applying and approving the plan follow their role (authorization.md §3.4).
+ */
+async function roleSubject(
+  q: Queryable,
+  grants: readonly Grant[],
+  scope: BindingScope | undefined,
+): Promise<SubjectChain> {
+  if (managesEverywhere(grants)) return {}
+  // A scope they do not manage was refused before; the policy denies it here once more.
+  return (scope === undefined ? undefined : await scopeChain(q, scope)) ?? {}
+}
+
+/** Of a person's roles, those that reach something in the subject: a plan names no others. */
+async function rolesWithin(
+  q: Queryable,
+  roles: readonly JsonValue[],
+  subject: SubjectChain,
+): Promise<JsonValue[]> {
+  if (Object.keys(subject).length === 0) return [...roles]
+  const within: JsonValue[] = []
+  for (const role of roles) {
+    if (!isJsonObject(role)) continue
+    const id = role['scopeId']
+    const held = bindingScope(String(role['scopeKind']), typeof id === 'string' ? id : null)
+    const chain = held === undefined ? undefined : await scopeChain(q, held)
+    if (held === undefined || chain === undefined) continue
+    const inside = (['productId', 'projectId', 'environmentId', 'targetId'] as const).every(
+      (level) => subject[level] === undefined || subject[level] === chain[level],
+    )
+    if (inside || covers(held, subject) || (await reachesProject(q, held, subject))) {
+      within.push(role)
+    }
+  }
+  return within
+}
+
+/** Whether a role at a shared environment reaches a live database of the subject's project. */
+async function reachesProject(
+  q: Queryable,
+  held: BindingScope,
+  subject: SubjectChain,
+): Promise<boolean> {
+  if (held.kind !== 'environment' || subject.projectId === undefined) return false
+  if (subject.environmentId !== undefined) return false
+  const { rows } = await q.query(
+    'auth.reach.environment_in_project',
+    `SELECT 1 FROM registry.targets
+      WHERE project_id = $1 AND environment_id = $2 AND state <> 'decommissioned' LIMIT 1`,
+    [subject.projectId, held.environmentId],
+  )
+  return rows.length > 0
+}
+
 function sessionReauth(actor: PlanActor) {
   return { identityId: actor.identityId, reauthAt: actor.reauthAt }
 }
@@ -355,6 +435,8 @@ export async function planRoleBindingCreate(
   actor: PlanActor,
   input: {
     readonly identityId: IdentityId
+    /** The person was named by their exact address, not by an id. */
+    readonly byEmail?: boolean | undefined
     readonly roleId: BuiltInRoleId
     readonly scope: BindingScope
     readonly validForMinutes?: number | undefined
@@ -363,8 +445,15 @@ export async function planRoleBindingCreate(
   },
 ): Promise<PlanRecord> {
   checkBindingTerms(input)
+  const grants = await loadGrants(tx, actor.identityId)
+  const subject = await roleSubject(tx, grants, input.scope)
+  const partly = !managesEverywhere(grants)
+  // An id tells nothing about somebody without a role here: it answers like an unknown one.
+  if (partly && !input.byEmail && !(await isActiveMember(tx, input.identityId, input.scope))) {
+    throw new AuthError('NOT_FOUND')
+  }
   const identity = await readIdentity(tx, input.identityId)
-  if (identity === undefined) {
+  if (identity === undefined || (partly && identity.state !== 'active')) {
     throw new AuthError('NOT_FOUND')
   }
   if (identity.state !== 'invited' && identity.state !== 'active') {
@@ -381,8 +470,12 @@ export async function planRoleBindingCreate(
   if (await activeBinding(tx, input.identityId, input.roleId, input.scope)) {
     throw new AuthError('BINDING_EXISTS')
   }
-  const expiresAt =
+  const asked =
     input.validForMinutes === undefined ? undefined : await endAfter(tx, input.validForMinutes)
+  // Never longer than the roles that let the person give it.
+  const ownEnd = partly ? endOfReach(grants, input.roleId, subject) : null
+  const shortened = ownEnd !== null && (asked === undefined || asked > ownEnd)
+  const expiresAt = shortened ? ownEnd : asked
   const reason = meaningfulText(input.reason)
   const content: RoleBindingContent = {
     bindingId: newId('rlb', context.clock.nowMs()),
@@ -398,9 +491,10 @@ export async function planRoleBindingCreate(
     identityId: input.identityId,
     roleId: input.roleId,
     scope: input.scope,
+    expiresAt,
   }
   const facts = await computeAccessFacts(tx, actor.identityId, change)
-  const before = await rolesOf(tx, input.identityId)
+  const before = await rolesWithin(tx, await rolesOf(tx, input.identityId), subject)
   const policy = await evaluateAccessPolicy(tx, context, {
     kind: 'access.role_binding.create',
     actor: sessionReauth(actor),
@@ -414,7 +508,7 @@ export async function planRoleBindingCreate(
       kindVersion: 1,
       actionClass: 'high',
       actor: operationActor(actor),
-      subject: {},
+      subject,
       content: { ...content },
       expectedState: { identityState: identity.state, bindingExists: false },
       analysis: {
@@ -431,6 +525,9 @@ export async function planRoleBindingCreate(
         ],
         // Time-bound access (authorization.md §3.2): null means the binding has no end.
         expiresAt: expiresAt ?? null,
+        // The end is that of the giver's own role, not the one asked for.
+        ...(shortened ? { endsWithGiver: true } : {}),
+        ...(facts?.['needsApprovalAbove'] === true ? { needsApprovalAbove: true } : {}),
         permissionsGranted: [...rolePermissions(input.roleId)],
         // Round 2 (UXT-3 N-13): a target or environment scope is read from the registry; a
         // global, product or project scope may cover production now or later (fail closed).
@@ -457,12 +554,20 @@ export async function planRoleBindingDelete(
   )
   const row = rows[0]
   const identityId = row?.text('identity_id')
-  if (row === undefined || !isId('idn', identityId)) {
+  const roleId = row?.text('role_id')
+  if (
+    row === undefined ||
+    !isId('idn', identityId) ||
+    roleId === undefined ||
+    !isBuiltInRoleId(roleId)
+  ) {
     throw new AuthError('NOT_FOUND')
   }
   if (row.text('state') !== 'active') {
     throw new AuthError('IDENTITY_STATE_INVALID')
   }
+  const scope = bindingScope(row.text('scope_kind'), row.textOrNull('scope_id'))
+  const subject = await roleSubject(tx, await loadGrants(tx, actor.identityId), scope)
   const change: AccessChange = { kind: 'role_binding.delete', bindingId }
   const content = { bindingId, identityId }
   const policy = await evaluateAccessPolicy(tx, context, {
@@ -471,7 +576,13 @@ export async function planRoleBindingDelete(
     change,
     content,
   })
-  const before = await rolesOf(tx, identityId)
+  const before = await rolesWithin(tx, await rolesOf(tx, identityId), subject)
+  // Nothing goes by itself: the plan names the live roles this person gave there, so that
+  // whoever takes theirs away can decide about those too (authorization.md §3.4).
+  const given =
+    scope !== undefined && rolePermissions(roleId).includes('access.manage')
+      ? await rolesGivenBy(tx, identityId, scope)
+      : []
   return createPlan(
     tx,
     {
@@ -479,17 +590,20 @@ export async function planRoleBindingDelete(
       kindVersion: 1,
       actionClass: 'high',
       actor: operationActor(actor),
-      subject: {},
+      subject,
       content,
       expectedState: { bindingState: 'active' },
       analysis: {
         before,
         after: before.filter((b) => !(isJsonObject(b) && b['bindingId'] === bindingId)),
-        coversProduction: await scopeCoversProduction(
-          tx,
-          bindingScope(row.text('scope_kind'), row.textOrNull('scope_id')),
-        ),
-        ownerImpact: row.text('role_id') === 'owner' ? 'removes_owner' : 'none',
+        coversProduction: await scopeCoversProduction(tx, scope),
+        ownerImpact: roleId === 'owner' ? 'removes_owner' : 'none',
+        ...(given.length === 0
+          ? {}
+          : {
+              rolesGiven: given.slice(0, ROLES_GIVEN_SHOWN).map((g) => ({ ...g })),
+              moreRolesGiven: given.length > ROLES_GIVEN_SHOWN,
+            }),
       },
       policy,
     },
@@ -654,6 +768,11 @@ export async function planIdentityChange(
   if (!allowed) {
     throw new AuthError('IDENTITY_STATE_INVALID')
   }
+  if (kind === 'access.identity.erase') {
+    await requireErasable(tx, identityId)
+  } else {
+    await requireActiveResponsible(tx, identityId)
+  }
   const content = { identityId }
   const policy = await evaluateAccessPolicy(tx, context, {
     kind,
@@ -707,6 +826,7 @@ export async function reevaluateAccessPlan(
               identityId: c.identityId,
               roleId: c.roleId,
               scope: c.scope,
+              expiresAt: c.expiresAt,
             }
       break
     }
@@ -818,7 +938,7 @@ abstract class AccessKind implements OperationKind {
   abstract checkBindings(plan: PlanRecord): Promise<readonly ChangedBinding[]>
   abstract execute(
     ctx: ExecutionContext,
-  ): Promise<'applied' | 'not_applied' | 'partially_applied' | 'unknown'>
+  ): Promise<'applied' | 'not_applied' | 'partially_applied' | 'unknown' | typeof REACH_LOST>
   abstract verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'>
   abstract reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'>
 
@@ -865,10 +985,11 @@ abstract class AccessKind implements OperationKind {
 
   /** Runs one effect transaction; a refusal of a Control Store guard means nothing was applied. */
   protected async effect(
-    fn: (tx: Tx) => Promise<boolean>,
-  ): Promise<'applied' | 'not_applied' | 'unknown'> {
+    fn: (tx: Tx) => Promise<boolean | typeof REACH_LOST>,
+  ): Promise<'applied' | 'not_applied' | 'unknown' | typeof REACH_LOST> {
     try {
       const applied = await this.store.transaction(`auth.kind.${this.kind}`, fn)
+      if (typeof applied === 'object') return applied
       return applied ? 'applied' : 'not_applied'
     } catch (error) {
       const state = sqlstate(error)
@@ -908,6 +1029,55 @@ async function lockIdentityFirst(
       WHERE identity_id = (SELECT b.identity_id FROM auth.role_bindings b WHERE b.binding_id = $1)
         FOR UPDATE`,
     [of.bindingId],
+  )
+}
+
+/**
+ * Locks the people a change of a partial administrator depends on, in the one order of their ids:
+ * the person whose role changes, the one who gives or takes it, and those who approved. Their
+ * roles cannot change between the check below and the write.
+ */
+async function lockPeopleOfPlan(tx: Tx, ctx: ExecutionContext, identityId: string): Promise<void> {
+  await tx.query(
+    'auth.kind.lock_people',
+    `SELECT 1 FROM auth.identities
+      WHERE identity_id = $1 OR identity_id = $2 OR identity_id IN (
+            SELECT a.approver_identity_id FROM approvals.plan_approvals a WHERE a.operation_id = $3)
+      ORDER BY identity_id FOR NO KEY UPDATE`,
+    [identityId, ctx.plan.actor.identityId, ctx.operationId],
+  )
+}
+
+/** Why such a change was not written: the giver, an approver or the person changed since the apply. */
+const REACH_LOST = {
+  outcome: 'not_applied',
+  errorCode: 'GRANT_REVOKED',
+  detail: {},
+} as const
+
+/**
+ * Whether the change of a partial administrator is still theirs to make, judged once more in the
+ * transaction that writes it: everything the policy rule judges, and the approval from above.
+ */
+async function stillWithinReach(
+  tx: Tx,
+  ctx: ExecutionContext,
+  change: AccessChange,
+): Promise<boolean> {
+  const giver = ctx.plan.actor.identityId
+  if (!isId('idn', giver)) return false
+  const facts = await computeAccessFacts(tx, giver, change)
+  const held = facts?.['grantsNotHeld']
+  return (
+    facts !== undefined &&
+    facts['insideReach'] === true &&
+    facts['targetIsSelf'] === false &&
+    facts['targetIsOwner'] === false &&
+    facts['targetIsService'] === false &&
+    facts['outlastsActor'] === false &&
+    Array.isArray(held) &&
+    held.length === 0 &&
+    (await approvalsHold(tx, ctx.operationId, ctx.plan)) === undefined
   )
 }
 
@@ -957,7 +1127,13 @@ export class RoleBindingCreateKind extends AccessKind {
       // REV-BG N-7: the identity first, then the binding (the frozen revision trigger updates the
       // identity after the binding; an activation locks the identity before the bindings). The
       // sweep of a lapsed binding below runs after it, so it keeps the same order.
-      await lockIdentityFirst(tx, { identityId: content.identityId })
+      if (isPartialRolePlan(ctx.plan)) {
+        await lockPeopleOfPlan(tx, ctx, content.identityId)
+        const change: AccessChange = { kind: 'role_binding.create', ...content }
+        if (!(await stillWithinReach(tx, ctx, change))) return REACH_LOST
+      } else {
+        await lockIdentityFirst(tx, { identityId: content.identityId })
+      }
       // A lapsed binding of the same identity, role and scope still holds the
       // one-active slot until the sweep marks it; mark it now (audited), so the
       // new binding can take its place (authorization.md §3.2).
@@ -1054,7 +1230,16 @@ export class RoleBindingDeleteKind extends AccessKind {
     return this.effect(async (tx) => {
       // REV-BG N-7: the identity of the binding first, then the binding (an owner removal racing
       // an activation waits for it, or the activation waits and then refuses).
-      await lockIdentityFirst(tx, { bindingId: bindingId ?? null })
+      if (isPartialRolePlan(ctx.plan)) {
+        const person = contentOf(ctx.plan)?.['identityId']
+        if (bindingId === undefined || typeof person !== 'string') return false
+        await lockPeopleOfPlan(tx, ctx, person)
+        if (!(await stillWithinReach(tx, ctx, { kind: 'role_binding.delete', bindingId }))) {
+          return REACH_LOST
+        }
+      } else {
+        await lockIdentityFirst(tx, { bindingId: bindingId ?? null })
+      }
       const { rows, rowCount } = await tx.query(
         'auth.kind.binding_delete.revoke',
         `UPDATE auth.role_bindings SET state = 'revoked', revoked_at = clock_timestamp(),
@@ -1188,14 +1373,28 @@ export class IdentityEnableKind extends AccessKind {
       [identityContent(plan) ?? null],
     )
     const state = rows[0]?.text('state') ?? null
-    return state === 'disabled'
-      ? []
-      : [{ binding: 'identityState', expected: 'disabled', actual: state }]
+    if (state !== 'disabled') {
+      return [{ binding: 'identityState', expected: 'disabled', actual: state }]
+    }
+    // Nobody answers for the service account any more: it is enabled after somebody was named.
+    const identityId = identityContent(plan)
+    return identityId !== undefined &&
+      !(await hasActiveResponsible(this.store, identityId as IdentityId))
+      ? [{ binding: 'responsiblePerson', expected: 'active', actual: 'not_active' }]
+      : []
   }
 
   async execute(ctx: ExecutionContext) {
     const identityId = identityContent(ctx.plan)
     return this.effect(async (tx) => {
+      // Nobody names another responsible person from here on, so the one read now is the one held.
+      await holdAccountability(tx)
+      if (
+        identityId === undefined ||
+        !(await hasActiveResponsible(tx, identityId as IdentityId, { hold: true }))
+      ) {
+        return false
+      }
       const { rowCount } = await tx.query(
         'auth.kind.identity_enable.update',
         `UPDATE auth.identities SET state = 'active' WHERE identity_id = $1 AND state = 'disabled'`,
@@ -1258,9 +1457,14 @@ export class IdentityEraseKind extends AccessKind {
       [identityContent(plan) ?? null],
     )
     const state = rows[0]?.text('state') ?? null
-    return state !== null && state !== 'erased'
-      ? []
-      : [{ binding: 'identityState', expected: 'not erased', actual: state }]
+    if (state === null || state === 'erased') {
+      return [{ binding: 'identityState', expected: 'not erased', actual: state }]
+    }
+    // A service account given to the person since planning: the erasure needs a new decision.
+    const identityId = identityContent(plan)
+    return identityId !== undefined && (await erasureBlocked(this.store, identityId as IdentityId))
+      ? [{ binding: 'responsibilities', expected: 'none', actual: 'open' }]
+      : []
   }
 
   async execute(ctx: ExecutionContext) {
@@ -1269,6 +1473,18 @@ export class IdentityEraseKind extends AccessKind {
       return 'not_applied' as const
     }
     return this.effect(async (tx) => {
+      // Under these locks nobody can give the person another account (responsibilities.ts). A
+      // refused erasure is committed as it is, so nothing is changed before this answer.
+      await holdAccountability(tx)
+      const person = await tx.query(
+        'auth.kind.identity_erase.state',
+        'SELECT state FROM auth.identities WHERE identity_id = $1 FOR UPDATE',
+        [identityId],
+      )
+      const state = person.rows[0]?.text('state')
+      if (state === undefined || (await erasureBlocked(tx, identityId as IdentityId))) {
+        return false
+      }
       // REV-BG N-5: the identity first (the common lock order), its break-glass grants ended and
       // its sign-out epoch raised before its sessions, bindings and factors change.
       await endBreakGlassOfIdentity(tx, identityId as IdentityId, 'identity_erased')

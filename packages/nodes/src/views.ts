@@ -1,4 +1,4 @@
-import { NODE_PROTOCOL_LIMITS } from '@exponetdb/contracts'
+import { NODE_PROTOCOL_LIMITS, type TargetHealthView } from '@exponetdb/contracts'
 import { databaseNowMs, type Queryable, type Row } from '@exponetdb/control-store'
 
 /**
@@ -212,4 +212,43 @@ export async function getNode(q: Queryable, nodeId: string): Promise<NodeStatusR
     await databaseNowMs(q),
     new Map(registry.rows.map((r) => [r.text('system_identifier'), r.text('cluster_id')])),
   )
+}
+
+type NodeHealthState = NonNullable<TargetHealthView['node']>['state']
+
+export interface NodeHealthRead {
+  readonly nodeId: string
+  readonly state: NodeHealthState
+  readonly source: 'agent_reported' | 'inferred'
+  readonly observedAt: string
+}
+
+/**
+ * The state of the agent on a server: its live node, else the one that changed last (a revoked
+ * node says so). A state the agent reported carries its last heartbeat; `offline` is inferred
+ * from that heartbeat's age, and a state without a heartbeat is the registry's.
+ */
+export async function nodeHealthOfServer(
+  q: Queryable,
+  serverId: string,
+): Promise<NodeHealthRead | undefined> {
+  const { rows } = await q.query(
+    'nodes.read.health_of_server',
+    `SELECT node_id, state, last_heartbeat_at, state_changed_at FROM nodes.nodes
+      WHERE server_id = $1
+      ORDER BY (state IN ('active', 'degraded')) DESC, (state = 'pending_binding') DESC,
+               state_changed_at DESC, node_id DESC LIMIT 1`,
+    [serverId],
+  )
+  const row = rows[0]
+  if (row === undefined) return undefined
+  const state = stateOf(row, await databaseNowMs(q)) as NodeHealthState
+  const reported = state === 'active' || state === 'degraded'
+  const beat = reported || state === 'offline' ? row.dateOrNull('last_heartbeat_at') : null
+  return {
+    nodeId: row.text('node_id'),
+    state,
+    source: reported ? 'agent_reported' : 'inferred',
+    observedAt: (beat ?? row.date('state_changed_at')).toISOString(),
+  }
 }

@@ -10,6 +10,7 @@ import {
 import {
   NotSupportedState,
   ObservedTime,
+  PageNav,
   ReadableView,
   UntrustedName,
   useLinkComponent,
@@ -134,37 +135,25 @@ function KindPage(props: { readonly target: TargetRoute; readonly kind: SchemaKi
   }
 }
 
-/** The kinds as links; the current one is marked. */
+/** The kinds as one row of tabs that scrolls on a phone, the current one marked and in view. */
 function KindNav(props: {
   readonly target: TargetRoute
   readonly current: SchemaKind | undefined
 }): ReactNode {
-  const Link = useLinkComponent()
+  const index = targetHref(props.target, '/schema')
   return (
-    <nav aria-label={t('schema.nav.label')}>
-      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-        <li>
-          <Link
-            href={targetHref(props.target, '/schema')}
-            className="underline"
-            {...(props.current === undefined ? { 'aria-current': 'page' as const } : {})}
-          >
-            {t('schema.nav.index')}
-          </Link>
-        </li>
-        {KIND_ORDER.map((kind) => (
-          <li key={kind}>
-            <Link
-              href={`${targetHref(props.target, '/schema')}/${kind}`}
-              className="underline"
-              {...(props.current === kind ? { 'aria-current': 'page' as const } : {})}
-            >
-              {t(kindTitle(kind))}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </nav>
+    <PageNav
+      label={t('schema.nav.label')}
+      className="-mx-4 xl:-mx-4"
+      items={[
+        { label: t('schema.nav.index'), href: index, active: props.current === undefined },
+        ...KIND_ORDER.map((kind) => ({
+          label: t(kindTitle(kind)),
+          href: `${index}/${kind}`,
+          active: props.current === kind,
+        })),
+      ]}
+    />
   )
 }
 
@@ -232,8 +221,8 @@ function SchemaCounts(props: {
         <TableHeader>
           <TableRow>
             <TableHead scope="col">{t('schema.overview.schema')}</TableHead>
-            <TableHead scope="col">{t('schema.overview.managed')}</TableHead>
             <TableHead scope="col">{t('schema.overview.objects')}</TableHead>
+            <TableHead scope="col">{t('schema.overview.managed')}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -241,9 +230,6 @@ function SchemaCounts(props: {
             <TableRow key={schema.name}>
               <TableCell>
                 <UntrustedName name={schema.name} mono label={t('schema.overview.schema')} />
-              </TableCell>
-              <TableCell>
-                {schema.managed ? t('schema.overview.managedYes') : t('schema.overview.managedNo')}
               </TableCell>
               <TableCell>
                 <ul className="flex flex-wrap gap-x-4 gap-y-1">
@@ -275,6 +261,9 @@ function SchemaCounts(props: {
                       )
                     })}
                 </ul>
+              </TableCell>
+              <TableCell>
+                {schema.managed ? t('schema.overview.managedYes') : t('schema.overview.managedNo')}
               </TableCell>
             </TableRow>
           ))}

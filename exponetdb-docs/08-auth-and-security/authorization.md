@@ -72,8 +72,8 @@ times themselves.
   self-service actions; every other action still needs its permission at a
   covering scope, so "session has `api`" never allows anything by itself.
 - **Subject resolution** is a port (`AuthorizationSubjectResolver`): Wave 3A
-  resolves installation-wide subjects (identities, roles, policy settings,
-  the approval queue) and plans with the tier recorded at planning; targets
+  resolves installation-wide subjects (identities, roles, policy settings)
+  and plans with the tier recorded at planning; targets
   need the registry and were refused until Wave 4 supplied it (below). Coverage:
   `global` ⊇ everything; `product:P`, `project:J`, `environment:E` and
   `target:T` cover subjects whose chain contains that id; installation-wide
@@ -103,7 +103,12 @@ times themselves.
   scopes lie in; clusters and servers need a `global` binding. An approval
   counts only when its approver holds `plans.approve` at a scope covering
   the plan's **recorded** subject chain; the approval queue lists only the
-  plans the caller may decide on.
+  plans the caller may decide on. A binding at any scope opens the queue: who
+  approves for one project sees what waits there and nothing of another. A plan
+  for an execution role names an environment and no project of its own, so a
+  binding on one project does not cover it: it is neither listed there nor
+  decided from there, and needs a binding on the environment, the product or
+  the installation.
 
 ### 1.2 Delegated principals (Wave 3B)
 
@@ -166,6 +171,14 @@ engine decides; the delegation can only take away.
   lints through `migration_plan` on a target it covers. Tests:
   `apps/server/test/mcp.int.test.ts` ("lists nodes and audit events of what
   a restricted grant covers").
+- **The audit of some databases** **[DECIDED]** (2026-12-23, under the
+  owner's delegation): a person or grant that holds `audit.read` for a
+  product, project, environment or target and not for the installation gets
+  the same filtered list from `audit.search` without a target. It was
+  refused before, so somebody with a role in one product had to ask for each
+  database by its id. Events of the installation, the chain
+  (`audit.chain.get`) and the export stay for the global permission. Test:
+  `apps/server/test/http-audit-scope.int.test.ts`.
 - **No presence.** A delegated principal never has a fresh
   re-authentication, never reaches `self` actions (own sessions, factors,
   grants, consent) and never satisfies a policy `reauth` requirement;
@@ -384,7 +397,12 @@ role and scope with the scope's registry name, who granted it (the actor of
 the creating operation; none for the bootstrap owner), since (`createdAt`)
 and until (`expiresAt`, null without an end), the production targets it
 covers now (count and up to 50 paths) and flags for a reviewer: `no_end`,
-`global_scope`, `owner_role`, `service_account`. Bindings without an end come
+`global_scope`, `owner_role`, `service_account` and `no_responsible_person`
+(additive: a service account whose responsible person is no longer active;
+[identity.md §5](./identity.md#5-service-accounts)). The accounts somebody
+left behind, with or without a role, are listed above the bindings (`GET
+/service-accounts?leftBehind=only`): nobody answers for them, or a key or grant
+of a person who left still works and nobody decided to keep it. Bindings without an end come
 first. A binding reaches production when its scope is global, a product or
 project whose product has a production environment, a production
 environment, or a production target (live, not decommissioned).
@@ -395,6 +413,86 @@ page). A later page is its own instant. **Use of a binding is not recorded**:
 `lastUsedAt` is always null and `lastUseRecorded` false, so the page says
 "not recorded" instead of inventing a time (a per-binding use record would be
 a write on every authorized request; not built, [OD-95](../00-product/open-decisions.md#od-95-time-bound-access-defaults)).
+
+### 3.4 Roles given in one product or project
+
+**[DECIDED]** (2026-12-23, under the owner's delegation, so that a team can look
+after its own people without a role for the whole installation.) A person whose
+`access.manage` comes from a role bound to a product, a project, an environment
+or a target gives and takes away roles **inside that scope**. Before, only a
+role for the whole installation could. For whoever holds `access.manage`
+globally nothing changes.
+
+**What they may give** (policy rule `access.within-reach`; it cannot be
+overridden):
+
+- only at a scope inside their own (`covers`, read from the registry: a product
+  covers its projects, environments and targets; a project its targets; an
+  environment, which the projects of a product share, its targets);
+- only a role whose every permission they hold at a scope that covers it, and
+  never `owner`, which is bound to the installation only;
+- only to somebody else, and never to a service account: its roles are changed
+  by an administrator of the installation;
+- never for longer than their own: the end is the earliest at which they lose
+  `access.manage` or a permission of the role there. A longer or missing end is
+  shortened to it, and the plan says so.
+
+**Finding the person.** By identity id they reach only somebody who already has
+a live role that reaches the scope; any other id answers `NOT_FOUND`, like one
+that does not exist. A new member is named by their **exact address** (`email`
+in `POST /role-bindings`). An unknown address and that of an invited or a
+disabled person take the same path (one query for an active person) and get the
+same `NOT_FOUND`. Tries that find nobody are counted per person and per client
+address in buckets of their own (delays from the third, a lock of 15 minutes at
+ten for the person; `RATE_LIMITED`), apart from those of the sign-in; the audit
+gets them in aggregate (`access.person_lookup.failures`). An address is looked
+up only after the caller was authorized for the scope.
+
+**Four eyes** (policy rule `access.approval-above`, no parameter: no setting
+takes it away). Otherwise the administrator of one project could make a
+colleague an approver and have their own production change approved by them. A
+role that carries `access.manage` or `plans.approve` (`admin`, `operator`) needs
+one approval by **somebody above the giver**, unless its scope is one target
+that is not production. Above means `plans.approve` one level further than the
+widest scope at which the giver manages access there: a role for the
+installation for the administrator of a product; the product or the
+installation for that of a project or an environment; the project, the product
+or the installation for that of a target. Neither the giver nor the person who
+gets the role approves, also not in one step with the apply. It is judged on the
+live bindings when somebody approves, when the operation starts and once more in
+the transaction that writes the role: an approver who lost their role in between
+no longer counts.
+
+A product, a project and an environment count as production **from the start**,
+also while they hold no production database: one can be registered later, and an
+empty environment can change its tier. A target keeps its tier. So no role that
+was given without the approval can come to reach production later.
+
+**What holds between the plan and the write.** The plan records the scope of the
+role as its subject, so reading, applying and approving it follow the roles at
+that scope. Everything above is judged again at the apply and in the writing
+transaction, which locks the giver, the receiver and the approvers first: when
+the giver's role ended, was shortened, or the target no longer lies in their
+project, nothing is written.
+
+**Taking a role away** follows the same rule: inside the own scope, only a role
+whose every permission they hold, not their own, not one of an owner or a
+service account. A role outside answers `NOT_FOUND`, like an unknown one.
+**Nothing goes by itself**: when somebody loses a role that manages access, the
+roles they gave stay. The plan of the removal names them (`analysis.rolesGiven`,
+at most 100, `moreRolesGiven` when there are more), so that whoever takes the
+role away can decide about those too.
+
+**The list.** `GET /products/{productId}/roles` and `GET
+/projects/{projectId}/roles` (permission `access.manage` at that scope) show
+every live role that reaches something there: who, which role where, until when,
+who gave it and whether that person still manages access there, whether it was
+given above, and why the caller cannot take it away. No email address, and nobody
+without a role there except as the one who gave a role; the plans of these roles
+name people the same way, by display name or label. The Web App shows the list
+as "Project roles" (CLI: `product roles`, `project roles`). Whoever manages
+access for a single environment or database only has no list and no page, only
+the plans through the API.
 
 ## 4. OAuth scopes
 

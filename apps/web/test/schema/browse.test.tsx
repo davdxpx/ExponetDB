@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import { objectHref, type SchemaSearch } from '../../src/features/schema/search.ts'
 import {
+  type Answer,
   BIDI,
   BrowseWorld,
   fingerprintFixture,
@@ -608,7 +609,8 @@ describe('a refusal or a failure is never an empty table', () => {
     await user.click(screen.getByRole('button', { name: 'Read rows' }))
     expect(await screen.findByText(/The reader is down\./)).toBeInTheDocument()
     expect(screen.getByText('INTERNAL_ERROR')).toBeInTheDocument()
-    expect(screen.getByText(/This does not mean there is no rows/)).toBeInTheDocument()
+    expect(screen.getByText('Could not read rows')).toBeInTheDocument()
+    expect(screen.getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
     expect(screen.queryByTestId('grid')).toBeNull()
     expect(screen.queryByText('No rows')).toBeNull()
     expect(document.querySelector('[data-state="refused"]')).toBeNull()
@@ -902,5 +904,34 @@ describe('accessibility', () => {
       expect(document.querySelector('[data-state="not-permitted"]')).not.toBeNull(),
     )
     expect(await axeViolations(document.body)).toEqual([])
+  })
+})
+
+describe('a pressed cancel', () => {
+  it('is held when the person looks at another tab of the object', async () => {
+    const world = readyWorld()
+    let answer: (value: Answer) => void = () => {}
+    world.run = () =>
+      new Promise<Answer>((resolve) => {
+        answer = resolve
+      })
+    let begun = false
+    world.cancel = (queryId) => {
+      if (!begun) return { status: 200, body: { queryId, outcome: 'finished' } }
+      answer({ status: 409, body: { code: 'QUERY_CANCELED', message: 'Canceled.' } })
+      return { status: 200, body: { queryId, outcome: 'canceled' } }
+    }
+    const { user } = await openRows(world)
+    await user.click(screen.getByRole('button', { name: 'Read rows' }))
+    await user.click(await screen.findByRole('button', { name: 'Cancel this read' }))
+    const tabs = screen.getAllByRole('tab')
+    const other = tabs.find((tab) => tab.getAttribute('aria-selected') === 'false')
+    await user.click(other as HTMLElement)
+    expect(screen.queryByRole('button', { name: 'Cancel this read' })).toBeNull()
+    begun = true
+    await user.click(screen.getByRole('tab', { name: 'Browse rows' }))
+    expect(
+      await screen.findByText('The read was canceled. No rows were returned.'),
+    ).toBeInTheDocument()
   })
 })

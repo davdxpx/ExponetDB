@@ -39,6 +39,8 @@ type Record struct {
 	// User: the operating system user was not there. UID is known once it is.
 	User bool `json:"user"`
 	UID  int  `json:"uid"`
+	// GroupThere: a group of the user's name was there before the user.
+	GroupThere bool `json:"groupThere,omitempty"`
 	// ConfigDirectory: /etc/exponetdb-node was not there.
 	ConfigDirectory bool `json:"configDirectory"`
 	// Files maps every copied or written file to the SHA-256 of each content
@@ -47,6 +49,17 @@ type Record struct {
 	Clusters []RecordCluster     `json:"clusters"`
 	// Node is what the token names; nothing of it is secret.
 	Node RecordNode `json:"node"`
+	// Removal is set once the agent is stopped for good and no job of it is
+	// open: from then on only the removal goes on.
+	Removal *RecordRemoval `json:"removal,omitempty"`
+}
+
+// RecordRemoval is what a removal has to know when it is repeated.
+type RecordRemoval struct {
+	StartedAt string `json:"startedAt"`
+	// NodeID is the node at ExponetDB, whose last trace here the removal
+	// deletes.
+	NodeID string `json:"nodeId"`
 }
 
 // RecordCluster is what a setup added to one PostgreSQL cluster.

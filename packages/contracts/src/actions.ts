@@ -1593,6 +1593,14 @@ export const ACTIONS = {
   'role.list': accessRead('List built-in roles'),
   'role.get': accessRead('Get a role and its permissions'),
   'role_binding.list': accessRead('List role bindings'),
+  'product.role.list': read('List the roles that reach a product', 'product', 'access.manage', {
+    clientKinds: HUMAN,
+    basis: 'authorization.md §3.4',
+  }),
+  'project.role.list': read('List the roles that reach a project', 'project', 'access.manage', {
+    clientKinds: HUMAN,
+    basis: 'authorization.md §3.4',
+  }),
   'access_review.list': accessRead('Review live role bindings that reach production', {
     wave: 'M',
     basis: 'authorization.md §3.3 (maturation initiative, UXT-3 F-2)',
@@ -1636,6 +1644,9 @@ export const ACTIONS = {
     'Issue a new invitation link (the old one stops working)',
   ),
   'access.identity.disable': inlineAccess('Disable an identity (sessions and links end at once)'),
+  'access.identity.responsibilities.get': accessRead(
+    'List the service accounts, keys and grants a person would leave behind',
+  ),
   'access.identity.enable': adminOperation(
     'Enable a disabled identity',
     fixed('standard'),
@@ -2047,6 +2058,10 @@ export const ACTIONS = {
     wave: '3B',
     basis: OAUTH_DOC,
   }),
+  'service_account.responsible.change': inlineAccess(
+    'Name another person responsible for a service account',
+    { wave: '3B', basis: 'identity.md §5' },
+  ),
   'service_account.client.register': inlineAccess(
     'Register the OAuth client of a service account (private_key_jwt, public keys only)',
     { wave: '3B', basis: OAUTH_DOC },

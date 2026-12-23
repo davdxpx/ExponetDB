@@ -197,6 +197,7 @@ export function healthFixture(over: Partial<InstallationHealth> = {}): Installat
         observedAt: iso(),
       },
     ],
+    accountsLeftBehind: 0,
     ...over,
   }
 }
@@ -204,8 +205,8 @@ export function healthFixture(over: Partial<InstallationHealth> = {}): Installat
 export type Permission = ResponseOf<'getMe'>['effectivePermissions'][number]['permission']
 
 export class World {
-  /** The permissions the signed-in person holds (at any scope); none by default. */
-  permissions: Permission[] = []
+  /** The permissions the signed-in person holds (at any scope); a viewer's first one by default. */
+  permissions: Permission[] = ['targets.read']
   /** The scopes of a permission in `me`; a permission not here is held globally. */
   readonly permissionScopes = new Map<Permission, unknown[]>()
   fleet: Fleet = fleetFixture()

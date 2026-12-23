@@ -6,13 +6,11 @@ import { migrationReviseMessages } from '../messages/migration-revise.ts'
 import { rollbackDraftMessages } from '../messages/rollback-draft.ts'
 import { schemaMessages } from '../messages/schema.ts'
 import { sqlMessages } from '../messages/sql.ts'
-import { targetOverviewMessages } from '../messages/target-overview.ts'
 
 /** The `data` chunk of the message catalog (`../chunks.ts`), loaded beside the pages that use it. */
 export const messages = {
   ...schemaMessages,
   ...sqlMessages,
-  ...targetOverviewMessages,
   ...connectionsMessages,
   ...draftExecutionMessages,
   ...migrationRecoveryMessages,

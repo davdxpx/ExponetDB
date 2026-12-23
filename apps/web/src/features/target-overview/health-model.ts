@@ -4,7 +4,7 @@ import type {
   TargetHealth,
   TargetHealthHistory,
 } from '@exponetdb/sdk/operations'
-import type { BreakdownBar, TimeSeriesPoint } from '@exponetdb/ui-patterns'
+import type { TimeSeriesPoint } from '@exponetdb/ui-patterns'
 import type { MessageKey } from '../../lib/i18n/i18n.ts'
 
 /**
@@ -155,6 +155,19 @@ export function incidentGroups(health: TargetHealth): readonly IncidentGroup[] {
   })
 }
 
+/**
+ * What is wrong in a sample, worst first and each cause once: the server names a condition per
+ * endpoint. Another database behind the address comes first, for it explains the others.
+ */
+export function seriousConditions(health: TargetHealth): readonly string[] {
+  const rank = (condition: HealthCondition) =>
+    condition.condition === 'identity_mismatch' ? -1 : SEVERITY_ORDER[condition.severity]
+  const serious = health.conditions
+    .filter((condition) => condition.severity !== 'info')
+    .sort((a, b) => rank(a) - rank(b))
+  return [...new Set(serious.map((condition) => condition.condition))]
+}
+
 function verdictOf(
   overall: TargetHealthStateName,
   probes: readonly ProbeResult[],
@@ -267,16 +280,16 @@ export function historyPoints(
   return points
 }
 
-/** One bar with the samples of the whole range, split by the worst state of the sample. */
-export function historyBreakdown(
+/** The samples of the whole range by their state. */
+export function historyTotals(
   history: TargetHealthHistory,
-  label: string,
-): readonly BreakdownBar[] {
-  const totals: Record<string, number> = Object.fromEntries(SERIES_KEYS.map((key) => [key, 0]))
+): Readonly<Record<TargetHealthStateName, number>> {
+  const totals = Object.fromEntries(SERIES_KEYS.map((key) => [key, 0])) as Record<
+    TargetHealthStateName,
+    number
+  >
   for (const bucket of history.buckets) {
-    for (const key of SERIES_KEYS) {
-      totals[key] = (totals[key] ?? 0) + bucket.counts[key]
-    }
+    for (const key of SERIES_KEYS) totals[key] += bucket.counts[key]
   }
-  return [{ id: 'range', label, values: totals }]
+  return totals
 }

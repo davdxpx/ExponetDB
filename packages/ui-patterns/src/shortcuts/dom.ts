@@ -18,6 +18,8 @@ const INTERACTIVE_WIDGET = [
   '[role="listbox"]',
   '[role="menu"]',
   '[role="menubar"]',
+  // A tree moves to the item that starts with the letter typed.
+  '[role="tree"]',
 ].join(',')
 
 /** Open dialogs: Radix marks an open one with `data-state="open"`, a native one has `open`. */

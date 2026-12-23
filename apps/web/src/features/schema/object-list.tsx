@@ -109,6 +109,7 @@ export function ObjectList(props: {
       />
       <ListView
         list={list}
+        kinds={props.kinds}
         what={props.what}
         term={term}
         schema={schema}
@@ -167,6 +168,7 @@ export function SchemaFilter(props: {
 
 export function ListView(props: {
   readonly list: ListRead
+  readonly kinds: readonly string[]
   readonly what: string
   readonly term: string
   readonly schema: string | null
@@ -202,6 +204,7 @@ export function ListView(props: {
           <Rows
             value={value}
             meta={meta}
+            oneKind={props.kinds.length === 1}
             groupBy={props.groupBy}
             selected={props.selected}
             onSelect={props.onSelect}
@@ -259,6 +262,8 @@ function Summary(props: { readonly value: ObjectListRead; readonly meta: ReadMet
 function Rows(props: {
   readonly value: ObjectListRead
   readonly meta: ReadMeta
+  /** The page lists one kind only: the title names it, so no column repeats it. */
+  readonly oneKind: boolean
   readonly groupBy: 'parent' | undefined
   readonly selected: string | null
   readonly onSelect: (key: ObjectKey | undefined) => void
@@ -276,6 +281,9 @@ function Rows(props: {
       </p>
     )
   }
+  // A column says something only where the objects differ in it: tables belong to nothing.
+  const showParent = groups === undefined && value.items.some((ref) => ref.parent !== null)
+  const showKind = !props.oneKind
   const row = (ref: SchemaObjectRef): ReactNode => {
     const key = refKey(ref)
     const open = props.selected === key
@@ -305,7 +313,7 @@ function Rows(props: {
         <TableCell>
           <UntrustedName name={ref.schema} mono label={t('schema.list.schema')} />
         </TableCell>
-        {groups === undefined ? (
+        {showParent ? (
           <TableCell>
             {ref.parent === null ? (
               t('schema.none')
@@ -314,13 +322,15 @@ function Rows(props: {
             )}
           </TableCell>
         ) : null}
-        <TableCell>
-          <UntrustedName name={ref.kind} mono label={t('schema.list.kind')} />
-        </TableCell>
+        {showKind ? (
+          <TableCell>
+            <UntrustedName name={ref.kind} mono label={t('schema.list.kind')} />
+          </TableCell>
+        ) : null}
       </TableRow>
     )
   }
-  const columns = groups === undefined ? 4 : 3
+  const columns = 2 + (showParent ? 1 : 0) + (showKind ? 1 : 0)
   return (
     <div className="flex flex-col gap-2">
       <Summary value={value} meta={props.meta} />
@@ -335,10 +345,8 @@ function Rows(props: {
           <TableRow>
             <TableHead scope="col">{t('schema.list.name')}</TableHead>
             <TableHead scope="col">{t('schema.list.schema')}</TableHead>
-            {groups === undefined ? (
-              <TableHead scope="col">{t('schema.list.parent')}</TableHead>
-            ) : null}
-            <TableHead scope="col">{t('schema.list.kind')}</TableHead>
+            {showParent ? <TableHead scope="col">{t('schema.list.parent')}</TableHead> : null}
+            {showKind ? <TableHead scope="col">{t('schema.list.kind')}</TableHead> : null}
           </TableRow>
         </TableHeader>
         {groups === undefined ? (

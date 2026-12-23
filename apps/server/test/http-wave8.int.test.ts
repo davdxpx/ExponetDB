@@ -1,4 +1,4 @@
-import { createCheckpoint } from '@exponetdb/audit'
+import { createCheckpoint, recordBreak, settleChainBreaks } from '@exponetdb/audit'
 import { buildOpenApi, ROUTE_LIST } from '@exponetdb/contracts'
 import { claimDueTask, finishTask, registerProcess, registerTasks } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
@@ -440,6 +440,47 @@ describe('installation health', () => {
     )
   })
 
+  it('keeps a break of the audit log beside the next try, until a full check settles it', async () => {
+    const worker = storeOf(db, 'exdb_worker')
+    const outcome = (result: string, reason: string | null) =>
+      db.asSuperuser((c) =>
+        c.query(
+          `UPDATE control.maintenance_tasks SET last_outcome = $1, last_reason = $2
+            WHERE task = 'audit.verify_full'`,
+          [result, reason],
+        ),
+      )
+    await recordBreak(worker, { scope: 'chain', foundBy: 'full', reason: 'hash_mismatch', seq: 1 })
+    await outcome('failed', 'task_failed')
+    let r = await owner.browser.call('GET', '/api/v1/installation/health')
+    expect(component(r.body, 'audit_chain')).toMatchObject({
+      state: 'degraded',
+      reasons: expect.arrayContaining(['full_verification_failed', 'hash_mismatch', 'task_failed']),
+    })
+    // A mark is no task of its own.
+    expect(component(r.body, 'maintenance')).toMatchObject({ state: 'operational' })
+    const chain = await owner.browser.call('GET', '/api/v1/audit-events/chain')
+    expect(chain.body.workerVerification.full).toMatchObject({ reason: 'task_failed' })
+    expect(chain.body.workerVerification.standingBreaks).toEqual([
+      {
+        scope: 'chain',
+        foundBy: 'full',
+        reason: 'hash_mismatch',
+        seq: 1,
+        foundAt: expect.any(String),
+        confirmedAt: expect.any(String),
+      },
+    ])
+
+    await outcome('succeeded', null)
+    r = await owner.browser.call('GET', '/api/v1/installation/health')
+    expect(component(r.body, 'audit_chain')?.reasons).toContain('hash_mismatch')
+    await settleChainBreaks(worker, 1, new Date(Date.now() + 60_000))
+    r = await owner.browser.call('GET', '/api/v1/installation/health')
+    expect(component(r.body, 'audit_chain')?.reasons).not.toContain('hash_mismatch')
+    expect(component(r.body, 'audit_chain')?.reasons).not.toContain('full_verification_failed')
+  })
+
   it('degrades the control store component when serve itself reports a failing check', async () => {
     readiness.register({
       name: 'role_credential',
@@ -708,6 +749,19 @@ describe('nodes: jobs, certificates and the gateway', () => {
     expect(list.status).toBe(200)
   })
 
+  const healthOf = () => `/api/v1/targets/${nonprodTarget}/health`
+
+  it('says in the health of a target that its server has no agent and its cluster no backup', async () => {
+    const r = await owner.browser.call('GET', healthOf())
+    expect(r.status, r.text).toBe(200)
+    // Nothing set up is an answer of its own, told from "not known" and never silent.
+    expect(r.body).toMatchObject({
+      node: null,
+      missing: { node: 'no_node', backups: 'no_repository' },
+      backups: { state: 'unknown', source: 'inferred', observedAt: expect.any(String) },
+    })
+  })
+
   it('lists a node, its jobs newest first and its certificate expiry once a node is enrolled', async () => {
     node = await simulatedNode(db, keyring, world, (capability) => answer(capability))
     node.start()
@@ -774,6 +828,49 @@ describe('nodes: jobs, certificates and the gateway', () => {
     expect(Date.parse(certificates.body.nodes[0].certificateExpiresAt)).toBeGreaterThan(Date.now())
   })
 
+  it('shows the node and the backups beside the health of a target, each to whom it may be shown', async () => {
+    const beat = async () =>
+      (await owner.browser.call('GET', `/api/v1/nodes/${node.nodeId}`)).body.lastHeartbeatAt
+    const lastBeat = await beat()
+    const seen = await owner.browser.call('GET', healthOf())
+    expect(seen.body.node).toMatchObject({
+      nodeId: node.nodeId,
+      state: 'active',
+      source: 'agent_reported',
+    })
+    expect(Date.parse(seen.body.node.observedAt)).toBeGreaterThanOrEqual(Date.parse(lastBeat))
+    expect(seen.body.missing).toEqual({ backups: 'no_repository' })
+    // The same protection as the page of the cluster's backups.
+    const catalog = await owner.browser.call('GET', `/api/v1/clusters/${world.clusterId}/backups`)
+    expect(seen.body.backups.state).toBe(catalog.body.protection.state)
+
+    // Each part needs its own permission: what is withheld says so and names nothing.
+    const reader = await serviceAccount('Health reader', 'viewer')
+    const only = await bearer(await apiKey(reader, ['diagnostics.read']), healthOf())
+    expect(only.status, only.text).toBe(200)
+    expect(only.body).toMatchObject({
+      node: null,
+      backups: null,
+      missing: { node: 'not_permitted', backups: 'not_permitted' },
+    })
+    expect(only.text).not.toContain(node.nodeId)
+    // The cluster also holds a production database: a grant for nonprod alone does not reach it.
+    const nonprod = await bearer(
+      await apiKey(reader, ['diagnostics.read', 'nodes.read', 'backups.read'], ['nonprod']),
+      healthOf(),
+    )
+    expect(nonprod.body.missing).toEqual({ node: 'not_permitted', backups: 'not_permitted' })
+    const withBackups = await bearer(
+      await apiKey(reader, ['diagnostics.read', 'backups.read'], ['nonprod', 'prod']),
+      healthOf(),
+    )
+    expect(withBackups.body.missing).toEqual({
+      node: 'not_permitted',
+      backups: 'no_repository',
+    })
+    expect(withBackups.body.backups.state).toBe(catalog.body.protection.state)
+  })
+
   it('reads the gateway from the heartbeats of the gateway process and of the node', async () => {
     const component = (body: { components: { component: string }[] }) =>
       body.components.find((c) => c.component === 'gateway')
@@ -806,6 +903,10 @@ describe('nodes: jobs, certificates and the gateway', () => {
     )
     r = await owner.browser.call('GET', '/api/v1/installation/health')
     expect(component(r.body)).toMatchObject({ state: 'degraded', reasons: ['no_agent_connected'] })
+    // Beside the health of its target the silent agent is offline, inferred from its last heartbeat.
+    const silent = await owner.browser.call('GET', healthOf())
+    expect(silent.body.node).toMatchObject({ state: 'offline', source: 'inferred' })
+    expect(Date.now() - Date.parse(silent.body.node.observedAt)).toBeGreaterThan(9 * 60_000)
   })
 
   it('refuses the certificates to a delegation restricted in tier, and shows them to a viewer without it', async () => {

@@ -24,10 +24,16 @@ A token, a session, a key or a second factor in the wrong hands.
 | A code from the authenticator app is used twice | refused | `packages/auth/test/login.int.test.ts` "never accepts the same TOTP code twice" |
 | An API key is found long after it was made | it has an end, at most 365 days away, and can be revoked | `packages/auth/test/oauth-service.int.test.ts` "needs an expiry within 365 days and ends at revocation and at expiry" |
 | A forged statement of a service account | refused | `packages/auth/test/oauth-service.int.test.ts` "refuses forged, foreign, expired and unbounded assertions" |
+| Somebody leaves and keeps a copy of a key they set up | disabling them needs a decision about it; ending everything stops it at once | `packages/auth/test/responsibilities.int.test.ts` "ends the person, their sessions, accounts, keys and grants, and may be repeated" |
+| A stolen account hides its own public key behind a rotation by somebody else | the key ends with the account; the other keys go on | `packages/auth/test/responsibilities.int.test.ts` "stay with whoever registered them when somebody else rotates; only theirs end" |
 | A stolen session asks for production write access | it needs a fresh re-authentication | `packages/auth/test/oauth-flow.int.test.ts` "needs an explicit acknowledgement for production and a fresh re-authentication for production writes" |
 | Access is taken away while its session is open | the next request is refused | `apps/server/test/http-auth.int.test.ts` "a removed binding takes effect on the next request (no stale privileges)" |
 | Access runs out while a change of it is queued | the change never starts | `apps/server/test/http-auth.int.test.ts` "a queued grant of an applier whose binding lapsed is GRANT_REVOKED; nothing is applied" |
 | An emergency grant runs out while its operation waits for approval | refused when it would start | `apps/server/test/http-migrations.int.test.ts` "refuses at dispatch an operation whose grant expired while it waited for its approval" |
+| The administrator of one project makes a colleague an approver of their own changes | somebody above has to approve that role | `apps/server/test/http-scope-roles.int.test.ts` "is approved by somebody above only: not the giver, not the receiver, not a peer" |
+| They give a role that lasts longer than their own | shortened to their own end | `apps/server/test/http-scope-roles.int.test.ts` "a role never lasts longer than the giver’s own" |
+| They lose their role while a role they gave is being written | nothing is written | `apps/server/test/http-scope-roles.int.test.ts` "writes nothing when the giver lost the role after the apply" |
+| They try addresses to learn who has an account | one answer, then slowed down and locked | `apps/server/test/http-scope-roles.int.test.ts` "answers the same for an unknown, an invited and a disabled person, then slows down" |
 
 ## 2. Forged agent
 
@@ -74,6 +80,7 @@ Someone changes what happened: the audit chain or the ledger of a target.
 | A superuser rewrites the whole chain so that it fits again | the copies outside the database tell | `packages/audit/test/archive.int.test.ts` "finds a rewritten chain, also after newer copies of it were exported" |
 | A superuser removes the newest events, or all | the copies tell | `packages/audit/test/archive.int.test.ts` "finds a chain whose newest events were removed, and one that was emptied" |
 | The finding is to disappear with the next passing check or a restart | it stays until it is settled | `apps/server/test/server.int.test.ts` "a rewritten chain stays reported, in the task, the readiness and the command" |
+| The next check fails to finish, or starts behind the finding | it stays until a full check passes | `apps/server/test/server.int.test.ts` "stays when the next check fails to finish or starts behind it, until a full check passes" |
 | A change is to happen without its event | both or none | `packages/audit/test/chain.int.test.ts` "fails the audited change when the audit append fails (same transaction)" |
 | A migration forges a ledger row | rolled back | `packages/migrations-engine/test/ledger-guard.int.test.ts` "refuses dynamic EXECUTE that forges an applied migration and changes the marker" |
 | Handwritten ledger rows are to pass as the proof from staging | no evidence | `packages/migrations-engine/test/ledger-integrity.int.test.ts` "does not take two hand-written rows that quote the genuine operation id as evidence" |

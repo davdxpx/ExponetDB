@@ -52,7 +52,7 @@ const TARGET_ROUTE_ID = '/_app/t/$product/$project/$environment' as const
  * production cue of the header. The tier is the target's `tier` field, never a
  * guess from the slug. Choosing an environment or a database goes to the same
  * page there (the section and a schema kind stay, an object name does not).
- * The chip after them is the health of the target from the read the layout
+ * The chip after them is the health of the target, as the page reads it or else from the read the layout
  * already makes, with its source and age on hover. Renders nothing outside a
  * target page, for a target the server says is not there, and for route
  * parameters that fail the slug grammar.
@@ -121,7 +121,8 @@ function ContextBar({ target }: { readonly target: TargetRoute }): ReactNode {
       {/* On a phone the environment name needs the room (UXT-1 F-15: it shrank to "s."); the
           overview and the command menu still show health there. */}
       <span className="contents max-md:hidden">
-        <TargetHealthChip read={read.readable} />
+        {/* One chip per database: what it remembers of a failed read is not the next one's. */}
+        <TargetHealthChip key={target.path} read={read.readable} path={target.path} />
       </span>
     </>
   )

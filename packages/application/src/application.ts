@@ -14,6 +14,7 @@ import {
   approveBatch,
   auditRequest,
   cancelStepUp,
+  changeResponsible,
   confirmStepUp,
   coolingOperationOfPlan,
   createStepUp,
@@ -27,15 +28,21 @@ import {
   finishPasskeyReauth,
   freshProof,
   getIdentity,
+  holds,
   inviteIdentity,
+  isPartialRolePlan,
   isStepUpAction,
   listIdentities,
   listRoles,
   listWindows,
+  loadGrants,
   loadSession,
   logout,
+  lookUpPerson,
+  managesPartly,
   matchingReceipt,
   matchingWindow,
+  mayApprove,
   me,
   NOT_WINDOWABLE,
   type Outcome,
@@ -49,6 +56,7 @@ import {
   type PlanSetEntry,
   type Principal,
   pageRoleBindings,
+  pageScopeRoles,
   passwordLogin,
   planIdentityChange,
   planPolicySettingsUpdate,
@@ -59,6 +67,7 @@ import {
   policySettingsView,
   type RequestMeta,
   readPage,
+  readResponsibilities,
   readStepUp,
   recoveryCodeLogin,
   redeemReceipt,
@@ -68,10 +77,13 @@ import {
   releaseAfterCooling,
   revokeWindow,
   roleView,
+  type ScopeRole,
   type SessionContext,
   type StepUpAction,
   type StepUpBinding,
   type SubjectRef,
+  scopeChain,
+  scopeOfBinding,
   selfService,
   startPasskeyLogin,
   startPasskeyReauth,
@@ -110,6 +122,7 @@ import {
   type ConsentView,
   type CreationOptions,
   type DeviceAuthorizationResponse,
+  type DisableIdentityRequest,
   type EnrollmentComplete,
   type EnrollmentState,
   type FactorView,
@@ -138,6 +151,7 @@ import {
   type RecoveryCodesView,
   type RegistrationCredential,
   type RequestOptions,
+  type Responsibilities,
   type RoleBindingView,
   readPermissionOfKind,
   type Scope,
@@ -1712,13 +1726,22 @@ export class Application {
   }
 
   async approvals(caller: Caller): Promise<{ items: ApprovalQueueItem[] }> {
-    await this.#authorize(this.#d.auth.store, 'approval.list', caller, INSTALLATION)
+    // Phase 1 only: a person who approves for one product, project or environment has a queue
+    // too. Which operations are in it is decided below, for each plan on its recorded subject.
+    await this.#admit(this.#d.auth.store, 'approval.list', caller)
     const items = await approvalQueue(this.#d.auth.store, sessionOf(caller))
     // Only what the caller may decide on: the engine on each plan's recorded subject.
     const decidable: ApprovalQueueItem[] = []
     for (const item of items) {
       const plan = await readPlan(this.#d.auth.store, item.planId)
       if (plan === undefined) continue
+      // A role given in one product or project waits for somebody above the giver only.
+      if (
+        isPartialRolePlan(plan) &&
+        !(await mayApprove(this.#d.auth.store, plan, identityOf(caller)))
+      ) {
+        continue
+      }
       const decision = await this.#d.authorizer.authorize(
         this.#d.auth.store,
         { action: 'approval.approve', principal: principalOf(caller) },
@@ -2062,7 +2085,8 @@ export class Application {
   /**
    * Audit events, newest first (`audit.search`): `audit.read` at the
    * installation for everything, or covering one target for its events
-   * only (`target`). Actors stay pseudonymous; a change description, the
+   * only (`target`). Without a target, a person or a grant that may not read
+   * everything gets the events of the targets they may. Actors stay pseudonymous; a change description, the
    * request pseudonyms and the decision are not part of the read view.
    */
   async auditEvents(
@@ -2089,7 +2113,7 @@ export class Application {
   ): Promise<{ items: AuditEventView[]; nextCursor: string | null }> {
     const limit = query.limit ?? 100
     const before = decodeAuditCursor(query.cursor)
-    if (query.target === undefined && restricted(caller)) {
+    if (query.target === undefined && !(await this.#readsWholeAudit(caller))) {
       return this.#auditEventsOfVisibleTargets(caller, query, limit, before)
     }
     return this.#d.auth.store.transaction('application.audit.search', async (tx) => {
@@ -2141,9 +2165,25 @@ export class Application {
     })
   }
 
+  /** Whether the caller may read every audit event, not only those of some targets. */
+  async #readsWholeAudit(caller: Caller): Promise<boolean> {
+    if (restricted(caller)) return false
+    const decision = await this.#d.authorizer.authorize(
+      this.#d.auth.store,
+      {
+        action: 'audit.search',
+        principal: principalOf(caller),
+        ...(caller.kind === 'bearer' ? { resource: caller.resource } : {}),
+      },
+      INSTALLATION,
+    )
+    return decision.allowed
+  }
+
   /**
    * `audit.search` without a target for a grant restricted to tiers or
-   * targets (authorization.md §1, Wave 7 decision): the events of the
+   * targets, and for a person whose `audit.read` does not cover the
+   * installation (authorization.md §1): the events of the
    * targets the grant covers and the identity may read the audit of, never
    * an installation-wide event, never a refusal of the whole list. At most
    * `SCAN_LIMIT` events are examined per call; the cursor continues the scan.
@@ -2189,10 +2229,10 @@ export class Application {
       const decided = new Map<string, boolean>()
       const items: AuditEventView[] = []
       let next: string | null = null
+      let last: string | null = null
       let scanned = 0
       for (const row of rows) {
-        if (scanned === SCAN_LIMIT || items.length === limit) break
-        scanned++
+        if (scanned === SCAN_LIMIT) break
         const targetId = row.text('target_id')
         let allowed = decided.get(targetId)
         if (allowed === undefined) {
@@ -2211,10 +2251,15 @@ export class Application {
             ).allowed
           decided.set(targetId, allowed)
         }
+        // A full page looks on for one more event the caller may read: a cursor that only stood
+        // for hidden ones would say that something happened there.
+        if (allowed && items.length === limit) return { items, nextCursor: last }
+        scanned++
+        next = encodeAuditCursor(row.text('seq'))
         if (allowed) {
           items.push(auditView(JSON.parse(row.text('event')) as Record<string, unknown>))
+          last = next
         }
-        next = encodeAuditCursor(row.text('seq'))
       }
       if (scanned === rows.length) next = null
       return { items, nextCursor: next }
@@ -3294,8 +3339,9 @@ export class Application {
     meta: RequestMeta,
     caller: Caller,
     identityId: IdentityId,
-    reason: string | undefined,
+    body: DisableIdentityRequest,
   ): Promise<IdentityView> {
+    const { reason, ...choices } = body
     const request = await auditRequest(this.#d.auth.keys, meta)
     const result = await this.#d.auth.store.transaction('application.disable', async (tx) => {
       const authorization = await this.#d.authorizer.authorize(
@@ -3319,10 +3365,18 @@ export class Application {
       if (decision.decision !== 'allow' || session === undefined) {
         throw decision.decision === 'deny' ? decision.error : new AuthError('APPROVAL_REQUIRED')
       }
-      return disableIdentity(tx, this.#d.auth, session, request, identityId, reason)
+      return disableIdentity(tx, this.#d.auth, session, request, identityId, reason, choices)
     })
     await dispatchNotifications(this.#d.auth.store, this.#d.auth.channel, [result.delivery])
     return result.identity
+  }
+
+  /** What a person would leave behind: every account they answer for, every live key or grant they set up. */
+  async responsibilities(caller: Caller, identityId: IdentityId): Promise<Responsibilities> {
+    const store = this.#d.auth.store
+    await this.#authorize(store, 'access.identity.responsibilities.get', caller, INSTALLATION)
+    await getIdentity(store, identityId)
+    return readResponsibilities(store, identityId)
   }
 
   // ----- planned access changes -----
@@ -3428,24 +3482,69 @@ export class Application {
     return done.view
   }
 
-  planRoleBinding(
+  /**
+   * Where a caller changes a role: at the installation when they manage access for all of it, or
+   * for none (refused as ever); otherwise at the scope of the role, which one of their own has to
+   * cover (authorization.md §3.4).
+   */
+  async #roleSubject(
+    q: Queryable,
+    caller: Caller,
+    scope: BindingScope | undefined,
+  ): Promise<SubjectRef> {
+    if (!managesPartly(await loadGrants(q, identityOf(caller)))) return INSTALLATION
+    if (scope === undefined) throw new AuthError('NOT_FOUND')
+    return scope.kind === 'global' ? INSTALLATION : scope
+  }
+
+  /** The live roles that reach one product or project, for whoever manages access there. */
+  async scopeRoles(
+    caller: Caller,
+    scope: Extract<BindingScope, { kind: 'product' | 'project' }>,
+    page: { readonly limit: number; readonly cursor?: string | undefined },
+  ): Promise<{ items: ScopeRole[]; nextCursor: string | null }> {
+    const store = this.#d.auth.store
+    await this.#authorize(store, `${scope.kind}.role.list`, caller, scope)
+    return pageScopeRoles(store, identityOf(caller), scope, page)
+  }
+
+  async planRoleBinding(
     caller: Caller,
     body: {
-      readonly identityId: IdentityId
+      readonly identityId?: IdentityId | undefined
+      readonly email?: string | undefined
       readonly roleId: BuiltInRoleId
       readonly scope: BindingScope
       readonly validForMinutes?: number | undefined
       readonly purpose?: 'incident' | undefined
       readonly reason?: string | undefined
     },
-    idempotency?: { readonly key: string; readonly requestHash: string },
+    idempotency: { readonly key: string; readonly requestHash: string } | undefined,
+    meta: RequestMeta,
   ): Promise<PlanView> {
+    const action = 'access.role_binding.create.plan'
+    const { email, ...change } = body
+    let { identityId } = body
+    if (email !== undefined) {
+      // Nobody asks about an address before they are known to manage access at this scope.
+      const store = this.#d.auth.store
+      await this.#authorize(
+        store,
+        action,
+        caller,
+        await this.#roleSubject(store, caller, body.scope),
+      )
+      identityId = await lookUpPerson(this.#d.auth, identityOf(caller), meta, email)
+    }
+    if (identityId === undefined) throw new AuthError('VALIDATION_FAILED')
+    const person = { identityId, byEmail: email !== undefined }
     return this.#plan(
       caller,
-      'access.role_binding.create.plan',
+      action,
       idempotency,
       planActor,
-      (tx, actor) => planRoleBindingCreate(tx, this.#d.policy, actor, body),
+      (tx, actor) => planRoleBindingCreate(tx, this.#d.policy, actor, { ...change, ...person }),
+      (tx) => this.#roleSubject(tx, caller, body.scope),
     )
   }
 
@@ -3460,6 +3559,17 @@ export class Application {
       idempotency,
       planActor,
       (tx, actor) => planRoleBindingDelete(tx, this.#d.policy, actor, bindingId),
+      async (tx) => {
+        const grants = await loadGrants(tx, identityOf(caller))
+        if (!managesPartly(grants)) return INSTALLATION
+        // A role outside one's own scopes answers like one that does not exist.
+        const scope = await scopeOfBinding(tx, bindingId)
+        const chain = scope === undefined ? undefined : await scopeChain(tx, scope)
+        if (scope === undefined || chain === undefined || !holds(grants, 'access.manage', chain)) {
+          throw new AuthError('NOT_FOUND')
+        }
+        return scope.kind === 'global' ? INSTALLATION : scope
+      },
     )
   }
 
@@ -4156,6 +4266,7 @@ export class Application {
     return this.#d.auth.store.transaction('application.oauth.revoke', async (tx) => {
       await this.#authorize(tx, 'oauth.grant.revoke', caller, INSTALLATION)
       const session = sessionOf(caller)
+      await oauth.holdEndingPerson(tx, session.identityId)
       const grant = await oauth.readGrant(tx, grantId, { forUpdate: true })
       if (grant === undefined) {
         throw new AuthError('NOT_FOUND')
@@ -4271,10 +4382,17 @@ export class Application {
 
   // ----- service accounts and API keys (identity.md §5) -----
 
-  async serviceAccounts(caller: Caller, query: PageRequest): Promise<Page<ServiceAccountView>> {
+  async serviceAccounts(
+    caller: Caller,
+    query: PageRequest & { readonly leftBehind?: boolean | undefined },
+  ): Promise<Page<ServiceAccountView>> {
     await this.#authorize(this.#d.auth.store, 'service_account.list', caller, INSTALLATION)
     return readPage('service_accounts', query, (limit, after) =>
-      oauth.serviceAccountViews(this.#d.auth.store, this.publicOrigin, { limit, after }),
+      oauth.serviceAccountViews(this.#d.auth.store, this.publicOrigin, {
+        limit,
+        after,
+        leftBehind: query.leftBehind,
+      }),
     )
   }
 
@@ -4315,6 +4433,37 @@ export class Application {
       'service_account.create',
       (tx, session, request) =>
         oauth.createServiceAccount(tx, this.#d.auth, session, request, body),
+    )
+    const [view] = await oauth.serviceAccountViews(this.#d.auth.store, this.publicOrigin, {
+      identityId,
+      limit: 1,
+    })
+    if (view === undefined) {
+      throw new AuthError('NOT_FOUND')
+    }
+    return view
+  }
+
+  async changeServiceAccountResponsible(
+    meta: RequestMeta,
+    caller: Caller,
+    identityId: IdentityId,
+    body: { readonly responsibleIdentityId: IdentityId; readonly reason?: string | undefined },
+  ): Promise<ServiceAccountView> {
+    await this.#serviceChange(
+      meta,
+      caller,
+      'service_account.responsible.change',
+      (tx, session, request) =>
+        changeResponsible(
+          tx,
+          this.#d.auth,
+          session,
+          request,
+          identityId,
+          body.responsibleIdentityId,
+          body.reason,
+        ),
     )
     const [view] = await oauth.serviceAccountViews(this.#d.auth.store, this.publicOrigin, {
       identityId,

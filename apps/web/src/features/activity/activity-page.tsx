@@ -1,14 +1,5 @@
-import type { AuditEvent, OperationRead } from '@exponetdb/sdk/operations'
-import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@exponetdb/ui'
-import { EventRow, ObservedTime, UntrustedName, useLinkComponent } from '@exponetdb/ui-patterns'
+import type { AuditEvent } from '@exponetdb/sdk/operations'
+import { EventRow, UntrustedName } from '@exponetdb/ui-patterns'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -17,143 +8,32 @@ import { planPath } from '../plans/plan-model.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import type { Target } from '../target/queries.ts'
 import { operationPath } from '../target-ops/ids.ts'
-import { auditQuery, operationsQuery } from '../target-ops/keys.ts'
+import { auditQuery } from '../target-ops/keys.ts'
 import { LoadMore, pagedQuery } from '../target-ops/paged.tsx'
 import { ReadSection } from '../target-ops/read-section.tsx'
 import { Section } from '../target-ops/section.tsx'
 import { TargetPage } from '../target-ops/target-page.tsx'
 import { actorText, auditClientText, auditOutcome } from './activity-model.ts'
+import type { TimelineSearch } from './timeline.ts'
+import { TimelineSection } from './timeline-section.tsx'
 
 /**
- * `/t/<product>/<project>/<environment>/activity`: what was done to the
- * target. Operations (`GET /operations?target=`) say what ran and how it
- * ended, with applied and verified kept apart; audit events
- * (`GET /audit-events?target=`, `audit.read`) say who asked for what. A
- * person without `audit.read` sees a named "not permitted" state, never an
- * empty list. Actors are pseudonyms and client names are the clients' own
- * words ("name not verified").
+ * `/t/<product>/<project>/<environment>/activity[?show=changes|problems]`: the history of the
+ * database. The timeline puts its changes, problems and times of bad health in one list by day
+ * (`TimelineSection`); the audit events (`GET /audit-events?target=`, `audit.read`) say who asked
+ * for what. A person without `audit.read` sees a named "not permitted" state, never an empty
+ * list. Actors are pseudonyms and client names are the clients' own words ("name not verified").
  */
-export function ActivityPage(): ReactNode {
+export function ActivityPage({ search }: { readonly search: TimelineSearch }): ReactNode {
   return (
     <TargetPage section="activity" description={t('activity.description')}>
       {(target) => (
         <>
-          <OperationsSection target={target} />
+          <TimelineSection target={target} show={search.show} />
           <AuditSection target={target} />
         </>
       )}
     </TargetPage>
-  )
-}
-
-function OperationsSection({ target }: { readonly target: Target }): ReactNode {
-  const { client } = useApi()
-  const query = useInfiniteQuery(operationsQuery(client, target.id))
-  return (
-    <Section
-      id="operations"
-      title={t('activity.operations.title')}
-      description={t('activity.operations.description')}
-    >
-      <ReadSection
-        query={pagedQuery(query)}
-        what={nounPhrase('activity.operations.what')}
-        permission="targets.read"
-        missing={(value) => (value.more ? [t('activity.operations.more')] : undefined)}
-        empty={{ isEmpty: (value) => value.items.length === 0 }}
-        ready={(value) => (
-          <>
-            <OperationsTable operations={value.items} />
-            <LoadMore
-              more={value.more}
-              loading={query.isFetchingNextPage}
-              onLoad={() => void query.fetchNextPage()}
-              label={t('activity.loadMore')}
-            />
-          </>
-        )}
-      />
-    </Section>
-  )
-}
-
-function OperationsTable({
-  operations,
-}: {
-  readonly operations: readonly OperationRead[]
-}): ReactNode {
-  const Link = useLinkComponent()
-  return (
-    <Table>
-      <TableCaption className="sr-only">{t('activity.operations.caption')}</TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead scope="col">{t('activity.operations.column.operation')}</TableHead>
-          <TableHead scope="col">{t('activity.operations.column.state')}</TableHead>
-          <TableHead scope="col">{t('activity.operations.column.applied')}</TableHead>
-          <TableHead scope="col">{t('activity.operations.column.verified')}</TableHead>
-          <TableHead scope="col">{t('activity.operations.column.actor')}</TableHead>
-          <TableHead scope="col">{t('activity.operations.column.created')}</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {operations.map((operation) => {
-          const href = operationPath(operation.id)
-          const plan = planPath(operation.planId)
-          return (
-            <TableRow key={operation.id} data-operation={operation.id}>
-              <TableCell>
-                <UntrustedName
-                  name={operation.kind}
-                  mono
-                  label={t('activity.operations.column.operation')}
-                />
-                <div className="text-xs">
-                  {href === undefined ? (
-                    <UntrustedName
-                      name={operation.id}
-                      mono
-                      label={t('activity.operations.column.operation')}
-                    />
-                  ) : (
-                    <Link href={href} className="font-mono text-primary underline focus-ring">
-                      {operation.id}
-                    </Link>
-                  )}
-                  {plan === undefined ? null : (
-                    <>
-                      {' '}
-                      <Link href={plan} className="text-primary underline focus-ring">
-                        {t('activity.viewPlan')}
-                      </Link>
-                    </>
-                  )}
-                </div>
-              </TableCell>
-              <TableCell>
-                {operation.state}
-                {operation.errorCode === null ? null : (
-                  <div className="font-mono text-xs text-foreground-light">
-                    {operation.errorCode}
-                  </div>
-                )}
-              </TableCell>
-              <TableCell>{operation.applyOutcome}</TableCell>
-              <TableCell>{operation.verificationOutcome}</TableCell>
-              <TableCell>
-                <UntrustedName
-                  name={actorText(operation.actor)}
-                  label={t('activity.operations.column.actor')}
-                />
-              </TableCell>
-              <TableCell>
-                <ObservedTime observedAt={operation.createdAt} withDate />
-              </TableCell>
-            </TableRow>
-          )
-        })}
-      </TableBody>
-    </Table>
   )
 }
 

@@ -207,3 +207,22 @@ export const RoleViewSchema = z
     permissions: z.array(PermissionSchema),
   })
   .meta({ id: 'Role' })
+
+/**
+ * Whether a role given by the administrator of one product or project needs the approval of
+ * somebody whose own role reaches further
+ * ([authorization.md §3.4](../../../exponetdb-docs/08-auth-and-security/authorization.md#34-roles-given-in-one-product-or-project)):
+ * a role that manages access or approves, unless its scope is one database that is not production.
+ * An unknown tier counts as production.
+ */
+export function roleNeedsApprovalAbove(
+  role: BuiltInRoleId,
+  scopeKind: BindingScopeKind,
+  tier: 'prod' | 'nonprod' | null,
+): boolean {
+  const permissions = rolePermissions(role)
+  return (
+    (permissions.includes('access.manage') || permissions.includes('plans.approve')) &&
+    !(scopeKind === 'target' && tier === 'nonprod')
+  )
+}

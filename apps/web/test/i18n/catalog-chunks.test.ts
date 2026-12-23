@@ -119,6 +119,17 @@ describe('the catalog chunks', () => {
     }
   })
 
+  it('load the words of the overview and the history with the pages that can show them', () => {
+    const target = '/t/shop/app/staging'
+    // The schema browser, the data and the SQL editor share the overview's page module.
+    const own = ['', '/', '/activity', '/Activity', '/schema', '/schema/tables', '/data', '/sql']
+    for (const page of own) expect(chunksForPath(`${target}${page}`), page).toContain('overview')
+    const others = ['/migrations', '/connections', '/backups', '/performance', '/activity/more']
+    for (const path of [...others.map((page) => `${target}${page}`), '/p/shop/app', '/changes']) {
+      expect(chunksForPath(path), path).not.toContain('overview')
+    }
+  })
+
   it('keep the core free of keys a chunk also holds', () => {
     for (const name of CHUNK_NAMES) {
       for (const part of CHUNK_PARTS[name]) {

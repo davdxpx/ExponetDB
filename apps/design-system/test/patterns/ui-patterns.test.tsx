@@ -10,7 +10,7 @@ describe('states', () => {
   it('shows a failed read as a failure, never as an empty list', () => {
     const { container } = renderDemo('ui-patterns/readable-view/failed')
     expect(screen.getByText('Could not read targets')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no targets.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.getByText('TARGET_UNREACHABLE')).toBeInTheDocument()
     expect(screen.queryByText('Nothing to show')).toBeNull()
     expect(container.querySelector('[data-state="failed"]')).not.toBeNull()
@@ -43,11 +43,12 @@ describe('states', () => {
   })
 
   it('never invents a time: a bad value reads "time unknown" and a future one is named', () => {
-    renderDemo('ui-patterns/observed-time/ages')
+    const { container } = renderDemo('ui-patterns/observed-time/ages')
     expect(screen.getByText('time unknown')).toBeInTheDocument()
     expect(screen.getByText('dated in the future')).toBeInTheDocument()
     expect(screen.getByText('just now')).toBeInTheDocument()
-    expect(screen.getByText('8 min ago (2026-10-13 11:52 UTC)')).toBeInTheDocument()
+    const times = [...container.querySelectorAll('time')].map((time) => time.textContent)
+    expect(times).toContain('8 min ago (2026-10-13 11:52 UTC)')
   })
 
   it('names what is missing in a state that is neither an error nor empty', () => {
@@ -352,6 +353,6 @@ describe('command menu and shortcuts', () => {
     expect(screen.getByText('G then P')).toBeInTheDocument()
     expect(
       screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),
-    ).toEqual(['General', 'Go to', 'Switch environment', 'SQL editor'])
+    ).toEqual(['General', 'Go to', 'In this database', 'Switch environment', 'SQL editor'])
   })
 })

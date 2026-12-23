@@ -21,6 +21,7 @@ export const DEFAULT_RETURN = '/account'
 
 /** The sections of a target (information-architecture.md §2.2), the only ones a return may name. */
 export const TARGET_SECTIONS = [
+  'data',
   'schema',
   'migrations',
   'sql',
@@ -78,7 +79,7 @@ const RETURN_PATHS: readonly RegExp[] = [
   /^\/infrastructure\/(?:servers|clusters|nodes|certificates)$/,
   new RegExp(`^/infrastructure/(?:servers/srv|clusters/cls|nodes/nod)_${ULID}$`),
   /^\/backups$/,
-  /^\/access\/(?:people|roles|review|service-accounts|oauth-clients|connected-apps)$/,
+  /^\/access\/(?:people|roles|review|project-roles|service-accounts|oauth-clients|connected-apps)$/,
   new RegExp(`^/access/(?:people|service-accounts)/idn_${ULID}$`),
   new RegExp(`^/access/oauth-clients/cli_${ULID}$`),
   /^\/audit$/,

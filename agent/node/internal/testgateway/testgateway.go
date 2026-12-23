@@ -71,6 +71,7 @@ type Gateway struct {
 	completions  map[string]Completion
 	hellos       []protocol.HelloRequest
 	heartbeats   int
+	lastBeat     protocol.HeartbeatRequest
 	starts       []string
 	cancel       map[string]bool
 	refuseStart  map[string]bool
@@ -82,6 +83,7 @@ type Gateway struct {
 	loseAcks     int
 	refuseFor    map[string]bool
 	seenKeys     []string
+	refuseClaims bool
 	renewals     int
 	identity     tls.Certificate
 	// claiming: the start times of the claims being answered, by number.
@@ -291,8 +293,11 @@ func (g *Gateway) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if !g.node(w, r) {
 		return
 	}
+	var req protocol.HeartbeatRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
 	g.mu.Lock()
 	g.heartbeats++
+	g.lastBeat = req
 	slow := g.SlowHeartbeat
 	g.mu.Unlock()
 	time.Sleep(slow)
@@ -316,6 +321,13 @@ func (g *Gateway) claim(w http.ResponseWriter, r *http.Request) {
 		delete(g.claiming, n)
 		g.mu.Unlock()
 	}()
+	g.mu.Lock()
+	refused := g.refuseClaims
+	g.mu.Unlock()
+	if refused {
+		g.fail(w, http.StatusForbidden, "NODE_CERTIFICATE_REFUSED", false)
+		return
+	}
 	deadline := time.Now().Add(50 * time.Millisecond)
 	for {
 		g.connMu.Lock()
@@ -548,6 +560,13 @@ func (g *Gateway) Heartbeats() int {
 	return g.heartbeats
 }
 
+// LastHeartbeat returns the newest heartbeat.
+func (g *Gateway) LastHeartbeat() protocol.HeartbeatRequest {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.lastBeat
+}
+
 // Starts returns the jobs whose start was acknowledged.
 func (g *Gateway) Starts() []string {
 	g.mu.Lock()
@@ -576,6 +595,14 @@ func (g *Gateway) LoseAcks(n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.loseAcks = n
+}
+
+// RefuseClaims refuses every claim, as the control plane does for a node that
+// is enrolled and not bound yet; hello and heartbeat stay allowed.
+func (g *Gateway) RefuseClaims(refuse bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.refuseClaims = refuse
 }
 
 // RefuseCompletions refuses every completion of jobID for good (a

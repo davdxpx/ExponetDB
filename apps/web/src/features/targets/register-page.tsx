@@ -40,7 +40,7 @@ import { withReauth } from '../../lib/api/reauth.ts'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { holds } from '../access/fields.tsx'
+import { holdsForSomeProduct } from '../../lib/session/holds-at.ts'
 import { actionError } from '../plans/failure.ts'
 import { planPath } from '../plans/plan-model.ts'
 import {
@@ -75,7 +75,8 @@ const EMPTY: Values = {
   databaseId: '',
 }
 
-const SELECT = cn(inputVariants({ size: 'small' }), 'w-full max-w-md')
+// No padding above and below, like `NativeSelect`: the text of a select would be cut.
+const SELECT = cn(inputVariants({ size: 'small' }), 'w-full max-w-md py-0')
 
 /**
  * Register a target (`/targets/register`): choose where the database belongs
@@ -195,7 +196,7 @@ export function RegisterTargetPage(): ReactNode {
                   none={t('register.project.none')}
                   noneAction={
                     // Only a person who may plan a project is offered the page that does it.
-                    holds(me, 'registry.manage') ? (
+                    holdsForSomeProduct(me, 'registry.manage') ? (
                       <Link href="/settings/projects" className="underline focus-ring">
                         {t('register.project.create')}
                       </Link>
@@ -509,8 +510,7 @@ function Choice(props: {
   if (props.disabled === true) return select(true)
   const readable = toReadable(query as Parameters<typeof toReadable>[0], {
     staleAfterMs: Number.POSITIVE_INFINITY,
-    missing: () =>
-      props.partial === true ? [t('register.choices.more', { what: props.what })] : undefined,
+    missing: () => (props.partial === true ? [t('register.choices.more')] : undefined),
   })
   return (
     <ReadableView

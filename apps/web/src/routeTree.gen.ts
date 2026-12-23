@@ -28,6 +28,7 @@ import { Route as SessionCredentialsRouteImport } from './routes/_session/creden
 import { Route as SessionStepUpRouteImport } from './routes/_session/step-up'
 import { Route as OauthErrorRouteImport } from './routes/oauth/error'
 import { Route as AppAccessConnectedAppsRouteImport } from './routes/_app/access/connected-apps'
+import { Route as AppAccessProjectRolesRouteImport } from './routes/_app/access/project-roles'
 import { Route as AppAccessReviewRouteImport } from './routes/_app/access/review'
 import { Route as AppAccessRolesRouteImport } from './routes/_app/access/roles'
 import { Route as AppAccountIndexRouteImport } from './routes/_app/account/index'
@@ -79,6 +80,7 @@ import { Route as AppTProductProjectEnvironmentBackupsRouteImport } from './rout
 import { Route as AppTProductProjectEnvironmentCompareRouteImport } from './routes/_app/t/$product/$project/$environment/compare'
 import { Route as AppTProductProjectEnvironmentConfigurationRouteImport } from './routes/_app/t/$product/$project/$environment/configuration'
 import { Route as AppTProductProjectEnvironmentConnectionsRouteImport } from './routes/_app/t/$product/$project/$environment/connections'
+import { Route as AppTProductProjectEnvironmentDataRouteImport } from './routes/_app/t/$product/$project/$environment/data'
 import { Route as AppTProductProjectEnvironmentDriftRouteImport } from './routes/_app/t/$product/$project/$environment/drift'
 import { Route as AppTProductProjectEnvironmentFindingsRouteImport } from './routes/_app/t/$product/$project/$environment/findings'
 import { Route as AppTProductProjectEnvironmentLocksRouteImport } from './routes/_app/t/$product/$project/$environment/locks'
@@ -180,6 +182,11 @@ const OauthErrorRoute = OauthErrorRouteImport.update({
 const AppAccessConnectedAppsRoute = AppAccessConnectedAppsRouteImport.update({
   id: '/access/connected-apps',
   path: '/access/connected-apps',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccessProjectRolesRoute = AppAccessProjectRolesRouteImport.update({
+  id: '/access/project-roles',
+  path: '/access/project-roles',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAccessReviewRoute = AppAccessReviewRouteImport.update({
@@ -463,6 +470,12 @@ const AppTProductProjectEnvironmentConnectionsRoute =
     path: '/connections',
     getParentRoute: () => AppTProductProjectEnvironmentRoute,
   } as any)
+const AppTProductProjectEnvironmentDataRoute =
+  AppTProductProjectEnvironmentDataRouteImport.update({
+    id: '/data',
+    path: '/data',
+    getParentRoute: () => AppTProductProjectEnvironmentRoute,
+  } as any)
 const AppTProductProjectEnvironmentDriftRoute =
   AppTProductProjectEnvironmentDriftRouteImport.update({
     id: '/drift',
@@ -536,6 +549,7 @@ export interface FileRoutesByFullPath {
   '/step-up': typeof SessionStepUpRoute
   '/oauth/error': typeof OauthErrorRoute
   '/access/connected-apps': typeof AppAccessConnectedAppsRoute
+  '/access/project-roles': typeof AppAccessProjectRolesRoute
   '/access/review': typeof AppAccessReviewRoute
   '/access/roles': typeof AppAccessRolesRoute
   '/account/activity': typeof AppAccountActivityRoute
@@ -586,6 +600,7 @@ export interface FileRoutesByFullPath {
   '/t/$product/$project/$environment/compare': typeof AppTProductProjectEnvironmentCompareRoute
   '/t/$product/$project/$environment/configuration': typeof AppTProductProjectEnvironmentConfigurationRoute
   '/t/$product/$project/$environment/connections': typeof AppTProductProjectEnvironmentConnectionsRoute
+  '/t/$product/$project/$environment/data': typeof AppTProductProjectEnvironmentDataRoute
   '/t/$product/$project/$environment/drift': typeof AppTProductProjectEnvironmentDriftRoute
   '/t/$product/$project/$environment/findings': typeof AppTProductProjectEnvironmentFindingsRoute
   '/t/$product/$project/$environment/locks': typeof AppTProductProjectEnvironmentLocksRoute
@@ -614,6 +629,7 @@ export interface FileRoutesByTo {
   '/step-up': typeof SessionStepUpRoute
   '/oauth/error': typeof OauthErrorRoute
   '/access/connected-apps': typeof AppAccessConnectedAppsRoute
+  '/access/project-roles': typeof AppAccessProjectRolesRoute
   '/access/review': typeof AppAccessReviewRoute
   '/access/roles': typeof AppAccessRolesRoute
   '/account/activity': typeof AppAccountActivityRoute
@@ -663,6 +679,7 @@ export interface FileRoutesByTo {
   '/t/$product/$project/$environment/compare': typeof AppTProductProjectEnvironmentCompareRoute
   '/t/$product/$project/$environment/configuration': typeof AppTProductProjectEnvironmentConfigurationRoute
   '/t/$product/$project/$environment/connections': typeof AppTProductProjectEnvironmentConnectionsRoute
+  '/t/$product/$project/$environment/data': typeof AppTProductProjectEnvironmentDataRoute
   '/t/$product/$project/$environment/drift': typeof AppTProductProjectEnvironmentDriftRoute
   '/t/$product/$project/$environment/findings': typeof AppTProductProjectEnvironmentFindingsRoute
   '/t/$product/$project/$environment/locks': typeof AppTProductProjectEnvironmentLocksRoute
@@ -695,6 +712,7 @@ export interface FileRoutesById {
   '/oauth/error': typeof OauthErrorRoute
   '/_app/': typeof AppIndexRoute
   '/_app/access/connected-apps': typeof AppAccessConnectedAppsRoute
+  '/_app/access/project-roles': typeof AppAccessProjectRolesRoute
   '/_app/access/review': typeof AppAccessReviewRoute
   '/_app/access/roles': typeof AppAccessRolesRoute
   '/_app/account/activity': typeof AppAccountActivityRoute
@@ -745,6 +763,7 @@ export interface FileRoutesById {
   '/_app/t/$product/$project/$environment/compare': typeof AppTProductProjectEnvironmentCompareRoute
   '/_app/t/$product/$project/$environment/configuration': typeof AppTProductProjectEnvironmentConfigurationRoute
   '/_app/t/$product/$project/$environment/connections': typeof AppTProductProjectEnvironmentConnectionsRoute
+  '/_app/t/$product/$project/$environment/data': typeof AppTProductProjectEnvironmentDataRoute
   '/_app/t/$product/$project/$environment/drift': typeof AppTProductProjectEnvironmentDriftRoute
   '/_app/t/$product/$project/$environment/findings': typeof AppTProductProjectEnvironmentFindingsRoute
   '/_app/t/$product/$project/$environment/locks': typeof AppTProductProjectEnvironmentLocksRoute
@@ -776,6 +795,7 @@ export interface FileRouteTypes {
     | '/step-up'
     | '/oauth/error'
     | '/access/connected-apps'
+    | '/access/project-roles'
     | '/access/review'
     | '/access/roles'
     | '/account/activity'
@@ -826,6 +846,7 @@ export interface FileRouteTypes {
     | '/t/$product/$project/$environment/compare'
     | '/t/$product/$project/$environment/configuration'
     | '/t/$product/$project/$environment/connections'
+    | '/t/$product/$project/$environment/data'
     | '/t/$product/$project/$environment/drift'
     | '/t/$product/$project/$environment/findings'
     | '/t/$product/$project/$environment/locks'
@@ -854,6 +875,7 @@ export interface FileRouteTypes {
     | '/step-up'
     | '/oauth/error'
     | '/access/connected-apps'
+    | '/access/project-roles'
     | '/access/review'
     | '/access/roles'
     | '/account/activity'
@@ -903,6 +925,7 @@ export interface FileRouteTypes {
     | '/t/$product/$project/$environment/compare'
     | '/t/$product/$project/$environment/configuration'
     | '/t/$product/$project/$environment/connections'
+    | '/t/$product/$project/$environment/data'
     | '/t/$product/$project/$environment/drift'
     | '/t/$product/$project/$environment/findings'
     | '/t/$product/$project/$environment/locks'
@@ -934,6 +957,7 @@ export interface FileRouteTypes {
     | '/oauth/error'
     | '/_app/'
     | '/_app/access/connected-apps'
+    | '/_app/access/project-roles'
     | '/_app/access/review'
     | '/_app/access/roles'
     | '/_app/account/activity'
@@ -984,6 +1008,7 @@ export interface FileRouteTypes {
     | '/_app/t/$product/$project/$environment/compare'
     | '/_app/t/$product/$project/$environment/configuration'
     | '/_app/t/$product/$project/$environment/connections'
+    | '/_app/t/$product/$project/$environment/data'
     | '/_app/t/$product/$project/$environment/drift'
     | '/_app/t/$product/$project/$environment/findings'
     | '/_app/t/$product/$project/$environment/locks'
@@ -1139,6 +1164,13 @@ declare module '@tanstack/react-router' {
       path: '/access/connected-apps'
       fullPath: '/access/connected-apps'
       preLoaderRoute: typeof AppAccessConnectedAppsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/access/project-roles': {
+      id: '/_app/access/project-roles'
+      path: '/access/project-roles'
+      fullPath: '/access/project-roles'
+      preLoaderRoute: typeof AppAccessProjectRolesRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/access/review': {
@@ -1498,6 +1530,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTProductProjectEnvironmentConnectionsRouteImport
       parentRoute: typeof AppTProductProjectEnvironmentRoute
     }
+    '/_app/t/$product/$project/$environment/data': {
+      id: '/_app/t/$product/$project/$environment/data'
+      path: '/data'
+      fullPath: '/t/$product/$project/$environment/data'
+      preLoaderRoute: typeof AppTProductProjectEnvironmentDataRouteImport
+      parentRoute: typeof AppTProductProjectEnvironmentRoute
+    }
     '/_app/t/$product/$project/$environment/drift': {
       id: '/_app/t/$product/$project/$environment/drift'
       path: '/drift'
@@ -1591,6 +1630,7 @@ interface AppTProductProjectEnvironmentRouteChildren {
   AppTProductProjectEnvironmentCompareRoute: typeof AppTProductProjectEnvironmentCompareRoute
   AppTProductProjectEnvironmentConfigurationRoute: typeof AppTProductProjectEnvironmentConfigurationRoute
   AppTProductProjectEnvironmentConnectionsRoute: typeof AppTProductProjectEnvironmentConnectionsRoute
+  AppTProductProjectEnvironmentDataRoute: typeof AppTProductProjectEnvironmentDataRoute
   AppTProductProjectEnvironmentDriftRoute: typeof AppTProductProjectEnvironmentDriftRoute
   AppTProductProjectEnvironmentFindingsRoute: typeof AppTProductProjectEnvironmentFindingsRoute
   AppTProductProjectEnvironmentLocksRoute: typeof AppTProductProjectEnvironmentLocksRoute
@@ -1617,6 +1657,8 @@ const AppTProductProjectEnvironmentRouteChildren: AppTProductProjectEnvironmentR
       AppTProductProjectEnvironmentConfigurationRoute,
     AppTProductProjectEnvironmentConnectionsRoute:
       AppTProductProjectEnvironmentConnectionsRoute,
+    AppTProductProjectEnvironmentDataRoute:
+      AppTProductProjectEnvironmentDataRoute,
     AppTProductProjectEnvironmentDriftRoute:
       AppTProductProjectEnvironmentDriftRoute,
     AppTProductProjectEnvironmentFindingsRoute:
@@ -1655,6 +1697,7 @@ interface AppRouteChildren {
   AppProjectsRoute: typeof AppProjectsRoute
   AppIndexRoute: typeof AppIndexRoute
   AppAccessConnectedAppsRoute: typeof AppAccessConnectedAppsRoute
+  AppAccessProjectRolesRoute: typeof AppAccessProjectRolesRoute
   AppAccessReviewRoute: typeof AppAccessReviewRoute
   AppAccessRolesRoute: typeof AppAccessRolesRoute
   AppAdminClientsRoute: typeof AppAdminClientsRoute
@@ -1705,6 +1748,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppProjectsRoute: AppProjectsRoute,
   AppIndexRoute: AppIndexRoute,
   AppAccessConnectedAppsRoute: AppAccessConnectedAppsRoute,
+  AppAccessProjectRolesRoute: AppAccessProjectRolesRoute,
   AppAccessReviewRoute: AppAccessReviewRoute,
   AppAccessRolesRoute: AppAccessRolesRoute,
   AppAdminClientsRoute: AppAdminClientsRoute,

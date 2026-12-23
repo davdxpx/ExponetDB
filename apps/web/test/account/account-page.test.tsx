@@ -272,7 +272,7 @@ describe('the account area', () => {
     )
     mountApp('/account/applications', failing)
     await waitFor(() =>
-      expect(document.body.textContent).toContain(`Could not read ${en['account.grants.what']}`),
+      expect(document.body.textContent).toContain('Could not read connected applications'),
     )
     expect(document.querySelector('#no-grants')).toBeNull()
     expect(document.querySelector('#grant-list')).toBeNull()

@@ -343,7 +343,7 @@ describe('the scope of a binding, chosen by name', () => {
     const { router } = mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'product')
-    expect(await within(f).findByText(/Could not read Product list/)).toBeInTheDocument()
+    expect(await within(f).findByText(/Could not read product list/)).toBeInTheDocument()
     expect(within(f).queryByText(/The read succeeded/)).toBeNull()
     fireEvent.change(within(f).getByLabelText('Product ID'), { target: { value: PRD } })
     await user.click(within(f).getByRole('button', { name: 'Create plan to bind role' }))
@@ -362,10 +362,10 @@ describe('the scope of a binding, chosen by name', () => {
     expect(await within(f).findByText(/Only the first 200 are listed/)).toBeInTheDocument()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'project')
     expect(
-      await within(f).findByText(/The read succeeded and Project list is empty/),
+      await within(f).findByText(/The read succeeded and the project list is empty/),
     ).toBeInTheDocument()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'target')
-    expect(await within(f).findByText(/You do not have access to Target list/)).toBeInTheDocument()
+    expect(await within(f).findByText(/You do not have access to target list/)).toBeInTheDocument()
   })
 
   it('shows hostile names as plain text with hidden characters named', async () => {

@@ -6,7 +6,7 @@ import { useApi } from '../../lib/api/context.tsx'
 import { ApiError } from '../../lib/api/errors.ts'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { holds } from '../access/fields.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { type ReasonProblem, reasonCodeProblem } from '../configuration/lifecycle-model.ts'
 import { ReasonCodeField } from '../configuration/reason-code-field.tsx'
 import { useGuardedPlan } from '../targets/plan-request.ts'
@@ -27,7 +27,7 @@ export function kindsFor(cluster: Pick<Cluster, 'managementMode'>): readonly End
 
 /** Whether the person is offered endpoint changes at all (the server decides again on each request). */
 function useCanChange(): boolean {
-  return holds(useMe(), 'registry.manage')
+  return holdsForAll(useMe(), 'registry.manage')
 }
 
 /**

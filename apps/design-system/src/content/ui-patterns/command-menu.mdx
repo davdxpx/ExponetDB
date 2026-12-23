@@ -61,8 +61,8 @@ in one list, `SHORTCUT_DEFINITIONS`, so a conflict is found in one place.
 
 The rules the list must keep, which `defineShortcuts` checks and fails on at definition:
 
-- A **sequence** is two letters, and starts with `G` (go to) or `E` (switch environment). The
-  second key must follow within one second.
+- A **sequence** is two letters, and starts with `G` (go to), `D` (a page of the current
+  database) or `E` (switch environment). The second key must follow within one second.
 - The only **single key** is `?`, which opens the shortcut help.
 - A **chord** is the platform modifier plus one letter: `Control+K`, or `Command+K` on Apple
   platforms.
@@ -74,7 +74,7 @@ Letter shortcuts and `?` are ignored:
 
 - while focus is in a text field, a text area, a select or any element that takes text;
 - while a dialog is open, with Control+K the one exception that closes the menu itself;
-- on a focused menu item.
+- on a focused menu item, and in a tree, where a letter moves to the item that starts with it.
 
 A person can turn the letter shortcuts off in the help dialog (WCAG 2.1.4). Chords with
 the modifier stay on.

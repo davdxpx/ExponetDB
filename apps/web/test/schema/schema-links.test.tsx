@@ -247,9 +247,8 @@ describe('a link carries the object, the filter and the schema', () => {
     const w = world()
     w.objects.clear()
     mountBrowse(link(['public', 'orders']), w)
-    expect(
-      await screen.findByText(/This does not mean there is no object details/),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('Could not read object details')).toBeInTheDocument()
+    expect(screen.getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
     expect(document.querySelector('[data-slot="object-detail"]')).toBeNull()
   })
 })
@@ -383,7 +382,8 @@ describe('Open in SQL, Query this table and Draft a change', () => {
       mode: undefined,
       sql: { kind: 'text', sql: ' SELECT id FROM public.orders;' },
     })
-    expect(within(panel).getByRole('link', { name: 'Query this view' })).toBeInTheDocument()
+    // The server reads no view, so a query of it is not offered.
+    expect(within(panel).queryByRole('link', { name: /^Query this/ })).toBeNull()
     cleanup()
     mountBrowse(link(['public', 'f', ''], 'function'), w)
     panel = await detail()
@@ -518,11 +518,11 @@ describe('key tokens and the jump along a foreign key', () => {
     mountBrowse(link(['public', 'v'], 'view'), w)
     const panel = await detail()
     expect(within(panel).queryByRole('columnheader', { name: 'Keys' })).toBeNull()
-    // A view can still be browsed.
-    expect(within(panel).getByRole('tab', { name: 'Browse rows' })).toBeInTheDocument()
+    // The server refuses to read any view, so its rows are not offered.
+    expect(within(panel).queryByRole('tab', { name: 'Browse rows' })).toBeNull()
   })
 
-  it('offers the row browser for tables, views and materialized views, and for no other kind', async () => {
+  it('offers the row browser for tables and materialized views, and for no other kind', async () => {
     const w = world()
     const index = ref({ kind: 'index', name: 'i', key: ['public', 'i'] })
     w.objects.set('index|"public"."i"', objectFixture(index, {}))

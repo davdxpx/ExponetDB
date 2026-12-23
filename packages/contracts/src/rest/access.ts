@@ -3,6 +3,7 @@ import { ActionClassSchema, ActionIdSchema } from '../actions.ts'
 import {
   EnvironmentIdSchema,
   entityId,
+  GrantIdSchema,
   IdentityIdSchema,
   JsonValueSchema,
   MigrationIdSchema,
@@ -247,10 +248,20 @@ export const AccessReviewItemSchema = z
     }),
     lastUsedAt: z.null(),
     lastUseRecorded: z.literal(false),
-    flags: z.array(z.enum(['no_end', 'global_scope', 'owner_role', 'service_account'])).meta({
-      description:
-        'Why a reviewer should look: no end, the global scope, the owner role, a machine identity.',
-    }),
+    flags: z
+      .array(
+        z.enum([
+          'no_end',
+          'global_scope',
+          'owner_role',
+          'service_account',
+          'no_responsible_person',
+        ]),
+      )
+      .meta({
+        description:
+          'Why a reviewer should look: no end, the global scope, the owner role, a machine identity, a machine identity whose responsible person is no longer active (additive).',
+      }),
   })
   .meta({ id: 'AccessReviewItem' })
 
@@ -608,9 +619,92 @@ export const InvitationResponseSchema = z
   })
   .meta({ id: 'Invitation' })
 
-export const DisableIdentityRequestSchema = z.strictObject({
-  reason: untrustedText(1000, 'Why; recorded in the audit, permanent.').optional(),
-})
+/** What a person set up for a service account: an API key, a machine grant or keys of its client. */
+const ServiceCredentialIdSchema = z.union([entityId('key'), GrantIdSchema, entityId('cli')])
+
+/** At most this many choices in one request; a person with more uses `endEverything`. */
+const MAX_RESPONSIBILITY_CHOICES = 1000
+
+export const DisableIdentityRequestSchema = z
+  .strictObject({
+    reason: untrustedText(1000, 'Why; recorded in the audit, permanent.').optional(),
+    serviceAccounts: z
+      .array(
+        z.discriminatedUnion('action', [
+          z.strictObject({ serviceAccountId: IdentityIdSchema, action: z.literal('end') }),
+          z.strictObject({
+            serviceAccountId: IdentityIdSchema,
+            action: z.literal('transfer'),
+            responsibleIdentityId: IdentityIdSchema,
+          }),
+        ]),
+      )
+      .max(MAX_RESPONSIBILITY_CHOICES)
+      .optional()
+      .meta({
+        description:
+          'One choice for each active service account the person is responsible for (additive): `end` disables the account with its keys and grants, `transfer` names another responsible person. A missing choice refuses the request with RESPONSIBILITIES_OPEN.',
+      }),
+    credentials: z
+      .array(z.strictObject({ id: ServiceCredentialIdSchema, action: z.enum(['end', 'keep']) }))
+      .max(MAX_RESPONSIBILITY_CHOICES)
+      .optional()
+      .meta({
+        description:
+          'One choice for each live API key, machine grant or client (its public keys they registered) the person set up on an account that goes on (additive): they may have a copy of the secret. `keep` is recorded, also in the audit. Ending client keys removes them; a client without a key left is disabled.',
+      }),
+    endEverything: z.literal(true).optional().meta({
+      description:
+        'The one step for a stolen account (additive): disables the person and ends every service account they are responsible for and every key, client key and grant they set up. Needs no list, may be repeated, and never comes with single choices.',
+    }),
+  })
+  .refine(
+    (body) =>
+      body.endEverything !== true ||
+      (body.serviceAccounts === undefined && body.credentials === undefined),
+    { path: ['endEverything'], message: 'endEverything does not combine with single choices.' },
+  )
+
+/** What a person would leave behind (`GET /identities/{identityId}/responsibilities`). */
+export const ResponsibilitiesSchema = z
+  .object({
+    identityId: IdentityIdSchema,
+    serviceAccounts: z
+      .array(
+        z.object({
+          id: IdentityIdSchema,
+          label: IdentityLabelSchema,
+          displayName: untrustedText(128, 'Display name of the service account.').nullable(),
+          activeKeys: z.int().min(0),
+          activeGrants: z.int().min(0),
+          lastUsedAt: TimestampSchema.nullable().meta({
+            description: 'Last use of one of its API keys (coarse); grants record none here.',
+          }),
+        }),
+      )
+      .meta({ description: 'Every active service account the person is responsible for.' }),
+    credentials: z
+      .array(
+        z.object({
+          id: ServiceCredentialIdSchema,
+          kind: z.enum(['api_key', 'machine_grant', 'client_keys']).meta({
+            description:
+              '`client_keys`: public keys the person registered for the client of the account, with or without a grant; whoever holds the private key can use the next grant too.',
+          }),
+          label: untrustedText(64, 'Label of the key.').nullable(),
+          serviceAccountId: IdentityIdSchema,
+          serviceAccountLabel: IdentityLabelSchema,
+          serviceAccountName: untrustedText(128, 'Name of the service account.').nullable(),
+          expiresAt: TimestampSchema.nullable().meta({ description: 'Null for client keys.' }),
+        }),
+      )
+      .meta({
+        description:
+          'Every live API key, machine grant and client key the person set up, on any active service account; without those kept on purpose after they left.',
+      }),
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'Responsibilities' })
 
 /** Bounds of a time-bound role binding (authorization.md §3.2; maturation F-2). */
 export const ROLE_BINDING_EXPIRY = {
@@ -628,28 +722,91 @@ export const ROLE_BINDING_EXPIRY = {
   incidentRoles: ['viewer', 'operator', 'developer'] as const,
 } as const
 
-export const RoleBindingPlanRequestSchema = z.strictObject({
-  identityId: IdentityIdSchema,
-  roleId: RoleIdSchema,
-  scope: BindingScopeSchema,
-  validForMinutes: z
-    .int()
-    .min(ROLE_BINDING_EXPIRY.minMinutes)
-    .max(ROLE_BINDING_EXPIRY.maxMinutes)
-    .optional()
-    .meta({
+export const RoleBindingPlanRequestSchema = z
+  .strictObject({
+    identityId: IdentityIdSchema.optional().meta({
       description:
-        'Time-bound binding (additive): 30 minutes to 365 days; the binding ends this many minutes after planning, on the database clock; the plan names the exact end (`expiresAt` in its content). Absent: no end. Never for the owner role.',
+        'The person or service account by id; exactly one of `identityId` and `email`. Who manages access for one product or project only names a person this way who already has a role there.',
     }),
-  purpose: z.enum(['incident']).optional().meta({
-    description:
-      'The incident preset (additive): one target, role viewer, operator or developer, `validForMinutes` at most 1440 and a `reason`; the server refuses anything else with VALIDATION_FAILED.',
-  }),
-  reason: untrustedText(
-    500,
-    'Why the access is needed (required with `purpose` incident): stored in the plan and its audit, never interpreted.',
-  ).optional(),
-})
+    email: EmailSchema.optional().meta({
+      description:
+        'The person by their exact address (additive); exactly one of `identityId` and `email`. Only an active person is found: an unknown address and that of an invited or disabled person answer the same `NOT_FOUND`. Tries that find nobody are limited per person and per client address (`RATE_LIMITED`).',
+    }),
+    roleId: RoleIdSchema,
+    scope: BindingScopeSchema,
+    validForMinutes: z
+      .int()
+      .min(ROLE_BINDING_EXPIRY.minMinutes)
+      .max(ROLE_BINDING_EXPIRY.maxMinutes)
+      .optional()
+      .meta({
+        description:
+          'Time-bound binding (additive): 30 minutes to 365 days; the binding ends this many minutes after planning, on the database clock; the plan names the exact end (`expiresAt` in its content). Absent: no end. Never for the owner role.',
+      }),
+    purpose: z.enum(['incident']).optional().meta({
+      description:
+        'The incident preset (additive): one target, role viewer, operator or developer, `validForMinutes` at most 1440 and a `reason`; the server refuses anything else with VALIDATION_FAILED.',
+    }),
+    reason: untrustedText(
+      500,
+      'Why the access is needed (required with `purpose` incident): stored in the plan and its audit, never interpreted.',
+    ).optional(),
+  })
+  .refine((body) => (body.identityId === undefined) !== (body.email === undefined), {
+    message: 'Name the person by `identityId` or by `email`, not both.',
+    path: ['identityId'],
+  })
+
+/** Why the caller cannot take a role away in the list of one product or project. */
+export const ROLE_REMOVAL_HINDRANCES = [
+  'own',
+  'owner',
+  'above',
+  'service_account',
+  'beyond_own_role',
+] as const
+
+/**
+ * One live role that reaches something in one product or project (authorization.md §3.4): who
+ * holds it, where, until when and who gave it. No email address.
+ */
+export const ScopeRoleSchema = z
+  .object({
+    bindingId: RoleBindingIdSchema,
+    identity: z.object({
+      id: IdentityIdSchema,
+      kind: z.enum(['human', 'service']),
+      label: IdentityLabelSchema,
+      displayName: untrustedText(128, 'Display name; null when unset.').nullable(),
+      state: IdentityStateSchema,
+    }),
+    roleId: RoleIdSchema,
+    scope: BindingScopeSchema,
+    scopeName: z.string().max(160).nullable().meta({
+      description: 'The registry name of the scope (a path or slugs); null for the installation.',
+    }),
+    expiresAt: TimestampSchema.nullable().meta({ description: 'Null: no end.' }),
+    givenAbove: z.boolean().meta({
+      description:
+        'The role is bound above this product or project, or to an environment it shares, and reaches into it.',
+    }),
+    givenBy: z
+      .object({
+        identityId: IdentityIdSchema,
+        label: IdentityLabelSchema,
+        displayName: untrustedText(128, 'Display name; null when unset.').nullable(),
+        stillManages: z.boolean().meta({
+          description: 'Whether that person still manages access at the scope of this role.',
+        }),
+      })
+      .nullable()
+      .meta({ description: 'Who gave it; null when no operation recorded it (the first owner).' }),
+    cannotRemove: z.enum(ROLE_REMOVAL_HINDRANCES).nullable().meta({
+      description:
+        'Why the caller cannot take it away: their own, an owner, given above, a service account (the installation changes those) or a role beyond their own. Null: they can plan the removal.',
+    }),
+  })
+  .meta({ id: 'ScopeRole' })
 
 export const PolicySettingsPlanRequestSchema = z.strictObject({
   scopeKind: z.enum(['installation', 'product', 'project', 'environment', 'target']),
@@ -717,7 +874,10 @@ export const SessionRevokeResultSchema = z
   .meta({ id: 'SessionRevokeResult' })
 
 export type FactorSummaryView = z.infer<typeof FactorSummarySchema>
+export type DisableIdentityRequest = z.infer<typeof DisableIdentityRequestSchema>
+export type Responsibilities = z.infer<typeof ResponsibilitiesSchema>
 export type IdentityView = z.infer<typeof IdentityViewSchema>
+export type ScopeRole = z.infer<typeof ScopeRoleSchema>
 export type RoleBindingView = z.infer<typeof RoleBindingViewSchema>
 export type AccessReviewItem = z.infer<typeof AccessReviewItemSchema>
 export type AccessReview = z.infer<typeof AccessReviewSchema>

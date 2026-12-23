@@ -2,14 +2,15 @@ import { type IHrefCommand, isAppPath, useRegisterCommands } from '@exponetdb/ui
 import { type ReactNode, useMemo } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { SCHEMA_KINDS } from '../../lib/navigation/links.ts'
-import { TARGET_NAV, targetHref } from '../../shell/navigation.ts'
+import { TARGET_NAV, TARGET_SHORTCUTS, targetHref } from '../../shell/navigation.ts'
 import type { TargetRoute } from './params.ts'
 
 /**
  * The commands that open a section of the target the person is on: "Go to
  * schema", "Go to migrations", and so on for every section of `TARGET_NAV`
  * (the pages that wait for Wave 9 included: they open on their named "not
- * available yet" state, and the command says so), the schema kinds ("Schema:
+ * available yet" state, and the command says so), most with a `D` sequence
+ * (`TARGET_SHORTCUTS`), the schema kinds ("Schema:
  * tables"), and the two ways into the SQL page, "Query the database" and
  * "Draft a change" (`?mode=query` and `?mode=draft`, which the page opens its
  * mode from). They are listed under the target's path and exist for as long
@@ -31,11 +32,13 @@ export function buildSectionCommands(target: TargetRoute): readonly IHrefCommand
     if (isAppPath(href)) commands.push({ ...command, href })
   }
   for (const item of TARGET_NAV) {
+    const shortcut = TARGET_SHORTCUTS[item.id]
     add(
       {
         id: `target.section.${item.id}`,
         name: t('target.command.goTo', { section: inSentence(item.label) }),
         keywords: [item.label, item.id, 'database', 'target'],
+        ...(shortcut === undefined ? {} : { shortcut }),
         ...(item.wave === undefined
           ? {}
           : {

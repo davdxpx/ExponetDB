@@ -104,10 +104,11 @@ export function EventRow({
         className,
       )}
     >
-      <span className="w-full shrink-0 text-foreground-lighter sm:w-48">
+      <span className="w-full shrink-0 text-foreground-lighter sm:w-60">
         <ObservedTime observedAt={occurredAt} withDate now={now} />
       </span>
-      <span className="min-w-0 flex-1">
+      {/* A line of its own on a phone: beside the outcome and the links it had a letter's width. */}
+      <span className="w-full min-w-0 sm:w-auto sm:flex-1">
         <UntrustedName name={actor} label="actor" />
         {client !== undefined && (
           <>
@@ -115,7 +116,7 @@ export function EventRow({
             <UntrustedName name={client} unverified label="client name" />
           </>
         )}{' '}
-        <code className="font-mono break-all text-foreground">{action}</code>
+        <code className="font-mono wrap-anywhere text-foreground">{action}</code>
         {subject !== undefined && (
           <>
             {' on '}

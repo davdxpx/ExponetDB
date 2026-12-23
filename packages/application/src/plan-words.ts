@@ -1879,9 +1879,22 @@ export const PLAN_WORDS: Readonly<Record<string, KindWords>> = {
     wayBack: opposite('Remove the role again. What the person did until then stays.'),
   },
   'access.role_binding.delete': {
-    risks: () => [
-      warning('The person loses this access at once. Work they have started may stop.'),
-    ],
+    risks: ({ analysis }) => {
+      // Listed by the plan of somebody who could give roles there (authorization.md §3.4).
+      const given = isJsonArray(analysis['rolesGiven']) ? analysis['rolesGiven'].length : 0
+      const count = analysis['moreRolesGiven'] === true ? `more than ${given}` : String(given)
+      return [
+        warning('The person loses this access at once. Work they have started may stop.'),
+        ...(given === 0
+          ? []
+          : [
+              warning(
+                'Roles they gave to other people there stay: {rolesGiven}. Remove those one by one if they should end too.',
+                fact('rolesGiven', 'Roles that stay', count, false),
+              ),
+            ]),
+      ]
+    },
     wayBack: opposite('Give the role again.'),
   },
   'access.policy_settings.update': {
