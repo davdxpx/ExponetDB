@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentlog"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/clock"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
@@ -397,7 +398,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		if err != nil {
 			a.note(err)
-			a.log.Warn("session ended", "error", err.Error())
+			a.log.Warn(agentlog.SessionEnded, "error", err.Error())
 		}
 		if time.Since(started) > time.Minute {
 			backoff = time.Second
@@ -422,6 +423,8 @@ func (a *Agent) session(ctx context.Context) error {
 	if err := a.hello(ctx); err != nil {
 		return err
 	}
+	// The setup of a host waits for this line (internal/hostsetup).
+	a.log.Info(agentlog.Connected)
 	a.deliverBuffered(ctx)
 	sctx, stop := context.WithCancel(ctx)
 	defer stop()
