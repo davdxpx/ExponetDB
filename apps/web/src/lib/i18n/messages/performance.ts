@@ -195,6 +195,7 @@ export const performanceMessages = {
   'wave9.history.links.activity': 'Connections and locks',
   'wave9.history.links.growth': 'Growth',
   'wave9.history.links.roles': 'Limits per role',
+  'wave9.history.links.observing': 'Cost of observing',
   'wave9.history.range.90d': '90 days',
   'wave9.history.gap.failed': 'The database could not be read',
   'wave9.history.nothing': 'Nothing was measured in this range.',
@@ -378,4 +379,57 @@ export const performanceMessages = {
   'wave9.roles.idle.15min': 'After 15 minutes',
   'wave9.roles.idle.1h': 'After 1 hour',
   'wave9.roles.idle.reset': 'Remove what is stored for the role',
+  'wave9.cost.description': 'How much work ExponetDB causes in this database by observing it.',
+  'wave9.cost.title': 'Cost of observing',
+  'wave9.cost.what': 'Cost of observing',
+  'wave9.cost.light': 'Observing is light',
+  'wave9.cost.light.body':
+    'On average since the counters began, statements and connections take less than one percent of the time of one processor. The samples of the last 24 hours show nothing else.',
+  'wave9.cost.noticeable': 'Observing is noticeable',
+  'wave9.cost.reason.time':
+    'Statements and connections together take one percent of the time of one processor or more.',
+  'wave9.cost.reason.slow':
+    'A read marked as slow repeatedly took 2.5 seconds or longer, the schema 30 seconds. The network or a connection pooler can be the cause as well.',
+  'wave9.cost.notMeasured': 'Not measured by PostgreSQL yet',
+  'wave9.cost.notMeasured.extension':
+    'The extension pg_stat_statements is not in use in this database, so PostgreSQL does not count the work. The times below are what ExponetDB measured itself. No read was slow repeatedly.',
+  'wave9.cost.notMeasured.outdated':
+    'This database has an older version of pg_stat_statements. ALTER EXTENSION pg_stat_statements UPDATE brings it up to date. The times below are what ExponetDB measured itself. No read was slow repeatedly.',
+  'wave9.cost.notMeasured.permission':
+    'The observer role may not read the statistics of all roles (pg_read_all_stats). The times below are what ExponetDB measured itself. No read was slow repeatedly.',
+  'wave9.cost.notMeasured.young':
+    'PostgreSQL began to count less than an hour ago. That is too short to judge, and the shares below are from this short time.',
+  'wave9.cost.notMeasured.recent':
+    'The statement samples of the last 24 hours cover less than an hour. That is too short to judge.',
+  'wave9.cost.figure.day': 'Statements in the last 24 hours',
+  'wave9.cost.figure.atLeast': 'At least {time}',
+  'wave9.cost.figure.unknown': 'Not known',
+  'wave9.cost.figure.processor': 'Statements, share of one processor',
+  'wave9.cost.figure.since': 'Average since the counters began',
+  'wave9.cost.figure.all': 'Statements, share of all roles',
+  'wave9.cost.figure.connections': 'Connections for the reads below',
+  'wave9.cost.since': 'The counters of PostgreSQL began',
+  'wave9.cost.dropped':
+    'It has dropped rare statements since, so its count is not complete and the share of one processor can be higher.',
+  'wave9.cost.figure.covered': '{share} of the {time} that samples cover',
+  'wave9.cost.figure.about': 'About {time} of work',
+  'wave9.cost.percent': '{percent} %',
+  'wave9.cost.percent.tiny': 'Under 0.01 %',
+  'wave9.cost.reads': 'What ExponetDB read by itself in the last 24 hours, and advisor runs',
+  'wave9.cost.reads.none': 'Nothing was read in the last 24 hours.',
+  'wave9.cost.reads.note':
+    'Measured by ExponetDB, so the network is in these times. For the health check only its test queries are timed. PostgreSQL does not count the work of opening a connection, so it is estimated with 12 ms each and spread over the time in which health checks ran.',
+  'wave9.cost.column.read': 'Read',
+  'wave9.cost.column.runs': 'Runs',
+  'wave9.cost.column.connections': 'Connections',
+  'wave9.cost.column.typical': 'Typical',
+  'wave9.cost.column.longest': 'Longest',
+  'wave9.cost.column.total': 'Together',
+  'wave9.cost.slow': 'Slow',
+  'wave9.cost.read.health': 'Health check',
+  'wave9.cost.read.statements': 'Statements',
+  'wave9.cost.read.activity': 'Connections and locks',
+  'wave9.cost.read.storage': 'Sizes and vacuum runs',
+  'wave9.cost.read.schema': 'Schema',
+  'wave9.cost.read.advisors': 'Advisors',
 } as const

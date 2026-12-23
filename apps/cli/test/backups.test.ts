@@ -1361,6 +1361,82 @@ describe('diagnostics', () => {
     expect(out.stdout.match(/Proposal for/g)).toHaveLength(1)
   })
 
+  it('shows what observing costs, and never a zero for what is not known', async () => {
+    const cost = {
+      targetId: TGT,
+      window: { from: T, to: T },
+      verdict: 'noticeable',
+      reasons: ['database_time', 'slow_sampler'],
+      samplers: [
+        {
+          name: 'health',
+          runs: 5760,
+          connections: 11520,
+          typicalMs: null,
+          longestMs: null,
+          totalMs: 0,
+          slow: false,
+        },
+        {
+          name: 'storage',
+          runs: 4,
+          connections: 4,
+          typicalMs: 2600,
+          longestMs: 4100,
+          totalMs: 9000,
+          slow: true,
+        },
+      ],
+      connectionMs: 138_288,
+      database: {
+        state: 'measured',
+        since: T,
+        elapsedMs: 86_400_000,
+        calls: 70_000,
+        executionMs: 1_728_000,
+        blocksRead: 12,
+        blocksHit: 34,
+        allExecutionMs: 3_456_000,
+        atLeast: true,
+      },
+      recent: { executionMs: 864_000, coveredMs: 86_400_000 },
+      source: 'live',
+      observedAt: T,
+    }
+    on('GET', `/targets/${TGT}/observation-cost`, ok('getObservationCost', cost))
+    const out = await cli(['diagnose', 'observation-cost', TGT])
+    expect(out.code, out.stderr).toBe(0)
+    for (const text of [
+      'noticeable, database time, slow sampler',
+      'at least 1728000 ms in 70000 calls',
+      '2.000 percent',
+      '50.000 percent',
+      'about 138288 ms in 24 hours (estimate)',
+      'at least 864000 ms, 1.000 percent of one processor, samples cover 24.0 hours',
+      'storage',
+    ]) {
+      expect(out.stdout).toContain(text)
+    }
+    expect(out.stdout).toMatch(/health +5760 +11520 +- +- +- +no/)
+    on(
+      'GET',
+      `/targets/${TGT}/observation-cost`,
+      ok('getObservationCost', {
+        ...cost,
+        verdict: 'not_measured',
+        reasons: [],
+        samplers: [],
+        database: { state: 'extension_missing' },
+        recent: null,
+      }),
+    )
+    const none = await cli(['diagnose', 'observation-cost', TGT])
+    expect(none.stdout).toContain('not measured')
+    expect(none.stdout).toContain('extension missing')
+    expect(none.stdout).toContain('samples cover less than an hour')
+    expect(none.stdout).not.toContain('percent')
+  })
+
   it('shows growth, unused indexes and one table day by day', async () => {
     const sampling = {
       state: 'active',

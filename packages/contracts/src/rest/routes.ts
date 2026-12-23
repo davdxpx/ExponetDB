@@ -255,6 +255,7 @@ import {
   MigrationStreamSchema,
   NodeSchema,
   NodeStatusSchema,
+  ObservationCostSchema,
   OperationReadSchema,
   OperationSchema,
   OperationStateSchema,
@@ -1124,6 +1125,17 @@ export const ROUTES = [
     pathParams: targetParams,
     response: { status: 200, schema: RoleLimitsSchema },
     errors: [...LIVE_TARGET_ERRORS, 'CAPABILITY_UNAVAILABLE'],
+  },
+  {
+    operationId: 'getObservationCost',
+    method: 'get',
+    path: '/targets/{target}/observation-cost',
+    summary:
+      "What ExponetDB's own reading costs the database: the time of every sampler, and what PostgreSQL counted for the observer role.",
+    action: 'query_stats.list',
+    pathParams: targetParams,
+    response: { status: 200, schema: ObservationCostSchema },
+    errors: LIVE_TARGET_ERRORS,
   },
   {
     operationId: 'getStorageHistory',

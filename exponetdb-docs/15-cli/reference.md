@@ -159,6 +159,7 @@ exit codes are in [`README.md`](./README.md).
 | [`diagnose query-advice`](#diagnose-query-advice) | remote | read | Proposals for one statement with their evidence, price and way back, or why there is none. |
 | [`diagnose activity-history`](#diagnose-activity-history) | remote | read | Connections, lock waits and long transactions over time, and who holds the connections. |
 | [`diagnose role-limits`](#diagnose-role-limits) | remote | read | The connection limit and the time limits of each role, what it used, and proposals. |
+| [`diagnose observation-cost`](#diagnose-observation-cost) | remote | read | What ExponetDB’s own reading costs the database, and whether that is light. |
 | [`diagnose storage-history`](#diagnose-storage-history) | remote | read | Growth of the database and its tables, vacuum runs, and the indexes nobody used. |
 | [`diagnose table-history`](#diagnose-table-history) | remote | read | One table day by day: size, rows, scans and vacuum runs. |
 | [`diagnose table-stats`](#diagnose-table-stats) | remote | read | Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target. |
@@ -2887,6 +2888,22 @@ exponetdb diagnose role-limits <target>
 ```
 
 Runs: against the server; effect: read; action: `pg_role.list`; scopes: `diagnostics.read`; output: `RoleLimits`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+
+### diagnose observation-cost
+
+What ExponetDB’s own reading costs the database, and whether that is light.
+
+DATABASE is what PostgreSQL counted for the observer role (pg_stat_statements), statements only. The table is measured by ExponetDB over the last 24 hours, so the network is in it.
+
+```text
+exponetdb diagnose observation-cost <target>
+```
+
+Runs: against the server; effect: read; action: `query_stats.list`; scopes: `diagnostics.read`; output: `ObservationCost`.
 
 | Argument or flag | Meaning |
 |---|---|
