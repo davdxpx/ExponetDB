@@ -254,6 +254,7 @@ export function nodeFixture(over: Partial<NodeStatus> = {}): NodeStatus {
       loadAverage1m: 0.42,
       memoryUsedBytes: Math.round(3.1 * 1024 ** 3),
       diskUsedPercent: 61,
+      diskInodesUsedPercent: 4,
     },
     nodeCertificateExpiresAt: null,
     source: 'agent_reported',

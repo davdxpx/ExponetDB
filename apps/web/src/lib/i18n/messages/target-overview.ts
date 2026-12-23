@@ -275,7 +275,10 @@ export const targetOverviewMessages = {
   'overview.host.noNode': 'Not reported. No node agent is bound to this cluster.',
   'overview.host.badNode': 'Not reported. The node of this cluster could not be identified.',
   'overview.host.notReported': 'Not reported. The node agent has sent no host values.',
-  'overview.host.value': 'Load {load} (1 min), {memory} of memory used, {disk} % of the disk used',
+  'overview.host.value':
+    'Load (1 min): {load}. Memory used: {memory}. Fullest disk by space: {disk}, by inodes: {inodes}.',
+  'overview.host.value.percent': '{count} %',
+  'overview.host.value.none': 'not reported',
   'overview.host.diskCondition': 'Server condition for the disk: {severity}.',
   'overview.host.reported': 'Reported by the node agent',
   'overview.host.checked': 'Node status read',

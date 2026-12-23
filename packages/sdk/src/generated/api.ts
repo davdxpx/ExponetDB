@@ -2516,13 +2516,17 @@ export type NodeStatus = {
     readonly clusterId: string | null
     readonly localName: string
     readonly pendingRestart: boolean
+    readonly restart?: string
     readonly running: boolean
     readonly serverCertificateExpiresAt: string | null
+    readonly serviceState?: string
   }>
   readonly host: ({
+    readonly diskInodesUsedPercent?: number | null
     readonly diskUsedPercent: number
     readonly loadAverage1m: number
     readonly memoryUsedBytes: number
+    readonly notReported?: readonly string[]
   }) | null
   readonly id: string
   readonly lastHeartbeatAt: string | null

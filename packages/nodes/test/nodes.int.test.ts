@@ -425,47 +425,132 @@ describe('node agent control plane (control-plane.md)', () => {
       )
     })
 
-    // Before any heartbeat the view comes from the hello: the node's own report of what runs.
-    const afterHello = await getNode(serve, enrolled.nodeId)
-    expect(afterHello?.clusters).toEqual([
-      expect.objectContaining({ clusterId, localName: '17/exdbnode', running: true }),
-      expect.objectContaining({ clusterId: null, localName: '17/other', running: true }),
-    ])
+    const beat = (
+      clusters: readonly object[],
+      mounts: readonly object[] = [],
+      memoryUsedBytes = 1,
+    ) =>
+      gateway.heartbeat(
+        presented,
+        HeartbeatRequestSchema.parse({
+          nodeId: enrolled.nodeId,
+          sentAt: new Date().toISOString(),
+          host: { cpuPercent: 1, memoryUsedBytes, load1: 0, load5: 0, load15: 0, mounts },
+          clusters,
+          nodeCertificateExpiresAt: enrolled.certificateExpiresAt,
+          clockSkewMs: 0,
+          inFlightJobs: [],
+          agent: { queueSize: 0, bufferedResults: 0, lastErrors: [] },
+        }),
+      )
+    const reported = (serviceState: string, over: object = {}) => ({
+      localName: '17/exdbnode',
+      serviceState,
+      pendingRestart: false,
+      walDirectoryBytes: 0,
+      archiver: { failedCount: 0, lastArchivedAt: null, lastFailedAt: null },
+      serverCertificateExpiresAt: null,
+      ...over,
+    })
+    const view = async () => {
+      const read = await getNode(serve, enrolled.nodeId)
+      expect(read?.clusters.map((c) => [c.clusterId, c.localName])).toEqual([
+        [clusterId, '17/exdbnode'],
+        [null, '17/other'],
+      ])
+      // The heartbeat never lists the second one: it is not known, whatever the hello said.
+      expect(read?.clusters[1]).toMatchObject({ serviceState: 'not_known', restart: 'not_known' })
+      return read
+    }
+    const first = async () => (await view())?.clusters[0]
 
-    // The heartbeat's per-cluster state refines it: service state, pending restart, certificate.
-    await gateway.heartbeat(
-      presented,
-      HeartbeatRequestSchema.parse({
-        nodeId: enrolled.nodeId,
-        sentAt: new Date().toISOString(),
-        host: { cpuPercent: 1, memoryUsedBytes: 1, load1: 0, load5: 0, load15: 0, mounts: [] },
-        clusters: [
-          {
-            localName: '17/exdbnode',
-            serviceState: 'stopped',
-            pendingRestart: true,
-            walDirectoryBytes: 0,
-            archiver: { failedCount: 0, lastArchivedAt: null, lastFailedAt: null },
-            serverCertificateExpiresAt: '2027-01-01T00:00:00.000Z',
-          },
-        ],
-        nodeCertificateExpiresAt: enrolled.certificateExpiresAt,
-        clockSkewMs: 0,
-        inFlightJobs: [],
-        agent: { queueSize: 0, bufferedResults: 0, lastErrors: [] },
-      }),
+    // Before any heartbeat, and with an agent that lists no cluster in it: not known.
+    expect(await first()).toMatchObject({ serviceState: 'not_known', restart: 'not_known' })
+    await beat([])
+    expect(await first()).toMatchObject({ serviceState: 'not_known', restart: 'not_known' })
+
+    // An agent that reports says what is true now, whatever ran when it connected.
+    await beat([reported('running', { pendingRestart: true, walDirectoryBytes: 16_777_216 })])
+    expect(await first()).toMatchObject({ serviceState: 'running', restart: 'pending' })
+    await beat([reported('running')])
+    expect(await first()).toMatchObject({ serviceState: 'running', restart: 'not_known' })
+    await beat([reported('running', { walDirectoryBytes: 16_777_216 })])
+    expect(await first()).toMatchObject({ serviceState: 'running', restart: 'none' })
+    await beat([reported('stopped', { serverCertificateExpiresAt: '2027-01-01T00:00:00.000Z' })])
+    expect(await first()).toEqual({
+      clusterId,
+      localName: '17/exdbnode',
+      running: false,
+      serviceState: 'stopped',
+      pendingRestart: false,
+      restart: 'not_known',
+      serverCertificateExpiresAt: '2027-01-01T00:00:00.000Z',
+    })
+    await beat([reported('failed')])
+    expect(await first()).toMatchObject({ serviceState: 'stopped' })
+    for (const state of ['unknown', 'starting', 'stopping']) {
+      await beat([reported(state)])
+      expect(await first()).toMatchObject({ serviceState: 'not_known', restart: 'not_known' })
+    }
+
+    // What the host did not report is not zero; free bytes do not hide missing inodes.
+    expect((await view())?.host).toEqual({
+      loadAverage1m: 0,
+      memoryUsedBytes: 1,
+      diskUsedPercent: 0,
+      diskInodesUsedPercent: null,
+      notReported: ['disk'],
+    })
+    await beat(
+      [reported('running', { walDirectoryBytes: 16_777_216 })],
+      [
+        { path: '/', usedBytes: 899, totalBytes: 1000, inodesUsedPercent: 3 },
+        { path: '/srv', usedBytes: 10, totalBytes: 1000, inodesUsedPercent: 99.96 },
+      ],
     )
-    const afterBeat = await getNode(serve, enrolled.nodeId)
-    expect(afterBeat?.clusters).toEqual([
-      {
-        clusterId,
-        localName: '17/exdbnode',
-        running: false,
-        pendingRestart: true,
-        serverCertificateExpiresAt: '2027-01-01T00:00:00.000Z',
-      },
-      expect.objectContaining({ clusterId: null, localName: '17/other', running: true }),
-    ])
+    expect((await view())?.host).toMatchObject({
+      diskUsedPercent: 89.9,
+      diskInodesUsedPercent: 99.9,
+      notReported: [],
+    })
+    // The agent sends 0 for memory and inodes it could not read.
+    await beat(
+      [reported('running', { walDirectoryBytes: 16_777_216 })],
+      [{ path: '/', usedBytes: 0, totalBytes: 1000, inodesUsedPercent: 0 }],
+      0,
+    )
+    expect((await view())?.host).toEqual({
+      loadAverage1m: 0,
+      memoryUsedBytes: 0,
+      diskUsedPercent: 0,
+      diskInodesUsedPercent: null,
+      notReported: ['memory'],
+    })
+    expect(await first()).toMatchObject({ serviceState: 'running' })
+
+    // Nothing about now from an agent that is silent, or that is no longer heard.
+    const put = (assignment: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query("SET LOCAL session_replication_role = 'replica'")
+        await c.query(`UPDATE nodes.nodes SET ${assignment} WHERE node_id = $1`, [enrolled.nodeId])
+        await c.query('COMMIT')
+      })
+    for (const [assignment, serviceState] of [
+      [`last_heartbeat_at = now() - interval '61 seconds'`, 'not_known'],
+      [`state = 'pending_binding', bind_proof = repeat('A', 43)`, 'not_known'],
+      [`last_heartbeat_at = now()`, 'running'],
+      [`state = 'active', bind_proof = NULL`, 'running'],
+      [`state = 'binding_failed'`, 'not_known'],
+      [`state = 'decommissioned'`, 'not_known'],
+      [`state = 'revoked'`, 'not_known'],
+    ] as const) {
+      await put(assignment)
+      expect(await first(), assignment).toMatchObject({
+        serviceState,
+        restart: serviceState === 'running' ? 'none' : 'not_known',
+      })
+    }
   })
 
   it('bounds the gateway: no completion before binding, one undecidable binding holds up no other, one long poll per node, no U+0000', async () => {

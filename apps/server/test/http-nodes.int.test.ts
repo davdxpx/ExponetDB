@@ -30,6 +30,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { composeAccess, workerKinds } from '../src/composition/access.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
+import { matchesReleasedCli } from './fixtures/cli-0.6.0-node-status.ts'
 
 /**
  * Wave 5 node routes over HTTP (control-plane.md §4, §7): a person plans
@@ -427,7 +428,16 @@ describe('node routes over REST', () => {
           { name: 'agent.diagnostics', major: 1 },
           { name: 'agent.diagnostics', major: 2 },
         ],
-        clusters: [],
+        clusters: [
+          {
+            localName: '17/main',
+            port: 5432,
+            version: '17.11',
+            systemIdentifier: '7701448509665702082',
+            dataDirectory: '/var/lib/postgresql/17/main',
+            running: true,
+          },
+        ],
         host: {
           hostname: 'db-host-01',
           os: 'ubuntu 24.04',
@@ -463,8 +473,17 @@ describe('node routes over REST', () => {
       source: 'agent_reported',
       clockSkewMs: 12,
       capabilities: [{ name: 'agent.diagnostics', major: 2 }],
-      host: { loadAverage1m: 0.5, memoryUsedBytes: 1024, diskUsedPercent: 25 },
+      host: {
+        loadAverage1m: 0.5,
+        memoryUsedBytes: 1024,
+        diskUsedPercent: 25,
+        diskInodesUsedPercent: 1,
+        notReported: [],
+      },
+      clusters: [{ localName: '17/main', serviceState: 'not_known', restart: 'not_known' }],
     })
+    // Every released CLI still reads the answer: the new members are unknown keys to it.
+    expect(matchesReleasedCli(active.body)).toBe(true)
 
     // A grant restricted to a tier sees the nodes whose server it covers, never a refusal of
     // the whole list (authorization.md §1, Wave 7); this server hosts no target, so its tier is
@@ -518,7 +537,7 @@ describe('node routes over REST', () => {
       impact: {
         waitingJobs: 0,
         runningJobs: 0,
-        servedClusters: 0,
+        servedClusters: 1,
         openOperations: 0,
         activePlans: expect.any(Number),
       },

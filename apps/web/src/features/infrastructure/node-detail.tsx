@@ -229,9 +229,16 @@ function NodeStatusView({
               node.host === null
                 ? t('infra.node.host.none')
                 : t('infra.node.host.value', {
-                    load: node.host.loadAverage1m.toFixed(2),
-                    memory: (node.host.memoryUsedBytes / 1024 ** 3).toFixed(1),
-                    disk: node.host.diskUsedPercent.toFixed(0),
+                    load: missing(node, 'load')
+                      ? t('infra.value.notKnown')
+                      : node.host.loadAverage1m.toFixed(2),
+                    memory: missing(node, 'memory')
+                      ? t('infra.value.notKnown')
+                      : t('infra.node.host.gib', {
+                          count: (node.host.memoryUsedBytes / 1024 ** 3).toFixed(1),
+                        }),
+                    disk: percent(missing(node, 'disk') ? null : node.host.diskUsedPercent),
+                    inodes: percent(node.host.diskInodesUsedPercent ?? null),
                   }),
           },
           {
@@ -292,10 +299,16 @@ function NodeStatusView({
                   />
                 )}
                 <span className="text-xs">
-                  {cluster.running
+                  {cluster.serviceState === 'running'
                     ? t('infra.node.clusters.running')
-                    : t('infra.node.clusters.stopped')}
-                  {cluster.pendingRestart ? ` · ${t('infra.node.clusters.pendingRestart')}` : ''}
+                    : cluster.serviceState === 'stopped'
+                      ? t('infra.node.clusters.stopped')
+                      : t('infra.node.clusters.notKnown')}
+                  {cluster.restart === 'pending'
+                    ? ` · ${t('infra.node.clusters.pendingRestart')}`
+                    : cluster.serviceState === 'running' && cluster.restart !== 'none'
+                      ? ` · ${t('infra.node.clusters.restartNotKnown')}`
+                      : ''}
                 </span>
                 {cluster.serverCertificateExpiresAt === null ? null : (
                   <Expiry notAfter={cluster.serverCertificateExpiresAt} />
@@ -307,6 +320,17 @@ function NodeStatusView({
       </div>
     </div>
   )
+}
+
+/** Whether the agent did not report a host value: its number is then no measurement. */
+function missing(node: NodeStatus, value: string): boolean {
+  return node.host?.notReported?.includes(value) === true
+}
+
+function percent(value: number | null): string {
+  return value === null
+    ? t('infra.value.notKnown')
+    : t('infra.node.host.percent', { count: Math.floor(value) })
 }
 
 function JobTime({

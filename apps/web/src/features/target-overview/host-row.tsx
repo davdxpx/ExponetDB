@@ -96,6 +96,13 @@ function HostNode(props: {
   )
 }
 
+/** Rounded down, so that a value just below a limit does not read as having reached it. */
+function percent(value: number | null): string {
+  return value === null
+    ? t('overview.host.value.none')
+    : t('overview.host.value.percent', { count: Math.floor(value) })
+}
+
 function HostFacts(props: {
   readonly node: Node
   readonly disk: HealthCondition['severity'] | undefined
@@ -103,6 +110,7 @@ function HostFacts(props: {
   const { node } = props
   const source = readSourceOf(node.source)
   const host = node.host
+  const missing = (value: string) => host?.notReported?.includes(value) === true
   return (
     <span className="flex flex-col gap-1" data-slot="host" data-node-state={node.state}>
       {host === null ? (
@@ -110,9 +118,12 @@ function HostFacts(props: {
       ) : (
         <span data-slot="host-values">
           {t('overview.host.value', {
-            load: host.loadAverage1m.toFixed(2),
-            memory: formatBytes(host.memoryUsedBytes),
-            disk: host.diskUsedPercent.toFixed(0),
+            load: missing('load') ? t('overview.host.value.none') : host.loadAverage1m.toFixed(2),
+            memory: missing('memory')
+              ? t('overview.host.value.none')
+              : formatBytes(host.memoryUsedBytes),
+            disk: percent(missing('disk') ? null : host.diskUsedPercent),
+            inodes: percent(host.diskInodesUsedPercent ?? null),
           })}
           {props.disk === undefined ? null : (
             <span className="text-foreground-light" data-slot="host-disk-condition">

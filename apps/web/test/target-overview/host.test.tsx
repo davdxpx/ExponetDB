@@ -57,7 +57,7 @@ describe('the host row of an agent-managed placement', () => {
     const row = await host()
     await waitFor(() =>
       expect(row).toHaveTextContent(
-        'Load 0.42 (1 min), 3.1 GiB of memory used, 61 % of the disk used',
+        'Load (1 min): 0.42. Memory used: 3.1 GiB. Fullest disk by space: 61 %, by inodes: 4 %.',
       ),
     )
     expect(row).toHaveTextContent('Reported by agent')
@@ -147,7 +147,7 @@ describe('the host row of an agent-managed placement', () => {
     mountApp(OVERVIEW, world)
     const row = await host()
     await waitFor(() => expect(row).toHaveTextContent('Showing an earlier read of host values'))
-    expect(row).toHaveTextContent('Load 0.42')
+    expect(row).toHaveTextContent('Load (1 min): 0.42')
     expect(within(row).getByRole('button', { name: /Refresh/ })).toBeInTheDocument()
     expect(row).toHaveTextContent(/Reported by the node agent (29|30) min ago/)
   })
@@ -185,7 +185,30 @@ describe('the host row of an agent-managed placement', () => {
     mountApp(OVERVIEW, world)
     const row = await host()
     await waitFor(() => expect(row).toHaveTextContent('Node state: offline.'))
-    expect(row).toHaveTextContent('Load 0.42')
+    expect(row).toHaveTextContent('Load (1 min): 0.42')
+  })
+
+  it('says of each value that the agent did not report it, and shows no zero in its place', async () => {
+    const world = agentWorld()
+    world.nodes.set(
+      NODE_ID,
+      nodeFixture({
+        host: {
+          loadAverage1m: 0,
+          memoryUsedBytes: 0,
+          diskUsedPercent: 0,
+          diskInodesUsedPercent: 100,
+          notReported: ['load', 'memory', 'disk'],
+        },
+      }),
+    )
+    mountApp(OVERVIEW, world)
+    const row = await host()
+    await waitFor(() =>
+      expect(row).toHaveTextContent(
+        'Load (1 min): not reported. Memory used: not reported. Fullest disk by space: not reported, by inodes: 100 %.',
+      ),
+    )
   })
 
   it('shows the severity the server gave the disk and judges no percentage itself', async () => {
@@ -196,7 +219,9 @@ describe('the host row of an agent-managed placement', () => {
     )
     mountApp(OVERVIEW, world)
     const quiet = await host()
-    await waitFor(() => expect(quiet).toHaveTextContent('99 % of the disk used'))
+    await waitFor(() =>
+      expect(quiet).toHaveTextContent('Fullest disk by space: 99 %, by inodes: not reported.'),
+    )
     // 99 % with no condition from the server: no word of judgement.
     expect(quiet).not.toHaveTextContent('Server condition')
     cleanup()
@@ -240,13 +265,13 @@ describe('the host row of an agent-managed placement', () => {
     await waitFor(() => expect(row).toHaveTextContent('Loading host values'))
     expect(row).not.toHaveTextContent('Load 0')
     release()
-    await waitFor(() => expect(row).toHaveTextContent('Load 0.42'))
+    await waitFor(() => expect(row).toHaveTextContent('Load (1 min): 0.42'))
   })
 
   it('has no accessibility violations in its states', async () => {
     mountApp(OVERVIEW, agentWorld())
     const row = await host()
-    await waitFor(() => expect(row).toHaveTextContent('Load 0.42'))
+    await waitFor(() => expect(row).toHaveTextContent('Load (1 min): 0.42'))
     expect(await axeViolations(document.body)).toEqual([])
     cleanup()
     const failed = agentWorld()
