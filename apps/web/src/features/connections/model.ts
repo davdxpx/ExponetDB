@@ -223,7 +223,7 @@ export interface BlockingTree {
 /**
  * The blocking tree of a lock graph. A root is a process that blocks others
  * and waits for nothing. A waiting process is shown once, under the first
- * process that blocks it (in pid order) and names the others; a cycle of
+ * blocker the walk from the roots reaches it by, and names the others; a cycle of
  * waits has no root and is returned apart, never silently dropped. Pure
  * graph logic over the integers the server reports.
  */
@@ -248,9 +248,8 @@ export function buildBlockingTree(waits: readonly LockWait[]): BlockingTree {
       children.push(place(child, pid))
     }
     const blockers = wait === undefined ? [] : [...wait.blockingPids].sort((a, b) => a - b)
-    // The first node of a cycle has no parent: the blocker it is named with is its lowest one.
-    const shownUnder = parent ?? blockers[0]
-    return { pid, wait, children, alsoBlockedBy: blockers.filter((b) => b !== shownUnder) }
+    // The first node of a cycle is shown under none of its blockers, so all of them are named.
+    return { pid, wait, children, alsoBlockedBy: blockers.filter((b) => b !== parent) }
   }
   const rootPids = [...childrenOf.keys()].filter((pid) => !waitOf.has(pid)).sort((a, b) => a - b)
   const roots = rootPids.map((pid) => place(pid))

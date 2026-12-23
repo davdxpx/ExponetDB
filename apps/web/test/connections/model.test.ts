@@ -139,6 +139,8 @@ describe('buildBlockingTree', () => {
     expect(tree.roots).toEqual([])
     expect(tree.cycles.map((c) => c.pid)).toEqual([1])
     expect(tree.cycles[0]?.children.map((c) => c.pid)).toEqual([2])
+    // The first of them is shown under nobody: it names everything that blocks it.
+    expect(tree.cycles[0]?.alsoBlockedBy).toEqual([2])
   })
 
   it('keeps a self-wait visible', () => {
