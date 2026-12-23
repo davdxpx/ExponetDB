@@ -199,6 +199,8 @@ const myGrants = listCommand({
   action: 'me.breakglass.list',
   scopes: ACTIVATE,
   output: 'BreakGlassGrantList',
+  // Those `--mine` takes: the next page repeats them.
+  flags: (allGrants.flags ?? []).filter((f) => f.name === 'state' || f.name === 'mine'),
   title: 'your break-glass grants',
   operation: 'listMyBreakGlassGrants',
   noun: 'grant',

@@ -83,9 +83,10 @@ const MAX_ATTEMPTS = 3
 
 function url<Id extends OperationId>(base: string, id: Id, input: Input<Id>): string {
   const op = OPERATIONS[id]
-  const params = (input.params ?? {}) as Readonly<Record<string, string>>
+  const params = (input.params ?? {}) as Readonly<Record<string, unknown>>
   const path = op.path.replace(/\{([A-Za-z]+)\}/g, (_m, name: string) => {
-    const value = params[name]
+    const given = params[name]
+    const value = Number.isSafeInteger(given) ? String(given) : given
     if (typeof value !== 'string' || value.length === 0) {
       throw new TypeError(`missing path parameter ${name}`)
     }

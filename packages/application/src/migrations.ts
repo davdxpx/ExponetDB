@@ -12,6 +12,10 @@ import type {
   MigrationDetail,
   MigrationLintRequest,
   MigrationLintResult,
+  MigrationNumberReleaseResult,
+  MigrationNumberReservation,
+  MigrationNumberReserveRequest,
+  MigrationNumberReserveResult,
   MigrationPlanRequest,
   MigrationStatus,
   MigrationStream,
@@ -21,8 +25,9 @@ import type {
   PlanView,
   ScratchCheck,
 } from '@exponetdb/contracts'
-import { EXDB_HASHED_LOCK_NAMESPACE } from '@exponetdb/control-store'
+import { EXDB_HASHED_LOCK_NAMESPACE, type Tx } from '@exponetdb/control-store'
 import { namedMigrationIds, recordMigrationFinding } from '@exponetdb/diagnostics'
+import { newUlid } from '@exponetdb/kernel'
 import {
   bundleFile,
   bundleView,
@@ -36,6 +41,7 @@ import {
   type LedgerReconcileRequest,
   lintProject,
   migrationDetail,
+  migrationNumbers,
   migrationStatus,
   planBaseline,
   planImportAnalysis,
@@ -47,6 +53,8 @@ import {
   planMigrationVerify,
   projectStream,
   refuseOversizedLegacyFiles,
+  releaseNumber,
+  reserveNumber,
   scratchCheck,
   sourceFindingList,
 } from '@exponetdb/migrations-engine'
@@ -773,6 +781,106 @@ export class MigrationUseCases {
       }
       return result as unknown as BundleDiscardResult
     })
+  }
+
+  /**
+   * `migration.number.reserve`: the next number of a project's migrations with the migration id
+   * its bundle must have, given out once. The same migration id gets the same number again, so a
+   * retry after a lost answer changes nothing and writes no event.
+   */
+  async reserveNumber(
+    caller: CallerLike,
+    projectId: string,
+    request: MigrationNumberReserveRequest,
+  ): Promise<MigrationNumberReserveResult> {
+    await this.#project('migration.number.reserve', caller, projectId)
+    return this.#h.store.transaction('application.migrations.reserve_number', async (tx) => {
+      const result = await reserveNumber(tx, {
+        projectId,
+        name: request.name,
+        migrationId: request.migrationId,
+        newMigrationId: () => newUlid(this.#h.clock.nowMs()),
+        after: request.after,
+        note: request.note ?? null,
+        identityId: this.#h.identityOf(caller),
+      })
+      if (result.status === 'reserved') {
+        await this.#numberEvent(tx, caller, projectId, 'reserved', result.reservation)
+      }
+      const { migrationId, name } = result.reservation
+      return {
+        ...result,
+        directory: `${migrationId}_${name}`,
+      } as unknown as MigrationNumberReserveResult
+    })
+  }
+
+  /** `migration.number.reserve`, the other way: a number nobody needs is given back for good. */
+  async releaseNumber(
+    caller: CallerLike,
+    projectId: string,
+    number: number,
+  ): Promise<MigrationNumberReleaseResult> {
+    await this.#project('migration.number.reserve', caller, projectId)
+    return this.#h.store.transaction('application.migrations.release_number', async (tx) => {
+      const identityId = this.#h.identityOf(caller)
+      const result = await releaseNumber(tx, { projectId, number, identityId })
+      if (result.status === 'released') {
+        await this.#numberEvent(tx, caller, projectId, 'released', result.reservation)
+      }
+      return result as unknown as MigrationNumberReleaseResult
+    })
+  }
+
+  async #numberEvent(
+    tx: Tx,
+    caller: CallerLike,
+    projectId: string,
+    what: 'reserved' | 'released',
+    reservation: { readonly number: number; readonly migrationId: string },
+  ): Promise<void> {
+    await appendAuditEvent(
+      tx,
+      {
+        action: `migration.number.${what}`,
+        phase: 'completed',
+        ...this.#h.auditParties(caller),
+        refs: { migrationIds: [reservation.migrationId as never] },
+        changes: { projectId, number: reservation.number },
+        result: { status: 'succeeded' },
+      },
+      { clock: this.#h.clock },
+    )
+  }
+
+  /** The migration numbers of a project, highest first; `open` for those without a bundle. */
+  async numbers(
+    caller: CallerLike,
+    projectId: string,
+    request: {
+      readonly limit?: number | undefined
+      readonly cursor?: string | undefined
+      readonly open?: boolean
+    },
+  ): Promise<{ items: MigrationNumberReservation[]; nextCursor: string | null }> {
+    await this.#project('migration.bundle.get', caller, projectId)
+    if (request.cursor !== undefined && !/^[1-9][0-9]{0,6}$/.test(request.cursor)) {
+      throw new RegistryError('VALIDATION_FAILED', {
+        errors: [
+          { path: '/cursor', code: 'invalid', message: 'Unknown cursor: list again without one.' },
+        ],
+      })
+    }
+    const { items, more } = await migrationNumbers(this.#h.store, projectId, {
+      limit: Math.min(Math.max(request.limit ?? 50, 1), 200),
+      ...(request.cursor === undefined ? {} : { before: Number(request.cursor) }),
+      open: request.open === true,
+    })
+    const last = items.at(-1)
+    return {
+      items: items as unknown as MigrationNumberReservation[],
+      nextCursor: more && last !== undefined ? String(last.number) : null,
+    }
   }
 
   async bundle(caller: CallerLike, projectId: string, migrationId: string): Promise<BundleView> {

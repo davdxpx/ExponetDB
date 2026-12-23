@@ -28,6 +28,7 @@ import { productsQuery, projectsQuery } from '../targets/keys.ts'
 import { findProject, type ProjectRow, projectRows } from './model.ts'
 import { ProjectEnvironments } from './project-environments.tsx'
 import { ProjectInfrastructure } from './project-infrastructure.tsx'
+import { ProjectNumbers } from './project-numbers.tsx'
 import { ProjectStream } from './project-stream.tsx'
 
 /**
@@ -184,6 +185,7 @@ function ProjectSections({ row }: { readonly row: ProjectRow }): ReactNode {
           project={row.projectSlug}
         />
       </div>
+      <ProjectNumbers projectId={row.project.id} productId={row.project.productId} />
     </>
   )
 }

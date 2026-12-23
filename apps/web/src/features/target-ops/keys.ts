@@ -13,6 +13,7 @@ export const opsKeys = {
   all: ['target-ops'] as const,
   ledger: (path: string) => ['target-ops', 'ledger', path] as const,
   stream: (projectId: string) => ['target-ops', 'stream', projectId] as const,
+  numbers: (projectId: string) => ['target-ops', 'migration-numbers', projectId] as const,
   plans: (targetId: string) => ['target-ops', 'plans', targetId] as const,
   driftFindings: (path: string) => ['target-ops', 'drift-findings', path] as const,
   driftChecks: (path: string) => ['target-ops', 'drift-checks', path] as const,
@@ -48,6 +49,25 @@ export function streamQuery(client: ApiClient, projectId: string) {
     queryKey: opsKeys.stream(projectId),
     queryFn: ({ signal }) =>
       client.operation('getMigrationStream', { params: { projectId }, signal }),
+    enabled: isProjectId(projectId),
+    refetchInterval: OPS_POLL_MS,
+  })
+}
+
+/** The rows one read of the project's migration numbers asks for. */
+export const NUMBERS_PAGE = 10
+
+export function migrationNumbersQuery(client: ApiClient, projectId: string) {
+  return infiniteQueryOptions({
+    queryKey: opsKeys.numbers(projectId),
+    queryFn: ({ signal, pageParam }) =>
+      client.operation('listMigrationNumbers', {
+        params: { projectId },
+        query: { limit: NUMBERS_PAGE, ...(pageParam === null ? {} : { cursor: pageParam }) },
+        signal,
+      }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled: isProjectId(projectId),
     refetchInterval: OPS_POLL_MS,
   })

@@ -449,13 +449,6 @@ export interface StatementDetails {
   readonly addsCheckedDomain?: boolean
   /** `ADD COLUMN` with a CHECK, UNIQUE or PRIMARY KEY of its own. */
   readonly addedColumnChecked?: boolean
-  /** A domain this statement makes; `checked` when a column of it cannot be added without a rewrite. */
-  readonly createdDomain?: {
-    readonly schema: string | null
-    readonly name: string
-    readonly base: { readonly schema: string | null; readonly name: string } | null
-    readonly checked: boolean
-  }
   /** Every `ADD CONSTRAINT … CHECK (column IS NOT NULL)` of the statement: what it proves once validated (VC-030). */
   readonly checksNotNull?: readonly {
     readonly table: { readonly schema: string | null; readonly name: string }

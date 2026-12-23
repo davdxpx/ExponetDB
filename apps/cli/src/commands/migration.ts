@@ -1,6 +1,6 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { newUlid } from '@exponetdb/kernel'
+import { isCanonicalUlid, newUlid } from '@exponetdb/kernel'
 import {
   scratchCopyCommands,
   scratchResetSql,
@@ -13,7 +13,7 @@ import type { ImportReport, MigrationStatus, PlanView, ScratchCheck } from '@exp
 import { applyPlan, planResult } from '../cli/apply.ts'
 import { EXIT } from '../cli/exit.ts'
 import { bodyFromFile, checkedBody } from '../cli/planning.ts'
-import { arg, flag, showCommand, TARGET_FLAG } from '../cli/reads.ts'
+import { arg, flag, listCommand, showCommand, TARGET_FLAG } from '../cli/reads.ts'
 import { must } from '../cli/remote.ts'
 import type { CommandInput, CommandSpec, FlagSpec, RunContext } from '../cli/types.ts'
 import { UsageError } from '../cli/usage.ts'
@@ -76,6 +76,14 @@ const SCRATCH_CHECK_FLAGS: FlagSpec[] = [
   },
 ]
 
+const PROJECT_FLAG: FlagSpec = {
+  name: 'project',
+  type: 'string',
+  placeholder: 'project',
+  description: 'The project: <product>/<project> or its prj_ id.',
+  required: true,
+}
+
 const workdir = (ctx: RunContext) => ctx.global.workdir ?? ctx.io.cwd
 
 // ----- local -----
@@ -111,6 +119,22 @@ function graphOf(valid: readonly ValidatedBundle[], baselines: readonly string[]
 
 const baselinesOf = (project: LocalProject) =>
   project.config.legacy === undefined ? [] : [project.config.legacy.baseline]
+
+/** The highest number at the start of a legacy file name (`0641_name.sql`), if there is one. */
+async function highestLegacyNumber(project: LocalProject): Promise<number | undefined> {
+  if (project.config.legacy === undefined) return undefined
+  const names = await readdir(join(project.root, project.config.legacy.directory)).catch(() => {
+    throw new CliError(
+      'file_refused',
+      `${project.config.legacy?.directory} cannot be read: give the highest number with --after.`,
+    )
+  })
+  const numbers = names.flatMap((n) => {
+    const digits = /^([0-9]{1,7})(?![0-9]).*\.sql$/.exec(n)?.[1]
+    return digits === undefined ? [] : [Number(digits)]
+  })
+  return numbers.length === 0 ? undefined : Math.max(...numbers)
+}
 
 /** A scratch environment: its slug is `scratch` or has `scratch` as a whole word (`scratch-eu`, `import-scratch`). */
 const SCRATCH_ENVIRONMENT = /(^|-)scratch(-|$)/
@@ -169,6 +193,12 @@ const localCommands: readonly CommandSpec[] = [
         placeholder: 'dir',
         description: 'Which bundle root (default the first).',
       },
+      {
+        name: 'id',
+        type: 'string',
+        placeholder: 'ulid',
+        description: 'The migration id that came with a reserved number (default a new one).',
+      },
     ],
     output: 'NewBundle',
     examples: [
@@ -196,7 +226,11 @@ const localCommands: readonly CommandSpec[] = [
         const graph = graphOf(valid, baselinesOf(project))
         dependsOn = graph.ok ? [...graph.value.heads()] : []
       }
-      const id = newUlid(ctx.io.now())
+      const id = flag(input, 'id') ?? newUlid(ctx.io.now())
+      if (!isCanonicalUlid(id)) throw new UsageError(`${id} is not a migration id.`)
+      if ((await readBundles(project)).some((b) => b.directory.startsWith(`${id}_`))) {
+        throw new UsageError(`A local bundle has the id ${id} already.`)
+      }
       const directory = `${id}_${name}`
       const path = join(root, directory)
       await mkdir(path, { recursive: false, mode: 0o755 }).catch(() => {
@@ -1030,6 +1064,184 @@ const remoteCommands: readonly CommandSpec[] = [
             (i) =>
               `exponetdb migration verify ${i.migrationId} --revision ${i.revision} --target <target>`,
           ),
+      })
+    },
+  },
+  {
+    path: ['migration', 'number', 'reserve'],
+    summary: "Reserve the next number of the project's migrations and the migration id for it.",
+    description:
+      'For a project that counts its migrations (0641_name.sql): ExponetDB gives each number out once, also when several people and agents ask at the same time. Creates nothing on disk and changes no database; `migration new <name> --id <id>` then makes the bundle. In a project with legacy files, --after defaults to the highest number at the start of their names. After a lost answer, `migration number list --open` shows the number under its name.',
+    group: 'migration',
+    args: [
+      {
+        name: 'name',
+        description: 'The name of the migration, e.g. add-leads-index.',
+        required: true,
+      },
+    ],
+    flags: [
+      {
+        name: 'after',
+        type: 'number',
+        placeholder: 'n',
+        description: 'The highest number in use outside ExponetDB (0 when there is none).',
+      },
+      {
+        name: 'note',
+        type: 'string',
+        placeholder: 'text',
+        description: 'A note others see, e.g. the branch (at most 200 characters).',
+      },
+      {
+        name: 'id',
+        type: 'string',
+        placeholder: 'ulid',
+        description: 'The id of a bundle that exists already; the same id gets the same number.',
+      },
+    ],
+    locality: 'remote',
+    effect: 'mutation',
+    action: 'migration.number.reserve',
+    scopes: PLAN,
+    output: 'MigrationNumberReserveResult',
+    examples: [
+      'exponetdb migration number reserve add-leads-index --note feat/leads',
+      'exponetdb migration number reserve add-leads-index --after 640',
+    ],
+    async run(ctx, input) {
+      const project = await currentProject(workdir(ctx))
+      const after = input.flags['after'] ?? (await highestLegacyNumber(project))
+      const note = flag(input, 'note')
+      const body = checkedBody('reserveMigrationNumber', {
+        name: arg(input, 'name'),
+        // Always sent: a repeated request then gets the same number.
+        migrationId: flag(input, 'id') ?? newUlid(ctx.io.now()),
+        ...(after === undefined ? {} : { after }),
+        ...(note === undefined ? {} : { note }),
+      })
+      const remote = await ctx.remote()
+      const projectId = await projectRef(remote, project.config.project)
+      const reserved = must(
+        await remote.sdk.call('reserveMigrationNumber', {
+          params: { projectId },
+          body: body as never,
+        }),
+      )
+      const { number, migrationId, name, state } = reserved.reservation
+      return result({
+        command: 'migration number reserve',
+        data: reserved,
+        blocks: [
+          header('migration number', remote.context),
+          {
+            kind: 'fields',
+            rows: [
+              ['Number', String(number)],
+              ['Migration', migrationId],
+              ['Directory', reserved.directory],
+              ['Status', reserved.status],
+            ],
+          },
+          {
+            kind: 'table',
+            columns: [
+              { title: 'OTHER OPEN' },
+              { title: 'NAME', flexible: true },
+              { title: 'SINCE' },
+              { title: 'NOTE', flexible: true },
+            ],
+            rows: reserved.open.map((r) => [
+              String(r.number),
+              r.name,
+              ago(r.reservedAt, ctx.io.now()),
+              dash(r.note),
+            ]),
+            empty: 'No other number is open.',
+          },
+        ],
+        next:
+          state === 'reserved' && flag(input, 'id') === undefined
+            ? [`exponetdb migration new ${name} --id ${migrationId}`]
+            : [],
+      })
+    },
+  },
+  listCommand({
+    path: ['migration', 'number', 'list'],
+    summary: "The numbers of the project's migrations, highest first, with their gaps.",
+    description:
+      'reserved: no bundle yet (a gap once a later number has one that is not discarded); stored: ExponetDB has the bundle; discarded: its bundle will never be applied; released: given back. "n before" counts numbers below it that nobody reserved here.',
+    group: 'migration',
+    flags: [
+      PROJECT_FLAG,
+      { name: 'open', type: 'boolean', description: 'Only the numbers without a bundle.' },
+    ],
+    action: 'migration.bundle.get',
+    scopes: READ,
+    output: 'MigrationNumber',
+    title: 'migration numbers',
+    noun: 'number',
+    operation: 'listMigrationNumbers',
+    params: async (i, r) => ({ projectId: await projectRef(r, String(i.flags['project'])) }),
+    query: (i) => (i.flags['open'] === true ? { open: 'true' } : {}),
+    columns: [
+      { title: 'NUMBER', align: 'right' },
+      { title: 'NAME', flexible: true },
+      { title: 'STATE' },
+      { title: 'GAP' },
+      { title: 'RESERVED' },
+      { title: 'MIGRATION' },
+      { title: 'NOTE', flexible: true },
+    ],
+    row: (n, now) => [
+      String(n.number),
+      n.name,
+      n.state,
+      [n.overtaken ? 'overtaken' : null, n.skippedBefore > 0 ? `${n.skippedBefore} before` : null]
+        .filter((x) => x !== null)
+        .join(', ') || '-',
+      ago(n.reservedAt, now),
+      n.migrationId,
+      dash(n.note),
+    ],
+    empty: 'No number was reserved.',
+  }),
+  {
+    path: ['migration', 'number', 'release'],
+    summary: 'Give back a reserved number nobody needs; it is not given out again.',
+    group: 'migration',
+    args: [{ name: 'number', description: 'The number, e.g. 641.', required: true }],
+    flags: [PROJECT_FLAG],
+    locality: 'remote',
+    effect: 'mutation',
+    action: 'migration.number.reserve',
+    scopes: PLAN,
+    output: 'MigrationNumberReleaseResult',
+    examples: ['exponetdb migration number release 641 --project demo/platform'],
+    async run(ctx, input) {
+      const text = arg(input, 'number')
+      if (!/^0*[1-9][0-9]{0,6}$/.test(text)) throw new UsageError(`${text} is not a number.`)
+      const remote = await ctx.remote()
+      const projectId = await projectRef(remote, String(input.flags['project']))
+      const released = must(
+        await remote.sdk.call('releaseMigrationNumber', {
+          params: { projectId, number: Number(text) },
+        }),
+      )
+      return result({
+        command: 'migration number release',
+        data: released,
+        blocks: [
+          {
+            kind: 'fields',
+            rows: [
+              ['Number', String(released.reservation.number)],
+              ['Name', released.reservation.name],
+              ['Status', released.status],
+            ],
+          },
+        ],
       })
     },
   },

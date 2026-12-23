@@ -188,6 +188,70 @@ export const BundleDiscardResultSchema = z
   })
   .meta({ id: 'MigrationBundleDiscardResult' })
 
+/** A number of a project's migrations: a plain counter, never the order of execution. */
+export const MigrationNumberSchema = z.int().min(1).max(9_999_999)
+
+export const MigrationNumberReservationSchema = z
+  .object({
+    number: MigrationNumberSchema,
+    migrationId: MigrationIdSchema.meta({
+      description: 'The id the bundle must have to count as the migration of this number.',
+    }),
+    name: MigrationNameSchema,
+    note: untrustedText(200, 'What the caller wrote with the reservation.').nullable(),
+    state: z.enum(['reserved', 'stored', 'discarded', 'released']).meta({
+      description:
+        'reserved: no bundle yet; stored: ExponetDB has the bundle; discarded: its bundle will never be applied; released: given back.',
+    }),
+    reservedAt: TimestampSchema,
+    reservedBy: IdentityIdSchema,
+    releasedAt: TimestampSchema.nullable(),
+    overtaken: z.boolean().meta({
+      description:
+        'Still without a bundle although a later number has one that is not discarded: a gap.',
+    }),
+    skippedBefore: z.int().min(0).meta({
+      description: 'How many numbers directly below this one were never reserved here.',
+    }),
+  })
+  .meta({ id: 'MigrationNumber' })
+
+export const MigrationNumberReserveRequestSchema = z
+  .strictObject({
+    name: MigrationNameSchema,
+    migrationId: MigrationIdSchema.optional().meta({
+      description:
+        'The id of the bundle, when it exists already. The same id asks for the same number: send it so that a retry after a lost answer changes nothing.',
+    }),
+    after: z.int().min(0).max(9_999_998).optional().meta({
+      description:
+        'The highest number in use outside ExponetDB (0: none); required for the first reservation of a project.',
+    }),
+    note: untrustedText(200, 'For example the branch or the pull request.')
+      .regex(/^ *[^\s\p{Cc}]\P{Cc}*$/u)
+      .optional(),
+  })
+  .meta({ id: 'MigrationNumberReserveRequest' })
+
+export const MigrationNumberReserveResultSchema = z
+  .object({
+    status: z.enum(['reserved', 'unchanged']),
+    reservation: MigrationNumberReservationSchema,
+    directory: z.string().meta({ description: 'The directory name of the bundle.' }),
+    open: z
+      .array(MigrationNumberReservationSchema)
+      .max(50)
+      .meta({ description: 'The other numbers without a bundle, lowest first (at most 50).' }),
+  })
+  .meta({ id: 'MigrationNumberReserveResult' })
+
+export const MigrationNumberReleaseResultSchema = z
+  .object({
+    status: z.enum(['released', 'unchanged']),
+    reservation: MigrationNumberReservationSchema,
+  })
+  .meta({ id: 'MigrationNumberReleaseResult' })
+
 export const BundleViewSchema = z
   .object({
     projectId: ProjectIdSchema,
@@ -1445,6 +1509,10 @@ export type BundleFile = z.infer<typeof BundleFileSchema>
 export type BundleIngestRequest = z.infer<typeof BundleIngestRequestSchema>
 export type BundleDiscardRequest = z.infer<typeof BundleDiscardRequestSchema>
 export type BundleDiscardResult = z.infer<typeof BundleDiscardResultSchema>
+export type MigrationNumberReservation = z.infer<typeof MigrationNumberReservationSchema>
+export type MigrationNumberReserveRequest = z.infer<typeof MigrationNumberReserveRequestSchema>
+export type MigrationNumberReserveResult = z.infer<typeof MigrationNumberReserveResultSchema>
+export type MigrationNumberReleaseResult = z.infer<typeof MigrationNumberReleaseResultSchema>
 export type BundleRevision = z.infer<typeof BundleRevisionSchema>
 export type SourceClaim = z.infer<typeof SourceClaimSchema>
 export type SourceReference = z.infer<typeof SourceReferenceSchema>

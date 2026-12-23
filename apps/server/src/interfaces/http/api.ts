@@ -109,6 +109,8 @@ import {
   MachineGrantRequestSchema,
   MigrationIdSchema,
   MigrationLintRequestSchema,
+  MigrationNumberReserveRequestSchema,
+  MigrationNumberSchema,
   MigrationPlanRequestSchema,
   MigrationResumeRequestSchema,
   MigrationRollbackRequestSchema,
@@ -1563,6 +1565,30 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         MigrationIdSchema.parse(field(call.params, 'migrationId')),
         revisionOf(field(call.params, 'revision')),
         bundleFileOf(field(call.params, 'file')),
+      ),
+    ),
+  reserveMigrationNumber: async (app, call) =>
+    value(
+      await app.migrations.reserveNumber(
+        caller(call),
+        ProjectIdSchema.parse(field(call.params, 'projectId')),
+        MigrationNumberReserveRequestSchema.parse(call.body),
+      ),
+    ),
+  listMigrationNumbers: async (app, call) =>
+    value(
+      await app.migrations.numbers(
+        caller(call),
+        ProjectIdSchema.parse(field(call.params, 'projectId')),
+        { ...pageOf(call.query), open: field(call.query, 'open') === 'true' },
+      ),
+    ),
+  releaseMigrationNumber: async (app, call) =>
+    value(
+      await app.migrations.releaseNumber(
+        caller(call),
+        ProjectIdSchema.parse(field(call.params, 'projectId')),
+        MigrationNumberSchema.parse(revisionOf(field(call.params, 'number'))),
       ),
     ),
   discardBundle: async (app, call) =>

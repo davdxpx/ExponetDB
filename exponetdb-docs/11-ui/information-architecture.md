@@ -440,7 +440,8 @@ else on this page still holds.
   **Project home** (`/p/<product>/<project>`): environments as links to their
   targets (production marked on the card's edge), the migration stream per
   environment (verified, applied without a verification, not applied, failed
-  or divergent, unknown: an unmirrored cell is never "not applied"), and the
+  or divergent, unknown: an unmirrored cell is never "not applied"), the
+  migration numbers with their gaps (reserve one, give one back), and the
   clusters the environments are placed on (from at most twelve cached target
   reads). The environment menu of a target links its project's home.
   **[DECIDED, maturation WEB-1]** The header of a project's home links its

@@ -440,6 +440,7 @@ depending on `node-gateway-admission`; not frozen until G6.) The schema
 
 | Table | Written by | Holds |
 |---|---|---|
+| `number_reservations`, `number_releases` | `exdb_serve` (a caller with `migrations.plan`) | the migration numbers a project gave out, each once with its migration id, and those given back; append-only |
 | `bundle_revisions` | `exdb_serve` (ingestion, a person's control record) | every ingested revision of a migration id: the exact bytes of its files, its digests, the materialized manifest and the project defaults it used, a source reference as a claim; immutable |
 | `ledger_mirror`, `ledger_state` | `exdb_worker` | each target's ledger rows per generation and the last observed ledger state hash; `divergent` stops schema plans ([`ledger.md` §5](../04-migrations/ledger.md#5-mirror-and-reconciliation)) |
 | `verification_mirror` | `exdb_worker` | each target's verification runs; append-only |

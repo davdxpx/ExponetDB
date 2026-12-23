@@ -108,6 +108,9 @@ exit codes are in [`README.md`](./README.md).
 | [`migration evidence`](#migration-evidence) | remote | read | The verification evidence of a migration on a target (what production promotion binds). |
 | [`migration plan`](#migration-plan) | remote | plan | Plan migrations for a target from the local bundles (or stored ones): analysis, policy, evidence. |
 | [`migration ingest`](#migration-ingest) | remote | mutation | Store the local bundles on the server without planning (a corrected verify.sql becomes a new revision). |
+| [`migration number reserve`](#migration-number-reserve) | remote | mutation | Reserve the next number of the project's migrations and the migration id for it. |
+| [`migration number list`](#migration-number-list) | remote | read | The numbers of the project's migrations, highest first, with their gaps. |
+| [`migration number release`](#migration-number-release) | remote | mutation | Give back a reserved number nobody needs; it is not given out again. |
 | [`migration apply`](#migration-apply) | remote | mutation | Plan and apply migrations, then wait until applied and verified (exit 0 only then). |
 | [`migration verify`](#migration-verify) | remote | mutation | Run a migration’s verification again on a target and wait for its result. |
 | [`migration resume`](#migration-resume) | remote | plan | Plan resuming a non-transactional migration that stopped part-way, or giving it up (an explicit new plan). |
@@ -1800,6 +1803,7 @@ Runs: locally; effect: local; output: `NewBundle`.
 | `--depends-on <ids>` | Migration ids (or baseline refs) it depends on. |
 | `--nontransactional` | For statements that cannot run in a transaction (CREATE INDEX CONCURRENTLY). |
 | `--root <dir>` | Which bundle root (default the first). |
+| `--id <ulid>` | The migration id that came with a reserved number (default a new one). |
 
 ```sh
 exponetdb migration new add-leads-index
@@ -1941,6 +1945,69 @@ Runs: against the server; effect: mutation; action: `migration.bundle.ingest`; s
 ```sh
 exponetdb migration ingest 01HV…
 exponetdb migration verify 01HV… --revision 2 --target demo/platform/staging
+```
+
+### migration number reserve
+
+Reserve the next number of the project's migrations and the migration id for it.
+
+For a project that counts its migrations (0641_name.sql): ExponetDB gives each number out once, also when several people and agents ask at the same time. Creates nothing on disk and changes no database; `migration new <name> --id <id>` then makes the bundle. In a project with legacy files, --after defaults to the highest number at the start of their names. After a lost answer, `migration number list --open` shows the number under its name.
+
+```text
+exponetdb migration number reserve <name> [flags]
+```
+
+Runs: against the server; effect: mutation; action: `migration.number.reserve`; scopes: `migrations.plan`; output: `MigrationNumberReserveResult`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `name` (required) | The name of the migration, e.g. add-leads-index. |
+| `--after <n>` | The highest number in use outside ExponetDB (0 when there is none). |
+| `--note <text>` | A note others see, e.g. the branch (at most 200 characters). |
+| `--id <ulid>` | The id of a bundle that exists already; the same id gets the same number. |
+
+```sh
+exponetdb migration number reserve add-leads-index --note feat/leads
+exponetdb migration number reserve add-leads-index --after 640
+```
+
+### migration number list
+
+The numbers of the project's migrations, highest first, with their gaps.
+
+reserved: no bundle yet (a gap once a later number has one that is not discarded); stored: ExponetDB has the bundle; discarded: its bundle will never be applied; released: given back. "n before" counts numbers below it that nobody reserved here.
+
+```text
+exponetdb migration number list [flags]
+```
+
+Runs: against the server; effect: read; action: `migration.bundle.get`; scopes: `migrations.read`; output: `MigrationNumber`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `--project <project>` | The project: <product>/<project> or its prj_ id. (required) |
+| `--open` | Only the numbers without a bundle. |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
+
+### migration number release
+
+Give back a reserved number nobody needs; it is not given out again.
+
+```text
+exponetdb migration number release <number> [flags]
+```
+
+Runs: against the server; effect: mutation; action: `migration.number.reserve`; scopes: `migrations.plan`; output: `MigrationNumberReleaseResult`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `number` (required) | The number, e.g. 641. |
+| `--project <project>` | The project: <product>/<project> or its prj_ id. (required) |
+
+```sh
+exponetdb migration number release 641 --project demo/platform
 ```
 
 ### migration apply

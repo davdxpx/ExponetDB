@@ -580,6 +580,7 @@ export const ERROR_GUIDANCE = {
   },
   // Maturation F-10: the catalog's remediation names the step per details.reason.
   MIGRATION_BUNDLE_NOT_DISCARDABLE: { resolution: HUMAN },
+  MIGRATION_NUMBER_CONFLICT: { resolution: 'fix_input' },
   VERIFICATION_FAILED: {
     resolution: HUMAN,
     remediation:

@@ -75,7 +75,8 @@ one call, a stored plan is applied with `plan apply <planId>`,
 
 | Command | Purpose | Talks to server? |
 |---|---|---|
-| `exponetdb migration new <name>` | Create `<ULID>_<name>/` with manifest skeleton, `dependsOn` = current heads | no |
+| `exponetdb migration new <name> [--id <id>]` | Create `<ULID>_<name>/` with manifest skeleton, `dependsOn` = current heads; `--id` takes the id that came with a reserved number | no |
+| `exponetdb migration number reserve <name>` | **[DECIDED]** (2026-12-23) For a project that counts its migrations: the next number and the migration id for it ([`migration-bundles.md`](./migration-bundles.md#migration-numbers)); also `migration number list` and `migration number release <number>` | yes |
 | `exponetdb migration lint [bundle…] [--since <id>]` | All local lint rules (parse with libpg_query, DAG, manifest schema); the arguments (directory, path or migration id) and `--since` (a bundle and everything that depends on it) scope the findings and the exit code, the rest is listed as `skipped` and still takes part in the graph | no |
 | `exponetdb migration checksum [paths…]` | Print apply checksum, verify digest, rollback digest, source digest | no |
 | `exponetdb migration graph` | Print the DAG, heads, pending sets (needs ledger state for pending) | optional |

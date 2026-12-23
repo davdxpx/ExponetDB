@@ -977,6 +977,7 @@
               "migration.rollback.plan",
               "migration.bundle.ingest",
               "migration.bundle.discard",
+              "migration.number.reserve",
               "migration.import.analyze",
               "migration.baseline.plan",
               "drift.accept.plan",
@@ -14124,6 +14125,181 @@
         ],
         "type": "object"
       },
+      "MigrationNumber": {
+        "properties": {
+          "migrationId": {
+            "description": "The id the bundle must have to count as the migration of this number.",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "name": {
+            "description": "Kebab-case slug, at most 64 characters; not hashed.",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "description": "What the caller wrote with the reservation.",
+                "maxLength": 200,
+                "type": "string",
+                "x-untrusted": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "maximum": 9999999,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "overtaken": {
+            "description": "Still without a bundle although a later number has one that is not discarded: a gap.",
+            "type": "boolean"
+          },
+          "releasedAt": {
+            "anyOf": [
+              {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reservedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "reservedBy": {
+            "description": "idn_ id (ULID).",
+            "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "skippedBefore": {
+            "description": "How many numbers directly below this one were never reserved here.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "description": "reserved: no bundle yet; stored: ExponetDB has the bundle; discarded: its bundle will never be applied; released: given back.",
+            "enum": [
+              "reserved",
+              "stored",
+              "discarded",
+              "released"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "migrationId",
+          "name",
+          "note",
+          "state",
+          "reservedAt",
+          "reservedBy",
+          "releasedAt",
+          "overtaken",
+          "skippedBefore"
+        ],
+        "type": "object"
+      },
+      "MigrationNumberReleaseResult": {
+        "properties": {
+          "reservation": {
+            "$ref": "#/components/schemas/MigrationNumber"
+          },
+          "status": {
+            "enum": [
+              "released",
+              "unchanged"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reservation"
+        ],
+        "type": "object"
+      },
+      "MigrationNumberReserveRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "description": "The highest number in use outside ExponetDB (0: none); required for the first reservation of a project.",
+            "maximum": 9999998,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "migrationId": {
+            "description": "The id of the bundle, when it exists already. The same id asks for the same number: send it so that a retry after a lost answer changes nothing.",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "name": {
+            "description": "Kebab-case slug, at most 64 characters; not hashed.",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "note": {
+            "description": "For example the branch or the pull request.",
+            "maxLength": 200,
+            "pattern": "^ *[^\\s\\p{Cc}]\\P{Cc}*$",
+            "type": "string",
+            "x-untrusted": true
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "MigrationNumberReserveResult": {
+        "properties": {
+          "directory": {
+            "description": "The directory name of the bundle.",
+            "type": "string"
+          },
+          "open": {
+            "description": "The other numbers without a bundle, lowest first (at most 50).",
+            "items": {
+              "$ref": "#/components/schemas/MigrationNumber"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "reservation": {
+            "$ref": "#/components/schemas/MigrationNumber"
+          },
+          "status": {
+            "enum": [
+              "reserved",
+              "unchanged"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reservation",
+          "directory",
+          "open"
+        ],
+        "type": "object"
+      },
       "MigrationPlanRequest": {
         "additionalProperties": false,
         "properties": {
@@ -17963,6 +18139,7 @@
               "migration.rollback.plan",
               "migration.bundle.ingest",
               "migration.bundle.discard",
+              "migration.number.reserve",
               "migration.import.analyze",
               "migration.baseline.plan",
               "drift.accept.plan",
@@ -19046,6 +19223,7 @@
               "migration.rollback.plan",
               "migration.bundle.ingest",
               "migration.bundle.discard",
+              "migration.number.reserve",
               "migration.import.analyze",
               "migration.baseline.plan",
               "drift.accept.plan",
@@ -20326,6 +20504,7 @@
               "migration.rollback.plan",
               "migration.bundle.ingest",
               "migration.bundle.discard",
+              "migration.number.reserve",
               "migration.import.analyze",
               "migration.baseline.plan",
               "drift.accept.plan",
@@ -20862,6 +21041,7 @@
                     "migration.rollback.plan",
                     "migration.bundle.ingest",
                     "migration.bundle.discard",
+                    "migration.number.reserve",
                     "migration.import.analyze",
                     "migration.baseline.plan",
                     "drift.accept.plan",
@@ -21345,6 +21525,7 @@
               "migration.rollback.plan",
               "migration.bundle.ingest",
               "migration.bundle.discard",
+              "migration.number.reserve",
               "migration.import.analyze",
               "migration.baseline.plan",
               "drift.accept.plan",
@@ -21927,6 +22108,7 @@
               "migration.rollback.plan",
               "migration.bundle.ingest",
               "migration.bundle.discard",
+              "migration.number.reserve",
               "migration.import.analyze",
               "migration.baseline.plan",
               "drift.accept.plan",
@@ -22689,6 +22871,7 @@
               "MIGRATION_INCOMPLETE",
               "MIGRATION_REVERTED",
               "MIGRATION_ROLLBACK_BLOCKED",
+              "MIGRATION_NUMBER_CONFLICT",
               "MIGRATION_BUNDLE_NOT_DISCARDABLE",
               "VERIFICATION_FAILED",
               "VERIFICATION_ERROR",
@@ -45325,6 +45508,359 @@
           "VALIDATION_FAILED"
         ],
         "x-exponetdb-wave": "9"
+      }
+    },
+    "/projects/{projectId}/migration-numbers": {
+      "get": {
+        "operationId": "listMigrationNumbers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "description": "prj_ id (ULID).",
+              "pattern": "^prj_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,512}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "open",
+            "required": false,
+            "schema": {
+              "description": "true: only the numbers that are reserved and have no bundle.",
+              "enum": [
+                "true"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/MigrationNumber"
+                      },
+                      "type": "array"
+                    },
+                    "nextCursor": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[A-Za-z0-9_-]{1,512}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Cursor for the next page, null on the last page."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "migrations.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "The migration numbers of a project, highest first: which have a bundle, which are only reserved, released or were skipped.",
+        "tags": [
+          "projects"
+        ],
+        "x-exponetdb-action": "migration.bundle.get",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "6"
+      },
+      "post": {
+        "operationId": "reserveMigrationNumber",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "description": "prj_ id (ULID).",
+              "pattern": "^prj_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrationNumberReserveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationNumberReserveResult"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: MIGRATION_NUMBER_CONFLICT."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "migrations.plan"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Reserve the next migration number of a project and the migration id that belongs to it. Each number is given out once; the same migration id gets the same number again.",
+        "tags": [
+          "projects"
+        ],
+        "x-exponetdb-action": "migration.number.reserve",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "MIGRATION_NUMBER_CONFLICT",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M"
+      }
+    },
+    "/projects/{projectId}/migration-numbers/{number}/release": {
+      "post": {
+        "operationId": "releaseMigrationNumber",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "description": "prj_ id (ULID).",
+              "pattern": "^prj_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "maximum": 9999999,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationNumberReleaseResult"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: MIGRATION_NUMBER_CONFLICT."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "migrations.plan"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Give back a reserved number nobody needs any more. It is not given out again; refused when its bundle was submitted.",
+        "tags": [
+          "projects"
+        ],
+        "x-exponetdb-action": "migration.number.reserve",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "MIGRATION_NUMBER_CONFLICT",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M"
       }
     },
     "/projects/{projectId}/migrations": {

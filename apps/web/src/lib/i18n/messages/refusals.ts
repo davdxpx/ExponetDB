@@ -57,6 +57,7 @@ export const refusalMessages = {
   'refusal.field.overridableByBreakGlass': 'Break-glass can override',
   'refusal.field.path': 'Field',
   'refusal.field.pinned': 'Pinned',
+  'refusal.field.number': 'Number',
   'refusal.field.planId': 'Plan',
   'refusal.field.planIds': 'Plans',
   'refusal.field.position': 'Position',
@@ -92,6 +93,11 @@ export const refusalMessages = {
   'refusal.reason.in_use': 'A plan or operation uses it',
   'refusal.reason.partially_applied': 'It is partially applied on a target',
   'refusal.reason.dependents': 'Other migrations depend on it',
+  // MIGRATION_NUMBER_CONFLICT.
+  'refusal.reason.name_reserved': 'Another open number has this name',
+  'refusal.reason.id_reserved': 'The migration id has a number under another name',
+  'refusal.reason.bundle_stored': 'Its migration was submitted already',
+  'refusal.reason.released': 'The number was given back',
   // The next step of a refusal (`Problem.resolution`, UXT-4 round 2 N4).
   'refusal.next.label': 'Next step',
   'refusal.next.retry': 'Try the same request again later.',

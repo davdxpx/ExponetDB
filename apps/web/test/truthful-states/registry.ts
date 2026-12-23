@@ -192,6 +192,7 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/projects/project-environments.tsx': { tests: ['projects/projects.test.tsx'] },
   'src/features/projects/project-infrastructure.tsx': { tests: ['projects/projects.test.tsx'] },
   'src/features/projects/project-page.tsx': { tests: ['projects/projects.test.tsx'] },
+  'src/features/projects/project-numbers.tsx': { tests: ['projects/projects.test.tsx'] },
   'src/features/projects/project-stream.tsx': { tests: ['projects/projects.test.tsx'] },
   'src/features/projects/projects-page.tsx': { tests: ['projects/projects.test.tsx'] },
   'src/features/global-findings/findings-page.tsx': {
