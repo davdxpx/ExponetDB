@@ -1479,7 +1479,7 @@ export class RegistryUseCases {
   ): Promise<T> {
     await this.#authorizedTarget('database_access.get', caller, ref)
     const target = await this.#authorizedTarget('schema.object.get', caller, ref)
-    return accessTurns.take(async () =>
+    return accessTurns.take(target.targetId, async () =>
       answer(target, await readDatabaseAccess(this.#services().observation, target)),
     )
   }

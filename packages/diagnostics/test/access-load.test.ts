@@ -1,6 +1,14 @@
 import { newId } from '@exponetdb/kernel'
+import type { TargetRow } from '@exponetdb/postgres'
 import { describe, expect, it } from 'vitest'
-import type { AccessFacts, RelationFact, RoleFact } from '../src/access/facts.ts'
+import {
+  ACCESS_CAPS,
+  type AccessFacts,
+  type AccessReader,
+  type RelationFact,
+  type RoleFact,
+  readAccessFacts,
+} from '../src/access/facts.ts'
 import { Turns } from '../src/access/turns.ts'
 import { databaseAccessView, relationAccessView, roleAccessView } from '../src/access/views.ts'
 import { Work } from '../src/access/work.ts'
@@ -159,28 +167,82 @@ describe('a catalog made to blow the calculation up', () => {
 })
 
 describe('Turns', () => {
-  it('runs so many at once, lets the next wait and refuses the rest', async () => {
-    const turns = new Turns(1, 1)
-    const order: string[] = []
+  const limits = { atOnce: 2, waiting: 3, waitingPerKey: 1, waitMs: 10_000 }
+  /** A run that lasts until it is told to end. */
+  const held = () => {
     let end = () => {}
-    const first = turns.take(async () => {
-      order.push('first')
-      await new Promise<void>((done) => {
-        end = done
-      })
+    const until = new Promise<void>((done) => {
+      end = done
+    })
+    return { end, run: () => until }
+  }
+
+  it('runs one for each key, passes a busy key by and refuses past the line', async () => {
+    const turns = new Turns(limits)
+    const order: string[] = []
+    const slow = held()
+    const other = held()
+    const first = turns.take('slow', async () => {
+      await slow.run()
       throw new Error('broken')
     })
-    const second = turns.take(async () => order.push('second'))
-    await expect(turns.take(async () => order.push('third'))).rejects.toMatchObject({
+    const second = turns.take('other', other.run)
+    const again = turns.take('slow', async () => order.push('slow again'))
+    const third = turns.take('third', async () => order.push('third'))
+    await expect(turns.take('slow', async () => 0)).rejects.toMatchObject({
       code: 'RATE_LIMITED',
       retryAfterSeconds: 10,
     })
-    expect(order).toEqual(['first'])
-    end()
+    // The free place goes to the next key; the slow target holds one place only.
+    other.end()
+    await Promise.all([second, third])
+    expect(order).toEqual(['third'])
+    slow.end()
     await expect(first).rejects.toThrow('broken')
-    await second
-    // A failed one gives its place back like any other.
-    await turns.take(async () => order.push('fourth'))
-    expect(order).toEqual(['first', 'second', 'fourth'])
+    await again
+    expect(order).toEqual(['third', 'slow again'])
+    // A failed one gave its place back like any other.
+    expect(await turns.take('slow', async () => 'free')).toBe('free')
+  })
+
+  it('refuses one that waited too long and never runs it', async () => {
+    const turns = new Turns({ ...limits, waitMs: 5 })
+    const slow = held()
+    const first = turns.take('slow', slow.run)
+    let ran = false
+    const late = turns.take('slow', async () => {
+      ran = true
+    })
+    await expect(late).rejects.toMatchObject({ code: 'RATE_LIMITED' })
+    slow.end()
+    await first
+    expect(await turns.take('slow', async () => 'free')).toBe('free')
+    expect(ran).toBe(false)
+  })
+})
+
+describe('readAccessFacts', () => {
+  it('refuses more access list entries than it may hold, and never cuts a list', async () => {
+    const acl = Array.from({ length: ACCESS_CAPS.grants / 1000 + 1 }, (_, i) => [id(i), 'USAGE'])
+    const values: Record<string, unknown> = { oid: '1', name: 's', owner: id(0), managed: true }
+    const row = {
+      text: (column: string) => String(values[column] ?? '1'),
+      textOrNull: () => null,
+      bool: (column: string) => values[column] === true,
+      jsonArray: () => acl,
+    } as unknown as TargetRow
+    const reader = (schemas: number): AccessReader => ({
+      facts: { major: 18 },
+      query: async (statement) => {
+        const text = JSON.stringify(statement)
+        if (text.includes('pg_catalog.pg_namespace n')) return Array(schemas).fill(row)
+        return text.includes('pg_catalog.pg_database d') ? [row] : []
+      },
+    })
+    const scope = { include: null, exclude: [] }
+    await expect(readAccessFacts(reader(10), scope)).resolves.toMatchObject({ complete: true })
+    await expect(readAccessFacts(reader(1000), scope)).rejects.toMatchObject({
+      code: 'CATALOG_TOO_LARGE',
+    })
   })
 })

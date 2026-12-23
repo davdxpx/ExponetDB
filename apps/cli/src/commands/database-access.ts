@@ -41,10 +41,10 @@ const LIMIT: Readonly<Record<Database['limits'][number], string>> = {
   code_not_read: 'what functions, triggers and rules do with the rights of their owner',
   connection_rules_not_read: 'whether the server lets a role connect (pg_hba.conf)',
   indirect_changes_not_followed:
-    'changes through a view, a parent, a partition or a foreign key, which the policies of the table may not hold, or by dropping it as owner of its schema or database',
+    'changes through a view, a parent, a partition, a table that shares a child or a foreign key, which the policies of the table may not hold, or by dropping it as owner of its schema or database',
   system_catalogs_not_covered: 'grants on the tables of PostgreSQL itself (pg_catalog)',
   content_of_copies_not_known:
-    'rows a materialized view still holds of tables its query no longer names',
+    'which rows a materialized view still holds, also of tables its query no longer names',
   schemas_not_covered: 'anything in the schemas outside the managed ones',
   list_incomplete: 'the rest of a catalog too large to read: a role or a way can be missing',
 }

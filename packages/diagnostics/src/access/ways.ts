@@ -249,9 +249,11 @@ export class Ways {
           const part = isView(r) ? known(r) : as && this.#leadsOfTable(as, r)
           return part === undefined || part.size === 0 ? [] : [part]
         })
-        leads = parts.length === 1 && parts[0] ? parts[0] : union(parts)
+        // One part is shared, not copied.
+        const [only] = parts
+        leads = parts.length === 1 && only ? only : union(parts)
+        if (leads !== only) size += leads.size
       }
-      size += leads.size
       Work.within(size, TABLES_PER_WALK)
       done.set(keyOf(v), leads)
       stack.pop()

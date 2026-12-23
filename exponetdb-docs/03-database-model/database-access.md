@@ -117,7 +117,7 @@ reads as "nobody else":
 | `system_catalogs_not_covered` | grants on the tables of PostgreSQL itself (`pg_catalog`, `information_schema`), some of which hold samples of data |
 | `content_of_copies_not_known` | which rows a materialized view still holds, also of tables its query no longer names (only when there is one) |
 | `schemas_not_covered` | anything in the schemas outside the managed ones, ways that lead through them included |
-| `list_incomplete` | the catalog holds more than is read (2000 roles, 20,000 relations and similar caps in `ACCESS_CAPS`) |
+| `list_incomplete` | the catalog holds more than is read (2000 roles, 20,000 relations and similar caps in `ACCESS_CAPS`; over 1,000,000 entries in all access lists the answer is refused instead) |
 
 Lists that are shown shortened carry their full number (`total`). The lists of who
 uses a view, a partition or a function leave superusers out, because every list
@@ -127,8 +127,9 @@ A role reads `NOT_FOUND` only when the whole catalog was read. The calculation r
 in the server's process, and whoever may create roles or views in a target decides
 how large its catalog is. So it gives way to other requests every 15 ms, refuses
 with `CATALOG_TOO_LARGE` after 10 s of its own time (`work.ts`), and bounds the
-names an answer spells out and what it keeps in memory. Two answers are worked out
-at once, the next eight wait, and more are refused with `RATE_LIMITED` (`turns.ts`). Measured with made-up
+names an answer spells out and what it keeps in memory. One answer for each
+target and three in all are worked out at once, up to eight wait at most 20 s, and
+more are refused with `RATE_LIMITED` (`turns.ts`). Measured with made-up
 catalogs: 300 roles and 10,000 partitions take 0.5 s, 2,000 roles and 20,000
 tables with an owner each at most 4 s. Catalogs built to blow it up are in
 `packages/diagnostics/test/access-load.test.ts`.
