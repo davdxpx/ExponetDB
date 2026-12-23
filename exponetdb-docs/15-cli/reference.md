@@ -14,6 +14,8 @@ exit codes are in [`README.md`](./README.md).
 | [`version`](#version) | local | local | Show the CLI version and build (no network). |
 | [`commands`](#commands) | local | local | List every command with its group, locality and effect. |
 | [`completion`](#completion) | local | local | Print a shell completion script (bash, zsh or fish). |
+| [`overview`](#overview) | remote | read | All databases, open findings and operations of the installation in numbers. |
+| [`installation health`](#installation-health) | remote | read | How ExponetDB itself is doing, part by part (not the health of a database). |
 | [`doctor`](#doctor) | remote | read | Check the CLI, its private files, the server, the sign-in, the project and the parser (no changes). |
 | [`agent-help`](#agent-help) | local | local | How an automated agent uses the CLI safely, with the full command reference (Markdown). |
 | [`login`](#login) | remote | session | Sign in through the browser (or the device flow) and store the tokens privately. |
@@ -37,6 +39,8 @@ exit codes are in [`README.md`](./README.md).
 | [`project link`](#project-link) | remote | local | Link the project to the current server and profile, after checking the project exists there. |
 | [`project unlink`](#project-unlink) | local | local | Remove the project’s link to a server (local). |
 | [`project context`](#project-context) | local | local | Where every setting of this invocation comes from: server, profile, project, output (local). |
+| [`server remove-check`](#server-remove-check) | remote | read | What blocks removing a server from ExponetDB now; changes nothing. |
+| [`cluster remove-check`](#cluster-remove-check) | remote | read | What blocks removing a cluster from ExponetDB now; changes nothing. |
 | [`product list`](#product-list) | remote | read | List products. |
 | [`product show`](#product-show) | remote | read | Show a product. |
 | [`product create`](#product-create) | remote | plan | Plan a new product. |
@@ -80,6 +84,8 @@ exit codes are in [`README.md`](./README.md).
 | [`cluster database register`](#cluster-database-register) | remote | plan | Plan registering a database of a cluster. |
 | [`cluster credential submit`](#cluster-credential-submit) | remote | read | Open the Web App’s write-only form for a role’s password, then wait until the worker verified it. |
 | [`cluster credential rotate`](#cluster-credential-rotate) | remote | plan | Plan rotating a cluster credential through the node (a new SCRAM verifier, set locally). |
+| [`certificate list`](#certificate-list) | remote | read | Certificate authorities and when the certificates of nodes and PostgreSQL expire. |
+| [`node jobs`](#node-jobs) | remote | read | Recent jobs of a node, newest first: what it reported, and whether that was proven. |
 | [`node list`](#node-list) | remote | read | List nodes with state, heartbeat and agent version. |
 | [`node show`](#node-show) | remote | read | Show a node: state, heartbeat, certificate, clusters and capabilities. |
 | [`node status`](#node-status) | remote | read | The node’s state with its source and time (pending_binding, active, offline, revoked …). |
@@ -192,6 +198,7 @@ exit codes are in [`README.md`](./README.md).
 | [`drill plan`](#drill-plan) | remote | plan | Plan a restore drill into scratch on a node: the latest backup, an older one, a random point in time, or a named backup or time. |
 | [`drill list`](#drill-list) | remote | read | Drills of a cluster with their outcome, the counted tables and rows, and the measured duration. |
 | [`drill record-offline`](#drill-record-offline) | remote | mutation | Record a drill you ran from the offline runbook with the Control Plane stopped: an attestation, shown as such. |
+| [`audit chain`](#audit-chain) | remote | read | Whether the audit log is whole: checked now, and by the last checks of the worker. |
 | [`audit list`](#audit-list) | remote | read | Audit events, newest first (actors pseudonymous). |
 | [`audit show`](#audit-show) | remote | read | One audit event by id (searched newest first within the filters). |
 | [`access identities`](#access-identities) | remote | read | Identities (people and service accounts). |
@@ -274,6 +281,28 @@ Runs: locally; effect: local; output: `Completion`.
 exponetdb completion bash > ~/.local/share/bash-completion/completions/exponetdb
 exponetdb completion fish > ~/.config/fish/completions/exponetdb.fish
 ```
+
+### overview
+
+All databases, open findings and operations of the installation in numbers.
+
+Counts only what you may read. "At least" marks a count that is not complete; a part you may not read says so and is never zero.
+
+```text
+exponetdb overview
+```
+
+Runs: against the server; effect: read; action: `fleet.get`; scopes: `targets.read`; output: `Fleet`.
+
+### installation health
+
+How ExponetDB itself is doing, part by part (not the health of a database).
+
+```text
+exponetdb installation health
+```
+
+Runs: against the server; effect: read; action: `installation.health.get`; scopes: `nodes.read`; output: `InstallationHealth`.
 
 ### doctor
 
@@ -611,6 +640,34 @@ Runs: locally; effect: local; output: `Context`.
 Aliases: `context`.
 
 ## Registry
+
+### server remove-check
+
+What blocks removing a server from ExponetDB now; changes nothing.
+
+```text
+exponetdb server remove-check <server>
+```
+
+Runs: against the server; effect: read; action: `registry.server.retirement.get`; scopes: `registry.manage`; output: `RetirementPreflight`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `server` (required) | A server id (srv_…). |
+
+### cluster remove-check
+
+What blocks removing a cluster from ExponetDB now; changes nothing.
+
+```text
+exponetdb cluster remove-check <cluster>
+```
+
+Runs: against the server; effect: read; action: `registry.cluster.retirement.get`; scopes: `registry.manage`; output: `RetirementPreflight`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `cluster` (required) | A cluster id (cls_…). |
 
 ### product list
 
@@ -1438,6 +1495,37 @@ Runs: against the server; effect: plan; action: `credential.rotate.plan`; scopes
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
 
 ## Nodes
+
+### certificate list
+
+Certificate authorities and when the certificates of nodes and PostgreSQL expire.
+
+Never a key or a certificate itself. The expiry of a PostgreSQL server certificate is what the agent last reported.
+
+```text
+exponetdb certificate list
+```
+
+Runs: against the server; effect: read; action: `node.certificate.list`; scopes: `nodes.read`; output: `NodeCertificates`.
+
+### node jobs
+
+Recent jobs of a node, newest first: what it reported, and whether that was proven.
+
+The reported outcome is the node’s word. It counts only when the signature of the result was verified.
+
+```text
+exponetdb node jobs <node> [flags]
+```
+
+Runs: against the server; effect: read; action: `node.job.list`; scopes: `nodes.read`; output: `NodeJobList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `node` (required) | The node id. |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
 
 ### node list
 
@@ -3591,6 +3679,18 @@ exponetdb drill record-offline cls_01J… --file drill-record.yaml
 ```
 
 ## Access and audit
+
+### audit chain
+
+Whether the audit log is whole: checked now, and by the last checks of the worker.
+
+Ends with exit code 1 when the chain does not hold, copies of its checkpoints are missing, or the last check of the worker failed. "Not verified" is neither whole nor broken.
+
+```text
+exponetdb audit chain
+```
+
+Runs: against the server; effect: read; action: `audit.chain.get`; scopes: `audit.read`; output: `AuditChain`.
 
 ### audit list
 

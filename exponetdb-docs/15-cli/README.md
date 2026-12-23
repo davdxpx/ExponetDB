@@ -482,6 +482,20 @@ last item shown.
 of a target's open drift like the Web App does: the plan is applied, and
 approved where the policy asks for it, like every other plan.
 
+**The whole installation.** **[OBSERVED]** (`apps/cli/src/commands/installation.ts`,
+`apps/cli/test/installation.test.ts`, `apps/server/test/cli-import.int.test.ts`)
+`overview` counts databases, open findings and operations; a count that is not
+complete says "at least", and a part the caller may not read says so instead of
+showing zero. `installation health` is the health of ExponetDB itself and names
+the parts nobody observed. `certificate list` shows when the certificates of
+nodes and PostgreSQL expire. `node jobs` keeps what a node reported apart from
+whether its signature was verified. `audit chain` ends with exit code 1 when the
+chain does not hold, when copies of its checkpoints are missing and when the
+last check of the worker failed: the read itself starts at the latest
+checkpoint, so it proves nothing about what lies before it. `server remove-check` and
+`cluster remove-check` list what blocks a removal, as the Web App does before it
+offers the plan; `server remove` and `cluster remove` plan it.
+
 **Stored migrations.** **[OBSERVED]** (`apps/cli/src/commands/bundles.ts`,
 `apps/cli/test/bundles.test.ts`, `apps/server/test/cli-import.int.test.ts`)
 `migration promotion <project>` shows how far every stored migration is in each

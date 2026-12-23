@@ -134,7 +134,7 @@ export function schemaObjectBlocks(o: SchemaObject, now: number): Block[] {
       kind: 'fields',
       rows: [
         ['Owner', revealCell(o.owner)],
-        ['Comment', o.comment],
+        ['Comment', o.comment ?? 'none'],
         ...(o.rowLevelSecurity === null
           ? []
           : [['Row level security', rowSecurity(o)] as [string, string]]),
