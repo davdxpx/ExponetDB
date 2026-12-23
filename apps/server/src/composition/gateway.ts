@@ -1,9 +1,12 @@
+import { fileURLToPath } from 'node:url'
 import { agentApi } from '@exponetdb/application'
 import {
   AgentGateway,
+  type AgentPackage,
   certificatePem,
   type GatewayPki,
   gatewayIdentityDue,
+  loadAgentPackage,
   loadGatewayPki,
   mintGatewayIdentity,
 } from '@exponetdb/nodes'
@@ -21,6 +24,9 @@ import type { Runtime } from './runtime.ts'
  * server CA and replaces daily, or within a minute when it is not valid yet
  * because the clock was ahead. Readiness says whether agents can connect.
  */
+
+/** The agent release of the image, next to the program (`/app/agent-package`; ADR-0042 §3). */
+const AGENT_PACKAGE_DIRECTORY = fileURLToPath(new URL('../agent-package/', import.meta.url))
 
 const PKI_RETRY_MS = 30_000
 /** How often the gateway looks whether its identity is still right for the time it is now. */
@@ -45,12 +51,25 @@ export function composeGateway(
   let timer: NodeJS.Timeout | undefined
   let stopped = false
 
+  // Without a readable release the gateway serves everything else.
+  const offered = async (): Promise<AgentPackage | undefined> => {
+    try {
+      const found = await loadAgentPackage(AGENT_PACKAGE_DIRECTORY)
+      log.info('gateway.agent_package', { version: found?.version ?? 'none' })
+      return found
+    } catch (error) {
+      log.error('gateway.agent_package.unreadable', { err: error })
+      return undefined
+    }
+  }
+
   const open = async (pki: GatewayPki, endpoint: { host: string; port: number }) => {
     const gateway = new AgentGateway({
       store: services.store,
       pki,
       clock: runtime.clock,
       installationId: config.installationId,
+      agentPackage: await offered(),
     })
     let identity = mintGatewayIdentity(pki, runtime.clock)
     listener = await listenAgentApi({

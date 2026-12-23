@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -21,11 +22,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/agentlog"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentrelease"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/clock"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/enroll"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsutil"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/helperproto"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/journal"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/nodecrypto"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/protocol"
@@ -60,6 +63,10 @@ type Options struct {
 	// Services reports the state of the mapped PostgreSQL instances for every
 	// heartbeat; nil reports none.
 	Services func(ctx context.Context) []protocol.HeartbeatRequestCluster
+	// ReleaseKeys are the keys a release of the agent is signed with; the
+	// update capabilities (ADR-0042) are offered only with them. Empty when
+	// this host cannot be updated through ExponetDB.
+	ReleaseKeys []agentrelease.Key
 	// Test settings; zero values are the protocol's.
 	ClaimWait         int
 	HeartbeatInterval time.Duration
@@ -196,9 +203,13 @@ func New(o Options) (*Agent, error) {
 	default:
 		a.recover()
 	}
+	// What an interrupted download of a release left (update.go).
+	if err := os.RemoveAll(o.Store.Path(helperproto.PackageDirectory)); err != nil {
+		a.note(err)
+	}
 	// lastCompaction stays zero: the first session compacts, so a journal
 	// that was full when the agent stopped frees space without waiting a day.
-	a.registry = NewRegistry(o.Config, append([]Capability{diagnostics{a}, configUpdate{a}}, o.Capabilities...)...)
+	a.registry = NewRegistry(o.Config, append(a.builtin(), o.Capabilities...)...)
 	if err := a.connect(); err != nil {
 		return nil, err
 	}

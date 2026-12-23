@@ -16,6 +16,8 @@ import {
   type JobCompleteResponse,
   type JobEnvelope,
   JobEnvelopeSchema,
+  type JobPackageRequest,
+  type JobPackageResponse,
   type JobProgressRequest,
   type JobProgressResponse,
   type JobStartRequest,
@@ -39,6 +41,7 @@ import {
   tlsKeyProofValue,
   verifyCanonical,
 } from '@exponetdb/kernel/node'
+import type { AgentPackage } from './agent-package.ts'
 import { subjectOf } from './binding.ts'
 import { NodeError, refusalOf } from './errors.ts'
 import type { GatewayPki } from './pki.ts'
@@ -63,6 +66,8 @@ export interface AgentGatewayDeps {
   readonly pki: GatewayPki
   readonly clock: Clock
   readonly installationId: InstallationId
+  /** The agent release this Control Plane offers; none serves none (ADR-0042 §3). */
+  readonly agentPackage?: AgentPackage | undefined
   /** Waits between claim polls; tests shorten it. */
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
 }
@@ -478,6 +483,51 @@ export class AgentGateway {
       accepted: result === 'accepted' || result === 'late',
       duplicate: result === 'duplicate',
     }
+  }
+
+  /**
+   * One piece of the agent release, only for an update job of this node while
+   * it runs (ADR-0042 §3). `nodes.progress` is what says that: it refuses any
+   * other job, and it renews the lease, which a slow download needs anyway.
+   */
+  async package(
+    presented: Presented,
+    jobId: string,
+    req: JobPackageRequest,
+  ): Promise<JobPackageResponse> {
+    this.#same(presented, req.nodeId)
+    if (req.jobId !== jobId) {
+      throw new NodeError('VALIDATION_FAILED')
+    }
+    const steps = [
+      {
+        index: 0,
+        name: 'download',
+        state: 'running',
+        at: this.#now().toISOString(),
+        message: null,
+      },
+    ]
+    await this.#run('nodes.gateway.package', async (tx) => {
+      const { rows } = await tx.query(
+        'nodes.gateway.job_capability',
+        'SELECT node_admission.job_capability($1, $2, $3) AS c',
+        [presented.nodeId, Buffer.from(presented.certificate), jobId],
+      )
+      if (rows[0]?.textOrNull('c') !== 'agent.update.start@1') {
+        throw new NodeError('CONFLICT')
+      }
+      await tx.query(
+        'nodes.gateway.progress',
+        'SELECT lease_expires_at, cancel_requested FROM nodes.progress($1, $2, $3, $4)',
+        [presented.nodeId, Buffer.from(presented.certificate), jobId, JSON.stringify(steps)],
+      )
+    })
+    const piece = await this.#d.agentPackage?.read(req)
+    if (piece === undefined) {
+      throw new NodeError('NOT_FOUND')
+    }
+    return piece
   }
 
   /**

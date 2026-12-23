@@ -11,6 +11,15 @@ import (
 	"github.com/davdxpx/ExponetDB/agent/node/internal/verify"
 )
 
+// builtin are the capabilities that work on the agent itself.
+func (a *Agent) builtin() []Capability {
+	caps := []Capability{diagnostics{a}, configUpdate{a}}
+	if len(a.o.ReleaseKeys) > 0 {
+		caps = append(caps, updateStart{a}, updateStatus{a}, updateConfirm{a})
+	}
+	return caps
+}
+
 // diagnostics is agent.diagnostics@2: the agent's own health (@2: its
 // lastErrors are the agent's own error texts, which never carry PostgreSQL's
 // message text; Wave 5 correction F1).

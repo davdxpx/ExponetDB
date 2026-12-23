@@ -45,6 +45,7 @@ export const NODE_PROTOCOL_ENDPOINTS = {
   start: '/agent/v1/jobs/{jobId}/start',
   progress: '/agent/v1/jobs/{jobId}/progress',
   complete: '/agent/v1/jobs/{jobId}/complete',
+  package: '/agent/v1/jobs/{jobId}/package',
   renew: '/agent/v1/renew',
 } as const
 
@@ -73,6 +74,8 @@ export const NODE_PROTOCOL_LIMITS = {
   /** One DER certificate, base64url. */
   certificateChars: 8192,
   certificateChainMax: 3,
+  /** One piece of a release package (ADR-0042 §3); as base64url below 1 MiB. */
+  packagePieceBytes: 512 * 1024,
 } as const
 
 export const NodeCapabilitySchema = z
@@ -427,6 +430,36 @@ export const JobCompleteResponseSchema = z
   })
   .meta({ id: 'NodeJobCompleteResponse' })
 
+/**
+ * One piece of the release a running `agent.update.start@1` job installs
+ * (ADR-0042 §3). A request names what it wants by digest, never by a path or
+ * an address: the manifest by the digest its job carries, the manifest's
+ * signature by the same digest, and a file by its digest in that manifest.
+ */
+export const JobPackageRequestSchema = z
+  .strictObject({
+    jobId: JobIdSchema,
+    nodeId: NodeIdSchema,
+    part: z.enum(['manifest', 'signature', 'file']),
+    digest: Sha256DigestSchema,
+    offset: z.int().min(0),
+  })
+  .meta({ id: 'NodeJobPackageRequest' })
+
+export const JobPackageResponseSchema = z
+  .strictObject({
+    size: z.int().min(0).meta({ description: 'Bytes of the whole part.' }),
+    data: z
+      .string()
+      .max(Math.ceil((NODE_PROTOCOL_LIMITS.packagePieceBytes * 4) / 3))
+      .regex(/^[A-Za-z0-9_-]*$/)
+      .meta({
+        description:
+          'base64url from the offset: 512 KiB, or what is left. Nothing here is trusted before the root helper checked the signature and every digest.',
+      }),
+  })
+  .meta({ id: 'NodeJobPackageResponse' })
+
 /** Error body of the agent API. Codes come from the error catalog. */
 export const NodeProtocolErrorSchema = z
   .strictObject({
@@ -453,6 +486,8 @@ export type JobProgressRequest = z.infer<typeof JobProgressRequestSchema>
 export type JobProgressResponse = z.infer<typeof JobProgressResponseSchema>
 export type JobCompleteRequest = z.infer<typeof JobCompleteRequestSchema>
 export type JobCompleteResponse = z.infer<typeof JobCompleteResponseSchema>
+export type JobPackageRequest = z.infer<typeof JobPackageRequestSchema>
+export type JobPackageResponse = z.infer<typeof JobPackageResponseSchema>
 export type NodeProtocolError = z.infer<typeof NodeProtocolErrorSchema>
 
 /** Every message of the protocol, keyed by a stable name used for generated files. */
@@ -474,5 +509,7 @@ export const NODE_PROTOCOL_MESSAGES = {
   JobProgressResponse: JobProgressResponseSchema,
   JobCompleteRequest: JobCompleteRequestSchema,
   JobCompleteResponse: JobCompleteResponseSchema,
+  JobPackageRequest: JobPackageRequestSchema,
+  JobPackageResponse: JobPackageResponseSchema,
   ProtocolError: NodeProtocolErrorSchema,
 } as const

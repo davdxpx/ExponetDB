@@ -149,7 +149,16 @@ endpoint but `enroll`. Per request:
 - `claim`, `start`, `progress`, `complete`: the job state machine of §2 for
   this node only; `claim` hands out the envelope as the worker stored it and
   `complete` stores the completion as the agent sent it (not a schema's
-  output), leaving the verdict to the worker.
+  output), leaving the verdict to the worker;
+- `package`: a piece of the agent release this image carries
+  (`agent-package/` beside the program: `manifest.json`, `manifest.json.sig`,
+  `files/<sha256>`), only for a running `agent.update.start@1` job of this
+  node ([`protocol.md` §4.5](./protocol.md#45-pieces-of-an-agent-release)).
+  When the gateway starts it reads manifest and signature and looks for every
+  file in its size; a release that is not whole is logged as an error and not
+  offered, and the gateway serves everything else.
+  Whether the content is right is the host's to check. **[PLANNED]** (ADR-0042 §10, piece 4) No image
+  carries one yet.
 
 Heartbeats and hello facts are gateway-sourced observations: shown with their
 source, never deciding an operation.
@@ -538,7 +547,8 @@ reconciliation waits for the job's end and records the observation, or ends
 #### 9.4.1 Run limits
 
 Every capability has a run limit and a settle time in the contracts
-(`runSeconds`, `settleSeconds`; 300 s and 95 s, a restart 720 s and 635 s).
+(`runSeconds`, `settleSeconds`; 300 s and 95 s, a restart 720 s and 635 s, the
+start of an agent update 900 s and 240 s).
 The agent stops a capability at its run limit after the start; the gateway
 never extends a running job's lease past its start plus its run limit and
 one lease (60 s), so a job the node stopped reporting on ends

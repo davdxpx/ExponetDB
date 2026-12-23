@@ -135,6 +135,8 @@ func (h *Host) Look(ctx context.Context, p agentupdate.Package, names []string) 
 		if err := h.isNew(); err != nil {
 			return nil, err
 		}
+	} else if err := h.Updater.Repeatable(plan.Manifest.Version); err != nil {
+		return nil, err
 	} else if plan.Enrolled, err = h.enrolledAs(plan.Record); err != nil {
 		return nil, err
 	}
@@ -288,8 +290,8 @@ func (h *Host) packaged(m *agentrelease.Manifest, p agentupdate.Package) error {
 	return nil
 }
 
-func checkFile(f agentrelease.File, open func(string) (io.ReadCloser, error)) error {
-	in, err := open(f.Path)
+func checkFile(f agentrelease.File, open func(agentrelease.File) (io.ReadCloser, error)) error {
+	in, err := open(f)
 	if err != nil {
 		return err
 	}
@@ -689,6 +691,11 @@ func (h *Host) Apply(ctx context.Context, p *Plan) error {
 }
 
 func (h *Host) install(p *Plan, enable bool) error {
+	// Asked again before anything stops: a person may have taken a while to
+	// say yes, and the agent of an interrupted run can be updated meanwhile.
+	if err := h.Updater.Repeatable(p.Manifest.Version); err != nil {
+		return err
+	}
 	// Units of an interrupted run may be up; a stopped one stays stopped.
 	if err := h.Updater.Units.Stop(); err != nil {
 		return err
