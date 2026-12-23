@@ -86,9 +86,6 @@ function HealthBody({ health }: { readonly health: TargetHealth }): ReactNode {
         <span className="sr-only">{t('overview.health.state')}</span>
         <HealthStateChip state={health.state} />
         <Observation source={health.source} observedAt={health.observedAt} />
-        <span className="text-sm text-foreground-light">
-          {t('overview.health.lifecycle', { lifecycle: health.lifecycle })}
-        </span>
       </div>
       {health.state === 'unknown' ? (
         <p className="text-sm" data-slot="unknown-because">

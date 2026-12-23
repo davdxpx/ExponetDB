@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { onlineManager } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import {
@@ -221,6 +221,33 @@ describe('the top of a target overview', () => {
     expect(within(block).getByText('It answers, but a critical finding is open')).toBeVisible()
   })
 
+  it('gives the bar the health this page reads, so the two never disagree', async () => {
+    const world = new World()
+    project(world)
+    world.update(STAGING, {
+      health: { state: 'healthy', source: 'sampled', observedAt: minutesAgo(0) },
+    })
+    world.sample(STAGING, { ...PASSED, state: 'unhealthy' })
+    mountApp(OVERVIEW, world)
+    await within(await hero()).findByText('This database has a problem')
+    const bar = document.querySelector('[data-slot="target-health"]')
+    await waitFor(() => expect(bar).toHaveAttribute('data-health', 'unhealthy'))
+    // It listens only: the page's own read is the one request.
+    expect(world.requests.filter((request) => request.endsWith('staging/health'))).toHaveLength(1)
+  })
+
+  it('counts the findings from the read the sentence uses', async () => {
+    const world = new World()
+    project(world)
+    world.update(STAGING, { openFindingCount: 0 })
+    world.sample(STAGING, PASSED)
+    world.findings = [findingFixture()]
+    mountApp(OVERVIEW, world)
+    const block = await hero()
+    await within(block).findByRole('link', { name: '1 open finding' })
+    expect(within(block).getByRole('link', { name: '1 open' })).toBeInTheDocument()
+  })
+
   it('draws where it runs as the recorded layers and links the cluster, nothing invented', async () => {
     const world = new World()
     project(world)
@@ -246,7 +273,7 @@ describe('the top of a target overview', () => {
     mountApp(OVERVIEW, world)
     const block = await hero()
     expect(block.querySelector('[data-topology="none"]')).toHaveTextContent(
-      'No placement is recorded for this target.',
+      'It is not recorded where this database runs.',
     )
     expect(block.querySelector('[data-topology="placed"]')).toBeNull()
   })

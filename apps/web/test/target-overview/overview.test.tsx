@@ -397,7 +397,7 @@ describe('the overview: each block reads and fails on its own', () => {
     expect(await within(el).findByText(/Ledger read failed\./)).toBeInTheDocument()
     // The stream (from mirrors) still shows.
     expect(
-      await within(el).findByRole('table', { name: 'State of each bundle per environment' }),
+      await within(el).findByRole('table', { name: 'State of each migration per environment' }),
     ).toBeInTheDocument()
     expect(el.textContent).not.toContain('No migration is applied')
   })
@@ -413,7 +413,7 @@ describe('the overview: each block reads and fails on its own', () => {
     const el = await block('migrations')
     expect(await within(el).findByText(/Mirror read failed\./)).toBeInTheDocument()
     expect(await within(el).findByText('1 applied')).toBeInTheDocument()
-    expect(within(el).queryByText(/The project has no bundle/)).toBeNull()
+    expect(within(el).queryByText(/The project has no migration/)).toBeNull()
   })
 
   it('takes the ledger facts from the ledger read when the target read has none (UXT-1 F-14)', async () => {
@@ -481,13 +481,13 @@ describe('the overview: each block reads and fails on its own', () => {
     }
     const migrations = await block('migrations')
     expect(
-      await within(migrations).findByText('The project has no bundle in its stream yet.'),
+      await within(migrations).findByText('The project has no migration yet.'),
     ).toBeInTheDocument()
     expect(
-      within(migrations).getByText('No migration is applied on this target.'),
+      within(migrations).getByText('No migration is applied to this database.'),
     ).toBeInTheDocument()
     expect(
-      within(migrations).getByText('No bundle is pending for this target.'),
+      within(migrations).getByText('No migration is waiting to be applied.'),
     ).toBeInTheDocument()
   })
 
@@ -507,7 +507,7 @@ describe('the overview: each block reads and fails on its own', () => {
     ).toBeInTheDocument()
     const migrations = await block('migrations')
     expect(
-      await within(migrations).findByText(/The stream is longer than one read returns/),
+      await within(migrations).findByText(/There are more migrations than one read returns/),
     ).toBeInTheDocument()
   })
 
@@ -541,20 +541,39 @@ describe('the overview: each block reads and fails on its own', () => {
 })
 
 describe('the migration matrix on the overview', () => {
+  it('speaks of several newest migrations only when there are several, and folds the numbers', async () => {
+    mountApp(OVERVIEW, readyWorld())
+    const one = await block('migrations')
+    await within(one).findByRole('table')
+    expect(one).not.toHaveTextContent('side by side')
+    const numbers = (await block('facts')).querySelector('[data-slot="numbers"]')
+    expect(numbers).not.toHaveAttribute('open')
+    expect(numbers).toHaveTextContent('Database generation')
+    cleanup()
+    const world = readyWorld()
+    world.stream = streamFixture({
+      heads: ['01M4S9000000000000000000A2', '01M4S9000000000000000000A3'],
+    })
+    mountApp(OVERVIEW, world)
+    expect(
+      await within(await block('migrations')).findByText(
+        /^2 migrations are the newest side by side/,
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('shows unknown for an environment without a mirror, never "not applied", and marks this target', async () => {
     mountApp(OVERVIEW, readyWorld())
     const migrations = await block('migrations')
     const table = await within(migrations).findByRole('table', {
-      name: 'State of each bundle per environment',
+      name: 'State of each migration per environment',
     })
     const production = within(table)
       .getAllByRole('cell')
       .filter((c) => c.getAttribute('data-env') === 'production')
     expect(production.map((c) => c.textContent)).toEqual(['Unknown', 'Unknown'])
-    expect(within(table).getByText('This target')).toBeInTheDocument()
-    expect(
-      within(table).getAllByText('The mirror of this environment has not been read yet.').length,
-    ).toBe(1)
+    expect(within(table).getByText('This database')).toBeInTheDocument()
+    expect(within(table).getAllByText('Its history has not been read yet.').length).toBe(1)
     // The one cell that says "Not applied" is staging's own mirror cell.
     expect(within(table).getAllByText('Not applied')).toHaveLength(1)
     expect(within(table).getByText(/Checksum differs/)).toBeInTheDocument()
@@ -642,7 +661,7 @@ describe('accessibility', () => {
     const findings = await block('findings')
     await within(findings).findByRole('table', { name: 'Open findings' })
     await within(await block('migrations')).findByRole('table', {
-      name: 'State of each bundle per environment',
+      name: 'State of each migration per environment',
     })
     await within(await block('history')).findByRole('table', { name: 'Stretches without samples' })
     expect(await axeViolations(document.body)).toEqual([])

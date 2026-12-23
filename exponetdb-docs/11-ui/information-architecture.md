@@ -484,7 +484,8 @@ else on this page still holds.
   (`planExecutionRoleBindings`, `planExecutionRoleException`,
   `planExecutionRoleExceptionRevocation`) and open its review page; they need
   `registry.manage` (the server checks the environment's tier).
-- **Target overview** opens with the target's path, tier and lifecycle, one
+- **Target overview** opens with the target's path, its lifecycle unless it is
+  active (the tier stands in the header and beside the page title, not a third time), one
   sentence that says whether the database is all right (`answer.tsx`): good only
   for a healthy sample and findings that were both read in full and at most a minute old,
   with no health question that has a problem and no open finding above "info".
@@ -494,7 +495,12 @@ else on this page still holds.
   first facts (PostgreSQL version, migrations applied and the last one, open
   findings, backups not observed yet) and a card drawing the recorded
   placement (server, cluster with its management mode, this database) that
-  is a link to the cluster.
+  is a link to the cluster; below the large width the card is one line with the
+  names of the cluster and the server. The count of open findings comes from the same read as the
+  sentence while that read holds them all. The page says "database" and
+  "migration" where a person reads and keeps "target", "bundle", "ledger" and
+  "head" for the pages that need the difference. The generations of the cluster
+  and the database are folded under "Numbers for support".
 - **Target health** asks three questions in incident order. One without a
   problem is a line that opens to its probes; what the sample notes beside it
   stays in sight. A question with a problem, not observed or of an unknown
@@ -677,7 +683,10 @@ to the environment named `production`, `staging` or `development` (`P` falls
 back to the single `prod`-tier sibling). A production target shows the
 tier chip in the header's path and in each page title; since 2026-10-21 no
 frame surrounds its pages (the reserved frame marks plans, design-system.md
-§4). `ContentWrapper` renders the first
+§4). The health chip in the header shows the health the page itself reads
+while that read is younger than 45 seconds (it listens and asks for nothing), else the
+health of the target read; so the header and the overview give one answer.
+`ContentWrapper` renders the first
 state that holds: the target read loading or failed; a suspended or
 decommissioned target for pages that show live target data (pages of stored
 data stay readable under a notice); OD-21 pages "not available

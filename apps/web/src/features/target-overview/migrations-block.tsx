@@ -45,7 +45,7 @@ const HEADING = 3
 const PENDING_SHOWN = 5
 
 /**
- * The migration head of this target and how the same bundles stand in the
+ * The migrations of this target and how the same bundles stand in the
  * other environments of the project. The two reads are separate: the ledger
  * status of the target, and the promotion stream of the project, which comes
  * from the Control Store mirrors (so a state that was not mirrored is
@@ -219,10 +219,19 @@ function Matrix({
           ))}
         </TableBody>
       </Table>
-      <p className="text-xs text-foreground-light">
-        {t('overview.migrations.heads', { count: stream.heads.length })}
-        {stream.bundleCount > MATRIX_BUNDLES ? ` (${bundles.length}/${stream.bundleCount})` : ''}
-      </p>
+      {stream.bundleCount > MATRIX_BUNDLES ? (
+        <p className="m-0 text-xs text-foreground-light">
+          {t('overview.migrations.shown', {
+            shown: String(bundles.length),
+            count: stream.bundleCount,
+          })}
+        </p>
+      ) : null}
+      {stream.heads.length > 1 ? (
+        <p className="m-0 text-xs text-foreground-light">
+          {t('overview.migrations.heads', { count: stream.heads.length })}
+        </p>
+      ) : null}
     </div>
   )
 }

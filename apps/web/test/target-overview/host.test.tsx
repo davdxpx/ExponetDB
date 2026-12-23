@@ -89,7 +89,7 @@ describe('the host row of an agent-managed placement', () => {
       if (el === null) throw new Error('no facts block')
       return el as HTMLElement
     })
-    await within(facts).findByText('No placement is recorded for this target.')
+    await within(facts).findByText('It is not recorded where this database runs.')
     expect(within(facts).queryByText('Host')).toBeNull()
     expect(nodeReads(world)).toBe(0)
   })

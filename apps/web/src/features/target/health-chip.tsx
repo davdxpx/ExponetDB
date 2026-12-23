@@ -7,14 +7,19 @@ import {
   readableValue,
   useResolvedNow,
 } from '@exponetdb/ui-patterns'
+import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
+import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
+import { toReadable } from '../../lib/query/readable.ts'
+import { useSettled } from '../fleet/settled.ts'
+import { targetHealthQuery } from './keys.ts'
 import type { Target } from './queries.ts'
 
 /**
  * The health of the target the person is on, as a chip in the context bar.
- * It reads what the layout already reads (the target, polled every 30
- * seconds) and claims only what that read proves (C-28):
+ * It shows the health the page reads, or what the layout already reads (the target, polled every
+ * 30 seconds), and claims only what that read proves (C-28):
  *
  * - a read that failed is "Health not read", neutral, never green: the target
  *   may be fine or not, the bar cannot tell;
@@ -103,7 +108,7 @@ type Explanation =
       readonly observedAt: string | undefined
     }
 
-export function healthViewOf(read: Readable<Target>): HealthView {
+export function healthViewOf(read: Readable<Pick<Target, 'health'>>): HealthView {
   switch (read.state) {
     case 'loading':
       return { kind: 'loading' }
@@ -175,8 +180,43 @@ function ExplanationText({ explanation }: { readonly explanation: Explanation })
   }
 }
 
-export function TargetHealthChip({ read }: { readonly read: Readable<Target> }): ReactNode {
-  const view = healthViewOf(read)
+/** Longer than one poll: a page that reads the health answers at least this often. */
+const PAGE_READ_MS = 45_000
+
+/**
+ * The health to show: what the page on the screen reads, when it reads the health itself, so the
+ * bar and the page never give two answers to one question; else the target's own. The bar asks
+ * for nothing here, it only listens to the page's read.
+ */
+function useShownHealth(read: Readable<Target>, path: string): Readable<Pick<Target, 'health'>> {
+  const { client } = useApi()
+  const now = useResolvedNow()
+  const query = useQuery(targetHealthQuery(client, path, false))
+  const page = useSettled(query)
+  const answeredAt = Math.max(query.dataUpdatedAt, query.errorUpdatedAt)
+  if (answeredAt === 0 || now - answeredAt > PAGE_READ_MS) return read
+  const health = toReadable(page)
+  switch (health.state) {
+    case 'loading':
+      return read
+    case 'failed':
+      return health
+    case 'stale':
+    case 'partial':
+    case 'ready': {
+      const { state, source, observedAt, unknownBecause } = health.value
+      // The server answers "never sampled" with the time of asking: there is no sample to show.
+      const sample = unknownBecause === 'never_sampled' ? null : { state, source, observedAt }
+      return { ...health, value: { health: sample } }
+    }
+  }
+}
+
+export function TargetHealthChip(props: {
+  readonly read: Readable<Target>
+  readonly path: string
+}): ReactNode {
+  const view = healthViewOf(useShownHealth(props.read, props.path))
   if (view.kind === 'loading') {
     return <Skeleton className="h-5 w-8 max-md:hidden lg:w-20" />
   }

@@ -124,6 +124,11 @@ function Causes({ health }: { readonly health: TargetHealth }): ReactNode {
   )
 }
 
+/** How many findings are open, when one read holds them all; else nobody knows from here. */
+export function openCount(findings: Readable<Findings>): number | undefined {
+  return findings.state === 'ready' ? openOf(findings).length : undefined
+}
+
 /** What the link to the open findings says: a number only from a read that has them all. */
 function findingsWords(findings: Readable<Findings>): string | undefined {
   const count = openOf(findings).length
