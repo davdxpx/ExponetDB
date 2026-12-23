@@ -12,6 +12,8 @@ import {
   MAX_REQUEST_PARSE_TOKENS,
   mostSevere,
   type ObjectRef,
+  type PieceTable,
+  pieceCode,
   planCode,
   type RelationLinks,
   type StatementFacts,
@@ -31,6 +33,7 @@ import {
 import { buildGraph, type MigrationGraph } from '../graph/index.ts'
 import { keepsWritersOut, LinkedLocks, uncertain } from './linked-locks.ts'
 import { plain } from './live-tables.ts'
+import { pieceFindings } from './pieces.ts'
 import { LINT_RULES, type LintLevel, type LintRule, type LintRuleId } from './rules.ts'
 
 /**
@@ -67,6 +70,8 @@ export interface CatalogFacts {
   /** Foreign keys, partitions and views: what a statement locks beside what it names. */
   /** Null when the target has more than can be told; absent when nobody asked. */
   readonly links?: RelationLinks | null
+  /** By migration id: the table a data change in pieces is for (null: there is none). */
+  readonly pieces?: ReadonlyMap<string, PieceTable | null>
 }
 
 export interface AppliedRecord {
@@ -595,6 +600,7 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       : analyzeMigrationSql(ctx.major, upText, {
           trustedExtensions: trusted,
           searchPath,
+          pieces: true,
           ...(code === undefined ? {} : { code }),
         })
     let statements: readonly StatementFacts[] = []
@@ -1202,6 +1208,31 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
               : {}),
           },
         )
+      }
+    }
+    const inPieces = statements.find((s) => s.details.pieces !== undefined)
+    if (inPieces?.details.pieces !== undefined) {
+      const live = ctx.catalog?.pieces?.get(m.id)
+      const facts =
+        live == null ? undefined : ctx.catalog?.relations.get(key(live.schema, live.name))
+      for (const f of pieceFindings({
+        major: ctx.major,
+        form: inPieces.details.pieces,
+        statements: statements.length,
+        verify: verifyText,
+        checks: checks.length,
+        table: live,
+        rows: facts?.rows ?? null,
+        code:
+          live == null || code === undefined
+            ? []
+            : pieceCode(ctx.major, upText, code, live, live.triggers),
+      })) {
+        emit(f.rule, f.message, {
+          ...(f.file === 'verify.sql' ? { file: f.file } : { statement: inPieces }),
+          ...(f.remediation === undefined ? {} : { remediation: f.remediation }),
+          ...(f.factsUnavailable === undefined ? {} : { factsUnavailable: f.factsUnavailable }),
+        })
       }
     }
     // Coverage: statements neither derived nor covered by a check.

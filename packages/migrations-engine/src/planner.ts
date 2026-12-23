@@ -19,6 +19,7 @@ import {
   type ExecutionRoleFacts,
   executionRoleFacts,
   type LedgerRecord,
+  pieceTable,
   readStoredCode,
   readVerifications,
   resolveVerifyCatalog,
@@ -36,6 +37,7 @@ import {
   type LockSeverity,
   mergeProceduralReasons,
   outranks,
+  type PieceTable,
   proceduralReasons,
   type StoredCodeCatalog,
   worstSeverity,
@@ -269,6 +271,8 @@ interface Live {
   >
   readonly untrustedExtensions: readonly string[]
   readonly storedCode: StoredCodeCatalog
+  /** By migration id: the table a data change in pieces is for (ADR-0049). */
+  readonly pieces: ReadonlyMap<string, PieceTable | null>
   readonly incomplete: readonly string[]
 }
 
@@ -664,6 +668,7 @@ async function readLive(
   // What the plan's own migrations create (parsed), cumulatively: a verify.sql may read a
   // relation or call a function an earlier statement of the plan creates.
   const plannedRelations = new Map<string, string>()
+  const pieces = new Map<string, PieceTable | null>()
   const plannedFunctions = new Set<string>()
   // CREATE EXTENSION in up.sql (parsed): declared trusted (the analyzer forbids it otherwise),
   // trusted in PostgreSQL, and every execution role may create it.
@@ -679,8 +684,17 @@ async function readLive(
     const analysis = text.ok
       ? analyzeMigrationSql(rtx.facts.major, text.value, {
           trustedExtensions: project.trustedExtensions,
+          pieces: true,
         })
       : null
+    const form = analysis?.ok
+      ? analysis.statements.find((s) => s.details.pieces !== undefined)?.details.pieces
+      : undefined
+    if (form !== undefined) {
+      const role = resolved.roles[executionAlias(r)] ?? null
+      const context = { searchPath: searchPathOf(r), role, links: state.links }
+      pieces.set(r.migrationId, await pieceTable(rtx, form, context))
+    }
     const schemaOf = (schema: string | null) => schema ?? searchPathOf(r)[0] ?? 'public'
     for (const s of analysis?.ok === true ? analysis.statements : []) {
       for (const o of s.objects) {
@@ -732,6 +746,7 @@ async function readLive(
     verify,
     untrustedExtensions,
     storedCode,
+    pieces,
     incomplete,
   }
 }
@@ -1051,6 +1066,7 @@ export async function planMigrationApply(
       provenNotNull: state.provenNotNull,
       storedCode: live.storedCode,
       links: state.links,
+      pieces: live.pieces,
     },
   })
   const requirementsUnmet = new Set<'postgres' | 'extensions' | 'execution_role'>()
