@@ -175,6 +175,71 @@ function analysisLines(value: Json): string[] {
   )
   return [
     `It holds ${migrations.length} migration(s): compatibility ${compatibility}, ${lock}${summary['destructive'] === true ? ', destructive' : ''}${summary['nontransactional'] === true ? ', outside a transaction (a failure can leave a part behind)' : ''}.${lint.length === 0 ? '' : ` Lint findings: ${some(lint)}.`}`,
+    ...migrations.flatMap(rowWorkLines),
+  ]
+}
+
+const WORK: ReadonlyMap<unknown, string> = new Map([
+  ['read', 'reads every row'],
+  ['index', 'builds an index'],
+  ['rewrite', 'writes the table again'],
+  ['possible_rewrite', 'may write the table again'],
+  ['change', 'changes rows'],
+])
+const WAITS: ReadonlyMap<unknown, string> = new Map([
+  ['everything', 'reads and writes wait'],
+  ['writes', 'writes wait'],
+  ['changed_rows', 'writes to the same rows wait'],
+  ['unknown', 'who waits is unknown'],
+  ['nothing', 'nobody waits'],
+])
+
+const UNITS = ['bytes', 'KiB', 'MiB', 'GiB', 'TiB'] as const
+
+function formatBytes(bytes: number): string {
+  let [value, unit] = [bytes, 0]
+  while (value >= 1024 && unit < UNITS.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return `${unit === 0 ? value : value.toFixed(1)} ${UNITS[unit]}`
+}
+
+/** The statements with the most rows to go through, and what the evidence target measured. */
+function rowWorkLines(migration: Json): string[] {
+  const work = record(migration['rowWork'])
+  const all = records(work['items'])
+  const total = all.length + (count(work['more']) ?? 0)
+  if (total === 0) return []
+  const known = (w: Json) => count(w['bytes'])
+  // A size nobody knows comes first: it can be the largest.
+  const rank = (w: Json) => known(w) ?? Number.MAX_SAFE_INTEGER
+  const items = [...all].sort((a, b) => rank(b) - rank(a)).slice(0, 3)
+  const id = token(migration['migrationId'], MIGRATION)
+  const run = record(migration['evidenceRun'])
+  const took = count(run['durationMs'])
+  const there = count(run['bytes'])
+  const lines = items.flatMap((w) => {
+    const [does, waits, bytes, extra] = [
+      WORK.get(w['work']),
+      WAITS.get(w['blocks']),
+      known(w),
+      count(w['extraBytes']),
+    ]
+    if (does === undefined || waits === undefined) return []
+    const size = bytes === undefined ? 'table size unknown' : `table ${formatBytes(bytes)}`
+    const space =
+      extra === undefined
+        ? w['work'] === 'change'
+          ? ''
+          : ', extra space unknown'
+        : extra === 0
+          ? ''
+          : `, about ${formatBytes(extra)} more space until COMMIT`
+    return [`statement ${count(w['statement'])} ${does} (${size}${space}; ${waits})`]
+  })
+  return [
+    `Work on existing rows${id === undefined ? '' : ` of ${id}`}: ${lines.join('; ')}${total > items.length ? `; and ${total - items.length} more` : ''}.${took === undefined ? '' : ` Measured on the evidence target: ${took} ms${there === undefined ? '' : `, its tables are ${formatBytes(there)} today`}.`}`,
   ]
 }
 
