@@ -17,8 +17,8 @@ export type ChainVerification =
     }
   | {
       readonly status: 'broken'
-      /** The first sequence number at which the chain does not hold. */
-      readonly atSequence: number
+      /** The first sequence number at which the chain does not hold; absent when it is not kept. */
+      readonly atSequence?: number
       /** ISO 8601 time of the verification, if known. */
       readonly checkedAt?: string
     }
@@ -56,10 +56,12 @@ function verdictParts(result: ChainVerification, now?: NowInput): VerdictParts {
         icon: <StatusIcon variant="destructive" decorative />,
         text: (
           <>
-            {`Chain broken at sequence ${formatCount(result.atSequence)}`}
+            {result.atSequence === undefined
+              ? 'An earlier check found a break in the audit log or its copies'
+              : `Chain broken at sequence ${formatCount(result.atSequence)}`}
             {result.checkedAt !== undefined && (
               <>
-                {', checked '}
+                {result.atSequence === undefined ? ', last confirmed ' : ', checked '}
                 <ObservedTime observedAt={result.checkedAt} withDate now={now} />
               </>
             )}

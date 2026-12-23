@@ -371,13 +371,20 @@ function AccountMenu(): ReactNode {
   const signOut = (): void => {
     void client
       .ceremony('/auth/logout')
-      .catch(() => undefined)
-      .finally(() => {
+      .then(
+        () => undefined,
+        // Not known to be signed out: only this person's own things are removed.
+        () => me.identity.id,
+      )
+      .then((only) => {
+        // Somebody else is signed in now: the page is being left already, and what this browser
+        // keeps for them stays.
+        if (client.ended) return
         // Signed out, or the session had already ended: nothing of it stays in memory,
         // and no SQL tab text of it stays in this browser.
         queryClient.clear()
-        forgetSqlTabs()
-        forgetRecentTargets()
+        forgetSqlTabs(only)
+        forgetRecentTargets(only)
         window.location.assign('/login')
       })
   }

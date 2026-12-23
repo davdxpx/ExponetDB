@@ -9,7 +9,10 @@ import { fileURLToPath } from 'node:url'
  * run, because the unit tests read the documentation (gate records, metrics, limits).
  * A push to main always runs everything.
  *
- *   bun tooling/ci/changes.ts <base-sha> <head-sha>   → `heavy=true|false` in $GITHUB_OUTPUT
+ * The update lab runs only when the node agent or the CI itself changed.
+ *
+ *   bun tooling/ci/changes.ts <base-sha> <head-sha>
+ *     → `heavy=true|false` and `agent=true|false` in $GITHUB_OUTPUT
  */
 
 /** Documents no heavy job reads; everything else counts as code. */
@@ -31,26 +34,42 @@ export function needsHeavyJobs(paths: readonly string[]): boolean {
   return paths.length === 0 || !paths.every(isDocsPath)
 }
 
+/** The node agent, or what decides whether its lab runs. Fails safe like the heavy jobs. */
+export function needsUpdateLab(paths: readonly string[]): boolean {
+  return (
+    paths.length === 0 ||
+    paths.some(
+      (p) =>
+        p.startsWith('agent/node/') ||
+        p === '.github/workflows/ci.yml' ||
+        p === 'tooling/ci/changes.ts',
+    )
+  )
+}
+
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [base, head] = process.argv.slice(2)
   let heavy = true
+  let agent = true
   let reason = 'push or no base: everything runs'
   if (base !== undefined && base !== '' && head !== undefined && head !== '') {
+    // -z: without it git quotes names with special characters, and no prefix matches.
     const paths = execFileSync(
       'git',
-      ['diff', '--name-only', '--no-renames', `${base}...${head}`],
+      ['diff', '--name-only', '-z', '--no-renames', `${base}...${head}`],
       {
         encoding: 'utf8',
       },
     )
-      .split('\n')
+      .split('\0')
       .filter((p) => p.length > 0)
     heavy = needsHeavyJobs(paths)
+    agent = needsUpdateLab(paths)
     reason = heavy
       ? `${paths.length} changed files include code: everything runs`
       : `${paths.length} changed files are documentation only: heavy jobs skipped`
   }
-  console.log(`heavy=${heavy} (${reason})`)
+  console.log(`heavy=${heavy} agent=${agent} (${reason})`)
   const out = process.env['GITHUB_OUTPUT']
-  if (out !== undefined && out !== '') appendFileSync(out, `heavy=${heavy}\n`)
+  if (out !== undefined && out !== '') appendFileSync(out, `heavy=${heavy}\nagent=${agent}\n`)
 }

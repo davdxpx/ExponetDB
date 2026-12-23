@@ -1,9 +1,11 @@
+import { RECOVERY_NOT_ACTIVATED, RESTORED_COPY_STEPS } from '@exponetdb/contracts'
 import '@testing-library/jest-dom/vitest'
 import { createHash, webcrypto } from 'node:crypto'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
+import { wave9Messages } from '../../src/lib/i18n/messages/wave9.ts'
 import {
   ago,
   BACKUP,
@@ -20,6 +22,7 @@ import {
   REPO,
   repository,
   restore,
+  restorePreview,
   TARGET,
   type Wave9World,
 } from './support.tsx'
@@ -263,7 +266,7 @@ describe('backups of a target', () => {
     expect(rpo).toHaveTextContent('Measured from the latest archived WAL.')
     expect(rpo).toHaveTextContent('Objective 15 min.')
     expect(view.querySelector('[data-fact="rto"]')).toHaveTextContent(
-      'Not measured: no drill passed',
+      'Not measured: no counted drill passed',
     )
   })
 
@@ -526,6 +529,84 @@ describe('backups of a target', () => {
       destination: { kind: 'new_cluster', nodeId: NODE },
       reason: 'INC-42',
     })
+  })
+
+  it('says in the recovery form what would be missing, how sure that is and what nobody knows', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    mountWave9(PATH, w)
+    await protectionView()
+    await user.click(within(action('recovery')).getByRole('button', { name: 'Plan a recovery' }))
+    const dialog = await screen.findByRole('dialog')
+    const shown = await within(dialog).findByRole('region', { name: 'What would be missing' })
+    await waitFor(() =>
+      expect(shown).toHaveTextContent('1 h 30 min since the last known copy, and growing'),
+    )
+    for (const text of [
+      'the data can be older, and the repository can hold later WAL.',
+      'this repository cannot bring back what it does not hold by then',
+      'the copy may hold some of it',
+      'Whether archiving was behind.',
+      'Migration applied: add-order-index',
+      'Roles changed',
+      '2 older entries are not listed.',
+      'Which rows were added, changed or deleted since then.',
+      'Anything done without ExponetDB',
+      'The running database is not touched.',
+      'This is not the size of the damage',
+      ...RESTORED_COPY_STEPS,
+    ]) {
+      expect(shown).toHaveTextContent(text)
+    }
+    // A time asks again; an unfinished one asks nothing and shows no stale answer.
+    await user.selectOptions(within(dialog).getByLabelText('Restore from'), 'pointInTime')
+    expect(within(dialog).queryByRole('region', { name: 'What would be missing' })).toBeNull()
+    w.restorePreview = (url: URL) =>
+      restorePreview({
+        backup: { ...(restorePreview()['backup'] as object), verification: 'pending' },
+        archive: { ...(restorePreview()['archive'] as object), failing: true },
+        reaches: { at: url.searchParams.get('at'), basis: 'requested_time', bound: 'exact' },
+      })
+    fireEvent.change(within(dialog).getByLabelText('Point in time (your local time)'), {
+      target: { value: '2026-11-04T21:15' },
+    })
+    expect(await within(dialog).findByText(/^The time you chose\./)).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Archiving was failing when the node last checked:')
+    expect(dialog).toHaveTextContent('A recovery from it is denied until they are.')
+    expect(w.requests.filter((r) => r.includes('/restore-preview')).at(-1)).toContain('at=')
+  })
+
+  it('says what can be restored where nothing counts as protection', async () => {
+    const w = world()
+    const [repository] = catalog().repositories
+    w.catalog = catalog({
+      protection: protection({ pitrWindow: null }),
+      repositories: [
+        {
+          ...repository,
+          recoverable: { from: '2026-10-20T00:00:00Z', to: '2026-10-26T09:00:00Z' },
+        },
+      ],
+    } as never)
+    mountWave9(PATH, w)
+    const view = await protectionView()
+    expect(view).toHaveTextContent('None that counts as protection')
+    expect(wave9Messages['wave9.preview.notActivated']).toBe(RECOVERY_NOT_ACTIVATED)
+    expect(view).toHaveTextContent('Restorable all the same, by repository')
+    expect(view.querySelector(`[data-restorable="${REPO}"]`)).not.toBeNull()
+  })
+
+  it('shows why there is no preview instead of an empty one', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    w.failures.set('/restore-preview', { status: 409, code: 'REGISTRY_CONFLICT' })
+    mountWave9(PATH, w)
+    await protectionView()
+    await user.click(within(action('recovery')).getByRole('button', { name: 'Plan a recovery' }))
+    const dialog = await screen.findByRole('dialog')
+    const shown = await within(dialog).findByRole('region', { name: 'What would be missing' })
+    await waitFor(() => expect(shown).toHaveTextContent('REGISTRY_CONFLICT'))
+    expect(shown.querySelector('[data-restore-preview]')).toBeNull()
   })
 
   it('calls a backup proven only once it was restored and counted, and shows the counted numbers', async () => {

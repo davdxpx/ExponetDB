@@ -1,9 +1,8 @@
-import { oneStepPlanRefusal } from '@exponetdb/auth'
+import { oneStepPlanRefusal, selfApprovalParams } from '@exponetdb/auth'
 import { actionDefinition, type ConfirmationRequirements, isActionId } from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
 import { isJsonArray, isJsonObject } from '@exponetdb/kernel'
-import { type PlanRecord, readPolicySettings } from '@exponetdb/operations'
-import { approvalSelfApproval, resolveParams } from '@exponetdb/policy'
+import type { PlanRecord } from '@exponetdb/operations'
 import { planSubject, planSummary } from './plan-summary.ts'
 
 /**
@@ -70,17 +69,10 @@ export async function confirmationOf(
           cliProof ?? Number.POSITIVE_INFINITY,
         )
   const critical = plan.actionClass === 'critical'
-  const params = resolveParams(approvalSelfApproval, await readPolicySettings(q, {}), {})
-  const allowed = params.ok && params.value['allowed'] === true
-  const cooling = params.ok ? params.value['criticalCoolingSeconds'] : undefined
+  const { allowed, criticalCoolingSeconds } = await selfApprovalParams(q)
   const selfPossible =
     plan.actor.kind === 'human' && (plan.actor.client === 'web' || plan.actor.client === 'cli')
-  const coolingSeconds =
-    critical && approvals > 0 && selfPossible
-      ? typeof cooling === 'number' && Number.isSafeInteger(cooling) && cooling >= 0
-        ? cooling
-        : 86_400
-      : null
+  const coolingSeconds = critical && approvals > 0 && selfPossible ? criticalCoolingSeconds : null
   const typed: ConfirmationRequirements['typed'] = critical
     ? 'path_and_effect'
     : plan.actionClass === 'low' || plan.actionClass === 'standard'

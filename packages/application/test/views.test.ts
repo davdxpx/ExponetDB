@@ -232,7 +232,7 @@ describe('planView of the postgres.* node plans', () => {
           database: 'staging',
           steps: [{ op: 'create', name: 'pg_stat_statements', version: '1.11' }],
         },
-        basis: basis('postgres.extensions.inspect@1'),
+        basis: basis('postgres.extensions.inspect@2'),
       },
       analysis: { database: 'staging', installedBefore: [{ name: 'plpgsql', version: '1.0' }] },
     },

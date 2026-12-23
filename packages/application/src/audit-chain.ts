@@ -3,6 +3,7 @@ import {
   chainHead,
   exportSinks,
   latestCheckpoints,
+  standingBreaks,
   verifyChainBounded,
 } from '@exponetdb/audit'
 import type { AuditChain } from '@exponetdb/contracts'
@@ -22,7 +23,8 @@ import type { Clock } from '@exponetdb/kernel'
  * within `REUSE_MS` returns the result already computed, with the time it was
  * computed at, and concurrent requests share one run. A full verification is
  * the worker's daily task; the sequence and time it covered are not stored,
- * only the outcome of the task, which this read shows.
+ * only the outcome of the task, and a break it found until a full verification
+ * settles it (`standingBreaks`), which this read shows.
  */
 const REUSE_MS = 15_000
 const CHECKPOINTS_SHOWN = 10
@@ -88,6 +90,7 @@ export class AuditChainReader {
     const checkpoints = await latestCheckpoints(this.#store, CHECKPOINTS_SHOWN)
     const sinks = await exportSinks(this.#store)
     const tasks = await taskStates(this.#store)
+    const breaks = await standingBreaks(this.#store)
     const verification = await this.#verification(head?.seq ?? null, checkpoints[0]?.seq ?? null)
     const byName = (name: string) => tasks.find((t) => t.task === name)
     return {
@@ -117,6 +120,14 @@ export class AuditChainReader {
         resultPersisted: false,
         incremental: runOf(byName('audit.verify_incremental')),
         full: runOf(byName('audit.verify_full')),
+        standingBreaks: breaks.slice(0, 16).map((b) => ({
+          scope: b.scope,
+          foundBy: b.foundBy,
+          reason: b.reason,
+          seq: b.seq,
+          foundAt: b.foundAt.toISOString(),
+          confirmedAt: b.confirmedAt.toISOString(),
+        })),
       },
       source: 'live',
       observedAt: new Date(this.#clock.nowMs()).toISOString(),

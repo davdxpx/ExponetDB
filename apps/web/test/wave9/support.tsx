@@ -36,6 +36,7 @@ export const TARGET = 'shop/platform/staging'
 
 export type QueryStats = ResponseOf<'getQueryStats'>
 export type TableStats = ResponseOf<'getTableStats'>
+export type StatementHistory = ResponseOf<'getStatementHistory'>
 export type AdvisorRun = ResponseOf<'runAdvisors'>
 export type Catalog = ResponseOf<'listClusterBackups'>
 export type Protection = Catalog['protection']
@@ -92,6 +93,69 @@ export function queryStats(over: Partial<QueryStats> = {}): QueryStats {
       resets: [],
       gaps: [],
     },
+    ...over,
+  }
+}
+
+/** Three intervals of 2 hours: measured, nothing recorded, no sample. */
+export function statementHistory(over: Partial<StatementHistory> = {}): StatementHistory {
+  const start = Math.floor(Date.now() / 7_200_000) * 7_200_000 - 2 * 7_200_000
+  const at = (i: number) => new Date(start + i * 7_200_000).toISOString()
+  const none = {
+    calls: null,
+    totalTimeMs: null,
+    meanTimeMs: null,
+    rows: null,
+    sharedBlocksHit: null,
+    sharedBlocksRead: null,
+  }
+  return {
+    targetId: 'tgt_00000000000000000000000002',
+    queryId: '-4711',
+    digest: `sha256:${'cd'.repeat(32)}`,
+    normalizedText: 'select * from orders where id = $1',
+    textRedacted: false,
+    database: 'shop',
+    roles: ['app_rw'],
+    rolesTruncated: false,
+    range: '7d',
+    window: { from: at(0), to: NOW_ISO() },
+    bucketSeconds: 7200,
+    points: [
+      {
+        from: at(0),
+        to: at(1),
+        state: 'measured',
+        calls: 1200,
+        totalTimeMs: 3400.5,
+        meanTimeMs: 2.83,
+        rows: 1200,
+        sharedBlocksHit: 9000,
+        sharedBlocksRead: 12,
+      },
+      { from: at(1), to: at(2), state: 'not_recorded', ...none },
+      { from: at(2), to: NOW_ISO(), state: 'no_sample', ...none },
+    ],
+    total: { calls: 1200, totalTimeMs: 3400.5, meanTimeMs: 2.83 },
+    regression: {
+      state: 'none',
+      meanTimeMs24h: 2.8,
+      meanTimeMs7d: 2.7,
+      factor: 1.04,
+      thresholdFactor: 2,
+      minCalls: 50,
+      migrationsBetween: 0,
+    },
+    resets: [],
+    resetsTruncated: false,
+    migrations: [
+      { migrationId: '01M4S9000000000000000000AA', name: 'orders-status', appliedAt: at(1) },
+    ],
+    migrationsState: 'listed',
+    migrationsTruncated: false,
+    sampling: { state: 'active', lastSampleAt: NOW_ISO(), lastErrorCode: null },
+    source: 'sampled',
+    observedAt: NOW_ISO(),
     ...over,
   }
 }
@@ -373,6 +437,63 @@ export function session(over: Partial<Session> = {}): Session {
   }
 }
 
+export function restorePreview(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
+  return {
+    targetId: 'tgt_00000000000000000000000002',
+    clusterId: CLUSTER,
+    repositoryId: REPO,
+    backup: {
+      id: 'bkp_01M4S900000000000000000T00',
+      finishedAt: at(600),
+      sizeBytes: 1_000_000,
+      verification: 'passed',
+    },
+    reaches: { at: at(90), basis: 'last_known_copy', bound: 'last_known' },
+    missing: { seconds: 5_400, uncertaintySeconds: 2 },
+    archive: {
+      lastCopyAt: at(90),
+      listedAt: at(5),
+      continuous: true,
+      failing: false,
+      checkedAt: at(5),
+    },
+    window: { from: at(600), to: at(90) },
+    recorded: {
+      since: at(600),
+      migrations: {
+        items: [
+          {
+            migrationId: '01M60000000000000000000001',
+            name: 'add-order-index',
+            change: 'applied',
+            at: at(30),
+          },
+        ],
+        total: 1,
+        observedAt: at(4),
+      },
+      otherMigrations: { total: 2, unread: 0 },
+      changes: {
+        items: [
+          {
+            kind: 'postgres.roles.apply',
+            operationId: 'op_01M60000000000000000000001',
+            outcome: 'applied',
+            at: at(20),
+          },
+        ],
+        total: 3,
+      },
+    },
+    otherDatabases: 1,
+    duration: null,
+    notKnown: ['changed_rows', 'changes_outside_exponetdb', 'archive_backlog'],
+    calculatedAt: at(0),
+    ...over,
+  }
+}
+
 export function planView(kind: string): unknown {
   return {
     id: PLAN,
@@ -423,6 +544,7 @@ type Paged = (url: URL) => unknown
 
 export class Wave9World extends World {
   queryStats: QueryStats | ((url: URL) => QueryStats) | undefined
+  statementHistory: StatementHistory | undefined
   tableStats: TableStats | undefined
   advisorRun: AdvisorRun | undefined
   advisorFindings: Paged | undefined
@@ -435,6 +557,8 @@ export class Wave9World extends World {
   clusterFindings: unknown
   overview: Overview | ((url: URL) => Overview) | undefined
   runbook: unknown
+  /** What a recovery would leave out (`GET /targets/{t}/restore-preview`). */
+  restorePreview: unknown = restorePreview()
   nodes: unknown
   /** The cluster read (`GET /clusters/{id}`); unset answers 404. */
   cluster: unknown
@@ -505,9 +629,10 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
     return notFound()
   }
   const mine =
-    /\/(query-stats|table-stats|backup-repositories|backup-policy|backup-runs|drills|restores|restore-runbook|sessions|locks)$/.test(
+    /\/(query-stats|table-stats|backup-repositories|backup-policy|backup-runs|drills|restores|restore-runbook|restore-preview|sessions|locks)$/.test(
       p,
     ) ||
+    /\/query-stats\/-?\d+\/history$/.test(p) ||
     /^\/api\/v1\/clusters\/[^/]+\/(backups|findings)$/.test(p) ||
     p === '/api/v1/backups/overview' ||
     p === '/api/v1/nodes' ||
@@ -525,6 +650,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
   }
   world.requests.push(request)
   if (p.endsWith('/query-stats')) return give(world.queryStats, url)
+  if (p.endsWith('/history')) return give(world.statementHistory, url)
   if (p.endsWith('/table-stats')) return give(world.tableStats, url)
   if (p === '/api/v1/findings') return give(world.advisorFindings, url)
   if (p.endsWith('/backups')) return give(world.catalog, url)
@@ -534,6 +660,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
   if (p.endsWith('/drills')) return give(world.drills, url)
   if (p.endsWith('/restores')) return give(world.restores, url)
   if (p.endsWith('/findings')) return give(world.clusterFindings, url)
+  if (p.endsWith('/restore-preview')) return give(world.restorePreview, url)
   if (p.endsWith('/restore-runbook')) return give(world.runbook, url)
   if (p === '/api/v1/backups/overview') return give(world.overview, url)
   if (p === '/api/v1/nodes') return give(world.nodes, url)

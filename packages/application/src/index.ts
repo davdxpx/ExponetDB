@@ -13,6 +13,7 @@ export { type BackupHostOptions, BackupUseCases } from './backups.ts'
 export { nodeDispatchAdmission } from './dispatch.ts'
 export type { InstallationHealthSources, ReadinessCheck } from './installation-health.ts'
 export { NodeUseCases } from './nodes.ts'
+export { resumeFindingStep } from './operation-advice.ts'
 export { type PerformanceHost, PerformanceUseCases } from './performance.ts'
 export {
   type AvatarContent,

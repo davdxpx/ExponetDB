@@ -13,8 +13,8 @@ with `exponetdb` are the CLI ([`../15-cli/reference.md`](../15-cli/reference.md)
 the same reads are on the Web App's **Backups** pages and in the REST API.
 
 **[DECIDED]** Nothing in these runbooks deletes WAL, backups or data
-files by hand, and none of them switches a production target: a switch is
-a placement move after a recovery (RB-08 step 7), a separate critical plan.
+files by hand, and none of them switches a production target: the switch
+after a recovery (RB-08 step 7) is not built.
 REOSA production stays outside every step until Wave 11 (OD-7b).
 
 ## 1. RB-06 WAL archive failing
@@ -123,8 +123,8 @@ gone.
 
 **[DECIDED]** The recovery path is the one of
 [`restore.md` §5](../09-backups-and-restore/restore.md#5-recovery-runbook-production):
-always into a **new cluster**, never in place; the old cluster stays
-(stopped) until a person discards it. A recovery restore is planned and
+always into a **new directory**, never in place; the running cluster and its
+data stay as they are until a person changes them. A recovery restore is planned and
 applied by a person only (`restore.human-only`), needs a human approval and
 a fresh re-authentication on every tier (`restore.recovery-approval`), and
 starts only from a verified backup with a continuous WAL range
@@ -144,33 +144,168 @@ without ExponetDB (§3.2) is the recovery path.
 3. Choose the point: `exponetdb backup list <cluster>` shows the backups,
    their verification, the WAL coverage and the PITR window. A point outside
    the window is refused (`point_in_time_outside_window`).
-4. Plan: `exponetdb restore plan <target> --file recovery.json` (purpose
-   `recovery`, destination `new_cluster`, the source as `backup`, `latest` or
-   `pitr`). The plan shows the data-loss window, the source backup, its
-   verification, the WAL range, the node and the activation state. The CLI
-   never applies a recovery; a person applies it with
-   `exponetdb plan apply <plan>` (step-up) after the approval.
+   `exponetdb restore preview <target> --repository <id> --at <time>` says
+   what that point would leave out, and what cannot be known
+   ([`restore.md` §2.1](../09-backups-and-restore/restore.md#21-what-a-recovery-would-leave-out)).
+4. Plan: `exponetdb restore plan <target> --repository <id> --at <time>
+   --node <node> --reason "<incident>"` (`--backup <id>` for a named backup,
+   neither for the latest point; `--file` takes the whole request instead).
+   The plan stores the preview, the source backup, its verification, the WAL
+   range, the node and the activation state. The CLI never applies a
+   recovery; a person applies it with `exponetdb plan apply <plan>` (step-up)
+   after the approval.
 5. The node prepares a new directory named by the run, restores into it and
-   starts it on a localhost port (`restore.prepare@1`, `restore.execute@1`; a drill uses `restore.execute@2`,
-   ADR-0037). The operation reports `applied` once the run started and
-   verifies by observing it: recovery target reached, simple and extended
-   probes, `amcheck` where installed.
-6. Check the restored data with the consumer's own probes on the localhost
-   port (through the host).
-7. Switch: a placement move of the target to the new cluster, a separate
-   critical plan, bumps the target generation and stamps the identity
-   marker. **[PLANNED]** The placement move to a restored cluster is not
-   built. The copy has the identifier of its source and cannot be
-   registered beside it; [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md)
-   decides how it takes the place of the old data. Until that is built, a
-   person switches on the host. **Take a new backup at once**, and
-   restore any later point only from a backup taken after the switch. From an
-   older one PostgreSQL can bring back the old data or a mixture without an
-   error, also when the restore names the new timeline.
-8. Keep the old cluster stopped; discard it only by an explicit plan after
-   the incident review.
+   starts it for the checks, on a Unix socket in that directory and without a
+   network listener (`restore.prepare@1`, `restore.execute@1`; a drill uses
+   `restore.execute@2`, ADR-0037): recovery target reached, simple and
+   extended probes, `amcheck` where installed. Then it **stops the copy**. The
+   operation reports `applied` once the run started and verifies by observing
+   it. The running cluster is not touched.
+6. Look at the copy on the host, as the system user the cluster runs as. The
+   directory is `scratch/<run id>` below the node's engine directory
+   (`/var/lib/exponetdb-node-engine` unless the host mounts it elsewhere); the
+   run id is the restore run of `exponetdb backup runs <cluster>`:
+
+   ```sh
+   COPY=/var/lib/exponetdb-node-engine/scratch/<run id>
+   PGBIN=/usr/lib/postgresql/<major>/bin
+   export PGHOST="$COPY" PGPORT=55999
+   export PGOPTIONS="-c session_preload_libraries= -c local_preload_libraries= \
+     -c search_path=pg_catalog -c role=none -c statement_timeout=0 \
+     -c lock_timeout=0 -c idle_session_timeout=0 -c idle_in_transaction_session_timeout=0 \
+     -c default_transaction_read_only=on -c row_security=off \
+     -c zero_damaged_pages=off -c ignore_checksum_failure=off"
+   # PostgreSQL 17 and later: no login trigger of the copy runs, no stored time limit applies.
+   [ "$(cat "$COPY/PG_VERSION")" -ge 17 ] && PGOPTIONS="$PGOPTIONS -c event_triggers=off -c transaction_timeout=0"
+   "$PGBIN/pg_ctl" -D "$COPY" -w -l "$COPY/exponetdb-manual.log" start -o "\
+     -c config_file=$COPY/exponetdb-scratch.conf -c port=55999 \
+     -c unix_socket_permissions=0700 -c autovacuum=off -c jit=off \
+     -c max_logical_replication_workers=0 -c max_worker_processes=0"
+   "$PGBIN/psql" -X -d <database>                    # look
+   "$PGBIN/pg_dump" -d <database> -t <schema>.<table> >rows.sql  # take single tables out
+   "$PGBIN/pg_ctl" -D "$COPY" -m fast stop
+   ```
+
+   Keep these settings: without them, restored subscriptions, scheduled jobs
+   and triggers can start and reach the systems of the running database, and
+   settings stored in a database choose which functions your own queries call.
+   Write table names with their schema: no other schema is searched. Even
+   so, a function stored in the copy runs when it is called, and a `SELECT` calls
+   the functions behind a view or an index of the table it reads. `pg_dump -t`
+   does not, nor does `\copy <schema>.<table> TO /dev/null` in `psql`, which
+   prints the number of rows. Of a partitioned table, or one that
+   others inherit from, name each. A person
+   can bring lost rows back into the running database this way, without
+   replacing it.
+7. Switch, only when single tables are not enough: it takes **every** database
+   of the cluster back. **[PLANNED]** ExponetDB has no operation for it. The
+   copy has the identifier of its source and cannot be registered beside it;
+   [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md) decides
+   how it takes the place of the old data. Until that is built, a person
+   switches on the host, with this copy or with one from the offline script
+   (§3.2):
+   - stop the old server first and make sure that it cannot start again;
+   - keep its data directory until the incident review;
+   - **take a new full backup at once**, and restore any later point only from
+     a backup taken after the switch. From an older one PostgreSQL can bring
+     back the old data or a mixture without an error, also when the restore
+     names the new timeline.
+8. Discard the copy (`exponetdb restore discard`) when nobody needs it any
+   more, after the incident review. Never discard a copy that a server runs
+   from: the command removes its directory.
+
+#### 3.1.1 Bring lost rows back from the copy
+
+**[DECIDED]** (2026-12-23) For a table that was emptied or lost rows, while the
+database kept running. The Web App, the CLI and `restore_plan` name the same steps.
+ExponetDB has no operation for them; bringing back one database alone is planned
+([ADR-0046](../01-architecture/adr/0046-one-database-into-a-new-one.md)).
+Tried on PostgreSQL 16 and 18. The example is a table `public.orders` with the
+key `id` (an identity column) and the columns `customer` and `total`.
+
+1. Restore to a time just before the damage; the latest point holds the damage
+   too. Leave the running database as it is: what was written since the restored
+   time exists only there. Find out which tables lost rows; `TRUNCATE … CASCADE`
+   also empties the tables that refer to the named one.
+2. Start the copy with the commands of §3.1 step 6 (a copy of the offline script
+   runs already; use the command it printed) and take the rows out. Name
+   the columns the copy has; leave out generated ones, they are calculated again.
+   Of a partitioned table write
+   `\copy (SELECT id, customer, total FROM public.orders) TO …` instead.
+   With `INHERITS`, take the parent and each child out separately, as below, and
+   name that one table with `ONLY` in the three statements of step 3 that compare
+   (`JOIN ONLY …`, `USING ONLY …`, `LEFT JOIN ONLY …`):
+
+   ```sh
+   "$PGBIN/psql" -X -d <database> -c "\copy public.orders (id, customer, total) TO 'orders.copy'"
+   ```
+
+3. Open a **new shell** in the directory of `orders.copy`: the one of step 2 still
+   points to the copy (`PGHOST`, `PGPORT`, `PGOPTIONS`). Connect to the running
+   database with `psql`, as a role that may write the table and change its
+   sequence, and check where you are with `\conninfo`. Tables that others refer to
+   come first, each in a transaction of its own:
+
+   ```sql
+   BEGIN;
+   LOCK TABLE public.orders IN SHARE ROW EXCLUSIVE MODE;
+   CREATE TEMP TABLE back ON COMMIT DROP AS
+     SELECT id, customer, total FROM public.orders WITH NO DATA;
+   \copy back FROM 'orders.copy'
+   -- Numbers used by two different rows, or rows changed since: these are not inserted.
+   SELECT b.id, b.customer, r.customer AS customer_now, b.total, r.total AS total_now
+     FROM back b JOIN public.orders r USING (id)
+    WHERE (b.customer, b.total) IS DISTINCT FROM (r.customer, r.total);
+   -- What comes back. Rows that were deleted on purpose since then are among them.
+   DELETE FROM back b USING public.orders r WHERE r.id = b.id;
+   SELECT count(*) FROM back;
+   SELECT * FROM back ORDER BY id LIMIT 100; -- the first 100: look further when there are more
+   INSERT INTO public.orders (id, customer, total) OVERRIDING SYSTEM VALUE
+     SELECT id, customer, total FROM back;
+   -- What a trigger changed or left out.
+   SELECT b.* FROM back b LEFT JOIN public.orders r USING (id)
+    WHERE r.id IS NULL OR (b.customer, b.total) IS DISTINCT FROM (r.customer, r.total);
+   -- The next number lies behind every used one.
+   SELECT setval(pg_get_serial_sequence('public.orders', 'id'),
+                 greatest((SELECT max(id) FROM public.orders),
+                          nextval(pg_get_serial_sequence('public.orders', 'id'))));
+   ```
+
+   Look at the three lists, then type `COMMIT;`, or `ROLLBACK;` to leave everything as it
+   was (only the sequence stays moved, which does no harm). Delete rows from
+   `back` before the `INSERT` when they must not come back, for example data a
+   person asked to have erased.
+   - A column of type `json` has no comparison: write `b.data::text` and `r.data::text`.
+   - The table cannot be written until the transaction ends.
+   - Triggers of the table run for the added rows. When the third list shows
+     something, roll back; the owner of the table decides whether the
+     triggers are switched off for this transaction.
+   - An error (a second unique key, a parent row that is gone, a new
+     column that must not be empty) stops everything and changes nothing.
+   - A key of several columns goes complete into every `USING`, every comparison
+     and the `ON` or `WHERE` that replaces `id`. Without a sequence, leave the `setval` out.
+4. When counting began again (`RESTART IDENTITY`), new rows have numbers of lost
+   ones: the first list. A person decides about each: a new number for the old row
+   (then also in every table that refers to it), or the old row stays away.
+5. Rows that were changed and not deleted are in the first list too. These steps
+   do not change them back: correct them one by one.
+6. Count, let the application check, then discard the copy (step 8 above).
 
 ### 3.2 Without ExponetDB (C-35)
+
+**[DECIDED]** (2026-12-23) Code stored in a restored database can run with the
+rights of whoever connects. The script and the commands it prints therefore
+bring their own settings: only the system catalog is searched, and event
+triggers stay off (from PostgreSQL 17 on; on 16 those enabled `ALWAYS` or for a
+replica cannot be turned off this way, and the script names the databases that
+have one). Connect with those settings until you trust the copy; they do not stop
+the functions behind a view or an index of a table that a `SELECT` reads. The
+index check refuses an `amcheck` that belongs to a role without superuser rights
+or was changed, and moves it to `pg_catalog` first, so that only the functions
+of the extension are called. Loading a
+logical dump runs functions stored in it as the superuser of the new cluster:
+use a host and an OS user that hold nothing else. A script that was filed
+before this change is replaced by generating it again.
 
 The generated offline runbook restores without the Control Plane:
 `exponetdb restore runbook <cluster> --repository <id> --out recover.sh`
@@ -182,6 +317,29 @@ read from files the operator names in environment variables at run time
 which come from the owner-held offline copy
 ([`../08-auth-and-security/secrets.md`](../08-auth-and-security/secrets.md)).
 The script restores into an empty `TARGET_DIR` and refuses a non-empty one.
+
+**[DECIDED]** (2026-12-23, ADR-0047 §6) The pgBackRest script compares the
+timeline of the backup with the highest one in the archive. When they differ,
+it stops before it restores, lists the backups and asks; answer and run it
+again:
+
+- `BACKUP_SET=<label>`: a backup of the timeline the server went on with. The
+  right answer whenever there is one before the point you want.
+- `TIMELINE=<number>` of the server, from an older backup. The script checks
+  that the archive holds the history file and the WAL segment of every change
+  on the way, and starts nothing otherwise. When WAL before the change is missing,
+  the replay never reaches the wanted timeline: the script stops the cluster and
+  says so. If it cannot read the timeline any more, it says that and leaves the
+  cluster running. WAL missing after the change ends the replay early: compare the
+  position it prints.
+- `TIMELINE=<number>` of the backup itself: the history before the change, or
+  a server that never changed while a copy archived into the repository too.
+
+With `time` or `lsn` and backups of several timelines or database versions it
+needs `BACKUP_SET`. A lab test shows the wrong result of the engine alone and
+the answers of the script
+(`packages/backups/test/runbook-history.lab.test.ts`). A script filed before
+this change does not ask: download it again.
 
 **[DECIDED]** (verification campaign fix VC-059, 2026-11-02) The restic
 (logical) script creates the roles before it restores a database: it applies
@@ -208,11 +366,11 @@ runs this script with the Control Plane stopped and is recorded afterwards
 with `exponetdb drill record-offline` (an attestation by a person; ExponetDB
 cannot check it).
 
-**Verification.** The consumer's probes pass against the new cluster; the
-target's health is green after the switch; the migration ledger head of the
-restored database matches the Control Store mirror up to the recovery
-point (a newer mirror entry means a migration is lost with the recovery and
-must be re-planned; never re-run automatically).
+**Verification.** The consumer's probes pass against the copy; the migration
+ledger head of the restored database matches the Control Store mirror up to
+the recovery point (a newer mirror entry means a migration is lost with the recovery and
+must be re-planned; never re-run automatically). After a switch the target's
+health is green and a backup taken after it is verified.
 
 **Follow-up.** A drill from the same repository within the next cadence;
 the incident note with the data-loss window.

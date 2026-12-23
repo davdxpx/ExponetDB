@@ -298,6 +298,11 @@ func (u *Major) privateConfiguration(limits Limits, libraries []string, more str
 	return []byte(b.String()), nil
 }
 
+// eventTriggersOff: pg_upgrade and its programs connect to every database as the
+// superuser, and none of them runs an event trigger there. The setting exists
+// since PostgreSQL 17, so always in the new server.
+const eventTriggersOff = "event_triggers = off\n"
+
 // upgradeLibraries may be loaded while pg_upgrade runs: some extensions cannot be
 // restored without their library. None of them starts work of its own.
 var upgradeLibraries = []string{"pg_stat_statements", "pgaudit"}
@@ -742,7 +747,7 @@ func (u *Major) upgrade(ctx context.Context, old *Member, o ConvertOptions, p *p
 		return failed(ctx, err, "initdb", out+errOut)
 	}
 	began := time.Now()
-	out, errOut, err := u.Programs.Run(ctx, u.work(), u.NewBin+"/pg_upgrade", u.upgradeArguments(o.Jobs)...)
+	out, errOut, err := u.Programs.Run(ctx, u.work(), u.NewBin+"/pg_upgrade", u.upgradeArguments(facts, o.Jobs)...)
 	if err != nil {
 		return failed(ctx, err, "pg_upgrade", out+errOut+u.upgradeReports())
 	}
@@ -816,7 +821,7 @@ func (u *Major) newConfiguration(ctx context.Context) ([]byte, error) {
 			libraries = append(libraries, l)
 		}
 	}
-	return u.privateConfiguration(limits, libraries, "")
+	return u.privateConfiguration(limits, libraries, eventTriggersOff)
 }
 
 // unlinkOld makes the copy usable again after pg_upgrade was cut short while it
@@ -886,13 +891,17 @@ func (u *Major) initdbArguments(f facts) []string {
 		"--wal-segsize=" + strconv.FormatInt(f.segment, 10), checksums}
 }
 
-func (u *Major) upgradeArguments(jobs int) []string {
+func (u *Major) upgradeArguments(f facts, jobs int) []string {
 	port := strconv.Itoa(privatePort)
+	old := "-c config_file=" + u.work() + "/old.conf"
+	if v, err := strconv.Atoi(f.version); err == nil && v >= 170000 {
+		old += " -c event_triggers=off"
+	}
 	return []string{"--link", "--jobs=" + strconv.Itoa(max(1, jobs)), "--username=" + u.Superuser,
 		"--old-datadir=" + u.OldCopy().DataDirectory, "--new-datadir=" + u.UpgradedDirectory(),
 		"--old-bindir=" + u.OldBin, "--new-bindir=" + u.NewBin, "--socketdir=" + u.socket(),
 		"--old-port=" + port, "--new-port=" + port,
-		"--old-options=-c config_file=" + u.work() + "/old.conf", "--new-options=" + u.upgraded().options()}
+		"--old-options=" + old, "--new-options=" + u.upgraded().options()}
 }
 
 func failed(ctx context.Context, err error, program, said string) error {
@@ -973,7 +982,7 @@ func (u *Major) compare(ctx context.Context, o ConvertOptions, p *phase) error {
 	began := time.Now()
 	if out, errOut, err := u.Programs.Run(ctx, u.work(), u.NewBin+"/vacuumdb", "--all", "--analyze-in-stages", "--missing-stats-only",
 		"--maintenance-db=dbname=postgres host="+u.socket()+" port="+strconv.Itoa(privatePort)+" user="+u.Superuser+
-			" options='-c statement_timeout=0 -c lock_timeout=0 -c transaction_timeout=0'", "--jobs="+strconv.Itoa(max(1, o.Jobs))); err != nil {
+			" options='-c event_triggers=off -c role=none -c local_preload_libraries= -c statement_timeout=0 -c lock_timeout=0 -c transaction_timeout=0'", "--jobs="+strconv.Itoa(max(1, o.Jobs))); err != nil {
 		return failed(ctx, err, "vacuumdb", out+errOut)
 	}
 	p.Report.Statistics = time.Since(began)

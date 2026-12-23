@@ -2040,6 +2040,39 @@
       ],
       "type": "object"
     },
+    "NodeCapExtensionsApplyResult2": {
+      "additionalProperties": false,
+      "properties": {
+        "eventTriggersNotRun": {
+          "description": "The enabled event triggers that did not run for this change, the first 64.",
+          "items": {
+            "description": "A name read from PostgreSQL or the host.",
+            "maxLength": 256,
+            "type": "string",
+            "untrusted": true
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "extensionsDigest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "installed": {
+          "items": {
+            "$ref": "#/$defs/NodeInstalledExtension"
+          },
+          "maxItems": 1024,
+          "type": "array"
+        }
+      },
+      "required": [
+        "extensionsDigest",
+        "installed",
+        "eventTriggersNotRun"
+      ],
+      "type": "object"
+    },
     "NodeCapExtensionsInspectArgs": {
       "additionalProperties": false,
       "properties": {
@@ -2120,6 +2153,89 @@
         "extensionsDigest",
         "installed",
         "available"
+      ],
+      "type": "object"
+    },
+    "NodeCapExtensionsInspectResult2": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "defaultVersion": {
+                "anyOf": [
+                  {
+                    "description": "A name read from PostgreSQL or the host.",
+                    "maxLength": 256,
+                    "type": "string",
+                    "untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "name": {
+                "description": "A name read from PostgreSQL or the host.",
+                "maxLength": 256,
+                "type": "string",
+                "untrusted": true
+              },
+              "versions": {
+                "items": {
+                  "description": "A name read from PostgreSQL or the host.",
+                  "maxLength": 256,
+                  "type": "string",
+                  "untrusted": true
+                },
+                "maxItems": 256,
+                "type": "array"
+              }
+            },
+            "required": [
+              "name",
+              "defaultVersion",
+              "versions"
+            ],
+            "type": "object"
+          },
+          "maxItems": 2048,
+          "type": "array"
+        },
+        "enabledEventTriggers": {
+          "description": "The enabled event triggers of the database by name, the first 64.",
+          "items": {
+            "description": "A name read from PostgreSQL or the host.",
+            "maxLength": 256,
+            "type": "string",
+            "untrusted": true
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "eventTriggersHeld": {
+          "description": "Whether the server keeps event triggers from running in the session of the agent (PostgreSQL 17 and later).",
+          "type": "boolean"
+        },
+        "extensionsDigest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "installed": {
+          "items": {
+            "$ref": "#/$defs/NodeInstalledExtension"
+          },
+          "maxItems": 1024,
+          "type": "array"
+        }
+      },
+      "required": [
+        "extensionsDigest",
+        "installed",
+        "available",
+        "eventTriggersHeld",
+        "enabledEventTriggers"
       ],
       "type": "object"
     },
@@ -7611,6 +7727,24 @@
       "sealedFields": [],
       "settleSeconds": 95
     },
+    "postgres.extensions.apply@2": {
+      "args": {
+        "$ref": "#/$defs/NodeCapExtensionsApplyArgs"
+      },
+      "effectStep": "execute",
+      "kind": "apply",
+      "major": 2,
+      "name": "postgres.extensions.apply",
+      "path": "agent",
+      "reconcile": "idempotent",
+      "reloadStep": null,
+      "result": {
+        "$ref": "#/$defs/NodeCapExtensionsApplyResult2"
+      },
+      "runSeconds": 300,
+      "sealedFields": [],
+      "settleSeconds": 95
+    },
     "postgres.extensions.inspect@1": {
       "args": {
         "$ref": "#/$defs/NodeCapExtensionsInspectArgs"
@@ -7624,6 +7758,24 @@
       "reloadStep": null,
       "result": {
         "$ref": "#/$defs/NodeCapExtensionsInspectResult"
+      },
+      "runSeconds": 300,
+      "sealedFields": [],
+      "settleSeconds": 95
+    },
+    "postgres.extensions.inspect@2": {
+      "args": {
+        "$ref": "#/$defs/NodeCapExtensionsInspectArgs"
+      },
+      "effectStep": null,
+      "kind": "read",
+      "major": 2,
+      "name": "postgres.extensions.inspect",
+      "path": "agent",
+      "reconcile": "none",
+      "reloadStep": null,
+      "result": {
+        "$ref": "#/$defs/NodeCapExtensionsInspectResult2"
       },
       "runSeconds": 300,
       "sealedFields": [],

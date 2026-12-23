@@ -35,6 +35,8 @@ export type ArchiveVerification =
       readonly firstFailingSeq: number
       readonly reason: 'checkpoint_mismatch' | 'checkpoint_copy_missing'
       readonly detail: ArchiveMismatch
+      /** The copies that differ or are missing, the first `FAILING_NAMED` in order. */
+      readonly failingSeqs: readonly number[]
     }
 
 export type ArchiveMismatch = 'event_missing' | 'hash_differs' | 'copy_invalid' | 'copy_missing'
@@ -44,10 +46,14 @@ export interface ArchiveOptions {
   readonly newest?: number
   readonly acceptedGaps?: readonly AcceptedGap[]
   readonly signal?: AbortSignal
+  /** Told of every copy that held: it matches, or lies in an accepted gap or before retention. */
+  readonly onHeld?: (seq: number) => void
 }
 
 /** Two days of hourly checkpoints. */
 export const RECENT_COPIES = 48
+/** More differences than this are not looked for: a rewritten chain differs in every later copy. */
+export const FAILING_NAMED = 8
 const BATCH = 200
 const PARALLEL_READS = 8
 /** No purge reaches a younger copy; a month of slack for a checkpoint made later than its event. */
@@ -107,6 +113,7 @@ export async function verifyAgainstArchive(
       firstFailingSeq: lastExport,
       reason: 'checkpoint_copy_missing',
       detail: 'copy_missing',
+      failingSeqs: [lastExport],
     }
   }
   const copies = options.newest === undefined ? listed : listed.slice(-options.newest)
@@ -114,7 +121,8 @@ export async function verifyAgainstArchive(
   let compared = 0
   let accepted = 0
   let beforeRetention = 0
-  for (let i = 0; i < copies.length; i += BATCH) {
+  const differ: { readonly seq: number; readonly detail: ArchiveMismatch }[] = []
+  for (let i = 0; i < copies.length && differ.length < FAILING_NAMED; i += BATCH) {
     const seqs = copies.slice(i, i + BATCH)
     const stated = await readAll(archive, installationId, seqs, options.signal)
     const { rows } = await store.query(
@@ -135,22 +143,33 @@ export async function verifyAgainstArchive(
         copy.createdAt.getTime() < purgeableBefore
       ) {
         beforeRetention += 1
+        options.onHeld?.(seq)
         continue
       }
       const hash = row.textOrNull('hash')
       if (copy !== undefined && copy.hash === hash) {
         compared += 1
+        options.onHeld?.(seq)
       } else if (inAcceptedGap(gaps, seq)) {
         accepted += 1
-      } else {
-        return {
-          ok: false,
-          firstFailingSeq: seq,
-          reason: 'checkpoint_mismatch',
+        options.onHeld?.(seq)
+      } else if (differ.length < FAILING_NAMED) {
+        differ.push({
+          seq,
           detail:
             hash === null ? 'event_missing' : copy === undefined ? 'copy_invalid' : 'hash_differs',
-        }
+        })
       }
+    }
+  }
+  const [first] = differ
+  if (first !== undefined) {
+    return {
+      ok: false,
+      firstFailingSeq: first.seq,
+      reason: 'checkpoint_mismatch',
+      detail: first.detail,
+      failingSeqs: differ.map((d) => d.seq),
     }
   }
   const present = new Set(listed)
@@ -164,6 +183,7 @@ export async function verifyAgainstArchive(
   if (missing.length > 0) {
     return {
       ok: false,
+      failingSeqs: missing.toSorted((a, b) => a - b).slice(0, FAILING_NAMED),
       firstFailingSeq: Math.min(...missing),
       reason: 'checkpoint_copy_missing',
       detail: 'copy_missing',
