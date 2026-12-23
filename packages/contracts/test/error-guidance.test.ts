@@ -302,7 +302,7 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
     ).toMatch(/runtimeChecks: none/)
     const finding = (rule: string) => ({ findings: [{ rule, level: 'error', message: 'x' }] })
     expect(text('MIGRATION_LINT_BLOCKED', finding('nontransactional_not_alone'))).toMatch(
-      /^The plan holds too many bundles/,
+      /^The plan holds several bundles.*pending dependency/,
     )
     expect(text('MIGRATION_LINT_BLOCKED', finding('another_rule'))).toMatch(/^Run migration_lint/)
   })

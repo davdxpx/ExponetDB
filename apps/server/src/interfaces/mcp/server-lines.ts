@@ -347,7 +347,7 @@ function driftLines(value: Json): string[] {
   const compared = status === 'clean' || status === 'drifted'
   const drifted = compared ? count(counts['drifted']) : undefined
   return [
-    `Drift check: ${status}${code === undefined ? '' : ` (${code})`}${drifted === undefined ? '' : `, ${drifted} object(s) differ from the expected schema`}.${status === 'drifted' ? ' Nothing was changed. Compare each finding with your human: keep the change in a migration, or take it back with one.' : ''}`,
+    `Drift check: ${status}${code === undefined ? '' : ` (${code})`}${drifted === undefined ? '' : `, ${drifted} object(s) differ from the expected schema`}.${status === 'drifted' ? ' Nothing was changed. Ask your human about each finding. To take a change back, write a migration. To keep it, write it into a migration that also runs where it is there already (IF NOT EXISTS); the finding then stays open until a person accepts it in the Web App.' : ''}`,
   ]
 }
 

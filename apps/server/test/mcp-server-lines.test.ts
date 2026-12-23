@@ -224,6 +224,8 @@ describe('answers without content say what that means', () => {
     for (const status of ['no_baseline', 'failed', 'incomplete'])
       expect(lines('drift_check', { status, counts }), status).not.toContain('object(s)')
     expect(lines('drift_check', { status: 'clean', counts })).toContain('0 object(s) differ')
+    const drifted = lines('drift_check', { status: 'drifted', counts: { drifted: 1 } })
+    expect(drifted).toMatch(/stays open until a person accepts it/)
   })
 
   it('every list explains an empty page, and only an empty first page', () => {

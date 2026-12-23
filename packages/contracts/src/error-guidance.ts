@@ -533,7 +533,7 @@ export const ERROR_GUIDANCE = {
       nontransactional_not_alone: {
         resolution: 'fix_input',
         remediation:
-          'The plan holds too many bundles; what is in them was not checked yet. Each one with execution.transactional: false needs a plan of its own. Follow dependsOn: plan and apply what comes before it, then it alone, then the rest. Both are in migration.yaml, and in bundles_list for stored bundles.',
+          'The plan holds several bundles, and one of them, perhaps a pending dependency it pulls in, runs outside a transaction; what is in them was not checked yet. Each one with execution.transactional: false needs a plan of its own. Follow dependsOn: plan and apply what comes before it, then it alone, then the rest. Both are in migration.yaml, and in bundles_list for stored bundles.',
       },
     },
   },
