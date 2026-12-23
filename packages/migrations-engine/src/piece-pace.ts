@@ -117,6 +117,8 @@ export function afterPiece(
   const recent = tells ? [...state.recent, each].slice(-3) : state.recent
   const slower =
     first.length === 10 && ms > PACE.fastMs && median(recent) > 3 * median(first.slice(0, 10))
+  // Pieces that became much faster: a baseline from a slow phase would hide the next one.
+  const faster = first.length === 10 && recent.length === 3 && 3 * median(recent) < median(first)
   // Up to the smallest piece it grows also when that is not fast: with smaller ones for long, a run
   // over a large table would reach the largest number of events before its end.
   const grown = Math.min(size * 2, smallest)
@@ -124,7 +126,7 @@ export function afterPiece(
     ? size / 4
     : ms < PACE.fastMs
       ? size * 2
-      : grown > size && (ms * grown) / size <= PACE.tooSlowMs
+      : grown > size && fastest + ((ms - fastest) * grown) / size <= PACE.tooSlowMs
         ? grown
         : ms > PACE.slowMs
           ? size / 2
@@ -135,7 +137,7 @@ export function afterPiece(
     size: clamp(next, ms > PACE.tooSlowMs ? 1 : Math.min(size, smallest)),
     // Both measured anew after the rest. Rows that need no change can stand at the start: compared
     // with them for good, the run would rest after nearly every piece to its end.
-    first: slower ? [] : first,
+    first: slower || faster ? [] : first,
     fastest,
     recent: slower ? [] : recent,
     refused: 0,

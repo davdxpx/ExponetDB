@@ -149,24 +149,23 @@ export function pieceProgress(
 const isToEnd = (slice: SliceRun): boolean =>
   slice.stopRequested !== null || slice.paused?.tooLong === true
 
-/**
- * Since when the target could not be told so; the copy of a slice that reached it says nothing. A time
- * before this stop or this pause belongs to an earlier one, which somebody continued.
- */
-const endFailing = (slice: SliceRun): number | null => {
-  const since = slice.progress['endFailsSince']
-  const asked = (slice.stopRequested ?? slice.paused)?.at.getTime()
-  return typeof since === 'number' && asked !== undefined && since >= asked ? since : null
-}
-
 /** How long a run that is to end tries to reach its target. */
 const END_LIMIT_MS = 5 * 60_000
 
-/** It is to end, and for so long the target did not answer or its lock was not free. */
-export const endIsOverdue = (slice: SliceRun): boolean => {
-  const since = endFailing(slice)
-  return isToEnd(slice) && since !== null && Date.now() - since >= END_LIMIT_MS
+/** The stop or the pause that is to end it: a later one, after somebody continued, counts anew. */
+const endAskedAt = (slice: SliceRun): string | null =>
+  isToEnd(slice) ? ((slice.stopRequested ?? slice.paused)?.at.toISOString() ?? null) : null
+
+/** For how long the target could not be told so; the copy of a slice that reached it says nothing. */
+const endFailedMs = (slice: SliceRun): number => {
+  const failed = slice.progress['endFails'] as JsonObject | null | undefined
+  const { of, ms } = failed ?? {}
+  return typeof ms === 'number' && of === endAskedAt(slice) ? ms : 0
 }
+
+/** It is to end, and for so long the target did not answer or its lock was not free. */
+export const endIsOverdue = (slice: SliceRun): boolean =>
+  isToEnd(slice) && endFailedMs(slice) >= END_LIMIT_MS
 
 /** Somebody continued a run that had paused itself: the time without a piece counts from there. */
 const idleBefore = (slice: SliceRun, { idleMs }: PaceState): number =>
@@ -185,14 +184,16 @@ export function laterSlice(
   const before = paceFrom(slice.progress['pace'])
   const waitMs = 30_000
   const pace = { ...before, holds: [reason], idleMs: idleBefore(slice, before) + tookMs + waitMs }
-  const endFailsSince = isToEnd(slice) ? (endFailing(slice) ?? Date.now()) : null
+  const of = endAskedAt(slice)
+  // Added up like the idle time, not read from a clock: workers and the Control Store have their own.
+  const endFails = of === null ? null : { of, ms: endFailedMs(slice) + tookMs + waitMs }
   return {
     result: 'continue',
     afterMs: waitMs,
     pause: pace.idleMs >= PACE.idleLimitMs,
     progress: {
       ...slice.progress,
-      endFailsSince,
+      endFails,
       pace: {
         ...(pieceProgress(
           { end: null, last: null, rows: 0, count: 0, stop: null, seq: '0', operationId: '' },

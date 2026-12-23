@@ -22,8 +22,11 @@ export interface PieceFinding {
   readonly factsUnavailable?: boolean
 }
 
-/** One run writes at most 20,000 events of at most 10,000 rows each. */
-export const PIECES_MAX_ROWS = 200_000_000
+/**
+ * One run writes at most 20,000 events of at most 10,000 rows each. A little less, because it starts
+ * with small pieces and the number of rows is an estimate.
+ */
+export const PIECES_MAX_ROWS = 190_000_000
 const PIECE_ROWS = 10_000
 
 const FORM = 'WHERE id > $1 AND id <= $2 AND …'

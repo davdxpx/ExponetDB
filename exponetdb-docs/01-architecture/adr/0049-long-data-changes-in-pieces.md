@@ -110,7 +110,7 @@ Refused at planning, each with its reason and the way that works:
 | It reads other rows of the same table (a subquery on it, `UPDATE … FROM` itself), or a function in the statement or a row trigger of the table writes to it or reads it | an earlier piece has already changed them; the result would depend on the cutting. What a function does is judged like code in a plan; not known counts as "does". The internal triggers of foreign keys are judged by their action: only a cascade that leads back to the table is refused |
 | A partitioned table, or one with inheritance children | a child can have keys that repeat or are null, and triggers of its own. Each partition can be changed by itself |
 | The execution role has no `UPDATE` right on the whole table (for a `DELETE` in addition to `DELETE`) | PostgreSQL would refuse the locks of §3 |
-| More rows, by the table statistics, than one run may cover (§4: about 200 million) | the plan could not end; it is split by ranges into several migrations |
+| More rows, by the table statistics, than one run may cover (§4: about 190 million) | the plan could not end; it is split by ranges into several migrations |
 | A `DELETE` on a table with a foreign key to itself | works in one statement and fails in pieces |
 | A rule or a statement-level trigger on the table, `verify.sql` missing, a second statement in the bundle | rewrites the statement or runs once per piece; no proof at the end; unclear place in the order |
 | An observed target | ExponetDB writes nothing there |
@@ -177,7 +177,7 @@ In the target: the event `nontx_started`, repeated per piece with
 exists in every ledger, so no target needs a change. The log is kept for ever and
 every later migration reads it, so one run writes **at most 20,000 events**: the smallest
 piece grows with the estimated size of the table, up to the largest of 10,000 rows, which is why one run covers at most
-200 million. Where rows take so long that even this size is too much, the pieces are
+190 million. Where rows take so long that even this size is too much, the pieces are
 smaller. At the limit the run stops for a person, who resumes it. A new query reads only the latest event of a run; the readers of today, which load every
 event of a migration (status, resume, give up, reconcile), learn to pass over the pieces in between.
 
@@ -238,7 +238,7 @@ means one of these measurements, read by the observer login:
 | a standby that streams, by what it has **written**, not replayed (a standby may replay late on purpose) | it is more than 10 s behind | below 5 s |
 | archiving of the write-ahead log, if it is switched on | the last attempt failed, or more than 100 files wait | the next one succeeded and fewer than 50 wait |
 | connections | more than 80 % are in use | below 70 % |
-| time per key covered, over the last pieces, without what every piece costs (the time of the fastest one) | three times the median of the first ten pieces, and the piece took more than 250 ms | after 30 s, with a quarter of the size; the first ten are measured anew, or rows that needed no change at the start would make it rest to its end |
+| time per key covered, over the last pieces, without what every piece costs (the time of the fastest one) | three times the median of the first ten pieces, and the piece took more than 250 ms | after 30 s, with a quarter of the size, but not below the smallest one; the first ten are measured anew |
 
 A value that cannot be read does not count as "calm": the run goes on with
 the smallest size and the screen names what is not known. If the waiting sessions themselves
@@ -246,6 +246,12 @@ cannot be read, it waits, because that is the measurement that shows harm to oth
 without a piece the run pauses itself** and says why. Only time in which the run had the worker or was
 waiting for the brake counts, not the work of other operations and not an update of the server. So
 no measurement can hold it silently for ever.
+
+Measured anew means that a slowness which lasts makes the run rest once, and then it goes on: otherwise rows that
+needed no change at the start would make it rest to its end. When the pieces become three times as fast, the first ten
+are measured anew too, so that the next slow phase is noticed. On a large table pieces may take up to 2 s; when rows
+suddenly become much slower, a statement can then reach its limit of 5 s, and the run ends at the last bound. A resume
+starts again with one row.
 
 The size adapts: it starts with one row, because how long a row takes is not known before, doubles while a
 piece takes less than 250 ms and is halved above 1 s, between 50 rows (more on a large table, §4) and 10,000. Up to that
