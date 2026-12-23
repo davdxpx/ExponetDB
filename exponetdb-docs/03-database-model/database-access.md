@@ -1,0 +1,128 @@
+# Database access: who may do what
+
+| | |
+|---|---|
+| Status | Built (piece 1: calculation, REST API, CLI); the Web App page, the comparison of two environments and the standing rules follow |
+| Applies to | every target with an observer credential, PostgreSQL 16 to 18 |
+| Read before | [`credentials-and-roles.md`](./credentials-and-roles.md), [`sql-execution-security.md`](./sql-execution-security.md) |
+
+A grant list answers "what was granted". The question people have is another
+one: **who can read or change this table, by which way, and do the row policies
+hold them?** The answer is spread over ownership, access lists, column grants,
+memberships with their INHERIT and SET options, `PUBLIC`, predefined roles, role
+attributes, row security, views, partitions, functions and default privileges.
+ExponetDB joins them the way PostgreSQL does and names the way for each answer.
+
+This is about the roles **of the managed database**. Who may use ExponetDB itself
+is [`authorization.md`](../08-auth-and-security/authorization.md).
+
+## 1. What is read
+
+**[DECIDED]** One live, read-only, repeatable-read transaction as the observer,
+over the system catalogs only (`packages/diagnostics/src/access/facts.ts`):
+`pg_database`, `pg_roles`, `pg_auth_members`, `pg_namespace`, `pg_class`,
+`pg_attribute`, `pg_policy`, `pg_rewrite` with `pg_depend`, `pg_inherits`,
+`pg_proc` (SECURITY DEFINER only) and `pg_default_acl`. No row of a table is
+read, no other role is taken on (OD-15) and no function of the database runs.
+Nothing is stored. The schemas are the managed ones of the project; the names of
+the others are in the answer (`schemasNotCovered`).
+
+## 2. The rules
+
+The calculation is a pure function over those facts
+(`packages/diagnostics/src/access/resolve.ts`).
+
+- **Using and becoming are two things.** A role *uses* the privileges of every
+  role it reaches through memberships with INHERIT. It may *become* (SET ROLE)
+  every role it reaches through memberships with SET, and then uses what that
+  role uses. The answer keeps them apart: `asItself` and `bySwitching`; the
+  second lists only what goes beyond the first.
+- **Attributes are not inherited.** SUPERUSER, BYPASSRLS and REPLICATION work for
+  the role that has them, or after becoming it.
+- The owner of the database is a member of `pg_database_owner` without a row in
+  the catalog.
+- `pg_read_all_data` gives SELECT, `pg_write_all_data` gives INSERT, UPDATE and
+  DELETE, both give USAGE on every schema; `pg_maintain` gives MAINTAIN (since
+  PostgreSQL 17). None of them passes a row policy.
+- An owner can revoke its own privileges. It stays the owner and can give them
+  back: `owner` is true and `privileges` is what it holds today.
+- A privilege on a table in a schema the role has no USAGE on cannot be used by
+  name: `schemaUsage` is false, and the table does not count as read or changed.
+- **Row security.** It does not hold a superuser, a role with BYPASSRLS, or
+  whoever has the rights of the owner unless the table forces it. For everybody
+  else the policies that name the role, a role it uses, or `PUBLIC` apply.
+  Without a permissive one the command reaches no row (`noRows`). TRUNCATE,
+  REFERENCES and TRIGGER are never held back by a policy.
+- **Default privileges** say what a role will get by itself on tables created
+  from now on. For one creating role the entry for every schema replaces
+  PostgreSQL's own default, the entry of one schema is added to it.
+- **ADMIN option.** `canGrantItself` lists the roles a role cannot become today
+  and may make itself a member of. One step only: what it could do from there is
+  not followed.
+
+### Other ways to the rows of a table
+
+- **Views.** A view reads with the rights of its owner; a `security_invoker` view
+  with those of whoever runs the query, also when another view stands above it.
+  What counts is the view that names the table (`runsAs`, `rightsOf`). An owner
+  the policies do not hold makes the view a way past them.
+- **Materialized views** hold a copy, read with the rights of the owner of the
+  materialized view when it was refreshed. No policy of the table covers it.
+- **Partitions and inheritance.** A query of the parent is checked by the
+  privileges and policies of the parent only, a query that names a partition by
+  those of the partition only.
+- **SECURITY DEFINER functions** run with the rights of their owner. The answer
+  lists the ones whose owner reaches the table and who may call them. Trigger
+  functions are left out, nobody can call them directly.
+
+## 3. What is not known
+
+Every answer carries what it does not cover (`limits`), so a short list never
+reads as "nobody else":
+
+| Code | Not known |
+|---|---|
+| `policy_text_not_judged` | whether a policy lets through the right rows; policies are named, never called safe |
+| `code_not_read` | what a function, a trigger or a rewrite rule does with the rights of its owner |
+| `connection_rules_not_read` | whether `pg_hba.conf` lets the role connect |
+| `schemas_not_covered` | anything in the schemas outside the managed ones, ways that lead through them included |
+| `list_incomplete` | the catalog holds more than is read (2000 roles, 20,000 relations and similar caps in `ACCESS_CAPS`) |
+
+Lists that are shown shortened carry their full number (`total`). The lists of who
+uses a view, a partition or a function leave superusers out, because every list
+would name them.
+
+Large objects, foreign servers and their user mappings, sequences, and logical
+replication are not part of the answer; a role with REPLICATION stands out
+because it can copy the whole cluster.
+
+## 4. Who may ask
+
+**[DECIDED]** The answer joins what `GET /targets/{id}/roles` shows
+(`diagnostics.read`) with the owners, grants and policies of
+`GET /targets/{id}/schema/objects/…` (`schema.read`). A caller needs **both** at
+the target, in the grant and in its role; without one of them the refusal is a
+403, and a target the caller may not see reads as `TARGET_NOT_FOUND`. There is no
+new permission and no MCP tool.
+
+| Question | REST | CLI |
+|---|---|---|
+| every role at a glance, the ones that stand out first | `GET /targets/{id}/access` | `exponetdb schema access <target>` |
+| one role | `GET /targets/{id}/access/roles/{role}` | `exponetdb schema access role <target> <role>` |
+| one table or view | `GET /targets/{id}/access/relations/{schema.name}` | `exponetdb schema access table <target> <schema.name>` |
+
+"Stands out" has an order, the furthest first: superuser; server programs, server
+files; replication; BYPASSRLS; the owner of tables whose policies do not hold the
+owner; `pg_write_all_data`; `pg_read_all_data`.
+
+## 5. How it is proven
+
+`packages/diagnostics/test/access.int.test.ts` builds random roles, memberships
+with every combination of options, owners, column grants, policies, functions and
+default privileges on PostgreSQL 16, 17 and 18 and compares every answer with
+`has_table_privilege`, `has_column_privilege`, `has_schema_privilege`,
+`has_database_privilege`, `has_function_privilege`, `pg_has_role` and
+`row_security_active`. It then takes each role on in the test database and
+counts what it really reads, inserts, updates and deletes, creates a table as
+each creating role, and tries every self-grant. Views, copies and partitions have
+cases of their own whose rows are counted too.

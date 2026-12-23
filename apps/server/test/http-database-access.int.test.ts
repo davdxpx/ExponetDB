@@ -1,0 +1,99 @@
+import type { Scope } from '@exponetdb/contracts'
+import { runAsSuperuser, serverFor } from '@exponetdb/testkit'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { type McpWorld, mcpWorld } from './support/mcp-int-world.ts'
+
+/**
+ * Who may do what, over the real program and a PostgreSQL 17 target
+ * (database-access.md §4): both permissions are asked for, a target the
+ * caller may not see reads as not found, and an unknown role or table is a
+ * refusal, never an empty answer. What the answers say is held against
+ * PostgreSQL in `packages/diagnostics/test/access.int.test.ts`.
+ */
+const pg17 = serverFor(17)
+let w: McpWorld
+const role = `exdb_http_access_${Date.now().toString(36)}`
+
+beforeAll(async () => {
+  w = await mcpWorld('exdb_it_http_access')
+  await runAsSuperuser(pg17, w.ids.stagingDatabase, [
+    `CREATE ROLE ${role}`,
+    'CREATE TABLE public.ledger (id bigint, office integer)',
+    'ALTER TABLE public.ledger ENABLE ROW LEVEL SECURITY',
+    `GRANT SELECT ON public.ledger TO ${role}`,
+  ])
+}, 600_000)
+
+afterAll(async () => {
+  if (w === undefined) return
+  await runAsSuperuser(pg17, w.ids.stagingDatabase, [
+    `DROP OWNED BY ${role}`,
+    `DROP ROLE ${role}`,
+  ]).finally(() => w.stop())
+})
+
+const base = () => `/api/v1/targets/${w.ids.stagingTarget}/access`
+const paths = () => [base(), `${base()}/roles/${role}`, `${base()}/relations/public.ledger`]
+const get = async (scopes: readonly Scope[], path: string) =>
+  w.rest(await w.apiToken(scopes, ['nonprod']), 'GET', path)
+
+describe('access to a target database over REST', () => {
+  it('answers the three questions with both permissions', async () => {
+    const [all, one, table] = await Promise.all(
+      paths().map((p) => get(['schema.read', 'diagnostics.read'], p)),
+    )
+    expect(all?.status, all?.text).toBe(200)
+    expect(all?.body.roles.find((r: { name: string }) => r.name === role)).toMatchObject({
+      login: false,
+      reads: 1,
+      changes: 0,
+      readsPastPolicies: 0,
+      standouts: [],
+    })
+    expect(one?.status, one?.text).toBe(200)
+    expect(one?.body.relations).toMatchObject({
+      total: 1,
+      items: [
+        {
+          name: 'ledger',
+          asItself: {
+            privileges: ['SELECT'],
+            rows: { state: 'policies', commands: [{ command: 'SELECT', noRows: true }] },
+          },
+        },
+      ],
+    })
+    expect(table?.status, table?.text).toBe(200)
+    expect(table?.body.relation).toMatchObject({ name: 'ledger', rowSecurity: true, forced: false })
+    expect(table?.body.roles.items.map((r: { role: string }) => r.role)).toContain(role)
+  })
+
+  it.each(['schema.read', 'diagnostics.read'] as const)(
+    'refuses a grant that holds only %s',
+    async (held) => {
+      for (const path of paths()) {
+        const r = await get([held], path)
+        expect(r.status, `${path}: ${r.text}`).toBe(403)
+        expect(r.text).not.toContain('ledger')
+      }
+    },
+  )
+
+  it('shows a person nothing of a target outside what they may read', async () => {
+    const auditor = await w.invitePerson(`access-${Date.now()}@example.test`, 'viewer', {
+      kind: 'target',
+      targetId: w.ids.productionTarget,
+    })
+    for (const path of paths()) {
+      const r = await auditor.browser.call('GET', path)
+      expect([r.status, r.body.code], r.text).toEqual([404, 'TARGET_NOT_FOUND'])
+    }
+  })
+
+  it('refuses an unknown role and an unknown table', async () => {
+    for (const path of ['/roles/nobody_here', '/relations/public.nothing', '/relations/nothing']) {
+      const r = await get(['schema.read', 'diagnostics.read'], `${base()}${path}`)
+      expect([r.status, r.body.code], `${path}: ${r.text}`).toEqual([404, 'NOT_FOUND'])
+    }
+  })
+})

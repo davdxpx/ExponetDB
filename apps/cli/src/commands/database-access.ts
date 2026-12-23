@@ -1,0 +1,426 @@
+import type { Operations } from '@exponetdb/sdk'
+import { arg, showCommand } from '../cli/reads.ts'
+import type { CommandSpec } from '../cli/types.ts'
+import { ago, dash } from '../output/format.ts'
+import type { Block } from '../output/model.ts'
+import { cleanLine } from '../output/text.ts'
+
+/**
+ * Who may do what in a target's database
+ * ([database-access.md](../../../../exponetdb-docs/03-database-model/database-access.md)).
+ * The words here are the words of the Web App: a sentence never says more
+ * than the answer does, and what is not known stands below every answer.
+ */
+type Database = Operations['getDatabaseAccess']['response']
+type OneRole = Operations['getRoleAccess']['response']
+type Relation = Operations['getRelationAccess']['response']
+type Role = Database['roles'][number]
+type Standout = Role['standouts'][number]
+type Reaches = Pick<Relation['roles']['items'][number], 'asItself' | 'bySwitching'>
+type Reach = NonNullable<Reaches['asItself']>
+type Way = Reach['ways'][number]
+
+const SCOPES = ['diagnostics.read', 'schema.read']
+const TARGET = { name: 'target', description: 'A target id or path.', required: true } as const
+
+const STANDOUT: Readonly<Record<Standout['kind'], string>> = {
+  superuser: 'superuser, no check applies',
+  runs_server_programs: 'runs programs on the server',
+  writes_server_files: 'writes files on the server',
+  reads_server_files: 'reads files on the server',
+  replication: 'can copy the whole cluster',
+  bypass_rls: 'ignores every row policy',
+  owns_tables_with_policies: 'owns tables whose policies do not hold the owner',
+  writes_all_data: 'may write every table',
+  reads_all_data: 'may read every table',
+}
+
+const LIMIT: Readonly<Record<Database['limits'][number], string>> = {
+  policy_text_not_judged: 'whether a policy lets through the right rows',
+  code_not_read: 'what functions, triggers and rules do with the rights of their owner',
+  connection_rules_not_read: 'whether the server lets a role connect (pg_hba.conf)',
+  schemas_not_covered: 'anything in the schemas outside the managed ones',
+  list_incomplete: 'the rest of a catalog too large to read: a role or a way can be missing',
+}
+
+/** Names are catalog text: a line break in one must not look like a line of the answer. */
+const text = (lines: readonly string[]): Block => ({ kind: 'text', lines: lines.map(cleanLine) })
+
+const standout = (s: Standout): string =>
+  [
+    s.tables === null ? STANDOUT[s.kind] : `${STANDOUT[s.kind]} (${s.tables})`,
+    ...(s.bySwitchingTo === null ? [] : [`after SET ROLE ${s.bySwitchingTo}`]),
+    ...(s.through.length === 0 ? [] : [`through ${s.through.join(', ')}`]),
+  ].join(', ')
+
+const relation = (r: { readonly schema: string; readonly name: string }): string =>
+  `${r.schema}.${r.name}`
+
+const held = (reach: Reach): string =>
+  [
+    ...reach.privileges,
+    ...reach.columnPrivileges.map((c) => `${c.privilege} (${c.names.join(', ')})`),
+  ].join(', ') || 'only what an owner may change'
+
+function way(w: Way): string {
+  const through = w.through.length === 0 ? '' : ` through ${w.through.join(', ')}`
+  switch (w.kind) {
+    case 'superuser':
+      return 'superuser'
+    case 'owner':
+      return `owner${through}`
+    case 'grant':
+      return through === '' ? 'granted to it' : `granted${through}`
+    case 'public':
+      return 'granted to every role'
+    case 'predefined_role':
+      return `predefined role${through}`
+  }
+}
+
+/** Which rows, in words: `every row` only where nothing holds the role back. */
+function rows(reach: Reach): string {
+  if (!reach.schemaUsage) return 'none by name: no USAGE on the schema'
+  const { rows: r } = reach
+  switch (r.state) {
+    case 'not_applicable':
+      return 'no row policies here'
+    case 'off':
+      return 'every row, row security is off'
+    case 'bypassed':
+      return r.because === 'owner'
+        ? 'every row, policies do not hold the owner'
+        : 'every row, policies do not hold this role'
+    case 'policies':
+      return (
+        [
+          ...r.commands.map((c) =>
+            c.noRows
+              ? `${c.command}: no row, no policy allows it`
+              : `${c.command}: policy ${c.policies.join(', ')}`,
+          ),
+          ...(r.notHeldBack.length === 0 ? [] : [`${r.notHeldBack.join(', ')}: no policy applies`]),
+        ].join('; ') || 'nothing to hold back'
+      )
+  }
+}
+
+/** The same in a few words for a table that must fit a terminal; `schema access table` says it in full. */
+function rowsInShort(reach: Reach): string {
+  if (!reach.schemaUsage) return 'none, no USAGE on the schema'
+  const { rows: r } = reach
+  if (r.state === 'bypassed') return 'every row, past the policies'
+  if (r.state !== 'policies') return 'every row'
+  const by = (noRows: boolean) =>
+    r.commands.filter((c) => c.noRows === noRows).map((c) => c.command)
+  const [none, some] = [by(true), by(false)]
+  const held =
+    none.length === 0
+      ? 'by policy'
+      : some.length === 0
+        ? 'none'
+        : `${some.join(', ')} by policy, ${none.join(', ')} none`
+  return r.notHeldBack.includes('TRUNCATE') ? `${held}; TRUNCATE all` : held
+}
+
+const because = (reach: Reach): string => reach.ways.map(way).join('; ') || 'owner'
+
+/** The role as itself, then each role it can take on that reaches further. */
+const acting = (r: Reaches): { readonly as: string; readonly reach: Reach }[] => [
+  ...(r.asItself === null ? [] : [{ as: 'itself', reach: r.asItself }]),
+  ...r.bySwitching.map((s) => ({ as: `SET ROLE ${s.role}`, reach: s.reach })),
+]
+
+/** Full sentences are lines of text: a table column would cut them on a narrow terminal. */
+const inFull = (who: string, r: Reaches): string[] =>
+  acting(r).flatMap(({ as, reach }) => [
+    `${who}, ${as === 'itself' ? 'as itself' : `after ${as}`}: ${held(reach)}`,
+    `  rows: ${rows(reach)}`,
+    `  because: ${because(reach)}`,
+  ])
+
+const standingOut = (roles: readonly Role[]): Block => {
+  const lines = roles.flatMap((r) => r.standouts.map((s) => `- ${r.name}: ${standout(s)}`))
+  return text(
+    lines.length === 0 ? ['No role stands out.'] : ['Stands out, the furthest first:', ...lines],
+  )
+}
+
+const some = (list: { readonly total: number; readonly names: readonly string[] }): string =>
+  list.total === 0
+    ? '-'
+    : list.total > list.names.length
+      ? `${list.names.join(', ')} and ${list.total - list.names.length} more`
+      : list.names.join(', ')
+
+const shown = (what: string, total: number, items: number): Block[] =>
+  total > items ? [text([`Showing ${items} of ${total} ${what}.`])] : []
+
+const notKnown = (a: Pick<Database, 'limits' | 'schemasNotCovered'>): Block =>
+  text([
+    'Not known from here:',
+    ...a.limits.map((l) =>
+      l === 'schemas_not_covered'
+        ? `- ${LIMIT[l]}: ${a.schemasNotCovered.join(', ')}`
+        : `- ${LIMIT[l]}`,
+    ),
+  ])
+
+const roleFacts = (r: Role): [string, string | null][] => [
+  ['Logs in', r.login ? 'yes' : 'no'],
+  ['May connect', r.connect ? 'yes' : 'no'],
+  ['Can take on', dash(r.canSwitchTo.join(', '))],
+  ['Can grant itself', dash(r.canGrantItself.join(', '))],
+  ['Reads', `${r.reads}, ${r.readsPastPolicies} of them past the row policies`],
+  ['Changes', String(r.changes)],
+]
+
+const functionRows = (items: OneRole['functions']['items']): string[][] =>
+  items.map((f) => [
+    `${relation(f)}(${f.arguments})`,
+    f.owner,
+    f.bySwitchingTo === null ? 'itself' : `SET ROLE ${f.bySwitchingTo}`,
+    dash(f.ownerStandouts.map((s) => STANDOUT[s]).join('; ')),
+  ])
+
+const VIEW_RIGHTS = {
+  owner: 'its owner',
+  caller: 'whoever asks',
+  copy: 'a copy made by its owner',
+} as const
+
+function relatives(title: string, items: Relation['parents']): Block[] {
+  return items.length === 0
+    ? []
+    : [
+        {
+          kind: 'table',
+          columns: [
+            { title, flexible: true },
+            { title: 'ROW SECURITY' },
+            { title: 'READ BY', flexible: true },
+            { title: 'CHANGED BY', flexible: true },
+          ],
+          rows: items.map((p) => [
+            relation(p),
+            p.rowSecurity ? 'on' : 'off',
+            some(p.readers),
+            some(p.writers),
+          ]),
+        },
+      ]
+}
+
+export const databaseAccessCommands: readonly CommandSpec[] = [
+  showCommand({
+    path: ['schema', 'access'],
+    summary: 'Who may do what in a target’s database: every role, the ones that stand out first.',
+    group: 'diagnose',
+    args: [TARGET],
+    action: 'database_access.get',
+    scopes: SCOPES,
+    output: 'DatabaseAccess',
+    title: 'access',
+    operation: 'getDatabaseAccess',
+    params: (i) => ({ target: arg(i, 'target') }),
+    view: (a, now) => [
+      {
+        kind: 'fields',
+        rows: [
+          ['Database', a.database],
+          ['Tables and views', String(a.relations)],
+          ['With row security', String(a.tablesWithRowSecurity)],
+          ['Read', `${a.source}, ${ago(a.observedAt, now)}`],
+        ],
+      },
+      {
+        kind: 'table',
+        columns: [
+          { title: 'ROLE' },
+          { title: 'LOGIN' },
+          { title: 'READS', align: 'right' },
+          { title: 'PAST POLICIES', align: 'right' },
+          { title: 'CHANGES', align: 'right' },
+        ],
+        rows: a.roles.map((r) => [
+          r.name,
+          r.login ? 'yes' : 'no',
+          String(r.reads),
+          String(r.readsPastPolicies),
+          String(r.changes),
+        ]),
+        empty: 'No role besides the ones PostgreSQL defines.',
+      },
+      standingOut(a.roles),
+      notKnown(a),
+    ],
+  }),
+  showCommand({
+    path: ['schema', 'access', 'role'],
+    summary: 'What one role may do in a target’s database, by which way, and which rows.',
+    group: 'diagnose',
+    args: [TARGET, { name: 'role', description: 'A role of the database.', required: true }],
+    action: 'database_access.get',
+    scopes: SCOPES,
+    output: 'RoleAccess',
+    title: 'role access',
+    operation: 'getRoleAccess',
+    params: (i) => ({ target: arg(i, 'target'), role: arg(i, 'role') }),
+    view: (a, now) => [
+      {
+        kind: 'fields',
+        rows: [
+          ['Role', a.role.name],
+          ...roleFacts(a.role),
+          ['Read', `${a.source}, ${ago(a.observedAt, now)}`],
+        ],
+      },
+      standingOut([a.role]),
+      {
+        kind: 'table',
+        columns: [
+          { title: 'TABLE OR VIEW' },
+          { title: 'AS' },
+          { title: 'WHICH ROWS' },
+          { title: 'MAY', flexible: true },
+          { title: 'BECAUSE', flexible: true },
+        ],
+        rows: a.relations.items.flatMap((r) =>
+          acting(r).map((x) => [
+            relation(r),
+            x.as,
+            rowsInShort(x.reach),
+            held(x.reach),
+            because(x.reach),
+          ]),
+        ),
+        empty: 'It reaches no table or view of the managed schemas.',
+      },
+      ...shown('tables and views', a.relations.total, a.relations.items.length),
+      ...(a.functions.total === 0
+        ? []
+        : [
+            {
+              kind: 'table' as const,
+              columns: [
+                { title: 'MAY CALL', flexible: true },
+                { title: 'RUNS AS' },
+                { title: 'AS' },
+                { title: 'THAT ROLE', flexible: true },
+              ],
+              rows: functionRows(a.functions.items),
+            },
+            ...shown('functions', a.functions.total, a.functions.items.length),
+          ]),
+      ...(a.newTables.length === 0
+        ? []
+        : [
+            {
+              kind: 'table' as const,
+              columns: [
+                { title: 'NEW TABLES CREATED BY' },
+                { title: 'IN SCHEMA' },
+                { title: 'WILL ALLOW IT', flexible: true },
+              ],
+              rows: a.newTables.map((n) => [
+                n.createdBy,
+                n.schema ?? 'any other',
+                n.privileges.join(', '),
+              ]),
+            },
+          ]),
+      notKnown(a),
+    ],
+  }),
+  showCommand({
+    path: ['schema', 'access', 'table'],
+    summary: 'Who may do what with one table or view, and the other ways to the same rows.',
+    group: 'diagnose',
+    args: [
+      TARGET,
+      { name: 'name', description: 'Qualified name, e.g. public.leads.', required: true },
+    ],
+    action: 'database_access.get',
+    scopes: SCOPES,
+    output: 'RelationAccess',
+    title: 'table access',
+    operation: 'getRelationAccess',
+    params: (i) => ({ target: arg(i, 'target'), qualifiedName: arg(i, 'name') }),
+    view: (a, now) => [
+      {
+        kind: 'fields',
+        rows: [
+          ['Name', relation(a.relation)],
+          ['Kind', a.relation.kind.replaceAll('_', ' ')],
+          ['Owner', a.relation.owner],
+          [
+            'Row security',
+            !a.relation.rowSecurity
+              ? 'off'
+              : a.relation.forced
+                ? 'on, for the owner too'
+                : 'on, but not for the owner',
+          ],
+          ['Read', `${a.source}, ${ago(a.observedAt, now)}`],
+        ],
+      },
+      text(
+        a.roles.items.length === 0
+          ? ['No role reaches it.']
+          : a.roles.items.flatMap((r) => inFull(r.role, r)),
+      ),
+      ...shown('roles', a.roles.total, a.roles.items.length),
+      ...(a.views.length === 0
+        ? []
+        : [
+            {
+              kind: 'table' as const,
+              columns: [
+                { title: 'VIEW ON IT', flexible: true },
+                { title: 'READS WITH THE RIGHTS OF' },
+                { title: 'ROW POLICIES' },
+                { title: 'READ BY', flexible: true },
+              ],
+              rows: a.views.map((v) => [
+                relation(v),
+                v.rightsOf === null
+                  ? VIEW_RIGHTS[v.runsAs]
+                  : `${VIEW_RIGHTS[v.runsAs]}, ${v.rightsOf}`,
+                v.rows === null
+                  ? 'those of whoever asks'
+                  : v.rows === 'bypassed'
+                    ? 'none hold it'
+                    : v.rows === 'policies'
+                      ? 'those of that role'
+                      : 'none here',
+                some(v.readers),
+              ]),
+            },
+          ]),
+      ...relatives('PARENT TABLE', a.parents),
+      ...relatives('PARTITION OR CHILD', a.children),
+      ...(a.functions.total === 0
+        ? []
+        : [
+            {
+              kind: 'table' as const,
+              columns: [
+                { title: 'FUNCTION THAT COULD REACH IT', flexible: true },
+                { title: 'RUNS AS' },
+                { title: 'CALLED BY', flexible: true },
+              ],
+              rows: a.functions.items.map((f) => [
+                `${relation(f)}(${f.arguments})`,
+                f.owner,
+                f.everyRole ? 'every role' : some(f.callers),
+              ]),
+            },
+            ...shown('functions', a.functions.total, a.functions.items.length),
+          ]),
+      ...(a.views.length + a.parents.length + a.children.length + a.functions.total === 0
+        ? []
+        : [text(['Superusers reach all of these too and are not named there.'])]),
+      notKnown(a),
+    ],
+  }),
+]

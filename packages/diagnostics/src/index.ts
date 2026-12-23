@@ -1,3 +1,9 @@
+export {
+  databaseAccessView,
+  readDatabaseAccess,
+  relationAccessView,
+  roleAccessView,
+} from './access/views.ts'
 export { listSessions, lockGraph, type SessionFilter } from './activity.ts'
 export {
   ADVISOR_CATALOG_VERSION,

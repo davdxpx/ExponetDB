@@ -21,6 +21,7 @@ import type {
   ClusterRetireRequest,
   CredentialHandOver,
   CredentialView,
+  DatabaseAccess,
   DatabaseRegisterRequest,
   DatabaseView,
   DriftAcceptRequest,
@@ -48,7 +49,9 @@ import type {
   ProjectChangeRequest,
   ProjectCreateRequest,
   ProjectExecutionRoles,
+  RelationAccess,
   RetirementPreflight,
+  RoleAccess,
   SchemaDiff,
   SchemaFingerprintResult,
   SchemaObject,
@@ -71,6 +74,7 @@ import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
 import {
   currentSchema,
   DocumentCorrupt,
+  databaseAccessView,
   documentByFingerprint,
   driftCheckSummaryView,
   driftCheckView,
@@ -94,8 +98,11 @@ import {
   lockGraph,
   openFindingCount,
   planDriftAccept,
+  readDatabaseAccess,
   readHealthHistory,
   readStatuses,
+  relationAccessView,
+  roleAccessView,
   runDriftCheck,
   SAMPLE_PERIOD_SECONDS,
   type SchemaObjectFilter,
@@ -1454,5 +1461,37 @@ export class RegistryUseCases {
   async clusterRoles(caller: CallerLike, ref: string): Promise<PgRoleList> {
     const target = await this.#authorizedTarget('pg_role.list', caller, ref)
     return listTargetRoles(this.#services().observation, target)
+  }
+
+  // ----- who may do what in the database (database-access.md) -----
+
+  /**
+   * The answer joins the cluster's roles (`diagnostics.read`) with the grants
+   * and policies of the schema (`schema.read`): a caller needs both at the
+   * target, so it shows nobody more than the two reads it is made of.
+   */
+  async #databaseAccess(caller: CallerLike, ref: string) {
+    await this.#authorizedTarget('database_access.get', caller, ref)
+    const target = await this.#authorizedTarget('schema.object.get', caller, ref)
+    return { target, read: await readDatabaseAccess(this.#services().observation, target) }
+  }
+
+  async databaseAccess(caller: CallerLike, ref: string): Promise<DatabaseAccess> {
+    const { target, read } = await this.#databaseAccess(caller, ref)
+    return databaseAccessView(target, read)
+  }
+
+  async roleAccess(caller: CallerLike, ref: string, role: string): Promise<RoleAccess> {
+    const { target, read } = await this.#databaseAccess(caller, ref)
+    return roleAccessView(target, read, role)
+  }
+
+  async relationAccess(
+    caller: CallerLike,
+    ref: string,
+    qualifiedName: string,
+  ): Promise<RelationAccess> {
+    const { target, read } = await this.#databaseAccess(caller, ref)
+    return relationAccessView(target, read, qualifiedName)
   }
 }

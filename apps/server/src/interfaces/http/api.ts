@@ -2191,6 +2191,20 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     value(await app.registry.settings(caller(call), target(call))),
   listTargetRoles: async (app, call) =>
     value(await app.registry.clusterRoles(caller(call), target(call))),
+  getDatabaseAccess: async (app, call) =>
+    value(await app.registry.databaseAccess(caller(call), target(call))),
+  getRoleAccess: async (app, call) =>
+    value(
+      await app.registry.roleAccess(caller(call), target(call), String(field(call.params, 'role'))),
+    ),
+  getRelationAccess: async (app, call) =>
+    value(
+      await app.registry.relationAccess(
+        caller(call),
+        target(call),
+        String(field(call.params, 'qualifiedName')),
+      ),
+    ),
   // ----- Wave 9 Part B: statement and table statistics, advisors, findings, session actions -----
   getQueryStats: async (app, call) => {
     const order = field(call.query, 'order')

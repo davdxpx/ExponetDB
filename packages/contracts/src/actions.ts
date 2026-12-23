@@ -703,6 +703,16 @@ export const ACTIONS = {
     wave: 'M',
     basis: 'sql-execution-security.md §1 (engine-authored introspection; maturation DBX)',
   }),
+  'database_access.get': read(
+    'See who may do what in a target database',
+    'target',
+    'diagnostics.read',
+    {
+      wave: 'M',
+      basis:
+        'database-access.md §4 (engine-authored catalog reads; the application also asks for schema.object.get at the target)',
+    },
+  ),
   'query_stats.list': read('List statement statistics', 'target', 'diagnostics.read', {
     wave: '9',
   }),
