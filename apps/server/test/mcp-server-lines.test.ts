@@ -68,6 +68,15 @@ describe('the first lines of an operation', () => {
     expect(text).toContain('MIGRATION_EXECUTION_FAILED. Ways forward: fix_forward.')
     // The general text would offer a revision that the ways forward do not.
     expect(text).toContain('Next step: Another text.')
+    // Any other cause keeps its own step: it has no ways forward.
+    const lost = lines('operation_get', {
+      ...stopped,
+      state: 'failed',
+      errorCode: 'TARGET_IDENTITY_MISMATCH',
+      migrations: [{ migrationId: MIGRATION, errorCode: 'TARGET_IDENTITY_MISMATCH' }],
+      failure: { remediation: 'Stop.' },
+    })
+    expect(lost).toContain('Next step: Stop.')
   })
 
   it('give the approval link and nothing else to do', () => {

@@ -1,9 +1,9 @@
 import { AuthError } from '@exponetdb/auth'
 import type { PlanRead } from '@exponetdb/contracts'
-import { remediationOf } from '@exponetdb/contracts'
+import { FAILURE_KINDS, remediationOf } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import { explainedDenial } from '../src/denials.ts'
-import { stoppedAdvice } from '../src/operation-advice.ts'
+import { ENDED_BETWEEN_MIGRATIONS, stoppedAdvice } from '../src/operation-advice.ts'
 import {
   approvalOf,
   cancelReason,
@@ -637,19 +637,23 @@ describe('advice after an operation that is no migration', () => {
     const before = (condition: string, failureKind: 'environment' | 'definition' | 'transient') =>
       stoppedAdvice({ statementIndex: 0, condition, failureKind }).remediation
     // The time limit belongs to the migration, not to the server; a missing right is no wrong text.
+    // The contract takes 512 characters of a reason: a longer one would fail the whole answer.
+    for (const failureKind of FAILURE_KINDS)
+      expect(stoppedAdvice({ statementIndex: 0, failureKind }).remediation.length).toBeLessThan(512)
+    expect(ENDED_BETWEEN_MIGRATIONS.remediation.length).toBeLessThan(512)
     expect(before('query_canceled', 'environment')).toMatch(/same limit/)
     expect(before('query_canceled', 'transient')).not.toMatch(/same limit/)
     expect(before('insufficient_privilege', 'definition')).toMatch(/grants it first/)
   })
 
-  it('a later migration that failed whole is planned again, never resumed', () => {
+  it('a plan that ended between two migrations is planned again, never resumed', () => {
     const { failure } = failureOf('verification_failed', 'VERIFICATION_FAILED', null, null, {
       kind: 'migration.apply',
       applyOutcome: 'partially_applied',
-      laterFailed: true,
+      endedBetween: true,
     })
     expect(failure?.message).toMatch(/took no effect/)
-    expect(failure?.remediation).not.toMatch(/verify\.sql|resume/)
+    expect(failure?.remediation).not.toMatch(/resume/)
     const args = [
       'verification_failed',
       'partially_applied',
@@ -668,7 +672,7 @@ describe('advice after an operation that is no migration', () => {
         approval: undefined,
         blockedBy: undefined,
         waitingFor: null,
-        laterFailed: true,
+        endedBetween: true,
       }),
     ).toMatchObject({ kind: 'replan', reason: failure?.remediation })
   })

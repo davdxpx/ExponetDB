@@ -138,8 +138,8 @@ Each step is its own bundle with its own \`compatibility.declared\` class
 class but \`additive\` needs \`compatibility.notes\`: one sentence on what it
 means for the running application.
 
-Bundles that touch the same table name each other in \`dependsOn\`, also when
-you plan them together; \`migration_status\` and \`bundles_list\` show what is
+Of two bundles that touch the same table the later one names the earlier one
+in \`dependsOn\`, also when you plan them together; \`migration_status\` and \`bundles_list\` show what is
 already there.
 
 ## Changing rows
@@ -160,8 +160,9 @@ large table write several bundles over ranges of the key
 
 ## New tables
 
-The table belongs to the execution role; nobody else has a right on it.
-Grant in the same bundle what the application needs. The object detail of a
+The table belongs to the execution role. Grant in the same bundle what the
+application needs, and do not count on what others may do: default privileges
+of the database can add rights. The object detail of a
 neighboring table (\`schema_inspect\`) shows the roles in use.
 
 ## Indexes

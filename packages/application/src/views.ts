@@ -39,8 +39,8 @@ import {
 import { planBreakGlass, planGrantStatus } from '@exponetdb/registry'
 
 import {
+  ENDED_BETWEEN_MIGRATIONS,
   isMigrationKind,
-  LATER_MIGRATION_FAILED,
   resumeFindingStep,
   type StoppedStatement,
   stoppedAdvice,
@@ -516,13 +516,13 @@ export async function operationView(
       m.applyOutcome === 'partially_applied' &&
       (m.errorCode === 'MIGRATION_EXECUTION_FAILED' || m.errorCode === 'MIGRATION_LOCK_TIMEOUT'),
   )
-  // One of several migrations failed whole after others were applied: nothing to resume.
-  const laterFailed =
+  // Applied in part, and no migration is itself half applied or unknown: the plan ended between
+  // two of them (a failure, a failed verification, an ended grant), so nothing can be resumed.
+  const endedBetween =
     applyOutcome === 'partially_applied' &&
-    (migrations?.some((m) => m.applyOutcome === 'not_applied') ?? false) &&
-    migrations?.every(
-      (m) => m.applyOutcome !== 'partially_applied' && m.applyOutcome !== 'unknown',
-    ) === true
+    migrations !== undefined &&
+    migrations.length > 1 &&
+    migrations.every((m) => m.applyOutcome !== 'partially_applied' && m.applyOutcome !== 'unknown')
   const facts = {
     state: operationState,
     applyOutcome,
@@ -534,7 +534,7 @@ export async function operationView(
     blockerIsCheckedAgain: blocking?.checkedAgain ?? false,
     incomplete: migrations?.some((m) => m.errorCode === 'MIGRATION_INCOMPLETE') ?? false,
     stopped,
-    laterFailed,
+    endedBetween,
     waitingFor,
     canceledByRequester,
   }
@@ -574,7 +574,7 @@ export async function operationView(
       errorCode,
       kind,
       approval?.outcome,
-      laterFailed,
+      endedBetween,
     ),
     clientId: isId('cli', row.textOrNull('client_id'))
       ? (row.textOrNull('client_id') as never)
@@ -592,7 +592,7 @@ export async function operationView(
         applyOutcome,
         canceledByRequester,
         stopped,
-        laterFailed,
+        endedBetween,
       },
     ),
     ...(approval === undefined ? {} : { approval }),
@@ -689,7 +689,7 @@ export function nextActionOf(
   errorCode: string | null,
   kind: string,
   approvalOutcome?: NonNullable<OperationView['approval']>['outcome'],
-  laterFailed = false,
+  endedBetween = false,
 ): NonNullable<OperationView['nextAction']> {
   switch (state) {
     case 'awaiting_approval':
@@ -714,7 +714,7 @@ export function nextActionOf(
     case 'verification_failed':
       // Only a migration has a resume plan or a forward fix.
       if (!isMigrationKind(kind)) return 'inspect'
-      if (laterFailed) return 'replan'
+      if (endedBetween) return 'replan'
       return errorCode === 'MIGRATION_INCOMPLETE' || apply === 'partially_applied'
         ? 'resume'
         : 'forward_fix'
@@ -1033,8 +1033,8 @@ export function resolutionOfOperation(o: {
   readonly incomplete?: boolean
   /** The statement a migration outside a transaction failed at. */
   readonly stopped?: StoppedStatement | undefined
-  /** One of several migrations failed whole after others were applied. */
-  readonly laterFailed?: boolean
+  /** The plan ended between two of its migrations: some applied, none half applied. */
+  readonly endedBetween?: boolean
   readonly waitingFor: { readonly operationId: string } | null
   /** UXT-5 N6: the operation's requester canceled it (not an approver, not the server). */
   readonly canceledByRequester?: boolean
@@ -1153,8 +1153,8 @@ export function resolutionOfOperation(o: {
             'It ran, but the check afterwards did not pass; nothing is rolled back and nothing runs again by itself. failure.remediation names the next step. Report it to your human.',
         }
       }
-      if (o.laterFailed === true) {
-        return { kind: 'replan', reason: LATER_MIGRATION_FAILED.remediation }
+      if (o.endedBetween === true) {
+        return { kind: 'replan', reason: ENDED_BETWEEN_MIGRATIONS.remediation }
       }
       if (o.stopped !== undefined && o.stopped.failureKind !== 'transient') {
         return {
@@ -1483,7 +1483,7 @@ export function failureOf(
     readonly applyOutcome?: OperationView['applyOutcome'] | undefined
     readonly canceledByRequester?: boolean
     readonly stopped?: StoppedStatement | undefined
-    readonly laterFailed?: boolean
+    readonly endedBetween?: boolean
   } = {},
 ): { failure?: NonNullable<OperationView['failure']> } {
   if (
@@ -1515,8 +1515,8 @@ export function failureOf(
       ? undefined
       : context.stopped !== undefined
         ? stoppedAdvice(context.stopped)
-        : context.laterFailed === true
-          ? LATER_MIGRATION_FAILED
+        : context.endedBetween === true
+          ? ENDED_BETWEEN_MIGRATIONS
           : undefined
   const bindings = Array.isArray(changed)
     ? changed

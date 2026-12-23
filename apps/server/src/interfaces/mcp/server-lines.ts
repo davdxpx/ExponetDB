@@ -104,7 +104,9 @@ function operationLines(value: Json, id: string): string[] {
   const remediation = record(value['failure'])['remediation']
   // Both are the server's own text. The failure's names the cause, so it goes first; the general
   // text of a failed statement asks for a new revision, which the ways forward may not offer.
-  const statementFailed = failed.some((f) => f.code === value['errorCode'])
+  const statementFailed = failed.some(
+    (f) => f.code === value['errorCode'] && Array.isArray(f.m['nextSteps']),
+  )
   const next =
     typeof remediation === 'string' && !statementFailed ? remediation : resolution['reason']
   if (state !== 'succeeded' && resolution['kind'] !== 'none' && typeof next === 'string') {

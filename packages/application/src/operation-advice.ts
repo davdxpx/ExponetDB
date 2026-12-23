@@ -119,13 +119,14 @@ export function stoppedAdvice(stopped: StoppedStatement): { message: string; rem
 }
 
 /**
- * A plan of several migrations of which one failed and was rolled back, after others were
- * applied: nothing is half done, so there is nothing to resume.
+ * A plan of several migrations that ended between two of them: some are applied, the others took
+ * no effect or never started. Nothing is half done, so there is nothing to resume.
  */
-export const LATER_MIGRATION_FAILED = {
-  message: 'One migration of the plan failed and took no effect; the ones before it stay applied.',
+export const ENDED_BETWEEN_MIGRATIONS = {
+  message:
+    'The plan ended between two migrations: the applied ones stay, the others took no effect.',
   remediation:
-    'migrations[] shows how each ended: condition and gate name the cause of the failed one, nextSteps the way forward. The applied ones are not planned again; plan the failed one and those after it once the cause is settled.',
+    'migrations[] shows how each ended (errorCode; condition, gate and nextSteps where there are any). Settle that cause first. An applied one whose verification failed needs a corrected verify.sql (a verify revision, then migration_verify) or a forward fix. Then plan the ones that were not applied; the applied ones are not planned again.',
 } as const
 
 /** The next step for a finding that blocks a resume plan (`migration.resume`). */
