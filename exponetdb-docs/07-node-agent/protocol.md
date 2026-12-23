@@ -52,7 +52,7 @@ the accepted capability majors, and instructions (e.g. `renewCertificate: true`)
 Every 15 s: host metrics (CPU, memory, load, disk per mount, inode use), PostgreSQL
 service state per cluster, `pending_restart`, WAL directory size, archiver status
 summary, certificate expiries (node and PostgreSQL server), clock skew, in-flight
-jobs, agent self-health (queue sizes, buffer sizes, last errors). Heartbeats are
+jobs, agent self-health (queue sizes, buffer sizes, last errors, the journal's fill level). Heartbeats are
 idempotent snapshots; a missed heartbeat loses nothing important.
 
 **[OBSERVED]** (2026-12-23) Every heartbeat lists the instances of the operator's
@@ -78,6 +78,15 @@ refused, as it is for a node that is enrolled and not bound yet; otherwise the
 node would be bound without a heartbeat and read `offline` until the next
 session. A node whose binding takes minutes can still read `offline` right after it: the agent
 then tries again every 30 to 90 s, and a heartbeat counts for 60 s.
+
+`agent.journal` says how full the job journal is (`usedBytes`, `limitBytes`): a full
+one accepts no job until a compaction frees space
+([`architecture.md` §4](./architecture.md#4-local-state)). The member is optional. It is absent from
+an agent that does not know it, in the first heartbeat of a session and while the
+journal or its nonce cache is unusable, which the last errors name. A gateway that does not know the
+member refuses such a heartbeat (`VALIDATION_FAILED`); the agent then sends the same
+one without it at once and leaves it out until its next session, so an agent newer
+than its ExponetDB does not read `offline`.
 
 The mounts of `/`, the state directory and the data directories get 2 s together
 to answer. One that hangs or cannot be read is left out of the list and named in
