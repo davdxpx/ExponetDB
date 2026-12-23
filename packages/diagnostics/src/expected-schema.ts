@@ -9,7 +9,7 @@ import {
 } from '@exponetdb/postgres'
 import type { TargetRecord } from '@exponetdb/registry'
 import { loadDocument } from './documents.ts'
-import { withoutPartitions, withPartitions } from './partitions.ts'
+import { unknownPartitions, withoutPartitions, withPartitions } from './partitions.ts'
 import { type BaselineRecord, currentBaseline, sameScope, scopeOfHeader } from './snapshots.ts'
 
 /**
@@ -365,7 +365,10 @@ export async function expectedDocument(
     const carried = carryForward(adopted.document, before, after, new Set(conflicts.map(entryId)))
     moved.push(...carried.moved)
     conflicts = [...conflicts.filter((c) => !carried.gone.has(entryId(c))), ...carried.conflicts]
-    document = withoutPartitions(carried.document, adopted.partitions, [...conflicts, ...moved])
+    document = withoutPartitions(carried.document, [
+      ...adopted.partitions,
+      ...unknownPartitions(adopted.document, before),
+    ])
   }
   return { document, fingerprint: start.fingerprint, whole, conflicts: [...conflicts, ...moved] }
 }

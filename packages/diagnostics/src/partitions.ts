@@ -58,7 +58,7 @@ function relationOf(entry: CanonicalEntry): RelationName | undefined {
 }
 
 /** A bound without an end takes every row beyond the others, like a default partition. */
-const ENDLESS = /(?:FROM|TO) \((?:MIN|MAX)VALUE/
+const ENDLESS = /(?:FROM|TO) \((?:MINVALUE|MAXVALUE|'-?infinity')/
 
 /** The one parent of a partition that is a plain table and takes the rows of a named range or list. */
 function parentOf(entry: CanonicalEntry): RelationName | undefined {
@@ -249,52 +249,61 @@ export function newPartitions(
     const target = referenced(entry)
     return target !== undefined && candidates.has(idOf(target))
   }
-  // Tables with a deviation of their own. A foreign key PostgreSQL repeated for a candidate is
-  // judged with that candidate; what was added to a candidate is what is compared below.
-  const touched = new Set<string>()
-  const touch = (entry: CanonicalEntry) => {
-    const relation = relationOf(entry)
-    if (relation !== undefined) touched.add(idOf(relation))
-  }
-  for (const entry of diff.added) {
-    const relation = relationOf(entry)
-    if (relation !== undefined && !candidates.has(idOf(relation)) && !toCandidate(entry)) {
-      touch(entry)
-    }
-  }
-  for (const entry of diff.removed) touch(entry)
-  for (const change of diff.changed) {
-    touch(change.before)
-    touch(change.after)
-  }
-  if (unsure.length > 0) {
-    // An index names its table only in the schemas; without that nothing is proven.
-    const ids = new Set(unsure.map(entryId))
-    const seen = new Set<string>()
-    for (const entry of [...expected.entries, ...current.entries]) {
-      if (!ids.has(entryId(entry))) continue
-      seen.add(entryId(entry))
-      touch(entry)
-    }
-    if (seen.size < ids.size) return []
-  }
-
-  const parents = new Set([...candidates.values()].map((c) => idOf(c.parent)))
-  const partitioned = new Set<string>()
+  const parents = new Map([...candidates.values()].map((c) => [idOf(c.parent), c.parent]))
   const siblings = new Map<string, RelationName[]>()
   for (const entry of expected.entries) {
-    if (entry.class !== 'table') continue
-    const relation = relationOf(entry)
-    if (relation === undefined || touched.has(idOf(relation))) continue
-    if (entry.attributes['partitioned'] === true) partitioned.add(idOf(relation))
     const parent = parentOf(entry)
-    if (parent === undefined || !parents.has(idOf(parent))) continue
+    const relation = relationOf(entry)
+    if (parent === undefined || relation === undefined || !parents.has(idOf(parent))) continue
     siblings.set(idOf(parent), [...(siblings.get(idOf(parent)) ?? []), relation])
   }
+  const relatives = [...parents.values(), ...[...siblings.values()].flat()]
+
+  // Tables with a deviation of their own, and those a deviating foreign key points at. A foreign
+  // key PostgreSQL repeated for a candidate is judged with that candidate; what was added to a
+  // candidate is what is compared below.
+  const touched = new Set<string>()
+  const touch = (entries: readonly CanonicalEntry[]) => {
+    const statistics = statisticsOf(entries, relatives)
+    for (const entry of entries) {
+      for (const relation of [
+        relationOf(entry),
+        referenced(entry),
+        statistics.get(entryId(entry)),
+      ]) {
+        if (relation !== undefined) touched.add(idOf(relation))
+      }
+    }
+  }
+  touch(
+    diff.added.filter((entry) => {
+      const relation = relationOf(entry)
+      return !(relation !== undefined && candidates.has(idOf(relation))) && !toCandidate(entry)
+    }),
+  )
+  touch(diff.removed)
+  touch(diff.changed.flatMap((change) => [change.before, change.after]))
+  if (unsure.length > 0) {
+    const ids = new Map(unsure.map((entry) => [entryId(entry), entry]))
+    const seen = [...expected.entries, ...current.entries].filter((e) => ids.has(entryId(e)))
+    touch(seen)
+    for (const entry of seen) ids.delete(entryId(entry))
+    for (const entry of ids.values()) {
+      // Its key does not name the table, and nothing else does any more.
+      if (entry.class === 'index' || entry.class === 'statistics') return []
+      const relation = relationOf({ ...entry, attributes: {} } as CanonicalEntry)
+      if (relation !== undefined) touched.add(idOf(relation))
+    }
+  }
+  const partitioned = new Set(
+    expected.entries
+      .filter((e) => e.class === 'table' && e.attributes['partitioned'] === true)
+      .map((e) => idOf(relationOf(e) as RelationName)),
+  )
 
   const own = new Map<string, CanonicalEntry[]>()
   const pointing = new Map<string, CanonicalEntry[]>()
-  const compared = new Set([...candidates.keys(), ...[...siblings.values()].flat().map(idOf)])
+  const compared = new Set([...candidates.keys(), ...relatives.map(idOf)])
   const put = (map: Map<string, CanonicalEntry[]>, key: string, entry: CanonicalEntry) => {
     const list = map.get(key)
     if (list === undefined) map.set(key, [entry])
@@ -302,7 +311,7 @@ export function newPartitions(
   }
   const statistics = statisticsOf(current.entries, [
     ...[...candidates.values()].map((c) => relationOf(c.table) as RelationName),
-    ...[...siblings.values()].flat(),
+    ...relatives,
   ])
   const published = publishedOf(current.entries)
   for (const entry of current.entries) {
@@ -329,28 +338,34 @@ export function newPartitions(
     return shapes.get(id)
   }
 
-  // One lax partition among strict ones is no pattern to follow.
-  const agreed = new Map<string, boolean>()
-  const agree = (parent: RelationName): boolean => {
-    const id = idOf(parent)
-    const known = agreed.get(id)
-    if (known !== undefined) return known
-    const rules = (siblings.get(id) ?? []).map((s) =>
-      together((own.get(idOf(s)) ?? []).map(access).filter((a) => a !== undefined)),
-    )
-    const same = new Set(rules).size === 1
-    agreed.set(id, same)
-    return same
+  // One lax partition among strict ones is no pattern to follow. Asked of the expected schema:
+  // what somebody does to the strict one must not make the lax one the rule.
+  const rights = new Map<string, string[]>()
+  for (const entry of expected.entries) {
+    const relation = relationOf(entry)
+    const text = relation === undefined ? undefined : access(entry)
+    if (relation === undefined || text === undefined) continue
+    const list = rights.get(idOf(relation))
+    if (list === undefined) rights.set(idOf(relation), [text])
+    else list.push(text)
   }
+  const agree = new Set(
+    [...parents.keys()].filter((id) => {
+      const each = (siblings.get(id) ?? []).map((s) => together(rights.get(idOf(s)) ?? []))
+      return new Set(each).size === 1
+    }),
+  )
 
   const added = new Set(diff.added.map(entryId))
   const proven: NewPartition[] = []
   for (const [id, { table, parent }] of candidates) {
     if (touched.has(id) || touched.has(idOf(parent)) || !partitioned.has(idOf(parent))) continue
-    if (!agree(parent)) continue
+    if (!agree.has(idOf(parent))) continue
     const shape = shapeOf(relationOf(table) as RelationName)
     if (shape === undefined) continue
-    const sibling = siblings.get(idOf(parent))?.find((s) => shapeOf(s) === shape)
+    const sibling = siblings
+      .get(idOf(parent))
+      ?.find((s) => !touched.has(idOf(s)) && shapeOf(s) === shape)
     if (sibling === undefined) continue
     const covers = [...(own.get(id) ?? []), ...(pointing.get(id) ?? [])].map(entryId)
     proven.push({ table, parent, sibling, covers: new Set(covers.filter((e) => added.has(e))) })
@@ -375,26 +390,35 @@ export function withPartitions(
 }
 
 /**
- * `document` without those of `partitions` that are still built like their
- * siblings: each check proves them anew, and does not miss one that was dropped.
- * One that a migration made different stays, as that migration left it.
+ * `document` without `partitions` ({@link withPartitions}). They never become
+ * expected by a migration: each check proves them anew against what the
+ * migration made of their siblings. One that the migration did not treat like
+ * them, a right revoked by name for example, is then a deviation.
  */
 export function withoutPartitions(
   document: CanonicalDocument,
   partitions: readonly RelationName[],
-  unsure: readonly Pick<CanonicalEntry, 'class' | 'key'>[],
 ): CanonicalDocument {
   if (partitions.length === 0) return document
   const ids = new Set(partitions.map(idOf))
   const statistics = statisticsOf(document.entries, partitions)
-  const theirs = (entry: CanonicalEntry): boolean =>
-    [relationOf(entry), referenced(entry)].some((r) => r !== undefined && ids.has(idOf(r))) ||
-    statistics.has(entryId(entry))
-  const bare = { header: document.header, entries: document.entries.filter((e) => !theirs(e)) }
-  const proven = newPartitions(bare, document, diffDocuments(bare, document), unsure)
-  const covers = new Set(proven.flatMap((p) => [...p.covers]))
   return {
     header: document.header,
-    entries: document.entries.filter((e) => !covers.has(entryId(e))),
+    entries: document.entries.filter(
+      (entry) =>
+        !statistics.has(entryId(entry)) &&
+        ![relationOf(entry), referenced(entry)].some((r) => r !== undefined && ids.has(idOf(r))),
+    ),
   }
+}
+
+/** The partitions of `seen` that `document` does not hold: what a migration did to them is theirs. */
+export function unknownPartitions(
+  document: CanonicalDocument,
+  seen: CanonicalDocument,
+): readonly RelationName[] {
+  const known = new Set(document.entries.map(entryId))
+  return seen.entries
+    .filter((e) => parentOf(e) !== undefined && !known.has(entryId(e)))
+    .map((e) => relationOf(e) as RelationName)
 }

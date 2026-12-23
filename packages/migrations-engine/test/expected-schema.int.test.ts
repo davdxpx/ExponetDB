@@ -113,7 +113,7 @@ async function rollback(t: Target, migrationId: string) {
 async function apply(
   t: Target,
   name: string,
-  options: { verified?: boolean; down?: boolean; up?: string } = {},
+  options: { verified?: boolean; down?: boolean; up?: string; breaking?: boolean } = {},
 ) {
   const id = w.ulid()
   const verified = options.verified !== false
@@ -124,6 +124,7 @@ async function apply(
           id,
           name: name.replaceAll('_', '-'),
           up: options.up ?? table(name),
+          ...(options.breaking === true ? { declared: 'potentially_breaking' as const } : {}),
           verify: checks(name, verified),
           ...(options.down === true ? { down: `DROP TABLE public.${name};\n` } : {}),
         }),
@@ -1334,16 +1335,57 @@ describe('partitions an application adds between migrations', () => {
     expect(await codes(t)).not.toContain('partition_added')
   })
 
-  it('stay expected as a migration left them when it changed one alone', async () => {
-    const t = await w.registerTarget('exp-parts-one', 'nonprod')
-    await apply(t, 'log', {
-      up: `CREATE TABLE public.log (id bigint NOT NULL, note text) PARTITION BY RANGE (id);\n${part(1)};\n`,
-    })
+  const START = `CREATE TABLE public.log (id bigint NOT NULL, note text) PARTITION BY RANGE (id);\n${part(1)};\n${part(2)};\n`
+
+  it('are a deviation when a migration secured their siblings by name only', async () => {
+    const t = await w.registerTarget('exp-parts-left', 'nonprod')
+    await apply(t, 'log', { up: START })
     await add(t, 3)
-    await apply(t, 'alone', {
-      up: 'CREATE TABLE public.alone (id int);\nCREATE INDEX log_3_note ON public.log_3 (note);\n',
+    expect((await check(t)).check).toMatchObject({ status: 'clean', opened: 1 })
+    await apply(t, 'secured', {
+      breaking: true,
+      up: 'CREATE TABLE public.secured (id int);\nALTER TABLE public.log_1 ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.log_2 ENABLE ROW LEVEL SECURITY;\n',
     })
+    expect(drifted(await check(t))).toEqual(['public.log_3'])
+    expect(await codes(t)).not.toContain('partition_added')
+    await byHand(t, 'ALTER TABLE public.log_3 ENABLE ROW LEVEL SECURITY')
+    expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0 })
+    expect(await codes(t)).toEqual(['partition_added'])
+  })
+
+  it('leave nothing behind when a migration changed one that was a deviation, and it is dropped', async () => {
+    const t = await w.registerTarget('exp-parts-gone', 'nonprod')
+    await apply(t, 'log', { up: START })
+    await add(t, 3)
+    await byHand(t, 'CREATE INDEX by_hand ON public.log_3 (note)')
+    expect(drifted(await check(t))).toContain('public.log_3')
+    await apply(t, 'wider', {
+      up: 'CREATE TABLE public.wider (id int);\nALTER TABLE public.log ADD COLUMN later text;\n',
+    })
+    expect(drifted(await check(t))).toContain('public.log_3')
+    await byHand(t, 'DROP INDEX public.by_hand')
+    expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0 })
+    await byHand(t, 'DROP TABLE public.log_3')
     expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0 })
     expect(await codes(t)).toEqual([])
+  })
+
+  it('are told once when the rest of the expected schema is not known', async () => {
+    const t = await w.registerTarget('exp-parts-unknown', 'nonprod')
+    await apply(t, 'log', { up: START })
+    await add(t, 3)
+    await byHand(t, 'GRANT SELECT ON public.log_3 TO pg_monitor')
+    keep = false
+    await apply(t, 'lost').finally(() => {
+      keep = true
+    })
+    await apply(t, 'later')
+    expect(drifted(await check(t))).toContain('public.log_3')
+    await byHand(t, 'REVOKE SELECT ON public.log_3 FROM pg_monitor')
+    await check(t)
+    const objects = (await openFindings(w.h.worker, t.record.targetId, 'drift')).filter((f) =>
+      f.summary.includes('log_3'),
+    )
+    expect(objects.map((f) => f.code)).toEqual(['partition_added'])
   })
 })

@@ -579,6 +579,7 @@ export async function runDriftCheck(
   }
   const partitions = newPartitions(expected.document, snapshot.document, diff, conflicts)
   const covered = new Set(partitions.flatMap((p) => [...p.covers]))
+  const calm = new Set(diff.added.filter((e) => covered.has(entryId(e))).map(objectKey))
   const items = driftItems({ ...diff, added: diff.added.filter((e) => !covered.has(entryId(e))) })
   const named = new Set(items.map((i) => objectKey(i.entry)))
   const unnamed = !whole || conflicts.some((c) => !named.has(objectKey(c)))
@@ -610,6 +611,8 @@ export async function runDriftCheck(
     const toResolve = open.filter((f) => {
       // "No deviation" holds only while this check proves it, whatever else is not known.
       if (f.code === PARTITION_ADDED) return !keys.has(f.dedupKey)
+      // And what is proven to be no deviation is not told as one beside it.
+      if (calm.has(f.dedupKey.split(':').slice(2).join(':'))) return true
       // Only a comparison with the expected schema itself shows that a deviation has ended.
       if (!whole) return false
       if (f.dedupKey === UNKNOWN_KEY) return !unnamed

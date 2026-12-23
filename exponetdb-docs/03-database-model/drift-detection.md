@@ -417,20 +417,21 @@ refused as `drift_open`, and added its own objects to the findings.
     rules, owner, rights, row security, storage options, listing in publications, and the foreign
     keys PostgreSQL repeats for each partition in the tables that point at the parent. Only the
     bound may differ, and the names of indexes, constraints and statistics;
-  - the expected, unchanged partitions of the parent agree about owner, rights, row security and policies.
+  - all expected partitions of the parent agree about owner, rights, row security and policies.
     Where one of them is laxer than the others, nobody can say which is the rule.
 
   It is told as one open finding `partition_added` of severity `info` in the bucket `matched`, and
-  counts neither as drifted nor as open drift for an advisor, a production plan or the number of
-  open findings of a target; the check is
+  counts neither as drifted nor as open drift for an advisor, a production plan or the numbers of
+  open findings of a target and of the fleet; the check is
   `clean` when there is nothing else. Everything else stays a deviation with all its objects: a
   partition with one right, index, trigger or default more or less than its
-  siblings, a default partition or one whose range has no end, one that is partitioned itself, the
+  siblings, a default partition or one whose range has no end (`MAXVALUE`, `infinity`), one that is partitioned itself, the
   first partition of a parent, a
   partition whose parent or whose only siblings deviate. ExponetDB does not know who made the
   partition and does not say so. The proof is made anew in every check, so a later change to the
-  partition is a deviation. What a later migration does to such a partition together with its
-  siblings is carried forward like the rest; the partition itself stays outside the expected
+  partition is a deviation. A later migration does not make such a partition expected: the
+  check compares it with what the migration made of its siblings. What was done to all of them
+  keeps it calm; one that was left out, or changed alone, is a deviation. It stays outside the expected
   schema until a person accepts it, so nothing is reported when it is dropped again.
   **Known limits:**
   - Not seen by any drift check, so not compared here either: the internal triggers that enforce

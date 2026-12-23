@@ -1,12 +1,14 @@
 import {
   type CanonicalEntry,
   diffDocuments,
+  entryId,
   makeDocument,
   makeEntry,
   scopeHeader,
 } from '@exponetdb/postgres'
 import { describe, expect, it } from 'vitest'
 import { newPartitions } from '../src/index.ts'
+import { unknownPartitions, withoutPartitions, withPartitions } from '../src/partitions.ts'
 
 /** New partitions that are no deviation (drift-detection.md §7), on documents built here. */
 const header = scopeHeader(17, {})
@@ -97,7 +99,7 @@ describe('new partitions', () => {
     expect(names(base, [...base, ...own], [parent()])).toEqual([])
     // An index neither schema has could belong to any table.
     expect(names(base, [...base, ...own], [at('gone')])).toEqual([])
-    expect(names(base, [...base, ...own], [parent('other')])).toEqual([])
+    expect(names(base, [...base, ...own], [parent('other')])).toEqual(['p2'])
   })
 
   it('takes the foreign keys of other tables that PostgreSQL repeats for it, and needs all of them', () => {
@@ -145,6 +147,10 @@ describe('new partitions', () => {
     const known = [parent(), strict, lax]
     expect(names(known, [...known, partition('p3')])).toEqual([])
     expect(names(known, [...known, partition('p3', { rowSecurity: true })])).toEqual([])
+    // Changing or dropping the strict one by hand does not make the lax one the rule.
+    const touched = [parent(), strict, at('p1'), lax, partition('p3')]
+    expect(names(known, touched)).toEqual([])
+    expect(names(known, [parent(), lax, partition('p3')])).toEqual([])
     const policy = makeEntry('policy', ['public', 'p1', 'own'], { using: 'true' })
     const uneven = [...base, policy, partition('p2'), at('p2')]
     expect(names(uneven, [...uneven, partition('p3'), at('p3')])).toEqual([])
@@ -170,6 +176,41 @@ describe('new partitions', () => {
     expect(names(fed, [...base, listed('p1', 'p2'), partition('p2'), at('p2')])).toEqual(['p2'])
   })
 
+  it('follows no sibling that was changed by hand in the same way', () => {
+    const [k1, k2] = [key('people', 'k1', 'p1'), key('people', 'k2', 'p2')]
+    const people = makeEntry('table', ['public', 'people'], { owner: 'app' })
+    const known = [...base, people]
+    expect(names(known, [...known, k1, partition('p2'), at('p2'), k2])).toEqual([])
+    const stats = (t: string) =>
+      makeEntry('statistics', ['public', `${t}_s`], {
+        definition: `CREATE STATISTICS public.${t}_s ON a, b FROM public.${t}`,
+      })
+    expect(names(base, [...base, stats('p1'), partition('p2'), at('p2'), stats('p2')])).toEqual([])
+  })
+
+  it('goes on when an object nobody can place is of another table, unless it is an index', () => {
+    const grown = [...base, partition('p2'), at('p2')]
+    const lost = makeEntry('table', ['public', 'gone'], {})
+    expect(names(base, grown, [lost])).toEqual(['p2'])
+    expect(names(base, grown, [makeEntry('column', ['public', 'p1', 'x'], {})])).toEqual([])
+    expect(names(base, grown, [index('p9', 'lost_idx', 'x')])).toEqual([])
+  })
+
+  it('takes a proven partition along for a migration, and out again whatever became of it', () => {
+    const doc = (...entries: CanonicalEntry[]) => makeDocument(header, entries)
+    const seen = doc(...base, partition('p2'), at('p2'))
+    const taken = withPartitions(doc(...base), seen, [])
+    expect(taken.partitions).toEqual([['public', 'p2']])
+    expect(taken.document.entries.map(entryId)).toEqual(seen.entries.map(entryId))
+    const changed = doc(...base, partition('p2', { acl: 'x' }), at('p2'), key('people', 'k', 'p2'))
+    expect(withoutPartitions(changed, taken.partitions).entries.map(entryId)).toEqual(
+      doc(...base).entries.map(entryId),
+    )
+    const other = doc(...base, partition('p2', { owner: 'other' }))
+    expect(withPartitions(doc(...base), other, []).partitions).toEqual([])
+    expect(unknownPartitions(doc(...base), other)).toEqual([['public', 'p2']])
+  })
+
   it('compares rules, and refuses a range without an end', () => {
     const rule = (t: string, rest = ' DO INSTEAD NOTHING;') =>
       makeEntry('rule', ['public', t, 'r'], {
@@ -181,6 +222,8 @@ describe('new partitions', () => {
     expect(names(known, [...known, partition('p2'), at('p2'), rule('p2', where)])).toEqual([])
     const endless = { partitionBound: "FOR VALUES FROM ('2027-01-01') TO (MAXVALUE)" }
     expect(names(base, [...base, partition('p2', endless), at('p2')])).toEqual([])
+    const forever = { partitionBound: "FOR VALUES FROM ('2027-01-01') TO ('infinity')" }
+    expect(names(base, [...base, partition('p2', forever), at('p2')])).toEqual([])
     const inner = { partitionBound: 'FOR VALUES FROM (1, MINVALUE) TO (2, MINVALUE)' }
     expect(names(base, [...base, partition('p2', inner), at('p2')])).toEqual(['p2'])
   })
