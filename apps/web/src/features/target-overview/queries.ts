@@ -7,6 +7,7 @@ import { useSettled } from '../fleet/settled.ts'
 import type { HistorySelection } from './history-range.ts'
 import {
   findingsQuery,
+  HISTORY_POLL_MS,
   historyQuery,
   migrationStreamQuery,
   operationsQuery,
@@ -23,9 +24,13 @@ export interface BlockRead<T> {
 function block<T>(
   query: QueryLike<T> & { readonly isFetching: boolean; readonly refetch: () => unknown },
   missing?: (value: T) => readonly string[] | undefined,
+  staleAfterMs?: number,
 ): BlockRead<T> {
   return {
-    readable: toReadable(query, missing === undefined ? {} : { missing }),
+    readable: toReadable(query, {
+      ...(missing === undefined ? {} : { missing }),
+      ...(staleAfterMs === undefined ? {} : { staleAfterMs }),
+    }),
     refetch: () => void query.refetch(),
     fetching: query.isFetching,
   }
@@ -43,7 +48,12 @@ export function useHealthHistory(
   missing: (value: HealthHistory) => readonly string[] | undefined,
 ): BlockRead<HealthHistory> {
   const { client } = useApi()
-  return block(useQuery(historyQuery(client, path, selection)), missing)
+  return block(
+    useQuery(historyQuery(client, path, selection)),
+    missing,
+    // It is asked for once a minute: old is what missed an answer, not what waits for the next.
+    2 * HISTORY_POLL_MS,
+  )
 }
 
 export function useTargetFindings(

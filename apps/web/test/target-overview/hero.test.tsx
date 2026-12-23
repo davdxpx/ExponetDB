@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { onlineManager } from '@tanstack/react-query'
-import { act, cleanup, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import {
@@ -201,6 +201,24 @@ describe('the top of a target overview', () => {
     expect(
       await within(await hero()).findByRole('link', { name: 'More than 1 open findings' }),
     ).toHaveAttribute('href', '/t/shop/platform/staging/findings')
+  })
+
+  it('says that a finding comes from an earlier read once the read is stale', async () => {
+    const world = new World()
+    project(world)
+    world.sample(STAGING, PASSED)
+    world.findings = [findingFixture({ severity: 'critical' })]
+    mountApp(OVERVIEW, world)
+    await within(await hero()).findByRole('link', { name: '1 open finding' })
+    world.failures.set('/findings', { status: 500, code: 'INTERNAL_ERROR', message: 'Down.' })
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Refresh the reads of this page' })).getByRole(
+        'button',
+      ),
+    )
+    const block = await hero()
+    await within(block).findByRole('link', { name: 'Open findings of an earlier read' })
+    expect(within(block).getByText('It answers, but a critical finding is open')).toBeVisible()
   })
 
   it('draws where it runs as the recorded layers and links the cluster, nothing invented', async () => {
