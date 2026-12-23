@@ -7,6 +7,10 @@ export const auditMessages = {
   'audit.title': 'Audit',
   'audit.description':
     'Every request ExponetDB accepted, refused or completed, newest first, in an append-only hash chain. Actors are shown by pseudonym.',
+  'audit.description.partly':
+    'What ExponetDB accepted, refused or completed on the databases your role covers, newest first. Actors are shown by pseudonym.',
+  'audit.partly':
+    'You see the events of the databases your role covers. Events of the installation, such as sign-ins, and the check of the whole log are for people who may read all of it.',
 
   // ----- chain -----
   'audit.chain.what': 'Audit chain verification',
@@ -107,6 +111,9 @@ export const auditMessages = {
   'audit.events.empty.body': 'The read succeeded and found no events.',
   'audit.events.all': 'All {count} matching events are shown.',
   'audit.events.some': '{count} events are shown. Older events match too.',
+  'audit.events.someSoFar': '{count} events are shown. Older events may match too.',
+  'audit.events.empty.partly':
+    'The read succeeded and found no events of the databases your role covers.',
   'audit.events.older': 'Show older events',
   'audit.events.noneYet':
     'None of the newest events read so far matches. Older events may: the server reads the log in windows.',
