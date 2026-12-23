@@ -57,12 +57,15 @@ export function ChosenEnvironment({
   to,
   list,
   listRead,
+  same,
   children,
 }: {
   readonly route: TargetRoute
   readonly to: string | undefined
   readonly list: EnvironmentList | undefined
   readonly listRead: Readable<EnvironmentList>
+  /** What to say when both are the same environment. */
+  readonly same: string
   readonly children: (other: Environment) => ReactNode
 }): ReactNode {
   if (to === undefined) {
@@ -75,7 +78,7 @@ export function ChosenEnvironment({
   if (to === route.environment) {
     return (
       <p className="m-0 text-sm" data-compare-state="same">
-        {t('compare.state.same', { environment: to })}
+        {same}
       </p>
     )
   }

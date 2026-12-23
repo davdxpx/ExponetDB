@@ -73,6 +73,7 @@ function Compare({ search }: { readonly search: AccessCompareSearch }): ReactNod
         />
       </Section>
       <ChosenEnvironment
+        same={t('accessCompare.same', { environment: route.environment })}
         route={route}
         to={search.to}
         list={readableValue(environments.readable)}
@@ -80,6 +81,8 @@ function Compare({ search }: { readonly search: AccessCompareSearch }): ReactNod
       >
         {(other) => (
           <Read
+            // A choice made for one environment must not reach another.
+            key={other.path}
             left={{ slug: route.environment, path: route.path }}
             right={{ slug: other.slug, path: other.path }}
             pairs={search.pairs}
@@ -119,27 +122,34 @@ function Read({
           {t('accessCompare.pairs.refused')}
         </p>
       ) : (
-        <ReadSection
-          query={query}
-          what={nounPhrase('accessCompare.what')}
-          permission="diagnostics.read, schema.read"
-          staleAfterMs={OLD_AFTER_MS}
-          missing={(d) =>
-            d.limits.includes('list_incomplete') ? [inside(t('dbAccess.incomplete'))] : undefined
-          }
-          ready={(d) => (
-            <div className="flex min-w-0 flex-col gap-8">
-              <Answer d={d} busy={query.isFetching} onRead={() => void query.refetch()} />
-              <NotCompared d={d} />
-              <ChangedRoles roles={d.roles} />
-              <DifferentRights rights={d.rights} />
-              <Protection relations={d.relations} />
-              <Functions functions={d.functions} />
-              <OneSide d={d} />
-              <PairRoles roles={d.rolesOnOneSide} pairs={pairs} />
-            </div>
-          )}
-        />
+        <>
+          {query.data === undefined && query.isError ? (
+            <p className="text-sm">
+              {t('accessCompare.needsBoth', { left: left.slug, right: right.slug })}
+            </p>
+          ) : null}
+          <ReadSection
+            query={query}
+            what={nounPhrase('accessCompare.what')}
+            permission="diagnostics.read, schema.read"
+            staleAfterMs={OLD_AFTER_MS}
+            missing={(d) =>
+              d.limits.includes('list_incomplete') ? [inside(t('dbAccess.incomplete'))] : undefined
+            }
+            ready={(d) => (
+              <div className="flex min-w-0 flex-col gap-8">
+                <Answer d={d} busy={query.isFetching} onRead={() => void query.refetch()} />
+                <NotCompared d={d} />
+                <ChangedRoles roles={d.roles} />
+                <DifferentRights rights={d.rights} />
+                <Protection relations={d.relations} />
+                <Functions functions={d.functions} />
+                <OneSide d={d} />
+                <PairRoles roles={d.rolesOnOneSide} pairs={pairs} />
+              </div>
+            )}
+          />
+        </>
       )}
       <ChosenPairs pairs={pairs} />
     </SidesProvider>

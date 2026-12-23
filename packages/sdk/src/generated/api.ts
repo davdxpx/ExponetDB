@@ -1243,6 +1243,10 @@ export type DatabaseAccessComparison = {
         readonly everyRole: boolean
         readonly owner: string
         readonly trigger: boolean
+        readonly withoutUsage: {
+          readonly names: readonly string[]
+          readonly total: number
+        }
       }) | null
       readonly name: string
       readonly right: ({
@@ -1253,6 +1257,10 @@ export type DatabaseAccessComparison = {
         readonly everyRole: boolean
         readonly owner: string
         readonly trigger: boolean
+        readonly withoutUsage: {
+          readonly names: readonly string[]
+          readonly total: number
+        }
       }) | null
       readonly schema: string
     }>
@@ -1263,10 +1271,10 @@ export type DatabaseAccessComparison = {
     readonly observedAt: string
     readonly pgMajor: number
     readonly schemasNotCovered: readonly string[]
+    readonly tablesWithRowSecurity: number
     readonly targetId: string
   }
-  readonly limits: ReadonlyArray<"policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "system_catalogs_not_covered" | "content_of_copies_not_known" | "schemas_not_covered" | "list_incomplete" | "matched_by_name" | "ways_not_compared" | "view_text_not_compared" | "versions_differ">
-  readonly pastPoliciesOnOneSide: number
+  readonly limits: ReadonlyArray<"policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "system_catalogs_not_covered" | "creating_not_covered" | "content_of_copies_not_known" | "schemas_not_covered" | "list_incomplete" | "matched_by_name" | "ways_not_compared" | "text_not_compared" | "versions_differ">
   readonly relations: {
     readonly items: ReadonlyArray<{
       readonly differs: ReadonlyArray<"row_security" | "forced" | "policies" | "security_invoker" | "owner" | "schema_owner" | "kind">
@@ -1320,6 +1328,7 @@ export type DatabaseAccessComparison = {
     readonly observedAt: string
     readonly pgMajor: number
     readonly schemasNotCovered: readonly string[]
+    readonly tablesWithRowSecurity: number
     readonly targetId: string
   }
   readonly rights: {
@@ -1346,7 +1355,7 @@ export type DatabaseAccessComparison = {
   }
   readonly roles: {
     readonly items: ReadonlyArray<{
-      readonly canGrantItself: {
+      readonly canGrant: {
         readonly onlyLeft: {
           readonly names: readonly string[]
           readonly total: number
@@ -1376,23 +1385,38 @@ export type DatabaseAccessComparison = {
           readonly total: number
         }
       }
-      readonly differs: ReadonlyArray<"past_policies" | "standouts" | "login" | "connect" | "can_switch_to" | "can_grant_itself" | "can_set_password_of" | "new_tables">
+      readonly differs: ReadonlyArray<"past_policies" | "standouts" | "login" | "connect" | "creates_roles" | "can_switch_to" | "uses_rights_of" | "can_grant" | "can_set_password_of" | "new_tables">
       readonly left: {
         readonly connect: boolean
+        readonly createsRoles: boolean
         readonly login: boolean
         readonly standouts: readonly DbAccessStandout[]
       }
       readonly newTables: {
-        readonly onlyLeft: ReadonlyArray<{
-          readonly createdBy: string
-          readonly privileges: readonly RelationPrivilege[]
-          readonly schema: string | null
-        }>
-        readonly onlyRight: ReadonlyArray<{
-          readonly createdBy: string
-          readonly privileges: readonly RelationPrivilege[]
-          readonly schema: string | null
-        }>
+        readonly onlyLeft: {
+          readonly items: ReadonlyArray<{
+            readonly createdBy: string
+            readonly except: {
+              readonly names: readonly string[]
+              readonly total: number
+            }
+            readonly privileges: readonly RelationPrivilege[]
+            readonly schema: string | null
+          }>
+          readonly total: number
+        }
+        readonly onlyRight: {
+          readonly items: ReadonlyArray<{
+            readonly createdBy: string
+            readonly except: {
+              readonly names: readonly string[]
+              readonly total: number
+            }
+            readonly privileges: readonly RelationPrivilege[]
+            readonly schema: string | null
+          }>
+          readonly total: number
+        }
       }
       readonly pastPolicies: {
         readonly items: ReadonlyArray<{
@@ -1405,12 +1429,23 @@ export type DatabaseAccessComparison = {
       }
       readonly right: {
         readonly connect: boolean
+        readonly createsRoles: boolean
         readonly login: boolean
         readonly standouts: readonly DbAccessStandout[]
       }
       readonly role: {
         readonly left: string
         readonly right: string
+      }
+      readonly usesRightsOf: {
+        readonly onlyLeft: {
+          readonly names: readonly string[]
+          readonly total: number
+        }
+        readonly onlyRight: {
+          readonly names: readonly string[]
+          readonly total: number
+        }
       }
     }>
     readonly total: number
@@ -1425,9 +1460,20 @@ export type DatabaseAccessComparison = {
       readonly total: number
     }
   }
-  readonly rowSecurityOnOneSide: number
   readonly same: boolean
   readonly source: string
+  readonly weaker: {
+    readonly left: {
+      readonly pastPolicies: number
+      readonly pastPoliciesAlone: number
+      readonly withoutRowSecurity: number
+    }
+    readonly right: {
+      readonly pastPolicies: number
+      readonly pastPoliciesAlone: number
+      readonly withoutRowSecurity: number
+    }
+  }
 }
 
 export type DatabaseAccessComparisonRequest = {
@@ -1483,14 +1529,13 @@ export type DbAccessHeld = {
   readonly owner: boolean
   readonly privileges: readonly RelationPrivilege[]
   readonly rows: {
-    readonly because: "superuser" | "bypass_rls" | "owner" | null
     readonly noRows: ReadonlyArray<"SELECT" | "INSERT" | "UPDATE" | "DELETE">
     readonly state: "not_applicable" | "off" | "bypassed" | "policies"
   }
   readonly schemaUsage: boolean
 }
 
-export type DbAccessLimit = "policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "system_catalogs_not_covered" | "content_of_copies_not_known" | "schemas_not_covered" | "list_incomplete"
+export type DbAccessLimit = "policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "system_catalogs_not_covered" | "creating_not_covered" | "content_of_copies_not_known" | "schemas_not_covered" | "list_incomplete"
 
 export type DbAccessPastState = "directly" | "elsewhere" | "held_by_policies" | "not_read"
 

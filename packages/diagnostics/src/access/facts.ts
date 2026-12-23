@@ -97,6 +97,7 @@ export interface FunctionFact {
   readonly schemaOid: string
   readonly schema: string
   readonly name: string
+  /** Types alone: a name of an argument does not tell two functions apart. */
   readonly args: string
   /** Cannot be called, only attached to a table. */
   readonly trigger: boolean
@@ -223,7 +224,7 @@ const PARENTS = sql`SELECT i.inhrelid::text AS child, i.inhparent::text AS paren
  * An event trigger takes a superuser. The arguments are NULL for a function dropped meanwhile.
  */
 const DEFINER_FUNCTIONS = sql`SELECT p.pronamespace::text AS schema, p.proname::text AS name,
-       pg_catalog.pg_get_function_identity_arguments(p.oid) AS args, p.proowner::text AS owner,
+       pg_catalog.oidvectortypes(p.proargtypes) AS args, p.proowner::text AS owner,
        p.prorettype = 'pg_catalog.trigger'::regtype AS trigger,
        ${aclJson(sql`COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))`)} AS acl
   FROM pg_catalog.pg_proc p

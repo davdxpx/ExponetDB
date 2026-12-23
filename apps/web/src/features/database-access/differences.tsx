@@ -21,7 +21,7 @@ import {
   type NameList,
   type RelationName,
   relationKey,
-  STANDOUT_KEYS,
+  StandoutLine,
   shownRelation,
 } from './parts.tsx'
 import { relationSuffix, roleSuffix } from './search.ts'
@@ -103,14 +103,51 @@ const Relation = ({
   <Name side={side} suffix={relationSuffix(relation)} name={shownRelation(relation)} />
 )
 
+/** A name both environments have: it leads nowhere itself, because it would have to choose one. */
+const plainName = (name: string): ReactNode => <UntrustedName name={name} mono expandable={false} />
+
 /** A role of both environments; under two names it shows both. */
 function Pair({ role }: { readonly role: RoleItem['role'] }): ReactNode {
   return role.left === role.right ? (
-    <Role side="left" name={role.left} />
+    plainName(role.left)
   ) : (
     <>
-      <Role side="left" name={role.left} /> / <Role side="right" name={role.right} />
+      {plainName(role.left)} / {plainName(role.right)}
     </>
+  )
+}
+
+/** What each environment says about one name, if the entry is about one. */
+interface Leads {
+  readonly left: string
+  readonly right: string
+}
+
+const roleLeads = (role: RoleItem['role']): Leads => ({
+  left: roleSuffix(role.left),
+  right: roleSuffix(role.right),
+})
+const relationLeads = (relation: RelationName): Leads => ({
+  left: relationSuffix(relation),
+  right: relationSuffix(relation),
+})
+
+function SideHeading({
+  side,
+  leads,
+}: {
+  readonly side: SideName
+  readonly leads: Leads | undefined
+}): ReactNode {
+  const Link = useLinkComponent()
+  const place = useSides()[side]
+  const route = splitTargetPath(place.path)
+  return leads === undefined || route === undefined ? (
+    place.slug
+  ) : (
+    <Link href={targetHref(route, leads[side])} className="text-primary underline focus-ring">
+      {place.slug}
+    </Link>
   )
 }
 
@@ -151,14 +188,16 @@ const plain = (names: readonly string[]): ReactNode => (
 /** The two sides of one fact: beside each other, on a phone below each other. */
 function Both({
   label,
+  leads,
   left,
   right,
 }: {
   readonly label?: ReactNode
+  /** What the name of each environment leads to. */
+  readonly leads?: Leads | undefined
   readonly left: ReactNode
   readonly right: ReactNode
 }): ReactNode {
-  const sides = useSides()
   return (
     <div className="flex min-w-0 flex-col gap-1">
       {label === undefined ? null : <p className="font-medium">{label}</p>}
@@ -170,7 +209,9 @@ function Both({
           ] as const
         ).map(([side, value]) => (
           <div key={side} className="min-w-0" data-side={side}>
-            <dt className="font-mono text-foreground-light">{sides[side].slug}</dt>
+            <dt className="font-mono text-foreground-light">
+              <SideHeading side={side} leads={leads} />
+            </dt>
             <dd className="min-w-0">{value}</dd>
           </div>
         ))}
@@ -227,8 +268,26 @@ export function Answer({
   readonly onRead: () => void
 }): ReactNode {
   const sides = useSides()
-  const open = d.rowSecurityOnOneSide
-  const past = d.pastPoliciesOnOneSide
+  // What one environment does not protect and the other does weighs most, whichever it is.
+  const weighs = (
+    [
+      ['accessCompare.answer.withoutRowSecurity', 'withoutRowSecurity'],
+      ['accessCompare.answer.pastPolicies', 'pastPolicies'],
+      ['accessCompare.answer.pastPoliciesAlone', 'pastPoliciesAlone'],
+    ] as const
+  ).flatMap(([key, count]) =>
+    (['left', 'right'] as const).flatMap((side) =>
+      d.weaker[side][count] === 0
+        ? []
+        : [
+            t(key, {
+              count: d.weaker[side][count],
+              here: sides[side].slug,
+              there: sides[side === 'left' ? 'right' : 'left'].slug,
+            }),
+          ],
+    ),
+  )
   const oneSide =
     d.rolesOnOneSide.left.total +
     d.rolesOnOneSide.right.total +
@@ -236,32 +295,33 @@ export function Answer({
     d.relationsOnOneSide.right.total
   const found = (
     [
-      // Under a heading of its own, unless something weighs more.
-      ['accessCompare.answer.past', open > 0 ? past : 0],
       ['accessCompare.answer.find.roles', d.roles.total],
       ['accessCompare.answer.find.rights', d.rights.total],
       ['accessCompare.answer.find.relations', d.relations.total],
       ['accessCompare.answer.find.functions', d.functions.total],
       ['accessCompare.answer.find.oneSide', oneSide],
     ] as const
-  ).filter(([, count]) => count > 0)
+  ).flatMap(([key, count]) => (count > 0 ? [t(key, { count })] : []))
+  const [first, ...others] = weighs
+  const title = d.same
+    ? t('accessCompare.answer.same')
+    : (first ??
+      (found.length === 0 && d.limits.includes('list_incomplete')
+        ? t('accessCompare.answer.incomplete')
+        : t('accessCompare.answer.differs', { left: sides.left.slug, right: sides.right.slug })))
+  const lines = [
+    ...others,
+    ...found,
+    ...(d.left.tablesWithRowSecurity + d.right.tablesWithRowSecurity === 0
+      ? [t('accessCompare.answer.unprotected')]
+      : []),
+  ]
   return (
-    <Section
-      title={
-        d.same
-          ? t('accessCompare.answer.same')
-          : open > 0
-            ? t('accessCompare.answer.open', { count: open })
-            : past > 0
-              ? t('accessCompare.answer.past', { count: past })
-              : t('accessCompare.answer.noPast')
-      }
-      description={t('accessCompare.answer.counts', d.compared)}
-    >
-      {found.length === 0 ? null : (
+    <Section title={title} description={t('accessCompare.answer.counts', d.compared)}>
+      {lines.length === 0 ? null : (
         <ul data-list="found" className="flex list-disc flex-col gap-1 pl-5 text-sm">
-          {found.map(([key, count]) => (
-            <li key={key}>{t(key, { count })}</li>
+          {lines.map((line) => (
+            <li key={line}>{line}</li>
           ))}
         </ul>
       )}
@@ -284,7 +344,7 @@ const COMPARISON_LIMIT_KEYS = {
   ...LIMIT_KEYS,
   matched_by_name: 'accessCompare.limits.matched_by_name',
   ways_not_compared: 'accessCompare.limits.ways_not_compared',
-  view_text_not_compared: 'accessCompare.limits.view_text_not_compared',
+  text_not_compared: 'accessCompare.limits.text_not_compared',
   versions_differ: 'accessCompare.limits.versions_differ',
 } as const satisfies Readonly<Record<D['limits'][number], MessageKey>>
 
@@ -350,41 +410,45 @@ function ChangedRole({ role }: { readonly role: RoleItem }): ReactNode {
     ) : (
       <Lines>
         {role[side].standouts.map((s) => (
-          <Fragment key={s.kind}>
-            {t(STANDOUT_KEYS[s.kind])}
-            {s.bySwitchingTo === null ? null : (
-              <>
-                {', '}
-                {withNodes(inside(t('dbAccess.standouts.after')), {
-                  role: <Role side={side} name={s.bySwitchingTo} />,
-                })}
-              </>
-            )}
-          </Fragment>
+          <StandoutLine
+            key={s.kind}
+            standout={s}
+            role={(name) => <Role side={side} name={name} />}
+          />
         ))}
       </Lines>
     )
-  const created = (side: SideName, list: RoleItem['newTables']['onlyLeft']) =>
-    list.length === 0 ? (
+  const created = (side: SideName, { total, items }: RoleItem['newTables']['onlyLeft']) =>
+    total === 0 ? (
       t('accessCompare.roles.nothingMore')
     ) : (
       <Lines>
-        {list.map((n) =>
-          withNodes(
-            t('accessCompare.roles.newTablesLine', { privileges: n.privileges.join(', ') }),
-            {
-              role: <Role side={side} name={n.createdBy} />,
-              schema:
-                n.schema === null ? (
-                  inside(t('dbAccess.role.newTables.otherSchema'))
-                ) : (
-                  <UntrustedName name={n.schema} mono expandable={false} />
-                ),
-            },
+        {[
+          ...items.map((n) =>
+            withNodes(
+              t('accessCompare.roles.newTablesLine', { privileges: n.privileges.join(', ') }),
+              {
+                role: <Role side={side} name={n.createdBy} />,
+                schema:
+                  n.schema !== null
+                    ? plainName(n.schema)
+                    : n.except.total === 0
+                      ? inside(t('dbAccess.role.newTables.anySchema'))
+                      : withNodes(inside(t('accessCompare.roles.newTablesExcept')), {
+                          schemas: (
+                            <Cut total={n.except.total}>{n.except.names.map(plainName)}</Cut>
+                          ),
+                        }),
+              },
+            ),
           ),
-        )}
+          ...(total > items.length
+            ? [t('accessCompare.roles.newTablesMore', { count: total - items.length })]
+            : []),
+        ]}
       </Lines>
     )
+  const leads = roleLeads(role.role)
   return (
     <>
       <p className="font-medium">
@@ -394,8 +458,9 @@ function ChangedRole({ role }: { readonly role: RoleItem }): ReactNode {
         <Both
           key={relationKey(table)}
           label={withNodes(t('accessCompare.roles.past'), {
-            relation: <Relation side="left" relation={table} />,
+            relation: plainName(shownRelation(table)),
           })}
+          leads={leads}
           left={t(PAST_KEYS[table.left])}
           right={t(PAST_KEYS[table.right])}
         />
@@ -404,25 +469,34 @@ function ChangedRole({ role }: { readonly role: RoleItem }): ReactNode {
       {role.differs.includes('standouts') ? (
         <Both
           label={t('dbAccess.standouts.title')}
+          leads={leads}
           left={standouts('left')}
           right={standouts('right')}
         />
       ) : null}
-      {(['login', 'connect'] as const).map((fact) =>
-        role.differs.includes(fact) ? (
+      {(
+        [
+          ['login', 'login'],
+          ['connect', 'connect'],
+          ['createsRoles', 'creates_roles'],
+        ] as const
+      ).map(([fact, differs]) =>
+        role.differs.includes(differs) ? (
           <Both
             key={fact}
             label={t(`accessCompare.roles.${fact}`)}
+            leads={leads}
             left={yesNo(role.left[fact])}
             right={yesNo(role.right[fact])}
           />
         ) : null,
       )}
-      {(['canSwitchTo', 'canGrantItself', 'canSetPasswordOf'] as const).map((fact) =>
+      {(['canSwitchTo', 'usesRightsOf', 'canGrant', 'canSetPasswordOf'] as const).map((fact) =>
         role[fact].onlyLeft.total + role[fact].onlyRight.total === 0 ? null : (
           <Both
             key={fact}
             label={t(`accessCompare.roles.${fact}`)}
+            leads={leads}
             left={<OnlyHere side="left" list={role[fact].onlyLeft} />}
             right={<OnlyHere side="right" list={role[fact].onlyRight} />}
           />
@@ -431,6 +505,7 @@ function ChangedRole({ role }: { readonly role: RoleItem }): ReactNode {
       {role.differs.includes('new_tables') ? (
         <Both
           label={t('accessCompare.roles.newTables')}
+          leads={leads}
           left={created('left', newTables.onlyLeft)}
           right={created('right', newTables.onlyRight)}
         />
@@ -458,7 +533,13 @@ export function DifferentRights({ rights }: { readonly rights: D['rights'] }): R
   )
 }
 
+/** Whether the answer names the same on both sides, whose difference is then beyond its first names. */
+const alike = (left: unknown, right: unknown): boolean =>
+  JSON.stringify(left) === JSON.stringify(right)
+
 function Rights({ item }: { readonly item: RightsItem }): ReactNode {
+  const [table] = item.relations.items
+  const [role] = item.roles.items
   return (
     <>
       <p className="font-medium">
@@ -473,7 +554,7 @@ function Rights({ item }: { readonly item: RightsItem }): ReactNode {
           relations: (
             <Cut total={item.relations.total}>
               {item.relations.items.map((r) => (
-                <Relation key={relationKey(r)} side="left" relation={r} />
+                <Fragment key={relationKey(r)}>{plainName(shownRelation(r))}</Fragment>
               ))}
             </Cut>
           ),
@@ -488,10 +569,20 @@ function Rights({ item }: { readonly item: RightsItem }): ReactNode {
           </div>
         </>
       ) : (
-        <Both
-          left={<SideRights side="left" held={item.left} />}
-          right={<SideRights side="right" held={item.right} />}
-        />
+        <>
+          <Both
+            leads={
+              item.relations.total === 1 && table !== undefined
+                ? relationLeads(table)
+                : item.roles.total === 1 && role !== undefined
+                  ? roleLeads(role)
+                  : undefined
+            }
+            left={<SideRights side="left" held={item.left} />}
+            right={<SideRights side="right" held={item.right} />}
+          />
+          {alike(item.left, item.right) ? <p>{t('accessCompare.notShown')}</p> : null}
+        </>
       )}
     </>
   )
@@ -545,12 +636,20 @@ function HeldWords({
     <>
       <Listed>{parts}</Listed>
       {'; '}
-      {inside(usable ? rowWords(held) : t('dbAccess.rows.notByName'))}
+      {inside(rowWords(held))}
+      {!usable
+        ? `; ${inside(t('dbAccess.rows.notByName'))}`
+        : held.schemaUsage
+          ? null
+          : `; ${inside(t('dbAccess.rows.together'))}`}
     </>
   )
 }
 
-function rowWords({ rows }: DbAccessHeld): string {
+/** The commands a row policy can hold back; it never applies to the other privileges. */
+const POLICED: readonly string[] = ['SELECT', 'INSERT', 'UPDATE', 'DELETE']
+
+function rowWords({ rows, privileges, columnPrivileges, owner }: DbAccessHeld): string {
   switch (rows.state) {
     case 'not_applicable':
       return t('dbAccess.rows.not_applicable')
@@ -558,10 +657,21 @@ function rowWords({ rows }: DbAccessHeld): string {
       return t('dbAccess.rows.off')
     case 'bypassed':
       return t('accessCompare.rights.past')
-    case 'policies':
-      return rows.noRows.length === 0
-        ? t('accessCompare.past.held_by_policies')
-        : t('accessCompare.rights.noRow', { commands: rows.noRows.join(', ') })
+    case 'policies': {
+      const all = [...new Set([...privileges, ...columnPrivileges.map((c) => c.privilege)])]
+      const free = all.filter((p) => !POLICED.includes(p))
+      const parts = [
+        ...(free.length === all.length ? [] : [t('accessCompare.past.held_by_policies')]),
+        ...(rows.noRows.length === 0
+          ? []
+          : [t('accessCompare.rights.noRow', { commands: rows.noRows.join(', ') })]),
+        ...(free.length === 0
+          ? []
+          : [t('accessCompare.rights.free', { privileges: free.join(', ') })]),
+        ...(owner ? [t('dbAccess.rows.canSwitchOff')] : []),
+      ]
+      return parts.map((part, i) => (i === 0 ? part : inside(part))).join(', ')
+    }
   }
 }
 
@@ -590,6 +700,7 @@ export function Protection({ relations }: { readonly relations: D['relations'] }
 
 function ProtectedRelation({ relation }: { readonly relation: RelationItem }): ReactNode {
   const { policies } = relation
+  const leads = relationLeads(relation)
   const value = (side: SideName, what: RelationItem['differs'][number]): ReactNode => {
     const s = relation[side]
     switch (what) {
@@ -615,14 +726,17 @@ function ProtectedRelation({ relation }: { readonly relation: RelationItem }): R
   }
   return (
     <>
-      <p className="font-medium">
-        <Relation side="left" relation={relation} />
-      </p>
+      <p className="font-medium">{plainName(shownRelation(relation))}</p>
+      {!relation.left.rowSecurity &&
+      !relation.right.rowSecurity &&
+      (relation.differs.includes('policies') || relation.differs.includes('forced')) ? (
+        <p>{t('accessCompare.relations.noEffect')}</p>
+      ) : null}
       {relation.differs.map((what) =>
         what === 'policies' ? (
           <Fragment key={what}>
             {policies.onlyLeft.length + policies.onlyRight.length === 0 ? null : (
-              <Both left={value('left', what)} right={value('right', what)} />
+              <Both leads={leads} left={value('left', what)} right={value('right', what)} />
             )}
             {policies.changed.map((p) => (
               <p key={p.name}>
@@ -639,6 +753,7 @@ function ProtectedRelation({ relation }: { readonly relation: RelationItem }): R
           <Both
             key={what}
             label={t(`accessCompare.relations.${what}`)}
+            leads={leads}
             left={value('left', what)}
             right={value('right', what)}
           />
@@ -659,6 +774,7 @@ export function Functions({ functions }: { readonly functions: D['functions'] })
           withNodes(t('accessCompare.functions.runsAs'), {
             role: <Role side={name} name={f.owner} />,
           }),
+          ...(f.trigger ? [t('accessCompare.functions.trigger')] : []),
           withNodes(t('accessCompare.functions.callers'), {
             roles: f.everyRole ? (
               inside(t('dbAccess.relation.functions.everyRole'))
@@ -668,6 +784,13 @@ export function Functions({ functions }: { readonly functions: D['functions'] })
               <RoleNames side={name} list={f.callers} />
             ),
           }),
+          ...(f.withoutUsage.total === 0
+            ? []
+            : [
+                withNodes(t('accessCompare.functions.withoutUsage'), {
+                  roles: <RoleNames side={name} list={f.withoutUsage} />,
+                }),
+              ]),
         ]}
       </Lines>
     )
@@ -678,18 +801,28 @@ export function Functions({ functions }: { readonly functions: D['functions'] })
     >
       <Differences name="functions" {...functions}>
         {(f) => (
-          <Both
-            label={
-              <UntrustedName name={`${shownRelation(f)}(${f.arguments})`} mono expandable={false} />
-            }
-            left={side('left', f.left)}
-            right={side('right', f.right)}
-          />
+          <>
+            <Both
+              label={plainName(`${shownRelation(f)}(${f.arguments})`)}
+              left={side('left', f.left)}
+              right={side('right', f.right)}
+            />
+            {alike(f.left, f.right) ? <p>{t('accessCompare.notShown')}</p> : null}
+          </>
         )}
       </Differences>
     </Section>
   )
 }
+
+/** What to know about a role that nothing was compared with. */
+const marksOf = (r: D['rolesOnOneSide']['left']['items'][number]): string[] => [
+  ...(r.standouts.length === 0 ? [] : [inside(t('dbAccess.standouts.title'))]),
+  ...(r.readsPastPolicies + r.readsPastPoliciesElsewhere === 0
+    ? []
+    : [inside(t('accessCompare.oneSide.past'))]),
+  ...(r.usedByExponetdb ? [t('dbAccess.standouts.own')] : []),
+]
 
 export function OneSide({ d }: { readonly d: D }): ReactNode {
   const { rolesOnOneSide: roles, relationsOnOneSide: relations } = d
@@ -702,7 +835,7 @@ export function OneSide({ d }: { readonly d: D }): ReactNode {
         {roles[side].items.map((r) => (
           <Fragment key={r.name}>
             <Role side={side} name={r.name} />
-            {r.standouts.length === 0 ? null : ` (${inside(t('dbAccess.standouts.title'))})`}
+            {marksOf(r).length === 0 ? null : ` (${marksOf(r).join(', ')})`}
           </Fragment>
         ))}
       </Cut>

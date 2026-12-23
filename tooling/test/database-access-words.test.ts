@@ -61,7 +61,7 @@ describe('the words of the page "Database access" are those of the command', () 
 
   it('says the same about what is not known', () => {
     const command = table('LIMIT')
-    expect(Object.keys(command)).toHaveLength(8)
+    expect(Object.keys(command)).toHaveLength(9)
     expect(shared(page('dbAccess.limits.'))).toEqual(command)
   })
 

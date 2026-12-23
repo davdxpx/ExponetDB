@@ -44,18 +44,19 @@ const place = (over: Record<string, unknown> = {}) => ({
   database: 'shop',
   pgMajor: 17,
   schemasNotCovered: [],
+  tablesWithRowSecurity: 3,
   observedAt: NOW(),
   ...over,
 })
 
+const equal = { withoutRowSecurity: 0, pastPolicies: 0, pastPoliciesAlone: 0 }
 const comparison = (over: Record<string, unknown> = {}) => ({
   left: place(),
   right: place({ schemasNotCovered: ['reporting'] }),
   limits: ['policy_text_not_judged', 'schemas_not_covered', 'matched_by_name'],
   same: false,
   compared: { roles: 4, relations: 12 },
-  rowSecurityOnOneSide: 0,
-  pastPoliciesOnOneSide: 0,
+  weaker: { left: equal, right: equal },
   rolesOnOneSide: { left: none, right: none },
   relationsOnOneSide: { left: none, right: none },
   roles: none,
@@ -83,16 +84,25 @@ const role = (name: string, over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
+const attributes = (over: Record<string, unknown> = {}) => ({
+  login: true,
+  connect: true,
+  createsRoles: false,
+  standouts: [],
+  ...over,
+})
+
 const changedRole = (name: string, over: Record<string, unknown> = {}) => ({
   role: { left: name, right: name },
   differs: [],
-  left: { login: true, connect: true, standouts: [] },
-  right: { login: true, connect: true, standouts: [] },
+  left: attributes(),
+  right: attributes(),
   pastPolicies: none,
   canSwitchTo: nobody,
-  canGrantItself: nobody,
+  usesRightsOf: nobody,
+  canGrant: nobody,
   canSetPasswordOf: nobody,
-  newTables: { onlyLeft: [], onlyRight: [] },
+  newTables: { onlyLeft: none, onlyRight: none },
   ...over,
 })
 
@@ -101,7 +111,7 @@ const held = (over: Record<string, unknown> = {}) => ({
   owner: false,
   privileges: ['SELECT'],
   columnPrivileges: [],
-  rows: { state: 'policies', because: null, noRows: [] },
+  rows: { state: 'policies', noRows: [] },
   ...over,
 })
 const side = (asItself: unknown, bySwitching: unknown = none, usableByName = true) => ({
@@ -166,7 +176,7 @@ describe('the comparison of two environments', () => {
   it('says first who reads past the policies in one environment only', async () => {
     const w = world(
       comparison({
-        pastPoliciesOnOneSide: 1,
+        weaker: { left: equal, right: { ...equal, pastPolicies: 1 } },
         roles: {
           total: 3,
           items: [
@@ -175,6 +185,7 @@ describe('the comparison of two environments', () => {
               right: {
                 login: true,
                 connect: true,
+                createsRoles: false,
                 standouts: [
                   { kind: 'bypass_rls', bySwitchingTo: 'service', through: [], tables: null },
                 ],
@@ -192,13 +203,23 @@ describe('the comparison of two environments', () => {
               },
               canSwitchTo: { onlyLeft: names(), onlyRight: names('service') },
               newTables: {
-                onlyLeft: [{ createdBy: 'owner', schema: null, privileges: ['SELECT'] }],
-                onlyRight: [],
+                onlyLeft: {
+                  total: 101,
+                  items: [
+                    {
+                      createdBy: 'owner',
+                      schema: null,
+                      except: names('archive'),
+                      privileges: ['SELECT'],
+                    },
+                  ],
+                },
+                onlyRight: none,
               },
             }),
             changedRole(HOSTILE, {
               differs: ['connect'],
-              right: { login: true, connect: false, standouts: [] },
+              right: attributes({ connect: false }),
             }),
           ],
         },
@@ -208,7 +229,7 @@ describe('the comparison of two environments', () => {
     mountOps(`${PAGE}?to=production`, w)
     expect(
       await screen.findByRole('heading', {
-        name: '1 role reads past row policies in one environment only',
+        name: '1 role reads past row policies in production and not in staging',
       }),
     ).toBeVisible()
     expect(w.callsTo('POST', COMPARISONS)[0]?.body).toEqual({
@@ -223,7 +244,7 @@ describe('the comparison of two environments', () => {
     expect(text).toContain('And 2 more tables past their policies in one environment')
     expect(text).toContain('Ignores every row policy, after SET ROLE service')
     expect(text).toContain('stagingNothing moreproductionOnly here: service')
-    expect(text).toContain('SELECT on those of owner in any other schema')
+    expect(text).toContain('SELECT on those of owner in any schema except archiveAnd 100 more')
     expect(text).toContain('May connectstagingYesproductionNo')
     expect(screen.getByText('Showing 2 of 3.')).toBeVisible()
     expect((await list('found')).textContent).toContain('2 differences in rights')
@@ -241,16 +262,16 @@ describe('the comparison of two environments', () => {
       `${PAGE}?to=production`,
       world(
         comparison({
-          rowSecurityOnOneSide: 1,
-          pastPoliciesOnOneSide: 3,
+          weaker: {
+            left: { ...equal, pastPolicies: 3 },
+            right: { ...equal, withoutRowSecurity: 1, pastPoliciesAlone: 2 },
+          },
           rights: {
             total: 2,
             items: [
               {
                 roles: { total: 1, items: [{ left: 'app_staging', right: 'app' }] },
-                left: side(
-                  held({ rows: { state: 'policies', because: null, noRows: ['SELECT'] } }),
-                ),
+                left: side(held({ rows: { state: 'policies', noRows: ['SELECT'] } })),
                 right: side(null, {
                   total: 3,
                   items: [
@@ -258,7 +279,7 @@ describe('the comparison of two environments', () => {
                       role: 'service',
                       held: held({
                         privileges: ['SELECT', 'TRUNCATE'],
-                        rows: { state: 'off', because: null, noRows: [] },
+                        rows: { state: 'off', noRows: [] },
                       }),
                     },
                   ],
@@ -313,7 +334,13 @@ describe('the comparison of two environments', () => {
                 schema: 'public',
                 name: 'close_day',
                 arguments: 'date',
-                left: { owner: 'owner', trigger: false, everyRole: false, callers: names('app') },
+                left: {
+                  owner: 'owner',
+                  trigger: false,
+                  everyRole: false,
+                  callers: names('app'),
+                  withoutUsage: names('app'),
+                },
                 right: null,
               },
             ],
@@ -339,13 +366,119 @@ describe('the comparison of two environments', () => {
     const functions = await read('functions')
     expect(functions).toContain('public.close_day(date)')
     expect(functions).toContain('Runs as ownerEXECUTE held by app')
-    expect(functions).toContain('productionNot there')
+    expect(functions).toContain('Not by name, no USAGE on the schema: app')
+    expect(functions).toContain('productionNone that runs with the rights of its owner')
     // A table without row security in one environment weighs more than a role that gets past it.
     expect(
-      screen.getByRole('heading', { name: '1 table has row security in one environment only' }),
+      screen.getByRole('heading', {
+        name: 'Row security is off in production for 1 table that has it in staging',
+      }),
     ).toBeVisible()
-    expect(await read('found')).toContain('3 roles read past row policies in one environment only')
+    expect(await read('found')).toContain(
+      '3 roles read past row policies in staging and not in production2 roles read past row policies in production, and staging has none of that name',
+    )
     expect(await axeViolations(document.body)).toEqual([])
+  })
+  it('never sounds safe when one environment alone has what gets past the policies', async () => {
+    mountOps(
+      `${PAGE}?to=production`,
+      world(
+        comparison({
+          weaker: { left: equal, right: { ...equal, pastPoliciesAlone: 1 } },
+          rolesOnOneSide: {
+            left: none,
+            right: { total: 1, items: [role('viewer', { readsPastPoliciesElsewhere: 5 })] },
+          },
+        }),
+      ),
+    )
+    expect(
+      await screen.findByRole('heading', {
+        name: '1 role reads past row policies in production, and staging has none of that name',
+      }),
+    ).toBeVisible()
+    expect((await list('one-side')).textContent).toContain('viewer (reads past row policies)')
+  })
+
+  it('says of an answer that was cut and shows none that not everything was read', async () => {
+    mountOps(`${PAGE}?to=production`, world(comparison({ limits: ['list_incomplete'] })))
+    expect(
+      await screen.findByRole('heading', {
+        name: 'No difference found, but not everything was read',
+      }),
+    ).toBeVisible()
+  })
+
+  it('says what a policy does not hold, and when it has no effect at all', async () => {
+    const open = {
+      kind: 'table',
+      owner: 'owner',
+      schemaOwner: 'owner',
+      rowSecurity: false,
+      forced: false,
+      securityInvoker: false,
+    }
+    const orders = { total: 1, items: [{ schema: 'public', name: 'orders' }] }
+    const of = (name: string) => ({ total: 1, items: [{ left: name, right: name }] })
+    mountOps(
+      `${PAGE}?to=production`,
+      world(
+        comparison({
+          rights: {
+            total: 2,
+            items: [
+              {
+                roles: of('app'),
+                left: side(held({ privileges: ['SELECT', 'TRUNCATE'], owner: true })),
+                right: side(held({ privileges: ['TRUNCATE'], schemaUsage: false })),
+                onlyPolicies: false,
+                relations: orders,
+              },
+              {
+                roles: of('many'),
+                left: side(held()),
+                right: side(held()),
+                onlyPolicies: false,
+                relations: orders,
+              },
+            ],
+          },
+          relations: {
+            total: 1,
+            items: [
+              {
+                schema: 'public',
+                name: 'orders',
+                differs: ['policies'],
+                left: open,
+                right: open,
+                policies: { onlyLeft: [], onlyRight: ['own_rows'], changed: [] },
+              },
+            ],
+          },
+        }),
+      ),
+    )
+    const rights = await list('rights')
+    const text = (rights.textContent ?? '').replace(/\s+/g, ' ')
+    expect(text).toContain(
+      'SELECT, TRUNCATE, rights of the owner; the policies decide, no policy applies to TRUNCATE, as the owner it can switch the policies off',
+    )
+    expect(text).toContain(
+      'productionTRUNCATE; no policy applies to TRUNCATE; together with a role that has USAGE on the schema',
+    )
+    expect(text).toContain('The difference is among those not shown here.')
+    expect((await list('relations')).textContent).toContain('its policies have no effect')
+    // The same table, once for each environment.
+    for (const [name, target] of [
+      ['production', PROD_TARGET],
+      ['staging', TARGET],
+    ] as const) {
+      expect(within(rights).getAllByRole('link', { name })[0]).toHaveAttribute(
+        'href',
+        `/t/${target}/access?relation=${encodeURIComponent('"public"."orders"')}`,
+      )
+    }
   })
 
   it('says that there is no difference only after a successful read, and still what was not compared', async () => {

@@ -9,7 +9,7 @@ import { inlineName } from '../consent/inline-name.ts'
 import { useTargetHref } from '../target-ops/links.ts'
 import { Section } from '../target-ops/section.tsx'
 import { useSides } from './differences.tsx'
-import { compareSuffix, type RolePair } from './search.ts'
+import { compareSuffix, PAIRS_MAX, type RolePair } from './search.ts'
 
 /** Roles that carry the environment in their name are told apart from missing ones by a person. */
 export function PairRoles({
@@ -30,11 +30,19 @@ export function PairRoles({
     if (left === '' || right === '') return
     navigate(href(compareSuffix(sides.right.slug, [...pairs, { left, right }])))
   }
+  const unnamed =
+    roles.left.total - roles.left.items.length + roles.right.total - roles.right.items.length
+  if (pairs.length >= PAIRS_MAX) {
+    return <p className="text-sm">{t('accessCompare.pairs.full', { count: PAIRS_MAX })}</p>
+  }
   return (
     <Section
       title={t('accessCompare.pairs.title')}
       description={t('accessCompare.pairs.description')}
     >
+      {unnamed === 0 ? null : (
+        <p className="text-sm">{t('accessCompare.pairs.more', { count: unnamed })}</p>
+      )}
       <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
         <RoleChoice
           environment={sides.left.slug}

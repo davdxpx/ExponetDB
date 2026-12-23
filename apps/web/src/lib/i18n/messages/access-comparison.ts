@@ -5,23 +5,27 @@
  */
 export const accessComparisonMessages = {
   'accessCompare.description':
-    'Who can read or change what in the databases of two environments of this project, and where they differ. Nothing is changed.',
+    'Who can read or change what in the databases of two environments of this project, and where they differ. This page only reads.',
   'accessCompare.what': 'Comparison of the two databases',
-  'accessCompare.title': '{left} against {right}',
-  'accessCompare.pickFirst': 'Choose the environment to compare with.',
+  'accessCompare.needsBoth':
+    'It needs both permissions in both environments, {left} and {right}, and both databases have to answer.',
+  'accessCompare.same': 'This is {environment} itself. Choose another environment.',
 
   'accessCompare.answer.same': 'No difference in what was compared',
-  'accessCompare.answer.open':
-    '{count, plural, one {# table has row security in one environment only} other {# tables have row security in one environment only}}',
-  'accessCompare.answer.past':
-    '{count, plural, one {# role reads past row policies in one environment only} other {# roles read past row policies in one environment only}}',
-  'accessCompare.answer.noPast':
-    'Row security is on for the same tables, and no role reads past row policies in one environment only',
+  'accessCompare.answer.differs': 'Access differs between {left} and {right}',
+  'accessCompare.answer.incomplete': 'No difference found, but not everything was read',
+  'accessCompare.answer.withoutRowSecurity':
+    'Row security is off in {here} for {count, plural, one {# table that has it} other {# tables that have it}} in {there}',
+  'accessCompare.answer.pastPolicies':
+    '{count, plural, one {# role reads} other {# roles read}} past row policies in {here} and not in {there}',
+  'accessCompare.answer.pastPoliciesAlone':
+    '{count, plural, one {# role reads} other {# roles read}} past row policies in {here}, and {there} has none of that name',
+  'accessCompare.answer.unprotected': 'No table has row security in either environment',
   'accessCompare.answer.counts':
     'Compared by name: {roles, plural, one {# role} other {# roles}}, {relations, plural, one {# table or view} other {# tables and views}}.',
   'accessCompare.answer.read': 'Read from {environment}',
   'accessCompare.answer.find.roles':
-    '{count, plural, one {# role differs in itself} other {# roles differ in themselves}}',
+    '{count, plural, one {# role differs} other {# roles differ}} in what holds for the whole database',
   'accessCompare.answer.find.rights':
     '{count, plural, one {# difference in rights} other {# differences in rights}}',
   'accessCompare.answer.find.relations':
@@ -33,18 +37,22 @@ export const accessComparisonMessages = {
 
   'accessCompare.roles.title': 'Roles that differ',
   'accessCompare.roles.description':
-    'In what holds for the whole database. Roles that read past the row policies in one environment only come first.',
+    'In what holds for the whole database. Roles that read past the row policies in one environment only come first. An environment leads to its own page about the role.',
   'accessCompare.roles.past': 'Reads {relation}',
   'accessCompare.roles.pastMore':
     '{count, plural, one {And # more table past its policies in one environment} other {And # more tables past their policies in one environment}}',
   'accessCompare.roles.noStandouts': 'Nothing stands out',
   'accessCompare.roles.login': 'Logs in',
   'accessCompare.roles.connect': 'May connect',
+  'accessCompare.roles.createsRoles': 'Creates roles',
   'accessCompare.roles.canSwitchTo': 'Can take on',
-  'accessCompare.roles.canGrantItself': 'Can grant itself',
+  'accessCompare.roles.usesRightsOf': 'Uses the rights of',
+  'accessCompare.roles.canGrant': 'Can make itself or others a member of',
   'accessCompare.roles.canSetPasswordOf': 'Can set password of',
   'accessCompare.roles.newTables': 'Gets on new tables',
   'accessCompare.roles.newTablesLine': '{privileges} on those of {role} in {schema}',
+  'accessCompare.roles.newTablesExcept': 'Any schema except {schemas}',
+  'accessCompare.roles.newTablesMore': 'And {count} more',
   'accessCompare.roles.onlyHere': 'Only here: {names}',
   'accessCompare.roles.nothingMore': 'Nothing more',
 
@@ -62,14 +70,18 @@ export const accessComparisonMessages = {
     'The same rights in both, but policies of other names apply.',
   'accessCompare.rights.both': 'In both',
   'accessCompare.rights.after': 'After SET ROLE {role}: {held}',
-  'accessCompare.rights.more': 'And after SET ROLE to {count} more roles',
+  'accessCompare.rights.more':
+    'And after SET ROLE to {count, plural, one {# more role} other {# more roles}}',
   'accessCompare.rights.owner': 'Rights of the owner',
-  'accessCompare.rights.noRow': 'The policies decide, no row for {commands}',
+  'accessCompare.rights.noRow': 'No row for {commands}',
+  'accessCompare.rights.free': 'No policy applies to {privileges}',
   'accessCompare.rights.past': 'Every row, past the policies',
 
   'accessCompare.relations.title': 'Tables and views that are protected differently',
   'accessCompare.relations.description':
     'Their owner, row security and policies. The condition of a policy is compared, not shown.',
+  'accessCompare.relations.noEffect':
+    'Row security is off in both environments, so its policies have no effect.',
   'accessCompare.relations.policiesOnly': 'Policies only here: {names}',
   'accessCompare.relations.policy': 'Policy {name} is not the same: {parts}',
   'accessCompare.relations.kind': 'What it is',
@@ -85,16 +97,21 @@ export const accessComparisonMessages = {
 
   'accessCompare.functions.title': 'Functions that lend rights',
   'accessCompare.functions.description':
-    'Each runs with the rights of its owner. They differ in the owner or in who may run them.',
-  'accessCompare.functions.missing': 'Not there',
+    'Each runs with the rights of its owner. They differ in the owner, in who may run them, or are in one environment only.',
+  'accessCompare.functions.missing': 'None that runs with the rights of its owner',
   'accessCompare.functions.runsAs': 'Runs as {role}',
   'accessCompare.functions.callers': 'EXECUTE held by {roles}',
+
+  'accessCompare.functions.trigger': 'A trigger function',
+  'accessCompare.functions.withoutUsage': 'Not by name, no USAGE on the schema: {roles}',
+  'accessCompare.notShown': 'The difference is among those not shown here.',
 
   'accessCompare.oneSide.title': 'Only in one environment',
   'accessCompare.oneSide.description':
     'Without a counterpart of the same name, so nothing about them was compared.',
   'accessCompare.oneSide.roles': 'Roles',
   'accessCompare.oneSide.relations': 'Tables and views',
+  'accessCompare.oneSide.past': 'Reads past row policies',
   'accessCompare.oneSide.none': 'None',
 
   'accessCompare.pairs.title': 'The same role under two names',
@@ -102,19 +119,22 @@ export const accessComparisonMessages = {
     'If a role carries the environment in its name, say which two belong together. They are then compared as one.',
   'accessCompare.pairs.label': 'Role in {environment}',
   'accessCompare.pairs.choose': 'Choose a role',
+  'accessCompare.pairs.more':
+    'Only roles named on this page can be chosen; {count, plural, one {# more is} other {# more are}} not.',
+  'accessCompare.pairs.full': 'No more than {count} pairs fit.',
   'accessCompare.pairs.add': 'Compare these two',
   'accessCompare.pairs.line': '{left} with {right}',
   'accessCompare.pairs.remove': 'Compare by name again',
   'accessCompare.pairs.refused':
-    'One of the roles named as a pair is not in its database any more, or stands in two pairs.',
+    'One of the roles named as a pair is not in its database, or stands in two pairs.',
 
   'accessCompare.notCompared.schemas': '{environment}: {schemas}',
   'accessCompare.limits.matched_by_name':
     'Whether something under another name on the other side is the same: it shows as missing there',
   'accessCompare.limits.ways_not_compared':
     'Through which grant or membership a role got a right, only that it has it',
-  'accessCompare.limits.view_text_not_compared':
-    'Whether views of the same name have the same query',
+  'accessCompare.limits.text_not_compared':
+    'Whether views and functions of the same name have the same query, code and settings',
   'accessCompare.limits.versions_differ':
     'MAINTAIN, which only one of the two PostgreSQL versions knows; the text of a policy can differ only in how each version writes it',
 } as const

@@ -43,7 +43,7 @@ export interface AccessCompareSearch {
 }
 
 /** What the API takes at most. */
-const PAIRS_MAX = 50
+export const PAIRS_MAX = 50
 
 const decoded = (part: string): string | undefined => {
   try {

@@ -32,6 +32,7 @@ export const LIMIT: Readonly<Record<Database['limits'][number], string>> = {
   indirect_changes_not_followed:
     'changes through a view, a parent, a partition, a table that shares a child or a foreign key, which the policies of the table may not hold, or by dropping it as owner of its schema or database',
   system_catalogs_not_covered: 'grants on the tables of PostgreSQL itself (pg_catalog)',
+  creating_not_covered: 'whether a role may create schemas, tables or databases',
   content_of_copies_not_known:
     'which rows a materialized view still holds, also of tables its query no longer names',
   schemas_not_covered: 'anything in the schemas outside the managed ones',

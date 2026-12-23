@@ -267,7 +267,9 @@ describe('the page "Database access" over a real database', () => {
       .getByRole('link', { name: /production/ })
       .click()
     await page
-      .getByRole('heading', { name: '1 table has row security in one environment only' })
+      .getByRole('heading', {
+        name: 'Row security is off in production for 1 table that has it in staging',
+      })
       .waitFor()
     const entry = (list: string, name: string) =>
       page
@@ -289,7 +291,7 @@ describe('the page "Database access" over a real database', () => {
     expect(await page.locator('main').innerText()).not.toContain('current_user')
     expect(await page.locator('[data-list="one-side"]').innerText()).toContain('public.refunds')
     expect(await page.locator('[data-list="found"]').innerText()).toContain(
-      '1 role reads past row policies in one environment only',
+      '1 role reads past row policies in staging and not in production',
     )
     await look('comparison')
     expect(problems).toEqual([])

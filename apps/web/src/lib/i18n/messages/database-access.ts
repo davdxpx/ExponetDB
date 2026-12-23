@@ -225,6 +225,7 @@ export const databaseAccessMessages = {
     'Changes through a view, a parent, a partition, a table that shares a child or a foreign key, which the policies of the table may not hold, or by dropping it as owner of its schema or database',
   'dbAccess.limits.system_catalogs_not_covered':
     'Grants on the tables of PostgreSQL itself (pg_catalog)',
+  'dbAccess.limits.creating_not_covered': 'Whether a role may create schemas, tables or databases',
   'dbAccess.limits.content_of_copies_not_known':
     'Which rows a materialized view still holds, also of tables its query no longer names',
   'dbAccess.limits.schemas_not_covered': 'Anything in the schemas outside the managed ones',

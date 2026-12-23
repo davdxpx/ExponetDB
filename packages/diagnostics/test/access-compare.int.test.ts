@@ -8,8 +8,8 @@ import { accessComparisonView } from '../src/access/compare.ts'
 import type { AccessFacts } from '../src/access/facts.ts'
 import {
   acting,
+  factsOf as allFactsOf,
   askCatalog,
-  factsOf,
   OBSERVED,
   privilegesFor,
   quoted,
@@ -67,7 +67,21 @@ async function compare(
   return DatabaseAccessComparisonSchema.parse(answer)
 }
 
-const prefixed = (name: string) => `${name}_${randomBytes(5).toString('hex')}`
+const prefixes: string[] = []
+const prefixed = (name: string) => {
+  const prefix = `${name}_${randomBytes(5).toString('hex')}`
+  prefixes.push(prefix)
+  return prefix
+}
+
+/** Roles belong to the server: those another test makes at the same time are left out. */
+async function factsOf(server: Server, database: string): Promise<AccessFacts> {
+  const facts = await allFactsOf(server, database)
+  const roles = [...facts.roles].filter(
+    ([, r]) => r.predefined || r.name === 'postgres' || prefixes.some((p) => r.name.startsWith(p)),
+  )
+  return { ...facts, roles: new Map(roles) }
+}
 
 /** What each role holds on each table as itself, asked of PostgreSQL. */
 async function rightsBySql(server: Server, database: string, roles: readonly string[]) {
@@ -280,11 +294,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         only(answer)
         expect(answer.compared.relations).toBe(4)
         expect(answer.limits).toEqual(
-          expect.arrayContaining([
-            'matched_by_name',
-            'ways_not_compared',
-            'view_text_not_compared',
-          ]),
+          expect.arrayContaining(['matched_by_name', 'ways_not_compared', 'text_not_compared']),
         )
         expect(answer.limits).not.toContain('versions_differ')
       })
@@ -373,8 +383,9 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
       it('shows row security that is off on one side with the table and with the role', async () => {
         const answer = await changed('ALTER TABLE shop.orders DISABLE ROW LEVEL SECURITY')
         only(answer, 'rights', 'relations')
-        expect(answer.rowSecurityOnOneSide).toBe(1)
-        expect(answer.pastPoliciesOnOneSide).toBe(0)
+        const none = { withoutRowSecurity: 0, pastPolicies: 0, pastPoliciesAlone: 0 }
+        expect(answer.weaker).toEqual({ left: none, right: { ...none, withoutRowSecurity: 1 } })
+        expect([answer.left, answer.right].map((s) => s.tablesWithRowSecurity)).toEqual([3, 2])
         expect(answer.relations.items[0]).toMatchObject({
           name: 'orders',
           differs: ['row_security'],
@@ -397,8 +408,12 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           [app, ['past_policies']],
           [owner, ['past_policies', 'standouts']],
         ])
-        expect(answer.rowSecurityOnOneSide).toBe(0)
-        expect(answer.pastPoliciesOnOneSide).toBe(2)
+        expect(answer.weaker.left.pastPolicies).toBe(0)
+        expect(answer.weaker.right).toEqual({
+          withoutRowSecurity: 0,
+          pastPolicies: 2,
+          pastPoliciesAlone: 0,
+        })
         expect(answer.roles.items[0]?.pastPolicies.items).toEqual([
           { schema: 'shop', name: 'orders', left: 'held_by_policies', right: 'elsewhere' },
         ])
@@ -431,11 +446,168 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
             role: { left: viewer, right: viewer },
             differs: ['new_tables'],
             newTables: {
-              onlyLeft: [],
-              onlyRight: [{ createdBy: owner, schema: 'shop', privileges: ['SELECT'] }],
+              onlyLeft: { total: 0, items: [] },
+              onlyRight: {
+                total: 1,
+                items: [
+                  {
+                    createdBy: owner,
+                    schema: 'shop',
+                    except: { total: 0, names: [] },
+                    privileges: ['SELECT'],
+                  },
+                ],
+              },
             },
           }),
         ])
+      })
+
+      it('compares what new tables end up with, not which default gives it', async () => {
+        const grant = (where: string) =>
+          `ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} ${where} GRANT SELECT ON TABLES TO ${viewer}`
+        const of = async (...changes: string[]) =>
+          factsOf(server, await build(server, [], () => [...schema, ...changes]))
+        const everywhere = await of(grant(''))
+        const both = await compare(everywhere, await of(grant(''), grant('IN SCHEMA shop')))
+        only(both)
+        // One schema has it on both sides, the others on one.
+        const some = await compare(await of(grant('IN SCHEMA shop')), everywhere)
+        only(some, 'roles')
+        expect(some.roles.items[0]?.newTables.onlyRight.items).toEqual([
+          {
+            createdBy: owner,
+            schema: null,
+            except: { total: 1, names: ['shop'] },
+            privileges: ['SELECT'],
+          },
+        ])
+      })
+
+      it('compares who can name a function, also when nothing else differs', async () => {
+        const lend = [
+          'CREATE SCHEMA fn',
+          `GRANT USAGE ON SCHEMA fn TO ${app}, ${viewer}`,
+          "CREATE FUNCTION fn.f(a integer) RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'",
+          `ALTER FUNCTION fn.f(integer) OWNER TO ${owner}`,
+        ]
+        const of = async (...changes: string[]) =>
+          factsOf(server, await build(server, [], () => [...schema, ...lend, ...changes]))
+        const answer = await compare(await of(), await of(`REVOKE USAGE ON SCHEMA fn FROM ${app}`))
+        only(answer, 'functions')
+        const [item] = answer.functions.items
+        expect(item?.left?.withoutUsage.names).not.toContain(app)
+        expect(item?.right?.withoutUsage.names).toContain(app)
+        // The name of an argument is no part of the function.
+        const renamed = await of(
+          'DROP FUNCTION fn.f(integer)',
+          "CREATE FUNCTION fn.f(b integer) RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'",
+          `ALTER FUNCTION fn.f(integer) OWNER TO ${owner}`,
+        )
+        only(await compare(await of(), renamed))
+      })
+
+      describe('of the roles themselves', () => {
+        /** The facts after `changes` to the roles of the server, which `undo` takes back. */
+        async function after(changes: readonly string[], undo: readonly string[]) {
+          const db = await build(server, [], () => schema)
+          const run = (statements: readonly string[]) =>
+            withSuperuser(server, db, async (c) => {
+              for (const statement of statements) await c.query(statement)
+            })
+          await run(changes)
+          try {
+            return await factsOf(server, db)
+          } finally {
+            await run(undo)
+          }
+        }
+        const again = `GRANT ${team} TO ${app} WITH ADMIN FALSE, INHERIT FALSE, SET TRUE`
+        const nobody = { onlyLeft: { total: 0, names: [] }, onlyRight: { total: 0, names: [] } }
+
+        it.each([
+          [
+            'handing out a role it already takes on',
+            [`GRANT ${team} TO ${app} WITH ADMIN TRUE`],
+            [`REVOKE ${team} FROM ${app}`, again],
+            { differs: ['can_grant'], canGrant: { onlyRight: { names: [team] } } },
+          ],
+          [
+            'creating roles',
+            [`ALTER ROLE ${app} CREATEROLE`],
+            [`ALTER ROLE ${app} NOCREATEROLE`],
+            { differs: ['creates_roles'], right: { createsRoles: true } },
+          ],
+          [
+            'setting the password of a role it already takes on',
+            [`GRANT ${team} TO ${app} WITH ADMIN TRUE`, `ALTER ROLE ${app} CREATEROLE`],
+            [`ALTER ROLE ${app} NOCREATEROLE`, `REVOKE ${team} FROM ${app}`, again],
+            {
+              differs: ['creates_roles', 'can_grant', 'can_set_password_of'],
+              canSetPasswordOf: { onlyRight: { names: [team] } },
+            },
+          ],
+          [
+            'using a role it cannot take on',
+            [`GRANT pg_checkpoint, ${viewer} TO ${app} WITH INHERIT TRUE, SET FALSE`],
+            [`REVOKE pg_checkpoint, ${viewer} FROM ${app}`],
+            {
+              differs: ['uses_rights_of'],
+              canSwitchTo: nobody,
+              usesRightsOf: { onlyRight: { names: [viewer, 'pg_checkpoint'].sort() } },
+            },
+          ],
+        ])('finds %s', async (_, changes, undo, expected) => {
+          const answer = await compare(left, await after(changes, undo))
+          only(answer, 'roles')
+          expect(answer.roles.items).toHaveLength(1)
+          expect(answer.roles.items[0]).toMatchObject({ role: { left: app }, ...expected })
+        })
+
+        it('says nothing of a role that the superuser on the other side lacks', async () => {
+          const right = await after(
+            [`ALTER ROLE ${app} SUPERUSER`],
+            [`ALTER ROLE ${app} NOSUPERUSER`],
+          )
+          const answer = await compare(left, right)
+          const item = answer.roles.items.find((r) => r.role.left === app)
+          expect(item).toMatchObject({
+            canSwitchTo: nobody,
+            usesRightsOf: nobody,
+            canGrant: nobody,
+            canSetPasswordOf: nobody,
+          })
+          expect(item?.differs).toContain('standouts')
+        })
+
+        it('compares that every row is seen, not why', async () => {
+          const db = await build(server, [], () => [
+            ...schema,
+            'ALTER TABLE shop.orders NO FORCE ROW LEVEL SECURITY',
+          ])
+          const before = await factsOf(server, db)
+          await withSuperuser(server, db, (c) => c.query(`ALTER ROLE ${owner} BYPASSRLS`))
+          const bypassing = await factsOf(server, db)
+          await withSuperuser(server, db, (c) => c.query(`ALTER ROLE ${owner} NOBYPASSRLS`))
+          const answer = await compare(before, bypassing)
+          const orders = answer.rights.items.filter((g) =>
+            g.relations.items.some((r) => r.name === 'orders'),
+          )
+          expect(orders).toEqual([])
+          expect(answer.roles.items[0]?.differs).toContain('standouts')
+        })
+
+        it('counts a role of one side only that reads past policies', async () => {
+          const extra = `${p}_support`
+          const right = await after(
+            [`CREATE ROLE ${extra} BYPASSRLS`, `GRANT pg_read_all_data TO ${extra}`],
+            [`DROP ROLE ${extra}`],
+          )
+          const answer = await compare(left, right)
+          expect(answer.same).toBe(false)
+          expect(answer.weaker.right).toMatchObject({ pastPolicies: 0, pastPoliciesAlone: 1 })
+          expect(answer.weaker.left.pastPoliciesAlone).toBe(0)
+        })
       })
 
       it('lists a table of one side, but not one in a schema the other side leaves out', async () => {
@@ -474,6 +646,12 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
 
       it('never says the same of a list that was cut', async () => {
         expect((await compare(left, { ...left, complete: false })).same).toBe(false)
+        const relations = new Map([...left.relations].filter(([, r]) => r.name !== 'notes'))
+        const roles = new Map([...left.roles].filter(([, r]) => r.name !== viewer))
+        const answer = await compare(left, { ...left, relations, roles, complete: false })
+        // Nobody knows whether they are there.
+        expect(answer.relationsOnOneSide.left.total).toBe(0)
+        expect(answer.rolesOnOneSide.left.total).toBe(0)
       })
     })
   },

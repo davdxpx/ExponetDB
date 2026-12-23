@@ -117,6 +117,7 @@ reads as "nobody else":
 | `connection_rules_not_read` | whether `pg_hba.conf` lets the role connect |
 | `indirect_changes_not_followed` | a change through a view, a parent, a partition or a table that shares a child, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change |
 | `system_catalogs_not_covered` | grants on the tables of PostgreSQL itself (`pg_catalog`, `information_schema`), some of which hold samples of data |
+| `creating_not_covered` | whether a role may create schemas, tables or databases (CREATE on a schema or the database, CREATEDB) |
 | `content_of_copies_not_known` | which rows a materialized view still holds, also of tables its query no longer names (only when there is one) |
 | `schemas_not_covered` | anything in the schemas outside the managed ones, ways that lead through them included |
 | `list_incomplete` | the catalog holds more than is read (2000 roles, 20,000 relations and similar caps in `ACCESS_CAPS`; over 1,000,000 entries in all access lists the answer is refused instead) |
@@ -130,7 +131,8 @@ in the server's process, and whoever may create roles or views in a target decid
 how large its catalog is. So it gives way to other requests every 15 ms, refuses
 with `CATALOG_TOO_LARGE` after 10 s of its own time (`work.ts`; 20 s for two
 databases), and bounds the
-names an answer spells out and what it keeps in memory. One answer for each
+names an answer spells out and what it keeps in memory (differences are told apart by
+a digest, not by their text). One answer for each
 target and three in all are worked out at once, up to eight wait at most 20 s, and
 more are refused with `RATE_LIMITED` (`turns.ts`); a comparison takes the places of
 both its targets, and takes them at once. Measured with made-up
@@ -142,7 +144,9 @@ tables with an owner each at most 4 s. Comparing two databases of 300 roles and
 Large objects, foreign servers and their user mappings, sequences, and logical
 replication are not part of the answer; a role with REPLICATION stands out
 because it can copy the whole cluster. Of the predefined roles only those named in
-§4 stand out; the others are shown as memberships and not judged.
+§4 stand out; the others are shown as memberships where the role may take them on,
+and not judged. One it only uses (INHERIT without SET) is named by the comparison
+(§6), not by the answers about one database.
 
 ## 4. Who may ask
 
@@ -200,25 +204,36 @@ one thing at a time and expect that one thing and nothing else.
 ## 6. Two databases side by side
 
 Staging and production are meant to protect the same things. The comparison says
-where they do not. It answers first what weighs most: `rowSecurityOnOneSide`, tables
-with row security on in one of the two only, and `pastPoliciesOnOneSide`, roles that
-read past the policies in one of the two only.
+where they do not. It answers first what weighs most, for each side (`weaker`): tables
+whose row security is off here and on there, roles that read past the policies here
+and not there, and roles without a counterpart that read past policies here. A zero
+says nothing about a table without a counterpart.
 
 - **Names decide what belongs together**: a relation by schema and name, a function
-  also by its arguments, a role by its name. A role that is called differently on
+  also by its argument types, a role by its name. A role that is called differently on
   the other side is named as a pair by the caller (`rolePairs`, at most 50); that
   holds wherever the role appears, also as an owner and in a policy. Whatever has no
   counterpart is listed as such and not compared. A relation or a function in a
-  schema that the other side does not cover is left out instead, because nobody
-  knows whether it is there.
+  schema that the other side does not cover is left out instead, and so is everything
+  without a counterpart when the other catalog was cut: nobody knows whether it is
+  there.
 - **What a role may do is compared, not the way.** A right held through a membership
-  on one side and through a grant on the other is no difference.
+  on one side and through a grant on the other is no difference, and neither is the
+  reason why no policy holds a role. Memberships are compared for themselves,
+  because they give more than rights on tables: which roles it may take on, whose
+  rights it uses without that, which roles it may hand out and whose password it may
+  set, also of roles it takes on already. What a superuser on the other side can do
+  anyway is left out of those lists.
+- **Default privileges** are compared by what the role ends up with on a new table of
+  a creating role both sides have, schema by schema, not by which entry gives it.
 - Roles with the same difference on the same relations are one entry, and so are the
   relations of one role: a grant to `PUBLIC` that is missing on 200 tables is one
   difference.
 - **Who reads past the policies** is compared over tables with row security on both
   sides. A table with it on one side only is a difference of the table and of the
   rights on it.
+- **Functions** are compared by owner, by who holds EXECUTE and by who of them has
+  USAGE on the schema.
 - **Policies** are compared by command, kind, roles and the digest of their
   expressions. The answer says *that* the condition differs, never how.
 - Between two versions of PostgreSQL a privilege that one of them does not know
@@ -231,7 +246,7 @@ Besides the limits of both answers (§3) it names its own:
 |---|---|
 | `matched_by_name` | whether something under another name on the other side is the same: it shows as missing there |
 | `ways_not_compared` | through which grant or membership a role got a right, only that it has it |
-| `view_text_not_compared` | whether views of the same name have the same query; the schema comparison answers that |
+| `text_not_compared` | whether views and functions of the same name have the same query, code and settings (`search_path` of a SECURITY DEFINER function, for one); the schema comparison answers that |
 | `versions_differ` | MAINTAIN, and whether a policy differs only in how the two versions write it |
 
 The two databases are read one transaction each, so not at the same moment; the

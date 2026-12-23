@@ -98,6 +98,7 @@ export function head(target: AnswerFor, { facts, observedAt }: AccessRead) {
     'connection_rules_not_read',
     'indirect_changes_not_followed',
     'system_catalogs_not_covered',
+    'creating_not_covered',
   ]
   if ([...facts.relations.values()].some((r) => r.kind === 'materialized_view')) {
     limits.push('content_of_copies_not_known')

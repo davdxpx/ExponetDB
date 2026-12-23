@@ -84,10 +84,17 @@ const rights = (privileges: string[], state = 'policies', noRows: string[] = [])
   owner: false,
   privileges,
   columnPrivileges: [],
-  rows: { state, because: state === 'bypassed' ? 'bypass_rls' : null, noRows },
+  rows: { state, noRows },
 })
 const web = { left: 'web_staging', right: 'web' }
-const oneSide = { ...head, limits: undefined, source: undefined, pgMajor: 17 }
+const oneSide = {
+  ...head,
+  limits: undefined,
+  source: undefined,
+  pgMajor: 17,
+  tablesWithRowSecurity: 3,
+}
+const protects = { withoutRowSecurity: 0, pastPolicies: 0, pastPoliciesAlone: 0 }
 const relationSide = {
   kind: 'table',
   owner: 'app_owner',
@@ -102,8 +109,10 @@ const comparison = {
   limits: ['schemas_not_covered', 'matched_by_name', 'versions_differ'],
   same: false,
   compared: { roles: 6, relations: 40 },
-  rowSecurityOnOneSide: 0,
-  pastPoliciesOnOneSide: 1,
+  weaker: {
+    left: { ...protects, pastPoliciesAlone: 1 },
+    right: { ...protects, withoutRowSecurity: 2, pastPolicies: 1 },
+  },
   rolesOnOneSide: { left: { total: 1, items: [role] }, right: { total: 0, items: [] } },
   relationsOnOneSide: {
     left: { total: 0, items: [] },
@@ -114,9 +123,22 @@ const comparison = {
     items: [
       {
         role: web,
-        differs: ['past_policies', 'standouts', 'connect', 'can_switch_to', 'new_tables'],
-        left: { login: true, connect: true, standouts: [] },
-        right: { login: true, connect: false, standouts: role.standouts.slice(0, 1) },
+        differs: [
+          'past_policies',
+          'standouts',
+          'connect',
+          'creates_roles',
+          'can_switch_to',
+          'uses_rights_of',
+          'new_tables',
+        ],
+        left: { login: true, connect: true, createsRoles: false, standouts: [] },
+        right: {
+          login: true,
+          connect: false,
+          createsRoles: true,
+          standouts: role.standouts.slice(0, 1),
+        },
         pastPolicies: {
           total: 2,
           items: [
@@ -124,11 +146,22 @@ const comparison = {
           ],
         },
         canSwitchTo: { onlyLeft: names(), onlyRight: names('service') },
-        canGrantItself: { onlyLeft: names(), onlyRight: names() },
+        usesRightsOf: { onlyLeft: names('pg_checkpoint'), onlyRight: names() },
+        canGrant: { onlyLeft: names(), onlyRight: names() },
         canSetPasswordOf: { onlyLeft: names(), onlyRight: names() },
         newTables: {
-          onlyLeft: [{ createdBy: 'app_owner', schema: null, privileges: ['SELECT'] }],
-          onlyRight: [],
+          onlyLeft: {
+            total: 4,
+            items: [
+              {
+                createdBy: 'app_owner',
+                schema: null,
+                except: names('archive'),
+                privileges: ['SELECT'],
+              },
+            ],
+          },
+          onlyRight: { total: 0, items: [] },
         },
       },
     ],
@@ -140,7 +173,7 @@ const comparison = {
         roles: { total: 1, items: [web] },
         left: {
           usableByName: true,
-          asItself: rights(['SELECT'], 'policies', ['SELECT']),
+          asItself: rights(['SELECT', 'TRUNCATE'], 'policies', ['SELECT']),
           bySwitching: { total: 0, items: [] },
         },
         right: {
@@ -177,7 +210,13 @@ const comparison = {
         schema: 'public',
         name: 'peek',
         arguments: 'integer',
-        left: { owner: 'app_owner', trigger: false, everyRole: true, callers: names('web') },
+        left: {
+          owner: 'app_owner',
+          trigger: false,
+          everyRole: true,
+          callers: names('web'),
+          withoutUsage: names('web'),
+        },
         right: null,
       },
     ],
@@ -376,14 +415,21 @@ describe('schema access', () => {
       'On both sides: 6 roles, 40 tables and views',
       '- web_staging / web',
       'reads public.notes: left the policies decide, right past the policies by another way',
-      'and 1 more tables past the policies on one side',
+      'and past the policies of 1 more on one side only',
       'left:  nothing stands out',
       'right: ignores every row policy, after SET ROLE service',
       'may connect: left yes, right no',
       'can take on only on the right: service',
-      'on new tables of app_owner in any other schema only on the left: SELECT',
+      'creates roles: left no, right yes',
+      'uses the rights of only on the left: pg_checkpoint',
+      'on new tables of app_owner in any schema except archive only on the left: SELECT',
+      'and 3 more kinds of new tables only on the left',
+      'Row security is off on the right for 2 tables that have it on the left.',
+      '1 role reads past row policies on the right and not on the left.',
+      '1 role without a counterpart reads past row policies on the left.',
+      'the policies decide, no row for SELECT, no policy applies to TRUNCATE',
+      'roles on the left: web (stands out, reads past row policies)',
       '- web_staging / web on public.notes and 119 more',
-      'left:  SELECT; the policies decide, no row for SELECT',
       'right: after SET ROLE service: SELECT; every row, row security is off',
       'right: and after SET ROLE to 2 more roles',
       'Showing 1 of 2 differences in rights.',
@@ -391,8 +437,7 @@ describe('schema access', () => {
       'policies only on the left: own_office',
       'policy own_rows: not the same roles, condition',
       'left:  runs as app_owner, EXECUTE held by every role',
-      'right: not there',
-      '- roles on the left: web (stands out)',
+      'right: none that runs with the rights of its owner',
       '- tables and views on the right: public.extra and 299 more',
       'anything in the schemas outside the managed ones: left legacy; right none',
       'MAINTAIN, which only one of the two PostgreSQL versions knows',

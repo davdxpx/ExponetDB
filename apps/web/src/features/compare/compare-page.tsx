@@ -134,7 +134,13 @@ function CompareBody({
             : t('compare.diff.description', { left: route.environment, right: to })
         }
       >
-        <ChosenEnvironment route={route} to={to} list={list} listRead={environments.readable}>
+        <ChosenEnvironment
+          same={t('compare.state.same', { environment: route.environment })}
+          route={route}
+          to={to}
+          list={list}
+          listRead={environments.readable}
+        >
           {(other) => <DiffRead left={route.path} right={other.path} rightSlug={other.slug} />}
         </ChosenEnvironment>
       </Section>

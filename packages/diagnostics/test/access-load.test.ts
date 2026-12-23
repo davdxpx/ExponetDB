@@ -124,6 +124,38 @@ function parents(): AccessFacts {
   return { ...facts, parents: new Map([['kid', names]]) }
 }
 
+/** The same tables without a grant. */
+const plainTables = () =>
+  new Map(
+    Array.from({ length: 5000 }, (_, i) => {
+      const rel = { ...relation(`t${i}`, 'table', '1'), acl: new Map() }
+      return [rel.oid, rel] as const
+    }),
+  )
+
+/** 200 roles to take on, one group of them all, and a column of its own granted on every table. */
+function columns(): AccessFacts {
+  const facts = catalog(202, false)
+  const to = (member: number, role: number, set: boolean) => ({
+    member: id(member),
+    role: id(role),
+    admin: false,
+    inherit: !set,
+    set,
+  })
+  const memberships = Array.from({ length: 200 }, (_, i) => [
+    to(0, i + 1, true),
+    to(i + 1, 201, false),
+  ])
+  for (let i = 0; i < 5000; i++) {
+    const rel = relation(`t${i}`, 'table', id(201), id(201))
+    const column = `c${i}`.padEnd(63, 'x')
+    const grants = new Map([[column, new Map([[id(201), new Set(['SELECT'])]])]])
+    facts.relations.set(rel.oid, { ...rel, owner: '1', acl: new Map(), columns: grants })
+  }
+  return { ...facts, memberships: memberships.flat() }
+}
+
 /** The outcome, and the longest time nothing else could run. */
 async function measured(run: () => Promise<unknown>) {
   let longest = 0
@@ -165,6 +197,27 @@ describe('a catalog made to blow the calculation up', () => {
       expect(longest).toBeLessThan(1000)
     }
     expect(process.memoryUsage().heapUsed - before).toBeLessThan(1_000_000_000)
+  })
+
+  it('holds no names of what differs in memory', { timeout: 60_000 }, async () => {
+    const read = (facts: AccessFacts) => ({
+      facts,
+      own: new Set<string>(),
+      observedAt: '2026-01-01T00:00:00.000Z',
+    })
+    const reads = [read(columns()), read({ ...columns(), relations: plainTables() })] as const
+    const before = process.memoryUsage().heapUsed
+    let most = 0
+    const timer = setInterval(() => {
+      most = Math.max(most, process.memoryUsage().heapUsed - before)
+    }, 20)
+    const { outcome } = await measured(() =>
+      accessComparisonView([TARGET, TARGET], reads, [], new Work(8000)),
+    )
+    clearInterval(timer)
+    expect(['answered', 'CATALOG_TOO_LARGE']).toContain(outcome)
+    // 1.4 GB once, when what differs was told apart by its text.
+    expect(most).toBeLessThan(500_000_000)
   })
 })
 
