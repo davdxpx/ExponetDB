@@ -187,7 +187,7 @@ export const errorCodeMessages = {
   'errorCode.RECOVERY_REQUIRED':
     'This session was opened with a recovery code. Set up a new passkey and authenticator first.',
   'errorCode.REGISTRY_CONFLICT':
-    'The registry does not allow this change in its current state: the name, path or address is taken, or an object is in the wrong state.',
+    'This is not possible in the current state; the reason in the details says why (for example a name, path or address that is taken, or an object in the wrong state).',
   'errorCode.RESTORE_FAILED': 'The restore failed.',
   'errorCode.RESTORE_SOURCE_INVALID':
     'The backup is missing or incomplete, or the WAL range does not cover the requested point in time.',

@@ -787,7 +787,16 @@ export const ERROR_GUIDANCE = {
     remediation:
       'An administrator must resolve the suspension (identity check, registry state) before writes resume; reads keep working.',
   },
-  TARGET_OBSERVED_ONLY: { resolution: 'none' },
+  TARGET_OBSERVED_ONLY: {
+    resolution: 'none',
+    byReason: {
+      recovery: {
+        resolution: HUMAN,
+        remediation:
+          'ExponetDB plans no recovery for a database it only observes. Do not register it as managed for this: that changes nothing about its backups. A copy can still be possible: backups_list for this target shows the backups ExponetDB knows of its cluster. If a repository is listed, a person restores from it with the offline script into a new directory (exponetdb restore runbook <cluster> --repository <id> --out recover.sh; run it with RESTORE_TYPE=time and RESTORE_TARGET set to a time just before the damage, because without them it brings the damage along). If none is listed, that proves nothing: whoever runs the backups of that server knows whether there are others. Tell your human the database, the table and the time just before the damage.',
+      },
+    },
+  },
   TARGET_UNAVAILABLE: {
     resolution: 'retry',
     pollAfterSeconds: 30,
@@ -830,6 +839,16 @@ export const ERROR_GUIDANCE = {
     remediation:
       'Read the current registry state and choose another name, path or address, or change the object state first.',
     byReason: {
+      archive_time_unknown: {
+        resolution: 'fix_input',
+        remediation:
+          'The backup is there, but the time of the newest WAL is not known, so no time can be proven. Refresh the backup list (exponetdb backup refresh, or the button in the Web App), then plan again.',
+      },
+      point_in_time_outside_window: {
+        resolution: 'fix_input',
+        remediation:
+          'No copy can be proven to reach this time. The first and last time that can be reached in this repository stand beside this refusal (window; empty: none is proven). Choose a time inside them. The latest point is no way around it when something was damaged: it holds the damage too. The end is the last WAL copy the node reported: for a later time, a person refreshes the backup list first (exponetdb backup refresh).',
+      },
       // UXT-2 round 2 F-N8: the adoption's own reasons, not the naming advice.
       node_not_served: {
         resolution: ADMIN,
@@ -850,6 +869,11 @@ export const ERROR_GUIDANCE = {
         resolution: 'fix_input',
         remediation:
           "The cluster is not confirmed yet, so its system identifier is not pinned. Hand over the observer credential on the cluster's credentials page and wait for the confirmation, then plan again.",
+      },
+      backup_before_timeline_change: {
+        resolution: HUMAN,
+        remediation:
+          "The archive holds, or the server reports, a higher timeline than the backup's: a server was promoted, or somebody switched to a restored copy, after it was taken. Restored to the end, it can bring back rows that were given up and lack newer ones, without an error. Choose a verified backup taken after the change; if there is none, take a new full backup and verify it first. For a point before the change, when the running server is lost and no newer backup exists, or when the server never changed and somebody only opened a copy that archived into this repository, a person uses the repository's offline script, which asks which history is meant.",
       },
     },
   },

@@ -1,16 +1,18 @@
 import type { RestorePreview } from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
-import { BackupError, conflict } from './errors.ts'
-import { computeProtection } from './protection.ts'
+import { type BackupConflictReason, BackupError, conflict, outsideWindow } from './errors.ts'
+import { type BackupFact, computeProtection } from './protection.ts'
 import { type CoverageRecord, getRepository, listCoverage, protectionFacts } from './records.ts'
 import { selectable } from './selectable.ts'
 import {
+  type ArchivedBackup,
   continuousFrom,
   coverageFor,
   type SelectableBackup,
   type SourceRequest,
   selectSource,
 } from './selection.ts'
+import { beforeTimelineChange } from './timelines.ts'
 
 /**
  * What a recovery would leave out ([`restore.md` §2](../../../exponetdb-docs/09-backups-and-restore/restore.md#2-restore-plan)),
@@ -67,15 +69,24 @@ export function reachOf(
     : { atMs: newestMs, basis: 'last_known_copy', bound: 'last_known' }
 }
 
+/** What the window needs of a backup. */
+interface WindowBackup extends ArchivedBackup {
+  readonly view: ArchivedBackup['view'] &
+    Pick<SelectableBackup['view'], 'state' | 'finishedAt' | 'divergence' | 'kind' | 'timeline'> & {
+      readonly verification: { readonly state: string }
+    }
+}
+
 /** The points in time a repository can restore to: its oldest verified, unbroken base to the archive's end. */
 export function windowOf(
-  backups: readonly SelectableBackup[],
+  backups: readonly WindowBackup[],
   coverage: readonly CoverageRecord[],
 ): RestorePreview['window'] {
   const spans = backups.flatMap((b) => {
     const { state, finishedAt, divergence, kind, verification } = b.view
     if (state !== 'succeeded' || divergence !== 'none' || kind === 'logical') return []
     if (verification.state !== 'passed' || finishedAt === null) return []
+    if (beforeTimelineChange(b.view.timeline, coverage)) return []
     const c = coverageFor(b, coverage)
     const from = Date.parse(finishedAt)
     const to = c?.maxArchivedAt?.getTime()
@@ -87,6 +98,53 @@ export function windowOf(
         from: iso(Math.min(...spans.map((s) => s.from))),
         to: iso(Math.max(...spans.map((s) => s.to))),
       }
+}
+
+/**
+ * The window of every repository from facts that were read already: what a recovery can reach, also
+ * where the repository does not count as protection. A repository without one is left out.
+ */
+export function recoverableWindows(
+  backups: readonly BackupFact[],
+  coverage: readonly CoverageRecord[],
+): ReadonlyMap<string, NonNullable<RestorePreview['window']>> {
+  const byRepository = new Map<string, WindowBackup[]>()
+  for (const b of backups) {
+    // Where no timeline is known the fact says so already: it is before every change.
+    if (b.beforeTimelineChange || b.walStart === null) continue
+    const list = byRepository.get(b.repositoryId) ?? []
+    byRepository.set(b.repositoryId, list)
+    list.push({
+      walStart: b.walStart,
+      view: {
+        repositoryId: b.repositoryId as SelectableBackup['view']['repositoryId'],
+        postgresMajor: b.postgresMajor,
+        state: b.state,
+        finishedAt: b.finishedAtMs === null ? null : iso(b.finishedAtMs),
+        divergence: b.divergence,
+        kind: b.kind,
+        timeline: Number.parseInt(b.walStart.slice(0, 8), 16),
+        verification: { state: b.verification },
+      },
+    })
+  }
+  return new Map(
+    [...byRepository].flatMap(([id, list]) => {
+      const window = windowOf(list, coverage)
+      return window === null ? [] : [[id, window] as const]
+    }),
+  )
+}
+
+/** Why no source was selected; for a time outside the window also what the window is. */
+export function refusedSelection(
+  reason: BackupConflictReason,
+  backups: readonly SelectableBackup[],
+  coverage: readonly CoverageRecord[],
+): BackupError {
+  return reason === 'point_in_time_outside_window'
+    ? outsideWindow(windowOf(backups, coverage))
+    : conflict(reason)
 }
 
 export async function previewRestore(
@@ -107,7 +165,7 @@ export async function previewRestore(
   const backups = read?.backups ?? (await selectable(q, repositoryId))
   const coverage = read?.coverage ?? (await listCoverage(q, target.clusterId))
   const selection = selectSource(backups, coverage, request)
-  if (!selection.ok) throw conflict(selection.reason)
+  if (!selection.ok) throw refusedSelection(selection.reason, backups, coverage)
   const backup = backups.find((b) => b.view.id === selection.source.backupId)
   if (backup === undefined || backup.view.finishedAt === null) throw conflict('backup_not_found')
   const archive = coverageFor(backup, coverage)
@@ -118,7 +176,7 @@ export async function previewRestore(
   const continuous = continuityOf(backup, archive)
   // A time behind missing WAL cannot be reached, so there is no copy to describe.
   if (request.kind === 'pitr' && reach.bound !== 'exact') {
-    throw conflict('point_in_time_outside_window')
+    throw outsideWindow(windowOf(backups, coverage))
   }
   const finishedMs = Date.parse(backup.view.finishedAt)
   const recorded = await recordedAfter(

@@ -476,6 +476,7 @@ export const ProtectionReasonSchema = z
       'checked_logical_only',
       'checked_not_listed',
       'checked_catalog_stale',
+      'checked_before_timeline_change',
       'wal_archive_failing',
       'wal_gap',
       'rpo_above_objective',
@@ -484,6 +485,8 @@ export const ProtectionReasonSchema = z
       'drill_overdue',
       // A counted drill passed, and no backup policy says when the next one is due.
       'drill_cadence_missing',
+      // The last counted drill restored a backup older than a promotion or a switch of the server.
+      'drill_before_timeline_change',
       'drill_failed',
       // Drills passed, but none counted what it restored.
       'drill_not_counted',
@@ -578,6 +581,13 @@ export const BackupRepositorySummarySchema = z
     reconciledAt: TimestampSchema.nullable(),
     // The values are those of BackupRepository.reconciliation.reason; not repeated in the MCP list.
     incompleteReason: z.string().max(64).optional(),
+    recoverable: z
+      .object({ from: TimestampSchema, to: TimestampSchema })
+      .nullable()
+      .optional()
+      .meta({
+        description: 'Times a recovery can reach, also where nothing counts as protection.',
+      }),
   })
   // No location, credential or key (backups_list says so in its description).
   .meta({ id: 'BackupRepositorySummary' })

@@ -1,4 +1,4 @@
-import { defaultStringifySearch } from '@tanstack/react-router'
+import { stringifySearch } from '../../lib/navigation/search.ts'
 import { targetHref } from '../../shell/navigation.ts'
 import type { SchemaKind } from '../target/params.ts'
 import type { ObjectKey } from './schema-model.ts'
@@ -6,7 +6,10 @@ import type { ObjectKey } from './schema-model.ts'
 /**
  * The validated search of `/t/…/schema/<kind>`: what a link carries so that a
  * selected object, the name filter, the schema, the tab and the row browser's
- * sort and filters survive a reload and can be shared. Everything in a link is
+ * sort survive a reload and can be shared. The row browser's filters are not in
+ * it: a filter value is often a value of a row (an address, a customer number),
+ * and an address stays in the browser's history, in copied links and in logs. A
+ * `filter` in an older link is dropped, and the address loses it on opening. Everything in a link is
  * input (C-26): a key that is absent or invalid is `undefined` (the default),
  * never shortened or repaired, and no value of a link ever reaches SQL except
  * as a bind parameter after the row browser has matched it against the columns
@@ -18,7 +21,7 @@ import type { ObjectKey } from './schema-model.ts'
  * let a raw value through.
  */
 
-/** The most filters a link or the row browser holds. */
+/** The most filters the row browser holds. */
 export const MAX_FILTERS = 5
 /** The longest filter value, in UTF-16 units. */
 export const FILTER_VALUE_MAX = 1_000
@@ -26,6 +29,8 @@ export const FILTER_VALUE_MAX = 1_000
 export const NAME_MAX = 2_048
 /** The most parts of an object's canonical key (the contract's `maxItems`). */
 export const OBJECT_KEY_MAX_PARTS = 8
+/** The longest `object` of a link: every part at its longest, with room for JSON escapes. */
+const OBJECT_TEXT_MAX = 6 * NAME_MAX * (OBJECT_KEY_MAX_PARTS + 1)
 /** The longest name filter (the contract's `q` is 1 to 128 characters). */
 export const SEARCH_Q_MAX = 128
 
@@ -52,8 +57,8 @@ export function isNullOp(op: FilterOp): boolean {
   return op === 'IS NULL' || op === 'IS NOT NULL'
 }
 
-/** One filter in a link: column, operator, value (`''` for the operators without one). */
-export type UrlFilter = readonly [column: string, op: FilterOp, value: string]
+/** One filter of the row browser: column, operator, value (`''` for the operators without one). */
+export type RowFilter = readonly [column: string, op: FilterOp, value: string]
 
 export const TABS = ['details', 'rows'] as const
 export type DetailTab = (typeof TABS)[number]
@@ -66,14 +71,18 @@ export interface SchemaSearch {
   readonly q?: string | undefined
   /** The schema the list is narrowed to. */
   readonly schema?: string | undefined
-  /** The selected object: its kind, then the parts of its canonical key. */
-  readonly object?: readonly string[] | undefined
+  /**
+   * The selected object as JSON text: its kind, then the parts of its canonical key. A text and
+   * not a list, because the app's router keeps plain strings only (`lib/navigation/search.ts`).
+   */
+  readonly object?: string | undefined
   /** `rows` opens the row browser of the selected object; `details` is the default. */
   readonly tab?: DetailTab | undefined
   /** The column the row browser sorts by (matched against the object's columns before it is used). */
   readonly sort?: string | undefined
   readonly dir?: Direction | undefined
-  readonly filter?: readonly UrlFilter[] | undefined
+  /** Always `undefined`: the key is named so that the value of an older link does not pass through. */
+  readonly filter?: undefined
 }
 
 const CONTROL = /[\p{Cc}\p{Cf}]/u
@@ -113,13 +122,20 @@ function queryOf(raw: unknown): string | undefined {
 }
 
 /**
- * The object's key from a link: `[kind, ...key]`. The kind has the shape the
+ * The object's key from a link: `[kind, ...key]` as JSON text. The kind has the shape the
  * contract allows; the key has one to eight parts, each bounded and free of
  * NUL (a name with hidden characters is still a name, and is shown with them
  * marked); the first two parts, schema and name, are not empty (the third
  * of a function is its argument list, which may be).
  */
-function objectOf(raw: unknown): readonly string[] | undefined {
+function partsOf(text: unknown): readonly string[] | undefined {
+  if (typeof text !== 'string' || text.length > OBJECT_TEXT_MAX) return undefined
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return undefined
+  }
   if (!Array.isArray(raw) || raw.length < 2 || raw.length > OBJECT_KEY_MAX_PARTS + 1) {
     return undefined
   }
@@ -140,29 +156,10 @@ function objectOf(raw: unknown): readonly string[] | undefined {
   return parts
 }
 
-function filtersOf(raw: unknown): readonly UrlFilter[] | undefined {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_FILTERS) return undefined
-  const filters: UrlFilter[] = []
-  for (const entry of raw) {
-    if (!Array.isArray(entry) || entry.length < 2 || entry.length > 3) return undefined
-    const [column, op, value] = entry as unknown[]
-    // Inside the list the router has not turned anything into a number: only text is a column.
-    const name = typeof column === 'string' ? nameOf(column) : undefined
-    if (name === undefined || !isFilterOp(op)) return undefined
-    if (isNullOp(op)) {
-      filters.push([name, op, ''])
-      continue
-    }
-    if (typeof value !== 'string' || value.length > FILTER_VALUE_MAX || value.includes('\u0000')) {
-      return undefined
-    }
-    filters.push([name, op, value])
-  }
-  return filters
-}
-
 export function schemaSearch(raw: Readonly<Record<string, unknown>>): SchemaSearch {
-  const object = objectOf(raw['object'])
+  const parts = partsOf(raw['object'])
+  // Written again from what was read, so one object has one address.
+  const object = parts === undefined ? undefined : JSON.stringify(parts)
   const sort = object === undefined ? undefined : nameOf(raw['sort'])
   return {
     q: queryOf(raw['q']),
@@ -172,24 +169,24 @@ export function schemaSearch(raw: Readonly<Record<string, unknown>>): SchemaSear
     tab: object === undefined ? undefined : oneOf(TABS, raw['tab']),
     sort,
     dir: sort === undefined ? undefined : oneOf(DIRECTIONS, raw['dir']),
-    filter: object === undefined ? undefined : filtersOf(raw['filter']),
+    filter: undefined,
   }
 }
 
 /** The object a search selects. */
 export function objectKeyOf(search: SchemaSearch): ObjectKey | undefined {
-  const [kind, ...key] = search.object ?? []
+  const [kind, ...key] = partsOf(search.object) ?? []
   return kind === undefined || key.length === 0 ? undefined : { kind, key }
 }
 
 /** The `object` value of a link for an object. */
-export function objectParam(object: ObjectKey): readonly string[] {
-  return [object.kind, ...object.key]
+export function objectParam(object: ObjectKey): string {
+  return JSON.stringify([object.kind, ...object.key])
 }
 
 /**
  * The search as the router takes it: only keys with a value, and nothing the
- * object does not need (a sort or a filter without an object means nothing).
+ * object does not need (a sort without an object means nothing).
  */
 export function cleanSearch(search: SchemaSearch): SchemaSearch {
   const hasObject = search.object !== undefined
@@ -203,25 +200,20 @@ export function cleanSearch(search: SchemaSearch): SchemaSearch {
       : {}),
     ...(sorted ? { sort: search.sort } : {}),
     ...(sorted && search.dir !== undefined && search.dir !== 'asc' ? { dir: search.dir } : {}),
-    ...(hasObject && search.filter !== undefined && search.filter.length > 0
-      ? { filter: search.filter }
-      : {}),
   }
 }
 
-/** What the panel of a selected object shows: the tab, and the row browser's sort and filters. */
+/** What the panel of a selected object shows: the tab, and the row browser's sort. */
 export interface PanelState {
   readonly tab: DetailTab
   readonly sort: string | undefined
   readonly dir: Direction | undefined
-  readonly filter: readonly UrlFilter[]
 }
 
 export const DEFAULT_PANEL_STATE: PanelState = {
   tab: 'details',
   sort: undefined,
   dir: undefined,
-  filter: [],
 }
 
 export function panelStateOf(search: SchemaSearch): PanelState {
@@ -229,7 +221,6 @@ export function panelStateOf(search: SchemaSearch): PanelState {
     tab: search.tab ?? 'details',
     sort: search.sort,
     dir: search.dir,
-    filter: search.filter ?? [],
   }
 }
 
@@ -240,7 +231,6 @@ export function withPanelState(search: SchemaSearch, state: PanelState): SchemaS
     tab: state.tab === 'details' ? undefined : state.tab,
     sort: state.sort,
     dir: state.sort === undefined ? undefined : state.dir,
-    filter: state.filter.length === 0 ? undefined : state.filter,
   }
 }
 
@@ -276,13 +266,13 @@ export function schemaPageHref(
   page: SchemaKind,
   search: SchemaSearch = {},
 ): string {
-  return `${targetHref(target, '/schema')}/${page}${defaultStringifySearch(cleanSearch(search))}`
+  return `${targetHref(target, '/schema')}/${page}${stringifySearch({ ...cleanSearch(search) })}`
 }
 
 /**
  * The link to an object, on the page of its kind, or `undefined` for a kind
  * that has no page. Names travel in the search as JSON text, percent-encoded
- * by the router's own serializer, never in the path.
+ * by the app's own serializer, never in the path.
  */
 export function objectHref(
   target: TargetPathParts,
