@@ -1,7 +1,13 @@
 import type { OperationRead } from '@exponetdb/sdk/operations'
 import { Progress } from '@exponetdb/ui'
 import { PlanBlock } from '@exponetdb/ui-data'
-import { formatCount, ObservedTime, UntrustedName, useLinkComponent } from '@exponetdb/ui-patterns'
+import {
+  formatCount,
+  formatUtc,
+  ObservedTime,
+  UntrustedName,
+  useLinkComponent,
+} from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -79,15 +85,19 @@ function RunFacts({ run }: { readonly run: OperationRun }): ReactNode {
         </div>
       )}
       {run.pause === null ? null : (
-        <p className="m-0 text-sm" data-run-pause={run.pause.reason}>
-          {run.pause.reason === 'no_progress'
-            ? t('changes.run.pause.noProgress')
-            : run.pause.by === null
-              ? t('changes.run.pause.person')
-              : t('changes.run.pause.by', { who: run.pause.by })}{' '}
-          <ObservedTime observedAt={run.pause.since} withDate /> {t('changes.run.pause.ends')}{' '}
-          <ObservedTime observedAt={run.pause.endsAt} withDate />
-        </p>
+        <div className="flex flex-col gap-1 text-sm" data-run-pause={run.pause.reason}>
+          <p className="m-0">
+            {run.pause.reason === 'no_progress'
+              ? t('changes.run.pause.noProgress')
+              : run.pause.by === null
+                ? t('changes.run.pause.person')
+                : t('changes.run.pause.by', { who: run.pause.by })}{' '}
+            <ObservedTime observedAt={run.pause.since} withDate />
+          </p>
+          <p className="m-0">
+            {t('changes.run.pause.ends', { time: formatUtc(run.pause.endsAt) ?? run.pause.endsAt })}
+          </p>
+        </div>
       )}
     </>
   )
@@ -188,10 +198,12 @@ export function WaitsForBlock({ operationId }: { readonly operationId: string })
           {(blocker.migrations ?? []).map((migration) => (
             <p key={migration.migrationId} className="m-0 text-sm" data-waits-migration="">
               {t('changes.waits.runs')}{' '}
-              <UntrustedName name={migration.name} mono label={t('changes.migrations.migration')} />{' '}
-              {t('changes.waits.since')} <ObservedTime observedAt={blocker.createdAt} withDate />
+              <UntrustedName name={migration.name} mono label={t('changes.migrations.migration')} />
             </p>
           ))}
+          <p className="m-0 text-sm">
+            {t('changes.waits.since')} <ObservedTime observedAt={blocker.createdAt} withDate />
+          </p>
           <RunFacts run={run} />
           <p className="m-0 text-sm">{t('changes.waits.free')}</p>
         </>

@@ -285,7 +285,8 @@ export function operationBlocks(o: Operation): Block[] {
     {
       kind: 'fields',
       rows: [
-        ['Apply', o.applyOutcome],
+        // Between two pieces the stored outcome is still `not_started`, although rows are changed.
+        ['Apply', o.run === undefined ? o.applyOutcome : 'running'],
         ['Verification', o.verificationOutcome],
         [
           'Target',

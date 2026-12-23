@@ -44,13 +44,13 @@ const PAUSED = runOf({
 function inPieces(id: string, run: Run, over: Partial<OperationRead> = {}): OperationRead {
   return operationFor(id, {
     state: 'running',
-    applyOutcome: 'partially_applied',
+    applyOutcome: 'not_started',
     approvalUrl: null,
     migrations: [
       {
         migrationId: '01M61YZHRC4XMS29N5NTJ2HK8A',
         name: 'fill-region',
-        applyOutcome: 'partially_applied',
+        applyOutcome: 'not_started',
         verificationOutcome: 'pending',
         statementIndex: 0,
         sqlstate: null,
@@ -135,7 +135,7 @@ describe('a data change in pieces', () => {
     world.steerAnswer = (id) => inPieces(id, runOf())
     const run = block('run') as HTMLElement
     expect(run).toHaveTextContent('Paused by human #3')
-    expect(run).toHaveTextContent('If nobody continues it, it is stopped:')
+    expect(run).toHaveTextContent('If nobody continues it by 2026-10-14 08:00 UTC, it is stopped.')
     expect(within(run).getByRole('link', { name: OP2 })).toHaveAttribute(
       'href',
       `/changes/operations/${OP2}`,

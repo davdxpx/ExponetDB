@@ -57,7 +57,9 @@ export const BUDGETS: Budgets = {
     // The shell of a signed-in page: 30.0 kB, then 34.4 kB on 2026-12-06 with the break-glass
     // banner copy (BG-UI, `breakGlassShell`) and the credentials hand-over copy (DBX).
     'catalog-app': 40_000,
-    'catalog-changes': 10_000, // plans, operations, error codes: 8.3 kB
+    // Plans, operations, error codes: 8.3 kB, then 10.0 kB on 2026-12-23 with planning again and
+    // the changes that run in pieces (progress, pause, continue, stop).
+    'catalog-changes': 12_000,
     'catalog-data': 23_000, // schema, SQL, overview, connections, migrations: 19.6 kB
     'catalog-ops': 13_000, // backups, restores, infrastructure plans: 11.0 kB
     'catalog-admin': 20_000, // access, settings, audit: 17.0 kB

@@ -15,7 +15,7 @@ const inPieces = (run: Partial<Run> | undefined): Operation => ({
   kind: 'migration.apply',
   planId: null,
   state: 'running',
-  applyOutcome: 'partially_applied',
+  applyOutcome: 'not_started',
   verificationOutcome: 'pending',
   subject: { targetId: null, targetPath: null, clusterId: null, nodeId: null, tier: 'nonprod' },
   actor: { identityId: null, kind: 'system', via: 'system' },
@@ -30,7 +30,7 @@ const inPieces = (run: Partial<Run> | undefined): Operation => ({
     {
       migrationId: '01M61YZHRC4XMS29N5NTJ2HK8A',
       name: 'fill-region',
-      applyOutcome: 'partially_applied',
+      applyOutcome: 'not_started',
       verificationOutcome: 'pending',
       statementIndex: 0,
       sqlstate: null,
@@ -64,6 +64,8 @@ describe('operation show: a data change in pieces', () => {
     expect(shown).toContain(
       'Running in pieces: 12,000 rows changed, the table has about 1,000,000.',
     )
+    const fields = operationBlocks(inPieces({})).flatMap((b) => (b.kind === 'fields' ? b.rows : []))
+    expect(fields).toContainEqual(['Apply', 'running'])
     expect(shown).toContain('readers see old and new rows side by side')
   })
 

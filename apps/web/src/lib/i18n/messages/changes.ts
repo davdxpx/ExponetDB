@@ -213,8 +213,8 @@ export const changesMessages = {
   'changes.run.blind.connections': 'How many connections are in use.',
   'changes.run.pause.by': 'Paused by {who}',
   'changes.run.pause.person': 'Paused by a person',
-  'changes.run.pause.noProgress': 'It paused itself, because no piece finished for 30 minutes:',
-  'changes.run.pause.ends': 'If nobody continues it, it is stopped:',
+  'changes.run.pause.noProgress': 'It paused itself, because no piece finished for 30 minutes,',
+  'changes.run.pause.ends': 'If nobody continues it by {time}, it is stopped.',
   'changes.run.mixture':
     'Finished pieces stay. Until the end, readers see old and new rows side by side.',
   'changes.run.waiting.title': 'Operations that wait for this one',
@@ -224,7 +224,7 @@ export const changesMessages = {
   'changes.waits.failed': 'What it does could not be read: {reason}',
   'changes.waits.stale': 'The last read failed, so this may be old: {reason}',
   'changes.waits.runs': 'It runs in pieces:',
-  'changes.waits.since': 'Requested at',
+  'changes.waits.since': 'Requested',
   'changes.waits.free':
     'To free the database, open that operation and stop it. A pause does not free it.',
   'changes.pause.button': 'Pause',
