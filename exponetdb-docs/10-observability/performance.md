@@ -202,7 +202,7 @@ managed scope without ExponetDB's and the system schemas.
 | Rule | Category | Level | Facts |
 |---|---|---|---|
 | `rls_disabled_with_grants` | security | warning | table without RLS where a role other than the owner and not `exponetdb_*` (or `PUBLIC`) holds SELECT, INSERT, UPDATE or DELETE (`aclexplode(relacl)`) |
-| `tenant_column_without_rls` | security | info | table without RLS, not a partition and without the grants of the rule above, with a column of the same name and type as at least 3 tables, and more than half of all that have it, whose policies refer to it (`pg_depend`). A proposal: that the column says whose row it is follows from those policies, not from its name, and the table can still be meant for everyone |
+| `tenant_column_without_rls` | security | info | table without RLS and without the grants of the rule above, with a column (name and type) that policies of at least 3 managed tables, and of more than half of all that have it, refer to (`pg_depend`); children, partitions and tables of an extension left out. A proposal: a policy can also refer to a column that does not say whose row it is, so every such column is named. A policy that reaches the column through a function of the whole row or through another table is not seen |
 | `rls_enabled_without_policy` | security | info | RLS enabled, no `pg_policy` row |
 | `security_definer_without_search_path` | security | warning | `prosecdef` and no `search_path=` in `proconfig`; extension members left out; draft |
 | `bypassrls_login_role` | security | warning | `rolcanlogin`, `rolbypassrls`, not a superuser, not `exponetdb_*` |

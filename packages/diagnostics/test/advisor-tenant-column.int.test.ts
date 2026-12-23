@@ -69,7 +69,12 @@ describe.each(matrix().map((server) => ({ major: server.major, server })))(
           level: 'info',
           object: 'table app."Open"',
           draft: 'none',
-          evidence: { column: 'office', tablesHeldByIt: 4, tablesWithIt: 6 },
+          evidence: {
+            columns: 'office',
+            columnCount: 1,
+            tablesWithPolicyOnIt: 4,
+            tablesWithIt: 6,
+          },
         }),
       ])
       expect(found[0]?.message).toContain('is not known')
@@ -79,6 +84,24 @@ describe.each(matrix().map((server) => ({ major: server.major, server })))(
 
     it('leaves out schemas that are not managed', async () => {
       expect(await run('tenant_column_without_rls', ['public'])).toEqual([])
+    })
+
+    it('names every column in question, and leaves out children and what no policy refers to', async () => {
+      await runAsSuperuser(server, database, [
+        'CREATE SCHEMA soft',
+        ...['a', 'b', 'c'].flatMap((t) => [
+          `CREATE TABLE soft.${t} (id integer, shop integer, deleted_at date)`,
+          `ALTER TABLE soft.${t} ENABLE ROW LEVEL SECURITY`,
+          `CREATE POLICY own ON soft.${t} USING (shop = 1 AND deleted_at IS NULL)`,
+        ]),
+        'CREATE TABLE soft.t (id integer, shop integer, deleted_at date)',
+        'CREATE TABLE soft.child () INHERITS (soft.a)',
+      ])
+      const found = await run('tenant_column_without_rls', ['soft'])
+      expect(found.map((f) => [f.object, f.evidence['columns']])).toEqual([
+        ['table soft.t', 'deleted_at, shop'],
+      ])
+      await runAsSuperuser(server, database, ['DROP SCHEMA soft CASCADE'])
     })
 
     it('takes only a column that policies of most tables refer to', async () => {

@@ -1,107 +1,111 @@
-import { sql, type TrustedSql } from '@exponetdb/postgres'
+import { sql } from '@exponetdb/postgres'
 import { clip } from '../findings.ts'
 import { displayIdent } from '../objects.ts'
-import type { AdvisorFinding, AdvisorRule, Evidence, FactsResult, RuleEnv } from './catalog.ts'
+import {
+  type AdvisorRule,
+  finding,
+  GRANTS_TO_OTHERS,
+  qualifiedLabel,
+  RULE_FINDING_CAP,
+  rows,
+  SCOPE,
+  scopeParams,
+} from './rule.ts'
 
 /**
  * A table without row level security although most tables with the same column
- * are held by a policy that refers to it
+ * have a policy that refers to it
  * ([performance.md §4](../../../../exponetdb-docs/10-observability/performance.md#4-advisors)).
  *
- * Which column separates tenants is not known and not guessed from its name:
- * the policies of the other tables say it. Even then the table can be meant for
- * everyone, so this is a proposal (`info`) with its reason, never a defect.
- * Tables that other roles may use have `rls_disabled_with_grants`, which asks
- * for the same; they are left out here. A partition is left out as well: its
- * parent is the table to look at.
+ * Which column says whose row it is cannot be known: a policy can refer to a
+ * mark for deleted rows as well. So every such column is named, and the finding
+ * is a proposal (`info`) with its reason, never a defect. Tables that other
+ * roles may use have `rls_disabled_with_grants`, which asks for the same; they
+ * are left out, and so are partitions and other children, whose parent is the
+ * table to look at, and the tables of an extension.
  */
 export interface TenantColumnFact {
   readonly schema: string
   readonly name: string
-  readonly column: string
-  /** Tables whose policies refer to the column, and all tables that have it. */
-  readonly held: number
+  /** The columns in question, the one that most policies refer to first. */
+  readonly columns: readonly string[]
+  /** Of the first column: tables with a policy that refers to it, and all that have it. */
+  readonly referring: number
   readonly tables: number
 }
 
-/** What every rule of the catalog shares; handed over, because the catalog imports this file. */
-export interface RuleTools {
-  readonly scope: (namespace: TrustedSql) => TrustedSql
-  readonly scopeParams: (env: RuleEnv) => readonly [string | null, string]
-  /** From and where of the privileges other roles hold on `c`. */
-  readonly grantsToOthers: TrustedSql
-  readonly label: (schema: string, name: string) => string
-}
+/** With fewer tables than this it is no custom of the database. */
+const MIN_REFERRING = 3
+const COLUMNS_NAMED = 5
 
-export const TENANT_COLUMN_CAP = 100
-/** Fewer tables than this are no custom of the database. */
-export const TENANT_COLUMN_MIN_HELD = 3
-
-export function tenantColumnWithoutRls(tools: RuleTools): AdvisorRule<TenantColumnFact[]> {
-  const id = 'tenant_column_without_rls'
-  const category = 'security'
-  // A policy depends on each column its two expressions name (pg_depend).
-  const statement = sql`WITH candidates AS (
-  SELECT c.oid, c.relname, n.nspname, c.relrowsecurity, c.relacl, c.relowner, a.attname, a.atttypid,
-         c.relrowsecurity AND EXISTS (
-           SELECT 1 FROM pg_catalog.pg_policy p
-             JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_policy'::regclass AND d.objid = p.oid
-              AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = c.oid
-              AND d.refobjsubid = a.attnum
-            WHERE p.polrelid = c.oid) AS held
+// A policy depends on each column its two expressions name (pg_depend). Starts from the policies and
+// counts in one pass: a join of the two would be planned badly before the catalog is analyzed.
+const STATEMENT = sql`WITH referred AS MATERIALIZED (
+  SELECT DISTINCT p.polrelid AS rel, d.refobjsubid AS num
+    FROM pg_catalog.pg_policy p
+    JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_policy'::regclass AND d.objid = p.oid
+     AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = p.polrelid AND d.refobjsubid > 0
+), by_table AS MATERIALIZED (
+  SELECT r.rel, pg_catalog.array_agg(r.num) AS nums FROM referred r GROUP BY r.rel
+), managed AS MATERIALIZED (
+  SELECT c.oid, n.nspname::text AS schema, c.relname::text AS name, c.relrowsecurity AS rls,
+         NOT c.relrowsecurity AND NOT EXISTS (SELECT 1 FROM ${GRANTS_TO_OTHERS}) AS open
     FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-    JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-   WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND ${tools.scope(sql`n`)}
-), columns AS (
-  SELECT attname, atttypid, count(*) FILTER (WHERE held)::int AS held, count(*)::int AS tables
-    FROM candidates GROUP BY attname, atttypid
-), open AS (
-  SELECT DISTINCT ON (c.oid) c.nspname::text AS schema, c.relname::text AS name,
-         c.attname::text AS column_name, k.held, k.tables
-    FROM candidates c JOIN columns k ON k.attname = c.attname AND k.atttypid = c.atttypid
-   WHERE NOT c.relrowsecurity AND k.held >= $3 AND k.held * 2 > k.tables
-     AND NOT EXISTS (SELECT 1 FROM ${tools.grantsToOthers})
-   ORDER BY c.oid, k.held DESC, c.attname
+   WHERE c.relkind IN ('r', 'p') AND ${SCOPE(sql`n`)}
+     AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid)
+     AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e
+                      WHERE e.classid = 'pg_catalog.pg_class'::regclass AND e.objid = c.oid AND e.deptype = 'e')
+), counted AS (
+  SELECT m.oid, m.schema, m.name, m.open, a.attname::text AS column_name,
+         count(*) FILTER (WHERE m.rls AND a.attnum = ANY(b.nums))
+           OVER (PARTITION BY a.attname, a.atttypid) AS referring,
+         count(*) OVER (PARTITION BY a.attname, a.atttypid) AS tables
+    FROM managed m
+    JOIN pg_catalog.pg_attribute a ON a.attrelid = m.oid AND a.attnum > 0 AND NOT a.attisdropped
+    LEFT JOIN by_table b ON b.rel = m.oid
 )
-SELECT schema, name, column_name, held, tables FROM open ORDER BY schema, name LIMIT $4`
-  return {
-    id,
-    category,
-    cap: TENANT_COLUMN_CAP,
-    async facts(env): Promise<FactsResult<TenantColumnFact[]>> {
-      const found = await env.session.query(statement, [
-        ...tools.scopeParams(env),
-        TENANT_COLUMN_MIN_HELD,
-        TENANT_COLUMN_CAP + 1,
-      ])
-      return {
-        facts: found.slice(0, TENANT_COLUMN_CAP).map((r) => ({
-          schema: r.text('schema'),
-          name: r.text('name'),
-          column: r.text('column_name'),
-          held: r.int('held'),
-          tables: r.int('tables'),
-        })),
-        complete: found.length <= TENANT_COLUMN_CAP,
-      }
-    },
-    evaluate: (facts) =>
-      facts.map((f): AdvisorFinding => {
-        const evidence: Evidence = {
-          column: displayIdent(clip(f.column, 63)),
-          tablesHeldByIt: f.held,
-          tablesWithIt: f.tables,
-        }
-        return {
-          rule: id,
-          category,
-          level: 'info',
-          object: `table ${tools.label(f.schema, f.name)}`,
-          message: `Row level security is off, although policies that refer to a column of the same name and type hold ${f.held} of the ${f.tables} tables that have it. Whether this table should be held too is not known: it may be meant for everyone.`,
-          remediation: `Look at the column ${evidence['column']}. If it says whose row it is, enable row level security and add a policy on it through a migration, and force it if the application is the owner of the table. If every role may see every row, nothing is to do.`,
-          evidence,
-          draft: 'none',
-        }
+SELECT schema, name,
+       pg_catalog.to_json(pg_catalog.array_agg(column_name ORDER BY referring DESC, column_name)) AS columns,
+       (pg_catalog.array_agg(referring ORDER BY referring DESC, column_name))[1]::int AS referring,
+       (pg_catalog.array_agg(tables ORDER BY referring DESC, column_name))[1]::int AS tables
+  FROM counted WHERE open AND referring >= $3 AND referring * 2 > tables
+ GROUP BY oid, schema, name ORDER BY schema, name LIMIT $4`
+
+export const tenantColumnWithoutRls: AdvisorRule<TenantColumnFact[]> = {
+  id: 'tenant_column_without_rls',
+  category: 'security',
+  cap: RULE_FINDING_CAP,
+  facts: (env) =>
+    rows(
+      env,
+      STATEMENT,
+      [...scopeParams(env), MIN_REFERRING],
+      (r) => ({
+        schema: r.text('schema'),
+        name: r.text('name'),
+        columns: r.jsonArray('columns').map(String),
+        referring: r.int('referring'),
+        tables: r.int('tables'),
       }),
-  }
+      RULE_FINDING_CAP,
+    ),
+  evaluate: (facts) =>
+    facts.map((f) =>
+      finding(
+        tenantColumnWithoutRls,
+        'info',
+        `table ${qualifiedLabel(f.schema, f.name)}`,
+        `Row level security is off, although ${f.referring} of the ${f.tables} managed tables with the same column have a policy that refers to it. Whether this table should have one too is not known: it may be meant for everyone.`,
+        'Look at the columns named in the evidence. If one of them says whose row it is, enable row level security and add a policy on it through a migration; without FORCE ROW LEVEL SECURITY the owner of the table still sees every row. If everyone may see every row, there is nothing to do.',
+        {
+          columns: f.columns
+            .slice(0, COLUMNS_NAMED)
+            .map((c) => displayIdent(clip(c, 63)))
+            .join(', '),
+          columnCount: f.columns.length,
+          tablesWithPolicyOnIt: f.referring,
+          tablesWithIt: f.tables,
+        },
+      ),
+    ),
 }
