@@ -72,6 +72,8 @@ import type {
 } from '@exponetdb/contracts'
 import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
 import {
+  type AccessRead,
+  accessTurns,
   currentSchema,
   DocumentCorrupt,
   databaseAccessView,
@@ -1470,20 +1472,24 @@ export class RegistryUseCases {
    * and policies of the schema (`schema.read`): a caller needs both at the
    * target, so it shows nobody more than the two reads it is made of.
    */
-  async #databaseAccess(caller: CallerLike, ref: string) {
+  async #databaseAccess<T>(
+    caller: CallerLike,
+    ref: string,
+    answer: (target: TargetRecord, read: AccessRead) => Promise<T>,
+  ): Promise<T> {
     await this.#authorizedTarget('database_access.get', caller, ref)
     const target = await this.#authorizedTarget('schema.object.get', caller, ref)
-    return { target, read: await readDatabaseAccess(this.#services().observation, target) }
+    return accessTurns.take(async () =>
+      answer(target, await readDatabaseAccess(this.#services().observation, target)),
+    )
   }
 
   async databaseAccess(caller: CallerLike, ref: string): Promise<DatabaseAccess> {
-    const { target, read } = await this.#databaseAccess(caller, ref)
-    return databaseAccessView(target, read)
+    return this.#databaseAccess(caller, ref, databaseAccessView)
   }
 
   async roleAccess(caller: CallerLike, ref: string, role: string): Promise<RoleAccess> {
-    const { target, read } = await this.#databaseAccess(caller, ref)
-    return roleAccessView(target, read, role)
+    return this.#databaseAccess(caller, ref, (target, read) => roleAccessView(target, read, role))
   }
 
   async relationAccess(
@@ -1491,7 +1497,8 @@ export class RegistryUseCases {
     ref: string,
     qualifiedName: string,
   ): Promise<RelationAccess> {
-    const { target, read } = await this.#databaseAccess(caller, ref)
-    return relationAccessView(target, read, qualifiedName)
+    return this.#databaseAccess(caller, ref, (target, read) =>
+      relationAccessView(target, read, qualifiedName),
+    )
   }
 }

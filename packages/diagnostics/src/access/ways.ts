@@ -43,7 +43,9 @@ export interface ViewWay {
 /** Steps one walk may take: a graph of views made to have more is refused. */
 const STEPS_PER_WALK = 200_000
 /** Tables one walk may gather over all its views. */
-const TABLES_PER_WALK = 5_000_000
+const TABLES_PER_WALK = 2_000_000
+/** Relatives followed for one answer, all tables together: 3000 parents of one child have 9 million. */
+const RELATIVES_PER_ANSWER = 2_000_000
 /** Tables kept from earlier walks before they are worked out again. */
 const TABLES_KEPT = 500_000
 
@@ -89,7 +91,8 @@ export class Ways {
   /** Views whose rows can differ by the role that asks: an invoker view, and what is above one. */
   readonly #asksCaller: Set<string>
   readonly #work: Work
-  readonly #kin = new Kept()
+  readonly #kin = new Map<string, ReadonlySet<string>>()
+  #relatives = 0
   readonly #leads = new Kept()
   /** Relations through which rows of some other table with row security can be read. */
   readonly sensitive: ReadonlySet<string>
@@ -148,8 +151,12 @@ export class Ways {
   kinWithPolicies(rel: RelationFact): ReadonlySet<string> {
     const kin = this.#kin.get(rel.oid)
     if (kin !== undefined) return kin
-    const others = this.#relations(this.#sharing([rel.oid])).filter((r) => r !== rel)
-    return this.#kin.keep(rel.oid, new Set(others.filter(hasPolicies).map((r) => r.oid)))
+    const sharing = this.#relations(this.#sharing([rel.oid]))
+    this.#relatives += sharing.length
+    Work.within(this.#relatives, RELATIVES_PER_ANSWER)
+    const others = new Set(sharing.filter((r) => r !== rel && hasPolicies(r)).map((r) => r.oid))
+    this.#kin.set(rel.oid, others)
+    return others
   }
 
   /** Looks at every step of a read of `start` once, nearest first, and gives way to other work. */

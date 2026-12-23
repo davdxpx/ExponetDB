@@ -90,6 +90,9 @@ function head(target: AnswerFor, { facts, observedAt }: AccessRead) {
     'indirect_changes_not_followed',
     'system_catalogs_not_covered',
   ]
+  if ([...facts.relations.values()].some((r) => r.kind === 'materialized_view')) {
+    limits.push('content_of_copies_not_known')
+  }
   if (facts.excludedSchemas.length > 0) limits.push('schemas_not_covered')
   if (!facts.complete) limits.push('list_incomplete')
   return {

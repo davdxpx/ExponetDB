@@ -49,8 +49,8 @@ The calculation is a pure function over those facts
   back: `owner` is true and `privileges` is what it holds today.
 - A privilege on a table in a schema the role has no USAGE on cannot be used by
   name: `schemaUsage` is false. A role can combine what two roles it may take on
-  hold: it prepares a statement as the one with USAGE and executes it as the one
-  with the privilege. `usableByName` says whether that is so, and the counts of
+  hold: a temporary function with a parsed body (`BEGIN ATOMIC`), created as the
+  one with USAGE, runs as the one with the privilege. `usableByName` says whether that is so, and the counts of
   what is read and changed follow it.
 - **Row security.** It does not hold a superuser, a role with BYPASSRLS, or
   whoever has the rights of the owner unless the table forces it. For everybody
@@ -93,8 +93,9 @@ ones is not judged. For a table, `views`, `parents`, `children`,
   holds back, so each names the other in `leadsPast`. A child with several parents
   makes each parent show rows of the others (`sharesChildren`). The views and
   functions listed for a table include those that read any of these.
-- **Changes** are not followed through a view: who may change rows through one is in
-  its `writers`, and `limits` says that the policies of the table may not apply.
+- **Changes** are not followed through a view, a parent, a partition or a table that
+  shares a child: who may change rows through one is in its `writers`, and `limits`
+  says that the policies of the table may not apply.
 - **SECURITY DEFINER functions** run with the rights of their owner. The answer
   lists the ones whose owner reaches the table, a parent, a partition or a view on
   it, and who holds EXECUTE. Without USAGE on the schema a function cannot be
@@ -112,8 +113,9 @@ reads as "nobody else":
 | `policy_text_not_judged` | whether a policy lets through the right rows; policies are named, never called safe |
 | `code_not_read` | what a function, a trigger or a rewrite rule does with the rights of its owner |
 | `connection_rules_not_read` | whether `pg_hba.conf` lets the role connect |
-| `indirect_changes_not_followed` | a change through a view, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change |
+| `indirect_changes_not_followed` | a change through a view, a parent, a partition or a table that shares a child, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change |
 | `system_catalogs_not_covered` | grants on the tables of PostgreSQL itself (`pg_catalog`, `information_schema`), some of which hold samples of data |
+| `content_of_copies_not_known` | which rows a materialized view still holds, also of tables its query no longer names (only when there is one) |
 | `schemas_not_covered` | anything in the schemas outside the managed ones, ways that lead through them included |
 | `list_incomplete` | the catalog holds more than is read (2000 roles, 20,000 relations and similar caps in `ACCESS_CAPS`) |
 
@@ -125,7 +127,8 @@ A role reads `NOT_FOUND` only when the whole catalog was read. The calculation r
 in the server's process, and whoever may create roles or views in a target decides
 how large its catalog is. So it gives way to other requests every 15 ms, refuses
 with `CATALOG_TOO_LARGE` after 10 s of its own time (`work.ts`), and bounds the
-names an answer spells out and what it keeps in memory. Measured with made-up
+names an answer spells out and what it keeps in memory. Two answers are worked out
+at once, the next eight wait, and more are refused with `RATE_LIMITED` (`turns.ts`). Measured with made-up
 catalogs: 300 roles and 10,000 partitions take 0.5 s, 2,000 roles and 20,000
 tables with an owner each at most 4 s. Catalogs built to blow it up are in
 `packages/diagnostics/test/access-load.test.ts`.

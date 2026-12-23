@@ -1032,6 +1032,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           { kind: 'owns_tables_with_policies', tables: 1 },
         ])
         expect(all.limits).toContain('policy_text_not_judged')
+        expect(all.limits).toContain('content_of_copies_not_known')
         // The ledger's own schema is outside the managed ones and named like any other.
         expect(all.schemasNotCovered).toContain('exponetdb')
       })

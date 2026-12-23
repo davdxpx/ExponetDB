@@ -41,8 +41,10 @@ const LIMIT: Readonly<Record<Database['limits'][number], string>> = {
   code_not_read: 'what functions, triggers and rules do with the rights of their owner',
   connection_rules_not_read: 'whether the server lets a role connect (pg_hba.conf)',
   indirect_changes_not_followed:
-    'changes through a view or a foreign key, or by dropping a table as owner of its schema or database',
+    'changes through a view, a parent, a partition or a foreign key, which the policies of the table may not hold, or by dropping it as owner of its schema or database',
   system_catalogs_not_covered: 'grants on the tables of PostgreSQL itself (pg_catalog)',
+  content_of_copies_not_known:
+    'rows a materialized view still holds of tables its query no longer names',
   schemas_not_covered: 'anything in the schemas outside the managed ones',
   list_incomplete: 'the rest of a catalog too large to read: a role or a way can be missing',
 }
@@ -119,6 +121,11 @@ function which(reach: Reach, r: Reach['rows']): string {
 function rowsInShort(reach: Reach, usable: boolean): string {
   if (!usable) return 'not by name, no USAGE on the schema'
   const { rows: r } = reach
+  const needs = reach.schemaUsage ? '' : '; only with a role that has USAGE'
+  return `${whichInShort(reach, r)}${needs}`
+}
+
+function whichInShort(reach: Reach, r: Reach['rows']): string {
   if (r.state === 'bypassed') return 'every row, past the policies'
   if (r.state === 'not_applicable') return 'no policies of its own'
   if (r.state !== 'policies') return 'every row'

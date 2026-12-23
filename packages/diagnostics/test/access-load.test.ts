@@ -1,6 +1,7 @@
 import { newId } from '@exponetdb/kernel'
 import { describe, expect, it } from 'vitest'
 import type { AccessFacts, RelationFact, RoleFact } from '../src/access/facts.ts'
+import { Turns } from '../src/access/turns.ts'
 import { databaseAccessView, relationAccessView, roleAccessView } from '../src/access/views.ts'
 import { Work } from '../src/access/work.ts'
 
@@ -102,6 +103,18 @@ function ladder(): AccessFacts {
   return facts
 }
 
+/** 3000 parents of one child, all named by one view. */
+function parents(): AccessFacts {
+  const facts = catalog(20, false)
+  const names = Array.from({ length: 3000 }, (_, i) => `t${i}`)
+  for (const [i, name] of names.entries())
+    facts.relations.set(name, relation(name, 'table', id(i % 20)))
+  facts.relations.set('kid', relation('kid', 'table', id(0)))
+  facts.relations.set('all', relation('all', 'view', id(0)))
+  facts.viewReads.set('all', names)
+  return { ...facts, parents: new Map([['kid', names]]) }
+}
+
 /** The outcome, and the longest time nothing else could run. */
 async function measured(run: () => Promise<unknown>) {
   let longest = 0
@@ -127,6 +140,7 @@ describe('a catalog made to blow the calculation up', () => {
   it.each([
     ['a chain of roles', chain],
     ['a ladder of views under many copies', ladder],
+    ['thousands of parents of one child', parents],
   ])('ends and lets other work go on: %s', { timeout: 90_000 }, async (_, make) => {
     const read = { facts: make(), observedAt: '2026-01-01T00:00:00.000Z' }
     const before = process.memoryUsage().heapUsed
@@ -141,5 +155,32 @@ describe('a catalog made to blow the calculation up', () => {
       expect(longest).toBeLessThan(1000)
     }
     expect(process.memoryUsage().heapUsed - before).toBeLessThan(1_000_000_000)
+  })
+})
+
+describe('Turns', () => {
+  it('runs so many at once, lets the next wait and refuses the rest', async () => {
+    const turns = new Turns(1, 1)
+    const order: string[] = []
+    let end = () => {}
+    const first = turns.take(async () => {
+      order.push('first')
+      await new Promise<void>((done) => {
+        end = done
+      })
+      throw new Error('broken')
+    })
+    const second = turns.take(async () => order.push('second'))
+    await expect(turns.take(async () => order.push('third'))).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+      retryAfterSeconds: 10,
+    })
+    expect(order).toEqual(['first'])
+    end()
+    await expect(first).rejects.toThrow('broken')
+    await second
+    // A failed one gives its place back like any other.
+    await turns.take(async () => order.push('fourth'))
+    expect(order).toEqual(['first', 'second', 'fourth'])
   })
 })

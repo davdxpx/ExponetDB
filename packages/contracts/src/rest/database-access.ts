@@ -30,6 +30,7 @@ export const DB_ACCESS_LIMITS = [
   'connection_rules_not_read',
   'indirect_changes_not_followed',
   'system_catalogs_not_covered',
+  'content_of_copies_not_known',
   'schemas_not_covered',
   'list_incomplete',
 ] as const
@@ -37,7 +38,7 @@ export const DB_ACCESS_LIMITS = [
 export const DbAccessLimitSchema = z.enum(DB_ACCESS_LIMITS).meta({
   id: 'DbAccessLimit',
   description:
-    'policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a change through a view, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table, and no row policy of it may apply; system_catalogs_not_covered: grants on the tables of PostgreSQL itself (pg_catalog, information_schema) are not part of the answer; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.',
+    'policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a change through a view, a parent table, a partition or a table that shares a child, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table, and its row policies may not apply; system_catalogs_not_covered: grants on the tables of PostgreSQL itself (pg_catalog, information_schema) are not part of the answer; content_of_copies_not_known: a materialized view keeps the rows it was filled with, also of tables its query no longer names; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.',
 })
 
 export const RELATION_PRIVILEGES = [

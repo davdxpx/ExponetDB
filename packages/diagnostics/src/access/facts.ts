@@ -26,6 +26,8 @@ export const ACCESS_CAPS = {
   links: 50_000,
   functions: 5000,
   defaults: 5000,
+  /** Entries of all access lists together; more is refused, because a list cannot be cut. */
+  grants: 1_000_000,
 } as const
 
 /** An access list: per grantee oid ({@link PUBLIC_OID} for PUBLIC) the privileges it names. */
@@ -250,7 +252,7 @@ function broken(): never {
   throw new DiagnosticsError('INTERNAL')
 }
 
-function aclOf(row: TargetRow, column = 'acl'): Acl {
+function readAcl(row: TargetRow, column = 'acl'): Acl {
   const acl = new Map<string, ReadonlySet<string>>()
   for (const item of row.jsonArray(column)) {
     const [grantee, privileges] = isJsonArray(item) ? item : []
@@ -270,6 +272,13 @@ export async function readAccessFacts(
   work = new Work(),
 ): Promise<AccessFacts> {
   let complete = true
+  let grants = 0
+  const aclOf = (row: TargetRow): Acl => {
+    const acl = readAcl(row)
+    grants += acl.size
+    Work.within(grants, ACCESS_CAPS.grants)
+    return acl
+  }
   /** One entry for each row; an access list can be long, so it gives way in between. */
   const each = async <T>(rows: readonly TargetRow[], read: (row: TargetRow) => T): Promise<T[]> => {
     const list: T[] = []

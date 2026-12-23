@@ -1259,7 +1259,7 @@ export type DbAccessBySwitch = {
   readonly role: string
 }
 
-export type DbAccessLimit = "policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "system_catalogs_not_covered" | "schemas_not_covered" | "list_incomplete"
+export type DbAccessLimit = "policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "system_catalogs_not_covered" | "content_of_copies_not_known" | "schemas_not_covered" | "list_incomplete"
 
 export type DbAccessReach = {
   readonly columnPrivileges: ReadonlyArray<{
