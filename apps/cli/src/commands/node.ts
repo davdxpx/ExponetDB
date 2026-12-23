@@ -276,14 +276,25 @@ function trustOf(token: string) {
   }
 }
 
-function instructions(file: string, expiresAt: string | null): string[] {
+/** What is left to do on the host, up to the running agent. */
+export function enrollmentInstructions(
+  file: string,
+  expiresAt: string | null,
+  jobKeys: readonly { readonly fingerprint: string }[],
+): string[] {
+  // Without --expect-key the helper trusts whatever the agent holds: never leave it out silently.
+  const expected =
+    jobKeys.length === 0 ? ['JOB_KEY_FINGERPRINT'] : jobKeys.map((k) => k.fingerprint)
   return [
     `1. Copy ${file} to the host over a channel you trust (for example scp), into a directory only you can read.${expiresAt === null ? '' : ` It expires at ${expiresAt}.`}`,
     '2. Install the exponetdb-node package and place /etc/exponetdb-node/config.json (see the node runbook).',
     '3. On the host, as yourself (the shell opens the file; the agent user never needs to read it):',
     '     sudo -u exponetdb-node exponetdb-node enroll --config /etc/exponetdb-node/config.json --token-file - < TOKEN_FILE',
     '4. Delete the token file on both machines (shred -u TOKEN_FILE). A lost or expired token needs a new enrollment plan.',
-    '5. Watch the node become active: exponetdb node enrollment status <server>',
+    '5. On the host, give the root helper the same trust and start both units:',
+    `     sudo exponetdb-node-helper trust --agent-state /var/lib/exponetdb-node${expected.map((key) => ` --expect-key ${key}`).join('')}`,
+    '     sudo systemctl enable --now exponetdb-node-helper.socket exponetdb-node.service',
+    '6. Watch the node become active: exponetdb node enrollment status <server>',
   ]
 }
 
@@ -682,7 +693,10 @@ export const nodeCommands: readonly CommandSpec[] = [
               ['Root fingerprint', trust?.rootFingerprint ?? null],
             ],
           },
-          { kind: 'text', lines: instructions(file, value.expiresAt) },
+          {
+            kind: 'text',
+            lines: enrollmentInstructions(file, value.expiresAt, trust?.jobKeyFingerprints ?? []),
+          },
         ],
         next: [`exponetdb node enrollment status ${serverId}`],
       })
@@ -802,7 +816,7 @@ export const nodeCommands: readonly CommandSpec[] = [
               ['Root fingerprint', trust.rootFingerprint],
             ],
           },
-          { kind: 'text', lines: instructions(file, null) },
+          { kind: 'text', lines: enrollmentInstructions(file, null, trust.jobKeyFingerprints) },
         ],
       })
     },
