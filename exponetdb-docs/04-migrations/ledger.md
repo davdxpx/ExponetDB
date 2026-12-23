@@ -221,7 +221,7 @@ mirror's last known `ledger_state_hash` no longer matches.
    transaction, under the target's schema lock, as part of the first operation
    that needs the new version; they are additive only (new nullable columns,
    new tables). A destructive ledger change would be a new ADR.
-5. **Restore**: the restored database brings its own `exponetdb` schema.
+5. **Restore**: a restored target brings its own `exponetdb` schema.
    **[DECIDED]** (verification campaign VC-023, 2026-11-02) A restore that bumps the
    target's `generation` makes the Control Store's mirror (of the earlier
    generation) a divergence, not an empty slate: plans are refused and nothing is
@@ -229,6 +229,9 @@ mirror's last known `ledger_state_hash` no longer matches.
    ledger on purpose, which records a `ledger_reconciled` event. Plans bound to
    the old generation become stale. Nothing bumps the generation today; whoever
    builds the bump starts from this rule.
+   A single database that is brought back beside the original is no target and comes
+   without this schema (proposed,
+   [ADR-0046 §5](../01-architecture/adr/0046-one-database-into-a-new-one.md#5-what-comes-back-and-what-stops-it)).
 
 ## 5. Mirror and reconciliation
 

@@ -76,7 +76,7 @@ describe('scratchResetSql', () => {
 
   it('resolves every name in the system catalog only', () => {
     const sql = scratchResetSql({ ...BASE, includeSchemas: ['public'] })
-    expect(sql).toContain('BEGIN;\n-- ')
+    expect(sql).toContain('BEGIN ISOLATION LEVEL READ COMMITTED;\n-- ')
     expect(sql.indexOf('SET LOCAL search_path = pg_catalog, pg_temp;')).toBeLessThan(
       sql.indexOf('DO $reset$'),
     )

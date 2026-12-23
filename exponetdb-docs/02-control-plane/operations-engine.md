@@ -90,6 +90,7 @@ Initial kinds (owning wave in brackets):
 | `ledger.initialize` (part of `target.register`) | standard / high | 4 |
 | `ledger.reconcile` (adopt the target's ledger as the truth after a restore or a hand change; built by the test campaign fixes, TC-007) | high | 6 |
 | `migration.resume` (continue or clean up an incomplete non-transactional bundle) | high | 6 |
+| `migration.give_up` (end an incomplete non-transactional bundle without completing it: what finished stays, only an INVALID index it left is dropped) | high | 6 |
 | `migration.rebaseline` (legacy import correction) | high | 6 |
 | `drift.accept` (adopt the target's current schema as its baseline; resolves the covered drift findings `accepted`; no DDL) | standard / high | 8 |
 | `operation.force_release` (release a lock domain held by a lost worker) | high | 6 |
@@ -380,11 +381,12 @@ re-runs only its verification. Kinds: `migration.apply` and
 `migration.baseline` and `migration.verify`, whose retry re-runs the whole
 read-only run ([`verification.md`](../04-migrations/verification.md#retrying-verification)),
 and since 2026-12-22 `backup.run`: the finished run is observed and looked up
-in the engine's list again, no second backup starts.
+in the engine's list again, no second backup starts. Since 2026-12-23 also
+`migration.give_up`, whose verification only reads the target.
 **[DECIDED]** (test campaign TC-005, MIG-01; [OD-58](../00-product/open-decisions.md#od-58-how-an-operation-in-needs_attention-is-closed))
 An operation in `needs_attention` is closed by the recovery plan that names
-it. `migration.resume` names the operation that ran last for the bundle (its
-binding already holds it); `migration.verify` names the operation in
+it. `migration.resume` and `migration.give_up` name the operation that ran last
+for the bundle (their binding already holds it); `migration.verify` names the operation in
 `needs_attention` that holds the target's schema domain and concerns the
 migration, in the plan's content (`supersedes`), so the person who accepts
 the plan sees which operation it closes. When the recovery starts, in the
@@ -468,7 +470,7 @@ it already runs finishes.
 wait of migrations shortened on 2026-12-22) An
 operation in `needs_attention` whose apply outcome is `unknown` is claimed
 again five minutes after it last changed, a `migration.apply`,
-`migration.resume` or `migration.baseline` after 30 seconds (one read of the
+`migration.resume`, `migration.give_up` or `migration.baseline` after 30 seconds (one read of the
 target's ledger settles them, after a wait of at most two minutes for the
 schema lock of an old session; a look that asks a node can hold the worker
 longer when the node does not answer). Its kind's read-only
@@ -627,9 +629,19 @@ are specified in [`../07-node-agent/protocol.md`](../07-node-agent/protocol.md).
 3. **Idempotency keys** (other REST mutations: registry writes, access
    management, plan creation). Header `Idempotency-Key` (1 to 255 visible ASCII
    characters). Stored per principal for 24 h with a hash of the request. Same
-   key, same request hash: the stored response is replayed. Same key, different
+   key, same request hash: the first answer is replayed (a plan: see below). Same key, different
    hash: `IDEMPOTENCY_KEY_REUSED`. MCP tools that create plans accept an optional
    `idempotencyKey` argument with the same semantics.
+   **[DECIDED]** (2026-12-23) A repeated **plan** request answers with the
+   same plan **as it is now**: withdrawn, applied or expired since, it says
+   so; a new plan needs a new key. For a plan that was accepted, the MCP
+   answer names its operation; over REST `GET /plans/{id}` does. The caller's
+   right to plan is checked again first. The key's record needs only the plan's id, so a plan of any size can
+   be repeated (a record holds at most 64 KiB, and a plan of many statements
+   is larger). A plan of at most 32 KiB is stored whole all the same: the
+   builds before this change answer from the stored response, so after a
+   rollback only repeats of larger plans fail there. An emergency stop
+   (`revoke-all`) stores the number of revoked grants, never the list.
    **[DECIDED]** (maturation round 2, UXT-5 N7, 2026-12-06) A refusal binds
    no key: a request that fails rolls the key back with its transaction, and
    a plan that is created but **denied** (`decision: deny`, `PLAN_DENIED`)
@@ -1294,9 +1306,9 @@ call the application use cases that REST calls.
   waiting alone does not end the queue (`resolution` is `ask_human`). Behind
   `actor: operator` a worker finds the outcome out by itself, and since
   2026-12-22 `resolution` is `wait`. That includes a `migration.apply`,
-  `migration.resume` or `migration.baseline` in `needs_attention` with an
+  `migration.resume`, `migration.give_up` or `migration.baseline` in `needs_attention` with an
   unknown outcome (§4.2), except one that stopped half-way outside a
-  transaction, which needs a person (`migration.resume`). The blocking
+  transaction, which needs a person (`migration.resume` or `migration.give_up`). The blocking
   operation holds the same domain (the same target), whose id `waitingFor`
   already names; its state adds no subject the caller cannot see.
 - `resolution` (the `Resolution` of [`error-model.md` §3.1](./error-model.md)):

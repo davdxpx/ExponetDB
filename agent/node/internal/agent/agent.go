@@ -19,10 +19,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentlog"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/clock"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/enroll"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/fsutil"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/journal"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/nodecrypto"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/protocol"
@@ -54,11 +56,15 @@ type Options struct {
 	// Inventory reports the local PostgreSQL instances for hello (Phase 5);
 	// nil reports none.
 	Inventory func() []protocol.LocalCluster
+	// Services reports the state of the mapped PostgreSQL instances for every
+	// heartbeat; nil reports none.
+	Services func(ctx context.Context) []protocol.HeartbeatRequestCluster
 	// Test settings; zero values are the protocol's.
 	ClaimWait         int
 	HeartbeatInterval time.Duration
 	ProgressInterval  time.Duration
 	StartDeadline     time.Duration
+	MendInterval      time.Duration
 	// RunLimit overrides every capability's run limit (tests only).
 	RunLimit time.Duration
 	// Dial overrides the gateway URL of the state (tests only).
@@ -89,6 +95,14 @@ type Agent struct {
 	// lastCompaction survives sessions, so a forced reconnect does not
 	// compact again (compaction is daily).
 	lastCompaction time.Time
+	// triedMend is when mend last tried, or saw the failure first (only the
+	// session's loop uses it).
+	triedMend time.Time
+	// renewedAt and renewWait space the renewals (only the session's loop
+	// uses them): how long after the last try the next one is allowed.
+	renewedAt   time.Time
+	renewFailed bool
+	renewWait   time.Duration
 
 	mu     sync.Mutex
 	st     *state.State
@@ -107,9 +121,12 @@ type Agent struct {
 	unclassified error
 	// acked are statements this process does not send again: the gateway
 	// acknowledged them but the delivery could not be journaled (kept; the
-	// next start sends the same bytes and the gateway answers duplicate), or
+	// next mend or start sends the same bytes and the gateway answers duplicate), or
 	// they no longer match their journaled digest (never sent).
 	acked map[string]bool
+	// unsettled: a job's statement or its record could not be stored, so the
+	// job waits for mend.
+	unsettled bool
 	// uncertain are jobs whose accepted record's write failed after it
 	// began: the record may be on disk, so the job counts as known and
 	// nothing unstored is ever sent for it (correction review, round 4).
@@ -133,6 +150,9 @@ func New(o Options) (*Agent, error) {
 	}
 	if o.StartDeadline == 0 {
 		o.StartDeadline = 60 * time.Second
+	}
+	if o.MendInterval == 0 {
+		o.MendInterval = time.Minute
 	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
@@ -277,6 +297,82 @@ func (a *Agent) breakJournal(err error) {
 	a.note(err)
 }
 
+// roomToMend is what the state directory must take before the agent accepts
+// jobs again after a failed write: a statement (maxCompletion) and the
+// records of some jobs.
+const roomToMend = 2 * maxCompletion
+
+// leaveUnsettled notes that a job waits because of err: no other job runs
+// until mend settled it. A full journal compacts first.
+func (a *Agent) leaveUnsettled(err error) {
+	a.compactWhenFull(err)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.unsettled = true
+}
+
+// compactWhenFull lets a full journal compact at the next turn, at most
+// hourly, instead of waiting for the daily compaction.
+func (a *Agent) compactWhenFull(err error) {
+	if errors.Is(err, journal.ErrFull) && a.now().Sub(a.lastCompaction) > time.Hour {
+		a.lastCompaction = time.Time{}
+	}
+}
+
+// waitsForMend: a statement or its record could not be stored, and no try to
+// mend that succeeded since; no job runs meanwhile.
+func (a *Agent) waitsForMend() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.unsettled
+}
+
+// mend does between two jobs, at most once per MendInterval, what a restart
+// would do after a failed write (a full disk): it opens the journal and the
+// nonce cache again and settles the jobs that were left open, never running
+// one (recover). It waits until the state directory takes writes again. An
+// integrity failure is never mended here.
+func (a *Agent) mend() {
+	if a.brokenErr() != nil {
+		return
+	}
+	switch {
+	case a.journal.Err() == nil && a.nonces.Err() == nil && !a.waitsForMend():
+		a.triedMend = time.Time{}
+		return
+	case a.triedMend.IsZero():
+		// The first try comes one interval after the failure.
+		a.triedMend = time.Now()
+		return
+	case time.Since(a.triedMend) < a.o.MendInterval:
+		return
+	}
+	a.triedMend = time.Now()
+	if err := fsutil.HasRoom(a.o.Store.Path(state.JournalDir), roomToMend); err != nil {
+		a.log.Warn("the state directory still refuses writes; jobs wait", "error", err.Error())
+		return
+	}
+	for _, reopen := range []func() error{a.journal.Reopen, a.nonces.Reopen} {
+		if err := reopen(); errors.Is(err, journal.ErrCorrupt) {
+			a.breakJournal(err)
+			return
+		} else if err != nil {
+			a.note(err)
+			a.log.Warn("the journal could not be opened again; tried again later", "error", err.Error())
+			return
+		}
+	}
+	a.mu.Lock()
+	// The journal says now what became of these jobs; an acknowledged
+	// statement is sent once more and answered as a duplicate.
+	a.unsettled, a.uncertain, a.acked = false, nil, map[string]bool{}
+	a.mu.Unlock()
+	a.recover()
+	if a.brokenErr() == nil && a.journal.Err() == nil && !a.waitsForMend() {
+		a.log.Info("writing works again; jobs are accepted")
+	}
+}
+
 func (a *Agent) lastErrors() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -305,7 +401,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		if err != nil {
 			a.note(err)
-			a.log.Warn("session ended", "error", err.Error())
+			a.log.Warn(agentlog.SessionEnded, "error", err.Error())
 		}
 		if time.Since(started) > time.Minute {
 			backoff = time.Second
@@ -321,6 +417,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	return nil
 }
 
+// firstHeartbeatWait is how long the end of a session waits for its first
+// heartbeat.
+const firstHeartbeatWait = 5 * time.Second
+
 func (a *Agent) session(ctx context.Context) error {
 	if a.takeRedial() {
 		if err := a.connect(); err != nil {
@@ -330,10 +430,25 @@ func (a *Agent) session(ctx context.Context) error {
 	if err := a.hello(ctx); err != nil {
 		return err
 	}
+	// The setup of a host waits for this line (internal/hostsetup).
+	a.log.Info(agentlog.Connected)
 	a.deliverBuffered(ctx)
 	sctx, stop := context.WithCancel(ctx)
-	defer stop()
-	go a.heartbeats(sctx)
+	// The first heartbeat is let through before the session ends: a claim that
+	// is refused at once, as for a node that is not bound yet, must not cut it
+	// off. A node without a heartbeat reads offline. The wait has a limit of its
+	// own: the heartbeat reads the mounts first, and one that hangs never
+	// answers. The gateway has just answered the claim, so it needs no longer.
+	first := make(chan struct{})
+	defer func() {
+		select {
+		case <-first:
+		case <-time.After(firstHeartbeatWait):
+		case <-ctx.Done():
+		}
+		stop()
+	}()
+	go a.heartbeats(sctx, first)
 	for sctx.Err() == nil {
 		if err := a.maybeRenew(sctx); err != nil {
 			return err
@@ -342,6 +457,7 @@ func (a *Agent) session(ctx context.Context) error {
 			a.compact()
 			a.lastCompaction = now
 		}
+		a.mend()
 		envelope, err := a.claim(sctx)
 		if err != nil {
 			return err
@@ -456,6 +572,24 @@ func (a *Agent) observeServerTime(s string) {
 	}
 }
 
+const (
+	// renewedRest follows a renewal: a new certificate that is due at once
+	// means a wrong clock on one side, and renewing again would not help.
+	renewedRest = time.Hour
+	// renewRetryFirst and renewRetryMax space the tries after a failure.
+	renewRetryFirst = time.Minute
+	renewRetryMax   = 10 * time.Minute
+)
+
+// renewalRest is renewedRest, or less when the new certificate has little time
+// left: one issued by a gateway whose clock was behind must be replaced in time.
+func renewalRest(left time.Duration) time.Duration {
+	return max(renewRetryFirst, min(renewedRest, left/3))
+}
+
+// maybeRenew renews the certificate when it is due or the gateway asks.
+// Every renewal is a write and an audit event on the control plane, so a
+// host whose clock runs days ahead must not renew at every turn.
 func (a *Agent) maybeRenew(ctx context.Context) error {
 	a.mu.Lock()
 	id, st, asked := a.id, a.st, a.renew
@@ -464,18 +598,40 @@ func (a *Agent) maybeRenew(ctx context.Context) error {
 	if err != nil || (!due && !asked) {
 		return err
 	}
+	// The host's monotonic time, never its clock.
+	if !a.renewedAt.IsZero() && time.Since(a.renewedAt) < a.renewWait {
+		if !a.renewFailed {
+			// Asked before the gateway saw the new certificate; it asks again.
+			a.mu.Lock()
+			a.renew = false
+			a.mu.Unlock()
+		}
+		return nil
+	}
+	// A failure until everything is done, so no way out of here goes unspaced.
+	if a.renewFailed {
+		a.renewWait = min(a.renewWait*2, renewRetryMax)
+	} else {
+		a.renewFailed, a.renewWait = true, renewRetryFirst
+	}
+	a.renewedAt = time.Now()
 	next, err := enroll.Renew(ctx, a.conn(), st, id, a.now(), nil)
 	if err != nil {
 		a.note(err)
-		return nil // retried at the next turn; the node turns degraded on the control plane if it keeps failing
-	}
-	if err := a.o.Store.SaveIdentity(next); err != nil {
-		return err
+		return nil // retried after renewWait; the node turns degraded on the control plane if it keeps failing
 	}
 	cert, err := enroll.TLSCertificate(next)
 	if err != nil {
-		return err
+		a.note(err)
+		return nil
 	}
+	// Not stored, not used: the gateway accepts the replaced certificate until
+	// the new one is presented, so the session and its jobs go on with it.
+	if err := a.o.Store.SaveIdentity(next); err != nil {
+		a.note(err)
+		return nil
+	}
+	a.renewFailed, a.renewWait = false, renewalRest(cert.Leaf.NotAfter.Sub(a.now()))
 	a.mu.Lock()
 	a.id, a.renew = next, false
 	a.mu.Unlock()
@@ -484,23 +640,41 @@ func (a *Agent) maybeRenew(ctx context.Context) error {
 	return nil
 }
 
-func (a *Agent) heartbeats(ctx context.Context) {
+// heartbeats sends one at once, without waiting for any PostgreSQL, the next as
+// soon as the instances were looked at, and then one per interval. It closes
+// first when the first one was answered or given up.
+func (a *Agent) heartbeats(ctx context.Context, first chan<- struct{}) {
 	t := time.NewTicker(a.o.HeartbeatInterval)
 	defer t.Stop()
-	for {
-		if err := a.heartbeat(ctx); err != nil && ctx.Err() == nil {
+	beat := func(wait bool) {
+		if err := a.heartbeat(ctx, wait); err != nil && ctx.Err() == nil {
 			a.note(err)
 		}
+	}
+	beat(false)
+	close(first)
+	for ctx.Err() == nil {
+		beat(true)
 		select {
 		case <-ctx.Done():
-			return
 		case <-t.C:
 		}
 	}
 }
 
-func (a *Agent) heartbeat(ctx context.Context) error {
+// heartbeat sends one; without wait it says "unknown" of every instance whose
+// look is not over at once.
+func (a *Agent) heartbeat(ctx context.Context, wait bool) error {
 	st := a.currentState()
+	clusters := []protocol.HeartbeatRequestCluster{}
+	if a.o.Services != nil {
+		look, stop := context.WithCancel(ctx)
+		if !wait {
+			stop()
+		}
+		clusters = a.o.Services(look)
+		stop()
+	}
 	mounts := []string{"/", a.o.Config.StateDirectory}
 	for _, in := range a.o.Config.Instances {
 		mounts = append(mounts, in.DataDirectory)
@@ -521,7 +695,7 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 	errs := a.lastErrors()
 	var resp protocol.HeartbeatResponse
 	if err := a.conn().Post(ctx, transport.EndpointHeartbeat, "HeartbeatRequest", protocol.HeartbeatRequest{
-		NodeID: st.NodeID, SentAt: stamp(a.now()), Host: host, Clusters: []protocol.HeartbeatRequestCluster{},
+		NodeID: st.NodeID, SentAt: stamp(a.now()), Host: host, Clusters: clusters,
 		NodeCertificateExpiresAt: expires, ClockSkewMs: skew, InFlightJobs: inFlight,
 		Agent: protocol.HeartbeatRequestAgent{QueueSize: 0, BufferedResults: int64(a.buffer.Len()), LastErrors: errs},
 	}, "HeartbeatResponse", &resp, transport.MaxHeartbeatBytes); err != nil {
@@ -692,7 +866,7 @@ func (a *Agent) handle(ctx context.Context, envelope canon.Object) {
 // (rejected with reason) is stored and journaled, then the abandoned record.
 // When that cannot be done the job stays open (never executed) and the next
 // start settles it. The job is journaled, so nothing unstored is ever sent
-// for it: that would be a second statement once the next start gives the
+// for it: that would be a second statement once mend or the next start gives the
 // job its stored one (correction review, round 2).
 func (a *Agent) unstarted(ctx context.Context, job *verify.Job, reason string) {
 	data, _, err := a.build(job.JobID, job.ArgsHash, "rejected", reason, nil, nil, nil)
@@ -707,13 +881,18 @@ func (a *Agent) unstarted(ctx context.Context, job *verify.Job, reason string) {
 }
 
 func (a *Agent) execute(ctx context.Context, job *verify.Job) {
+	if a.waitsForMend() {
+		// A job that ran now could perhaps not state its outcome.
+		a.deliveryRejection(ctx, job.JobID, job.ArgsHash, verify.JournalCorrupt)
+		return
+	}
 	if err := a.journal.Accept(journal.Accepted{
 		JobID: job.JobID, OperationID: job.OperationID, Capability: job.Capability, ArgsHash: job.ArgsHash,
 		Nonce: job.Nonce, IssuedAt: stamp(job.IssuedAt), ExpiresAt: stamp(job.ExpiresAt),
 	}); err != nil {
 		a.note(err)
 		if errors.Is(err, journal.ErrUncertain) {
-			// The accepted record may be on disk: the next start may know the
+			// The accepted record may be on disk: mend or the next start may know the
 			// job and give it its one statement, so nothing is sent now, nor
 			// for a re-delivery (correction review, rounds 3 and 4). It never
 			// ran.
@@ -723,15 +902,13 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 				a.uncertain = map[string]bool{}
 			}
 			a.uncertain[job.JobID] = true
+			a.unsettled = true
 			a.mu.Unlock()
 			return
 		}
 		// Not journaled (a full or already broken journal): this delivery is
-		// answered, never the job. A full journal compacts at the next turn,
-		// at most hourly, instead of waiting for the daily compaction.
-		if errors.Is(err, journal.ErrFull) && a.now().Sub(a.lastCompaction) > time.Hour {
-			a.lastCompaction = time.Time{}
-		}
+		// answered, never the job.
+		a.compactWhenFull(err)
 		a.deliveryRejection(ctx, job.JobID, job.ArgsHash, verify.JournalCorrupt)
 		return
 	}
@@ -755,7 +932,7 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 	if err := a.journal.Start(job.JobID); err != nil {
 		// The journal cannot record the start, so nothing runs. The job is
 		// journaled as accepted: its one statement (a rejection) is stored
-		// before anything is sent, and the next start settles it from those
+		// before anything is sent, and mend or the next start settles it from those
 		// bytes, never signing a second one (correction review of F7).
 		a.note(err)
 		a.unstarted(ctx, job, verify.JournalCorrupt)
@@ -820,7 +997,7 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 	}
 	// The statement is stored and journaled (stated) before the completion
 	// is: a crash or a failed write in between leaves a started job with its
-	// statement, which the next start completes from exactly that statement
+	// statement, which mend or the next start completes from exactly that statement
 	// and delivers (never interrupted, never signed again). Until then the
 	// job stays in flight.
 	data, stated, err := a.build(job.JobID, job.ArgsHash, outcome, "", result, run.Steps(), excerpt)

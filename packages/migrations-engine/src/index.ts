@@ -31,6 +31,7 @@ export {
   type StepResult,
   statementsOf,
 } from './executor.ts'
+export { MigrationGiveUpKind, planMigrationGiveUp } from './give-up.ts'
 export {
   type AppliedRef,
   compareSource,

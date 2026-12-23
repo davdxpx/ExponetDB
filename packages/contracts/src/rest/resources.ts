@@ -1090,6 +1090,13 @@ export const LedgerEntrySchema = LedgerEntryCoreSchema.extend({
   }),
 }).meta({ id: 'LedgerEntry' })
 
+const GivenUpSchema = z
+  .object({ at: TimestampSchema, operationId: OperationIdSchema.nullable() })
+  .meta({
+    description:
+      'It stopped part-way here and was given up: not applied, what had finished stays. It can be planned again (from its first statement); revised or discarded only if no other target has it applied.',
+  })
+
 const MigrationStatusCoreSchema = z.object({
   targetId: TargetIdSchema,
   ledgerStateHash: LedgerStateHashSchema.nullable(),
@@ -1104,12 +1111,13 @@ const MigrationStatusCoreSchema = z.object({
         description:
           'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
       }),
+      givenUp: GivenUpSchema.optional(),
     }),
   ),
   mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
   incompleteNontransactional: z.array(MigrationIdSchema).optional().meta({
     description:
-      'Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.',
+      'Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.',
   }),
   source: ObservationSourceSchema,
   observedAt: TimestampSchema,
@@ -1138,12 +1146,13 @@ export const MigrationStatusSchema = z
           description:
             'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
         }),
+        givenUp: GivenUpSchema.optional(),
       }),
     ),
     mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
     incompleteNontransactional: z.array(MigrationIdSchema).optional().meta({
       description:
-        'Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.',
+        'Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.',
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,
@@ -1778,9 +1787,9 @@ export const LockGraphSchema = z
     waits: z.array(
       z.object({
         waitingPid: z.int().min(1),
-        blockingPids: z.array(z.int().min(0).describe('0: a prepared transaction.')).min(1),
+        blockingPids: z.array(z.int().min(0).describe('0: prepared transaction.')).min(1),
         lockMode: z.string().max(64),
-        relation: name(127, 'Relation name.').nullable(),
+        relation: name(127, 'Relation.').nullable(),
         waitingSince: TimestampSchema.nullable(),
         exponetdbOperationId: OperationIdSchema.nullable(),
       }),
@@ -3136,6 +3145,10 @@ export const InstallationHealthSchema = z
     observedAt: TimestampSchema.optional().meta({
       description: 'Wave 8, additive: when the server read these signals.',
     }),
+    accountsLeftBehind: z.int().min(0).optional().meta({
+      description:
+        'Active service accounts whose responsible person is no longer active, or with a live key or grant of a person who left that nobody decided to keep (additive). They keep working until a person decides; the state above does not include them.',
+    }),
   })
   .meta({
     id: 'InstallationHealth',
@@ -3327,10 +3340,32 @@ export const AuditChainSchema = z
       runsIn: z.literal('worker'),
       resultPersisted: z.literal(false).meta({
         description:
-          'A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below.',
+          'A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below and the breaks that stand.',
       }),
       incremental: AuditChainRunSchema.nullable(),
       full: AuditChainRunSchema.nullable(),
+      standingBreaks: z
+        .array(
+          z.object({
+            scope: openEnum(['chain', 'copies'], 'The stored chain, or its exported copies.'),
+            foundBy: openEnum(['incremental', 'full'], 'The worker check that found it.'),
+            reason: ReasonCodeSchema,
+            seq: z.int().nonnegative().nullable().meta({
+              description:
+                'The sequence of the event or the exported copy; null when it is not known.',
+            }),
+            foundAt: TimestampSchema,
+            confirmedAt: TimestampSchema.meta({
+              description: 'The last check that found it again.',
+            }),
+          }),
+        )
+        .max(16)
+        .optional()
+        .meta({
+          description:
+            'Breaks a worker check found, oldest first, kept until a full check has looked at the place and found it whole. A later run that fails for another reason, or passes without covering the place, does not remove it.',
+        }),
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,

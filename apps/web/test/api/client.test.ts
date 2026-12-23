@@ -140,19 +140,6 @@ describe('the API client', () => {
     expect(h.sent).toHaveLength(1)
   })
 
-  it('sends once more a request whose CSRF token was rotated under it, and only once', async () => {
-    const h = harness((_, n) => {
-      if (n === 1) {
-        h.setCookies('__Host-exdb_csrf=rotated')
-        return json(401, { code: 'SESSION_EXPIRED', message: 'Sign in again.' })
-      }
-      return json(200, { ok: true })
-    })
-    expect(await h.client.operation('getMe')).toEqual({ ok: true })
-    expect(h.sent.map((s) => header(s.init, CSRF_HEADER))).toEqual(['first_token', 'rotated'])
-    expect(h.gone).not.toHaveBeenCalled()
-  })
-
   it('does not loop when the retried request expires as well', async () => {
     let n = 0
     const h = harness(() => {
@@ -163,5 +150,194 @@ describe('the API client', () => {
     await expect(h.client.operation('getMe')).rejects.toMatchObject({ code: 'SESSION_EXPIRED' })
     expect(h.sent).toHaveLength(2)
     expect(h.gone).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a request is sent again only for the same person', () => {
+  const ME = '/api/v1/me'
+  const expired = () => json(401, { code: 'SESSION_EXPIRED', message: 'Sign in again.' })
+
+  /** A browser in which `person` is signed in with `token`; `answer` is every other request's. */
+  function browser(answer: (n: number) => Response | Promise<Response>) {
+    const state = { person: 'idn_a', token: 'token_a', meFails: false }
+    const sent: string[] = []
+    let others = 0
+    const left: string[] = []
+    const gone = vi.fn()
+    const client = new ApiClient({
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        const path = String(url)
+        sent.push(`${init?.method} ${path} ${header(init ?? {}, CSRF_HEADER)}`)
+        if (path !== ME) return answer(++others)
+        if (state.meFails) throw new TypeError('Failed to fetch')
+        return json(200, { identity: { id: state.person } })
+      }) as unknown as typeof fetch,
+      cookies: () => `__Host-exdb_csrf=${state.token}`,
+      onSessionGone: gone,
+      onPersonChanged: (person) => left.push(person),
+    })
+    const signIn = (person: string, token: string) => Object.assign(state, { person, token })
+    return { client, sent, state, signIn, gone, left }
+  }
+  const apply = (client: ApiClient) =>
+    client.operation('applyPlan', { params: { planId: 'pln_1' }, body: {} })
+  const APPLY = 'POST /api/v1/plans/pln_1/apply'
+
+  it('does not send it when another person signed in meanwhile, and leaves the page', async () => {
+    const b = browser((n) => {
+      if (n > 1) return json(202, { id: 'op_1' })
+      b.signIn('idn_b', 'token_b')
+      return expired()
+    })
+    await b.client.operation('getMe')
+    await expect(apply(b.client)).rejects.toMatchObject({ code: 'SESSION_EXPIRED' })
+    expect(b.sent).toEqual([`GET ${ME} token_a`, `${APPLY} token_a`, `GET ${ME} token_b`])
+    expect(b.left).toEqual(['idn_a'])
+    // Nothing leaves the page afterwards, not even a question who is signed in.
+    await expect(apply(b.client)).rejects.toMatchObject({ code: 'SESSION_EXPIRED' })
+    await expect(b.client.operation('getMe')).rejects.toMatchObject({ code: 'SESSION_EXPIRED' })
+    expect(b.sent).toHaveLength(3)
+    expect(b.left).toHaveLength(1)
+  })
+
+  it('sends it once more after the same person proved who they are', async () => {
+    const b = browser((n) => {
+      if (n > 1) return json(202, { id: 'op_1' })
+      b.signIn('idn_a', 'token_a2')
+      return expired()
+    })
+    await b.client.operation('getMe')
+    expect(await apply(b.client)).toEqual({ id: 'op_1' })
+    expect(b.sent.slice(1)).toEqual([`${APPLY} token_a`, `GET ${ME} token_a2`, `${APPLY} token_a2`])
+    expect(b.gone).not.toHaveBeenCalled()
+    expect(b.left).toEqual([])
+  })
+
+  it('sends the question who is signed in once more when the token rotated under it', async () => {
+    const h = harness((_, n) => {
+      if (n > 1) return json(200, { identity: { id: 'idn_a' } })
+      h.setCookies('__Host-exdb_csrf=rotated')
+      return expired()
+    })
+    expect(await h.client.operation('getMe')).toEqual({ identity: { id: 'idn_a' } })
+    expect(h.sent.map((s) => header(s.init, CSRF_HEADER))).toEqual(['first_token', 'rotated'])
+    expect(h.gone).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a read', 404, 'NOT_FOUND', 'listTargets'],
+    ['a change', 403, 'CSRF_FAILED', 'applyPlan'],
+  ] as const)(
+    'leaves when %s was refused after another person signed in',
+    async (_, status, code, id) => {
+      const b = browser(() => {
+        b.signIn('idn_b', 'token_b')
+        return json(status, { code, message: 'Refused.' })
+      })
+      await b.client.operation('getMe')
+      const call = id === 'applyPlan' ? apply(b.client) : b.client.operation(id)
+      await expect(call).rejects.toMatchObject({ code: 'SESSION_EXPIRED' })
+      expect(b.left).toEqual(['idn_a'])
+      expect(b.gone).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps the refusal when the page cannot learn who is signed in', async () => {
+    const b = browser(() => {
+      b.signIn('idn_a', 'token_a2')
+      b.state.meFails = true
+      return json(403, { code: 'CSRF_FAILED', message: 'Refused.' })
+    })
+    await b.client.operation('getMe')
+    await expect(apply(b.client)).rejects.toMatchObject({ code: 'CSRF_FAILED' })
+  })
+
+  it('leaves for the other person, not for sign-in, when they signed in during the second try', async () => {
+    const b = browser((n) => {
+      b.signIn(n === 1 ? 'idn_a' : 'idn_b', `token_${n}`)
+      return expired()
+    })
+    await b.client.operation('getMe')
+    await expect(apply(b.client)).rejects.toMatchObject({ code: 'SESSION_EXPIRED' })
+    expect(b.sent.filter((line) => line.startsWith(APPLY))).toHaveLength(2)
+    expect(b.left).toEqual(['idn_a'])
+    expect(b.gone).not.toHaveBeenCalled()
+  })
+
+  it('leaves once when two answers name the other person', async () => {
+    const b = browser(() => json(200, {}))
+    await b.client.operation('getMe')
+    b.signIn('idn_b', 'token_b')
+    await Promise.allSettled([b.client.checkPerson(), b.client.operation('getMe')])
+    expect(b.left).toEqual(['idn_a'])
+    expect(b.client.ended).toBe(true)
+  })
+
+  it('does not send it when the page cannot learn who is signed in', async () => {
+    const b = browser(() => {
+      b.signIn('idn_a', 'token_a2')
+      b.state.meFails = true
+      return expired()
+    })
+    await b.client.operation('getMe')
+    await expect(apply(b.client)).rejects.toMatchObject({ code: 'NETWORK' })
+    expect(b.sent.filter((line) => line.startsWith(APPLY))).toHaveLength(1)
+    expect(b.left).toEqual([])
+  })
+
+  it('does not send it when the page never knew its person', async () => {
+    const b = browser(() => {
+      b.signIn('idn_a', 'token_a2')
+      return expired()
+    })
+    await expect(apply(b.client)).rejects.toMatchObject({ code: 'SESSION_EXPIRED' })
+    expect(b.sent).toEqual([`${APPLY} token_a`])
+    expect(b.gone).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends no new request of the page either once another person is signed in', async () => {
+    const b = browser(() => json(202, { id: 'op_1' }))
+    await b.client.operation('getMe')
+    b.signIn('idn_b', 'token_b')
+    await expect(apply(b.client)).rejects.toMatchObject({ code: 'SESSION_EXPIRED' })
+    expect(b.sent).toEqual([`GET ${ME} token_a`, `GET ${ME} token_b`])
+    expect(b.left).toEqual(['idn_a'])
+  })
+
+  it('shows no answer that arrived after another person signed in', async () => {
+    const b = browser(() => {
+      b.signIn('idn_b', 'token_b')
+      return json(200, { items: ['x'], nextCursor: null })
+    })
+    await b.client.operation('getMe')
+    await expect(b.client.operation('listTargets')).rejects.toMatchObject({
+      code: 'SESSION_EXPIRED',
+    })
+    expect(b.left).toEqual(['idn_a'])
+  })
+
+  it('asks once for several requests that wait, and again for each new token', async () => {
+    const b = browser(() => json(200, { items: [], nextCursor: null }))
+    await b.client.operation('getMe')
+    b.signIn('idn_a', 'token_a2')
+    await Promise.all([b.client.operation('listTargets'), b.client.operation('listNodes')])
+    expect(b.sent.filter((line) => line.includes(ME))).toHaveLength(2)
+    b.signIn('idn_a', 'token_a3')
+    await b.client.operation('listTargets')
+    expect(b.sent.filter((line) => line.includes(ME))).toHaveLength(3)
+  })
+
+  it('notices another person when the page comes back into view', async () => {
+    const b = browser(() => json(200, {}))
+    await b.client.operation('getMe')
+    await b.client.checkPerson()
+    expect(b.sent).toHaveLength(1)
+    b.state.meFails = true
+    b.signIn('idn_b', 'token_b')
+    await b.client.checkPerson()
+    expect(b.left).toEqual([])
+    b.state.meFails = false
+    await b.client.checkPerson()
+    expect(b.left).toEqual(['idn_a'])
   })
 })

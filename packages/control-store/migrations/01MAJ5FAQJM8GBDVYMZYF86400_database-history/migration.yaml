@@ -1,5 +1,5 @@
 schema: exponetdb.migration/v1
-id: 01MAGQGQJSWR2F9KKC4CTSXXH2
+id: 01MAJ5FAQJM8GBDVYMZYF86400
 name: database-history
 description: |
   What happens inside a managed target over time (performance.md §7).

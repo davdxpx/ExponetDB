@@ -40,7 +40,12 @@ export const TAG = `tag${String.fromCodePoint(0xe0041, 0xe0042)}`
 export type Permission = ResponseOf<'getMe'>['effectivePermissions'][number]['permission']
 export type Me = ResponseOf<'getMe'>
 
-export function meWith(permissions: readonly Permission[]): Me {
+type Scopes = Me['effectivePermissions'][number]['scopes']
+
+export function meWith(
+  permissions: readonly Permission[],
+  scopes: Scopes = [{ kind: 'global' }],
+): Me {
   return {
     identity: {
       activatedAt: T0,
@@ -69,7 +74,7 @@ export function meWith(permissions: readonly Permission[]): Me {
     bindings: [],
     effectivePermissions: permissions.map((permission) => ({
       permission,
-      scopes: [{ kind: 'global' as const }],
+      scopes,
     })),
   }
 }
@@ -104,6 +109,8 @@ export const problem = (status: number, code: string, message = `${code} happene
   json(status, { code, message })
 
 export class World {
+  /** Where the person holds their permissions: everywhere unless a test says otherwise. */
+  scopes: Scopes = [{ kind: 'global' }]
   permissions: Permission[] = [
     'access.read',
     'access.manage',
@@ -154,7 +161,7 @@ export class World {
       headers,
     }
     this.requests.push(recorded)
-    if (url.pathname === '/api/v1/me') return json(200, meWith(this.permissions))
+    if (url.pathname === '/api/v1/me') return json(200, meWith(this.permissions, this.scopes))
     if (url.pathname === '/auth/reauth/totp') {
       if ((body as { code?: string } | undefined)?.code !== '123456') {
         return problem(400, 'REAUTH_FAILED', 'The proof was not accepted.')
