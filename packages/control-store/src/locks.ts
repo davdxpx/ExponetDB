@@ -63,6 +63,19 @@ export const OWNER_INVARIANT_LOCK = {
   key2: lockKey2('control-store/owner-invariant'),
 } as const
 
+/**
+ * Transaction lock of every change that decides who stands behind a service
+ * account or gives one a credential (identity.md §5): disabling or erasing a
+ * person, naming another responsible person, creating an account, a key or a
+ * grant, registering keys and putting a client or an account to use again.
+ * They are rare and each reads what the others write, so they follow each
+ * other. It is taken before any row lock.
+ */
+export const ACCOUNTABILITY_LOCK = {
+  key1: EXDB_LOCK_NAMESPACE,
+  key2: lockKey2('control-store/accountability'),
+} as const
+
 /** Transaction lock of the first-owner bootstrap command (issue and re-issue of the setup link). */
 export const BOOTSTRAP_OWNER_LOCK = {
   key1: EXDB_LOCK_NAMESPACE,
