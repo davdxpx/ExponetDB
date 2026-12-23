@@ -43,7 +43,7 @@ import { PGBACKREST_LABEL, RUN_CAPABILITIES, SNAPSHOT_VERIFY_CAPABILITIES } from
 import { latestArchive, REPOSITORY_STATES, reconcileCatalog } from './reconcile.ts'
 import { getRepository, listCoverage, segmentLsn } from './records.ts'
 import { closeReleasedRuns, RUN_OPEN } from './released.ts'
-import { highestTimeline } from './selection.ts'
+import { highestTimeline } from './timelines.ts'
 
 /**
  * Operation kinds of the backup domain ([operations-engine.md §2](../../../exponetdb-docs/02-control-plane/operations-engine.md#2-operation-kinds)).

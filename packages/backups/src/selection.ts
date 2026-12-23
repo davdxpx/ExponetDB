@@ -1,5 +1,6 @@
 import type { BackupEntryView, CoverageRecord } from './records.ts'
 import { segmentLsn } from './records.ts'
+import { beforeTimelineChange, timelineOf } from './timelines.ts'
 
 /**
  * Which backup and WAL range a restore uses (restore.md §2, ADR-0038 §1,
@@ -81,42 +82,6 @@ export function coverageFor(
   )
 }
 
-/** The timeline in the name of a WAL, `.history` or `.backup` file; 0 when there is none. */
-const timelineOf = (name: string | null | undefined) =>
-  name != null && /^[0-9A-F]{8}/.test(name) ? Number.parseInt(name.slice(0, 8), 16) : 0
-
-/**
- * The highest timeline known of the repository's current archive id (the highest database id; an
- * older major's timelines say nothing about today's): listed, or reported by the server's archiver.
- * A lower report proves nothing: a former primary keeps reporting its last segment for good. So a
- * stray timeline, of a copy somebody opened with archiving on, is not told from a change, and the
- * caller refuses. Null when nothing is listed.
- */
-export function highestTimeline(
-  repositoryId: string,
-  coverage: readonly CoverageRecord[],
-): number | null {
-  const own = coverage.filter((c) => c.repositoryId === repositoryId)
-  const databaseId = (c: CoverageRecord) => Number(c.archiveId.slice(c.archiveId.indexOf('-') + 1))
-  const current = Math.max(...own.map(databaseId))
-  const rows = own.filter((c) => databaseId(c) === current)
-  return rows.length === 0
-    ? null
-    : Math.max(
-        ...rows.flatMap((c) => [c.timeline, timelineOf(c.maxSegment), timelineOf(c.archiverWal)]),
-      )
-}
-
-/**
- * The backup is older than a change of timeline (a promotion, a switch to a restored copy). To the
- * end of the archive it gives the end of its own timeline or, following the newest one, a mixture
- * when the archive lacks WAL of the change: in both cases without an error (ADR-0047 §6, rule 4).
- */
-function beforeTimelineChange(b: SelectableBackup, coverage: readonly CoverageRecord[]): boolean {
-  const highest = highestTimeline(b.view.repositoryId, coverage)
-  return highest !== null && highest > 1 && (b.view.timeline ?? 0) < highest
-}
-
 /** The WAL from the base's start to the coverage's end is continuous: no gap ends after the base starts. */
 export function continuousFrom(b: SelectableBackup, c: CoverageRecord | undefined): boolean {
   if (c === undefined || b.walStart === null) return false
@@ -163,11 +128,11 @@ export function selectSource(
   const verified = bases.filter((b) => b.view.verification.state === 'passed')
   // Only a backup of the highest timeline leads to the end of today's history. A point in time may
   // still lie on an older one: the plan names the backup's own timeline, so it stays there.
-  const today = verified.filter((b) => !beforeTimelineChange(b, coverage))
+  const today = verified.filter((b) => !beforeTimelineChange(b.view, coverage))
   const refused = { ok: false, reason: 'backup_before_timeline_change' } as const
   switch (request.kind) {
     case 'latest': {
-      const b = today[0] ?? bases.find((x) => !beforeTimelineChange(x, coverage))
+      const b = today[0] ?? bases.find((x) => !beforeTimelineChange(x.view, coverage))
       if (b === undefined && bases.length > 0) return refused
       return b === undefined
         ? { ok: false, reason: 'no_backup_selectable' }
@@ -185,7 +150,7 @@ export function selectSource(
       // (review finding C-7). An entry missing in the engine is not offered by name either.
       const b = bases.find((x) => x.view.id === request.backupId)
       if (b === undefined) return { ok: false, reason: 'backup_not_found' }
-      if (beforeTimelineChange(b, coverage)) return refused
+      if (beforeTimelineChange(b.view, coverage)) return refused
       return { ok: true, source: resolved(b, coverageFor(b, coverage), null) }
     }
     case 'pitr': {
@@ -194,7 +159,7 @@ export function selectSource(
       const c = coverageFor(b, coverage)
       // Behind the last known copy of its own timeline the point may lie after the change.
       if (
-        beforeTimelineChange(b, coverage) &&
+        beforeTimelineChange(b.view, coverage) &&
         (c?.maxArchivedAt == null || c.maxArchivedAt.getTime() < request.atMs)
       ) {
         return refused

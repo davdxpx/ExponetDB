@@ -20,6 +20,7 @@ import type {
   WalFact,
 } from './protection.ts'
 import { durationMs, verifiedBackupWithin } from './protection.ts'
+import { beforeTimelineChange, highestTimeline } from './timelines.ts'
 
 /**
  * The backup domain's records in the Control Store (schema `backups`,
@@ -637,7 +638,7 @@ export async function protectionFacts(
   const { rows: backupRows } = await q.query(
     'backups.protection.backups',
     `SELECT c.repository_id, c.kind, c.state, c.started_at, c.finished_at, c.verification_state, c.divergence,
-            o.wal_start
+            c.timeline, o.wal_start
        FROM backups.catalog c JOIN backups.repositories r USING (repository_id)
        LEFT JOIN LATERAL (
          SELECT b ->> 'walStart' AS wal_start
@@ -647,6 +648,7 @@ export async function protectionFacts(
       ORDER BY c.started_at DESC LIMIT 2000`,
     [clusterId],
   )
+  const coverage = await listCoverage(q, clusterId)
   const backups: BackupFact[] = backupRows.map((row) => ({
     repositoryId: row.text('repository_id'),
     kind: row.text('kind') as BackupFact['kind'],
@@ -656,10 +658,15 @@ export async function protectionFacts(
     verification: row.text('verification_state') as BackupFact['verification'],
     divergence: row.text('divergence') as BackupFact['divergence'],
     walStart: row.textOrNull('wal_start'),
+    beforeTimelineChange: beforeTimelineChange(
+      { repositoryId: row.text('repository_id'), timeline: row.intOrNull('timeline') },
+      coverage,
+    ),
   }))
-  const wal: WalFact[] = (await listCoverage(q, clusterId)).map((c) => ({
+  const wal: WalFact[] = coverage.map((c) => ({
     repositoryId: c.repositoryId,
     timeline: c.timeline,
+    current: c.timeline === highestTimeline(c.repositoryId, coverage),
     minSegment: c.minSegment,
     maxSegment: c.maxSegment,
     maxArchivedAtMs: c.maxArchivedAt?.getTime() ?? null,

@@ -476,6 +476,8 @@ export const ProtectionReasonSchema = z
       'checked_logical_only',
       'checked_not_listed',
       'checked_catalog_stale',
+      // Every backup that passed its check is older than a promotion or a switch of the server.
+      'backup_before_timeline_change',
       'wal_archive_failing',
       'wal_gap',
       'rpo_above_objective',

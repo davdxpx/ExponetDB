@@ -40,11 +40,15 @@ export interface BackupFact {
   readonly divergence: 'none' | 'missing_in_engine'
   /** The first WAL segment the backup needs (24 hex digits), when the engine said. */
   readonly walStart: string | null
+  /** Older than a promotion or a switch: no restore to the end of the archive uses it. */
+  readonly beforeTimelineChange: boolean
 }
 
 export interface WalFact {
   readonly repositoryId: string
   readonly timeline: number
+  /** The timeline the archive goes on with; an older one says nothing about today. */
+  readonly current: boolean
   readonly minSegment: string | null
   readonly maxSegment: string | null
   readonly maxArchivedAtMs: number | null
@@ -112,7 +116,7 @@ export function offHost(r: Pick<RepositoryFact, 'provider'>): boolean {
 }
 
 /**
- * The oldest base backup from which the archive is continuous to its newest
+ * The oldest base backup of today's timeline from which the archive is continuous to its newest
  * segment: every gap ends at or before the backup's first segment. Segment
  * names of one timeline order lexically (fixed-width hex).
  */
@@ -121,7 +125,7 @@ function pitrBase(
   wal: readonly WalFact[],
 ): { readonly base: BackupFact; readonly coverage: WalFact } | undefined {
   for (const base of [...bases].sort((a, b) => a.startedAtMs - b.startedAtMs)) {
-    if (base.walStart === null) continue
+    if (base.walStart === null || base.beforeTimelineChange) continue
     const timeline = Number.parseInt(base.walStart.slice(0, 8), 16)
     const coverage = wal.find(
       (w) =>
@@ -211,6 +215,8 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     reasons.add('no_verified_backup')
     const uncounted = uncountedReason(input.backups, live, nowMs)
     if (uncounted !== undefined) reasons.add(uncounted)
+  } else if (verified.every((b) => b.beforeTimelineChange)) {
+    reasons.add('backup_before_timeline_change')
   }
 
   // WAL: the archive must be observed recently and not failing to count as a basis.
@@ -231,6 +237,7 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
   let rpo: BackupProtection['rpo']
   const walNewest = wal.reduce<WalFact | undefined>(
     (best, w) =>
+      w.current &&
       w.maxArchivedAtMs !== null &&
       // A time in the future is not a fresh archive (it would read as an RPO of zero).
       w.maxArchivedAtMs <= nowMs + FUTURE_TOLERANCE_MS &&
@@ -326,6 +333,7 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
   } else if (
     has('wal_archive_failing') ||
     has('wal_gap') ||
+    has('backup_before_timeline_change') ||
     has('rpo_above_objective') ||
     has('rpo_unknown') ||
     has('drill_failed') ||
@@ -418,6 +426,7 @@ export function verifiedBackupWithin(input: ProtectionInput, newerThanMs: number
       b.divergence === 'none' &&
       b.verification === 'passed' &&
       b.kind !== 'logical' &&
+      !b.beforeTimelineChange &&
       b.finishedAtMs !== null &&
       b.finishedAtMs <= nowMs + FUTURE_TOLERANCE_MS &&
       nowMs - b.finishedAtMs <= newerThanMs,

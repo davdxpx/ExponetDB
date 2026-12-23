@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { CoverageRecord } from '../src/records.ts'
 import {
-  highestTimeline,
   PITR_MARGIN_MS,
   type SelectableBackup,
   type Selection,
   selectSource,
 } from '../src/selection.ts'
+import { highestTimeline } from '../src/timelines.ts'
 
 /**
  * Which backup and WAL range a restore uses (restore.md §2; test campaign TC-028): the M-6 matrix

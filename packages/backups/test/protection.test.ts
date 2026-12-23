@@ -38,12 +38,14 @@ const full = (over: Partial<BackupFact> = {}): BackupFact => ({
   verification: 'passed',
   divergence: 'none',
   walStart: '000000010000001A0000003B',
+  beforeTimelineChange: false,
   ...over,
 })
 
 const wal = (over: Partial<WalFact> = {}): WalFact => ({
   repositoryId: 'bkr_01M60000000000000000000001',
   timeline: 1,
+  current: true,
   minSegment: '000000010000001A00000030',
   maxSegment: '000000010000001B00000042',
   maxArchivedAtMs: NOW - 2 * MIN,
@@ -72,6 +74,38 @@ const base = (over: Partial<ProtectionInput> = {}): ProtectionInput => ({
   policy: { rpoObjectiveSeconds: 900, rtoObjectiveSeconds: 4 * 3600, drillCadenceDays: 30 },
   clockSkewSeconds: 1,
   ...over,
+})
+
+describe('protection after a change of timeline', () => {
+  const old = full({ beforeTimelineChange: true })
+  const lastOld = wal({ current: false, maxArchivedAtMs: NOW - MIN })
+  const now2 = wal({
+    timeline: 2,
+    minSegment: null,
+    maxSegment: '000000020000001B00000050',
+  })
+
+  it('counts neither an old backup with the new archive nor the old archive as today', () => {
+    const p = computeProtection(base({ backups: [old], wal: [lastOld, now2] }))
+    expect([p.state, p.rpo.basis, p.pitrWindow]).toEqual(['at_risk', 'verified_backup', null])
+    expect(p.reasons).toContain('backup_before_timeline_change')
+    // A destructive change needs a backup the planner would restore.
+    expect(verifiedBackupWithin(base({ backups: [old] }), 2 * DAY)).toBe(false)
+  })
+
+  it('is measured again with a checked backup of the new timeline', () => {
+    const fresh = full({
+      startedAtMs: NOW - 70 * MIN,
+      finishedAtMs: NOW - 60 * MIN,
+      walStart: '000000020000001B00000045',
+    })
+    const p = computeProtection(
+      base({ backups: [old, fresh], wal: [lastOld, { ...now2, minSegment: fresh.walStart }] }),
+    )
+    expect(p.reasons).not.toContain('backup_before_timeline_change')
+    expect(p.rpo).toMatchObject({ basis: 'wal_archive', achievableSeconds: 120 })
+    expect(p.pitrWindow?.from).toBe(new Date(NOW - 60 * MIN).toISOString())
+  })
 })
 
 describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {

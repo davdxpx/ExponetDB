@@ -72,15 +72,21 @@ export function windowOf(
   backups: readonly SelectableBackup[],
   coverage: readonly CoverageRecord[],
 ): RestorePreview['window'] {
-  const spans = backups.flatMap((b) => {
+  const all = backups.flatMap((b) => {
     const { state, finishedAt, divergence, kind, verification } = b.view
     if (state !== 'succeeded' || divergence !== 'none' || kind === 'logical') return []
     if (verification.state !== 'passed' || finishedAt === null) return []
     const c = coverageFor(b, coverage)
     const from = Date.parse(finishedAt)
     const to = c?.maxArchivedAt?.getTime()
-    return to === undefined || to <= from || !continuousFrom(b, c) ? [] : [{ from, to }]
+    return to === undefined || to <= from || !continuousFrom(b, c)
+      ? []
+      : [{ from, to, timeline: c?.timeline ?? 0 }]
   })
+  // Between the end of an older timeline and the first backup of the next lies a time nobody can
+  // choose, so only the newest one is named.
+  const newest = Math.max(...all.map((s) => s.timeline))
+  const spans = all.filter((s) => s.timeline === newest)
   return spans.length === 0
     ? null
     : {

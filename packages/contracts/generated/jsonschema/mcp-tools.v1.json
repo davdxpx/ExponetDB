@@ -11858,7 +11858,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "backup.list",
-        "cloud.exponet.db/toolVersion": 7
+        "cloud.exponet.db/toolVersion": 8
       },
       "annotations": {
         "destructiveHint": false,
@@ -12287,6 +12287,7 @@
                     "checked_logical_only",
                     "checked_not_listed",
                     "checked_catalog_stale",
+                    "backup_before_timeline_change",
                     "wal_archive_failing",
                     "wal_gap",
                     "rpo_above_objective",

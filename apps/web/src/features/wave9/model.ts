@@ -234,6 +234,7 @@ const REASON_KEYS: Readonly<Record<string, MessageKey>> = {
   checked_logical_only: 'wave9.reason.checkedLogicalOnly',
   checked_not_listed: 'wave9.reason.checkedNotListed',
   checked_catalog_stale: 'wave9.reason.checkedCatalogStale',
+  backup_before_timeline_change: 'wave9.reason.backupBeforeTimelineChange',
   drill_cadence_missing: 'wave9.reason.drillCadenceMissing',
   drill_failed: 'wave9.reason.drillFailed',
   lock_not_proven: 'wave9.reason.lockNotProven',
