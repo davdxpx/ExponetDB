@@ -85,11 +85,35 @@ describe('the fault drills', () => {
       'go test -count=1 ./internal/agent ./internal/journal ./cmd/exponetdb-node',
     )
     expect(nightly).toContain("-run '^TestAFullDiskHealsTheLedger$' ./internal/helper")
+    expect(nightly).toContain(
+      "EXDB_AGENT_LOAD_JOBS=10000 go test -count=1 -timeout 20m -run '^TestManyJobsUnderFaults$'",
+    )
+    // No job or step is switched off.
+    expect(nightly.match(/^ +if: .*$/gm)?.map((l) => l.trim())).toEqual([
+      'if: always()',
+      'if: always()',
+    ])
+    // §5 of the list: old and new versions together, and servers that start late.
+    expect(matrix('mix')).toEqual(['old-agent 1', 'old-agent 2', 'old-server 1'])
+    const mixed = nightly.slice(nightly.indexOf('\n  mixed-versions:'))
+    for (const part of [
+      'tooling/dev/mixed-versions.sh "$side" "$nth" "$RUNNER_TEMP/mixed"',
+      'cd "$RUNNER_TEMP/mixed/apps/server"',
+      'for scenario in test/host/*.host.test.ts; do',
+      'bun run test:host "$scenario" || failed="$failed $scenario"',
+      'if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi',
+    ]) {
+      expect(mixed, part).toContain(part)
+    }
+    expect(nightly).toMatch(
+      /slow-postgres\.sh 3 \\\n +go test -tags pglab .* -run TestPglab \.\/internal\/replica/,
+    )
     expect([...listed.keys()].filter((f) => f.startsWith('agent/')).sort()).toEqual([
       'agent/node/cmd/exponetdb-node/main_test.go',
       'agent/node/internal/agent/agent_test.go',
       'agent/node/internal/agent/clock_test.go',
       'agent/node/internal/agent/diskfull_test.go',
+      'agent/node/internal/agent/load_test.go',
       'agent/node/internal/helper/ledger_test.go',
       STORAGE,
       'agent/node/internal/journal/journal_test.go',
