@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/davdxpx/ExponetDB/agent/node/internal/diskuse"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/protocol"
 )
 
@@ -180,16 +181,18 @@ func (l *Linux) Metrics(mounts []string) (protocol.HeartbeatRequestHost, error) 
 		l.mu.Unlock()
 	}
 	h.Mounts = []protocol.HeartbeatRequestHostMount{}
+	paths := make([]string, len(mounts))
+	for i, m := range mounts {
+		paths[i] = l.Root + m
+	}
+	use := diskuse.Of(paths)
 	seen := map[string]bool{}
-	for _, m := range mounts {
-		if seen[m] {
+	for i, m := range mounts {
+		st, ok := use[paths[i]]
+		if !ok || seen[m] {
 			continue
 		}
 		seen[m] = true
-		var st syscall.Statfs_t
-		if syscall.Statfs(l.Root+m, &st) != nil {
-			continue
-		}
 		total := st.Blocks * uint64(st.Bsize)
 		free := st.Bfree * uint64(st.Bsize)
 		inodes := 0.0

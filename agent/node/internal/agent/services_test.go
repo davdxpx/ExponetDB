@@ -8,11 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/protocol"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/testdisk"
 )
 
 // An instance that stops while the session goes on is in the next heartbeat;
@@ -161,6 +164,71 @@ func TestTheCPUShareNeedsASecondOfTicks(t *testing.T) {
 		h, err := l.Metrics(nil)
 		if err != nil || h.CPUPercent != step.want {
 			t.Fatalf("%+v: %v, %v", step, h.CPUPercent, err)
+		}
+	}
+}
+
+// A mount that hangs costs its own numbers and nothing else: the heartbeats go
+// on with the other mounts and name it once among the last errors.
+func TestTheHeartbeatGoesOnWithoutAMountThatHangs(t *testing.T) {
+	hangs, _ := testdisk.Hanging(t)
+	e := enrolled(t)
+	e.cfg.Instances = []config.Instance{{LocalName: "17/main", DataDirectory: hangs}}
+	a, err := New(Options{
+		Config: e.cfg, Store: e.store, Version: "1.0.0", Clock: e.clk, Host: &Linux{}, Schema: e.v,
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ClaimWait: 1, HeartbeatInterval: 20 * time.Millisecond, Dial: e.gw.URL(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = a.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	for deadline := time.Now().Add(20 * time.Second); e.gw.Heartbeats() < 3; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d heartbeats", e.gw.Heartbeats())
+		}
+	}
+	beat := e.gw.LastHeartbeat()
+	if len(beat.Host.Mounts) != 2 || beat.Host.Mounts[0].Path != "/" {
+		t.Fatalf("%+v", beat.Host.Mounts)
+	}
+	named := 0
+	for _, line := range beat.Agent.LastErrors {
+		if strings.Contains(line, hangs) {
+			named++
+		}
+	}
+	if named != 1 {
+		t.Fatalf("%q", beat.Agent.LastErrors)
+	}
+}
+
+func TestAnUnreadMountIsNamedWhenThatBegins(t *testing.T) {
+	a := &Agent{}
+	read := func(paths ...string) (out []protocol.HeartbeatRequestHostMount) {
+		for _, p := range paths {
+			out = append(out, protocol.HeartbeatRequestHostMount{Path: p})
+		}
+		return out
+	}
+	asked := []string{"/", "/data"}
+	for i, step := range []struct {
+		got   []protocol.HeartbeatRequestHostMount
+		named int
+	}{
+		{read("/", "/data"), 0},
+		{read("/"), 1},
+		{read("/"), 1},
+		{read("/", "/data"), 1},
+		{read("/"), 2},
+	} {
+		a.noteUnread(asked, step.got)
+		if errs := a.lastErrors(); len(errs) != step.named {
+			t.Fatalf("step %d: %q", i, errs)
 		}
 	}
 }
