@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/procfs"
 )
 
 // ----- a server under a service manager -----
@@ -99,7 +100,7 @@ func launching(data string) bool {
 		if _, err := os.Readlink(filepath.Dir(f) + "/exe"); err != nil {
 			continue // a thread of the kernel, or gone
 		}
-		if args, err := commandLine(filepath.Dir(f)); err == nil && bytes.Contains(args, []byte("\x00-D\x00"+data+"\x00")) {
+		if args, err := procfs.CommandLine(filepath.Dir(f)); err == nil && bytes.Contains(args, []byte("\x00-D\x00"+data+"\x00")) {
 			return true
 		}
 	}
