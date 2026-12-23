@@ -36,6 +36,7 @@ export type RestoreList = ResponseOf<'listRestores'>
 export type Restore = RestoreList['restores'][number]
 export type BackupOverview = ResponseOf<'getBackupOverview'>
 export type OverviewItem = BackupOverview['clusters'][number]
+export type RestorePreview = ResponseOf<'previewRestore'>
 export type Runbook = ResponseOf<'getRestoreRunbook'>
 
 // ----- statements -----

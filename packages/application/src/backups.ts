@@ -27,8 +27,10 @@ import {
   planRepositoryOwnership,
   planRepositoryRetire,
   planRestoreDiscard,
+  previewRestore,
   protectionFacts,
   RunbookRefused,
+  recoverySource,
   repositoryView,
 } from '@exponetdb/backups'
 import type {
@@ -50,6 +52,7 @@ import type {
   PlanView,
   RestoreList,
   RestorePlanRequest,
+  RestorePreview,
   RestoreRunbook,
 } from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
@@ -561,6 +564,44 @@ export class BackupUseCases {
     )
   }
 
+  /** `restore.preview`: what a recovery would leave out; nothing is planned or changed. */
+  async previewRecovery(
+    caller: CallerLike,
+    targetRef: string,
+    repositoryId: string,
+    source: RestorePlanRequest['source'],
+  ): Promise<RestorePreview> {
+    await this.#h.admit(this.#h.store, 'restore.preview', caller)
+    const { targetId, clusterId } = await this.#recoverable(targetRef, (id) =>
+      this.#h.authorize(this.#h.store, 'restore.preview', caller, { kind: 'target', targetId: id }),
+    )
+    return this.#h.store.transaction('application.backups.restore_preview', (tx) =>
+      previewRestore(
+        tx,
+        { targetId, clusterId },
+        repositoryId,
+        recoverySource(source),
+        this.#h.clock.nowMs(),
+      ),
+    )
+  }
+
+  /** The target of a recovery and the cluster it is placed on, or why there is none. */
+  async #recoverable(
+    targetRef: string,
+    authorize?: (targetId: string) => Promise<unknown>,
+  ): Promise<{ readonly targetId: string; readonly clusterId: string }> {
+    const target = await findTarget(this.#h.store, targetRef)
+    if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+    await authorize?.(target.targetId)
+    // ADR-0039 §3: an observed target is never restored into or written by ExponetDB.
+    if (isObserved(target)) throw new RegistryError('TARGET_OBSERVED_ONLY')
+    const clusterId = target.placement?.clusterId
+    if (clusterId === undefined)
+      throw new RegistryError('REGISTRY_CONFLICT', { reason: 'target_state' })
+    return { targetId: target.targetId, clusterId }
+  }
+
   /** `restore.plan`: a recovery of a target into a new cluster on its cluster's node (never in place). */
   async planRecovery(
     caller: CallerLike,
@@ -570,20 +611,13 @@ export class BackupUseCases {
   ): Promise<PlanView> {
     const context = this.#context()
     await this.#h.admit(this.#h.store, 'restore.plan', caller)
-    const target = await findTarget(this.#h.store, targetRef)
-    if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
-    // ADR-0039 §3: an observed target is never restored into or written by ExponetDB.
-    if (isObserved(target)) throw new RegistryError('TARGET_OBSERVED_ONLY')
-    const clusterId = target.placement?.clusterId
-    if (clusterId === undefined)
-      throw new RegistryError('REGISTRY_CONFLICT', { reason: 'target_state' })
+    const target = await this.#recoverable(targetRef)
     return this.#h.plan(
       caller,
       'restore.plan',
       idem,
       async () => ({ kind: 'target', targetId: target.targetId }),
-      (tx, actor) =>
-        planRecovery(tx, context, actor, { targetId: target.targetId, clusterId }, request),
+      (tx, actor) => planRecovery(tx, context, actor, target, request),
     )
   }
 

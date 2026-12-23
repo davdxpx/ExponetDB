@@ -308,6 +308,7 @@ describe('the registry', () => {
       'backup run': 'backup.run.plan',
       'backup verify': 'backup.verify',
       'backup runs': 'backup.run.list',
+      'restore preview': 'restore.preview',
       'restore plan': 'restore.plan',
       'restore list': 'restore.list',
       'restore discard': 'restore.discard.plan',
@@ -737,6 +738,97 @@ describe('restores and drills', () => {
     expect(out.doc.next).toEqual([`exponetdb plan apply ${id('pln', 8)} --wait`])
     expect(sent('POST', `/plans/${id('pln', 8)}/apply`)).toHaveLength(0)
     expect(sent('POST', `/targets/${TGT}/restore-plans`)).toHaveLength(1)
+  })
+
+  it('plans a recovery from flags alone, with the same body a file would give', async () => {
+    on('POST', `/targets/${TGT}/restore-plans`, plan('planRestore', 'restore.execute'))
+    const base = ['restore', 'plan', TGT, '--repository', BKR, '--node', NOD, '--reason', 'INC-42']
+    const cases: [string[], unknown][] = [
+      [[], { latest: true }],
+      [['--backup', BKP], { backupId: BKP }],
+      [['--at', '2026-11-04T22:15:00+01:00'], { pointInTime: '2026-11-04T21:15:00.000Z' }],
+    ]
+    for (const [flags, source] of cases) {
+      requests = []
+      const out = await cli([...base, ...flags])
+      expect(out.code, out.stderr).toBe(0)
+      expect(sent('POST', `/targets/${TGT}/restore-plans`)[0]?.body).toEqual({
+        purpose: 'recovery',
+        repositoryId: BKR,
+        source,
+        destination: { kind: 'new_cluster', nodeId: NOD },
+        reason: 'INC-42',
+      })
+    }
+    requests = []
+    for (const wrong of [
+      [...base, '--at', '2026-11-04T21:15:00'],
+      [...base, '--at', 'yesterday'],
+      [...base, '--at', T, '--backup', BKP],
+      ['restore', 'plan', TGT, '--repository', BKR, '--node', NOD],
+    ]) {
+      expect((await cli(wrong)).code, wrong.join(' ')).toBe(EXIT.usage)
+    }
+    expect(requests).toHaveLength(0)
+  })
+
+  it('shows what a recovery would leave out, how sure that is, and what nobody knows', async () => {
+    const preview = {
+      targetId: TGT,
+      clusterId: CLS,
+      repositoryId: BKR,
+      backup: { id: BKP, finishedAt: T, sizeBytes: 1024, verification: 'passed' },
+      reaches: { at: '2026-11-04T21:15:00.000Z', basis: 'archive_end', bound: 'at_most' },
+      missing: { seconds: 5400, uncertaintySeconds: null },
+      archive: { newestAt: '2026-11-04T21:15:00.000Z', observedAt: T, continuous: true },
+      notArchived: { since: '2026-11-04T21:15:00.000Z', seconds: 5400 },
+      window: null,
+      recorded: {
+        migrations: {
+          items: [
+            {
+              migrationId: '0'.repeat(26),
+              name: 'add-index',
+              change: 'applied',
+              at: T,
+            },
+          ],
+          total: 1,
+          observedAt: T,
+        },
+        otherMigrations: 2,
+        changes: { items: [], total: 0 },
+      },
+      otherDatabases: 1,
+      duration: null,
+      notKnown: ['changed_rows', 'a_newer_code'],
+      calculatedAt: '2026-11-04T22:45:00.000Z',
+    }
+    on('GET', `/targets/${TGT}/restore-preview`, ok('previewRestore', preview))
+    const out = await cli(['restore', 'preview', TGT, '--repository', BKR, '--at', T])
+    expect(out.code, out.stderr).toBe(0)
+    const [request] = sent('GET', `/targets/${TGT}/restore-preview`)
+    expect(request?.query.get('at')).toBe(new Date(T).toISOString())
+    for (const text of [
+      'where the archive ended when it was last read',
+      '1h 30m',
+      'clock difference not measured',
+      'migration applied',
+      'not measured (no counted drill passed)',
+      'which rows were added, changed or deleted',
+      'a_newer_code',
+      'The running database is not touched.',
+    ]) {
+      expect(out.stdout).toContain(text)
+    }
+    // The approver reads the same from the stored plan; a plan without it still shows.
+    on(
+      'GET',
+      `/plans/${id('pln', 8)}`,
+      plan('getPlan', 'restore.execute', { change: { content: {}, analysis: { preview } } }),
+    )
+    const shown = await cli(['plan', 'show', id('pln', 8)])
+    expect(shown.stdout, shown.stderr).toContain('where the archive ended when it was last read')
   })
 
   it('builds drill selections and refuses a malformed one before sending', async () => {

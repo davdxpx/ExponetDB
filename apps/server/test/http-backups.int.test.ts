@@ -1031,6 +1031,135 @@ describe('backups through REST, the worker and a simulated node', () => {
     await node.stop()
   })
 
+  it('previews what a recovery would leave out from measured facts, and stores it in the plan', async () => {
+    const { w, node } = await setup('nonprod')
+    const repositoryId = await adopt(w)
+    const rows = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT p.target_id, p.database_id FROM registry.placements p JOIN registry.databases d USING (database_id)
+          WHERE d.cluster_id = $1`,
+        [w.clusterId],
+      ),
+    )
+    const targetId = String(rows.rows[0]?.target_id)
+    const read = (query: string) =>
+      owner.browser.call(
+        'GET',
+        `/api/v1/targets/${targetId}/restore-preview?repository=${repositoryId}${query}`,
+      )
+    const idle = newId('dbs', Date.now())
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `INSERT INTO registry.databases (database_id, cluster_id, name, state, created_at, created_by_operation_id)
+         SELECT $1, cluster_id, 'idle', 'registered', created_at, created_by_operation_id
+           FROM registry.databases WHERE database_id = $2`,
+        [idle, rows.rows[0]?.database_id],
+      )
+    })
+    // Nothing was read from the engine yet: a refusal, never an empty preview.
+    const early = await read('')
+    expect([early.status, early.body?.code, early.body?.details?.reason]).toEqual([
+      409,
+      'REGISTRY_CONFLICT',
+      'no_backup_selectable',
+    ])
+    await refresh(w)
+    const latest = await read('')
+    expect(latest.status, JSON.stringify(latest.body)).toBe(200)
+    expect(latest.body.otherDatabases).toBe(1)
+    const { backup } = latest.body
+    await verifyBackup(w.clusterId, backup.id)
+    // One second after the backup's end: inside what the archive below is said to reach.
+    const at = new Date(Date.parse(backup.finishedAt) + 1_000).toISOString()
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE backups.wal_coverage SET max_archived_at = $2::timestamptz + interval '1 minute', gaps = '[]'
+          WHERE repository_id = $1`,
+        [repositoryId, at],
+      )
+      const entry = `INSERT INTO migrations.ledger_mirror (target_id, generation, migration_id, origin, name, checksum,
+                       applied_seq, applied_at, operation_id, reverted_at)
+                     SELECT target_id, generation, $2, 'exponetdb', $3, 'c', $4, $5::timestamptz + $6::interval, 'op', $7
+                       FROM registry.targets WHERE target_id = $1`
+      const add = (n: number, name: string, after: string, reverted: string | null) =>
+        c.query(entry, [
+          targetId,
+          `01M6${String(n).padStart(22, '0')}`,
+          name,
+          n,
+          at,
+          after,
+          reverted,
+        ])
+      await add(1, 'before', '-1 second', null)
+      await add(2, 'after', '2 seconds', null)
+      await add(3, 'taken-back', '-1 second', new Date().toISOString())
+    })
+    const retired = await planAndApply(
+      `/api/v1/clusters/${w.clusterId}/databases/${idle}/retire`,
+      {},
+    )
+    expect(retired.operation.state).toBe('succeeded')
+    const plans = async () =>
+      (await db.asSuperuser((c) => c.query('SELECT count(*)::int AS n FROM operations.plans')))
+        .rows[0]?.n
+    const before = await plans()
+    const preview = await read(`&at=${encodeURIComponent(at)}`)
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200)
+    expect(preview.body).toMatchObject({
+      targetId,
+      clusterId: w.clusterId,
+      reaches: { at, basis: 'requested_time', bound: 'exact' },
+      archive: { continuous: true },
+      recorded: {
+        migrations: {
+          total: 2,
+          items: [
+            { name: 'taken-back', change: 'reverted' },
+            { name: 'after', change: 'applied' },
+          ],
+        },
+      },
+      otherDatabases: 0,
+      duration: null,
+      notKnown: ['changed_rows', 'changes_outside_exponetdb'],
+    })
+    const span = Date.parse(preview.body.calculatedAt) - Date.parse(at)
+    expect(preview.body.missing.seconds).toBe(Math.floor(span / 1000))
+    expect(preview.body.recorded.changes).toMatchObject({
+      total: 1,
+      items: [{ kind: 'registry.database.retire', operationId: retired.operation.id }],
+    })
+    expect(await plans(), 'a preview plans nothing').toBe(before)
+
+    const end = await read('')
+    expect(end.body.reaches).toMatchObject({ basis: 'archive_end', bound: 'at_most' })
+    const both = await read(`&at=${encodeURIComponent(at)}&backup=${backup.id}`)
+    expect([both.status, both.body?.code]).toEqual([422, 'VALIDATION_FAILED'])
+    const outside = await read(`&at=${encodeURIComponent('2020-01-01T00:00:00Z')}`)
+    expect([outside.status, outside.body?.details?.reason]).toEqual([
+      409,
+      'point_in_time_outside_window',
+    ])
+
+    const planned = await owner.browser.call('POST', `/api/v1/targets/${targetId}/restore-plans`, {
+      purpose: 'recovery',
+      repositoryId,
+      source: { pointInTime: at },
+      destination: { kind: 'new_cluster', nodeId: node.nodeId },
+      reason: 'incident test',
+    })
+    expect(planned.status, JSON.stringify(planned.body)).toBe(201)
+    expect(planned.body.change.analysis.preview).toMatchObject({
+      reaches: preview.body.reaches,
+      recorded: { migrations: { total: 2 } },
+      notKnown: preview.body.notKnown,
+    })
+    await node.stop()
+  })
+
   it('reads a list of any length completely, page by page', async () => {
     const { w, node, host } = await setup('nonprod')
     await adopt(w)

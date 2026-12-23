@@ -211,7 +211,7 @@ export const wave9Messages = {
   'wave9.protection.objective': 'Objective {value}.',
   'wave9.protection.objective.none': 'No objective set.',
   'wave9.protection.rto': 'Recovery time',
-  'wave9.protection.rto.unknown': 'Not measured: no drill passed',
+  'wave9.protection.rto.unknown': 'Not measured: no counted drill passed',
   'wave9.protection.rto.fromDrill': 'From the drill that passed',
   'wave9.protection.pitr': 'Point-in-time window',
   'wave9.protection.pitr.none': 'No continuous window',
@@ -292,7 +292,7 @@ export const wave9Messages = {
   'wave9.recovery.body':
     'Creates a critical plan to restore {path} into a new cluster directory on a node. It never restores in place.',
   'wave9.recovery.warning':
-    'Only a person can execute it, on the plan page, with the target path typed. Switching the target to the restored cluster is a separate plan.',
+    'Only a person can execute it, on the plan page, with the target path typed. The running database is not touched: a checked, stopped copy stays on the node, and what happens with it is for a person to do on the host.',
   'wave9.recovery.submit': 'Create recovery plan',
   'wave9.recovery.source': 'Restore from',
   'wave9.recovery.source.latest': 'The latest recoverable point',
@@ -306,6 +306,59 @@ export const wave9Messages = {
   'wave9.recovery.nodes.none': 'No node is enrolled, so there is nowhere to restore to.',
   'wave9.recovery.reason': 'Reason (incident reference)',
   'wave9.recovery.reason.required': 'Enter why the recovery is needed.',
+  'wave9.preview.title': 'What would be missing',
+  'wave9.preview.planned': 'Measured when this plan was made. The span keeps growing.',
+  'wave9.preview.reaches': 'The copy reaches',
+  'wave9.preview.bound.exact': 'The time you chose.',
+  'wave9.preview.bound.atMost':
+    'Where the archive ended when it was last read. WAL archived since brings the copy closer to now.',
+  'wave9.preview.bound.atLeast':
+    'The end of the backup. How far the archive leads beyond it is not measured.',
+  'wave9.preview.missing': 'Missing since then',
+  'wave9.preview.missing.at': '{value}, and growing',
+  'wave9.preview.missing.upTo': 'Up to {value}, and growing',
+  'wave9.preview.calculated': 'Calculated',
+  'wave9.preview.clock': 'The clocks differ by up to {value}.',
+  'wave9.preview.clock.unknown': 'The clock difference is not measured.',
+  'wave9.preview.notArchived': 'In no backup yet',
+  'wave9.preview.notArchived.since': 'Everything written since',
+  'wave9.preview.notArchived.note':
+    'At the last reading only the running cluster held it. If that cluster is lost, no restore brings it back.',
+  'wave9.preview.notArchived.unknown': 'Unknown: the newest archived WAL has no measured time',
+  'wave9.preview.archiveRead': 'Archive read',
+  'wave9.preview.window': 'Times you can choose',
+  'wave9.preview.window.to': 'to',
+  'wave9.preview.window.none': 'None proven',
+  'wave9.preview.others': 'Other databases of the cluster',
+  'wave9.preview.others.count': '{count} in the same copy',
+  'wave9.preview.others.note':
+    'They go back to the same point. Migrations in them since then: {count}.',
+  'wave9.preview.duration': 'How long it took last time',
+  'wave9.preview.recorded': 'Changed through ExponetDB since then, so not in the copy',
+  'wave9.preview.recorded.maybe':
+    'Changed through ExponetDB since then, so possibly not in the copy',
+  'wave9.preview.recorded.none': 'Nothing recorded.',
+  'wave9.preview.recorded.more': '{count} older entries are not listed.',
+  'wave9.preview.migration.applied': 'Migration applied:',
+  'wave9.preview.migration.reverted': 'Migration reverted:',
+  'wave9.preview.change.password': 'Password of a role changed',
+  'wave9.preview.change.roles': 'Roles changed',
+  'wave9.preview.change.extensions': 'Extensions changed',
+  'wave9.preview.change.databaseRegistered': 'Database registered',
+  'wave9.preview.change.databaseRetired': 'Database retired',
+  'wave9.preview.change.unsure': '(not certain that it took effect)',
+  'wave9.preview.ledger.read': 'Migration list of the database read',
+  'wave9.preview.ledger.never': 'The migration list of the database was never read.',
+  'wave9.preview.notKnown': 'Not known',
+  'wave9.preview.notKnown.rows':
+    'Which rows were added, changed or deleted since then. ExponetDB reads no data.',
+  'wave9.preview.notKnown.outside':
+    'Anything done without ExponetDB: tables, extensions, roles or databases created or removed.',
+  'wave9.preview.notKnown.archiveEnd':
+    'When the newest archived WAL was written. Refresh the catalog to measure it.',
+  'wave9.preview.notKnown.gap': 'How far the copy gets: WAL is missing after the backup.',
+  'wave9.preview.untouched':
+    'The running database is not touched. The span is lost only if the copy is used in its place.',
   'wave9.discard': 'Discard',
   'wave9.discard.title': 'Discard this scratch restore',
   'wave9.discard.body':

@@ -13,8 +13,8 @@ with `exponetdb` are the CLI ([`../15-cli/reference.md`](../15-cli/reference.md)
 the same reads are on the Web App's **Backups** pages and in the REST API.
 
 **[DECIDED]** Nothing in these runbooks deletes WAL, backups or data
-files by hand, and none of them switches a production target: a switch is
-a placement move after a recovery (RB-08 step 7), a separate critical plan.
+files by hand, and none of them switches a production target: the switch
+after a recovery (RB-08 step 7) is not built.
 REOSA production stays outside every step until Wave 11 (OD-7b).
 
 ## 1. RB-06 WAL archive failing
@@ -144,25 +144,47 @@ without ExponetDB (§3.2) is the recovery path.
 3. Choose the point: `exponetdb backup list <cluster>` shows the backups,
    their verification, the WAL coverage and the PITR window. A point outside
    the window is refused (`point_in_time_outside_window`).
-4. Plan: `exponetdb restore plan <target> --file recovery.json` (purpose
-   `recovery`, destination `new_cluster`, the source as `backup`, `latest` or
-   `pitr`). The plan shows the data-loss window, the source backup, its
-   verification, the WAL range, the node and the activation state. The CLI
-   never applies a recovery; a person applies it with
-   `exponetdb plan apply <plan>` (step-up) after the approval.
+   `exponetdb restore preview <target> --repository <id> --at <time>` says
+   what that point would leave out, and what cannot be known
+   ([`restore.md` §2.1](../09-backups-and-restore/restore.md#21-what-a-recovery-would-leave-out)).
+4. Plan: `exponetdb restore plan <target> --repository <id> --at <time>
+   --node <node> --reason "<incident>"` (`--backup <id>` for a named backup,
+   neither for the latest point; `--file` takes the whole request instead).
+   The plan stores the preview, the source backup, its verification, the WAL
+   range, the node and the activation state. The CLI never applies a
+   recovery; a person applies it with `exponetdb plan apply <plan>` (step-up)
+   after the approval.
 5. The node prepares a new directory named by the run, restores into it and
-   starts it on a localhost port (`restore.prepare@1`, `restore.execute@1`; a drill uses `restore.execute@2`,
-   ADR-0037). The operation reports `applied` once the run started and
-   verifies by observing it: recovery target reached, simple and extended
-   probes, `amcheck` where installed.
-6. Check the restored data with the consumer's own probes on the localhost
-   port (through the host).
-7. Switch: a placement move of the target to the new cluster, a separate
-   critical plan, bumps the target generation and stamps the identity
-   marker. **[PLANNED]** The placement move to a restored cluster is not
-   built in Wave 9 (the new cluster must first be registered and
-   confirmed); until it is, step 7 is the registration of the new cluster
-   and a placement change through the registry by a person.
+   starts it for the checks, on a Unix socket in that directory and without a
+   network listener (`restore.prepare@1`, `restore.execute@1`; a drill uses
+   `restore.execute@2`, ADR-0037): recovery target reached, simple and
+   extended probes, `amcheck` where installed. Then it **stops the copy**. The
+   operation reports `applied` once the run started and verifies by observing
+   it. The running cluster is not touched.
+6. Look at the copy on the host, as the system user the cluster runs as. The
+   directory is `scratch/<run id>` below the node's engine directory
+   (`/var/lib/exponetdb-node-engine` unless the host mounts it elsewhere); the
+   run id is the restore run of `exponetdb backup runs <cluster>`:
+
+   ```sh
+   COPY=/var/lib/exponetdb-node-engine/scratch/<run id>
+   PGBIN=/usr/lib/postgresql/<major>/bin
+   "$PGBIN/postgres" -D "$COPY" -c config_file="$COPY/exponetdb-scratch.conf" \
+     -c port=55999 -c unix_socket_permissions=0700 -c autovacuum=off \
+     -c max_logical_replication_workers=0 -c max_worker_processes=0 &
+   "$PGBIN/psql" -h "$COPY" -p 55999 -d <database>
+   "$PGBIN/pg_ctl" -D "$COPY" stop -m fast
+   ```
+
+   Keep these settings: with the copy's own configuration, restored
+   subscriptions and scheduled jobs would start and reach the systems of the
+   running database. Single tables or rows that were lost can be taken out
+   with `"$PGBIN/pg_dump" -h "$COPY" -p 55999 …` and brought back by a person,
+   without replacing the running database.
+7. Switch the applications to the copy: **[PLANNED]**, ExponetDB has no
+   operation for it (a placement move with a new target generation and
+   identity marker, and the old cluster kept from writing). Until it exists, a
+   full replacement follows the path without ExponetDB (§3.2).
 8. Keep the old cluster stopped; discard it only by an explicit plan after
    the incident review.
 
