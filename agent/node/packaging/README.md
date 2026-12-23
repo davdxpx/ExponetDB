@@ -47,6 +47,9 @@ nothing else. No Docker, Node.js or Bun on a database host.
   each of 16 steps and run again. The gateway is a stand-in, a killed process is
   not a power cut. Not in it: a standby, an unsynchronized clock, a gateway out
   of reach, a signed package.
+  The same lab proves `remove` (§2.3): after a setup and its removal the host is
+  file by file as before, also when the removal was killed at one of 15 steps, and
+  a new setup works. `LAB_PG` names another version of PostgreSQL for `LAB_IMAGE`.
 - `verify-units.sh` checks the units with `systemd-analyze verify` in a
   scratch root, and that the agent unit names the helper socket only in
   `Wants=`/`After=` (a stopped helper must not stop the agent). Their

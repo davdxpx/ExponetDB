@@ -2095,7 +2095,8 @@ export class Application {
   /**
    * Audit events, newest first (`audit.search`): `audit.read` at the
    * installation for everything, or covering one target for its events
-   * only (`target`). Actors stay pseudonymous; a change description, the
+   * only (`target`). Without a target, a person or a grant that may not read
+   * everything gets the events of the targets they may. Actors stay pseudonymous; a change description, the
    * request pseudonyms and the decision are not part of the read view.
    */
   async auditEvents(
@@ -2122,7 +2123,7 @@ export class Application {
   ): Promise<{ items: AuditEventView[]; nextCursor: string | null }> {
     const limit = query.limit ?? 100
     const before = decodeAuditCursor(query.cursor)
-    if (query.target === undefined && restricted(caller)) {
+    if (query.target === undefined && !(await this.#readsWholeAudit(caller))) {
       return this.#auditEventsOfVisibleTargets(caller, query, limit, before)
     }
     return this.#d.auth.store.transaction('application.audit.search', async (tx) => {
@@ -2174,9 +2175,25 @@ export class Application {
     })
   }
 
+  /** Whether the caller may read every audit event, not only those of some targets. */
+  async #readsWholeAudit(caller: Caller): Promise<boolean> {
+    if (restricted(caller)) return false
+    const decision = await this.#d.authorizer.authorize(
+      this.#d.auth.store,
+      {
+        action: 'audit.search',
+        principal: principalOf(caller),
+        ...(caller.kind === 'bearer' ? { resource: caller.resource } : {}),
+      },
+      INSTALLATION,
+    )
+    return decision.allowed
+  }
+
   /**
    * `audit.search` without a target for a grant restricted to tiers or
-   * targets (authorization.md §1, Wave 7 decision): the events of the
+   * targets, and for a person whose `audit.read` does not cover the
+   * installation (authorization.md §1): the events of the
    * targets the grant covers and the identity may read the audit of, never
    * an installation-wide event, never a refusal of the whole list. At most
    * `SCAN_LIMIT` events are examined per call; the cursor continues the scan.
@@ -2222,10 +2239,10 @@ export class Application {
       const decided = new Map<string, boolean>()
       const items: AuditEventView[] = []
       let next: string | null = null
+      let last: string | null = null
       let scanned = 0
       for (const row of rows) {
-        if (scanned === SCAN_LIMIT || items.length === limit) break
-        scanned++
+        if (scanned === SCAN_LIMIT) break
         const targetId = row.text('target_id')
         let allowed = decided.get(targetId)
         if (allowed === undefined) {
@@ -2244,10 +2261,15 @@ export class Application {
             ).allowed
           decided.set(targetId, allowed)
         }
+        // A full page looks on for one more event the caller may read: a cursor that only stood
+        // for hidden ones would say that something happened there.
+        if (allowed && items.length === limit) return { items, nextCursor: last }
+        scanned++
+        next = encodeAuditCursor(row.text('seq'))
         if (allowed) {
           items.push(auditView(JSON.parse(row.text('event')) as Record<string, unknown>))
+          last = next
         }
-        next = encodeAuditCursor(row.text('seq'))
       }
       if (scanned === rows.length) next = null
       return { items, nextCursor: next }

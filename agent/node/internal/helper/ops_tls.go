@@ -372,6 +372,6 @@ func installPair(state *fsafe.Dir, stateOwner fsafe.Owner, rec *pairRecord, key,
 		return err
 	}
 	// A committed record left behind (the removal failed) stops nothing.
-	_ = state.Remove(pairRecordName)
+	_ = state.Remove(PairRecordName)
 	return nil
 }

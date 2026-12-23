@@ -164,7 +164,8 @@ completion, 2026-10-20) the page names the mode this installation runs from
 says so instead of claiming a mode. **Audit** (`/audit`): the
 chain indicator over `GET /audit-events/chain` (verified through sequence N
 at time T, broken with sequence and reason, "not verified yet" with the
-reason, a failed read never shown as intact), the search with its filters as
+reason, a failed read never shown as intact; somebody who may read the audit
+of some databases only sees one sentence in its place that says so), the search with its filters as
 validated URL parameters, event details with links to plan, operation and
 migrations ledger only through the return-path allowlist, and the NDJSON
 export for `policy.manage` (re-authentication, a `Blob` download, the next
