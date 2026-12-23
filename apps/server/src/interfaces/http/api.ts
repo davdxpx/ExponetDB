@@ -775,7 +775,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         target: optional(call.query, 'target', (v) => TargetRefSchema.parse(v)),
         kind: optionalText(call.query, 'kind'),
         state: optional(call.query, 'state', (v) => OperationStateSchema.parse(v)),
-        actor: actor === 'self' || actor === 'any' ? actor : undefined,
+        actor: actor === 'self' || actor === 'any' || actor === 'people' ? actor : undefined,
         planId: optional(call.query, 'planId', (v) => PlanIdSchema.parse(v)),
         client: optional(call.query, 'client', (v) => OAuthClientIdSchema.parse(v)),
         ...pageOf(call.query),
