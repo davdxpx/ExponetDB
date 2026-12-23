@@ -764,7 +764,7 @@ func TestTLSPairStateDirectory(t *testing.T) {
 	}
 	written := false
 	fsafe.FaultHook = func(s fsafe.Step, dir, name string) error {
-		written = written || (s == fsafe.AfterRename && dir == state && name == pairRecordName)
+		written = written || (s == fsafe.AfterRename && dir == state && name == PairRecordName)
 		return nil
 	}
 	f.e.mustCall(OpTLSInstall, f.job)

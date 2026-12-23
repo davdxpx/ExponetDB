@@ -154,7 +154,7 @@ func Execute(ctx context.Context, c Command) (string, error) {
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C.UTF-8", "HOME=/", "SYSTEMD_PAGER=", "SYSTEMD_COLORS=0",
 		"PGCONNECT_TIMEOUT=10", "PGAPPNAME=exponetdb-node-helper setup",
-		"PGOPTIONS=-c statement_timeout=30s -c lock_timeout=5s -c default_transaction_read_only=off"}
+		"PGOPTIONS=-c statement_timeout=30s -c lock_timeout=5s -c default_transaction_read_only=off -c lc_messages=C"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if c.User != nil {
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(c.User.UID), Gid: uint32(c.User.GID), Groups: []uint32{}}
