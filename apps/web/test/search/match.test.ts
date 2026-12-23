@@ -121,7 +121,7 @@ describe('the objects of a database', () => {
     ({ kind, schema, name, signature: null, parent: null, key: [schema, name] }) as SchemaObjectRef
   const hits = (term: string, objects: readonly SchemaObjectRef[]) =>
     rank(
-      objectHits(route, objects, schemaPlan(term, [target('shop/app/staging')], []).words),
+      objectHits(route, objects, schemaPlan(term, [target('shop/app/staging')], []).words, false),
       (hit) => hit.score,
       9,
     ).shown.map((hit) => `${hit.object.schema}.${hit.object.name}`)
@@ -176,11 +176,31 @@ describe('the objects of a database', () => {
     expect(hits('orders', objects)).toHaveLength(2)
   })
 
+  it('leads to the rows of a table where they may be read, and to the structure of the rest', () => {
+    const paths = (rows: boolean) =>
+      objectHits(
+        route,
+        ['table', 'materialized_view', 'view', 'index'].map((kind) =>
+          object(kind, 'public', `orders_${kind}`),
+        ),
+        schemaPlan('orders', [], []).words,
+        rows,
+      ).map((hit) => new URL(hit.href, 'http://localhost').pathname.split('/staging/')[1])
+    expect(paths(true)).toEqual(['data', 'data', 'schema/views', 'schema/indexes'])
+    expect(paths(false)).toEqual([
+      'schema/tables',
+      'schema/materialized-views',
+      'schema/views',
+      'schema/indexes',
+    ])
+  })
+
   it('carries a hostile name in the query of the link, never in its path', () => {
     const [hit] = objectHits(
       route,
       [object('table', 'public', '../../orders?y#z')],
       schemaPlan('orders', [], []).words,
+      false,
     )
     const url = new URL(hit?.href ?? '', 'http://localhost')
     expect(url.pathname).toBe('/t/shop/app/staging/schema/tables')

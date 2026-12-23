@@ -1,7 +1,7 @@
 import { stringifySearch } from '../../lib/navigation/search.ts'
 import { targetHref } from '../../shell/navigation.ts'
 import type { SchemaKind } from '../target/params.ts'
-import type { ObjectKey } from './object-key.ts'
+import { isBrowsableKind, type ObjectKey } from './object-key.ts'
 
 /**
  * The validated search of `/t/…/schema/<kind>`: what a link carries so that a
@@ -282,4 +282,23 @@ export function objectHref(
   const page = pageOfKind(object.kind)
   if (page === undefined) return undefined
   return schemaPageHref(target, page, { ...extra, object: objectParam(object) })
+}
+
+/**
+ * The data page with a table chosen, or `undefined` for a kind whose rows are not read. The page
+ * opens idle: a link never reads a row.
+ */
+export function rowsHref(target: TargetPathParts, object: ObjectKey): string | undefined {
+  if (!isBrowsableKind(object.kind)) return undefined
+  const search: SchemaSearch = { object: objectParam(object) }
+  return `${targetHref(target, '/data')}${stringifySearch({ ...cleanSearch(search) })}`
+}
+
+/**
+ * The data page with its list narrowed to a name, for an answer that does not say whether the name
+ * is a table or a materialized view: a link to the wrong kind would open "not found".
+ */
+export function rowsListHref(target: TargetPathParts, schema: string, name: string): string {
+  const search: SchemaSearch = { schema, q: name }
+  return `${targetHref(target, '/data')}${stringifySearch({ ...cleanSearch(search) })}`
 }

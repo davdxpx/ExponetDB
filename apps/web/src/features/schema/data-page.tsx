@@ -16,16 +16,11 @@ import { nounPhrase } from '../target/phrases.ts'
 import type { Target } from '../target/queries.ts'
 import { BrowseBody, BrowseGated, useBrowseSession } from './browse-panel.tsx'
 import { PAGE_SIZE } from './browse-sql.ts'
+import { isBrowsableKind, type ObjectKey } from './object-key.ts'
 import { SchemaFilter, visibilityMissing } from './object-list.tsx'
 import { PlainName } from './plain-name.tsx'
 import { useObjectList, useSchemaObject, useSchemaOverview } from './queries.ts'
-import {
-  formatBytes,
-  isBrowsableKind,
-  type ObjectKey,
-  objectKeyOfRef,
-  refKey,
-} from './schema-model.ts'
+import { formatBytes, objectKeyOfRef, refKey } from './schema-model.ts'
 import {
   DEFAULT_PANEL_STATE,
   objectHref,
@@ -83,7 +78,20 @@ export function DataBody(props: {
   }
 
   return (
-    <BrowseGated route={props.route} target={props.target}>
+    <BrowseGated
+      route={props.route}
+      target={props.target}
+      closed={
+        // A link chose the table: what it is made of is still there to read.
+        structure === undefined ? null : (
+          <p className="text-sm">
+            <Link href={structure} className="underline">
+              {t('schema.data.structure')}
+            </Link>
+          </p>
+        )
+      }
+    >
       <div className="flex flex-col gap-6" data-page="data">
         <p className="max-w-prose text-sm text-foreground-light">
           {t('schema.data.intro', { count: PAGE_SIZE })}{' '}

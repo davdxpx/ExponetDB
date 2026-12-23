@@ -131,6 +131,21 @@ describe('the search over everything', () => {
     })
   })
 
+  it('opens the rows of a table for a person who may read data there', async () => {
+    const world = fleet()
+    world.permissions = [...world.permissions, 'data.read']
+    world.globalFindings = () => page([])
+    const { user, router, dialog } = await open(world, 'staging orders')
+    await user.click(await within(dialog).findByRole('option', { name: /public\.orders/ }))
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/t/shop/platform/staging/data'),
+    )
+    expect(objectKeyOf(schemaSearch({ ...router.state.location.search }))).toEqual({
+      kind: 'table',
+      key: ['public', 'orders'],
+    })
+  })
+
   it('does not move the selection a person sees when more results arrive', async () => {
     const world = fleet()
     let release: () => void = () => {}

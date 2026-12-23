@@ -32,6 +32,8 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { LiveReadView, Observation } from '../connections/live-read.tsx'
 import { DiagnosticsFrame } from '../connections/page-frame.tsx'
+import { rowsListHref } from '../schema/search.ts'
+import { TableLink } from '../schema/table-link.tsx'
 import { nounPhrase } from '../target/phrases.ts'
 import { useTargetScope } from '../target/scope.tsx'
 import { useTargetHref } from '../target-ops/links.ts'
@@ -526,6 +528,17 @@ function TablesView({ stats }: { readonly stats: TableStats }): ReactNode {
   )
 }
 
+/** The answer does not say whether the name is a table or a materialized view, so the link narrows the list. */
+function StatsTable(props: { readonly schema: string; readonly table: string }): ReactNode {
+  const { target } = useTargetScope()
+  return (
+    <TableLink
+      name={`${props.schema}.${props.table}`}
+      href={rowsListHref(target, props.schema, props.table)}
+    />
+  )
+}
+
 function TableList({ stats }: { readonly stats: TableStats }): ReactNode {
   return (
     <div className="flex min-w-0 flex-col gap-2">
@@ -558,9 +571,7 @@ function TableList({ stats }: { readonly stats: TableStats }): ReactNode {
             {stats.tables.map((table) => (
               <TableRow key={`${table.schema}.${table.name}`} data-table="">
                 <TableCell className="align-top">
-                  <UntrustedName name={table.schema} mono />
-                  <span className="text-foreground-lighter">.</span>
-                  <UntrustedName name={table.name} mono />
+                  <StatsTable schema={table.schema} table={table.name} />
                 </TableCell>
                 <TableCell className="text-right align-top text-xs tabular-nums">
                   <div>{formatBytes(table.sizeBytes)}</div>
@@ -675,9 +686,7 @@ function IndexList({
                   <UntrustedName name={index.name} mono />
                 </TableCell>
                 <TableCell className="align-top">
-                  <UntrustedName name={index.schema} mono />
-                  <span className="text-foreground-lighter">.</span>
-                  <UntrustedName name={index.table} mono />
+                  <StatsTable schema={index.schema} table={index.table} />
                 </TableCell>
                 <TableCell className="text-right align-top tabular-nums">
                   {formatBytes(index.sizeBytes)}

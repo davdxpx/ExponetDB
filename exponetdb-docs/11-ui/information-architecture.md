@@ -381,8 +381,8 @@ else on this page still holds.
   and when a session ends, like the SQL drafts). The shell draws the trail
   of a detail page from the matched route, from validated ids only: in the
   header, and for a schema kind of a database in a row above the page. The
-  pages of a database have `D` sequences (`D` then `S` schema, `D` then `B`
-  backups; `TARGET_SHORTCUTS` in `navigation.ts`), listed by `?` and in the
+  pages of a database have `D` sequences (`D` then `S` schema, `D` then `T`
+  data, only for a person who may read data there, `D` then `B` backups; `TARGET_SHORTCUTS` in `navigation.ts`), listed by `?` and in the
   tooltips of the target's rail. The target header carries a
   health chip (state, source and age; "not read", "out of date" and "no
   sample" are never green) and the Findings tab an open-findings badge after
@@ -449,6 +449,13 @@ else on this page still holds.
   A person with `audit.read` gets a link to the reads of
   this database in the audit. A schema change shows in the list after at most
   30 seconds (the reuse of a schema read).
+  Pages that name a table lead there, for a person who may read data in that
+  database and for nobody else: the search (§3.1), "See its rows" of a table on
+  the schema page, the tables and indexes of the performance page, and the
+  proposals for a slow statement. The table statistics do not say whether a name
+  is a table or a materialized view, so their link narrows the list to the name
+  instead of choosing an object. Where the rows may not be read, the page still
+  leads to the structure of the table a link named.
 - **What a read costs.** **[DECIDED]** (2026-12-23) "What does this read
   cost?" on the row browser sends the same statement with the same values to
   `/explain` (a plain `EXPLAIN`, never `ANALYZE`, so no row is read; an audited
@@ -816,6 +823,9 @@ above the commands in the same list, so arrow keys and Enter work alike.
   everything sees "Nothing matches in what you may read."; otherwise it says
   "Nothing found so far." Schemas outside the managed scope of a database are
   not part of its snapshot and are never found.
+- A table or a materialized view opens on the data page for a person who may read
+  data in that database, and on its schema page for anyone else. A plain view and
+  every other object opens on its schema page: the server reads no rows of a view.
 - Names come from databases and people: they are shown as text with hidden
   characters marked, and travel to a page only as an encoded query value or a
   validated id.

@@ -231,6 +231,20 @@ describe('performance: tables and indexes', () => {
     expect(await screen.findByText('Since an unknown time')).toBeInTheDocument()
   })
 
+  it('leads from a table and from the table of an index to the data page, by name', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    w.permissions = ['data.read']
+    mountWave9(PATH, w)
+    await openTables(user)
+    const links = await screen.findAllByRole('link', { name: 'public.orders' })
+    expect(links.length).toBeGreaterThan(1)
+    // The answer does not say table or materialized view: the list is narrowed, no object is claimed.
+    for (const link of links) {
+      expect(link).toHaveAttribute('href', '/t/shop/platform/staging/data?q=orders&schema=public')
+    }
+  })
+
   it('filters by schema through the server', async () => {
     const user = userEvent.setup()
     const w = world()
