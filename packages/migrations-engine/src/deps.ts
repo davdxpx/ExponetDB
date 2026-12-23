@@ -46,15 +46,15 @@ export interface ExpectedSchema {
     readonly resumed?: boolean
   }): Promise<unknown>
   /**
-   * Keeps the schema an operation left without a passed verification: the document a later
-   * drift check compares with once the verification is corrected, and the evidence a resume
-   * is judged by. Never changes what is expected.
+   * Keeps the schema an operation started from, or left without a passed verification: the
+   * documents a later drift check tells its changes from others by, and the evidence a resume is
+   * judged by. Never changes what is expected.
    */
   observe?(input: {
     readonly targetId: string
     readonly generation: number
     readonly operationId: string
-    /** The schema the ledger recorded; undefined for a migration that stopped part-way. */
+    /** The schema the plan or the ledger recorded; undefined for a migration that stopped part-way. */
     readonly fingerprint?: string
   }): Promise<unknown>
 }

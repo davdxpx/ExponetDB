@@ -19,6 +19,13 @@ for it over MCP.
 > a private copy needs the author's written permission or a commercial license.
 > See [License](#license).
 
+## Try it
+
+[**Getting started**](./exponetdb-docs/getting-started.md) takes you from an
+empty machine with Docker to your first connected PostgreSQL database in about
+20 minutes. Everything runs on your machine and can be removed again. Read
+first what the [license](#license) allows.
+
 ## Why this exists
 
 ExponetDB was built because three things collided while moving a real product
@@ -144,7 +151,8 @@ The authoritative per-wave record, with the acceptance gates, is in
 
 ## Documentation
 
-Start with [`exponetdb-docs/README.md`](./exponetdb-docs/README.md). It has a
+To try it, read [Getting started](./exponetdb-docs/getting-started.md). To work
+on it, start with [`exponetdb-docs/README.md`](./exponetdb-docs/README.md). It has a
 reading path for "I want to build X, what do I read first?".
 
 - [Constitution](./exponetdb-docs/00-product/constitution.md): the rules every change is measured against

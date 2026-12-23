@@ -121,6 +121,7 @@ describe('node enrollment, root pinning, renewal and revocation (host scenario)'
             new Date(helloBefore[0]?.last_hello_at).getTime(),
         120_000,
       )
+      await w.nodeOnline()
       await w.inspect('postgres.status@1')
     } finally {
       await rogue.drop()

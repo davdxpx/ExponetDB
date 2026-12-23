@@ -134,12 +134,15 @@ export {
 export { DiagnosticsError, DocumentCorrupt, failureCodeOf } from './errors.ts'
 export {
   type AppliedMigration,
+  carryForward,
+  chainSeen,
   type ExpectedChain,
   type ExpectedState,
   expectedChain,
   expectedState,
   followMigrations,
   hasUnproven,
+  runsBehindGaps,
 } from './expected-schema.ts'
 export {
   clip,
@@ -227,6 +230,7 @@ export {
 } from './live.ts'
 export { type MigrationBaselineOutcome, MigrationBaselineStore } from './migration-baselines.ts'
 export { classesOfKind, displayIdent, objectKind, objectLabel, objectRef } from './objects.ts'
+export { type ChangeOrigin, type Deviation, originsOf, originText } from './origin.ts'
 export {
   ACTIVITY_SCAN,
   findStatement,

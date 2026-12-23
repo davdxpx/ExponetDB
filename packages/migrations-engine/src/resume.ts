@@ -44,7 +44,7 @@ import { discardedIds, holdDiscardLockShared } from './discard.ts'
 import { MigrationError } from './errors.ts'
 import { executionRolesFor, roleUnder } from './execution-roles.ts'
 import { type MigrationPlanContext, planGrant } from './planner.ts'
-import { stuckOperationOf } from './recovery.ts'
+import { lastAttemptOf, stuckOperationOf } from './recovery.ts'
 import { readRevision } from './store.ts'
 import { readTargetState } from './target.ts'
 
@@ -75,12 +75,17 @@ import { readTargetState } from './target.ts'
 export type { Readback, ResumeBinding }
 
 export interface ResumeLog {
+  /** The operation that wrote the start. */
   readonly originalOperationId: string
   readonly startedSeq: string
   readonly digest: string
   readonly next: number
   /** The failure recorded for `next` after its last attempt, if any. */
-  readonly failed: { readonly sqlstate: string | null; readonly gate: JsonObject | null } | null
+  readonly failed: {
+    readonly operationId: string
+    readonly sqlstate: string | null
+    readonly gate: JsonObject | null
+  } | null
 }
 
 /**
@@ -108,6 +113,7 @@ export function resumeLog(events: readonly MigrationEventRecord[]): ResumeLog | 
       const sqlstate = e.detail['sqlstate']
       const gate = e.detail['gate']
       failed = {
+        operationId: e.operationId,
         sqlstate: typeof sqlstate === 'string' ? sqlstate : null,
         gate: isJsonObject(gate) ? gate : null,
       }
@@ -132,11 +138,17 @@ export function resumeLog(events: readonly MigrationEventRecord[]): ResumeLog | 
   }
 }
 
-/** The catalog readback of the first unfinished statement (runs inside a read-only transaction). */
+/**
+ * The catalog readback of the first unfinished statement (runs inside a read-only transaction).
+ * `lastAttempt` is the operation that ran last for the start ({@link lastAttemptOf}): a recorded
+ * failure proves nothing about a later attempt, which may have run the statement and lost its
+ * session before it could write that down.
+ */
 export async function readBack(
   reader: CatalogReader,
   statements: readonly StatementFacts[],
   log: ResumeLog,
+  lastAttempt: string,
   searchPath: readonly string[],
 ): Promise<{ readonly state: Readback; readonly index: IndexState | null }> {
   const s = statements[log.next]
@@ -170,7 +182,7 @@ export async function readBack(
   // catalog read for that is not built, so a person decides (the review of group F).
   if (s.autocommitOnly && s.type === 'AlterTableStmt') return { state: 'ambiguous', index: null }
   const f = log.failed
-  if (f !== null) {
+  if (f !== null && f.operationId === lastAttempt) {
     const guard = f.gate?.['guard']
     // An SQLSTATE: the autocommit statement rolled back. Neither SQLSTATE nor
     // guard: it never ran (cancelled before). A current_user guard: refused before it ran.
@@ -214,6 +226,37 @@ export function resumeStart(
     default:
       return null
   }
+}
+
+/** Where the migration began: a resume's own expected state is the partial schema. */
+const fingerprintBefore = (content: PlanContent): string | null =>
+  content.resume === undefined
+    ? content.expectedState.schemaFingerprint
+    : content.resume.fingerprintBeforeMigration
+
+/** The plan of an operation that ran a non-transactional migration on this target. */
+async function planOf(
+  tx: Tx,
+  { targetId, generation }: { readonly targetId: string; readonly generation: number },
+  migrationId: string,
+  operationId: string,
+): Promise<{ readonly content: PlanContent; readonly item: PlanItem }> {
+  const operation = await readOperation(tx, operationId)
+  const plan = operation === undefined ? undefined : await readPlan(tx, operation.planId as string)
+  const subject = plan?.body['subject']
+  if (
+    plan === undefined ||
+    (plan.kind !== 'migration.apply' && plan.kind !== 'migration.resume') ||
+    !isJsonObject(subject) ||
+    subject['targetId'] !== targetId
+  ) {
+    throw new MigrationError('NOT_FOUND')
+  }
+  const content = planContent(plan)
+  if (content.target.generation !== generation) throw new MigrationError('NOT_FOUND')
+  const item = content.migrations.find((m) => m.migrationId === migrationId)
+  if (item === undefined || item.transactional) throw new MigrationError('NOT_FOUND')
+  return { content, item }
 }
 
 /** The plan of a resume. */
@@ -278,27 +321,25 @@ export async function planMigrationResume(
     }
     const log = resumeLog(read.events)
     if (log === null) throw new MigrationError('NOT_FOUND')
-    // The original plan: its item (checksum, bundle digest, role, settings) and the fingerprint before.
-    const original = await readOperation(tx, log.originalOperationId)
-    const originalPlan =
-      original === undefined ? undefined : await readPlan(tx, original.planId as string)
-    if (originalPlan === undefined || originalPlan.kind !== 'migration.apply') {
-      throw new MigrationError('NOT_FOUND')
-    }
     // VC-106: the operation id comes out of the target's own events, which are data of the managed
-    // database. It must be an operation of this target in the Control Store, and the one that
-    // holds the target when one is stuck on this migration.
-    const subject = originalPlan.body['subject']
-    if (!isJsonObject(subject) || subject['targetId'] !== target.targetId) {
-      throw new MigrationError('NOT_FOUND')
-    }
+    // database. It must be an operation of this target in the Control Store. Which one ran last,
+    // and so the item, comes from the Control Store alone, and nothing else may be stuck on it.
+    const started = await planOf(tx, target, migrationId, log.originalOperationId)
+    const continues = (await lastAttemptOf(tx, target, migrationId)) ?? log.originalOperationId
     const stuck = await stuckOperationOf(tx, target.targetId, migrationId)
-    if (stuck !== undefined && stuck !== log.originalOperationId) {
+    if (stuck !== undefined && stuck !== continues) throw new MigrationError('NOT_FOUND')
+    // The plan that ran last: its item (checksum, bundle digest, role, settings) and the fingerprint
+    // before the migration, which each resume carries on from the plan it continued. It must be
+    // the item the start was written with.
+    const { content: before, item } = await planOf(tx, target, migrationId, continues)
+    if (
+      item.revision !== started.item.revision ||
+      item.bundleDigest !== started.item.bundleDigest ||
+      item.executionRole !== started.item.executionRole ||
+      fingerprintBefore(before) !== fingerprintBefore(started.content)
+    ) {
       throw new MigrationError('NOT_FOUND')
     }
-    const before = planContent(originalPlan)
-    const item = before.migrations.find((m) => m.migrationId === migrationId)
-    if (item === undefined || item.transactional) throw new MigrationError('NOT_FOUND')
     const revision = await readRevision(tx, target.projectId, migrationId, item.revision)
     if (
       revision === undefined ||
@@ -315,7 +356,7 @@ export async function planMigrationResume(
       throw new MigrationError('MIGRATION_STATEMENT_FORBIDDEN')
     }
     const back = await opened.session.readOnly(
-      (rtx) => readBack(rtx, analysis.statements, log, item.searchPath),
+      (rtx) => readBack(rtx, analysis.statements, log, continues, item.searchPath),
       { statementTimeoutMs: 60_000 },
     )
     const wantsCleanup = request.cleanup === true && back.state === 'invalid_index'
@@ -382,7 +423,7 @@ export async function planMigrationResume(
       proceduralReasons: proceduralReasons(analysis.statements),
     }
     const resume: ResumeBinding = {
-      originalOperationId: log.originalOperationId,
+      originalOperationId: continues,
       startedSeq: log.startedSeq,
       eventLogDigest: log.digest,
       nextStatement: log.next,
@@ -393,7 +434,7 @@ export async function planMigrationResume(
         wantsCleanup && back.index !== null
           ? { indexOid: back.index.oid, schema: back.index.schema, name: back.index.name }
           : null,
-      fingerprintBeforeMigration: before.expectedState.schemaFingerprint,
+      fingerprintBeforeMigration: fingerprintBefore(before),
     }
     const breakGlass = await planGrant(tx, ctx, actor, target.targetId, request.breakGlassGrantId)
     const content: PlanContent & { readonly resume: ResumeBinding } = {

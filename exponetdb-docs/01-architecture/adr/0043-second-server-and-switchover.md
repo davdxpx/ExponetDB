@@ -41,7 +41,8 @@ the data and is on both servers.
 Replication is asynchronous. A standby that is down or slow never holds up
 writes; the price is that a forced takeover (§6) can lose the last moments,
 which the plan states in bytes and seconds. A switchover by hand loses
-nothing.
+nothing, except the content of **unlogged** tables: a standby has none of it,
+and the fence empties them on the old primary too. The pre-check names them.
 
 ### 2. The fence is PostgreSQL's own: `standby.signal`
 
@@ -350,8 +351,8 @@ Each can be merged by itself.
 | 7 | The forced takeover (after OD-103) | planned |
 | 8 | One hundred switchovers through the Control Plane, with real agents in containers; the runbook for real servers | planned |
 
-A guided upgrade to a new major version of PostgreSQL gets its own decision;
-physical replication does not cross major versions.
+A guided upgrade to a new major version of PostgreSQL has its own decision,
+[ADR-0045](./0045-major-version-upgrade.md); physical replication does not cross major versions.
 
 ### 9. Automatic failover: not built, and not recommended with two servers
 
@@ -361,7 +362,8 @@ itself when it loses the majority. That is what Patroni with etcd does, and it
 makes the database's ability to write depend on a second system. The
 recommendation is: no automatic failover. If a commitment to customers ever
 needs it, adopt Patroni with three voters on three hosts instead of writing
-our own, and let ExponetDB observe it.
+our own, and let ExponetDB observe it. The examination, failure by failure, is in
+[`automatic-failover.md`](../../12-operations/automatic-failover.md).
 
 ## Evidence
 
