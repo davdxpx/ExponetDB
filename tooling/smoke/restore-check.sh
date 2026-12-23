@@ -74,22 +74,29 @@ docker exec -i "$run_id-pg" psql -X -q -U postgres -v ON_ERROR_STOP=1 -d exponet
 SELECT audit.ensure_partitions(6), observation.ensure_sample_partitions(12), observation.ensure_statement_partitions(12);
 DO $$
 DECLARE
-  day text;
+  history text := pg_get_functiondef('observation.ensure_history_partitions()'::regprocedure);
+  part text;
 BEGIN
+  -- This function takes no number of days: it runs once with a later clock, which also reaches later months.
+  EXECUTE replace(history, 'clock_timestamp()', 'clock_timestamp() + interval ''70 days''');
+  PERFORM observation.ensure_history_partitions();
+  EXECUTE history;
   -- Every partition the migrations created, not only today's: only later ones are left.
-  FOR day IN SELECT c.oid::regclass::text FROM pg_class c
+  -- A name ends with its day or its month; a month counts from its first day.
+  FOR part IN SELECT c.oid::regclass::text FROM pg_class c
     WHERE c.relispartition AND c.relkind = 'r' AND c.relnamespace = 'observation'::regnamespace
-      AND right(c.relname, 8) < to_char(now() AT TIME ZONE 'UTC' + interval '10 days', 'YYYYMMDD')
+      AND rpad(substring(c.relname FROM '[0-9]+$'), 8, '01') < to_char(now() AT TIME ZONE 'UTC' + interval '10 days', 'YYYYMMDD')
   LOOP
-    EXECUTE 'DROP TABLE ' || day;
+    EXECUTE 'DROP TABLE ' || part;
   END LOOP;
 END $$;
 CREATE ROLE monitoring LOGIN;
 ALTER ROLE postgres SET statement_timeout = '1h';
 SQL
-docker exec "$run_id-pg" psql -X -U postgres -d exponetdb_control -tAc \
-  "SELECT count(*) FROM pg_class WHERE relispartition AND relkind = 'r' AND relnamespace = 'observation'::regnamespace" | grep -qx '[1-9][0-9]*' \
-  || bad "no later partition is left"
+bare="$(docker exec "$run_id-pg" psql -X -U postgres -d exponetdb_control -tAc \
+  "SELECT p.oid::regclass FROM pg_class p WHERE p.relkind = 'p' AND p.relnamespace = 'observation'::regnamespace
+      AND NOT EXISTS (SELECT FROM pg_inherits i WHERE i.inhparent = p.oid)")"
+[ -z "$bare" ] || bad "no later partition is left of: $bare"
 
 echo "== export it, then lose the server with its data"
 docker exec "$run_id-pg" pg_dumpall -U postgres > "$work/dump.sql"
