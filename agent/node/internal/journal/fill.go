@@ -7,5 +7,5 @@ func (j *Journal) Fill() (used, limit int64) {
 	defer j.mu.Unlock()
 	j.chain.mu.Lock()
 	defer j.chain.mu.Unlock()
-	return j.chain.size, maxFileBytes
+	return j.chain.size, maxFileBytes.Load()
 }
