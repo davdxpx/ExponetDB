@@ -20,6 +20,9 @@ export const targetOverviewMessages = {
   'overview.hero.since': 'Placed since',
   // The answer at the top.
   'overview.answer.healthy': 'This database is healthy',
+  'overview.answer.critical': 'It answers, but a critical finding is open',
+  'overview.answer.findingsUnknown': 'Healthy in its last sample, open findings not known',
+  'overview.answer.neverSampled': 'Its health was never sampled',
   'overview.answer.healthyFindings': 'Healthy, but something needs a look',
   'overview.answer.degraded': 'It works, but not as it should',
   'overview.answer.unhealthy': 'This database has a problem',
@@ -28,7 +31,7 @@ export const targetOverviewMessages = {
   'overview.answer.unknown': 'It is not known how this database is doing',
   'overview.answer.failed': 'Its health could not be read',
   'overview.answer.stale': 'Its health is out of date',
-  'overview.answer.loading': 'Reading its health',
+  'overview.answer.loading': 'Checking this database',
   'overview.answer.causes': 'What is wrong',
   'overview.answer.moreCauses': '{count} more below',
   'overview.answer.sampled': 'Last sample',
@@ -244,8 +247,9 @@ export const targetOverviewMessages = {
   'overview.operations.description': 'The newest changes to this database that you may see.',
   'overview.operations.caption': 'Recent operations on this target',
   'overview.operations.more': 'More operations exist than one read returns. The newest are shown.',
+  'overview.operations.none': 'Older operations were not read. None of those read is shown to you.',
   'overview.operations.link': 'Open the whole history',
-  'overview.operations.empty': 'No change to this database.',
+  'overview.operations.empty': 'No change that you may see.',
 
   // Findings.
   'overview.findings.title': 'Open findings',

@@ -20,6 +20,7 @@ import { useTargetHref } from '../target-ops/links.ts'
 import { TargetBackupFact } from '../wave9/target-backup-fact.tsx'
 import { TargetAnswer } from './answer.tsx'
 import { useLedgerSummary } from './ledger-summary.ts'
+import type { Findings } from './queries.ts'
 
 /**
  * The top of a target's overview, as Studio's project home has one but in ExponetDB's model:
@@ -35,10 +36,12 @@ export function TargetHero({
   target,
   route,
   health,
+  findings,
 }: {
   readonly target: Target
   readonly route: TargetRoute
   readonly health: Readable<TargetHealth>
+  readonly findings: Readable<Findings>
 }): ReactNode {
   const lifecycle = lifecycleLabelKey(target.state)
   return (
@@ -62,7 +65,7 @@ export function TargetHero({
             )}
           </h2>
         </div>
-        <TargetAnswer health={health} openFindings={target.openFindingCount} />
+        <TargetAnswer health={health} findings={findings} />
         <Facts target={target} path={route.path} />
       </div>
       <Topology target={target} className="lg:col-span-2" />

@@ -115,7 +115,7 @@ export function TimelineSection(props: {
                   headingLevel={3}
                 />
               )}
-              <Notes read={value} show={show} />
+              <Notes key={`notes-${show ?? 'all'}`} read={value} show={show} />
               <Older key={show ?? 'all'} load={timeline.loadOlder} />
             </div>
           )}
@@ -132,14 +132,28 @@ const EMPTY: Readonly<Record<Show | 'all', MessageKey>> = {
 }
 
 /**
- * What the list does not say, in words. What this read left out stands in sight; how the list is
- * made is the same every time and folds behind one line, open under an empty list.
+ * What the list does not say, in words. Where this read ended, what it held back and health that
+ * was not sampled from the start stand in sight; how the list is made folds behind one line.
  */
 function Notes(props: { readonly read: TimelineRead; readonly show: Show | undefined }): ReactNode {
   const { read, show } = props
   const { health } = read
   const ends = read.readBackToMs
   const problems = read.problemsBackToMs
+  const since =
+    health === undefined || health.since === null
+      ? []
+      : [
+          t('timeline.health.since', {
+            time: formatUtc(health.since) ?? health.since,
+            minutes: Math.round(health.bucketSeconds / 60),
+          }),
+        ]
+  // Health that begins inside the 14 days is missing before it: that is said in sight.
+  const startsLate =
+    health?.since != null && Date.parse(health.since) > Date.now() - 14 * 24 * 3_600_000 + 3_600_000
+  // Open at first under an empty list; from then on it is the person's.
+  const [openAtFirst] = useState(read.entries.length === 0)
   const left = [
     ...(ends === undefined
       ? []
@@ -151,17 +165,16 @@ function Notes(props: { readonly read: TimelineRead; readonly show: Show | undef
         ]),
     ...(read.heldBack === 0 ? [] : [t('timeline.heldBack', { count: read.heldBack })]),
     ...(problems === undefined ? [] : [t('timeline.olderProblems', { time: utcTime(problems) })]),
-    ...(health === undefined ? [] : health.since === null ? [t('timeline.health.none')] : []),
+    ...(health === undefined
+      ? []
+      : health.since === null
+        ? [t('timeline.health.none')]
+        : startsLate
+          ? since
+          : []),
   ]
   const always = [
-    ...(health === undefined || health.since === null
-      ? []
-      : [
-          t('timeline.health.since', {
-            time: formatUtc(health.since) ?? health.since,
-            minutes: Math.round(health.bucketSeconds / 60),
-          }),
-        ]),
+    ...(startsLate ? [] : since),
     ...(health === undefined || health.shortPauses === 0
       ? []
       : [t('timeline.health.shortPauses', { count: health.shortPauses })]),
@@ -172,7 +185,7 @@ function Notes(props: { readonly read: TimelineRead; readonly show: Show | undef
     <div className="flex flex-col gap-2 text-xs text-foreground-light" data-slot="timeline-notes">
       {left.length === 0 ? null : <NoteList label={t('timeline.notes')} notes={left} />}
       {always.length === 0 ? null : (
-        <details className="group" open={read.entries.length === 0}>
+        <details className="group" open={openAtFirst}>
           <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm hover:text-foreground focus-ring [&::-webkit-details-marker]:hidden">
             <ChevronRight
               aria-hidden="true"

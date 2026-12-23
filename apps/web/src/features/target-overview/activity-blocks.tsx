@@ -24,13 +24,7 @@ import { Change } from '../activity/change-row.tsx'
 import type { TargetRoute } from '../target/params.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import { Block } from './block.tsx'
-import {
-  type BlockRead,
-  type Findings,
-  type Operations,
-  useTargetFindings,
-  useTargetOperations,
-} from './queries.ts'
+import { type BlockRead, type Findings, type Operations, useTargetOperations } from './queries.ts'
 
 const HEADING = 3
 
@@ -44,7 +38,7 @@ export function OperationsBlock(props: { readonly target: TargetRoute }): ReactN
     // Said only when the page came back short: with the newest few in hand nothing shown is missing.
     value.nextCursor === null || value.items.length >= SHOWN_OPERATIONS
       ? undefined
-      : [t('overview.operations.more')],
+      : [t(value.items.length === 0 ? 'overview.operations.none' : 'overview.operations.more')],
   )
   return (
     <Block
@@ -79,7 +73,11 @@ export function OperationsView(props: { readonly read: BlockRead<Operations> }):
           <CheckedNone text={t('overview.operations.empty')} checkedAt={meta.observedAt} />
         ),
       }}
-      ready={(value) => <OperationList items={value.items.slice(0, SHOWN_OPERATIONS)} />}
+      ready={(value) =>
+        value.items.length === 0 ? null : (
+          <OperationList items={value.items.slice(0, SHOWN_OPERATIONS)} />
+        )
+      }
     />
   )
 }
@@ -90,7 +88,7 @@ function CheckedNone(props: { readonly text: string; readonly checkedAt: string 
     <p className="m-0 flex flex-wrap gap-x-2 text-sm" data-slot="checked-none">
       <span>{props.text}</span>
       <span className="text-foreground-light">
-        {t('emptyList.checked')} <ObservedTime observedAt={props.checkedAt} />
+        {t('emptyList.read')} <ObservedTime observedAt={props.checkedAt} />
       </span>
     </p>
   )
@@ -122,11 +120,9 @@ function OperationList({ items }: { readonly items: readonly OperationRead[] }):
 export function FindingsBlock(props: {
   readonly target: TargetRoute
   readonly openCount: number
+  readonly read: BlockRead<Findings>
 }): ReactNode {
   const Link = useLinkComponent()
-  const read = useTargetFindings(props.target.path, (value) =>
-    value.nextCursor === null ? undefined : [t('overview.findings.more')],
-  )
   return (
     <Block
       id="findings"
@@ -139,7 +135,7 @@ export function FindingsBlock(props: {
           {t('overview.findings.countHeader', { count: props.openCount })}
         </p>
       )}
-      <FindingsView read={read} />
+      <FindingsView read={props.read} />
       <Link
         href={targetHref(props.target, '/findings')}
         className="text-sm text-foreground underline"

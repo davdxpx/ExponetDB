@@ -2,57 +2,126 @@ import type { Readable } from '@exponetdb/ui-patterns'
 import { describe, expect, it } from 'vitest'
 import type { TargetHealth } from '../../src/features/target/queries.ts'
 import { answerOf } from '../../src/features/target-overview/answer.tsx'
+import { seriousConditions } from '../../src/features/target-overview/health-model.ts'
+import type { Findings } from '../../src/features/target-overview/queries.ts'
+import { findingFixture } from './support.tsx'
 
 const AT = '2026-12-20T10:00:00.000Z'
-const sample = (state: string): TargetHealth =>
-  ({ state, observedAt: AT, probes: [], conditions: [] }) as unknown as TargetHealth
-const ready = (state: string): Readable<TargetHealth> => ({
-  state: 'ready',
-  value: sample(state),
-  source: 'sampled',
-  observedAt: AT,
+const PASSED = { probe: 'simple', outcome: 'ok' }
+const sample = (state: string, over: object = {}): TargetHealth =>
+  ({
+    state,
+    observedAt: AT,
+    unknownBecause: null,
+    probes: [PASSED],
+    conditions: [],
+    ...over,
+  }) as unknown as TargetHealth
+
+const read = <T>(value: T, state: 'ready' | 'stale' | 'partial' = 'ready'): Readable<T> =>
+  ({
+    state,
+    value,
+    source: 'sampled',
+    observedAt: AT,
+    ...(state === 'partial' ? { missing: ['x'] } : {}),
+    ...(state === 'stale' ? { error: { code: 'INTERNAL_ERROR', message: 'Down.' } } : {}),
+  }) as Readable<T>
+
+const FAILED = {
+  state: 'failed',
+  error: { code: 'INTERNAL_ERROR', message: 'Down.' },
+} as Readable<never>
+const LOADING: Readable<never> = { state: 'loading' }
+const found = (...severities: ('info' | 'warning' | 'critical')[]): Findings => ({
+  items: severities.map((severity) => findingFixture({ severity })),
+  nextCursor: null,
 })
+const NONE = read(found())
 
 describe('the answer at the top of a database', () => {
-  it('is good only for a healthy sample, never for a failed, stale or partial read or an open finding', () => {
-    expect(answerOf(ready('healthy'), 0)).toMatchObject({ level: 'ok', observedAt: AT })
-    expect(answerOf(ready('healthy'), 2).level).toBe('attention')
+  it('is good only for a healthy sample, never for a failed, stale or partial read', () => {
+    expect(answerOf(read(sample('healthy')), NONE)).toMatchObject({ level: 'ok', observedAt: AT })
     const other: Readable<TargetHealth>[] = [
-      { state: 'loading' },
-      { state: 'failed', error: { code: 'INTERNAL_ERROR', message: 'Down.' } },
-      { ...ready('healthy'), state: 'stale' } as Readable<TargetHealth>,
-      { ...ready('healthy'), state: 'partial', missing: ['x'] } as Readable<TargetHealth>,
-      ready('unknown'),
-      ready('a state of a later version'),
-      ready('constructor'),
+      LOADING,
+      FAILED,
+      read(sample('healthy'), 'stale'),
+      read(sample('healthy'), 'partial'),
+      read(sample('unknown')),
+      read(sample('a state of a later version')),
+      read(sample('constructor')),
+      // Nothing was observed, so nothing is known to be well.
+      read(sample('healthy', { probes: [] })),
     ]
-    for (const read of other) expect(answerOf(read, 0).level).not.toBe('ok')
+    for (const health of other) expect(answerOf(health, NONE).level).not.toBe('ok')
+  })
+
+  it('is not good either while the findings are not known', () => {
+    const healthy = read(sample('healthy'))
+    expect(answerOf(healthy, LOADING).level).toBe('loading')
+    for (const findings of [FAILED, read(found(), 'stale'), read(found('info'), 'partial')]) {
+      expect(answerOf(healthy, findings)).toMatchObject({
+        level: 'unknown',
+        text: 'overview.answer.findingsUnknown',
+      })
+    }
+  })
+
+  it('weighs an open finding by its severity, in an old or partial read too', () => {
+    const healthy = read(sample('healthy'))
+    expect(answerOf(healthy, read(found('info'))).level).toBe('ok')
+    expect(answerOf(healthy, read(found('info', 'warning'))).level).toBe('attention')
+    for (const state of ['ready', 'stale', 'partial'] as const) {
+      expect(answerOf(healthy, read(found('warning', 'critical'), state)).level).toBe('problem')
+    }
+    const closed = { items: [findingFixture({ severity: 'critical', state: 'resolved' })] }
+    expect(answerOf(healthy, read({ ...closed, nextCursor: null })).level).toBe('ok')
   })
 
   it('does not call a sample good that holds a problem, whatever its state says', () => {
-    const conditions = [
-      { condition: 'disk_high', severity: 'warning', count: null, observedAt: AT },
-    ]
-    const value = { ...sample('healthy'), conditions } as TargetHealth
-    const read = { ...ready('healthy'), value } as Readable<TargetHealth>
-    expect(answerOf(read, 0).level).toBe('attention')
+    const conditions = [{ condition: 'disk_high', severity: 'warning' }]
+    expect(answerOf(read(sample('healthy', { conditions })), NONE).level).toBe('attention')
   })
 
-  it('names a sample that is not healthy, findings or not', () => {
-    for (const findings of [0, 3]) {
-      expect(answerOf(ready('degraded'), findings).level).toBe('attention')
+  it('names a sample that is not healthy, whatever the findings are', () => {
+    for (const findings of [NONE, FAILED, read(found('info'))]) {
+      expect(answerOf(read(sample('degraded')), findings).level).toBe('attention')
       for (const state of ['unhealthy', 'unreachable', 'suspended']) {
-        expect(answerOf(ready(state), findings).level).toBe('problem')
+        expect(answerOf(read(sample(state)), findings).level).toBe('problem')
       }
     }
   })
 
   it('speaks of an old sample as old, never as the state it had', () => {
-    const old = { ...ready('unreachable'), state: 'stale' } as Readable<TargetHealth>
-    expect(answerOf(old, 0)).toEqual({
+    expect(answerOf(read(sample('unreachable'), 'stale'), NONE)).toEqual({
       level: 'unknown',
       text: 'overview.answer.stale',
       observedAt: AT,
     })
+  })
+
+  it('gives a database that was never sampled no time of a sample', () => {
+    const never = sample('unknown', { probes: [], unknownBecause: 'never_sampled' })
+    expect(answerOf(read(never), NONE)).toEqual({
+      level: 'unknown',
+      text: 'overview.answer.neverSampled',
+    })
+  })
+})
+
+describe('the causes of a sample', () => {
+  it('names each once, another database behind the address first, notes not at all', () => {
+    const conditions = [
+      { condition: 'lock_waits', severity: 'warning' },
+      { condition: 'probe_simple_failed', severity: 'critical' },
+      { condition: 'probe_simple_failed', severity: 'critical' },
+      { condition: 'identity_mismatch', severity: 'critical' },
+      { condition: 'long_running', severity: 'info' },
+    ]
+    expect(seriousConditions(sample('suspended', { conditions }))).toEqual([
+      'identity_mismatch',
+      'probe_simple_failed',
+      'lock_waits',
+    ])
   })
 })

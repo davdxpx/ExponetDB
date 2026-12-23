@@ -1,6 +1,7 @@
 import type { OperationRead } from '@exponetdb/sdk/operations'
 import { cn } from '@exponetdb/ui'
 import {
+  formatUtc,
   ROW_LINK_ABOVE,
   ROW_LINK_ROW,
   RowLink,
@@ -179,7 +180,14 @@ export function Change(props: {
           </span>
           {outcome === undefined ? null : <span>{outcome}</span>}
           {ran === undefined ? null : (
-            <span>{t('timeline.change.ran', { time: moment(ran, props.atMs) })}</span>
+            <span>
+              {t('timeline.change.ran', {
+                time:
+                  props.time === undefined
+                    ? moment(ran, props.atMs)
+                    : (formatUtc(new Date(ran).toISOString()) ?? ''),
+              })}
+            </span>
           )}
           {operation.errorCode === null ? null : (
             <span className="font-mono break-all">{operation.errorCode}</span>

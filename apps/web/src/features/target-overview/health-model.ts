@@ -155,11 +155,17 @@ export function incidentGroups(health: TargetHealth): readonly IncidentGroup[] {
   })
 }
 
-/** What is wrong in a sample, worst first: the conditions that are more than a note. */
-export function seriousConditions(health: TargetHealth): readonly HealthCondition[] {
-  return health.conditions
+/**
+ * What is wrong in a sample, worst first and each cause once: the server names a condition per
+ * endpoint. Another database behind the address comes first, for it explains the others.
+ */
+export function seriousConditions(health: TargetHealth): readonly string[] {
+  const rank = (condition: HealthCondition) =>
+    condition.condition === 'identity_mismatch' ? -1 : SEVERITY_ORDER[condition.severity]
+  const serious = health.conditions
     .filter((condition) => condition.severity !== 'info')
-    .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
+    .sort((a, b) => rank(a) - rank(b))
+  return [...new Set(serious.map((condition) => condition.condition))]
 }
 
 function verdictOf(

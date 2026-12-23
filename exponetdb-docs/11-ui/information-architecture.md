@@ -280,7 +280,7 @@ immutable, so URLs are stable; ids are used for API calls).
 
 | Section | Route suffix | Content |
 |---|---|---|
-| **Overview** | `` | health in incident order (path, answers, stuck; [`../10-observability/health.md`](../10-observability/health.md)), version, size, placement, migration head vs other environments, recent operations, open findings |
+| **Overview** | `` | whether the database is all right in one sentence, version, placement, health in incident order (path, answers, stuck; [`../10-observability/health.md`](../10-observability/health.md)), open findings, recent changes, migration head vs other environments, health history |
 | **Schema** | `/schema/...` | schemas, tables, views, materialized views, functions, triggers, types, sequences, extensions, indexes, policies, privileges, visualizer; fingerprint and drift status |
 | **Migrations** | `/migrations` | ledger (applied, verified, by whom, checksum), pending bundles, plans, evidence from the evidence environment, drift findings, legacy import status |
 | **SQL** | `/sql` | read-only query workspace and migration drafting (§4) |
@@ -485,10 +485,12 @@ else on this page still holds.
   `planExecutionRoleExceptionRevocation`) and open its review page; they need
   `registry.manage` (the server checks the environment's tier).
 - **Target overview** opens with the target's path, tier and lifecycle, one
-  sentence that says whether the database is all right (`answer.tsx`: good only
-  for a healthy sample that was read in full and is not old, with no open
-  finding; a read that failed, is old or unknown says so) and, when it is not,
-  the two worst causes the sample names, the
+  sentence that says whether the database is all right (`answer.tsx`): good only
+  for a healthy sample and findings that were both read in full and are not old,
+  with no health question that has a problem and no open finding above "info".
+  A critical finding is a problem; a read that failed, is old or unknown, and a
+  database that was never sampled, say so. When the sample names causes, the two
+  worst stand below it. Then the
   first facts (PostgreSQL version, migrations applied and the last one, open
   findings, backups not observed yet) and a card drawing the recorded
   placement (server, cluster with its management mode, this database) that
@@ -498,9 +500,10 @@ else on this page still holds.
   stays in sight. A question with a problem, not observed or of an unknown
   sample is always open. The changes below are the rows of the history (kind in
   words, who, applied and verified apart), newest five, with a link to all.
-- **History** keeps in sight what the read left out (where the list ends, held
-  back entries, no health sample); how the list is made is folded behind one
-  line, open under an empty list.
+- **History** keeps in sight where the read ended, the entries it held back and
+  health that was not sampled from the start of the 14 days; how the list is made
+  (steps, short pauses, what is listed elsewhere or not shown to the person) is
+  folded behind one line, open at first under an empty list.
 - **Connect** (`?connect=<mode>` on target pages, `&environment=` on a
   project's home): a wide right sheet with five modes (direct connection,
   application templates for `.env`, node-postgres, psycopg and pgx, the

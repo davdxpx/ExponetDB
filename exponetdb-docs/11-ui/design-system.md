@@ -255,7 +255,8 @@ component with a demo page and states.
   age and the UTC time, never inside one of them.
 - **Empty lists** **[OBSERVED]** (`features/target-ops/empty-list.tsx`): a list
   that was read and holds nothing says what there is none of, and below it when
-  that was checked (the time of the last read that succeeded); its mark is neutral, because an empty list is a fact, not
+  the list was read (the last read that succeeded), which says nothing about when
+  the database itself was last checked; its mark is neutral, because an empty list is a fact, not
   a good state. When filters left nothing it offers to reset them. A failed read
   never reaches it.
 - **Distance** **[OBSERVED]**: two titled parts of a page (`PageSection`) stand 48 px

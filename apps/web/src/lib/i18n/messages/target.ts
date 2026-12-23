@@ -26,7 +26,7 @@ export const targetMessages = {
   'target.switcher.loading': 'Loading environments',
   'target.switcher.failed':
     'Could not read the environments of this project: {reason} This does not mean there are no other environments.',
-  'emptyList.checked': 'Checked',
+  'emptyList.read': 'List read',
   'emptyList.reset': 'Reset filters',
   'target.switcher.empty': 'The read succeeded and found no environments for this project.',
   'target.switcher.stale': 'Showing an earlier read of the environments, observed',

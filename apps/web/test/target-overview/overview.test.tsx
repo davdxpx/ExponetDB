@@ -232,6 +232,41 @@ describe('the overview: what is fine takes one line', () => {
     ).toHaveAttribute('href', '/t/shop/platform/staging/activity')
   })
 
+  it('gives the time a change ran later with its day and UTC, for no day stands above it', async () => {
+    const world = readyWorld()
+    world.operations = [
+      operationFixture({
+        createdAt: '2026-10-05T09:00:00.000Z',
+        steps: [{ startedAt: '2026-10-05T14:03:00.000Z' }] as never,
+      }),
+    ]
+    mountApp(OVERVIEW, world)
+    expect(
+      await within(await block('operations')).findByText('Ran at 2026-10-05 14:03 UTC'),
+    ).toBeInTheDocument()
+  })
+
+  it('says what was not read when a page of changes holds none for this person', async () => {
+    const world = readyWorld()
+    world.operations = []
+    world.operationsNext = 'next'
+    mountApp(OVERVIEW, world)
+    const operations = await block('operations')
+    expect(
+      await within(operations).findByText(/None of those read is shown to you/),
+    ).toBeInTheDocument()
+    expect(within(operations).queryByRole('list', { name: /Recent operations/ })).toBeNull()
+    expect(operations).not.toHaveTextContent('No change that you may see')
+  })
+
+  it('stands in the order of a question: is it well, what is wrong, what changed', async () => {
+    mountApp(OVERVIEW, readyWorld())
+    await block('facts')
+    expect(
+      [...document.querySelectorAll('[data-block]')].map((el) => el.getAttribute('data-block')),
+    ).toEqual(['hero', 'health', 'findings', 'operations', 'migrations', 'history', 'facts'])
+  })
+
   it('counts the samples of the range per state', async () => {
     mountApp(OVERVIEW, readyWorld())
     const history = await block('history')
@@ -328,7 +363,7 @@ describe('the overview: each block reads and fails on its own', () => {
   it.each([
     ['history', '/health/history', 'No sample in this range'],
     ['findings', '/findings', 'No open finding.'],
-    ['operations', '/operations', 'No change to this database.'],
+    ['operations', '/operations', 'No change that you may see.'],
   ])('shows a failed %s read as failed, never as its empty text', async (name, path, emptyText) => {
     const world = readyWorld()
     world.failures.set(path, { status: 503, code: 'UNAVAILABLE', message: 'Not reachable now.' })
@@ -425,10 +460,12 @@ describe('the overview: each block reads and fails on its own', () => {
     const findings = await block('findings')
     expect(await within(findings).findByText('No open finding.')).toBeInTheDocument()
     const operations = await block('operations')
-    expect(await within(operations).findByText('No change to this database.')).toBeInTheDocument()
+    expect(await within(operations).findByText('No change that you may see.')).toBeInTheDocument()
     // An empty list says when it was checked, so it is not mistaken for one that was not read.
     for (const el of [findings, operations]) {
-      expect(el.querySelector('[data-slot="checked-none"]')).toHaveTextContent(/Checked just now$/)
+      expect(el.querySelector('[data-slot="checked-none"]')).toHaveTextContent(
+        /List read just now$/,
+      )
     }
     const migrations = await block('migrations')
     expect(

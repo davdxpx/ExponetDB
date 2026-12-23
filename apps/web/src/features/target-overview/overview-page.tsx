@@ -20,6 +20,7 @@ import { HistoryBlock } from './history-block.tsx'
 import { HostValue } from './host-row.tsx'
 import { useLedgerSummary } from './ledger-summary.ts'
 import { MigrationsBlock } from './migrations-block.tsx'
+import { useTargetFindings } from './queries.ts'
 
 /**
  * The body of the target overview (information-architecture.md §2.2; its
@@ -33,11 +34,23 @@ import { MigrationsBlock } from './migrations-block.tsx'
 export function TargetOverviewBody(props: { readonly target: Target }): ReactNode {
   const scope = useTargetScope()
   const health = useTargetHealth(scope.target.path)
+  const findings = useTargetFindings(scope.target.path, (value) =>
+    value.nextCursor === null ? undefined : [t('overview.findings.more')],
+  )
   return (
     <div className="flex flex-col gap-10" data-page="target-overview">
-      <TargetHero target={props.target} route={scope.target} health={health.readable} />
+      <TargetHero
+        target={props.target}
+        route={scope.target}
+        health={health.readable}
+        findings={findings.readable}
+      />
       <HealthBlock health={health} />
-      <FindingsBlock target={scope.target} openCount={props.target.openFindingCount} />
+      <FindingsBlock
+        target={scope.target}
+        read={findings}
+        openCount={props.target.openFindingCount}
+      />
       <OperationsBlock target={scope.target} />
       <MigrationsBlock target={scope.target} projectId={props.target.projectId} />
       <HistoryBlock path={scope.target.path} />
