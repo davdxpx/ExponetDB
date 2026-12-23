@@ -21,11 +21,15 @@ export interface IndexFact {
   readonly valid: boolean
   readonly unique: boolean
   readonly partial: boolean
-  /** Key columns in order: a plain column's name, or `null` for an expression. */
+  /**
+   * Key columns in order: a plain column's name, `null` for an expression, or
+   * an empty name for a column in another collation, which a comparison in the
+   * column's own collation cannot use.
+   */
   readonly keys: readonly (string | null)[]
   /** Per key: descending, and nulls first. */
   readonly order: readonly { readonly descending: boolean; readonly nullsFirst: boolean }[]
-  /** Per key: the type's own order (default operator class and the column's collation). */
+  /** Per key: the type's own order (its default operator class). */
   readonly plainOrder: readonly boolean[]
   /** `pg_get_indexdef` of each expression key, in key order. */
   readonly expressions: readonly string[]
@@ -181,24 +185,25 @@ export function estimatedIndexBytes(table: TableFacts, columns: readonly string[
 
 const MAX_NAME_BYTES = 63
 /**
- * `<table>_<key>_idx`, at most 63 bytes, free in the schema. The name says the
- * whole key (a descending one too), and a key it cannot spell out is told apart
- * by a hash: `IF NOT EXISTS` and the way back go by the name alone, so two
- * different indexes must never share one.
+ * `<table>_<key>_<hash>_idx`, at most 63 bytes, free in the schema. `IF NOT
+ * EXISTS` and the way back go by the name alone, so two different indexes must
+ * never share one: the hash tells apart what joining words with `_` cannot
+ * (`user_account (ref)` and `user (account_ref)`), and the words are for people.
  */
 export function indexName(
   table: TableFacts,
   parts: readonly string[],
-  used: ReadonlySet<string> = new Set(),
+  keys: readonly string[] = parts,
 ): string {
-  const exact = [table.name, ...parts].join('_')
-  const base = exact.replace(/[^A-Za-z0-9_]+/g, '_').toLowerCase()
-  const spelled = base === exact && base.length <= MAX_NAME_BYTES - 6
-  const mark = spelled ? '' : `_${sha256Hex(JSON.stringify([table.name, ...parts])).slice(0, 8)}`
+  const words = [table.name, ...parts]
+    .join('_')
+    .replace(/[^A-Za-z0-9_]+/g, '_')
+    .toLowerCase()
+  const mark = sha256Hex(JSON.stringify([table.schema, table.name, ...keys])).slice(0, 8)
   for (let i = 1; ; i++) {
-    const suffix = `${mark}_idx${i === 1 ? '' : i}`
-    const name = `${base.slice(0, MAX_NAME_BYTES - suffix.length)}${suffix}`
-    if (!table.taken.has(name) && !used.has(name)) return name
+    const suffix = `_${mark}_idx${i === 1 ? '' : i}`
+    const name = `${words.slice(0, MAX_NAME_BYTES - suffix.length)}${suffix}`
+    if (!table.taken.has(name)) return name
   }
 }
 
@@ -211,6 +216,8 @@ interface KeyColumn {
 }
 
 export interface WantedKey {
+  /** The columns the statement compares with a value itself, without a join's. */
+  readonly values: readonly string[]
   /** Every column compared with one value, for finding an index that exists. */
   readonly equal: readonly string[]
   /** The columns of the proposed key: some of `equal`, then `rest`. */
@@ -234,18 +241,37 @@ const conditionsOf =
     ),
   ]
 
-/** Another table of the block is narrowed by a value, so this one is reached through the join. */
-const reached = (block: QueryBlock, tableIndex: number) =>
+type Facts = readonly (TableFacts | undefined)[]
+const isBoolean = (table: TableFacts | undefined, column: string) =>
+  table?.columns.get(column)?.type === 'boolean'
+
+/** Another table of the block is narrowed by a value, so this one can be reached through the join. */
+const reached = (block: QueryBlock, tableIndex: number, facts: Facts) =>
   block.conditions.some(
-    (c) => c.table !== null && c.table !== tableIndex && (c.kind === 'equal' || c.kind === 'in'),
+    (c) =>
+      c.table !== null &&
+      c.table !== tableIndex &&
+      (c.kind === 'equal' || c.kind === 'in') &&
+      !isBoolean(facts[c.table], c.column),
+  )
+
+/** The unique index that leaves one row at most for these columns. */
+const oneRow = (table: TableFacts, known: readonly string[]) =>
+  table.indexes.find(
+    (i) => plain(i) && i.unique && i.keys.every((k) => k !== null && known.includes(k)),
   )
 
 /** The index a block would like on one of its tables: equality first, then the sort or one range. */
-export function wantedKey(block: QueryBlock, tableIndex: number, table: TableFacts): WantedKey {
+export function wantedKey(
+  block: QueryBlock,
+  tableIndex: number,
+  table: TableFacts,
+  facts: Facts,
+): WantedKey {
   const of = conditionsOf(block, tableIndex, table)
   let equal = of('equal', 'in')
   // A boolean narrows nothing by itself; next to another column it may.
-  if (equal.every((c) => table.columns.get(c)?.type === 'boolean')) equal = []
+  if (equal.every((c) => isBoolean(table, c))) equal = []
   const severalValues = block.conditions.some((c) => c.table === tableIndex && c.kind === 'in')
   const sort = block.sort.filter((s) => !equal.includes(s.column))
   const sorted =
@@ -266,15 +292,23 @@ export function wantedKey(block: QueryBlock, tableIndex: number, table: TableFac
   // A join column is one value for each row of the other table. It leads when
   // nothing else does, and follows an equality that no index with it serves.
   const join = of('join').find((c) => !equal.includes(c) && !rest.some((r) => r.column === c))
-  const leads = equal.length === 0 && (rest.length === 0 || reached(block, tableIndex))
+  const leads =
+    equal.length === 0 &&
+    (rest.length === 0 ||
+      // Through a unique column the join finds one row, and there is nothing to sort or narrow.
+      (reached(block, tableIndex, facts) &&
+        join !== undefined &&
+        oneRow(table, [join]) === undefined))
   const follows =
     equal.length > 0 &&
     equal.length < MAX_EQUAL &&
     rest.length === 0 &&
-    reached(block, tableIndex) &&
+    reached(block, tableIndex, facts) &&
     !table.indexes.some((i) => plain(i) && i.keys[0] === join)
-  if (join === undefined || !(leads || follows)) return { equal, rest, joined: false }
+  if (join === undefined || !(leads || follows))
+    return { values: equal, equal, rest, joined: false }
   return {
+    values: equal,
     equal: [...equal, join],
     rest: rest.slice(0, ADVICE_LIMITS.maxKeyColumns - 1),
     joined: true,
@@ -335,19 +369,30 @@ export function servingIndex(
   })
 }
 
-/** The unique index through which a join finds at most one row, when the join starts elsewhere. */
+/**
+ * The unique index through which a join finds this table's row, when the join
+ * surely starts elsewhere: this table has no condition of its own, or another
+ * one is down to a single row.
+ */
 function joinedByUnique(
   block: QueryBlock,
   tableIndex: number,
   table: TableFacts,
+  facts: Facts,
 ): IndexFact | undefined {
   const of = conditionsOf(block, tableIndex, table)
   const join = of('join')
-  if (join.length === 0 || !reached(block, tableIndex)) return undefined
-  const known = [...of('equal'), ...join]
-  return table.indexes.find(
-    (i) => plain(i) && i.unique && i.keys.every((k) => k !== null && known.includes(k)),
+  if (join.length === 0 || !reached(block, tableIndex, facts)) return undefined
+  const own =
+    of('equal', 'in', 'range').some((c) => !isBoolean(table, c)) ||
+    [...block.functions, ...block.patterns].some((u) => u.table === tableIndex)
+  const pinned = facts.some(
+    (f, i) =>
+      f !== undefined &&
+      i !== tableIndex &&
+      oneRow(f, conditionsOf(block, i, f)('equal')) !== undefined,
   )
+  return own && !pinned ? undefined : oneRow(table, [...of('equal'), ...join])
 }
 
 const IMMUTABLE_TEXT_FUNCTIONS: ReadonlySet<string> = new Set(['lower', 'upper'])
@@ -369,10 +414,11 @@ function expressionIndex(
   fn: string,
   column: string,
   equal: readonly string[],
+  usable: (index: IndexFact) => boolean,
 ): IndexFact | undefined {
   const wanted = squeezed(`${fn}(${column})`)
   return table.indexes.find((index) => {
-    if (!plain(index)) return false
+    if (!usable(index) || !['btree', 'hash'].includes(index.method)) return false
     let expression = 0
     for (const key of index.keys) {
       if (key === null && squeezed(index.expressions[expression++] ?? '') === wanted) return true
@@ -402,10 +448,16 @@ function placed(block: QueryBlock, facts: readonly (TableFacts | undefined)[]): 
   }
   const put = <T extends { readonly table: number | null; readonly column: string }>(u: T): T =>
     u.table === null ? { ...u, table: owner(u.column) } : u
+  const functions = block.functions.map(put)
+  // `varchar_column::text` is the column itself to an index, and so is the other way round.
+  const same = (f: FunctionUse) =>
+    (f.fn === '::text' || f.fn === '::varchar') &&
+    f.table !== null &&
+    ['text', 'character varying'].includes(facts[f.table]?.columns.get(f.column)?.type ?? '')
   return {
     ...block,
-    conditions: block.conditions.map(put),
-    functions: block.functions.map(put),
+    conditions: [...block.conditions.map(put), ...functions.filter(same)],
+    functions: functions.filter((f) => !same(f)),
     patterns: block.patterns.map(put),
     sort: block.sort.map(put),
   }
@@ -420,6 +472,14 @@ export const littleTime = (totalTimeMs: number): Note => ({
 const UNKNOWN_VALUES =
   'How many different values the columns have is not known here: with only a few, an index helps little.'
 
+const NEW_INDEX = {
+  method: 'btree',
+  valid: true,
+  unique: false,
+  partial: false,
+  expressions: [],
+} as const
+
 export function advise(shape: StatementShape, cost: StatementCost, tables: BlockTables): Advice {
   const proposals: Proposal[] = []
   const notes: Note[] = []
@@ -428,10 +488,12 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
       notes.push({ code, object, message })
     }
   }
-  const propose = (p: Proposal): void => {
-    if (!proposals.some((q) => q.rule === p.rule && q.object === p.object && q.sql === p.sql)) {
-      proposals.push(p)
-    }
+  const propose = (p: Proposal): boolean => {
+    const known = proposals.some(
+      (q) => q.rule === p.rule && q.object === p.object && q.sql === p.sql,
+    )
+    if (!known) proposals.push(p)
+    return !known
   }
   const L = ADVICE_LIMITS
   const perCall = {
@@ -451,14 +513,11 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
   if (!worth) notes.push(littleTime(cost.totalTimeMs))
 
   const seen = new Set<string>()
-  const names = new Map<string, string>()
-  /** One name per wanted index, so the same index asked for twice stays one proposal. */
-  const nameOf = (table: TableFacts, keys: readonly string[], parts: readonly string[]): string => {
-    const id = JSON.stringify([table.schema, table.name, ...keys])
-    const name = names.get(id) ?? indexName(table, parts, new Set(names.values()))
-    names.set(id, name)
-    return name
-  }
+  /** The key of each proposed index, for leaving out one that another covers. */
+  const proposed = new Map<
+    Proposal,
+    { table: TableFacts; key: WantedKey | null; index: IndexFact }
+  >()
   shape.blocks.forEach((raw, blockIndex) => {
     const facts = raw.tables.map((_, i) => tables.resolve(blockIndex, i))
     const block = placed(raw, facts)
@@ -508,26 +567,54 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
         )
         return
       }
-      indexFor(block, tableIndex, table, name)
+      indexFor(block, tableIndex, table, name, facts)
     })
   })
 
-  function indexFor(block: QueryBlock, tableIndex: number, table: TableFacts, name: string): void {
-    const reachedBy = joinedByUnique(block, tableIndex, table)
+  function indexFor(
+    block: QueryBlock,
+    tableIndex: number,
+    table: TableFacts,
+    name: string,
+    facts: Facts,
+  ): void {
+    const reachedBy = joinedByUnique(block, tableIndex, table, facts)
     if (reachedBy !== undefined) {
       note(
         'index_exists',
         name,
-        `The join finds the row through the unique index ${displayIdent(clip(reachedBy.name, 63))}. Another index would not be used.`,
+        `The join can find the row through the unique index ${displayIdent(clip(reachedBy.name, 63))}. Another index on this table would hardly help.`,
       )
       return
     }
-    const wanted = wantedKey(block, tableIndex, table)
-    let combined = false
-    for (const f of block.functions) {
-      if (f.table === tableIndex && functionOn(f, table, name, block, wanted)) combined = true
+    const wanted = wantedKey(block, tableIndex, table, facts)
+    // The rows of the statement are this table's only without a join or a subquery around it.
+    const alone = block.main && block.tables.length === 1 && !block.otherSources
+    const share = table.rows > 0 ? perCall.rows / table.rows : 0
+    const asked = [...block.conditions, ...block.functions, ...block.patterns]
+    if (
+      alone &&
+      !block.limit &&
+      !block.grouped &&
+      share > L.maxRowShare &&
+      asked.some((u) => u.table === tableIndex)
+    ) {
+      note(
+        'reads_most_rows',
+        name,
+        `One call returns about ${Math.round(Math.min(1, share) * 100)} % of the rows. Reading the table is cheaper than an index then.`,
+      )
+      return
     }
-    for (const p of block.patterns) {
+    // At most one row is left to compare with anything else.
+    const single = oneRow(table, conditionsOf(block, tableIndex, table)('equal')) !== undefined
+    let combined = false
+    for (const f of single ? [] : block.functions) {
+      if (f.table === tableIndex && functionOn(f, table, name, block, wanted, alone)) {
+        combined = true
+      }
+    }
+    for (const p of single ? [] : block.patterns) {
       if (p.table !== tableIndex) continue
       const search = table.indexes.find(
         (i) => i.valid && (i.method === 'gin' || i.method === 'gist') && i.keys.includes(p.column),
@@ -577,15 +664,6 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
       }
       return
     }
-    const share = table.rows > 0 ? perCall.rows / table.rows : 0
-    if (!block.limit && !block.grouped && share > L.maxRowShare) {
-      note(
-        'reads_most_rows',
-        name,
-        `One call returns about ${Math.round(Math.min(1, share) * 100)} % of the rows. Reading the table is cheaper than an index then.`,
-      )
-      return
-    }
     const serving = servingIndex(table, wanted.equal, key.rest)
     if (serving !== undefined) {
       note(
@@ -604,14 +682,28 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
       )
       return
     }
-    const related = table.indexes.find((i) => plain(i) && i.keys[0] === columns[0])
+    const related = table.indexes.find(
+      (i) =>
+        i.valid &&
+        !i.partial &&
+        (i.method === 'btree' || i.method === 'hash') &&
+        typeof i.keys[0] === 'string' &&
+        (i.keys[0] === columns[0] || wanted.equal.includes(i.keys[0])),
+    )
+    const broken = servingIndex(table, wanted.equal, key.rest, (i) => !i.valid && !i.partial)
     // With a LIMIT the rows returned say nothing about the rows that match, unless
     // the index gives the order; a sum over many rows returns one.
     const sorts = key.rest.some((r) => r.sorts)
-    const leftOver = block.conditions.some(
-      (c) => c.table === tableIndex && !columns.includes(c.column),
+    const leftOver = asked.some(
+      (u) => u.table === null || (u.table === tableIndex && !columns.includes(u.column)),
     )
-    const evident = !block.grouped && (!block.limit || (sorts && !leftOver))
+    const evident =
+      alone &&
+      !block.grouped &&
+      !block.unread &&
+      !leftOver &&
+      block.functions.length + block.patterns.length === 0 &&
+      (!block.limit || sorts)
     const size = estimatedIndexBytes(table, columns)
     const on = `${quoteIdent(table.schema)}.${quoteIdent(table.name)}`
     const keys = [
@@ -621,30 +713,26 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
           `${quoteIdent(r.column)}${r.descending ? ' DESC' : ''}${r.nulls === 'default' ? '' : ` NULLS ${r.nulls.toUpperCase()}`}`,
       ),
     ]
-    const idx = nameOf(table, keys, [
+    const parts = [
       ...key.equal,
       ...key.rest.map(
         (r) =>
           `${r.column}${r.descending ? '_desc' : ''}${r.nulls === 'default' ? '' : `_nulls_${r.nulls}`}`,
       ),
-    ])
+    ]
+    const idx = indexName(table, parts, keys)
     const partitioned = table.kind === 'partitioned'
-    propose({
+    const p: Proposal = {
       rule: 'missing_index',
       confidence:
-        evident &&
-        !key.joined &&
-        block.tables.length === 1 &&
-        !block.otherSources &&
-        related === undefined &&
-        !table.rowSecurity
+        evident && !key.joined && related === undefined && !table.rowSecurity
           ? 'likely'
           : 'possible',
       object: name,
       message: `One call reads ${number(perCall.blocks)} pages to return ${rowsLabel(perCall.rows)}, and ${related === undefined ? 'no index starts with' : `the index ${displayIdent(clip(related.name, 63))} has only a part of`} the columns the statement asks for (${columnsLabel(columns)}).`,
       remediation: partitioned
         ? 'Create the index on every partition with CONCURRENTLY first, then on the partitioned table. That is more than one step, so no draft is made here.'
-        : `Create the index through a migration, then compare the mean time in the history of this statement. ${UNKNOWN_VALUES}`,
+        : `Create the index through a migration, then compare the mean time in the history of this statement. ${UNKNOWN_VALUES}${broken === undefined ? '' : ` The invalid index ${displayIdent(clip(broken.name, 63))} is left from a build that failed: drop it first.`}`,
       evidence: {
         ...measured,
         tableRows: Math.round(table.rows),
@@ -659,7 +747,26 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
       rollbackSql: partitioned
         ? null
         : `DROP INDEX CONCURRENTLY IF EXISTS ${quoteIdent(table.schema)}.${quoteIdent(idx)};`,
-    })
+    }
+    if (propose(p)) {
+      proposed.set(p, {
+        table,
+        key: { ...wanted, rest: key.rest },
+        index: {
+          ...NEW_INDEX,
+          name: idx,
+          keys: columns,
+          plainOrder: columns.map(() => true),
+          order: [
+            ...key.equal.map(() => ({ descending: false, nullsFirst: false })),
+            ...key.rest.map((r) => ({
+              descending: r.descending,
+              nullsFirst: r.nulls === 'default' ? r.descending : r.nulls === 'first',
+            })),
+          ],
+        },
+      })
+    }
   }
 
   /** Whether an index on the expression was proposed or exists, with the equality columns in it. */
@@ -669,16 +776,33 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
     name: string,
     block: QueryBlock,
     wanted: WantedKey,
+    alone: boolean,
   ): boolean {
     const column = table.columns.get(f.column)
     if (column === undefined) return false
-    const one = table.indexes.find(
-      (i) => plain(i) && i.unique && i.keys.every((k) => k !== null && wanted.equal.includes(k)),
-    )
-    // At most one row is left to compare.
-    if (one !== undefined) return false
     const object = `${name} (${displayIdent(clip(f.column, 63))})`
     const indexable = IMMUTABLE_TEXT_FUNCTIONS.has(f.fn) && TEXT_TYPES.has(column.type)
+    if (indexable) {
+      const whole = (i: IndexFact) => i.valid && !i.partial
+      if (expressionIndex(table, f.fn, f.column, wanted.equal, whole) !== undefined) {
+        note(
+          'index_exists',
+          object,
+          `An index on ${f.fn}(${displayIdent(clip(f.column, 63))}) already exists.`,
+        )
+        return true
+      }
+      const some = (i: IndexFact) => i.valid && i.partial
+      const part = expressionIndex(table, f.fn, f.column, wanted.equal, some)
+      if (part !== undefined) {
+        note(
+          'partial_index',
+          object,
+          `The index ${displayIdent(clip(part.name, 63))} is on ${f.fn}(${displayIdent(clip(f.column, 63))}) but covers only the rows of its own condition. Look at the plan with EXPLAIN to see whether the statement uses it.`,
+        )
+        return true
+      }
+    }
     const near = mentions(table, f.column)
     if (!indexable && near !== undefined) {
       note(
@@ -694,9 +818,11 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
         confidence: 'possible',
         object,
         message: `The condition wraps the column in ${displayIdent(clip(f.fn, 63))}. An index on the plain column cannot answer it.`,
-        remediation: f.fn.startsWith('::')
-          ? 'Compare the plain column with a range instead (for a day: column >= day AND column < next day). That is a change in the application.'
-          : 'Compare the plain column instead, or create an index on the same expression if the function is IMMUTABLE.',
+        remediation: !f.fn.startsWith('::')
+          ? 'Compare the plain column instead, or create an index on the same expression if the function is IMMUTABLE.'
+          : !/^(timestamp|date)/.test(column.type)
+            ? `Compare the plain column with a value of its own type (${clip(column.type, 63)}) instead. That is a change in the application.`
+            : 'Compare the plain column with a range instead (for a day: column >= day AND column < next day). That is a change in the application.',
         evidence: { ...measured, columnType: clip(column.type, 63) },
         price: ['A change in the application, or an index on the expression.'],
         sql: null,
@@ -704,15 +830,8 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
       })
       return false
     }
-    if (expressionIndex(table, f.fn, f.column, wanted.equal) !== undefined) {
-      note(
-        'index_exists',
-        object,
-        `An index on ${f.fn}(${displayIdent(clip(f.column, 63))}) already exists.`,
-      )
-      return true
-    }
-    const equal = wanted.equal.slice(0, MAX_EQUAL)
+    // Without a join's column: from which side the join starts is not known, and this side may be it.
+    const equal = wanted.values.slice(0, MAX_EQUAL)
     const keys = [...equal.map((c) => quoteIdent(c)), `${f.fn}(${quoteIdent(f.column)})`]
     const shown = clip(
       [
@@ -721,18 +840,18 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
       ].join(', '),
       300,
     )
-    const idx = nameOf(table, keys, [...equal, f.column, f.fn])
-    propose({
+    const idx = indexName(table, [...equal, f.column, f.fn], keys)
+    const p: Proposal = {
       rule: 'expression_index',
       confidence:
-        table.rowSecurity ||
-        block.grouped ||
-        block.limit ||
-        block.tables.length > 1 ||
-        block.otherSources ||
-        equal.length > 0
-          ? 'possible'
-          : 'likely',
+        alone &&
+        !table.rowSecurity &&
+        !block.grouped &&
+        !block.limit &&
+        !block.unread &&
+        block.conditions.length + block.functions.length + block.patterns.length === 1
+          ? 'likely'
+          : 'possible',
       object,
       message: `One call reads ${number(perCall.blocks)} pages. The condition compares ${f.fn}(${displayIdent(clip(f.column, 63))}), and an index on the plain column cannot answer that.`,
       remediation: `Create an index on the same expression through a migration, then compare the mean time in the history of this statement. ${UNKNOWN_VALUES}`,
@@ -749,8 +868,30 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
       ),
       sql: `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${quoteIdent(idx)}\n  ON ${quoteIdent(table.schema)}.${quoteIdent(table.name)} (${keys.join(', ')});`,
       rollbackSql: `DROP INDEX CONCURRENTLY IF EXISTS ${quoteIdent(table.schema)}.${quoteIdent(idx)};`,
-    })
+    }
+    if (propose(p)) {
+      const all = [...equal, null]
+      const index = {
+        ...NEW_INDEX,
+        name: idx,
+        keys: all,
+        plainOrder: all.map(() => true),
+        order: all.map(() => ({ descending: false, nullsFirst: false })),
+      }
+      proposed.set(p, { table, key: null, index })
+    }
     return true
+  }
+
+  // From the last to the first: an index another proposal covers is one too many.
+  for (const [p, { table, key }] of [...proposed].reverse()) {
+    if (key === null) continue
+    const others = [...proposed]
+      .filter(([q, o]) => q !== p && proposals.includes(q) && label(o.table) === label(table))
+      .map(([, o]) => o.index)
+    if (servingIndex({ ...table, indexes: others }, key.equal, key.rest) !== undefined) {
+      proposals.splice(proposals.indexOf(p), 1)
+    }
   }
 
   if (worth && perCall.rows >= L.manyRows && shape.kind === 'select') {
@@ -836,7 +977,7 @@ function sooner(
 function health(
   table: TableFacts,
   name: string,
-  propose: (p: Proposal) => void,
+  propose: (p: Proposal) => boolean,
   measured: Readonly<Record<string, number>>,
   worth: boolean,
 ): void {

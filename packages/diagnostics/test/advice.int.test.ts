@@ -101,11 +101,13 @@ describe.each([16, 17, 18] as const)('proposals for a statement on PostgreSQL %i
       confidence: 'likely',
       object: 'public.orders',
       evidence: { columns: 'customer_id, created_at', pagesPerCall: 900 },
-      sql: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "orders_customer_id_created_at_desc_idx"\n  ON "public"."orders" ("customer_id", "created_at" DESC);',
+      sql: expect.stringMatching(
+        /^CREATE INDEX CONCURRENTLY IF NOT EXISTS "orders_customer_id_created_at_desc_[0-9a-f]{8}_idx"\n {2}ON "public"\."orders" \("customer_id", "created_at" DESC\);$/,
+      ),
     })
-    expect(await plan(RUN)).not.toContain('orders_customer_id_created_at_desc_idx')
+    expect(await plan(RUN)).not.toContain('orders_customer_id_created_at_desc_')
     await runAsSuperuser(server, database, [String(p?.sql)])
-    expect(await plan(RUN)).toContain('orders_customer_id_created_at_desc_idx')
+    expect(await plan(RUN)).toContain('orders_customer_id_created_at_desc_')
     const after = await ask(TEXT)
     expect(after.proposals).toEqual([])
     expect(after.notes.map((n) => n.code)).toEqual(['index_exists'])
@@ -118,9 +120,7 @@ describe.each([16, 17, 18] as const)('proposals for a statement on PostgreSQL %i
     const p = (await ask(text)).proposals[0]
     expect(p).toMatchObject({ rule: 'expression_index', confidence: 'likely' })
     await runAsSuperuser(server, database, [String(p?.sql)])
-    expect(await plan(text.replace('$1', "'user7@example.test'"))).toContain(
-      'orders_email_lower_idx',
-    )
+    expect(await plan(text.replace('$1', "'user7@example.test'"))).toContain('orders_email_lower_')
     expect((await ask(text)).notes.map((n) => n.code)).toEqual(['index_exists'])
     await runAsSuperuser(server, database, [String(p?.rollbackSql)])
   })
@@ -248,5 +248,29 @@ describe.each([16, 17, 18] as const)('proposals for a statement on PostgreSQL %i
     ])
     const a = await ask('SELECT * FROM orders WHERE twice = $1')
     expect([a.proposals, a.notes.map((n) => n.code)]).toEqual([[], ['no_usable_condition']])
+  })
+  it('reads another collation as no fitting index, and an invalid index as none', async () => {
+    await runAsSuperuser(server, database, [
+      'CREATE INDEX other_collation ON public.orders (note COLLATE "C")',
+    ])
+    const text = 'SELECT * FROM orders WHERE note = $1'
+    expect((await ask(text)).proposals.map((p) => p.rule)).toEqual(['missing_index'])
+    await runAsSuperuser(server, database, [
+      'DROP INDEX other_collation',
+      'CREATE INDEX broken ON public.orders (note)',
+      "UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'public.broken'::regclass",
+    ])
+    expect((await ask(text)).proposals[0]?.remediation).toContain('invalid index broken')
+    await runAsSuperuser(server, database, ['DROP INDEX public.broken'])
+  })
+
+  it('proposes for a sign-in with a join the index PostgreSQL uses', async () => {
+    const text =
+      'SELECT o.id FROM orders o JOIN customers c ON c.id = o.customer_id WHERE lower(o.email) = $1'
+    const p = (await ask(text)).proposals.find((x) => x.rule === 'expression_index')
+    expect(p?.sql).toContain('(lower("email"));')
+    await runAsSuperuser(server, database, [String(p?.sql)])
+    expect(await plan(text.replace('$1', "'user7@example.test'"))).toContain('orders_email_lower_')
+    await runAsSuperuser(server, database, [String(p?.rollbackSql)])
   })
 })

@@ -75,18 +75,17 @@ const COLUMNS = sql`SELECT a.attrelid::text AS oid, a.attname::text AS name,
 const INDEXES = sql`SELECT x.* FROM (
   SELECT i.indrelid::text AS oid, c.relname::text AS name, m.amname::text AS method,
        (i.indisvalid AND i.indisready) AS valid, i.indisunique AS is_unique, i.indpred IS NOT NULL AS partial,
-       (SELECT pg_catalog.jsonb_agg(a.attname::text ORDER BY k.ord)
+       (SELECT pg_catalog.jsonb_agg(CASE WHEN co.coll = 0 OR co.coll = a.attcollation OR a.attnum IS NULL
+                                         THEN a.attname::text ELSE '' END ORDER BY k.ord)
           FROM pg_catalog.unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, ord)
+          LEFT JOIN pg_catalog.unnest(i.indcollation::oid[]) WITH ORDINALITY co(coll, ord) ON co.ord = k.ord
           LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum AND k.attnum <> 0
          WHERE k.ord <= i.indnkeyatts) AS keys,
        (SELECT pg_catalog.jsonb_agg(k.opt::int ORDER BY k.ord)
           FROM pg_catalog.unnest(i.indoption::int2[]) WITH ORDINALITY k(opt, ord)) AS options,
-       (SELECT pg_catalog.jsonb_agg(o.opcdefault AND (co.coll = 0 OR a.attcollation IS NULL OR co.coll = a.attcollation) ORDER BY k.ord)
+       (SELECT pg_catalog.jsonb_agg(o.opcdefault ORDER BY k.ord)
           FROM pg_catalog.unnest(i.indclass::oid[]) WITH ORDINALITY k(opclass, ord)
-          JOIN pg_catalog.pg_opclass o ON o.oid = k.opclass
-          JOIN pg_catalog.unnest(i.indcollation::oid[]) WITH ORDINALITY co(coll, ord) ON co.ord = k.ord
-          JOIN pg_catalog.unnest(i.indkey::int2[]) WITH ORDINALITY kk(attnum, ord) ON kk.ord = k.ord
-          LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = kk.attnum AND kk.attnum <> 0) AS ordered,
+          JOIN pg_catalog.pg_opclass o ON o.oid = k.opclass) AS ordered,
        (SELECT pg_catalog.jsonb_agg(pg_catalog.left(pg_catalog.pg_get_indexdef(i.indexrelid, k.ord::int, true), 512) ORDER BY k.ord)
           FROM pg_catalog.unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, ord)
          WHERE k.ord <= i.indnkeyatts AND k.attnum = 0) AS expressions,

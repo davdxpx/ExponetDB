@@ -356,6 +356,99 @@ describe('the proposed index', () => {
     }
   })
 
+  it('keeps the join out of the way of a condition of its own', async () => {
+    // Where the join starts is not known: the condition gets its index, as a possibility.
+    const own = await adviceFor('SELECT * FROM t JOIN u ON u.id = t.a WHERE u.b = $1 AND t.c = $2')
+    expect(own.proposals.map((p) => p.confidence)).toEqual(['possible', 'possible'])
+    expect(keysOf(own).sort()).toEqual(['t: c, a', 'u: b'])
+    // A boolean on the other side narrows nothing, so the join does not start there.
+    const flag = await adviceFor(
+      'SELECT * FROM t JOIN u ON u.id = t.a WHERE u.b = $1 AND t.flag = $2',
+    )
+    expect(keysOf(flag)).toContain('u: b')
+    const lower = await adviceFor('SELECT * FROM t JOIN u ON u.id = t.a WHERE lower(t.email) = $1')
+    expect(keysOf(lower)).toContain('t: lower(email)')
+  })
+
+  it('names an output column as PostgreSQL does', async () => {
+    for (const target of ['a::text', 'a::text COLLATE "C"', 'CASE WHEN b = 1 THEN 2 ELSE a END']) {
+      const s = await shape(`SELECT id, ${target} FROM t ORDER BY a LIMIT $1`)
+      expect(s.blocks[0]?.sortUnreadable, target).toBe(true)
+    }
+    const other = await shape('SELECT id, a + 1 FROM t ORDER BY a LIMIT $1')
+    expect(other.blocks[0]?.sort).toMatchObject([{ column: 'a' }])
+  })
+
+  it('is not certain beside a condition it cannot read, or in a part of a statement', async () => {
+    for (const sql of [
+      'SELECT * FROM t WHERE email LIKE $1 ORDER BY b LIMIT $2',
+      'SELECT * FROM t WHERE (a = $1 OR c = $2) ORDER BY b LIMIT $3',
+      "SELECT * FROM t WHERE doc->>'x' = $1 ORDER BY b LIMIT $2",
+      'SELECT * FROM t WHERE c IS NULL ORDER BY b LIMIT $1',
+      'WITH x AS (SELECT * FROM t WHERE a = $1) SELECT count(*) FROM x',
+      'SELECT * FROM t WHERE a = $1 UNION ALL SELECT * FROM t WHERE b = $2',
+      'SELECT stddev(b) FROM t WHERE a = $1',
+      'SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY b) FROM t WHERE a = $1',
+    ]) {
+      const a = await adviceFor(sql)
+      const indexes = a.proposals.filter((p) => p.rule === 'missing_index')
+      expect(indexes.length, sql).toBeGreaterThan(0)
+      expect(new Set(indexes.map((p) => p.confidence)), sql).toEqual(new Set(['possible']))
+    }
+  })
+
+  it('leaves out an index that another proposal covers', async () => {
+    for (const [sql, keys] of [
+      ['SELECT * FROM t WHERE a = $1 UNION SELECT * FROM t WHERE a = $1 AND b > $2', ['t: a, b']],
+      [
+        'SELECT * FROM t WHERE a = $1 AND b = $2 UNION SELECT * FROM t WHERE b = $3 AND a = $4',
+        ['t: a, b'],
+      ],
+      [
+        'WITH n AS (SELECT * FROM t ORDER BY b LIMIT $1) SELECT * FROM t ORDER BY b DESC LIMIT $2',
+        // Backward is the other way round only where no nulls sort elsewhere; `b` has none.
+        ['t: b'],
+      ],
+    ] as const) {
+      expect(keysOf(await adviceFor(sql)), sql).toEqual(keys)
+    }
+  })
+
+  it('sees partial, related and partitioned indexes of an expression', async () => {
+    const sql = 'SELECT * FROM t WHERE lower(email) = $1'
+    const lower = (over: Partial<IndexFact>) =>
+      index([null], { expressions: ['lower(email)'], ...over })
+    for (const [over, kind, code] of [
+      [{ partial: true }, 'table', 'partial_index'],
+      [{ method: 'hash' }, 'table', 'index_exists'],
+      [{}, 'partitioned', 'index_exists'],
+    ] as const) {
+      const a = await adviceFor(sql, { t: table('t', { kind, indexes: [lower(over)] }) })
+      expect([a.proposals, codes(a)], code).toEqual([[], [code]])
+    }
+    const most = await adviceFor(sql, undefined, { rows: 50_000_000 })
+    expect(codes(most)).toEqual(['reads_most_rows'])
+    // An index on the second column is a start already.
+    const related = await adviceFor('SELECT * FROM t WHERE a = $1 AND b = $2', {
+      t: table('t', { indexes: [index(['b'])] }),
+    })
+    expect(related.proposals[0]).toMatchObject({
+      confidence: 'possible',
+      evidence: { relatedIndex: 'b_key' },
+    })
+  })
+
+  it('reads a cast between text types as the column itself', async () => {
+    const a = await adviceFor('SELECT * FROM t WHERE email::text = $1', {
+      t: table('t', { indexes: [index(['email'])] }),
+    })
+    expect([a.proposals, codes(a)]).toEqual([[], ['index_exists']])
+    const cut = await adviceFor('SELECT * FROM t WHERE email::varchar(3) = $1')
+    expect(cut.proposals.map((p) => p.rule)).toEqual(['function_on_column'])
+    const key = await adviceFor('SELECT * FROM t WHERE id = $1 AND email LIKE $2')
+    expect([key.proposals, codes(key)]).toEqual([[], ['index_exists']])
+  })
+
   it('gives two different keys two different names', async () => {
     const names = await Promise.all(
       [
@@ -367,15 +460,27 @@ describe('the proposed index', () => {
           /EXISTS "([^"]+)"/.exec(String((await adviceFor(sql)).proposals[0]?.sql))?.[1],
       ),
     )
-    expect(names).toEqual(['t_a_c_idx', 't_a_c_desc_idx', 't_a_c_desc_nulls_last_idx'])
-    expect(indexName(table('t'), ['a b'])).not.toBe(indexName(table('t'), ['a_b']))
-    expect(indexName(table('t'.repeat(60)), ['a'])).not.toBe(
-      indexName(table('t'.repeat(60)), ['b']),
-    )
+    expect(new Set(names).size).toBe(3)
+    expect(names.map((n) => n?.replace(/_[0-9a-f]{8}_idx$/, ''))).toEqual([
+      't_a_c',
+      't_a_c_desc',
+      't_a_c_desc_nulls_last',
+    ])
+    // Words joined with `_` say the same for different indexes.
+    for (const [one, other] of [
+      [indexName(table('user_account'), ['ref']), indexName(table('user'), ['account_ref'])],
+      [indexName(table('t'), ['email_lower']), indexName(table('t'), ['email', 'lower'])],
+      [indexName(table('t'), ['a b']), indexName(table('t'), ['a_b'])],
+      [indexName(table('t'.repeat(60)), ['a']), indexName(table('t'.repeat(60)), ['b'])],
+    ]) {
+      expect(one).not.toBe(other)
+    }
   })
 
   it('names the index within 63 bytes and beside the names in use', () => {
-    expect(indexName(table('t', { taken: new Set(['t_a_idx']) }), ['a'])).toBe('t_a_idx2')
+    const name = indexName(table('t'), ['a'])
+    expect(name).toMatch(/^t_a_[0-9a-f]{8}_idx$/)
+    expect(indexName(table('t', { taken: new Set([name]) }), ['a'])).toBe(`${name}2`)
     expect(indexName(table('x'.repeat(63)), ['a'])).toMatch(/^x{50}_[0-9a-f]{8}_idx$/)
     expect(indexName(table('Größe;--'), ['a "b"'])).toMatch(/^[a-z0-9_]+_idx$/)
     expect(estimatedIndexBytes(table('t', { rows: 0, liveRows: 0 }), ['a'])).toBe(16_384)

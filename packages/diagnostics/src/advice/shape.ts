@@ -29,6 +29,7 @@ export interface SortColumn extends ColumnUse {
 export interface FunctionUse extends ColumnUse {
   /** The function (with its schema, when the text names one) or `::type` around the column. */
   readonly fn: string
+  readonly kind: ConditionKind
 }
 export interface BlockTable {
   readonly schema: string | null
@@ -54,6 +55,10 @@ export interface QueryBlock {
   readonly or: boolean
   /** The block has a `WHERE` or `JOIN` condition of any form. */
   readonly filtered: boolean
+  /** A condition that must hold was not understood, so more than the others decides. */
+  readonly unread: boolean
+  /** The rows of the statement are the rows of this block (no subquery, `WITH` query or set operation). */
+  readonly main: boolean
 }
 export interface StatementShape {
   readonly kind: 'select' | 'insert' | 'update' | 'delete' | 'other'
@@ -124,7 +129,13 @@ const AGGREGATES: ReadonlySet<string> = new Set([
   'bool_and',
   'bool_or',
   'every',
+  'any_value',
+  'xmlagg',
+  'range_agg',
+  'range_intersect_agg',
 ])
+const AGGREGATE_FAMILIES = /^(stddev|var|bit|corr|covar|regr)_|^(stddev|variance|corr)$/
+const AGGREGATE_FORMS = ['agg_within_group', 'agg_order', 'agg_filter', 'agg_star', 'agg_distinct']
 
 function aggregated(targets: unknown): boolean {
   let found = false
@@ -132,7 +143,13 @@ function aggregated(targets: unknown): boolean {
     // An aggregate of a subquery adds up the subquery's rows, not these.
     if (type === 'SubLink') return false
     if (type !== 'FuncCall') return true
-    if (body['over'] !== undefined || AGGREGATES.has(words(body['funcname']).at(-1) ?? '')) {
+    const name = words(body['funcname']).at(-1) ?? ''
+    if (
+      body['over'] !== undefined ||
+      AGGREGATES.has(name) ||
+      AGGREGATE_FAMILIES.test(name) ||
+      AGGREGATE_FORMS.some((form) => body[form] !== undefined && body[form] !== false)
+    ) {
       found = true
     }
     return true
@@ -141,6 +158,34 @@ function aggregated(targets: unknown): boolean {
 }
 
 const RANGE_OPERATORS: ReadonlySet<string> = new Set(['<', '<=', '>', '>='])
+
+/** The name PostgreSQL gives an output column without `AS`, as far as a table's column can have it. */
+function ownName(value: unknown): string | undefined {
+  const n = nodeType(value)
+  switch (n?.type) {
+    case 'ColumnRef':
+      return words(n.body['fields']).at(-1)
+    case 'FuncCall':
+      return words(n.body['funcname']).at(-1)
+    case 'TypeCast':
+      return ownName(n.body['arg']) ?? words(obj(n.body['typeName'])?.['names']).at(-1)
+    case 'CollateClause':
+      return ownName(n.body['arg'])
+    case 'A_Indirection':
+      return words(n.body['indirection']).at(-1) ?? ownName(n.body['arg'])
+    case 'CaseExpr':
+      return ownName(n.body['defresult']) ?? 'case'
+    case 'CoalesceExpr':
+      return 'coalesce'
+    case 'SubLink': {
+      const targets = list(nodeType(n.body['subselect'])?.body['targetList'])
+      const first = nodeType(targets[0])?.body
+      return text(first?.['name']) ?? ownName(first?.['val'])
+    }
+    default:
+      return undefined
+  }
+}
 
 /** Whether a side of an outer join keeps its rows whatever the `ON` condition says. */
 const KEEPS: Readonly<Record<string, readonly [left: boolean, right: boolean]>> = {
@@ -158,6 +203,7 @@ class BlockReader {
   patterns: ColumnUse[] = []
   or = false
   filtered = false
+  unread = false
 
   constructor(ctes: ReadonlySet<string>) {
     this.scope = { tables: [], ctes, otherSources: false }
@@ -241,11 +287,18 @@ class BlockReader {
     this.filtered = true
     if (n.type === 'BoolExpr') {
       const op = n.body['boolop']
-      if (op === 'AND_EXPR') for (const arg of list(n.body['args'])) this.where(arg)
-      else if (op === 'OR_EXPR') this.or = true
+      if (op === 'AND_EXPR') {
+        for (const arg of list(n.body['args'])) this.where(arg)
+        return
+      }
+      if (op === 'OR_EXPR') this.or = true
+      this.unread = true
       return
     }
+    const known = () => this.conditions.length + this.functions.length + this.patterns.length
+    const before = known()
     if (n.type === 'A_Expr') this.expression(n.body)
+    if (known() === before) this.unread = true
   }
 
   expression(e: JsonNode): void {
@@ -316,13 +369,16 @@ class BlockReader {
       const fn = path.length === 2 && path[0] !== 'pg_catalog' ? path.join('.') : path.at(-1)
       if (inner !== undefined && fn !== undefined) {
         // Only a call with the column alone (`lower(email)`) is named without its arguments.
-        this.functions.push({ ...inner, fn: args.length === 1 ? fn : `${fn}(…)` })
+        this.functions.push({ ...inner, fn: args.length === 1 ? fn : `${fn}(…)`, kind })
       }
     } else if (n?.type === 'TypeCast') {
       const inner = columnOf(n.body['arg'], this.scope)
-      const type = words(obj(n.body['typeName'])?.['names']).at(-1)
+      const typeName = obj(n.body['typeName'])
+      const type = words(typeName?.['names']).at(-1)
       if (inner !== undefined && type !== undefined) {
-        this.functions.push({ ...inner, fn: `::${type}` })
+        // `::varchar(10)` cuts the value, `::varchar` does not.
+        const cut = list(typeName?.['typmods']).length > 0 ? '(…)' : ''
+        this.functions.push({ ...inner, fn: `::${type}${cut}`, kind })
       }
     }
   }
@@ -331,9 +387,7 @@ class BlockReader {
   output(name: string, targets: unknown): unknown {
     for (const target of list(targets)) {
       const body = nodeType(target)?.body
-      const value = nodeType(body?.['val'])
-      const own = value?.type === 'ColumnRef' ? words(value.body['fields']).at(-1) : undefined
-      if ((text(body?.['name']) ?? own) === name) return body?.['val']
+      if ((text(body?.['name']) ?? ownName(body?.['val'])) === name) return body?.['val']
     }
     return undefined
   }
@@ -363,7 +417,12 @@ class BlockReader {
   }
 }
 
-function blockOf(type: string, node: JsonNode, ctes: ReadonlySet<string>): QueryBlock {
+function blockOf(
+  type: string,
+  node: JsonNode,
+  ctes: ReadonlySet<string>,
+  main: boolean,
+): QueryBlock {
   const r = new BlockReader(ctes)
   const from = type === 'DeleteStmt' ? node['usingClause'] : node['fromClause']
   if (type !== 'SelectStmt') {
@@ -391,6 +450,8 @@ function blockOf(type: string, node: JsonNode, ctes: ReadonlySet<string>): Query
       aggregated(node['targetList']),
     or: r.or,
     filtered: r.filtered,
+    unread: r.unread,
+    main,
   }
 }
 
@@ -411,6 +472,7 @@ export function shapeOf(statement: ParsedStatement): StatementShape | undefined 
   })
   const blocks: QueryBlock[] = []
   // The arms of a UNION are statement bodies without a node name of their own.
+  const own = [statement.node, nodeType(statement.node['selectStmt'])?.body]
   const arm = (type: string, body: JsonNode): void => {
     const [left, right] = [obj(body['larg']), obj(body['rarg'])]
     if (type === 'SelectStmt' && left !== undefined && right !== undefined) {
@@ -418,7 +480,7 @@ export function shapeOf(statement: ParsedStatement): StatementShape | undefined 
       arm(type, right)
       return
     }
-    const block = blockOf(type, body, ctes)
+    const block = blockOf(type, body, ctes, own.includes(body))
     if (block.tables.length > 0) blocks.push(block)
   }
   walk(root, (type, body) => {

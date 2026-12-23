@@ -233,13 +233,14 @@ No MCP tool.
   already (`index_exists`) or fits but covers only some rows (`partial_index`).
   Every silence is a note with its reason. Under a minute the target is not
   asked at all.
-- **The way back goes by name.** The index name spells out the whole key
-  (`…_created_at_desc_idx`), or carries a hash where it cannot, so two different
-  indexes never share a name and the way back never drops another proposal's.
+- **The way back goes by name.** An index name carries a hash of its table and
+  key (`orders_status_created_at_desc_3f2a91bc_idx`), so two different proposals
+  never share a name and the way back of one never drops the index of another.
 - **What it cannot know, and says.** The observer reads no column statistics, so
   how many different values a column has is unknown; a proposal is `possible`
-  instead of `likely` when a join, another index, row security, an aggregate or
-  a `LIMIT` without a fitting sort decides, and its text names the gap. Row
+  instead of `likely` when a join, another index, row security, an aggregate,
+  a condition the rules cannot read, a part of a larger statement or a `LIMIT`
+  without a fitting sort decides, and its text names the gap. Row
   security adds conditions the text does not show (`row_security`). An
   unqualified table name counts only when one schema has it. Whether it helped
   shows the history of the statement (§2.1), not the proposal.
