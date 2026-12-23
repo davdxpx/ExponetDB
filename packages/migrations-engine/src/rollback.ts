@@ -13,6 +13,7 @@ import {
 } from '@exponetdb/operations'
 import type { MigrationFacts } from '@exponetdb/policy'
 import {
+  type CommittedSchema,
   executionRoleFacts,
   insertMigrationEvent,
   insertVerification,
@@ -20,6 +21,7 @@ import {
   markReverted,
   readLedgerMeta,
   readLedgerRows,
+  readStoredCode,
   relationSizes,
   TargetError,
   takeTargetLock,
@@ -30,9 +32,11 @@ import {
   type LockSeverity,
   loadParser,
   mostSevere,
+  planCode,
   proceduralReasons,
   SEVERITY_ORDER,
   type StatementFacts,
+  type StoredCodeCatalog,
   worstSeverity,
 } from '@exponetdb/postgres/parser'
 import {
@@ -66,7 +70,14 @@ import {
   writeVerificationMirror,
 } from './records.ts'
 import { readRevision, revisionsOf } from './store.ts'
-import { assertWritable, incompleteStarts, ledgerHashOf, readTargetState } from './target.ts'
+import {
+  assertWritable,
+  codeOrNull,
+  incompleteStarts,
+  ledgerHashOf,
+  readTargetState,
+  schemaOfOthers,
+} from './target.ts'
 import { verifyMigration } from './verification.ts'
 
 /**
@@ -190,14 +201,22 @@ export async function planMigrationRollback(
     throw new MigrationError('MIGRATION_ROLLBACK_BLOCKED', { migrationId, reason: 'no_down_sql' })
   }
   const down = normalizeSqlSource(revision.files['down.sql'] as Uint8Array)
+  const major = state.serverVersionNum >= 180000 ? 18 : state.serverVersionNum >= 170000 ? 17 : 16
+  const execution = revision.manifest['execution'] as {
+    role?: string
+    searchPath?: string[]
+    lockTimeout?: number
+    statementTimeout?: number
+  }
+  const resolved = await executionRolesFor(tx, target)
+  const role = resolved.roles[execution.role ?? '']
+  const stored = await rollbackStoredCode(ctx, target)
   const analysis = down.ok
-    ? analyzeMigrationSql(
-        state.serverVersionNum >= 180000 ? 18 : state.serverVersionNum >= 170000 ? 17 : 16,
-        down.value,
-        {
-          trustedExtensions: project.trustedExtensions,
-        },
-      )
+    ? analyzeMigrationSql(major, down.value, {
+        trustedExtensions: project.trustedExtensions,
+        searchPath: execution.searchPath ?? [],
+        ...(stored === null ? {} : { code: planCode(major, stored) }),
+      })
     : null
   if (analysis === null || !analysis.ok) throw new MigrationError('MIGRATION_STATEMENT_FORBIDDEN')
   const forbidden = analysis.statements.filter(
@@ -207,6 +226,7 @@ export async function planMigrationRollback(
   // The declared safety (R of c1 lives in the manifest file; P does not carry it): read the stored YAML.
   const safety = declaredSafety(revision.files['migration.yaml'], rollback)
   const flags: CompatibilityClass[] = analysis.statements.flatMap((s) => [...s.compatibility])
+  if (stored === null) flags.push('unknown')
   const observed: CompatibilityClass =
     safety === 'lossy' || safety === 'unsafe'
       ? 'destructive'
@@ -215,16 +235,8 @@ export async function planMigrationRollback(
         : flags.includes('unknown')
           ? 'unknown'
           : mostSevere(flags)
-  const execution = revision.manifest['execution'] as {
-    role?: string
-    searchPath?: string[]
-    lockTimeout?: number
-    statementTimeout?: number
-  }
   // The execution role of this target's environment, checked like an apply's (ADR-0034;
   // Wave 9 Part A: Wave 6 never checked it for down.sql).
-  const resolved = await executionRolesFor(tx, target)
-  const role = resolved.roles[execution.role ?? '']
   let roleCheck: { problem: string | null; binding: ExceptionBinding | null } = {
     problem: 'unmapped_alias',
     binding: null,
@@ -302,6 +314,7 @@ export async function planMigrationRollback(
     expectedState: {
       schemaFingerprint: state.fingerprint,
       ledgerStateHash: state.ledgerStateHash,
+      ...(state.givenUpSeq === null ? {} : { givenUpSeq: state.givenUpSeq }),
       extensions: { ...state.extensions },
       executionRoles: role === undefined ? {} : { [execution.role ?? '']: role },
       ...(roleCheck.binding === null || role === undefined
@@ -476,6 +489,8 @@ export class MigrationRollbackKind implements OperationKind {
         changed.push({ binding: 'ledger', actual: 'changed' })
       if (state.fingerprint !== c.expectedState.schemaFingerprint)
         changed.push({ binding: 'fingerprint', actual: 'changed' })
+      if (state.givenUpSeq !== (c.expectedState.givenUpSeq ?? null))
+        changed.push({ binding: 'event_log', actual: 'given_up' })
       const resolved = await executionRolesFor(this.#deps.store, target)
       for (const [alias, role] of Object.entries(c.expectedState.executionRoles)) {
         if (resolved.roles[alias] !== role)
@@ -551,6 +566,20 @@ export class MigrationRollbackKind implements OperationKind {
           return { outcome: 'not_applied', errorCode: 'MIGRATION_LOCK_TIMEOUT' }
         throw error
       }
+      const readOthers = () =>
+        schemaOfOthers(this.#deps.connector, target, opened, ctx.operationId, project.scope)
+      let others: CommittedSchema
+      try {
+        others = await readOthers()
+      } catch (error) {
+        return {
+          outcome: 'not_applied',
+          errorCode:
+            error instanceof MigrationError || error instanceof TargetError
+              ? error.code
+              : 'TARGET_UNAVAILABLE',
+        }
+      }
       const state = await session.readOnly((tx) =>
         readTargetState(
           tx,
@@ -577,7 +606,10 @@ export class MigrationRollbackKind implements OperationKind {
           detail: { changedBindings: ['ledger'] },
         }
       }
-      if ((await session.readOnly(incompleteStarts)).length > 0) {
+      if (
+        state.givenUpSeq !== (c.expectedState.givenUpSeq ?? null) ||
+        (await session.readOnly(incompleteStarts)).length > 0
+      ) {
         return {
           outcome: 'not_applied',
           errorCode: 'PLAN_STALE',
@@ -612,6 +644,7 @@ export class MigrationRollbackKind implements OperationKind {
         trustedExtensions: project.trustedExtensions,
         fingerprintBefore: state.fingerprint,
         stillHolds: () => leaseHeld(this.#deps.store, ctx.operationId, ctx.leaseOwner),
+        others: { before: others, read: readOthers },
         file: 'down.sql',
         record: async (fingerprintAfter, durationMs, statements) => {
           if (!(await markReverted(session, item.migrationId, ctx.operationId))) {
@@ -641,7 +674,13 @@ export class MigrationRollbackKind implements OperationKind {
             gate: step.gate,
           }),
         )
-        return { outcome: 'not_applied', errorCode: step.errorCode }
+        return {
+          outcome: 'not_applied',
+          errorCode: step.errorCode,
+          ...(step.errorCode === 'PLAN_STALE'
+            ? { detail: { changedBindings: ['fingerprint'] } }
+            : {}),
+        }
       }
       const rows = await session.readOnly((tx) => readLedgerRows(tx))
       const baseline = (await session.readOnly((tx) => readLedgerMeta(tx)))?.baselineId ?? null
@@ -898,6 +937,30 @@ type RollbackSizes =
       >
     }
   | { readonly status: 'unknown'; readonly reason: string }
+
+/**
+ * The code of the database that `down.sql` can set off. Unread it never blocks a rollback either:
+ * the effect of the statements is then unknown.
+ */
+async function rollbackStoredCode(
+  ctx: MigrationPlanContext,
+  target: TargetRecord,
+): Promise<StoredCodeCatalog | null> {
+  return codeOrNull(async () => {
+    const opened = await ctx.connector.forTarget(
+      target,
+      'observer',
+      `rollback-code/${target.targetId}`,
+    )
+    try {
+      return await opened.session.readOnly((rtx) => readStoredCode(rtx), {
+        statementTimeoutMs: 10_000,
+      })
+    } finally {
+      await opened.session.close()
+    }
+  })
+}
 
 /** The target's relation sizes for a rollback's rewrite estimate, or why they are unknown. */
 async function rollbackSizes(

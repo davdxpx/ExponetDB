@@ -10,7 +10,9 @@ import {
   MAX_REQUEST_PARSE_TOKENS,
   mostSevere,
   type ObjectRef,
+  planCode,
   type StatementFacts,
+  type StoredCodeCatalog,
   type SupportedMajor,
   type VerifyRefusalCode,
   verifyDirectives,
@@ -49,6 +51,8 @@ export interface CatalogFacts {
   readonly extensionObjects?: ReadonlyMap<string, string>
   /** `schema.table.column` with a validated `CHECK (column IS NOT NULL)`. */
   readonly provenNotNull?: ReadonlySet<string>
+  /** The code the database runs by itself with a statement: triggers, defaults, views, … */
+  readonly storedCode?: StoredCodeCatalog
 }
 
 export interface AppliedRecord {
@@ -457,6 +461,9 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
   const createdInRequest = new Set<string>()
   const requestBudget = ctx.parseTokenBudget ?? MAX_REQUEST_PARSE_TOKENS
   let parsedTokens = 0
+  // Shared by the bundles in their order; every down.sql stands for itself.
+  const storedCode = ctx.catalog?.storedCode
+  const code = storedCode === undefined ? undefined : planCode(ctx.major, storedCode)
   const forbiddenSchemas = new Set(ctx.project?.lint?.forbiddenSchemas ?? [])
   const forbiddenFunctions = new Set(ctx.project?.lint?.forbiddenFunctions ?? [])
 
@@ -513,7 +520,11 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
     if (!overBudget) parsedTokens += tokens
     const analysis = overBudget
       ? undefined
-      : analyzeMigrationSql(ctx.major, upText, { trustedExtensions: trusted })
+      : analyzeMigrationSql(ctx.major, upText, {
+          trustedExtensions: trusted,
+          searchPath,
+          ...(code === undefined ? {} : { code }),
+        })
     let statements: readonly StatementFacts[] = []
     if (analysis === undefined) {
       emit(
@@ -545,7 +556,11 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       if (!downOver) parsedTokens += downTokens
       const downAnalysis = downOver
         ? undefined
-        : analyzeMigrationSql(ctx.major, downText, { trustedExtensions: trusted })
+        : analyzeMigrationSql(ctx.major, downText, {
+            trustedExtensions: trusted,
+            searchPath,
+            ...(storedCode === undefined ? {} : { code: planCode(ctx.major, storedCode) }),
+          })
       if (downAnalysis === undefined) {
         emit(
           'parse_error',

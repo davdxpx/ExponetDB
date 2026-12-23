@@ -48,7 +48,10 @@ export {
   type ObservedValueDigest,
   pinSearchPath,
   readIndexByOid,
+  readIndexDefinition,
+  readIndexOn,
   readIndexState,
+  readTableOfIndex,
 } from './expectations.ts'
 export {
   CANONICALIZER,
@@ -67,6 +70,12 @@ export {
   type ObjectClass,
 } from './introspection/canonical.ts'
 export { type ClusterFingerprint, clusterFingerprint } from './introspection/cluster.ts'
+export {
+  type CommittedSchema,
+  changedCatalogs,
+  committedSchema,
+  committedWithin,
+} from './introspection/committed.ts'
 export {
   criticalDrift,
   type DocumentDiff,
@@ -229,6 +238,7 @@ export {
   sql,
   type TrustedSql,
 } from './sql.ts'
+export { readStoredCode } from './stored-code.ts'
 export {
   admitChecks,
   type ConsumerCode,
