@@ -260,9 +260,10 @@ So these are rules:
    older one is allowed only when the archive has everything of rule 2.
 5. The copy has no `restore_command` until it is open. It could otherwise fetch WAL of
    another history with the same name.
-6. The offline runbook restores to the newest timeline when nobody names one. It is
-   generated again after a switch, and names both histories and the first backup of the
-   new one.
+6. The offline runbook never chooses between histories: when the backup is older than a
+   change of timeline, it stops before the restore, lists the backups and asks (built,
+   2026-12-23). After a switch through ExponetDB it is generated again, and names both
+   histories and the first backup of the new one.
 
 **Protection** reads "unproven" from the opening on, and says why. It counts again when
 WAL of the new timeline arrives and a backup **taken after the opening** was checked,

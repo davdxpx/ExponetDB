@@ -47,6 +47,7 @@ export type Selection =
         | 'backup_not_found'
         | 'point_in_time_outside_window'
         | 'archive_time_unknown'
+        | 'backup_before_timeline_change'
     }
 
 /** At least this far before the newest archived WAL, so the random point is inside what is surely archived. */
@@ -80,6 +81,42 @@ export function coverageFor(
   )
 }
 
+/** The timeline in the name of a WAL, `.history` or `.backup` file; 0 when there is none. */
+const timelineOf = (name: string | null | undefined) =>
+  name != null && /^[0-9A-F]{8}/.test(name) ? Number.parseInt(name.slice(0, 8), 16) : 0
+
+/**
+ * The highest timeline known of the repository's current archive id (the highest database id; an
+ * older major's timelines say nothing about today's): listed, or reported by the server's archiver.
+ * A lower report proves nothing: a former primary keeps reporting its last segment for good. So a
+ * stray timeline, of a copy somebody opened with archiving on, is not told from a change, and the
+ * caller refuses. Null when nothing is listed.
+ */
+export function highestTimeline(
+  repositoryId: string,
+  coverage: readonly CoverageRecord[],
+): number | null {
+  const own = coverage.filter((c) => c.repositoryId === repositoryId)
+  const databaseId = (c: CoverageRecord) => Number(c.archiveId.slice(c.archiveId.indexOf('-') + 1))
+  const current = Math.max(...own.map(databaseId))
+  const rows = own.filter((c) => databaseId(c) === current)
+  return rows.length === 0
+    ? null
+    : Math.max(
+        ...rows.flatMap((c) => [c.timeline, timelineOf(c.maxSegment), timelineOf(c.archiverWal)]),
+      )
+}
+
+/**
+ * The backup is older than a change of timeline (a promotion, a switch to a restored copy). To the
+ * end of the archive it gives the end of its own timeline or, following the newest one, a mixture
+ * when the archive lacks WAL of the change: in both cases without an error (ADR-0047 §6, rule 4).
+ */
+function beforeTimelineChange(b: SelectableBackup, coverage: readonly CoverageRecord[]): boolean {
+  const highest = highestTimeline(b.view.repositoryId, coverage)
+  return highest !== null && highest > 1 && (b.view.timeline ?? 0) < highest
+}
+
 /** The WAL from the base's start to the coverage's end is continuous: no gap ends after the base starts. */
 export function continuousFrom(b: SelectableBackup, c: CoverageRecord | undefined): boolean {
   if (c === undefined || b.walStart === null) return false
@@ -99,7 +136,11 @@ function resolved(
     verificationAt: b.view.verification.verifiedAt,
     timeline: b.view.timeline,
     walFrom: b.walStart === null ? null : segmentLsn(b.walStart),
-    walTo: c?.maxSegment == null ? null : segmentLsn(c.maxSegment),
+    // The newest segment listed can be of a later timeline: it says nothing about this one's end.
+    walTo:
+      c?.maxSegment == null || timelineOf(c.maxSegment) !== timelineOf(b.walStart)
+        ? null
+        : segmentLsn(c.maxSegment),
     pointInTime: pointInTimeMs === null ? null : new Date(pointInTimeMs).toISOString(),
     // A point in time needs the archive to reach it; without a recorded time of the newest segment it is not shown.
     walContinuous:
@@ -120,15 +161,21 @@ export function selectSource(
 ): Selection {
   const bases = basesOf(backups)
   const verified = bases.filter((b) => b.view.verification.state === 'passed')
+  // Only a backup of the highest timeline leads to the end of today's history. A point in time may
+  // still lie on an older one: the plan names the backup's own timeline, so it stays there.
+  const today = verified.filter((b) => !beforeTimelineChange(b, coverage))
+  const refused = { ok: false, reason: 'backup_before_timeline_change' } as const
   switch (request.kind) {
     case 'latest': {
-      const b = verified[0] ?? bases[0]
+      const b = today[0] ?? bases.find((x) => !beforeTimelineChange(x, coverage))
+      if (b === undefined && bases.length > 0) return refused
       return b === undefined
         ? { ok: false, reason: 'no_backup_selectable' }
         : { ok: true, source: resolved(b, coverageFor(b, coverage), null) }
     }
     case 'older': {
-      const b = verified[1]
+      const b = today[1]
+      if (b === undefined && verified.length > 1) return refused
       return b === undefined
         ? { ok: false, reason: 'no_backup_selectable' }
         : { ok: true, source: resolved(b, coverageFor(b, coverage), null) }
@@ -138,12 +185,20 @@ export function selectSource(
       // (review finding C-7). An entry missing in the engine is not offered by name either.
       const b = bases.find((x) => x.view.id === request.backupId)
       if (b === undefined) return { ok: false, reason: 'backup_not_found' }
+      if (beforeTimelineChange(b, coverage)) return refused
       return { ok: true, source: resolved(b, coverageFor(b, coverage), null) }
     }
     case 'pitr': {
       const b = verified.find((x) => Date.parse(x.view.finishedAt ?? '') <= request.atMs)
       if (b === undefined) return { ok: false, reason: 'point_in_time_outside_window' }
       const c = coverageFor(b, coverage)
+      // Behind the last known copy of its own timeline the point may lie after the change.
+      if (
+        beforeTimelineChange(b, coverage) &&
+        (c?.maxArchivedAt == null || c.maxArchivedAt.getTime() < request.atMs)
+      ) {
+        return refused
+      }
       // VC-062: the archive is there but the time of its newest segment was never observed.
       if (c !== undefined && c.maxArchivedAt === null)
         return { ok: false, reason: 'archive_time_unknown' }
@@ -154,7 +209,8 @@ export function selectSource(
     }
     case 'pitr_random': {
       // The oldest verified base from which the archive is continuous to its end.
-      const continuous = verified
+      if (today.length === 0 && verified.length > 0) return refused
+      const continuous = today
         .map((b) => ({ b, c: coverageFor(b, coverage) }))
         .filter(({ b, c }) => continuousFrom(b, c))
       const windows = continuous.filter(({ c }) => c?.maxArchivedAt != null)
@@ -171,7 +227,7 @@ export function selectSource(
       if (!(to > from)) return { ok: false, reason: 'point_in_time_outside_window' }
       const at = Math.floor(from + random() * (to - from))
       // The newest verified base at or before the drawn instant.
-      const base = verified.find((x) => Date.parse(x.view.finishedAt ?? '') <= at) ?? oldest.b
+      const base = today.find((x) => Date.parse(x.view.finishedAt ?? '') <= at) ?? oldest.b
       return { ok: true, source: resolved(base, coverageFor(base, coverage), at) }
     }
   }
