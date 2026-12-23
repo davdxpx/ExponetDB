@@ -37,6 +37,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { ProfileAvatar } from '../features/account/avatar.tsx'
 import { displayNameOf, type ProfileMe } from '../features/account/profile-model.ts'
 import { BreakGlassBanner } from '../features/break-glass/banner.tsx'
+import { SearchMenu } from '../features/search/search-menu.tsx'
 import { installationQuery } from '../features/settings/keys.ts'
 import { targetOfPathname } from '../features/target/params.ts'
 import { forgetRecentTargets, pruneRecentTargets } from '../features/target/recent-storage.ts'
@@ -107,7 +108,9 @@ export function AppShell({ children }: { readonly children: ReactNode }): ReactN
       <CommandProvider>
         <ShellCommands />
         <ShellFrame>{children}</ShellFrame>
-        <CommandMenu />
+        <CommandMenu>
+          <SearchMenu />
+        </CommandMenu>
       </CommandProvider>
     </ShortcutProvider>
   )

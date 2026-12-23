@@ -4,6 +4,7 @@ import type { Queryable } from '@exponetdb/control-store'
 import { isId } from '@exponetdb/kernel'
 import { bindingScope } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
+import { currentResponsibles } from '../oauth/responsible.ts'
 
 /**
  * The access review ([authorization.md §3.3](../../../../exponetdb-docs/08-auth-and-security/authorization.md#33-access-review)):
@@ -52,6 +53,7 @@ export async function accessReview(
   },
 ): Promise<AccessReview> {
   const after = decodeCursor(options.cursor)
+  const responsibles = await currentResponsibles(q)
   const { rows } = await q.query(
     'auth.access_review',
     `WITH now AS (SELECT clock_timestamp() AS t),
@@ -67,6 +69,9 @@ export async function accessReview(
               o.actor_id AS granted_by, gi.kind AS granted_kind, gi.label_number AS granted_label,
               gi.display_name AS granted_name,
               CASE WHEN b.expires_at IS NULL THEN 1 ELSE 0 END AS no_end,
+              EXISTS (SELECT FROM ${responsibles} r
+                        JOIN auth.identities p ON p.identity_id = r.responsible_identity_id
+                       WHERE r.identity_id = b.identity_id AND p.state <> 'active') AS no_responsible,
               CASE b.scope_kind
                 WHEN 'global' THEN true
                 WHEN 'product' THEN EXISTS (SELECT FROM registry.environments e
@@ -142,6 +147,7 @@ export async function accessReview(
     if (scope.kind === 'global') flags.push('global_scope')
     if (roleId === 'owner') flags.push('owner_role')
     if (kind === 'service') flags.push('service_account')
+    if (row.bool('no_responsible')) flags.push('no_responsible_person')
     items.push({
       binding: {
         id: bindingId,
