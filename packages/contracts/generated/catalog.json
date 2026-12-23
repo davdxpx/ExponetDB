@@ -11571,6 +11571,9 @@
             "properties": {
               "reason": {
                 "enum": [
+                  "backup_check_failed",
+                  "backup_damaged",
+                  "backup_not_read",
                   "entries_not_understood",
                   "too_many_archives",
                   "list_changed_while_read",

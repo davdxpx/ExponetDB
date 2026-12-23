@@ -101,12 +101,49 @@ ExponetDB table for key material and plaintext.
 
 | Rotation | Procedure |
 |---|---|
-| Master key | add new key as `active`, old as `decrypt_only`; background job re-wraps all data keys (no secret re-encryption needed); remove old key after the job reports zero references; audited. **[DECIDED]** (Wave 2) The job runs in the worker in batches (at most 1,000 data keys per transaction, `FOR UPDATE SKIP LOCKED`, a cursor so that damaged rows cannot block it) and appends `secrets.rewrapped` in each batch's transaction; data keys that do not unwrap are reported and stay on their old key, which then stays referenced. Readiness fails when a data key references a key the keyring lacks; `exponetdb keyring status` lists references per key id and which `decrypt_only` keys are removable |
+| Master key | three steps, §3.1. **[DECIDED]** (Wave 2) The re-wrap job runs in the worker every 10 minutes in batches (at most 1,000 data keys per transaction, `FOR UPDATE SKIP LOCKED`, a cursor so that damaged rows cannot block it) and appends `secrets.rewrapped` in each batch's transaction; no secret is encrypted again. Data keys that do not unwrap are reported and stay on their old key, which then stays referenced. Readiness fails when a data key references a key the keyring lacks |
 | Data keys | new version of a secret gets a new data key automatically |
 | PostgreSQL credentials | `credential.rotate` operations ([credentials-and-roles.md §5](../03-database-model/credentials-and-roles.md#5-exponetdbs-own-credentials-lifecycle)) |
 | Job-signing key | new key published to agents via signed `config.update` (signed with the old key), overlap period 7 days, then old key retired |
 | Agent issuing CA | new intermediate from the offline root (ceremony), overlap |
 | Session/CSRF secrets | rotate with deploy; sessions survive (ids are random, not derived) |
+
+### 3.1 Changing the master key without an outage
+
+**[DECIDED]** (2026-12-22) A role is not ready while a data key references a
+master key that its keyring lacks. The roles are replaced one after the other,
+so each must know the new key before any of them uses it. A keyring is changed
+with the image's own command, on a trusted machine and without a network:
+
+1. **Add.** `keyring add-key --input old.json --key-id k<year>b --output step1.json`:
+   the new key only decrypts. Deploy `step1.json` to `worker`, `serve` and
+   `gateway`, and **put it in both offline copies (§5) now**: from step 2 on, a
+   keyring without the new key opens nothing.
+2. **Activate.** When all three are ready with `step1.json`:
+   `keyring activate-key --input step1.json --key-id k<year>b --output step2.json`,
+   and deploy it to all three, the worker first. New data keys use the new key,
+   and the worker moves the others to it.
+3. **Remove.** When all three are ready with `step2.json`, `keyring status` then
+   calls the old key `removable`, and no operation that sets a role password is
+   open or waits for approval (its verifier is sealed outside the counted data
+   keys, §4): `keyring remove-key --input step2.json --key-id <old id> --output step3.json`.
+   Deploy it to all three and put it in both offline copies.
+
+- **Going back.** From step 2 to `step1.json` at any time. From there to
+  `old.json` only when `keyring status` with `step1.json` counts no reference to
+  the new key, which the worker reaches within about 10 minutes. After step 3,
+  `step2.json` still works.
+- **Keep the old key offline** (`step2.json`, sealed) for as long as a dump or a
+  copy of the Control Store from before step 3 is kept: that dump opens only with
+  it ([control-store-runbook.md §3a](../12-operations/control-store-runbook.md#3a-prove-a-dump)).
+- When the old key is known to others, a new master key alone does not help:
+  whoever also has a copy of the store can open what was in it. Change the
+  secrets themselves too (the other rows of the table above).
+- Rehearsed by `apps/server/test/keyring-rotation.int.test.ts`: the three roles
+  run against PostgreSQL and are replaced one by one through all three steps. At
+  each moment every running role is ready, and its login with its keyring opens
+  its secret; also with one role still on step 1 that writes a secret with the old
+  key. A role that skipped step 1 is shown to be not ready.
 
 ## 4. Separation
 

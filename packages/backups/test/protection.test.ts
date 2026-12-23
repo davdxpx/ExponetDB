@@ -290,6 +290,8 @@ describe('the backup requirement of a policy rule (P6, migration.destructive-bac
 
   it('is met by a verified off-host backup newer than the age, on a fresh catalog', () => {
     expect(verifiedBackupWithin(input(), H24)).toBe(true)
+    // A logical backup may lack the database the change is for.
+    expect(verifiedBackupWithin(input({ backups: [full({ kind: 'logical' })] }), H24)).toBe(false)
   })
 
   it('fails closed on an old, unverified, divergent, failed or future backup', () => {
