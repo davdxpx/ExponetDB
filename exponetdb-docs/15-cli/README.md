@@ -405,7 +405,13 @@ fake server only, not yet against a running installation.)
   with a minus sign goes after `--`), `diagnose query-advice` (proposals for
   that statement with evidence, price and way back, or why there is none;
   nothing is applied), `diagnose table-stats` (bloat labeled an
-  estimate), `diagnose advisors --category …` (rules that did not run are
+  estimate), `diagnose activity-history`, `diagnose storage-history` and
+  `diagnose table-history` (connections, locks and growth over time; a time
+  without a measurement is said, never shown as zero), `diagnose role-limits`
+  (the limits of each role, what it used, proposals with their way back;
+  `node postgres role-limits` plans one), `diagnose observation-cost` (what
+  ExponetDB's own reading costs the database, `not measured` when PostgreSQL does
+  not count it), `diagnose advisors --category …` (rules that did not run are
   listed with their reason, never a pass), `finding summary`, and
   `finding list`, which now reads the findings across the targets you may
   read (`finding.list`) with `--target`, `--kind drift|health|advisor|statements`

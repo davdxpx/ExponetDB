@@ -91,6 +91,7 @@ exit codes are in [`README.md`](./README.md).
 | [`node postgres config`](#node-postgres-config) | remote | plan | Plan PostgreSQL parameter changes (managed parameters only; secrets stay references). |
 | [`node postgres hba`](#node-postgres-hba) | remote | plan | Plan the managed pg_hba rules (from --file). |
 | [`node postgres roles`](#node-postgres-roles) | remote | plan | Plan role steps (from --file; passwords only as SCRAM verifiers). |
+| [`node postgres role-limits`](#node-postgres-role-limits) | remote | plan | Plan the connection limit and the idle transaction limit of one role. |
 | [`node postgres extensions`](#node-postgres-extensions) | remote | plan | Plan extension steps (from --file). |
 | [`node postgres tls`](#node-postgres-tls) | remote | plan | Plan rotating the server TLS certificate (from --file: names and validity). |
 | [`node job-keys`](#node-job-keys) | remote | plan | Plan adding or retiring job-signing keys a node trusts. |
@@ -156,6 +157,11 @@ exit codes are in [`README.md`](./README.md).
 | [`diagnose query-stats`](#diagnose-query-stats) | remote | read | Normalized statements of a target with calls, time, rows and I/O over a window (pg_stat_statements). |
 | [`diagnose query-history`](#diagnose-query-history) | remote | read | One statement over time: calls and mean time per interval, and the migrations of the same time. |
 | [`diagnose query-advice`](#diagnose-query-advice) | remote | read | Proposals for one statement with their evidence, price and way back, or why there is none. |
+| [`diagnose activity-history`](#diagnose-activity-history) | remote | read | Connections, lock waits and long transactions over time, and who holds the connections. |
+| [`diagnose role-limits`](#diagnose-role-limits) | remote | read | The connection limit and the time limits of each role, what it used, and proposals. |
+| [`diagnose observation-cost`](#diagnose-observation-cost) | remote | read | What ExponetDB’s own reading costs the database, and whether that is light. |
+| [`diagnose storage-history`](#diagnose-storage-history) | remote | read | Growth of the database and its tables, vacuum runs, and the indexes nobody used. |
+| [`diagnose table-history`](#diagnose-table-history) | remote | read | One table day by day: size, rows, scans and vacuum runs. |
 | [`diagnose table-stats`](#diagnose-table-stats) | remote | read | Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target. |
 | [`diagnose advisors`](#diagnose-advisors) | remote | read | Run the live advisors of a target (read-only): security, performance, operations, change safety. |
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
@@ -1634,6 +1640,31 @@ Runs: against the server; effect: plan; action: `node.plan`; scopes: `nodes.plan
 | `--no-wait` | With --apply: return once the server accepted the operation. |
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
 
+### node postgres role-limits
+
+Plan the connection limit and the idle transaction limit of one role.
+
+Plans the change through the node (node.plan): the server binds it to an observation at most 10 minutes old and to the node’s capability; nothing runs before plan apply. Production needs approval.
+
+```text
+exponetdb node postgres role-limits <node> [flags]
+```
+
+Runs: against the server; effect: plan; action: `node.plan`; scopes: `nodes.plan`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `node` (required) | The node id (nod_…). |
+| `--cluster <cls_…>` | The cluster on the node. (required) |
+| `--role <name>` | The role. (required) |
+| `--connection-limit <n>` | Connections at once over all databases of the server; none for no limit. |
+| `--idle-in-transaction <duration>` | End a session that sits idle in a transaction for longer, such as 5min; none removes what is stored for the role. |
+| `--no-inspect` | Do not inspect the cluster first; plan against an observation you made yourself (at most 10 minutes old). |
+| `--apply` | Apply the plan at once and wait. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
 ### node postgres extensions
 
 Plan extension steps (from --file).
@@ -2832,6 +2863,91 @@ Runs: against the server; effect: read; action: `query_stats.list`; scopes: `dia
 | `target` (required) | A target id or path. |
 | `query-id` (required) | The query id of pg_stat_statements. |
 | `--role <name>` | Only the calls of this database role. |
+
+### diagnose activity-history
+
+Connections, lock waits and long transactions over time, and who holds the connections.
+
+One sample every five minutes sees one instant: what begins and ends between two samples is not here. A dash is a value nobody measured, never a zero. `session list` shows what is there now.
+
+```text
+exponetdb diagnose activity-history <target> [flags]
+```
+
+Runs: against the server; effect: read; action: `session.list`; scopes: `diagnostics.read`; output: `ActivityHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `--range <24h\|7d\|30d\|90d>` | How far back (default 24h). |
+
+### diagnose role-limits
+
+The connection limit and the time limits of each role, what it used, and proposals.
+
+NOW counts every database of the server, MOST SEEN the samples of this database from the last 28 days. A proposal is never applied by itself: plan it with `node postgres role-limits`, or give the SQL to the administrator of a server without a node agent.
+
+```text
+exponetdb diagnose role-limits <target>
+```
+
+Runs: against the server; effect: read; action: `pg_role.list`; scopes: `diagnostics.read`; output: `RoleLimits`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+
+### diagnose observation-cost
+
+What ExponetDB’s own reading costs the database, and whether that is light.
+
+DATABASE is what PostgreSQL counted for the observer role (pg_stat_statements), statements only. The table is measured by ExponetDB over the last 24 hours, so the network is in it.
+
+```text
+exponetdb diagnose observation-cost <target>
+```
+
+Runs: against the server; effect: read; action: `query_stats.list`; scopes: `diagnostics.read`; output: `ObservationCost`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+
+### diagnose storage-history
+
+Growth of the database and its tables, vacuum runs, and the indexes nobody used.
+
+Measured every six hours; the last measurement of each UTC day is kept. An index that enforces a rule (primary key, unique, exclusion) is needed even when no query reads it. Scans on a standby are not counted.
+
+```text
+exponetdb diagnose storage-history <target> [flags]
+```
+
+Runs: against the server; effect: read; action: `table_stats.list`; scopes: `diagnostics.read`; output: `StorageHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `--range <30d\|90d\|1y>` | How far back (default 30d). |
+
+### diagnose table-history
+
+One table day by day: size, rows, scans and vacuum runs.
+
+A day without a measurement is a dash, never a zero. Vacuums and scans are counted since the measured day before; a restart of the statistics in between leaves a dash.
+
+```text
+exponetdb diagnose table-history <target> <schema> <table> [flags]
+```
+
+Runs: against the server; effect: read; action: `table_stats.list`; scopes: `diagnostics.read`; output: `TableHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `schema` (required) | The schema of the table. |
+| `table` (required) | The name of the table. |
+| `--range <30d\|90d\|1y>` | How far back (default 30d). |
 
 ### diagnose table-stats
 

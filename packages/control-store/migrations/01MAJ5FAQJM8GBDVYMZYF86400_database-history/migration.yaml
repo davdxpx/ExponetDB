@@ -1,0 +1,26 @@
+schema: exponetdb.migration/v1
+id: 01MAJ5FAQJM8GBDVYMZYF86400
+name: database-history
+description: |
+  What happens inside a managed target over time (performance.md §7).
+  observation.activity_samples holds one row per target and attempt, every
+  five minutes: connections, sessions that wait for a lock, the longest
+  transaction, and the connections per application and role as a bounded
+  list; daily partitions, 90 days by default. observation.storage_samples
+  records each attempt to measure tables, every six hours, and
+  observation.relation_daily the last measurement of each UTC day per table
+  and larger index: size, rows, dead rows, scans and the counters of the
+  automatic clean-up; both in monthly partitions, 400 days by default. No statement
+  text, no row data and no client address is stored. An attempt that failed
+  is a row with its code, never a row of zeros. Samples are history: never
+  updated or deleted, except by the partition functions. Additive: no frozen
+  bundle changes.
+dependsOn:
+  - 01M5X840BFXMZ7Z6FF13AD56YJ
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

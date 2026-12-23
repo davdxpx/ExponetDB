@@ -33,6 +33,46 @@ export type AccessReviewItem = {
 
 export type AccessRole = "observer" | "reader" | "verifier" | "operator" | "migrator"
 
+export type ActivityHistory = {
+  readonly applications: ReadonlyArray<{
+    readonly application: string
+    readonly connections: ReadonlyArray<number | null>
+    readonly connectionsMax: number
+    readonly idleInTransactionMax: number
+    readonly lockWaitsMax: number
+    readonly role: string
+  }>
+  readonly applicationsTruncated: boolean
+  readonly bucketSeconds: number
+  readonly observedAt: string
+  readonly points: ReadonlyArray<{
+    readonly activeMax: number | null
+    readonly connectionsAverage: number | null
+    readonly connectionsMax: number | null
+    readonly deadlocks: number | null
+    readonly failedSamples: number
+    readonly from: string
+    readonly idleInTransactionMax: number | null
+    readonly lockWaitsMax: number | null
+    readonly longestLockWaitMs: number | null
+    readonly longestTransactionMs: number | null
+    readonly maxConnections: number | null
+    readonly samples: number
+    readonly samplesWithLockWaits: number | null
+    readonly serverConnectionsMax: number | null
+    readonly state: "measured" | "no_sample"
+    readonly to: string
+  }>
+  readonly range: "24h" | "7d" | "30d" | "90d"
+  readonly sampling: HistorySampling
+  readonly source: string
+  readonly targetId: string
+  readonly window: {
+    readonly from: string
+    readonly to: string
+  }
+}
+
 export type Actor = ({
   readonly agent?: boolean
   readonly identityId: string
@@ -1748,6 +1788,13 @@ export type HealthSummary = {
   readonly state: TargetHealthState
 }
 
+export type HistorySampling = {
+  readonly intervalSeconds: number
+  readonly lastErrorCode: string | null
+  readonly lastSampleAt: string | null
+  readonly state: "active" | "not_sampled_yet" | "not_permitted" | "failing" | "stopped"
+}
+
 export type Identity = {
   readonly activatedAt: string | null
   readonly avatar?: AvatarRef | null
@@ -2657,6 +2704,49 @@ export type OAuthClientSummary = {
   readonly name: string
   readonly registration: "first_party" | "pre_registered" | "cimd" | "dcr"
   readonly state: "pending" | "active" | "rejected" | "disabled"
+}
+
+export type ObservationCost = {
+  readonly connectionMs: number
+  readonly database: ({
+    readonly allExecutionMs: number
+    readonly atLeast: boolean
+    readonly blocksHit: number
+    readonly blocksRead: number
+    readonly calls: number
+    readonly elapsedMs: number
+    readonly executionMs: number
+    readonly since: string
+    readonly state: "measured"
+  }) | ({
+    readonly state: "extension_missing"
+  }) | ({
+    readonly state: "extension_outdated"
+  }) | ({
+    readonly state: "not_permitted"
+  })
+  readonly observedAt: string
+  readonly reasons: ReadonlyArray<"database_time" | "slow_sampler">
+  readonly recent: ({
+    readonly coveredMs: number
+    readonly executionMs: number
+  }) | null
+  readonly samplers: ReadonlyArray<{
+    readonly connections: number
+    readonly longestMs: number | null
+    readonly name: "health" | "statements" | "activity" | "storage" | "schema" | "advisors"
+    readonly runs: number
+    readonly slow: boolean
+    readonly totalMs: number
+    readonly typicalMs: number | null
+  }>
+  readonly source: string
+  readonly targetId: string
+  readonly verdict: "light" | "noticeable" | "not_measured"
+  readonly window: {
+    readonly from: string
+    readonly to: string
+  }
 }
 
 export type OfflineDrillRecordRequest = {
@@ -3666,6 +3756,53 @@ export type RoleBinding = {
 
 export type RoleId = "owner" | "admin" | "operator" | "developer" | "viewer" | "auditor"
 
+export type RoleLimits = {
+  readonly clusterId: string
+  readonly history: {
+    readonly from: string | null
+    readonly incompleteSamples: number
+    readonly samples: number
+    readonly sampling: HistorySampling
+  }
+  readonly managementMode: "agent" | "external"
+  readonly observedAt: string
+  readonly roles: ReadonlyArray<{
+    readonly connectionLimit: number
+    readonly connectionLimitProposal: ({
+      readonly rollbackSql: string
+      readonly sql: string
+      readonly value: string
+    }) | null
+    readonly connectionsHereNow: number
+    readonly connectionsNow: number
+    readonly idleTransactionProposal: ({
+      readonly rollbackSql: string
+      readonly sql: string
+      readonly value: string
+    }) | null
+    readonly idleTransactions: number
+    readonly name: string
+    readonly peak: ({
+      readonly at: string
+      readonly connections: number
+    }) | null
+    readonly timeouts: ReadonlyArray<{
+      readonly name: "statement_timeout" | "lock_timeout" | "idle_in_transaction_session_timeout" | "idle_session_timeout" | "transaction_timeout"
+      readonly setFor: "role_in_database" | "role" | "database" | "all_roles"
+      readonly value: string
+    }>
+    readonly verdict: "set_limit" | "raise_limit" | "limit_nearly_used" | "limit_fits" | "superuser" | "own_role" | "replication" | "login_blocked" | "not_enough_samples" | "applications_truncated" | "used_elsewhere" | "never_seen" | "close_to_server_limit"
+  }>
+  readonly server: {
+    readonly connectionsNow: number
+    readonly maxConnections: number
+    readonly usableConnections: number
+  }
+  readonly source: string
+  readonly targetId: string
+  readonly truncated: boolean
+}
+
 export type RoleVerifierSubmission = {
   readonly role: string
   readonly verifier: string
@@ -4204,6 +4341,63 @@ export type StepUpRequest = {
   readonly tokenId?: string
 }
 
+export type StorageHistory = {
+  readonly indexes: ReadonlyArray<{
+    readonly current: boolean
+    readonly enforces: boolean
+    readonly firstBytes: number
+    readonly firstDay: string
+    readonly index: string
+    readonly lastDay: string
+    readonly schema: string
+    readonly sizeBytes: number
+    readonly table: string
+    readonly unusedSince: string | null
+    readonly use: "read" | "unread" | "not_known"
+  }>
+  readonly indexesTruncated: boolean
+  readonly measuredTruncated: boolean
+  readonly observedAt: string
+  readonly points: ReadonlyArray<{
+    readonly databaseBytes: number | null
+    readonly day: string
+    readonly state: "measured" | "no_sample"
+  }>
+  readonly range: "30d" | "90d" | "1y"
+  readonly sampling: HistorySampling
+  readonly source: string
+  readonly tables: ReadonlyArray<{
+    readonly autoanalyzes: number | null
+    readonly autovacuums: number | null
+    readonly current: boolean
+    readonly deadRows: number
+    readonly firstBytes: number
+    readonly firstDay: string
+    readonly indexBytes: number
+    readonly indexScans: number | null
+    readonly lastBytes: number
+    readonly lastDay: string
+    readonly lastVacuumAt: string | null
+    readonly liveRows: number
+    readonly schema: string
+    readonly sequentialScans: number | null
+    readonly sizeBytes: number
+    readonly table: string
+    readonly vacuums: number | null
+  }>
+  readonly tablesTruncated: boolean
+  readonly targetId: string
+  readonly unusedIndexes: {
+    readonly afterDays: number
+    readonly bytes: number | null
+    readonly count: number | null
+  }
+  readonly window: {
+    readonly from: string
+    readonly to: string
+  }
+}
+
 export type StorageProvider = "hetzner_object_storage" | "cloudflare_r2" | "s3_compatible" | "posix"
 
 export type SubjectRef = {
@@ -4212,6 +4406,40 @@ export type SubjectRef = {
   readonly targetId: string | null
   readonly targetPath: string | null
   readonly tier: "prod" | "nonprod" | null
+}
+
+export type TableHistory = {
+  readonly indexes: ReadonlyArray<{
+    readonly enforces: boolean
+    readonly index: string
+    readonly sizes: ReadonlyArray<number | null>
+  }>
+  readonly indexesTruncated: boolean
+  readonly observedAt: string
+  readonly points: ReadonlyArray<{
+    readonly autoanalyzes: number | null
+    readonly autovacuums: number | null
+    readonly day: string
+    readonly deadRows: number | null
+    readonly indexBytes: number | null
+    readonly indexScans: number | null
+    readonly lastVacuumAt: string | null
+    readonly liveRows: number | null
+    readonly sequentialScans: number | null
+    readonly sizeBytes: number | null
+    readonly state: "measured" | "no_sample"
+    readonly vacuums: number | null
+  }>
+  readonly range: "30d" | "90d" | "1y"
+  readonly sampling: HistorySampling
+  readonly schema: string
+  readonly source: string
+  readonly table: string
+  readonly targetId: string
+  readonly window: {
+    readonly from: string
+    readonly to: string
+  }
 }
 
 export type TableStats = {
@@ -4661,6 +4889,12 @@ export interface Operations {
     readonly body: never
     readonly response: void
   }
+  getActivityHistory: {
+    readonly params: { readonly target: string }
+    readonly query: { readonly range?: "24h" | "7d" | "30d" | "90d" }
+    readonly body: never
+    readonly response: ActivityHistory
+  }
   getAuditChain: {
     readonly params: Record<string, never>
     readonly query: Record<string, never>
@@ -4805,6 +5039,12 @@ export interface Operations {
     readonly body: never
     readonly response: OAuthClient
   }
+  getObservationCost: {
+    readonly params: { readonly target: string }
+    readonly query: Record<string, never>
+    readonly body: never
+    readonly response: ObservationCost
+  }
   getOperation: {
     readonly params: { readonly operationId: string }
     readonly query: Record<string, never>
@@ -4865,6 +5105,12 @@ export interface Operations {
     readonly body: never
     readonly response: Role
   }
+  getRoleLimits: {
+    readonly params: { readonly target: string }
+    readonly query: Record<string, never>
+    readonly body: never
+    readonly response: RoleLimits
+  }
   getSavedQuery: {
     readonly params: { readonly savedQueryId: string }
     readonly query: Record<string, never>
@@ -4924,6 +5170,18 @@ export interface Operations {
     readonly query: Record<string, never>
     readonly body: never
     readonly response: StepUp
+  }
+  getStorageHistory: {
+    readonly params: { readonly target: string }
+    readonly query: { readonly range?: "30d" | "90d" | "1y" }
+    readonly body: never
+    readonly response: StorageHistory
+  }
+  getTableHistory: {
+    readonly params: { readonly target: string }
+    readonly query: { readonly range?: "30d" | "90d" | "1y"; readonly schema: string; readonly table: string }
+    readonly body: never
+    readonly response: TableHistory
   }
   getTableStats: {
     readonly params: { readonly target: string }
@@ -6010,6 +6268,7 @@ export const OPERATIONS = {
   discardBundle: { method: "POST", path: "/projects/{projectId}/bundles/{migrationId}/discard", status: 200, wave: "M", action: "migration.bundle.discard", shape: "object" },
   explainQuery: { method: "POST", path: "/targets/{target}/explain", status: 200, wave: "7", action: "query.explain", shape: "object" },
   exportAuditEvents: { method: "GET", path: "/audit-events/export", status: 200, wave: "8", action: "audit.export", shape: "none" },
+  getActivityHistory: { method: "GET", path: "/targets/{target}/activity-history", status: 200, wave: "4", action: "session.list", shape: "object" },
   getAuditChain: { method: "GET", path: "/audit-events/chain", status: 200, wave: "8", action: "audit.chain.get", shape: "object" },
   getBackupOverview: { method: "GET", path: "/backups/overview", status: 200, wave: "9", action: "backup.overview", shape: "object" },
   getBackupPolicy: { method: "GET", path: "/clusters/{clusterId}/backup-policy", status: 200, wave: "9", action: "backup.policy.get", shape: "object" },
@@ -6034,6 +6293,7 @@ export const OPERATIONS = {
   getMyBreakGlassAvailability: { method: "GET", path: "/me/break-glass-availability", status: 200, wave: "M-BG", action: "me.breakglass.availability", shape: "object" },
   getNode: { method: "GET", path: "/nodes/{nodeId}", status: 200, wave: "5", action: "node.get", shape: "object" },
   getOAuthClient: { method: "GET", path: "/oauth-clients/{oauthClientId}", status: 200, wave: "3B", action: "oauth.client.get", shape: "object" },
+  getObservationCost: { method: "GET", path: "/targets/{target}/observation-cost", status: 200, wave: "9", action: "query_stats.list", shape: "object" },
   getOperation: { method: "GET", path: "/operations/{operationId}", status: 200, wave: "2", action: "operation.get", shape: "object" },
   getPlan: { method: "GET", path: "/plans/{planId}", status: 200, wave: "2", action: "plan.get", shape: "object" },
   getPolicySettings: { method: "GET", path: "/policy-settings", status: 200, wave: "3A", action: "policy_settings.get", shape: "object" },
@@ -6044,6 +6304,7 @@ export const OPERATIONS = {
   getRawStatement: { method: "GET", path: "/statements/{digest}/raw", status: 200, wave: "8", action: "statement.raw.get", shape: "object" },
   getRestoreRunbook: { method: "GET", path: "/clusters/{clusterId}/restore-runbook", status: 200, wave: "9", action: "restore.runbook.get", shape: "object" },
   getRole: { method: "GET", path: "/roles/{roleId}", status: 200, wave: "3A", action: "role.get", shape: "object" },
+  getRoleLimits: { method: "GET", path: "/targets/{target}/role-limits", status: 200, wave: "M", action: "pg_role.list", shape: "object" },
   getSavedQuery: { method: "GET", path: "/saved-queries/{savedQueryId}", status: 200, wave: "8", action: "saved_query.get", shape: "object" },
   getSchemaFingerprint: { method: "GET", path: "/targets/{target}/schema/fingerprint", status: 200, wave: "4", action: "schema.fingerprint.get", shape: "object" },
   getSchemaObject: { method: "GET", path: "/targets/{target}/schema/objects/{kind}/{qualifiedName}", status: 200, wave: "4", action: "schema.object.get", shape: "object" },
@@ -6054,6 +6315,8 @@ export const OPERATIONS = {
   getStatementAdvice: { method: "GET", path: "/targets/{target}/query-stats/{pgQueryId}/advice", status: 200, wave: "9", action: "query_stats.list", shape: "object" },
   getStatementHistory: { method: "GET", path: "/targets/{target}/query-stats/{pgQueryId}/history", status: 200, wave: "9", action: "query_stats.list", shape: "object" },
   getStepUp: { method: "GET", path: "/step-ups/{stepUpId}", status: 200, wave: "6", action: "step_up.get", shape: "object" },
+  getStorageHistory: { method: "GET", path: "/targets/{target}/storage-history", status: 200, wave: "9", action: "table_stats.list", shape: "object" },
+  getTableHistory: { method: "GET", path: "/targets/{target}/storage-history/table", status: 200, wave: "9", action: "table_stats.list", shape: "object" },
   getTableStats: { method: "GET", path: "/targets/{target}/table-stats", status: 200, wave: "9", action: "table_stats.list", shape: "object" },
   getTarget: { method: "GET", path: "/targets/{target}", status: 200, wave: "4", action: "target.get", shape: "object" },
   getTargetHealth: { method: "GET", path: "/targets/{target}/health", status: 200, wave: "4", action: "target.health.get", shape: "object" },

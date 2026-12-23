@@ -233,9 +233,18 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (STATE_TEXT)',
   },
+  'src/features/wave9/activity-page.tsx': {
+    calls: 1,
+    reason: 'one of three literal keys, chosen by the state of a point (why a value is missing)',
+  },
   'src/features/wave9/global-backups-page.tsx': {
     calls: 1,
     reason: 'a key returned by a helper whose literal keys the analysis reaches (reasonKey)',
+  },
+  'src/features/wave9/history-parts.tsx': {
+    calls: 4,
+    reason:
+      'a key looked up in a literal key map of this module (RANGE_KEYS, HISTORY_SAMPLING_KEYS)',
   },
   'src/features/wave9/parts.tsx': {
     calls: 1,
