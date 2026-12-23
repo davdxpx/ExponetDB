@@ -16,7 +16,7 @@ results. The agent side is in [`architecture.md`](./architecture.md).
 |---|---|---|
 | Agent root CA private key | the owner, offline (written once by `exponetdb node-pki init`, then not kept) | every process |
 | Issuing CA and gateway server CA keys | the `gateway` secrets consumer (`se1`) | worker, serve |
-| The gateway's TLS key | the running gateway process, in memory only: it mints its own 72-hour certificate from the server CA at start and daily (§3) | every other process; never stored |
+| The gateway's TLS key | the running gateway process, in memory only: it mints its own 72-hour certificate from the server CA at start and daily, and within a minute when the current one is not valid yet because the clock was ahead when it was minted (§3) | every other process; never stored |
 | Job-signing private keys | the `worker` secrets consumer | gateway, serve |
 | A token's bind key `k_bind` | the `worker` secrets consumer; the secrets store is append-only (G2), so it is not deleted: once its token is used and the node bound, or the token expired, the worker never reads it again *(refinement of ADR-0024 §2, which said deleted; its exposure could only re-prove a binding for that token, whose redeem is spent)* | gateway |
 | A token's redeem key | nobody: the gateway keeps `sha256(k_redeem)` | — |
