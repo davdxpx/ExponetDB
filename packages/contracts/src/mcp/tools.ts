@@ -584,7 +584,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_status',
-    toolVersion: 5,
+    toolVersion: 6,
     title: 'Migration status',
     description:
       'Applied and pending migrations of a target with their verification status, read live from the target ledger; applied and verified are separate.' +

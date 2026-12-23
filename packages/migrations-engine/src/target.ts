@@ -293,6 +293,39 @@ export async function incompleteStarts(
 }
 
 /**
+ * A later start hides it, unless the engine closed that start itself because nothing of it took
+ * effect: then what the given-up attempt left is still there, and often the reason.
+ */
+const GIVEN_UP_STARTS = sql`SELECT DISTINCT ON (e.migration_id) e.migration_id, e.operation_id,
+       to_char(e.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
+  FROM exponetdb.migration_events e
+ WHERE e.event = 'ledger_reconciled' AND e.detail ->> 'resolution' = 'given_up'
+   AND NOT EXISTS (SELECT 1 FROM exponetdb.migration_events s
+                    WHERE s.migration_id = e.migration_id AND s.event = 'nontx_started'
+                      AND s.event_seq > e.event_seq
+                      AND (SELECT r.detail ->> 'resolution' FROM exponetdb.migration_events r
+                            WHERE r.migration_id = s.migration_id AND r.event = 'ledger_reconciled'
+                              AND r.event_seq > s.event_seq
+                            ORDER BY r.event_seq LIMIT 1) IS DISTINCT FROM 'not_applied')
+ ORDER BY e.migration_id, e.event_seq DESC`
+
+/** The ledger is data of the target: an id of another shape would fail the whole answer. */
+export const operationIdOrNull = (id: string): string | null =>
+  /^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(id) ? id : null
+
+/** The migrations of a target that were given up and not started again since, and by what. */
+export async function givenUpStarts(
+  tx: Parameters<typeof readLedgerRows>[0],
+): Promise<ReadonlyMap<string, { readonly operationId: string | null; readonly at: string }>> {
+  return new Map(
+    (await tx.query(GIVEN_UP_STARTS)).map((r) => [
+      r.text('migration_id'),
+      { operationId: operationIdOrNull(r.text('operation_id')), at: r.text('at') },
+    ]),
+  )
+}
+
+/**
  * The code the target keeps, where a failed read must not stand in the way: a rollback or a resume
  * nobody can plan would be worse than one whose effect counts as unknown.
  */

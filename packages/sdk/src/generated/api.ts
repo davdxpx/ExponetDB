@@ -2181,6 +2181,10 @@ export type MigrationStatus = {
   readonly observedAt: string
   readonly pending: ReadonlyArray<{
     readonly checksum: string
+    readonly givenUp?: {
+      readonly at: string
+      readonly operationId: string | null
+    }
     readonly migrationId: string
     readonly name: string
     readonly planned?: boolean

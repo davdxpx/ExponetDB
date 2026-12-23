@@ -130,7 +130,7 @@ export const changesMessages = {
   'changes.reason.job_key_not_active': 'No job-signing key of the agent PKI is active.',
   'changes.reason.server_retired': 'The server was retired.',
   'changes.operation.givenUp':
-    'The migration is given up. It is not applied, what its finished statements changed stays, and the target takes migrations again.',
+    'The migration is given up. It is not applied, what its finished statements changed stays, and the target takes migrations again. The same migration can be planned again; it then starts at its first statement.',
   'changes.migrations.title': 'Migrations of this operation',
   'changes.migrations.migration': 'Migration',
   'changes.migrations.error': 'Error',

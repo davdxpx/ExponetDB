@@ -18,7 +18,7 @@ import { projectAliases } from './execution-roles.ts'
 import { supersededImportedRows } from './legacy.ts'
 import { resumeLog } from './resume.ts'
 import { fileDigest, revisionsOf, storedStream, submissionInput } from './store.ts'
-import { incompleteStarts, readTargetState } from './target.ts'
+import { givenUpStarts, incompleteStarts, operationIdOrNull, readTargetState } from './target.ts'
 import type { Layer } from './verification.ts'
 
 /**
@@ -145,7 +145,7 @@ function entryOf(r: LedgerRecord, verifications: readonly VerificationRecord[]) 
     checksum: r.checksum,
     appliedAt: iso(r.appliedAt),
     reverted: r.revertedAt !== null,
-    operationId: /^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(r.operationId) ? r.operationId : null,
+    operationId: operationIdOrNull(r.operationId),
     verification:
       latest === undefined
         ? { status: 'pending' as const, verifiedAt: null, verifyDigest: null }
@@ -168,6 +168,7 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
     state: Awaited<ReturnType<typeof readTargetState>>
     verifications: VerificationRecord[]
     incomplete: string[]
+    givenUp: Awaited<ReturnType<typeof givenUpStarts>>
   }
   try {
     live = await opened.session.readOnly(
@@ -185,6 +186,7 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
         ),
         verifications: await readVerifications(tx),
         incomplete: await incompleteStarts(tx),
+        givenUp: await givenUpStarts(tx),
       }),
       { statementTimeoutMs: 60_000 },
     )
@@ -222,7 +224,13 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
   const discards = await discardedRevisions(deps.store, target.projectId)
   const discarded: { migrationId: string; name: string; revision: number; discardedAt: string }[] =
     []
-  const pending: { migrationId: string; name: string; checksum: string; planned: boolean }[] = []
+  const pending: {
+    migrationId: string
+    name: string
+    checksum: string
+    planned: boolean
+    givenUp?: { operationId: string | null; at: string }
+  }[] = []
   for (const [id, s] of stream) {
     if (applied.has(id)) continue
     const newest = (await revisionsOf(deps.store, target.projectId, id))[0]
@@ -236,11 +244,13 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
       })
       continue
     }
+    const givenUp = live.givenUp.get(id)
     pending.push({
       migrationId: id,
       name: newest?.name ?? '',
       checksum: s.checksum,
       planned: planned.has(id),
+      ...(givenUp === undefined ? {} : { givenUp }),
     })
   }
   const { rows } = await deps.store.query(

@@ -256,7 +256,15 @@ For `transactional: false`:
     that a stopped `DROP INDEX CONCURRENTLY` left INVALID stays and is named.
   - It closes the start with a `ledger_reconciled` event (`resolution:
     given_up`). The target then takes migrations again; the bundle can be
-    planned from its start, revised or discarded. Every apply, resume and
+    planned from its start under the same id and, unless it is applied on
+    another target, revised or discarded. Until it
+    starts again, `migration_status` lists it as pending with
+    `givenUp` (when, and by which operation); so do the CLI and the Web App. A
+    start that ended without any effect does not count: what the given-up
+    attempt left is still there. The promotion view shows it as not applied. A
+    new plan starts at its first statement: what stayed must be gone or allowed
+    for (`IF NOT EXISTS`; an INVALID index must be dropped, since `IF NOT
+    EXISTS` would keep it). Every apply, resume and
     rollback plan made before is `PLAN_STALE`, also one of another migration:
     what the statements did to the rows shows neither in the ledger nor in the
     fingerprint, so these plans bind the last such event
