@@ -49,7 +49,11 @@ import { type GrantRefusal, useGrantRefusal } from '../break-glass/plan-grant.ts
 import { BreakGlassPlanPanel } from '../break-glass/plan-panel.tsx'
 import { VerifyAgainAction } from '../changes/operation-actions.tsx'
 import { ViewSqlButton } from '../migrations/bundle-sheet.tsx'
-import { RestorePreviewView, storedPreviewOf } from '../wave9/restore-preview.tsx'
+import {
+  RestorePreviewView,
+  recoveryNotActivated,
+  storedPreviewOf,
+} from '../wave9/restore-preview.tsx'
 import { ApplyAction, DecisionActions, type PageMessage } from './decision-actions.tsx'
 import { GiveUpBlock, giveUpOf } from './give-up-block.tsx'
 import { approvalQueueQuery, operationQuery, planKeys, planQuery } from './keys.ts'
@@ -620,7 +624,14 @@ function WhatChanges({
           {preview === 'unreadable' ? (
             <p className="m-0 text-sm text-foreground-light">{t('wave9.preview.unreadable')}</p>
           ) : (
-            <RestorePreviewView preview={preview} />
+            <>
+              <RestorePreviewView preview={preview} />
+              {recoveryNotActivated(plan.change?.analysis) ? (
+                <p className="m-0 text-sm text-warning-600" data-slot="not-activated">
+                  {t('wave9.preview.notActivated')}
+                </p>
+              ) : null}
+            </>
           )}
         </PlanBlock>
       )}

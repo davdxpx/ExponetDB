@@ -1111,7 +1111,7 @@ describe('capability operations through the Go agent and the helper', () => {
     // Extensions in a fresh database.
     const database = `e2e_${randomBytes(4).toString('hex')}`
     await psql(`CREATE DATABASE ${database}`)
-    await inspect('postgres.extensions.inspect@1', { database })
+    await inspect('postgres.extensions.inspect@2', { database })
     const versions = await psql(
       `SELECT default_version FROM pg_available_extensions WHERE name = 'pg_trgm'`,
       database,
@@ -1532,6 +1532,20 @@ describe('capability operations through the Go agent and the helper', () => {
       [held],
     )
     expect(late).toEqual([{ state: 'completed', node_signature_valid: true }])
+
+    // The agent can deliver a waiting statement before its next heartbeat, so the operation can
+    // end while the node still reads offline (no heartbeat for 60 s of the outage): the next request
+    // to it waits for a heartbeat the new gateway took.
+    const ended = await sql('SELECT clock_timestamp()::text AS at')
+    await eventually(
+      'a heartbeat after the outage',
+      () =>
+        sql(
+          'SELECT last_heartbeat_at > $2::timestamptz AS fresh FROM nodes.nodes WHERE node_id = $1',
+          [nodeId, ended[0]?.at],
+        ),
+      (rows) => rows[0]?.fresh === true,
+    )
 
     if (SYSTEMD) {
       // Killed after the restart's statement was stored, before the journal

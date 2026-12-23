@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"math/big"
 	"net/url"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,15 +28,15 @@ type Cert struct {
 
 // PKI is a complete test hierarchy.
 type PKI struct {
+	serverName                         string
 	Root, ServerCA, IssuingCA, Gateway Cert
 	Now                                time.Time
 }
 
-var serial int64
+var serial atomic.Int64
 
 func issue(template *x509.Certificate, parent *Cert, pub crypto.PublicKey, key crypto.Signer) Cert {
-	serial++
-	template.SerialNumber = big.NewInt(serial)
+	template.SerialNumber = big.NewInt(serial.Add(1))
 	parentCert, parentKey := template, key
 	if parent != nil {
 		parentCert, parentKey = parent.Cert, parent.Key
@@ -74,20 +75,34 @@ func ca(name string, parent *Cert, now time.Time, eku []x509.ExtKeyUsage) Cert {
 
 // New builds a hierarchy whose gateway certificate names serverName.
 func New(now time.Time, serverName string) *PKI {
-	p := &PKI{Now: now}
+	p := &PKI{Now: now, serverName: serverName}
 	p.Root = ca("ExponetDB Agent Root CA (test)", nil, now, nil)
 	p.ServerCA = ca("Gateway server CA (test)", &p.Root, now, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
 	p.IssuingCA = ca("Agent Issuing CA (test)", &p.Root, now, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+	p.Gateway = p.gateway(now)
+	return p
+}
+
+func (p *PKI) gateway(issued time.Time) Cert {
 	key := newKey()
-	p.Gateway = issue(&x509.Certificate{
-		Subject:     pkix.Name{CommonName: serverName},
-		DNSNames:    []string{serverName},
-		NotBefore:   now.Add(-time.Hour),
-		NotAfter:    now.Add(90 * 24 * time.Hour),
+	return issue(&x509.Certificate{
+		Subject:     pkix.Name{CommonName: p.serverName},
+		DNSNames:    []string{p.serverName},
+		NotBefore:   issued.Add(-time.Hour),
+		NotAfter:    issued.Add(90 * 24 * time.Hour),
 		KeyUsage:    x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}, &p.ServerCA, key.Public(), key)
-	return p
+}
+
+// GatewayAt is GatewayTLS for a certificate issued at another time.
+func (p *PKI) GatewayAt(issued time.Time) tls.Certificate {
+	c := p.gateway(issued)
+	return tls.Certificate{
+		Certificate: [][]byte{c.DER, p.ServerCA.DER, p.Root.DER},
+		PrivateKey:  c.Key,
+		Leaf:        c.Cert,
+	}
 }
 
 // RootFingerprint is "sha256:" + hex(SHA-256(DER of the root)).

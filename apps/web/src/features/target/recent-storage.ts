@@ -8,7 +8,8 @@ import { isTargetPath } from './params.ts'
  * (an older shape, text another script wrote) shows nothing. The key names the
  * person, so another person on the same browser never sees the list; sign-out
  * removes every such key, and the shell removes the keys of any other person
- * when a person's page opens (an ended session cannot clear them itself).
+ * when a person's page opens (an ended session cannot clear them itself). A page that is left
+ * because somebody else signed in removes the list of its own person.
  * Every access is guarded: storage that is unavailable, full or throws leaves
  * the list for the page only.
  */
@@ -83,11 +84,16 @@ function removeKeys(keys: readonly string[], store: Storage): void {
   }
 }
 
-/** Removes every recent-targets list this browser kept, of any person (sign-out). */
-export function forgetRecentTargets(): void {
+/** Removes every recent-targets list this browser kept (sign-out), or only that of `identityId`. */
+export function forgetRecentTargets(identityId?: string): void {
   try {
     const store = storage()
-    if (store !== undefined) removeKeys(recentKeys(store), store)
+    if (store === undefined) return
+    const only = identityId === undefined ? undefined : keyOf(identityId)
+    removeKeys(
+      recentKeys(store).filter((key) => identityId === undefined || key === only),
+      store,
+    )
   } catch {
     // Storage unavailable: nothing was kept in it.
   }

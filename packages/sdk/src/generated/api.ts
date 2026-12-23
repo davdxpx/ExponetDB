@@ -727,6 +727,10 @@ export type BackupRepositorySummary = {
   readonly ownership: RepositoryOwnership
   readonly provider: StorageProvider
   readonly reconciledAt: string | null
+  readonly recoverable?: ({
+    readonly from: string
+    readonly to: string
+  }) | null
   readonly state: BackupRepositoryState
 }
 
@@ -1624,12 +1628,16 @@ export type FleetFindings = ({
 export type FleetOperations = ({
   readonly available: true
   readonly awaiting_approval: number
+  readonly failed_recently: number
   readonly lowerBound: boolean
   readonly lowerBoundReason: string | null
   readonly needs_attention: number
+  readonly needs_reconciliation: number
   readonly observedAt: string
   readonly running: number
+  readonly slow: number
   readonly source: string
+  readonly verification_failed_recently: number
 }) | ({
   readonly available: false
   readonly reason: string
@@ -1807,7 +1815,7 @@ export type ImportReport = {
   readonly unresolved: number
 }
 
-export type InspectableCapability = "postgres.status@1" | "postgres.restart.plan@2" | "postgres.config.inspect@2" | "postgres.config.plan@2" | "postgres.hba.inspect@2" | "postgres.tls.inspect@1" | "postgres.roles.inspect@2" | "postgres.roles.plan@2" | "postgres.extensions.inspect@1" | "system.health@1" | "system.reboot_required@1" | "disk.stats@1" | "memory.stats@1" | "cpu.stats@1" | "service.status@1" | "log.inspect@2" | "wal.status@1" | "wal.archive_status@1" | "packages.audit@1" | "packages.plan_update@1" | "agent.diagnostics@2" | "backup.list@1" | "backup.list@2" | "backup.timers@1" | "run.status@1" | "run.status@2" | "restore.prepare@1"
+export type InspectableCapability = "postgres.status@1" | "postgres.restart.plan@2" | "postgres.config.inspect@2" | "postgres.config.plan@2" | "postgres.hba.inspect@2" | "postgres.tls.inspect@1" | "postgres.roles.inspect@2" | "postgres.roles.plan@2" | "postgres.extensions.inspect@1" | "postgres.extensions.inspect@2" | "system.health@1" | "system.reboot_required@1" | "disk.stats@1" | "memory.stats@1" | "cpu.stats@1" | "service.status@1" | "log.inspect@2" | "wal.status@1" | "wal.archive_status@1" | "packages.audit@1" | "packages.plan_update@1" | "agent.diagnostics@2" | "backup.list@1" | "backup.list@2" | "backup.timers@1" | "run.status@1" | "run.status@2" | "restore.prepare@1"
 
 export type Installation = {
   readonly contracts: {
@@ -3096,6 +3104,7 @@ export type PolicyRule = {
     readonly scopeKind: "installation" | "product" | "project" | "environment" | "target"
   }>
   readonly severity: "deny" | "require" | "warn"
+  readonly takesTargetSettings?: boolean
   readonly version: number
 }
 
@@ -3977,6 +3986,59 @@ export type SqlReadRefusal = {
   readonly reason: string
 }
 
+export type StatementHistory = {
+  readonly bucketSeconds: number
+  readonly database: string | null
+  readonly digest: string
+  readonly migrations: (ReadonlyArray<{
+    readonly appliedAt: string
+    readonly migrationId: string
+    readonly name: string
+  }>) | null
+  readonly migrationsState: "listed" | "ledger_unknown" | "not_permitted"
+  readonly migrationsTruncated: boolean
+  readonly normalizedText: string
+  readonly observedAt: string
+  readonly points: ReadonlyArray<{
+    readonly calls: number | null
+    readonly from: string
+    readonly meanTimeMs: number | null
+    readonly rows: number | null
+    readonly sharedBlocksHit: number | null
+    readonly sharedBlocksRead: number | null
+    readonly state: "measured" | "not_recorded" | "no_sample"
+    readonly to: string
+    readonly totalTimeMs: number | null
+  }>
+  readonly queryId: string
+  readonly range: "24h" | "7d" | "30d" | "1y"
+  readonly regression: StatementRegression
+  readonly resets: ReadonlyArray<{
+    readonly at: string
+    readonly kind: "stats_reset" | "server_restart"
+  }>
+  readonly resetsTruncated: boolean
+  readonly roles: readonly string[]
+  readonly rolesTruncated: boolean
+  readonly sampling: {
+    readonly lastErrorCode: string | null
+    readonly lastSampleAt: string | null
+    readonly state: "active" | "extension_missing" | "not_sampled_yet" | "failing" | "not_permitted"
+  }
+  readonly source: string
+  readonly targetId: string
+  readonly textRedacted: boolean
+  readonly total: {
+    readonly calls: number | null
+    readonly meanTimeMs: number | null
+    readonly totalTimeMs: number | null
+  }
+  readonly window: {
+    readonly from: string
+    readonly to: string
+  }
+}
+
 export type StatementRegression = {
   readonly factor: number | null
   readonly meanTimeMs24h: number | null
@@ -4717,6 +4779,12 @@ export interface Operations {
     readonly body: never
     readonly response: ServiceAccount
   }
+  getStatementHistory: {
+    readonly params: { readonly pgQueryId: string; readonly target: string }
+    readonly query: { readonly range?: "24h" | "7d" | "30d" | "1y"; readonly role?: string }
+    readonly body: never
+    readonly response: StatementHistory
+  }
   getStepUp: {
     readonly params: { readonly stepUpId: string }
     readonly query: Record<string, never>
@@ -5024,7 +5092,7 @@ export interface Operations {
   }
   listOperations: {
     readonly params: Record<string, never>
-    readonly query: { readonly actor?: "self" | "any"; readonly client?: string; readonly cursor?: string; readonly kind?: string; readonly limit?: number; readonly planId?: string; readonly state?: OperationState; readonly target?: string }
+    readonly query: { readonly actor?: "self" | "any"; readonly client?: string; readonly cursor?: string; readonly kind?: string; readonly limit?: number; readonly planId?: string; readonly routine?: "exclude"; readonly state?: OperationState; readonly target?: string }
     readonly body: never
     readonly response: {
       readonly items: readonly OperationRead[]
@@ -5828,6 +5896,7 @@ export const OPERATIONS = {
   getServer: { method: "GET", path: "/servers/{serverId}", status: 200, wave: "4", action: "server.get", shape: "object" },
   getServerRetirement: { method: "GET", path: "/servers/{serverId}/retirement", status: 200, wave: "9", action: "registry.server.retirement.get", shape: "object" },
   getServiceAccount: { method: "GET", path: "/service-accounts/{identityId}", status: 200, wave: "3B", action: "service_account.get", shape: "object" },
+  getStatementHistory: { method: "GET", path: "/targets/{target}/query-stats/{pgQueryId}/history", status: 200, wave: "9", action: "query_stats.list", shape: "object" },
   getStepUp: { method: "GET", path: "/step-ups/{stepUpId}", status: 200, wave: "6", action: "step_up.get", shape: "object" },
   getTableStats: { method: "GET", path: "/targets/{target}/table-stats", status: 200, wave: "9", action: "table_stats.list", shape: "object" },
   getTarget: { method: "GET", path: "/targets/{target}", status: 200, wave: "4", action: "target.get", shape: "object" },

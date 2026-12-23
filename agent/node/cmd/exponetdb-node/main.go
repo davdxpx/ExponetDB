@@ -247,6 +247,7 @@ func runCommand(ctx context.Context, cfg *config.Config, store *state.Store, v *
 		Config: cfg, Store: store, Version: version, Clock: d.clock, Host: d.host, Schema: v,
 		Logger: logger, Dial: d.dial, Helper: helper,
 		Capabilities: capabilities.All(env), Inventory: capabilities.Inventory(env),
+		Services: capabilities.Services(env),
 		Boundary: d.boundary,
 	})
 	if err != nil {

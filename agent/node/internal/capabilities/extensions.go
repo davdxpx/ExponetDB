@@ -3,6 +3,7 @@ package capabilities
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/agent"
@@ -28,7 +29,30 @@ func installedExtensions(ctx context.Context, c *pgwire.Conn) (canon.Array, stri
 	return installed, d, err
 }
 
-type extensionsInspect struct{ clusterBound }
+// maxEventTriggers bounds the names stated in a result; a database with more
+// enabled event triggers states the first ones by name.
+const maxEventTriggers = 64
+
+// enabledEventTriggers are the names of the event triggers that are not
+// disabled, in order.
+func enabledEventTriggers(ctx context.Context, c *pgwire.Conn) (canon.Array, error) {
+	rows, err := c.Query(ctx, `SELECT evtname FROM pg_catalog.pg_event_trigger WHERE evtenabled <> 'D' ORDER BY 1 LIMIT $1`,
+		strconv.Itoa(maxEventTriggers))
+	if err != nil {
+		return nil, err
+	}
+	names := canon.Array{}
+	for _, r := range rows.Each() {
+		names = append(names, canon.String(bound(r.Text("evtname"), 256)))
+	}
+	return names, nil
+}
+
+// extensionsInspect is both majors: @1 has no word on event triggers.
+type extensionsInspect struct {
+	clusterBound
+	eventTriggers bool
+}
 
 func (p extensionsInspect) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
 	_, c, err := p.env.session(ctx, job.Args, text(job.Args, "database"))
@@ -62,16 +86,64 @@ func (p extensionsInspect) Run(ctx context.Context, job *verify.Job, run *agent.
 		}
 		available = append(available, obj("name", bound(r.Text("name"), 256), "defaultVersion", def, "versions", versions))
 	}
+	if !p.eventTriggers {
+		if err := step(run, "inspect"); err != nil {
+			return nil, err
+		}
+		return obj("extensionsDigest", d, "installed", installed, "available", available), nil
+	}
+	held, err := c.EventTriggersHeld(ctx)
+	if err != nil {
+		return nil, err
+	}
+	enabled, err := enabledEventTriggers(ctx, c)
+	if err != nil {
+		return nil, err
+	}
 	if err := step(run, "inspect"); err != nil {
 		return nil, err
 	}
-	return obj("extensionsDigest", d, "installed", installed, "available", available), nil
+	return obj("extensionsDigest", d, "installed", installed, "available", available,
+		"eventTriggersHeld", held, "enabledEventTriggers", enabled), nil
 }
 
-type extensionsApply struct{ clusterBound }
+// extensionsApply is both majors: @1 does not state the event triggers.
+type extensionsApply struct {
+	clusterBound
+	eventTriggers bool
+}
+
+// holdEventTriggers makes sure that no event trigger runs for the change: the
+// session keeps them off (PostgreSQL 17 and later), or none is enabled and
+// none can become enabled before the transaction ends. It returns the ones
+// that will not run.
+func holdEventTriggers(ctx context.Context, c *pgwire.Conn) (canon.Array, error) {
+	held, err := c.EventTriggersHeld(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !held {
+		if err := c.Exec(ctx, "LOCK TABLE pg_catalog.pg_event_trigger IN SHARE MODE"); err != nil {
+			return nil, err
+		}
+	}
+	enabled, err := enabledEventTriggers(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	if !held && len(enabled) > 0 {
+		names := make([]string, 0, len(enabled))
+		for _, n := range enabled {
+			names = append(names, string(n.(canon.String)))
+		}
+		return nil, preconditionf("event triggers are enabled in this database (%s) and this PostgreSQL version cannot keep them from running for one session: a superuser disables them for the change (ALTER EVENT TRIGGER ... DISABLE) and enables them again after it",
+			strings.Join(names, ", "))
+	}
+	return enabled, nil
+}
 
 // Run creates or updates extensions in order, in one transaction, never
-// with CASCADE: a dependency is its own step. A version the server does not
+// with CASCADE: a dependency is its own step. No event trigger runs for it. A version the server does not
 // have (a missing package) is refused before anything changes.
 func (p extensionsApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
 	_, c, err := p.env.session(ctx, job.Args, text(job.Args, "database"))
@@ -79,7 +151,8 @@ func (p extensionsApply) Run(ctx context.Context, job *verify.Job, run *agent.Ru
 		return nil, err
 	}
 	defer c.Close()
-	if err := c.Exec(ctx, "BEGIN"); err != nil {
+	// Read committed: each check sees what is true when it runs, not when the transaction began.
+	if err := c.Exec(ctx, "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE"); err != nil {
 		return nil, err
 	}
 	committed := false
@@ -106,6 +179,10 @@ func (p extensionsApply) Run(ctx context.Context, job *verify.Job, run *agent.Ru
 		if len(rows.Values) == 0 {
 			return nil, preconditionf("extension %s %s is not available on the host (a missing package)", text(st, "name"), text(st, "version"))
 		}
+	}
+	unrun, err := holdEventTriggers(ctx, c)
+	if err != nil {
+		return nil, err
 	}
 	if err := step(run, "check"); err != nil {
 		return nil, err
@@ -140,7 +217,10 @@ func (p extensionsApply) Run(ctx context.Context, job *verify.Job, run *agent.Ru
 	if err != nil {
 		return nil, err
 	}
-	return obj("extensionsDigest", d, "installed", installed), nil
+	if !p.eventTriggers {
+		return obj("extensionsDigest", d, "installed", installed), nil
+	}
+	return obj("extensionsDigest", d, "installed", installed, "eventTriggersNotRun", unrun), nil
 }
 
 // ----- WAL (observation only) -----

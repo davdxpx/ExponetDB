@@ -11,11 +11,18 @@ import {
 } from '@exponetdb/contracts'
 import type { Queryable, Row } from '@exponetdb/control-store'
 import { type IdentityId, isId } from '@exponetdb/kernel'
-import { readPolicySettings } from '@exponetdb/operations'
-import { type Rule, type RuleRegistry, resolveParams, type SettingRow } from '@exponetdb/policy'
+import { readRecordedSettings } from '@exponetdb/operations'
+import {
+  type Rule,
+  type RuleRegistry,
+  resolveParams,
+  type SettingRow,
+  takesTargetSettings,
+} from '@exponetdb/policy'
 import { bindingScope, type Grant, liveBinding, loadGrants } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
 import { readIdentity } from '../identities.ts'
+import { selfApprovalParams } from '../self-approval.ts'
 import { type SessionContext, sessionView } from '../sessions.ts'
 import { identityView } from './identities.ts'
 
@@ -236,18 +243,11 @@ export async function policySettingsView(
   ruleIds: readonly string[],
   caller?: { readonly identityId: IdentityId | null },
 ): Promise<PolicySettingsView> {
-  const settings = await readPolicySettings(q, {})
+  const settings = await readRecordedSettings(q)
   const approvals =
     caller === undefined
       ? undefined
       : await approvalRules(q, registry, ruleIds, settings, caller.identityId)
-  const { rows } = await q.query(
-    'auth.policy_settings.rows',
-    `SELECT rule_id, revision, operation_id,
-            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
-       FROM policy.rule_settings WHERE scope_kind = 'installation'`,
-  )
-  const meta = new Map(rows.map((r) => [`${r.text('rule_id')}#${r.int('revision')}`, r] as const))
   return {
     rules: ruleIds.flatMap((id) => {
       const rule = registry.get(id)
@@ -262,20 +262,17 @@ export async function policySettingsView(
           appliesTo: [...rule.appliesTo],
           severity: rule.severity,
           defaults: rule.defaults,
+          takesTargetSettings: takesTargetSettings(rule),
           settings: settings
             .filter((s) => s.ruleId === rule.id)
-            .map((s) => {
-              const row = meta.get(`${s.ruleId}#${s.revision}`)
-              const operationId = row?.textOrNull('operation_id') ?? null
-              return {
-                scopeKind: s.scopeKind,
-                scopeId: s.scopeId,
-                revision: s.revision,
-                params: s.params,
-                createdAt: row?.text('created_at') ?? '',
-                operationId: isId('op', operationId) ? operationId : null,
-              }
-            }),
+            .map((s) => ({
+              scopeKind: s.scopeKind,
+              scopeId: s.scopeId,
+              revision: s.revision,
+              params: s.params,
+              createdAt: s.createdAt,
+              operationId: isId('op', s.operationId) ? s.operationId : null,
+            })),
         },
       ]
     }),
@@ -315,9 +312,8 @@ async function approvalRules(
   const overrides = new Map(rows.map((r) => [r.text('rule_id'), r.int('n')] as const))
   const self = registry.get('approval.self-approval')
   if (self === undefined) throw new AuthError('INTERNAL')
-  const selfParams = effective(self)
-  const allowed = selfParams.params['allowed']
-  const cooling = selfParams.params['criticalCoolingSeconds']
+  const { revision: selfRevision } = effective(self)
+  const { allowed, criticalCoolingSeconds } = await selfApprovalParams(q)
   const requirements: ApprovalRulesView['requirements'] = []
   for (const id of ruleIds) {
     const rule = registry.get(id)
@@ -332,7 +328,7 @@ async function approvalRules(
       appliesTo: [...rule.appliesTo],
       approvals,
       source: revision === null ? 'default' : 'setting',
-      targetOverrides: overrides.get(rule.id) ?? 0,
+      targetOverrides: takesTargetSettings(rule) ? (overrides.get(rule.id) ?? 0) : 0,
     })
   }
   const callerIsOwner =
@@ -357,10 +353,10 @@ async function approvalRules(
     },
     selfApproval: {
       ruleId: 'approval.self-approval',
-      allowed: allowed === true,
-      criticalCoolingSeconds: typeof cooling === 'number' && cooling >= 0 ? cooling : 0,
-      source: selfParams.revision === null ? 'default' : 'setting',
-      revision: selfParams.revision,
+      allowed,
+      criticalCoolingSeconds,
+      source: selfRevision === null ? 'default' : 'setting',
+      revision: selfRevision,
     },
     requirements,
     changeBy: {

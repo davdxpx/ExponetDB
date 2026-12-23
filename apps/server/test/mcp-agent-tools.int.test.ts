@@ -377,6 +377,73 @@ describe('agent orientation tools', () => {
       }),
     ])
   })
+
+  it('plan_explain and the approval read the same setting: never that of the target', async () => {
+    const set = (kind: string, id: string, revision: number, allowed: boolean, cooling = 600) =>
+      w.db.asSuperuser((c) =>
+        c.query(
+          `INSERT INTO policy.rule_settings (scope_kind, scope_id, rule_id, revision, params, created_by)
+           VALUES ($1, $2, 'approval.self-approval', $3, 
+             jsonb_build_object('allowed', $4::boolean, 'criticalCoolingSeconds', $5::int), 'test')`,
+          [kind, id, revision, allowed, cooling],
+        ),
+      )
+    /**
+     * What the explanation says, and whether the person's own approval is then taken: for a plan
+     * the agent made for them, and for one they made themselves.
+     */
+    const both = async (column: string, by: 'agent' | 'person') => {
+      const id = newUlid(Date.now())
+      const staged = await agent.call('migration_plan', {
+        target: w.ids.stagingTarget,
+        bundles: [columnBundle(id, column)],
+        defaults: DEFAULTS,
+      })
+      await agent.call('plan_apply', { planId: staged.structuredContent?.['id'] })
+      await w.drive()
+      const request = { migrationIds: [id], defaults: DEFAULTS }
+      const target = w.ids.productionTarget
+      const call = w.owner.browser
+      const plan =
+        by === 'agent'
+          ? (await prodAgent.call('migration_plan', { target, ...request })).structuredContent
+          : (await call.call('POST', `/api/v1/targets/${target}/migrations/plans`, request)).body
+      const planId = String(plan?.['id'])
+      const explained = await prodAgent.call('plan_explain', { planId })
+      const requirements = explained.structuredContent?.['requirements'] as {
+        kind: string
+        selfApproval?: boolean
+      }[]
+      await w.owner.reauth()
+      const applied =
+        by === 'agent'
+          ? (await prodAgent.call('plan_apply', { planId })).structuredContent
+          : (await call.call('POST', `/api/v1/plans/${planId}/apply`, {})).body
+      expect(applied?.['state']).toBe('awaiting_approval')
+      const decided = await call.call('POST', `/api/v1/approvals/${applied?.['id']}/approve`, {
+        planHash: plan?.['planHash'],
+        acknowledgeSelfApproval: true,
+      })
+      if (decided.status === 200) await w.drive()
+      else {
+        expect(decided.body.code).toBe('POLICY_DENIED')
+        await call.call('POST', `/api/v1/operations/${applied?.['id']}/cancel`, {})
+      }
+      return [requirements.find((r) => r.kind === 'approval')?.selfApproval, decided.status === 200]
+    }
+    // An old setting of the target, as one could be planned before: it forbids, the installation allows.
+    await set('target', w.ids.productionTarget, 1, false)
+    expect(await both('own_allowed', 'person')).toEqual([true, true])
+    await set('target', w.ids.productionTarget, 2, true)
+    await set('installation', 'installation', 1, false)
+    expect(await both('own_refused', 'person')).toEqual([false, false])
+    // What an agent made for a person is no self-approval: the person decides it.
+    expect(await both('agent_made', 'agent')).toEqual([true, true])
+    // A stored value the rule does not understand refuses every approval, and the explanation says so.
+    await set('installation', 'installation', 2, true, 172_800)
+    expect(await both('not_readable', 'agent')).toEqual([false, false])
+    await set('installation', 'installation', 3, true)
+  })
 })
 
 describe('UXT-5 round 2 (F13, F4, F8, F16, N5, N6, N9, N11)', () => {

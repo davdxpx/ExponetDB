@@ -171,22 +171,30 @@ without ExponetDB (§3.2) is the recovery path.
    PGBIN=/usr/lib/postgresql/<major>/bin
    export PGHOST="$COPY" PGPORT=55999
    export PGOPTIONS="-c session_preload_libraries= -c local_preload_libraries= \
-     -c role=none -c default_transaction_read_only=on -c row_security=off \
+     -c search_path=pg_catalog -c role=none -c statement_timeout=0 \
+     -c lock_timeout=0 -c idle_session_timeout=0 -c idle_in_transaction_session_timeout=0 \
+     -c default_transaction_read_only=on -c row_security=off \
      -c zero_damaged_pages=off -c ignore_checksum_failure=off"
-   # PostgreSQL 17 and later: no login trigger of the copy runs.
-   [ "$(cat "$COPY/PG_VERSION")" -ge 17 ] && PGOPTIONS="$PGOPTIONS -c event_triggers=off"
+   # PostgreSQL 17 and later: no login trigger of the copy runs, no stored time limit applies.
+   [ "$(cat "$COPY/PG_VERSION")" -ge 17 ] && PGOPTIONS="$PGOPTIONS -c event_triggers=off -c transaction_timeout=0"
    "$PGBIN/pg_ctl" -D "$COPY" -w -l "$COPY/exponetdb-manual.log" start -o "\
      -c config_file=$COPY/exponetdb-scratch.conf -c port=55999 \
      -c unix_socket_permissions=0700 -c autovacuum=off -c jit=off \
      -c max_logical_replication_workers=0 -c max_worker_processes=0"
-   "$PGBIN/psql" -d <database>                       # look
-   "$PGBIN/pg_dump" -d <database> -t <table> >rows.sql  # take single tables out
+   "$PGBIN/psql" -X -d <database>                    # look
+   "$PGBIN/pg_dump" -d <database> -t <schema>.<table> >rows.sql  # take single tables out
    "$PGBIN/pg_ctl" -D "$COPY" -m fast stop
    ```
 
    Keep these settings: without them, restored subscriptions, scheduled jobs
-   and triggers can start and reach the systems of the running database. Even
-   so, a function or view stored in the copy runs when it is called. A person
+   and triggers can start and reach the systems of the running database, and
+   settings stored in a database choose which functions your own queries call.
+   Write table names with their schema: no other schema is searched. Even
+   so, a function stored in the copy runs when it is called, and a `SELECT` calls
+   the functions behind a view or an index of the table it reads. `pg_dump -t`
+   does not, nor does `\copy <schema>.<table> TO /dev/null` in `psql`, which
+   prints the number of rows. Of a partitioned table, or one that
+   others inherit from, name each. A person
    can bring lost rows back into the running database this way, without
    replacing it.
 7. Switch, only when single tables are not enough: it takes **every** database
@@ -206,7 +214,98 @@ without ExponetDB (§3.2) is the recovery path.
    more, after the incident review. Never discard a copy that a server runs
    from: the command removes its directory.
 
+#### 3.1.1 Bring lost rows back from the copy
+
+**[DECIDED]** (2026-12-23) For a table that was emptied or lost rows, while the
+database kept running. The Web App, the CLI and `restore_plan` name the same steps.
+ExponetDB has no operation for them; bringing back one database alone is planned
+([ADR-0046](../01-architecture/adr/0046-one-database-into-a-new-one.md)).
+Tried on PostgreSQL 16 and 18. The example is a table `public.orders` with the
+key `id` (an identity column) and the columns `customer` and `total`.
+
+1. Restore to a time just before the damage; the latest point holds the damage
+   too. Leave the running database as it is: what was written since the restored
+   time exists only there. Find out which tables lost rows; `TRUNCATE … CASCADE`
+   also empties the tables that refer to the named one.
+2. Start the copy with the commands of §3.1 step 6 (a copy of the offline script
+   runs already; use the command it printed) and take the rows out. Name
+   the columns the copy has; leave out generated ones, they are calculated again.
+   Of a partitioned table write
+   `\copy (SELECT id, customer, total FROM public.orders) TO …` instead.
+   With `INHERITS`, take the parent and each child out separately, as below, and
+   name that one table with `ONLY` in the three statements of step 3 that compare
+   (`JOIN ONLY …`, `USING ONLY …`, `LEFT JOIN ONLY …`):
+
+   ```sh
+   "$PGBIN/psql" -X -d <database> -c "\copy public.orders (id, customer, total) TO 'orders.copy'"
+   ```
+
+3. Open a **new shell** in the directory of `orders.copy`: the one of step 2 still
+   points to the copy (`PGHOST`, `PGPORT`, `PGOPTIONS`). Connect to the running
+   database with `psql`, as a role that may write the table and change its
+   sequence, and check where you are with `\conninfo`. Tables that others refer to
+   come first, each in a transaction of its own:
+
+   ```sql
+   BEGIN;
+   LOCK TABLE public.orders IN SHARE ROW EXCLUSIVE MODE;
+   CREATE TEMP TABLE back ON COMMIT DROP AS
+     SELECT id, customer, total FROM public.orders WITH NO DATA;
+   \copy back FROM 'orders.copy'
+   -- Numbers used by two different rows, or rows changed since: these are not inserted.
+   SELECT b.id, b.customer, r.customer AS customer_now, b.total, r.total AS total_now
+     FROM back b JOIN public.orders r USING (id)
+    WHERE (b.customer, b.total) IS DISTINCT FROM (r.customer, r.total);
+   -- What comes back. Rows that were deleted on purpose since then are among them.
+   DELETE FROM back b USING public.orders r WHERE r.id = b.id;
+   SELECT count(*) FROM back;
+   SELECT * FROM back ORDER BY id LIMIT 100; -- the first 100: look further when there are more
+   INSERT INTO public.orders (id, customer, total) OVERRIDING SYSTEM VALUE
+     SELECT id, customer, total FROM back;
+   -- What a trigger changed or left out.
+   SELECT b.* FROM back b LEFT JOIN public.orders r USING (id)
+    WHERE r.id IS NULL OR (b.customer, b.total) IS DISTINCT FROM (r.customer, r.total);
+   -- The next number lies behind every used one.
+   SELECT setval(pg_get_serial_sequence('public.orders', 'id'),
+                 greatest((SELECT max(id) FROM public.orders),
+                          nextval(pg_get_serial_sequence('public.orders', 'id'))));
+   ```
+
+   Look at the three lists, then type `COMMIT;`, or `ROLLBACK;` to leave everything as it
+   was (only the sequence stays moved, which does no harm). Delete rows from
+   `back` before the `INSERT` when they must not come back, for example data a
+   person asked to have erased.
+   - A column of type `json` has no comparison: write `b.data::text` and `r.data::text`.
+   - The table cannot be written until the transaction ends.
+   - Triggers of the table run for the added rows. When the third list shows
+     something, roll back; the owner of the table decides whether the
+     triggers are switched off for this transaction.
+   - An error (a second unique key, a parent row that is gone, a new
+     column that must not be empty) stops everything and changes nothing.
+   - A key of several columns goes complete into every `USING`, every comparison
+     and the `ON` or `WHERE` that replaces `id`. Without a sequence, leave the `setval` out.
+4. When counting began again (`RESTART IDENTITY`), new rows have numbers of lost
+   ones: the first list. A person decides about each: a new number for the old row
+   (then also in every table that refers to it), or the old row stays away.
+5. Rows that were changed and not deleted are in the first list too. These steps
+   do not change them back: correct them one by one.
+6. Count, let the application check, then discard the copy (step 8 above).
+
 ### 3.2 Without ExponetDB (C-35)
+
+**[DECIDED]** (2026-12-23) Code stored in a restored database can run with the
+rights of whoever connects. The script and the commands it prints therefore
+bring their own settings: only the system catalog is searched, and event
+triggers stay off (from PostgreSQL 17 on; on 16 those enabled `ALWAYS` or for a
+replica cannot be turned off this way, and the script names the databases that
+have one). Connect with those settings until you trust the copy; they do not stop
+the functions behind a view or an index of a table that a `SELECT` reads. The
+index check refuses an `amcheck` that belongs to a role without superuser rights
+or was changed, and moves it to `pg_catalog` first, so that only the functions
+of the extension are called. Loading a
+logical dump runs functions stored in it as the superuser of the new cluster:
+use a host and an OS user that hold nothing else. A script that was filed
+before this change is replaced by generating it again.
 
 The generated offline runbook restores without the Control Plane:
 `exponetdb restore runbook <cluster> --repository <id> --out recover.sh`
@@ -218,6 +317,29 @@ read from files the operator names in environment variables at run time
 which come from the owner-held offline copy
 ([`../08-auth-and-security/secrets.md`](../08-auth-and-security/secrets.md)).
 The script restores into an empty `TARGET_DIR` and refuses a non-empty one.
+
+**[DECIDED]** (2026-12-23, ADR-0047 §6) The pgBackRest script compares the
+timeline of the backup with the highest one in the archive. When they differ,
+it stops before it restores, lists the backups and asks; answer and run it
+again:
+
+- `BACKUP_SET=<label>`: a backup of the timeline the server went on with. The
+  right answer whenever there is one before the point you want.
+- `TIMELINE=<number>` of the server, from an older backup. The script checks
+  that the archive holds the history file and the WAL segment of every change
+  on the way, and starts nothing otherwise. When WAL before the change is missing,
+  the replay never reaches the wanted timeline: the script stops the cluster and
+  says so. If it cannot read the timeline any more, it says that and leaves the
+  cluster running. WAL missing after the change ends the replay early: compare the
+  position it prints.
+- `TIMELINE=<number>` of the backup itself: the history before the change, or
+  a server that never changed while a copy archived into the repository too.
+
+With `time` or `lsn` and backups of several timelines or database versions it
+needs `BACKUP_SET`. A lab test shows the wrong result of the engine alone and
+the answers of the script
+(`packages/backups/test/runbook-history.lab.test.ts`). A script filed before
+this change does not ask: download it again.
 
 **[DECIDED]** (verification campaign fix VC-059, 2026-11-02) The restic
 (logical) script creates the roles before it restores a database: it applies

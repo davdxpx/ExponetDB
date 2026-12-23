@@ -96,6 +96,23 @@ Rules:
   not counted: an incident never waits for a scan of every table or for an update of the agent,
   and an unrelated database never fails it.
 
+- **[DECIDED]** (2026-12-23, [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md) §6)
+  **A plan uses only a backup of the highest timeline.** Every
+  promotion, also of a restored copy, starts a new timeline. From a backup before it
+  PostgreSQL can bring back the old data or a mixture without an error.
+  Planning (`latest`, `older`, a point in time, a named backup) and the preview refuse such a
+  backup with `backup_before_timeline_change` and say what to do: choose a backup taken
+  after the change, or take a new full backup first. A plan made before the change is
+  stale at apply (binding `timeline`). What counts is the highest timeline that was
+  listed in any repository of the cluster or that the server's archiver reported. A lower report of the archiver never
+  counts against it: a former primary keeps reporting its last segment. So a
+  copy that somebody opened with archiving on blocks these plans too, and the offline
+  script is the way. A change neither listed nor reported yet is not known. A point in
+  time after the change can be planned from the first checked backup taken after it
+  ([`architecture.md` §4](./architecture.md#4-freshness-rpo-and-rto-as-measured-values)).
+  Only the offline script restores an earlier one, because nobody reports where the WAL of
+  an older timeline ends today.
+
 ### 2.1 What a recovery would leave out
 
 **[DECIDED]** (2026-12-23) Before a recovery is planned, and stored in its plan
@@ -109,7 +126,7 @@ is a copy time as well: a recovery to a point near it can still fail.
 | Said | From |
 |---|---|
 | the point the copy reaches. `exact`: the requested time; PostgreSQL ends a recovery that cannot reach it with an error. `last_known`, for the latest point or a named backup: when the last WAL file the node reported was **copied** (`last_archived_time`). It bounds nothing: after an archive backlog its data is older, and the repository can hold later WAL (a listing works while PostgreSQL is down, its archiver's report does not). `at_least`: the end of the backup, when WAL is missing after it, could not be listed or has no measured time | the catalog mirror and the WAL coverage |
-| the span missing since then, with the clock difference the node last reported | the same, and the heartbeat |
+| how long ago that is, with the clock difference the node last reported. What was written since is not in the copy; the running database still has it, except what was changed or deleted there. It is not the size of the damage | the same, and the heartbeat |
 | when the last copy the node reported was made, when the archive was listed, and whether archiving was failing | the WAL coverage and `wal.archive_status` |
 | migrations applied or reverted, and roles, passwords and extensions changed by ExponetDB: after the requested time, otherwise since the end of the backup, the last point surely in the copy (then marked as possibly in it) | the ledger mirror with the time it was read, and the operations with the time their run ended |
 | how many other registered databases go back to the same point (a physical backup restores the whole cluster), the migrations recorded in them and how many ledgers were never read | the registry and the ledger mirror |
@@ -120,6 +137,23 @@ without ExponetDB (tables, extensions, roles, databases), and an archive
 backlog. Registering or retiring a database changes the registry only and is
 not listed. Names of other targets are not shown, only their number: the
 caller may not be allowed to read them.
+
+**[DECIDED]** (2026-12-23) What a person needs in the incident stands in the answer:
+
+- A time outside the window is refused with the window (`details.window`, null when none
+  is proven).
+- **Restorable is not protected.** Every pgBackRest repository of the backup list carries
+  `recoverable`: the times a recovery can reach. `pitrWindow`, `walWindow` and
+  `no_verified_backup` belong to the protection, which counts only copies away from the
+  database server in a complete, recently read list
+  ([`architecture.md` §4](./architecture.md#4-freshness-rpo-and-rto-as-measured-values)).
+  A repository on the server itself therefore has a `recoverable` window and no protection.
+- The preview, the plan and `restore_plan` say how lost rows come back from the stopped copy
+  ([RB-08 §3.1.1](../12-operations/backup-runbooks.md#311-bring-lost-rows-back-from-the-copy)).
+- A plan that cannot be applied, because recoveries are not activated, names who activates
+  them and the offline script.
+- For an observed target ExponetDB plans no recovery; the refusal says how a person can
+  restore a copy from a known repository all the same.
 
 ## 3. Execution phases
 
@@ -263,19 +297,15 @@ involved, so it never advises a resume or a forward fix
 
 ## 8. MCP and agents
 
-**[OBSERVED]** (2026-10-13, Wave 7; `packages/contracts/src/mcp/tools.ts`,
-[`../05-mcp/tool-catalog.md`](../05-mcp/tool-catalog.md) §8) The restore tools
-are Wave 9 work. In the Wave 7 MCP endpoint `restore_plan` has no tool
-contract yet, `backups_list` is `planned` (never listed) and `backup_run` has
-no contract; no MCP tool plans or applies a restore, and the policy rule
-`restore.human-only` is not built yet. Restore execution stays human-only in
-V1 (a restore is never agent-applicable). The text below is the Wave 9 design.
+**[DECIDED]** (2026-12-23) MCP serves `backups_list` and `restore_plan`
+([`../05-mcp/tool-catalog.md`](../05-mcp/tool-catalog.md) §8). `restore_plan` answers what the
+copy would leave out, from the same measured facts as the preview (§2.1), and what is not known.
+It never starts anything. There is no MCP tool for a drill, a discard or a switch.
 
-Agents may plan restores and drills and read results (`restore_plan`,
-`backups_list`) **[PLANNED]** (Wave 9). Applying any restore plan is human-only in V1 (policy
+Agents may plan recoveries (`restore_plan`) and read the results (`backups_list`). Applying any restore plan is human-only in V1 (policy
 `restore.human-only`, [`../02-control-plane/policy-engine.md`](../02-control-plane/policy-engine.md)).
 An agent can therefore prepare a full recovery plan during an incident: the
 agent's plan is stored with decision `deny` (rule `restore.human-only`) but
-contains the complete analysis. Plans are bound to their creator, so a human uses
-"Re-plan as me" in the Web App, which creates a new plan from the same inputs,
-reviews it and applies it.
+contains the complete analysis. Plans are bound to their creator, so a person makes the
+same plan again in the Web App or the CLI, reviews it and applies it. (A button that takes
+over the agent's inputs is **[PLANNED]**.)

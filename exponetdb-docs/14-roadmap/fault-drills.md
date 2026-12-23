@@ -59,8 +59,9 @@ File: `apps/server/test/drills/worker.drill.test.ts`
 | 10 | Killed while the change runs | `is killed in the middle of the change: rolled back, shown as not applied` |
 | 11 | Killed right after the COMMIT | `is killed after the COMMIT, before it noted anything: found applied, never run again` |
 | 12 | Restarted for an update | `is stopped for an update in the middle of the change: the change ends in a true state` |
-| 13 | Frozen, replaced, then awake again | `freezes until another one took over, then wakes up: its COMMIT and its report count for nothing` |
-| 14 | Two workers at once | `runs twice at the same time: every operation runs once` |
+| 13 | Killed while it still drains | `is killed by its container before its long drain is over: a true state, and the next worker says so` |
+| 14 | Frozen, replaced, then awake again | `freezes until another one took over, then wakes up: its COMMIT and its report count for nothing` |
+| 15 | Two workers at once | `runs twice at the same time: every operation runs once` |
 
 ### Database servers: crash, no answer, full disk
 
@@ -68,13 +69,13 @@ File: `apps/server/test/drills/servers.drill.test.ts`
 
 | No. | Fault | Drill |
 |---|---|---|
-| 15 | The managed server crashes in the change | `crashes in the middle of the change and comes back: not applied, nothing left behind` |
-| 16 | The managed server crashes after the COMMIT | `crashes right after the COMMIT: the change survived and is shown as applied` |
-| 17 | The disk of the managed server is full | `has no disk space left: not applied, and the same change goes through once there is space` |
-| 18 | The Control Store is unreachable | `is unreachable for the worker in the middle of the change: the end is found out later` |
-| 19 | The Control Store is gone from the COMMIT on | `is gone from the COMMIT on: applied on the target, and shown so once it is back` |
-| 20 | The Control Store crashes | `crashes in the middle of the change and comes back: the shown state is the true one` |
-| 21 | The disk of the Control Store is full | `has no disk space left when the change is recorded: never lost, never claimed too early` |
+| 16 | The managed server crashes in the change | `crashes in the middle of the change and comes back: not applied, nothing left behind` |
+| 17 | The managed server crashes after the COMMIT | `crashes right after the COMMIT: the change survived and is shown as applied` |
+| 18 | The disk of the managed server is full | `has no disk space left: not applied, and the same change goes through once there is space` |
+| 19 | The Control Store is unreachable | `is unreachable for the worker in the middle of the change: the end is found out later` |
+| 20 | The Control Store is gone from the COMMIT on | `is gone from the COMMIT on: applied on the target, and shown so once it is back` |
+| 21 | The Control Store crashes | `crashes in the middle of the change and comes back: the shown state is the true one` |
+| 22 | The disk of the Control Store is full | `has no disk space left when the change is recorded: never lost, never claimed too early` |
 
 ### Operators, cancellation, clock
 
@@ -82,13 +83,13 @@ File: `apps/server/test/drills/operators.drill.test.ts`
 
 | No. | Fault | Drill |
 |---|---|---|
-| 22 | Two operators apply at once | `apply two plans for the same database at the same moment: one runs, the other is refused as stale` |
-| 23 | The same request many times | `send the same request many times at once: one operation, one change` |
-| 24 | Canceled before the start | `before the start: nothing runs, also when a worker comes later` |
-| 25 | Canceled while the change runs | `in the middle of the change: refused, and the change ends as shown` |
-| 26 | Canceled at the moment of the start | `races the start of the worker: canceled and untouched, or applied, never both` |
-| 27 | The clock of the worker is a day ahead, then a day behind | `of the worker, %s: the change runs once and is shown truthfully` |
-| 28 | One of two workers has a wrong clock | `of one of two workers: it takes no operation away from the other` |
+| 23 | Two operators apply at once | `apply two plans for the same database at the same moment: one runs, the other is refused as stale` |
+| 24 | The same request many times | `send the same request many times at once: one operation, one change` |
+| 25 | Canceled before the start | `before the start: nothing runs, also when a worker comes later` |
+| 26 | Canceled while the change runs | `in the middle of the change: refused, and the change ends as shown` |
+| 27 | Canceled at the moment of the start | `races the start of the worker: canceled and untouched, or applied, never both` |
+| 28 | The clock of the worker is a day ahead, then a day behind | `of the worker, %s: the change runs once and is shown truthfully` |
+| 29 | One of two workers has a wrong clock | `of one of two workers: it takes no operation away from the other` |
 
 ### Backup storage, with the real pgBackRest
 
@@ -96,14 +97,14 @@ File: `agent/node/internal/helper/storage_drill_test.go`
 
 | No. | Fault | Drill |
 |---|---|---|
-| 29 | Away before the backup | `the storage is away before the backup` |
-| 30 | Away in the middle of the backup | `the storage goes away in the middle of the backup` |
-| 31 | Full | `the storage is full` |
-| 32 | Slow | `the storage is slow` |
-| 33 | The backup is canceled | `the backup is canceled halfway` |
-| 34 | The backup program is killed | `the backup program is killed halfway` |
-| 35 | Away while the database keeps writing | `the storage is away while the database keeps writing` |
-| 36 | Back with an old state: a finished backup is missing, and a check of it fails | `the storage comes back with an old state` |
+| 30 | Away before the backup | `the storage is away before the backup` |
+| 31 | Away in the middle of the backup | `the storage goes away in the middle of the backup` |
+| 32 | Full | `the storage is full` |
+| 33 | Slow | `the storage is slow` |
+| 34 | The backup is canceled | `the backup is canceled halfway` |
+| 35 | The backup program is killed | `the backup program is killed halfway` |
+| 36 | Away while the database keeps writing | `the storage is away while the database keeps writing` |
+| 37 | Back with an old state: a finished backup is missing, and a check of it fails | `the storage comes back with an old state` |
 
 ### Node agent: partition
 
@@ -111,8 +112,8 @@ File: `apps/server/test/host/partition.host.test.ts`
 
 | No. | Fault | Drill |
 |---|---|---|
-| 37 | The agent is cut off and the worker replaced | `gateway gone and lease taken over: outcome unknown, nothing decided, the late statement decides` |
-| 38 | The worker stops while a job runs | `the worker stops while the job runs: a restarted worker takes the operation over; one job, one effect` |
+| 38 | The agent is cut off and the worker replaced | `gateway gone and lease taken over: outcome unknown, nothing decided, the late statement decides` |
+| 39 | The worker stops while a job runs | `the worker stops while the job runs: a restarted worker takes the operation over; one job, one effect` |
 
 ### Node agent: killed at every step
 
@@ -120,12 +121,12 @@ File: `apps/server/test/host/crash-points.host.test.ts`
 
 | No. | Fault | Drill |
 |---|---|---|
-| 39 | Killed after it accepted a job | `accepted: the job never runs; its one statement says so` |
-| 40 | Killed before the host changed | `effect, before the host changed: nothing is decided before the settle time, then not applied` |
-| 41 | Killed after the host changed | `executed, after the effect and before the statement: the journaled steps prove the reload (ADR-0025)` |
-| 42 | Killed at each of five points of the report | `the one stored statement decides; one job, one effect, never signed again` |
-| 43 | The helper killed before its effect | `helper admitted: the helper recorded the effect and died before it: not applied, and the job is spent` |
-| 44 | The helper killed after its effect | `helper performed: the fragment was written and the agent never heard; applied, not proven, never run again` |
+| 40 | Killed after it accepted a job | `accepted: the job never runs; its one statement says so` |
+| 41 | Killed before the host changed | `effect, before the host changed: nothing is decided before the settle time, then not applied` |
+| 42 | Killed after the host changed | `executed, after the effect and before the statement: the journaled steps prove the reload (ADR-0025)` |
+| 43 | Killed at each of five points of the report | `the one stored statement decides; one job, one effect, never signed again` |
+| 44 | The helper killed before its effect | `helper admitted: the helper recorded the effect and died before it: not applied, and the job is spent` |
+| 45 | The helper killed after its effect | `helper performed: the fragment was written and the agent never heard; applied, not proven, never run again` |
 
 ### Node agent: journal lost or damaged
 
@@ -133,9 +134,9 @@ File: `apps/server/test/host/journal.host.test.ts`
 
 | No. | Fault | Drill |
 |---|---|---|
-| 45 | The journal is damaged | `a corrupted journal: every job is refused and nothing runs; restored, the node works` |
-| 46 | The journal is missing | `a missing journal after enrollment: every job is refused, none is created again by the agent` |
-| 47 | The record of effects is lost | `a lost helper ledger: every effect is refused, reads stay available, the host is unchanged` |
+| 46 | The journal is damaged | `a corrupted journal: every job is refused and nothing runs; restored, the node works` |
+| 47 | The journal is missing | `a missing journal after enrollment: every job is refused, none is created again by the agent` |
+| 48 | The record of effects is lost | `a lost helper ledger: every effect is refused, reads stay available, the host is unchanged` |
 
 ### Node agent: jobs, journal and clock, against a stand-in gateway
 
@@ -143,8 +144,27 @@ File: `agent/node/internal/agent/agent_test.go`
 
 | No. | Fault | Drill |
 |---|---|---|
-| 48 | The same job is delivered twice | `TestJobRunsOnceAndIsSigned` |
-| 49 | The clock of the host cannot be trusted | `TestUntrustedClockRefusesJobs` |
+| 49 | The same job is delivered twice | `TestJobRunsOnceAndIsSigned` |
+| 50 | The clock of the host cannot be trusted | `TestUntrustedClockRefusesJobs` |
+
+### Node agent: a clock that jumps
+
+File: `agent/node/internal/agent/clock_test.go`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 51 | The clock of the host is two days ahead, then right again | `TestAClockDaysAheadRenewsOnceNotAtEveryTurn` |
+| 52 | The clock is so far ahead that a new certificate counts as expired | `TestARenewalThatFailsIsNotRepeatedAtEveryTurn` |
+| 53 | A renewed certificate cannot be stored | `TestARenewalThatCannotBeStoredIsSpacedToo` |
+| 54 | The clock makes the certificate of the gateway invalid | `TestAClockThatBreaksTheConnectionHealsByItself` |
+
+### Node agent: two on one state directory
+
+File: `agent/node/cmd/exponetdb-node/main_test.go`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 55 | A second agent is started beside the first | `TestASecondAgentOnTheSameStateRefusesToStart` |
 
 ### Node agent: journal at its size limit
 
@@ -152,7 +172,7 @@ File: `agent/node/internal/journal/journal_test.go`
 
 | No. | Fault | Drill |
 |---|---|---|
-| 50 | The journal is full | `TestFullJournalRefusesWithoutBreaking` |
+| 56 | The journal is full | `TestFullJournalRefusesWithoutBreaking` |
 
 ### The Control Store is gone and comes back from an older save
 
@@ -163,10 +183,29 @@ applied before the store is deleted.
 
 | No. | Fault | Drill |
 |---|---|---|
-| 51 | The save shows a change as running that ended since | `finds out that the change it knew as running was applied, and runs it no second time` |
-| 52 | The save waits for an approval that was given since | `does not run an approved change again that production already has` |
-| 53 | The save does not know the newest changes of a database | `refuses every new change until the ledger of the database is adopted` |
-| 54 | The way back | `is usable again after the adoption, and knows what happened without it` |
+| 57 | The save shows a change as running that ended since | `finds out that the change it knew as running was applied, and runs it no second time` |
+| 58 | The save waits for an approval that was given since | `does not run an approved change again that production already has` |
+| 59 | The save does not know the newest changes of a database | `refuses every new change until the ledger of the database is adopted` |
+| 60 | The way back | `is usable again after the adoption, and knows what happened without it` |
+
+### Node agent: its disk is full
+
+File: `agent/node/internal/agent/diskfull_test.go`
+
+The agent's files lie on a filesystem of 16 MiB of their own, filled to the last byte.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 61 | The disk fills while a job runs, and has room again later | `TestAFullDiskHealsWithoutARestart` |
+| 62 | The journal lost records while the disk was full | `TestAJournalThatLostRecordsIsNotHealed` |
+
+### Node agent: the disk of its root helper is full
+
+File: `agent/node/internal/helper/ledger_test.go`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 63 | The disk of the root helper is full when it records an effect | `TestAFullDiskHealsTheLedger` |
 
 ## 3. Running them
 
@@ -178,6 +217,9 @@ bun run --cwd apps/server test:drills connection       # one file
 
 # Backup storage: root, PostgreSQL 17, pgBackRest 2.59.3 or newer.
 cd agent/node && go test -tags pglab -count=1 -timeout 20m -run '^TestDrill' -v ./internal/helper
+
+# The full disk of the agent: root, because each drill mounts a small filesystem.
+cd agent/node && go test -count=1 -run 'FullDisk|LostRecords' ./internal/agent ./internal/helper
 ```
 
 The nightly run uses one runner per file. GitHub notifies about a failed scheduled run. A pull
@@ -187,5 +229,8 @@ until it is explained: it is never repeated until it is green, and never switche
 ## 4. What they do not prove
 
 - The managed databases of a drill are single servers. Failover to a second server is not drilled here.
-- A full disk is drilled for PostgreSQL and for the storage, not for the host of the worker.
-- The wrong clock is the clock of the worker process. The databases keep the right time.
+- A full disk is drilled for PostgreSQL, for the storage and for the agent, not for the host of the worker.
+- The wrong clock is the clock of one process. The databases keep the right time. The agent gets its wrong
+  clock from the test; its connection is tested with certificates that are not valid now, which is what a
+  wrong clock sees.
+- A state directory copied to another host is not detected ([`enrollment.md` §6](../07-node-agent/enrollment.md#6-edge-cases)).
