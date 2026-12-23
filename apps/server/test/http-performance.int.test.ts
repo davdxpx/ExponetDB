@@ -53,6 +53,32 @@ afterAll(async () => {
 const t = () => w.ids.stagingTarget
 
 describe('statement statistics, table statistics, advisors and findings', () => {
+  it('removes an expired day also while the partitions cannot be maintained', async () => {
+    const expired = () =>
+      w.db.asSuperuser(async (c) => {
+        const { rows } = await c.query(
+          "SELECT count(*)::int AS n FROM observation.statement_daily WHERE day = '2020-01-01'",
+        )
+        return rows[0]?.['n']
+      })
+    await w.db.asSuperuser(async (c) => {
+      await c.query(
+        `INSERT INTO observation.statement_daily
+         VALUES ($1, '2020-01-01', 'sha256:' || repeat('a', 64), '1', 'select $1', false, 1, 1, 0, 1)`,
+        [t()],
+      )
+      // The lock of the partition functions, held by another session.
+      await c.query('BEGIN')
+      await c.query('SELECT pg_advisory_xact_lock(1163412546, 1537273330)')
+      await expect(w.observation.statementPartitions()).rejects.toMatchObject({
+        reason: 'statement_retention_unmaintained',
+      })
+      await c.query('ROLLBACK')
+    })
+    expect(await expired()).toBe(0)
+    expect(await w.observation.statementPartitions()).toBeUndefined()
+  })
+
   it('serves the sampled statement statistics with the sampler state', async () => {
     const work = (n: number) =>
       withSuperuser(pg17, w.ids.stagingDatabase, async (c) => {

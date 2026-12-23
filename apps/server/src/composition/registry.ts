@@ -12,6 +12,7 @@ import {
   maintainHistoryPartitions,
   maintainSamplePartitions,
   maintainStatementPartitions,
+  pruneStatementDaily,
   RegistrationSnapshotStore,
   recordDriftFailure,
   recordLedgerWatch,
@@ -220,7 +221,10 @@ export interface ObservationTasks {
   sampleStatements(): Promise<string | undefined>
   /** The daily statement aggregates of the finished days. */
   rollupStatements(): Promise<string | undefined>
-  /** Statement delta partitions ahead and expired ones dropped (30 days by default, 7 to 90). */
+  /**
+   * Statement delta partitions ahead and expired ones dropped (30 days by default, 7 to 90),
+   * and the daily aggregates older than 400 days removed.
+   */
   statementPartitions(): Promise<string | undefined>
   /** One activity sample (connections, locks) of every active, suspended or observed target (performance.md §7). */
   sampleActivity(): Promise<string | undefined>
@@ -500,7 +504,20 @@ export function observationTasks(
       return undefined
     },
     async statementPartitions() {
-      await maintainStatementPartitions(rt.store, options.statementRetentionDays ?? 30)
+      // Neither half waits for the other: a table that cannot be dropped now stops no pruning.
+      const halves = await Promise.allSettled([
+        maintainStatementPartitions(rt.store, options.statementRetentionDays ?? 30),
+        pruneStatementDaily(rt.store),
+      ])
+      for (const [i, half] of halves.entries()) {
+        if (half.status === 'rejected') {
+          const event = i === 0 ? 'statements.partitions_failed' : 'statements.prune_failed'
+          logger.warn(event, { ...describeError(half.reason) })
+        }
+      }
+      if (halves.some((half) => half.status === 'rejected')) {
+        throw new TaskFailure('statement_retention_unmaintained')
+      }
       return undefined
     },
     async refreshBackupCatalogs() {
