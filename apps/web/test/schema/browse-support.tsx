@@ -1,12 +1,12 @@
-import type { QueryResult, SchemaObject } from '@exponetdb/sdk/operations'
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import type { ExplainResult, QueryResult, SchemaObject } from '@exponetdb/sdk/operations'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { configure, render } from '@testing-library/react'
 import { vi } from 'vitest'
 import { AppProviders } from '../../src/app/providers.tsx'
+import { createAppRouter } from '../../src/app/router.ts'
 import { createReauthBridge } from '../../src/features/reauth/reauth.tsx'
 import { ApiClient, type ResponseOf } from '../../src/lib/api/client.ts'
 import { createQueryClient } from '../../src/lib/query/client.ts'
-import { routeTree } from '../../src/routeTree.gen.ts'
 import {
   answerMore,
   World as OverviewWorld,
@@ -56,14 +56,28 @@ export interface RunBody {
 export class BrowseWorld extends OverviewWorld {
   readonly sent: Sent[] = []
   /** The data-read answer for a request; the default is one page of the orders. */
-  run: (body: RunBody, call: number) => Answer = (body) => ({
+  run: (body: RunBody, call: number) => Answer | Promise<Answer> = (body) => ({
     status: 200,
     body: resultFixture({ queryId: body.queryId }),
+  })
+  /** The answer to a question about the cost of a read. */
+  explain: (body: RunBody) => Answer = (body) => ({
+    status: 200,
+    body: explainFixture(body.queryId),
+  })
+  /** The answer to a cancel of a running read, by its id. */
+  cancel: (queryId: string) => Answer = (queryId) => ({
+    status: 200,
+    body: { queryId, outcome: 'finished' },
   })
   /** The body of `GET /policy-settings`; absent answers 404. */
   policy: unknown
   /** The grants of the person with their scopes; absent keeps the world's permissions with no scope. */
   grants: Grant[] | undefined
+
+  explains(): Sent[] {
+    return this.sent.filter((s) => s.method === 'POST' && s.path.endsWith('/explain'))
+  }
 
   runs(): Sent[] {
     return this.sent.filter((s) => s.method === 'POST' && s.path.endsWith('/queries'))
@@ -90,7 +104,16 @@ export function mountBrowse(initialPath: string, world: BrowseWorld) {
     if (method === 'POST' && /^\/api\/v1\/targets\/[^/]+\/queries$/.test(url.pathname)) {
       world.requests.push(url.pathname)
       calls += 1
-      const answer = world.run(body as RunBody, calls)
+      const answer = await world.run(body as RunBody, calls)
+      return json(answer.status, answer.body)
+    }
+    if (method === 'POST' && /^\/api\/v1\/targets\/[^/]+\/explain$/.test(url.pathname)) {
+      const answer = world.explain(body as RunBody)
+      return json(answer.status, answer.body)
+    }
+    const canceled = /^\/api\/v1\/targets\/[^/]+\/queries\/([^/]+)\/cancel$/.exec(url.pathname)
+    if (method === 'POST' && canceled !== null) {
+      const answer = world.cancel(canceled[1] ?? '')
       return json(answer.status, answer.body)
     }
     if (method === 'GET' && url.pathname === '/api/v1/policy-settings') {
@@ -110,10 +133,7 @@ export function mountBrowse(initialPath: string, world: BrowseWorld) {
     cookies: () => '__Host-exdb_csrf=t',
     onSessionGone: vi.fn(),
   })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [initialPath] }),
-  })
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }))
   const queryClient = createQueryClient()
   render(
     <AppProviders
@@ -163,6 +183,40 @@ export function resultFixture(over: Partial<QueryResult> = {}): QueryResult {
     statementDigest: `sha256:${'ab'.repeat(32)}`,
     ...over,
   } as QueryResult
+}
+
+/** The plan of a page of the orders with a filter on a column without an index. */
+export function explainFixture(queryId: string, totalCost = 4_580): ExplainResult {
+  return {
+    queryId,
+    plan: [
+      {
+        Plan: {
+          'Node Type': 'Limit',
+          'Total Cost': totalCost,
+          'Plan Rows': 101,
+          Plans: [
+            {
+              'Node Type': 'Seq Scan',
+              'Relation Name': 'orders',
+              Schema: 'public',
+              Filter: "(status = '?'::text)",
+              'Total Cost': totalCost,
+              'Plan Rows': 66_000,
+            },
+          ],
+        },
+      },
+    ],
+    summary: {
+      totalCost,
+      planRows: 101,
+      actualRows: null,
+      sequentialScans: ['public.orders'],
+      misestimates: [],
+    },
+    durationMs: 2,
+  } as ExplainResult
 }
 
 function column(name: string, type: string) {

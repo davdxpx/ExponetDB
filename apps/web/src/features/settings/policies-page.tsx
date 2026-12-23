@@ -46,6 +46,7 @@ import {
   parseParams,
   severityLabel,
   targetParams,
+  withoutEffect,
 } from './policy-model.ts'
 import { SettingsFrame } from './settings-frame.tsx'
 
@@ -183,9 +184,11 @@ function DataReadSection({
             {t('settings.policies.dataRead.targets.none')}
           </p>
         ) : (
-          <ul className="flex flex-col gap-1 text-sm">
+          <ul className="flex flex-col gap-3 text-sm">
             {targetSettings.map((setting) => {
               const own = modeOf(setting.params)
+              const masks = Object.hasOwn(setting.params, 'sensitiveColumns')
+              const columns = columnsOf(setting.params['sensitiveColumns'])
               return (
                 <li key={setting.scopeId} className="flex flex-wrap items-baseline gap-x-2">
                   <code className="font-mono text-xs">{setting.scopeId}</code>
@@ -195,6 +198,21 @@ function DataReadSection({
                   <span className="text-foreground-lighter">
                     {t('settings.policies.revision', { revision: setting.revision })}
                   </span>
+                  {masks ? (
+                    <div className="flex w-full min-w-0 flex-col gap-0.5 text-foreground-light">
+                      <span>{t('settings.policies.dataRead.masked')}</span>
+                      {columns.length === 0 ? (
+                        <span>{t('settings.policies.dataRead.masked.none')}</span>
+                      ) : (
+                        <UntrustedText
+                          text={columns.join('\n')}
+                          mono
+                          maxLines={6}
+                          label={t('settings.policies.dataRead.masked')}
+                        />
+                      )}
+                    </div>
+                  ) : null}
                 </li>
               )
             })}
@@ -448,7 +466,7 @@ function RuleCard({
   const [open, setOpen] = useState(false)
   const formId = useId()
   const settings = latestSettings(rule)
-  const changed = settings.length > 0
+  const changed = settings.some((setting) => !withoutEffect(rule, setting))
   return (
     <li data-rule={rule.id} data-state={changed ? 'changed' : 'default'}>
       <details
@@ -507,7 +525,15 @@ function RuleCard({
                         {t('settings.policies.revision', { revision: setting.revision })}
                       </span>
                       <TimestampInfo timestamp={setting.createdAt} />
+                      {withoutEffect(rule, setting) ? (
+                        <Badge>{t('settings.policies.settings.noEffect')}</Badge>
+                      ) : null}
                     </span>
+                    {withoutEffect(rule, setting) ? (
+                      <span className="text-xs text-foreground-light">
+                        {t('settings.policies.settings.noEffect.why')}
+                      </span>
+                    ) : null}
                     <UntrustedText
                       text={JSON.stringify(setting.params)}
                       mono

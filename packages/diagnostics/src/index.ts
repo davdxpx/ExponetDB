@@ -28,6 +28,7 @@ export {
   SETTINGS_CAP,
   WITHHELD_SETTING,
 } from './cluster-config.ts'
+export { clusterHealth, worstHealth } from './cluster-health.ts'
 export {
   CANCEL_KIND,
   CancelKind,
@@ -54,6 +55,7 @@ export type {
   ConnectionTerminateRequest,
   FindingSummary,
   QueryStats,
+  StatementHistory,
   TableStats,
 } from './contract-types.ts'
 export { executeDataRead, matchesColumn } from './data-read/executor.ts'
@@ -230,6 +232,7 @@ export {
 } from './live.ts'
 export { type MigrationBaselineOutcome, MigrationBaselineStore } from './migration-baselines.ts'
 export { classesOfKind, displayIdent, objectKind, objectLabel, objectRef } from './objects.ts'
+export { type ChangeOrigin, type Deviation, originsOf, originText } from './origin.ts'
 export {
   ACTIVITY_SCAN,
   findStatement,
@@ -292,6 +295,14 @@ export {
   type SqlClassificationResult,
   type SqlClassifyOutcome,
 } from './sql-classification.ts'
+export {
+  bucketsOf,
+  HISTORY_RANGES,
+  type HistoryRange,
+  pointsOf,
+  type StatementHistoryRequest,
+  statementHistory,
+} from './statement-history.ts'
 export {
   type Counters,
   type Discontinuity,

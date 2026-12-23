@@ -3,7 +3,10 @@ import type { ConsumerCode, RelationSize, VerifyResolution } from '@exponetdb/po
 import {
   COMPATIBILITY_ORDER,
   type CompatibilityClass,
+  cutLockName,
+  type LockFact,
   type LockSeverity,
+  lockedRelation,
   mostSevere,
   type StatementFacts,
   type VerifyCheckSpec,
@@ -26,16 +29,64 @@ function key(schema: string | null, name: string): string {
   return schema === null ? name : `${schema}.${name}`
 }
 
+/**
+ * What a statement drops, as the plan names it: `table public.accounts`,
+ * `column public.accounts.email`. A part of a table carries the table's name; `column
+ * public.email` would name nothing that exists.
+ */
+export function droppedObjects(statements: readonly StatementFacts[]): string[] {
+  return statements
+    .flatMap((s) => s.objects.filter((o) => o.action === 'drop'))
+    .map((o) => {
+      const name = o.table === undefined ? o.name : `${o.table.name}.${o.name}`
+      return `${o.kind} ${key(o.schema, name)}`.slice(0, 300)
+    })
+}
+
+/** The longest `kind` the contract of a plan's analysis takes. */
+const KIND_LENGTH = 64
+
+/**
+ * The readable kind, with what a person must not miss and the bare kind does not say: that a drop
+ * takes everything along that depends on it, that a compound statement deletes or overwrites rows
+ * its verb does not name, that a partition leaves, that the owner or the security of an object
+ * changes.
+ */
+export function statementKind(s: StatementFacts): string {
+  const security = s.expectations.flatMap((e) => {
+    if (e.kind !== 'row_security') return []
+    if (e.enabled !== undefined) return [`ROW SECURITY ${e.enabled ? 'ON' : 'OFF'}`]
+    return e.forced === undefined ? [] : [`${e.forced ? '' : 'NO '}FORCE ROW SECURITY`]
+  })
+  const words = [
+    ...(s.cascade ? ['CASCADE'] : []),
+    ...(s.details.alsoChanges === 'delete' ? ['WITH DELETE'] : []),
+    ...(s.details.detachesPartition === true ? ['DETACH PARTITION'] : []),
+    ...security,
+    ...(s.details.ownerChange === true ? ['OWNER'] : []),
+    ...(s.details.securityDefiner === true ? ['SECURITY DEFINER'] : []),
+    ...(s.details.viewSecurity === true ? ['VIEW SECURITY'] : []),
+    ...(s.details.alsoChanges === 'update' ? ['WITH UPDATE'] : []),
+    ...(s.details.callsFunctions === true ? ['WITH FUNCTION CALL'] : []),
+  ]
+  // The most important words come first; one that does not fit is left out, never cut in half.
+  let kind = s.kind.slice(0, KIND_LENGTH)
+  for (const word of words) {
+    if (kind.length + 1 + word.length <= KIND_LENGTH) kind += ` ${word}`
+  }
+  return kind
+}
+
 export function statementAnalysis(
   s: StatementFacts,
   /** Whether a lock is on a table the same transactional bundle created (maturation F-12). */
-  isNew: (index: number, on: string) => boolean = () => false,
+  isNew: (index: number, lock: LockFact) => boolean = () => false,
 ) {
   const lock = s.locks.length === 0 ? null : s.locks
   return {
     index: s.index,
     line: s.line,
-    kind: s.kind.slice(0, 64),
+    kind: statementKind(s),
     transactional: !s.autocommitOnly,
     compatibility: worst(s.compatibility),
     lock:
@@ -48,8 +99,8 @@ export function statementAnalysis(
               ''
             ).slice(0, 40),
             severity: worstSeverity(lock.map((l) => l.severity)),
-            objects: [...new Set(lock.map((l) => l.on.slice(0, 300)))],
-            onNewTable: lock.every((l) => isNew(s.index, l.on)),
+            objects: [...new Set(lock.map((l) => cutLockName(l.on, 300)))],
+            onNewTable: lock.every((l) => isNew(s.index, l)),
           },
     rewrite: s.rewrite,
     coverage: s.coverage,
@@ -180,13 +231,15 @@ export function migrationAnalysis(
   for (const s of statements) {
     if (s.rewrite !== 'table' && s.rewrite !== 'possible') continue
     for (const l of s.locks) {
-      const [schema, name] = l.on.includes('.') ? l.on.split('.', 2) : [null, l.on]
+      // A table that is only locked along is not rewritten.
+      if (l.duration !== 'rewrite') continue
+      const { schema, name } = lockedRelation(l.on) ?? { schema: null, name: l.on }
       const facts =
-        schema !== null && schema !== undefined
+        schema !== null
           ? sizes.get(`${schema}.${name}`)
           : searchPath.map((p) => sizes.get(`${p}.${name}`)).find((f) => f !== undefined)
       rewriteRisk.push({
-        relation: l.on.slice(0, 300),
+        relation: cutLockName(l.on, 300),
         bytes: facts?.bytes ?? null,
         rows: facts?.rows ?? null,
         estimate: true,
@@ -200,8 +253,8 @@ export function migrationAnalysis(
   return {
     migrationId: report.migrationId ?? '',
     statements: statements.map((s) =>
-      statementAnalysis(s, (index, on) =>
-        report.transactional === true ? onNewTable(statements, searchPath, index, on) : false,
+      statementAnalysis(s, (index, lock) =>
+        report.transactional === true ? onNewTable(statements, searchPath, index, lock) : false,
       ),
     ),
     compatibility: {
@@ -209,13 +262,7 @@ export function migrationAnalysis(
       observed,
       agreement: observed !== 'unknown' && order.indexOf(declared) >= order.indexOf(observed),
     },
-    destructive: statements
-      .flatMap((s) =>
-        s.objects
-          .filter((o) => o.action === 'drop')
-          .map((o) => `${o.kind} ${key(o.schema, o.name)}`),
-      )
-      .map((d) => d.slice(0, 300)),
+    destructive: droppedObjects(statements),
     lockSeverity: report.lockSeverity,
     rewriteRisk,
     rollback: {

@@ -506,6 +506,10 @@ export const MigrationResumeBindingSchema = z
         indexOid: z.string().regex(/^[0-9]{1,10}$/),
         schema: z.string().max(63),
         name: z.string().max(63),
+        unproven: z.boolean().optional().meta({
+          description:
+            'true: the event log does not prove that the stopped statement made this index; look at it before you approve its removal. Absent otherwise.',
+        }),
       })
       .nullable(),
     fingerprintBeforeMigration: SchemaFingerprintSchema.nullable(),
@@ -558,6 +562,14 @@ export const MigrationPlanContentSchema = z
     expectedState: z.object({
       schemaFingerprint: SchemaFingerprintSchema,
       ledgerStateHash: LedgerStateHashSchema,
+      givenUpSeq: z
+        .string()
+        .regex(/^[0-9]{1,20}$/)
+        .optional()
+        .meta({
+          description:
+            'The event of the target that last gave up a migration; a later one makes the plan stale, because what that migration did to the rows shows neither in the ledger nor in the fingerprint. Absent when there is none.',
+        }),
       extensions: z.record(z.string().max(63), z.string().max(64)),
       executionRoles: z.record(z.string().max(63), z.string().max(64)),
       executionRoleExceptions: z
@@ -609,11 +621,22 @@ export const MigrationPlanContentSchema = z
             // Ledger ids: a bundle ULID, `legacy:<stem>` or `baseline:<slug>`.
             missingHere: z.array(z.string().min(1).max(200)).max(32),
             onlyHere: z.array(z.string().min(1).max(200)).max(32),
+            openDrift: z
+              .object({
+                here: z.int().min(0),
+                objects: z.array(z.string().max(130)).max(5).meta({ untrusted: true }),
+                evidence: z.int().min(0),
+              })
+              .optional()
+              .meta({
+                description:
+                  'The drift findings open when the plan was made: how many on production (here) with the first objects, and how many on the evidence target. Absent on plans made before.',
+              }),
           })
           .optional()
           .meta({
             description:
-              "On a lineage mismatch (maturation F-12): the migrations the evidence target had applied before this plan's first migration that production lacks (missingHere), and those only production has (onlyHere); both empty means objects changed outside migrations. Absent otherwise and on plans made before.",
+              "On a lineage mismatch (maturation F-12): the migrations the evidence target had applied before this plan's first migration that production lacks (missingHere), and those only production has (onlyHere); both empty means objects changed outside migrations, openDrift names them. Absent otherwise and on plans made before.",
           }),
         lockDetail: z
           .object({
@@ -700,6 +723,48 @@ export const MigrationPlanContentSchema = z
       }),
   })
   .meta({ id: 'MigrationPlanContent' })
+
+/** `change.content` of a `migration.give_up` plan: the stopped run it closes and what stays. */
+export const MigrationGiveUpContentSchema = z
+  .object({
+    projectId: ProjectIdSchema,
+    migrations: z.array(MigrationPlanItemSchema).length(1),
+    target: MigrationPlanContentSchema.shape.target.omit({ mode: true }),
+    expectedState: MigrationPlanContentSchema.shape.expectedState.pick({
+      schemaFingerprint: true,
+      ledgerStateHash: true,
+      executionRoles: true,
+      executionRoleExceptions: true,
+    }),
+    giveUp: MigrationResumeBindingSchema.omit({ fromStatement: true }).extend({
+      finished: z
+        .array(z.object({ statementIndex: z.int().min(0), kind: z.string().max(64) }))
+        .max(256)
+        .meta({
+          description:
+            'The statements that took effect: they stay, and nothing undoes them (0-based; the first 256).',
+        }),
+      finishedCount: z.int().min(0),
+      stopped: z
+        .object({
+          statementIndex: z.int().min(0),
+          kind: z.string().max(64),
+          nothingElseLeft: z.boolean().meta({
+            description:
+              'false: the catalog cannot prove whether this statement left something; look at the target.',
+          }),
+          invalidIndex: z
+            .object({ schema: z.string().max(63), name: z.string().max(63) })
+            .nullable()
+            .meta({
+              description:
+                'An INVALID index that stays: a stopped DROP INDEX CONCURRENTLY left it, it is not proven that the stopped statement made it, or the request keeps it (cleanup: false). Until it is dropped, the verification of every migration fails.',
+            }),
+        })
+        .nullable(),
+    }),
+  })
+  .meta({ id: 'MigrationGiveUpContent' })
 
 /** `change.analysis` of a `migration.apply` plan. */
 export const MigrationPlanAnalysisSchema = z
@@ -897,7 +962,7 @@ export const MigrationGateSchema = z
     failed: z.int().min(1).meta({ description: 'Assertions that failed.' }),
     first: untrustedText(
       200,
-      'The first failing assertion, described by object names from the migration and the catalog.',
+      'The first failing assertion (names from the migration and the catalog).',
     ),
   })
   .meta({ id: 'MigrationGate' })
@@ -930,7 +995,7 @@ export const MigrationProgressSchema = z
       .regex(/^[A-Z][A-Z0-9_]{1,63}$/)
       .nullable(),
     gate: MigrationGateSchema.optional().meta({
-      description: 'What the pre-commit gate (L0) found when it rolled the migration back.',
+      description: 'What the pre-commit gate found when it rolled back.',
     }),
     // Maturation F-09, a failed statement (failure-and-recovery.md §1.1).
     condition: z
@@ -943,7 +1008,7 @@ export const MigrationProgressSchema = z
       .max(4)
       .optional(),
     failureKind: z.enum(FAILURE_KINDS).optional().meta({
-      description: 'Kind of the SQLSTATE (failure-and-recovery.md §1.1); nextSteps follows it.',
+      description: 'Kind of the SQLSTATE; nextSteps follows it.',
     }),
   })
   .meta({ id: 'MigrationProgress' })
@@ -973,6 +1038,10 @@ export const MigrationResumeRequestSchema = z
     cleanup: z.boolean().optional().meta({
       description:
         'Plan a cleanup of the failed statement’s leftovers (an invalid concurrent index) before continuing.',
+    }),
+    giveUp: z.boolean().optional().meta({
+      description:
+        'Plan giving the migration up instead (migration.give_up): it stays not applied, an invalid index that the stopped statement made is dropped (cleanup: false keeps it), what finished stays, and the target takes migrations again. Not with cleanup: true or a break-glass grant.',
     }),
     breakGlassGrantId: PlanUnderGrantMember,
   })
@@ -1460,8 +1529,7 @@ const BREAK_GLASS_PERSON_LABEL = z
 export const BREAK_GLASS_GRANT_STATES = ['active', 'expired', 'revoked', 'used_up'] as const
 export const BreakGlassGrantStateSchema = z.enum(BREAK_GLASS_GRANT_STATES).meta({
   id: 'BreakGlassGrantState',
-  description:
-    'Derived from the stored grant and the database clock: revoked, else expired, else used_up, else active.',
+  description: 'By the database clock: revoked, else expired, else used_up, else active.',
 })
 
 /**
@@ -1476,7 +1544,7 @@ export const PlanBreakGlassSchema = z
     expiresAt: TimestampSchema,
     approvable: z.boolean().meta({
       description:
-        'Whether an approval can still be given: false once the grant was revoked or expired, and also while the grant is still active when its holder is no longer an active owner (the dispatch admission would refuse it). A used-up grant still holds: the plan counted its use when it was applied.',
+        'Whether an approval can still be given: false once the grant is revoked or expired, or its holder is no longer an active owner. A used-up grant still holds.',
     }),
   })
   .meta({ id: 'PlanBreakGlass' })

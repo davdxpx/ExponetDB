@@ -13,7 +13,7 @@ import {
   probeTestServer,
 } from '@exponetdb/control-store/testing'
 import { newId, systemClock } from '@exponetdb/kernel'
-import { createEnrollmentToken, OFFLINE_AFTER_MS, revealEnrollmentToken } from '@exponetdb/nodes'
+import { createEnrollmentToken, revealEnrollmentToken } from '@exponetdb/nodes'
 import { createLogger, MetricsRegistry } from '@exponetdb/observability'
 import { generateKeyringText, type Keyring, parseKeyring } from '@exponetdb/secrets'
 import { afterAll, afterEach, beforeAll, expect } from 'vitest'
@@ -478,20 +478,23 @@ export class HostWorld {
   }
 
   /**
-   * Waits until the node takes jobs again (bound, with a heartbeat within the offline
-   * threshold): after a gateway outage the agent reconnects with a back-off.
+   * Waits until the node takes jobs again: bound, with a heartbeat that arrived after this
+   * call. After an outage of the gateway or the agent, neither a hello nor a delivered statement
+   * says so: both can come before the first heartbeat that arrives, and until that one the node
+   * reads offline when the outage was longer than the offline threshold. A heartbeat from before the
+   * call does not count: it can pass the threshold before the next request.
    */
   async nodeOnline(ms = 120_000): Promise<void> {
     const node = this.requireNode()
+    const asked = await this.sql('SELECT clock_timestamp()::text AS at')
     await eventually(
       'the node to be online',
       () =>
         this.sql(
           `SELECT (state IN ('active', 'degraded')
-                   AND last_heartbeat_at > clock_timestamp() - make_interval(secs => $2::double precision / 1000))
-                  AS online
+                   AND last_heartbeat_at > $2::timestamptz) AS online
              FROM nodes.nodes WHERE node_id = $1`,
-          [node.nodeId, OFFLINE_AFTER_MS],
+          [node.nodeId, asked[0]?.at],
         ),
       (rows) => rows[0]?.online === true,
       ms,

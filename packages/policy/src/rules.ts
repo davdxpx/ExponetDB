@@ -76,7 +76,8 @@ export class RuleRegistryError extends Error {
   }
 }
 
-function applies(pattern: string, kind: string): boolean {
+/** Whether a rule's pattern (an exact kind or `<domain>.*`) names a kind. */
+export function applies(pattern: string, kind: string): boolean {
   return pattern.endsWith('.*') ? kind.startsWith(pattern.slice(0, -1)) : pattern === kind
 }
 

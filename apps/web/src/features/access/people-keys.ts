@@ -1,7 +1,8 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
-import type { ApiClient } from '../../lib/api/client.ts'
+import type { ApiClient, ResponseOf } from '../../lib/api/client.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
-import { ACCESS_PAGE_LIMIT, ACCESS_POLL_MS, isIdentityId } from './keys.ts'
+import { ACCESS_PAGE_LIMIT, ACCESS_POLL_MS, accessKeys, isIdentityId } from './keys.ts'
+import type { Identity } from './people-model.ts'
 
 /**
  * Query keys and options of People, Roles and Connected applications. The
@@ -37,6 +38,34 @@ export function identitiesQuery(client: ApiClient, state: IdentityStateFilter = 
         signal,
       }),
     refetchInterval: (query) => pollUnless(query.state.error),
+  })
+}
+
+/** At most this many pages of people are read for one choice; the reader is told when more exist. */
+const MAX_PEOPLE_PAGES = 20
+
+/** Every active identity, over all pages: somebody missing from a choice could not be chosen. */
+export function activePeopleQuery(client: ApiClient) {
+  return queryOptions({
+    queryKey: [...peopleKeys.identities, 'active', 'every-page'] as const,
+    queryFn: async ({ signal }) => {
+      const items: Identity[] = []
+      let cursor: string | null = null
+      for (let page = 0; page < MAX_PEOPLE_PAGES; page++) {
+        const read: ResponseOf<'listIdentities'> = await client.operation('listIdentities', {
+          query: {
+            state: 'active',
+            limit: ACCESS_PAGE_LIMIT,
+            ...(cursor === null ? {} : { cursor }),
+          },
+          signal,
+        })
+        items.push(...read.items)
+        cursor = read.nextCursor
+        if (cursor === null) break
+      }
+      return { items, complete: cursor === null }
+    },
   })
 }
 
@@ -108,6 +137,17 @@ export function identityBindingsQuery(client: ApiClient, identityId: string) {
       }),
     enabled: isIdentityId(identityId),
     refetchInterval: (query) => pollUnless(query.state.error),
+  })
+}
+
+/** What a person would leave behind: accounts they answer for, live keys and grants they set up. */
+export function responsibilitiesQuery(client: ApiClient, identityId: string) {
+  return queryOptions({
+    // Under the service accounts' key: a change of an account or a key reads it again.
+    queryKey: [...accessKeys.serviceAccounts, 'left-by', identityId] as const,
+    queryFn: ({ signal }) =>
+      client.operation('getIdentityResponsibilities', { params: { identityId }, signal }),
+    enabled: isIdentityId(identityId),
   })
 }
 

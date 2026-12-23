@@ -111,3 +111,12 @@ export function countLine(n: number, noun: string, partial: boolean): Block {
     ],
   }
 }
+
+/** A duration in seconds as a person reads it (`-` when unknown). */
+export function seconds(s: number | null | undefined): string {
+  if (s === null || s === undefined) return '-'
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
+  if (s < 86_400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
+  return `${Math.floor(s / 86_400)}d ${Math.floor((s % 86_400) / 3600)}h`
+}

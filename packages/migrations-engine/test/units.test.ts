@@ -1,5 +1,6 @@
 import { analyzeMigrationSql, loadParser } from '@exponetdb/postgres/parser'
 import { describe, expect, it } from 'vitest'
+import { droppedObjects, statementKind } from '../src/analysis.ts'
 import { compareLedger, recordKey } from '../src/divergence.ts'
 import {
   aggregate,
@@ -11,7 +12,7 @@ import {
   serverVersion,
   stateChanges,
 } from '../src/index.ts'
-import { readBack } from '../src/resume.ts'
+import { type LastAttempt, madeByStatement, type ResumeLog, readBack } from '../src/resume.ts'
 import { assertWritable } from '../src/target.ts'
 
 describe('version ranges of requires', () => {
@@ -26,6 +27,54 @@ describe('version ranges of requires', () => {
     expect(satisfies('nonsense', '1.0')).toBe(false)
     expect(serverVersion(170002)).toBe('17.2')
     expect(serverVersion(160014)).toBe('16.14')
+  })
+})
+
+describe('what a plan says it drops', () => {
+  it('names a part of a table with its table', async () => {
+    await loadParser(17)
+    const analysis = analyzeMigrationSql(
+      17,
+      [
+        'ALTER TABLE public.accounts DROP COLUMN email;',
+        'ALTER TABLE public.accounts DROP CONSTRAINT accounts_owner_fk;',
+        'DROP TABLE public.old_accounts;',
+        'DROP INDEX accounts_idx;',
+      ].join('\n'),
+    )
+    if (!analysis.ok) throw new Error('does not parse')
+    expect(droppedObjects(analysis.statements)).toEqual([
+      'column public.accounts.email',
+      'constraint public.accounts.accounts_owner_fk',
+      'table public.old_accounts',
+      'index accounts_idx',
+    ])
+  })
+})
+
+describe('the kind of a statement in a plan', () => {
+  it.each([
+    ['WITH x AS (DELETE FROM a RETURNING id) INSERT INTO b SELECT id FROM x', 'INSERT WITH DELETE'],
+    ['INSERT INTO b VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 2', 'INSERT WITH UPDATE'],
+    ['INSERT INTO b SELECT public.f()', 'INSERT WITH FUNCTION CALL'],
+    ['EXPLAIN ANALYZE DELETE FROM a', 'EXPLAIN ANALYZE WITH DELETE'],
+    ['TRUNCATE a CASCADE', 'TRUNCATE CASCADE'],
+    [
+      'ALTER TABLE a DROP COLUMN b CASCADE, ADD c int DEFAULT public.f(), OWNER TO x, DISABLE ROW LEVEL SECURITY, NO FORCE ROW LEVEL SECURITY',
+      'ALTER TABLE CASCADE ROW SECURITY OFF NO FORCE ROW SECURITY OWNER',
+    ],
+    ['ALTER TABLE a DETACH PARTITION b', 'ALTER TABLE DETACH PARTITION'],
+    ['ALTER VIEW a SET (security_invoker = false)', 'ALTER TABLE VIEW SECURITY'],
+    ['ALTER TABLE a DISABLE ROW LEVEL SECURITY', 'ALTER TABLE ROW SECURITY OFF'],
+    [
+      'ALTER TABLE a ENABLE ROW LEVEL SECURITY, NO FORCE ROW LEVEL SECURITY',
+      'ALTER TABLE ROW SECURITY ON NO FORCE ROW SECURITY',
+    ],
+  ])('%s', async (sql, kind) => {
+    await loadParser(17)
+    const analysis = analyzeMigrationSql(17, sql)
+    if (!analysis.ok) throw new Error('does not parse')
+    expect(analysis.statements.map(statementKind)).toEqual([kind])
   })
 })
 
@@ -73,6 +122,7 @@ describe('bindings against the target now', () => {
   } as unknown as PlanContent
   const same = {
     ledgerStateHash: `sha256:ls1:${'b'.repeat(64)}`,
+    givenUpSeq: null,
     fingerprint: `fp1:17:${'a'.repeat(64)}`,
     serverVersionNum: 170002,
     extensions: { vector: '0.8.0' },
@@ -277,9 +327,109 @@ describe('the readback of a failed DETACH PARTITION ... CONCURRENTLY (the review
       startedSeq: '1',
       digest: 'sha256:x',
       next: 0,
-      failed: { sqlstate: '57014', gate: null },
+      failed: { operationId: 'op_01M6EQRJQVZSSRPXN13CT3ZBS2', sqlstate: '57014', gate: null },
+      nextBy: 'op_01M6EQRJQVZSSRPXN13CT3ZBS2',
+      index: {},
     }
-    const back = await readBack(reader, analysis.statements, log, ['public'])
+    const last = { operationId: log.originalOperationId }
+    const back = await readBack(reader, analysis.statements, log, last, ['public'])
     expect(back.state).toBe('ambiguous')
+  })
+})
+
+describe('whose INVALID index it is (give-up and resume cleanup)', () => {
+  const A = 'op_01M6EQRJQVZSSRPXN13CT3ZBS2'
+  const B = 'op_01M6EQRJQVZSSRPXN13CT3ZBS3'
+  const log = (over: Partial<ResumeLog>): ResumeLog => ({
+    originalOperationId: A,
+    startedSeq: '1',
+    digest: 'sha256:x',
+    next: 1,
+    failed: null,
+    nextBy: A,
+    index: { before: null },
+    ...over,
+  })
+  const failedBy = (operationId: string) => ({ operationId, sqlstate: '55P03', gate: null })
+  const resumed = (
+    readback: 'absent' | 'invalid_index' | 'failed_without_effect',
+    oid?: string,
+  ) => ({
+    operationId: B,
+    resume: {
+      readback,
+      cleanup: oid === undefined ? null : { indexOid: oid, schema: 'public', name: 'i' },
+    },
+  })
+  it.each<[string, ResumeLog, LastAttempt, boolean | null]>([
+    [
+      'the failure names it',
+      log({ failed: failedBy(A), index: { before: null, left: '7' } }),
+      { operationId: A },
+      true,
+    ],
+    [
+      'the failure names none',
+      log({ failed: failedBy(A), index: { before: null, left: null } }),
+      { operationId: A },
+      false,
+    ],
+    [
+      'the failure is of an earlier version',
+      log({ failed: failedBy(A), index: {} }),
+      { operationId: A },
+      null,
+    ],
+    ['it was there before', log({ index: { before: '7' } }), { operationId: A }, false],
+    ['a lost attempt, none before', log({}), { operationId: A }, true],
+    ['a lost attempt of an earlier version', log({ index: {} }), { operationId: A }, null],
+    [
+      'a lost attempt, another one before',
+      log({ index: { before: '5' } }),
+      { operationId: A },
+      null,
+    ],
+    ['a lost resume that saw none', log({}), resumed('absent'), true],
+    ['a lost resume, another one before', log({ index: { before: '5' } }), resumed('absent'), null],
+    ['a lost resume that dropped another one first', log({}), resumed('invalid_index', '6'), true],
+    ['a lost resume that had not dropped it yet', log({}), resumed('invalid_index', '7'), true],
+    [
+      'a lost resume planned by an earlier version',
+      log({ index: {} }),
+      resumed('invalid_index', '7'),
+      null,
+    ],
+    [
+      'a lost resume after a failure that left none',
+      log({ failed: failedBy(A), index: { before: null, left: null } }),
+      resumed('failed_without_effect'),
+      null,
+    ],
+    [
+      'a lost resume that was to drop one of unknown origin',
+      log({ index: {} }),
+      {
+        operationId: B,
+        resume: {
+          readback: 'invalid_index',
+          cleanup: { indexOid: '7', schema: 'public', name: 'i', unproven: true },
+        },
+      },
+      null,
+    ],
+    [
+      'a lost resume that was to drop another one of unknown origin',
+      log({ index: {} }),
+      {
+        operationId: B,
+        resume: {
+          readback: 'invalid_index',
+          cleanup: { indexOid: '6', schema: 'public', name: 'i', unproven: true },
+        },
+      },
+      null,
+    ],
+  ])('%s', (_, events, last, made) => {
+    expect(madeByStatement(events, last, '7')).toBe(made)
   })
 })

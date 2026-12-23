@@ -74,6 +74,31 @@ describe('the migrations page: ledger', () => {
     expect(within(pending).getByText('add_invoices')).toBeInTheDocument()
   })
 
+  it('says of a pending bundle that it was given up, and that it can be planned again', async () => {
+    const w = world()
+    const row = (n: number, more: object = {}) => ({
+      checksum: `sha256:c1:${'c'.repeat(64)}`,
+      migrationId: ulid(n),
+      name: `bundle_${n}`,
+      ...more,
+    })
+    const at = new Date(Date.now() - 3_600_000).toISOString()
+    w.on(
+      'GET',
+      LEDGER,
+      ledgerStatus({
+        pending: [row(8, { givenUp: { at, operationId: `op_${ulid(5)}` } }), row(9)],
+      }),
+    )
+    mountOps(`${PAGE}?view=pending`, w)
+    const pending = await section('Pending bundles')
+    const note = await within(pending).findByText(/Stopped part-way, given up/)
+    expect(note.closest('tr')).toHaveAttribute('data-pending', ulid(8))
+    expect(note.textContent).toMatch(/given up .*ago.*\. It can be planned like the others\./)
+    expect(note.querySelector('time')).toHaveAttribute('dateTime', at)
+    expect(within(pending).getAllByText(/given up/)).toHaveLength(1)
+  })
+
   it('pages 120 pending bundles while "select all" still chooses every one', async () => {
     const user = userEvent.setup()
     const w = world()
@@ -223,7 +248,7 @@ describe('the migration centre: counters, views and history', () => {
     expect(pager).toHaveTextContent('1–50 of 500')
     expect(pager).toHaveTextContent('one live read of the ledger')
     await user.click(within(pager).getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(router.state.location.search).toMatchObject({ page: 2 }))
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ page: '2' }))
     expect(screen.getByRole('navigation', { name: 'History pages' })).toHaveTextContent(
       '51–100 of 500',
     )
@@ -240,7 +265,9 @@ describe('the migration centre: counters, views and history', () => {
       within(notice.parentElement as HTMLElement).getByRole('button', { name: /^Go to page/ }),
     )
     await waitFor(() =>
-      expect(deep.router.state.location.search).toMatchObject({ page: expect.any(Number) }),
+      expect(deep.router.state.location.search).toMatchObject({
+        page: expect.stringMatching(/^\d+$/),
+      }),
     )
     expect(document.querySelector('[data-migration-elsewhere]')).toBeNull()
   })

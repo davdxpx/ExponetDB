@@ -4,8 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import { objectHref, type SchemaSearch } from '../../src/features/schema/search.ts'
-import { parseSqlLink } from '../../src/features/sql/sql-model.ts'
 import {
+  type Answer,
   BIDI,
   BrowseWorld,
   fingerprintFixture,
@@ -167,6 +167,24 @@ async function readFirst(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByTestId('grid')
 }
 
+/** Adds a filter through the form, as a person does. */
+async function addFilter(
+  user: ReturnType<typeof userEvent.setup>,
+  column: string,
+  value: string,
+  operator?: string,
+) {
+  await user.click(screen.getByRole('combobox', { name: 'Column' }))
+  await user.click(await screen.findByRole('option', { name: column }))
+  if (operator !== undefined) {
+    await user.click(screen.getByRole('combobox', { name: 'Operator' }))
+    await user.click(await screen.findByRole('option', { name: operator }))
+  }
+  await user.click(screen.getByLabelText('Value'))
+  await user.paste(value)
+  await user.click(screen.getByRole('button', { name: 'Add filter' }))
+}
+
 function body(sent: { body: unknown } | undefined): {
   sql: string
   params: unknown[]
@@ -193,12 +211,10 @@ describe('the row browser opens idle', () => {
     expect(world.runs()[0]?.path).toBe('/api/v1/targets/shop%2Fplatform%2Fstaging/queries')
   })
 
-  it('does not read when the link already carries a sort and filters', async () => {
+  it('does not read when the link carries a sort or a filter is added', async () => {
     const world = readyWorld()
-    await openRows(
-      world,
-      rowsPath({ sort: 'status', dir: 'desc', filter: [['status', '=', 'paid']] }),
-    )
+    const { user } = await openRows(world, rowsPath({ sort: 'status', dir: 'desc' }))
+    await addFilter(user, 'status', 'paid')
     expect(world.runs()).toHaveLength(0)
     expect(document.querySelector('[data-slot="sort"]')?.textContent).toContain('status')
     expect(document.querySelector('[data-slot="statement"]')?.textContent).toContain('$1')
@@ -229,20 +245,16 @@ describe('the row browser opens idle', () => {
 })
 
 describe('sort, filter and paging', () => {
-  it('adds a filter through the form: the link holds it and the value goes as a parameter', async () => {
+  it('adds a filter through the form: the value goes as a parameter and never into the address', async () => {
     const world = readyWorld()
     const { user, router } = await openRows(world)
-    await user.click(screen.getByRole('combobox', { name: 'Column' }))
-    await user.click(await screen.findByRole('option', { name: 'status' }))
-    await user.type(screen.getByLabelText('Value'), "paid'; DROP TABLE orders; --")
-    await user.click(screen.getByRole('button', { name: 'Add filter' }))
-    await waitFor(() =>
-      expect(router.state.location.search).toMatchObject({
-        object: ['table', 'public', 'orders'],
-        tab: 'rows',
-        filter: [['status', '=', "paid'; DROP TABLE orders; --"]],
-      }),
-    )
+    const before = router.state.location.href
+    await addFilter(user, 'status', "paid'; DROP TABLE orders; --")
+    expect(
+      within(screen.getByRole('list', { name: 'Filters, all of which must hold' })).getAllByRole(
+        'listitem',
+      ),
+    ).toHaveLength(1)
     // Adding a filter before the first press reads nothing.
     expect(world.runs()).toHaveLength(0)
     await readFirst(user)
@@ -252,6 +264,7 @@ describe('sort, filter and paging', () => {
     )
     expect(sent.params).toEqual(["paid'; DROP TABLE orders; --"])
     expect(sent.sql).not.toContain('DROP')
+    expect(router.state.location.href).toBe(before)
   })
 
   it('offers only the allowed operators, and ILIKE only for text columns', async () => {
@@ -297,8 +310,8 @@ describe('sort, filter and paging', () => {
 
   it('removes a filter and caps them at five', async () => {
     const world = readyWorld()
-    const filter = [1, 2, 3, 4, 5].map((n) => ['total', '>', String(n)] as ['total', '>', string])
-    const { user } = await openRows(world, rowsPath({ filter }))
+    const { user } = await openRows(world)
+    for (const n of [1, 2, 3, 4, 5]) await addFilter(user, 'total', String(n), 'Is greater than')
     expect(screen.getByRole('button', { name: 'Add filter' })).toBeDisabled()
     expect(screen.getByText('At most 5 filters.')).toBeInTheDocument()
     const list = screen.getByRole('list', { name: 'Filters, all of which must hold' })
@@ -745,30 +758,16 @@ describe('who may read rows', () => {
 })
 
 describe('what a link can and cannot do', () => {
-  it('ignores a filter on a column the object does not have, and says so', async () => {
+  it('drops a filter of an older link, so its value leaves the address and reaches no request', async () => {
     const world = readyWorld()
-    const { user } = await openRows(
-      world,
-      rowsPath({
-        filter: [
-          ['ghost"; DROP TABLE x; --', '=', '1'],
-          ['status', '=', 'paid'],
-        ],
-      }),
-    )
-    const items = within(
-      screen.getByRole('list', { name: 'Filters, all of which must hold' }),
-    ).getAllByRole('listitem')
-    expect(items[0]).toHaveAttribute('data-ignored', 'true')
-    expect(items[0]).toHaveTextContent('ignored')
-    expect(items[1]).not.toHaveAttribute('data-ignored')
+    const old = `${rowsPath()}&filter=${encodeURIComponent('[["status","=","someone@example.com"]]')}`
+    const { user, router } = await openRows(world, old)
+    await waitFor(() => expect(router.state.location.href).not.toContain('someone'))
+    expect(router.history.location.href).not.toContain('someone')
+    expect(screen.queryByRole('list', { name: 'Filters, all of which must hold' })).toBeNull()
     await readFirst(user)
-    const sent = body(world.runs()[0])
-    expect(sent.sql).toBe(
-      'SELECT *\nFROM "public"."orders"\nWHERE "status" = $1\nORDER BY "id" ASC\nLIMIT 101',
-    )
-    expect(sent.params).toEqual(['paid'])
-    expect(sent.sql).not.toContain('ghost')
+    expect(body(world.runs()[0]).params).toEqual([])
+    expect(body(world.runs()[0]).sql).not.toContain('WHERE')
   })
 
   it('ignores a sort on a column the object does not have, and says so', async () => {
@@ -793,22 +792,17 @@ describe('what a link can and cannot do', () => {
     expect(world.runs()).toHaveLength(0)
   })
 
-  it('opens in the SQL editor with the first page and the values as escaped literals, and never runs', async () => {
+  it('opens in the SQL editor with the values as escaped literals, outside the address, and never runs', async () => {
     const world = readyWorld()
-    await openRows(
-      world,
-      rowsPath({
-        sort: 'status',
-        dir: 'desc',
-        filter: [['status', '=', "it's; DROP TABLE orders"]],
-      }),
-    )
-    const link = screen.getByRole('link', { name: 'Open in SQL editor' })
-    const href = link.getAttribute('href') ?? ''
-    expect(href.startsWith('/t/shop/platform/staging/sql?sql=')).toBe(true)
-    const parsed = parseSqlLink(href.slice(href.indexOf('?')))
-    expect(parsed.sql).toEqual({
-      kind: 'text',
+    const { user, router } = await openRows(world, rowsPath({ sort: 'status', dir: 'desc' }))
+    await addFilter(user, 'status', "it's; DROP TABLE orders")
+    await user.click(screen.getByRole('button', { name: 'Open in SQL editor' }))
+    await waitFor(() => expect(router.state.location.href).toBe('/t/shop/platform/staging/sql'))
+    expect(await screen.findByText('Opened from the rows of a table, not run')).toBeInTheDocument()
+    const kept = Object.entries(window.localStorage).find(([k]) => k.startsWith('exdb.sql.tabs.'))
+    const stored = JSON.parse(kept?.[1] ?? 'null') as { tabs: { sql: string; origin: string }[] }
+    expect(stored.tabs.at(-1)).toMatchObject({
+      origin: 'rows',
       sql: `SELECT *\nFROM "public"."orders"\nWHERE "status" = 'it''s; DROP TABLE orders'\nORDER BY "status" DESC, "id" ASC\nLIMIT 100`,
     })
     expect(world.runs()).toHaveLength(0)
@@ -849,13 +843,13 @@ describe('hostile identifiers', () => {
       {
         tab: 'rows',
         sort: `zero${ZWSP}wide`,
-        filter: [[NAME, 'ILIKE', '%x%']],
       },
     )
     if (href === undefined) throw new Error('no link')
     const mounted = mountBrowse(href, world)
     const user = userEvent.setup()
     await screen.findByRole('button', { name: 'Read rows' })
+    await addFilter(user, NAME, '%x%', 'Matches, ignoring case')
     const statement = document.querySelector('[data-slot="statement"]') as HTMLElement
     expect(statement.textContent).toContain('⟨U+202E⟩')
     expect(document.body.textContent).not.toContain(BIDI)
@@ -881,7 +875,8 @@ describe('hostile identifiers', () => {
 describe('accessibility', () => {
   it('has no axe violations on the idle panel', async () => {
     const world = readyWorld()
-    await openRows(world, rowsPath({ filter: [['status', '=', 'paid']], sort: 'status' }))
+    const { user } = await openRows(world, rowsPath({ sort: 'status' }))
+    await addFilter(user, 'status', 'paid')
     expect(await axeViolations(document.body)).toEqual([])
   })
 
@@ -908,5 +903,34 @@ describe('accessibility', () => {
       expect(document.querySelector('[data-state="not-permitted"]')).not.toBeNull(),
     )
     expect(await axeViolations(document.body)).toEqual([])
+  })
+})
+
+describe('a pressed cancel', () => {
+  it('is held when the person looks at another tab of the object', async () => {
+    const world = readyWorld()
+    let answer: (value: Answer) => void = () => {}
+    world.run = () =>
+      new Promise<Answer>((resolve) => {
+        answer = resolve
+      })
+    let begun = false
+    world.cancel = (queryId) => {
+      if (!begun) return { status: 200, body: { queryId, outcome: 'finished' } }
+      answer({ status: 409, body: { code: 'QUERY_CANCELED', message: 'Canceled.' } })
+      return { status: 200, body: { queryId, outcome: 'canceled' } }
+    }
+    const { user } = await openRows(world)
+    await user.click(screen.getByRole('button', { name: 'Read rows' }))
+    await user.click(await screen.findByRole('button', { name: 'Cancel this read' }))
+    const tabs = screen.getAllByRole('tab')
+    const other = tabs.find((tab) => tab.getAttribute('aria-selected') === 'false')
+    await user.click(other as HTMLElement)
+    expect(screen.queryByRole('button', { name: 'Cancel this read' })).toBeNull()
+    begun = true
+    await user.click(screen.getByRole('tab', { name: 'Browse rows' }))
+    expect(
+      await screen.findByText('The read was canceled. No rows were returned.'),
+    ).toBeInTheDocument()
   })
 })

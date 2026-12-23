@@ -74,6 +74,10 @@ export const networkError = (): ApiError =>
 export const canceledError = (): ApiError =>
   new ApiError(CLIENT_CODES.REAUTH_CANCELED, 0, 'Canceled. Nothing was changed.')
 
+/** The page's person is no longer the signed-in one: the session of this page is over. */
+export const personChanged = (): ApiError =>
+  new ApiError('SESSION_EXPIRED', 0, 'Somebody else is signed in in this browser now.')
+
 /** An RFC 9457 problem body turned into an `ApiError`; anything else is a fixed failure. */
 export function problemOf(status: number, body: unknown, retryAfter: string | null): ApiError {
   const record = typeof body === 'object' && body !== null ? body : {}
