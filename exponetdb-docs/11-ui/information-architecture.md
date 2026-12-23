@@ -389,8 +389,12 @@ else on this page still holds.
   always quoted, filter values as bind parameters, operators from a fixed
   list, keyset paging on the primary key where it compares exactly, gated on
   `data.read` and the data-read setting, a refusal shown as a refusal; deep
-  links (`q`, `schema`, the object, tab, sort, filters) with names never in
-  the path; copy name and link; key tokens and a foreign-key jump; "Query
+  links (`q`, `schema`, the object, tab, sort) with names never in
+  the path; **[DECIDED]** (2026-12-23) a filter is never in the address,
+  because its value is often a value of a row and an address stays in the
+  browser's history and in copied links: filters live in the page only, an
+  older link loses its `filter` on opening, and "Open in SQL editor" hands
+  its text (with the filter values as literals) over in memory; copy name and link; key tokens and a foreign-key jump; "Query
   this table", "Open definition in SQL editor" and "Draft a change" (opened,
   never run); a searchable schema selector; the visualizer finds a table with
   its neighbors and downloads an SVG built from the read (no

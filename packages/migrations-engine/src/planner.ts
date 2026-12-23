@@ -77,7 +77,13 @@ import {
   type StoredRevision,
   storedStream,
 } from './store.ts'
-import { assertWritable, type ObservedState, readObservedState, readTargetState } from './target.ts'
+import {
+  assertWritable,
+  incompleteStarts,
+  type ObservedState,
+  readObservedState,
+  readTargetState,
+} from './target.ts'
 import { satisfies, serverVersion } from './versions.ts'
 
 /**
@@ -208,14 +214,7 @@ function graphRefusal(failure: GraphFailure | PendingFailure): MigrationError {
   }
 }
 
-/** Incomplete non-transactional migrations: started, never recorded, never cleaned up (failure-and-recovery.md §2). */
-const INCOMPLETE_NONTX = sql`SELECT DISTINCT e.migration_id FROM exponetdb.migration_events e
- WHERE e.event = 'nontx_started'
-   AND NOT EXISTS (SELECT 1 FROM exponetdb.schema_migrations m WHERE m.migration_id = e.migration_id)
-   AND NOT EXISTS (SELECT 1 FROM exponetdb.migration_events r
-                    WHERE r.migration_id = e.migration_id AND r.event = 'ledger_reconciled'
-                      AND r.event_seq > e.event_seq)`
-
+/** Which of the roles may create a schema in this database. */
 const DATABASE_CREATE = sql`SELECT r.role, pg_catalog.has_database_privilege(r.role, pg_catalog.current_database(), 'CREATE') AS can_create
   FROM pg_catalog.jsonb_array_elements_text($1::jsonb) AS r(role)
  WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_roles x WHERE x.rolname = r.role)`
@@ -704,8 +703,7 @@ async function readLive(
       }
     }
   }
-  const incomplete =
-    observed === null ? (await rtx.query(INCOMPLETE_NONTX)).map((r) => r.text('migration_id')) : []
+  const incomplete = observed === null ? await incompleteStarts(rtx) : []
   return {
     state,
     baselineId,

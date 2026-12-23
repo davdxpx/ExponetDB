@@ -1,4 +1,9 @@
-import { type Application, type Caller, idempotencyRequestHash } from '@exponetdb/application'
+import {
+  type Application,
+  type Caller,
+  idempotencyRequestHash,
+  resumeFindingStep,
+} from '@exponetdb/application'
 import { AuthError, type oauth } from '@exponetdb/auth'
 import {
   actionDefinition,
@@ -7,7 +12,7 @@ import {
   isScope,
   MCP_CATALOG_TEXT_CAPS,
   MCP_SERVED_TOOL_LIST,
-  MCP_TOOLS,
+  type MCP_TOOLS,
   MCP_VERIFICATION_FAILURES_CAP,
   MCP_VERIFICATION_RUNS_CAP,
   type McpEra,
@@ -18,7 +23,7 @@ import {
   type ToolError,
   type ToolRateClass,
 } from '@exponetdb/contracts'
-import type { RequestId } from '@exponetdb/kernel'
+import { isId, type RequestId } from '@exponetdb/kernel'
 import { describeError, type Logger } from '@exponetdb/observability'
 import type * as z from 'zod'
 import { existenceFloor, isExistenceRefusal } from '../existence.ts'
@@ -26,6 +31,7 @@ import { detailsOf, errorCodeOf, hasInternalCause } from '../http/request.ts'
 import type { CursorCodec } from './cursor.ts'
 import type { RequestStateBinding, RequestStateCodec } from './request-state.ts'
 import { escapeValue, renderError, renderText, toolError } from './results.ts'
+import { blockingFindingRules, deniedPlanLines, serverLines } from './server-lines.ts'
 
 /**
  * The tools of `/mcp` (Wave 7 order §19 to §22; ADR-0027 §3). One host lists
@@ -127,6 +133,70 @@ const page = (a: { readonly limit: number; readonly cursor?: string | undefined 
   ...(a.cursor === undefined ? {} : { cursor: a.cursor }),
 })
 
+/** The cluster a backup read is about: named itself, or the one a target runs on now. */
+async function clusterOf(app: Application, caller: Caller, ref: string): Promise<string> {
+  if (isId('cls', ref)) return ref
+  const { placement } = await app.registry.target(caller, ref)
+  if (placement === null) {
+    throw Object.assign(new Error('placement'), { code: 'NOT_FOUND' as const })
+  }
+  return placement.clusterId
+}
+
+/** The items of `plan_list` with the migrations each plan holds, so a list says what is planned. */
+export function withNamedMigrations<P extends { readonly change?: unknown }>(page: {
+  readonly items: readonly P[]
+  readonly nextCursor: string | null
+}): {
+  items: (P & { migrations?: { migrationId: unknown; name: unknown }[] })[]
+  nextCursor: string | null
+} {
+  return {
+    ...page,
+    items: page.items.map((plan) => {
+      const change = plan.change as { content?: { migrations?: unknown } } | undefined
+      const migrations = change?.content?.migrations
+      if (!Array.isArray(migrations)) return { ...plan }
+      return {
+        ...plan,
+        migrations: migrations.map((m: { migrationId?: unknown; name?: unknown }) => ({
+          migrationId: m.migrationId,
+          name: m.name,
+        })),
+      }
+    }),
+  }
+}
+
+/** The objects of a target without a search term, and whether the snapshot holds all of them. */
+async function listedObjects(
+  app: Application,
+  caller: Caller,
+  target: string,
+  kinds: readonly string[] | undefined,
+  request: ReturnType<typeof page>,
+) {
+  try {
+    const list = await app.registry.listSchemaObjects(caller, target, { kinds }, request)
+    return { items: list.items, nextCursor: list.nextCursor, complete: list.complete }
+  } catch (error) {
+    // A page belongs to one state of the schema. The general advice of this code is for plans.
+    if ((error as { code?: unknown }).code !== 'SCHEMA_FINGERPRINT_MISMATCH') throw error
+    throw Object.assign(new Error('cursor'), {
+      code: 'VALIDATION_FAILED' as const,
+      details: {
+        errors: [
+          {
+            path: '/cursor',
+            code: 'schema_changed',
+            message: 'The schema changed since the first page: list again without cursor.',
+          },
+        ],
+      },
+    })
+  }
+}
+
 /**
  * The bindings: tool arguments to the same use case call the REST handler
  * of the tool's `restOperationId` makes. The parity suite runs each tool and
@@ -174,7 +244,9 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
     return { overview: null, ...capCatalogText(object, a.include ?? []) }
   },
   schema_search: (app, caller, a) =>
-    app.registry.searchSchema(caller, a.target, { q: a.q, kinds: a.kinds }, page(a)),
+    a.q === undefined
+      ? listedObjects(app, caller, a.target, a.kinds, page(a))
+      : app.registry.searchSchema(caller, a.target, { q: a.q, kinds: a.kinds }, page(a)),
   // UXT-5 F13: a bare target string is the side {target}.
   schema_diff: (app, caller, a) =>
     app.registry.schemaDiff(caller, {
@@ -303,21 +375,24 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
   advisors_run: (app, caller, a, ctx) =>
     app.performance.runAdvisors(caller, a.target, a.categories, { requestId: ctx.requestId }),
   // Wave 9 Part B: the backup catalog of a cluster (the REST route's use case).
-  backups_list: (app, caller, a) => app.backups.catalog(caller, a.cluster, { limit: a.limit }),
+  backups_list: async (app, caller, a) =>
+    app.backups.catalog(caller, await clusterOf(app, caller, a.cluster), { limit: a.limit }),
   nodes_list: (app, caller, a) => app.nodes.nodes(caller, page(a)),
   node_status: (app, caller, a) => app.nodes.node(caller, a.node),
   // Maturation AGT: where an agent stands, and the paths it lacked (tool-catalog.md §13).
   whoami: (app, caller) => app.currentCredential(caller),
   plan_explain: (app, caller, a) => app.planExplanation(caller, a.planId),
-  plan_list: (app, caller, a) =>
-    app.plans(caller, {
-      target: a.target,
-      kind: a.kind,
-      state: a.state,
-      actor: a.actor,
-      client: a.client,
-      ...page(a),
-    }),
+  plan_list: async (app, caller, a) =>
+    withNamedMigrations(
+      await app.plans(caller, {
+        target: a.target,
+        kind: a.kind,
+        state: a.state,
+        actor: a.actor,
+        client: a.client,
+        ...page(a),
+      }),
+    ),
   migration_validate: (app, caller, a) =>
     app.migrations.validate(caller, a.target, {
       ...(a.bundles === undefined ? {} : { bundles: a.bundles }),
@@ -351,11 +426,15 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
       page(a),
     ),
   drift_checks_list: (app, caller, a) => app.registry.driftChecks(caller, a.target, page(a)),
-  audit_search: (app, caller, a) =>
+  audit_search: async (app, caller, a) =>
     app.auditEvents(caller, {
       from: a.from,
       to: a.to,
-      target: a.target,
+      // An id goes through as it is: a grant that reads audit only needs no target read for it.
+      target:
+        a.target === undefined || isId('tgt', a.target)
+          ? a.target
+          : (await app.registry.target(caller, a.target)).id,
       action: a.action,
       actor: a.actor,
       result: a.result,
@@ -413,7 +492,10 @@ export function withVerificationResults(value: unknown): unknown {
   return { ...value, verificationResults: { runs: summary, truncated } }
 }
 
-/** The items of a list without `migrations` (UXT-5 F16): the per-operation detail stays on operation_get. */
+/**
+ * The items of a list with the migrations named and their outcome, so a list says what each
+ * operation changes; gates, next steps and verifications stay on operation_get (UXT-5 F16).
+ */
 export function withoutMigrationDetail(value: unknown): unknown {
   if (typeof value !== 'object' || value === null) return value
   const items = (value as Record<string, unknown>)['items']
@@ -422,12 +504,16 @@ export function withoutMigrationDetail(value: unknown): unknown {
     ...value,
     items: items.map((item) => {
       if (typeof item !== 'object' || item === null) return item
-      const {
-        migrations: _migrations,
-        verifications: _verifications,
-        ...rest
-      } = item as Record<string, unknown>
-      return rest
+      const { migrations, verifications: _verifications, ...rest } = item as Record<string, unknown>
+      if (!Array.isArray(migrations) || migrations.length === 0) return rest
+      return {
+        ...rest,
+        migrations: migrations.map((m: unknown) => {
+          if (typeof m !== 'object' || m === null) return m
+          const { gate: _gate, nextSteps: _nextSteps, ...named } = m as Record<string, unknown>
+          return named
+        }),
+      }
     }),
   }
 }
@@ -464,17 +550,20 @@ function deniedPlan(
     ...(rules.length === 0 ? {} : { details: { rules } }),
   })
   if (!built.ok) return undefined
-  const error = escapeValue(built.value) as ToolError
+  // A denied resume is not corrected in the bundle: the step of its finding, as plan_explain says.
+  const [finding] = plan['kind'] === 'migration.resume' ? blockingFindingRules(plan) : []
+  const step = finding === undefined ? undefined : resumeFindingStep(finding)
+  const error = escapeValue(
+    step === undefined
+      ? built.value
+      : { ...built.value, remediation: step.remediation, resolution: { kind: step.kind } },
+  ) as ToolError
   const [head, ...body] = renderError(error).split('\n')
   ctx.outcome = error.code
   return {
     kind: 'error',
     error,
-    text: [
-      head,
-      `Plan ${planId} is stored and denied. Blocked by: ${rules.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : rules.join(', ')}. plan_explain ${planId} gives each rule's remediation.`,
-      ...body,
-    ].join('\n'),
+    text: [head, ...deniedPlanLines(plan, planId, rules), ...body].join('\n'),
   }
 }
 
@@ -641,91 +730,6 @@ export function usable(
     case 'none':
       return false
   }
-}
-
-/** The output schemas of the tools that return one operation (operation_get adds its verification results). */
-const OPERATION_OUTPUTS: ReadonlySet<unknown> = new Set(
-  MCP_TOOLS.filter((t) => t.name === 'operation_get' || t.name === 'plan_apply').map(
-    (t) => t.output,
-  ),
-)
-
-/**
- * The plan schemas of the MCP tools (round 2: `plan_get` carries the approval round, the
- * other plan tools the plan without it); a result of either reads as a plan.
- */
-const PLAN_OUTPUTS: ReadonlySet<unknown> = new Set(
-  MCP_TOOLS.filter((t) => t.name === 'plan_get' || t.name === 'migration_plan').map(
-    (t) => t.output,
-  ),
-)
-
-/** Lines of the text block written from server facts only (ids, states, codes, links, the grant's scopes). */
-function serverLines(
-  tool: ToolContract,
-  value: Record<string, unknown>,
-  scopes: ReadonlySet<Scope>,
-): string[] {
-  const str = (k: string) => (typeof value[k] === 'string' ? (value[k] as string) : undefined)
-  const id = str('id')
-  if (OPERATION_OUTPUTS.has(tool.output) && id !== undefined) {
-    const lines = [
-      `Operation ${id}: state ${str('state')}, apply ${str('applyOutcome')}, verification ${str('verificationOutcome')}. Applied is not verified; observe it with operation_get.`,
-    ]
-    const approval = str('approvalUrl')
-    if (str('state') === 'awaiting_approval' && approval !== undefined) {
-      lines.push(
-        `It waits for a human approval. Give this link to your human; you cannot approve it yourself: ${approval}`,
-      )
-    }
-    return lines
-  }
-  if (PLAN_OUTPUTS.has(tool.output) && id !== undefined) {
-    const lines = [
-      `Plan ${id} (${str('kind')}): decision ${str('decision')}, state ${str('state')}, plan hash ${str('planHash')}.${str('decision') === 'deny' ? ' The policy denies it; it cannot be applied.' : str('state') === 'active' ? ' Apply it with plan_apply.' : ` It is ${str('state')} and can no longer be applied.`}`,
-    ]
-    // Maturation AGT (UXT-5 F2): a denied plan is a result, not a refusal; its blockers go on top.
-    // Rule ids and requirement kinds are catalog values, never database or caller text.
-    const rules = Array.isArray(value['policyRules'])
-      ? (value['policyRules'] as Record<string, unknown>[])
-      : []
-    const ids = (severity: string) =>
-      rules
-        .filter((r) => r['severity'] === severity && typeof r['id'] === 'string')
-        .map((r) => String(r['id']))
-        .filter((r) => /^[a-z][a-z0-9_]*(\.[a-z0-9-]+)+$/.test(r))
-        .slice(0, 16)
-    if (str('decision') === 'deny') {
-      const blocking = ids('deny')
-      lines.push(
-        `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. Resolution fix_input: change the bundle or the order of work and plan again; plan_explain ${id} gives each rule's remediation.`,
-      )
-    } else if (str('decision') === 'require') {
-      const requirements = Array.isArray(value['requirements'])
-        ? (value['requirements'] as Record<string, unknown>[])
-            .map((r) => r['kind'])
-            .filter((k): k is string => typeof k === 'string' && /^[a-z_]{1,32}$/.test(k))
-        : []
-      lines.push(
-        `It requires: ${requirements.join(', ') || 'nothing that can be met'}${ids('require').length === 0 ? '' : ` (rules ${ids('require').join(', ')})`}; plan_explain ${id} says who can satisfy each.`,
-      )
-    }
-    return lines
-  }
-  if (Array.isArray(value['items'])) {
-    const next = value['nextCursor']
-    const lines = [
-      `${tool.title}: ${value['items'].length} item(s)${typeof next === 'string' ? '; more with the cursor in nextCursor' : ''}.`,
-    ]
-    if (tool.name === 'targets_list' && value['items'].length === 0 && typeof next !== 'string') {
-      // Says nothing about what exists: the same line for "none registered" and "none visible".
-      lines.push(
-        `No target is visible to this grant: none is registered, none matches the filters, or neither the person's roles nor this consent cover one. This grant holds the scopes: ${[...scopes].sort().join(' ')}.`,
-      )
-    }
-    return lines
-  }
-  return [`${tool.title}: done.`]
 }
 
 /** The grant (or API key) a call is made with: what cursors are bound to. */
@@ -919,7 +923,7 @@ export function createToolHost(
       }
       // operation_get alone carries the bounded summary (REV-AGT P3-4).
       if (name === 'operation_get') value = withVerificationResults(value)
-      // UXT-5 F16: a list an agent polls carries no per-migration detail (operation_get has it).
+      // UXT-5 F16: a list an agent polls names the migrations only (operation_get has the detail).
       if (name === 'operation_list') value = withoutMigrationDetail(value)
       const output = tool.output.safeParse(value)
       if (!output.success) {

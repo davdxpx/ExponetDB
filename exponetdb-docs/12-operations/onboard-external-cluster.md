@@ -321,13 +321,8 @@ Before you plan it:
   `nonprod` (an undeclared one included) also needs a second person's
   approval (`registry.cluster-adopt-agent-approval`).
 
-[PLANNED] No CLI command yet; plan it over REST and apply the plan with the
-CLI:
-
 ```bash
-curl -sS -X POST "$EXPONETDB_URL/api/v1/clusters/cls_…/agent-adoption" \
-  -H "Authorization: Bearer $EXPONETDB_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"acknowledgeOneWay": true, "nodeId": "nod_…"}'   # 201: the plan (pln_…)
+exponetdb cluster adopt-agent cls_… --one-way --node nod_…   # the plan (pln_…); --node only when needed
 exponetdb plan show pln_…     # before/after: mode and server, the node, the local instance
 exponetdb plan apply pln_…    # re-authentication; an approval unless declared nonprod
 exponetdb cluster show cls_…  # mode agent

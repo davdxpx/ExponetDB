@@ -1,6 +1,8 @@
 import { EXDB_HASHED_LOCK_NAMESPACE, type Queryable, type Tx } from '@exponetdb/control-store'
+import { readPlan } from '@exponetdb/operations'
 import type { PlanContent } from './content.ts'
 import { MigrationError } from './errors.ts'
+import { didNothing } from './recovery.ts'
 import { revisionsOf, storedStream } from './store.ts'
 
 /**
@@ -101,22 +103,38 @@ export async function discardBundle(
     })
   }
   // A non-transactional bundle that stopped part-way has no ledger row, but statements of it took
-  // effect and the target is blocked until resume or cleanup (review REV-MIG P2-1): the newest
-  // attempt per target decides.
-  const partial = await tx.query(
+  // effect and the target is blocked until a resume (review REV-MIG P2-1). Per target the newest
+  // attempt that ran decides, in the order they ran; one that did nothing changed nothing about it.
+  const attempts = await tx.query(
     'migrations.discards.partial',
-    `SELECT DISTINCT ON (p.target_id) p.target_id, om.apply_outcome
+    `SELECT p.target_id, om.apply_outcome, o.plan_id, ${didNothing('o')} AS did_nothing
        FROM migrations.operation_migrations om
        JOIN operations.operations o ON o.operation_id = om.operation_id
        JOIN operations.plans p ON p.plan_id = o.plan_id
        JOIN registry.targets t ON t.target_id = p.target_id
+       JOIN LATERAL (SELECT max(e.event_id) AS id FROM operations.operation_events e
+                      WHERE e.operation_id = o.operation_id AND e.to_state = 'running') ran
+         ON ran.id IS NOT NULL
       WHERE t.project_id = $1 AND om.migration_id = $2
-      ORDER BY p.target_id, o.created_at DESC, o.operation_id DESC`,
+      ORDER BY ran.id DESC`,
     [projectId, migrationId],
   )
-  const stuck = partial.rows
-    .filter((r) => ['partially_applied', 'unknown'].includes(r.text('apply_outcome')))
-    .map((r) => r.text('target_id'))
+  const partial = new Map<string, boolean>()
+  for (const r of attempts.rows) {
+    const targetId = r.text('target_id')
+    if (partial.has(targetId)) continue
+    const outcome = r.text('apply_outcome')
+    if (outcome === 'not_started') {
+      // Not reached in its plan, or lost before anyone could look: only a non-transactional
+      // bundle, which is alone in its plan, may then have left something.
+      if (r.bool('did_nothing') || !(await outsideTransaction(tx, r.text('plan_id')))) continue
+    }
+    partial.set(targetId, ['partially_applied', 'unknown', 'not_started'].includes(outcome))
+  }
+  const stuck = [...partial]
+    .filter(([, stopped]) => stopped)
+    .map(([targetId]) => targetId)
+    .sort()
   if (stuck.length > 0) {
     throw new MigrationError('MIGRATION_BUNDLE_NOT_DISCARDABLE', {
       migrationId,
@@ -170,6 +188,11 @@ export async function discardBundle(
     status: 'discarded',
     discardedAt: (rows[0]?.date('discarded_at') ?? new Date()).toISOString(),
   }
+}
+
+async function outsideTransaction(tx: Tx, planId: string): Promise<boolean> {
+  const content = (await readPlan(tx, planId))?.body['content'] as Partial<PlanContent> | undefined
+  return content?.execution?.mode !== 'transactional'
 }
 
 /** When the discard covering `revision` of an id was recorded. */

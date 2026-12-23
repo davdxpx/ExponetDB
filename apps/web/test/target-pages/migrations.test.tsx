@@ -219,7 +219,7 @@ describe('the migration centre: counters, views and history', () => {
     expect(pager).toHaveTextContent('1–50 of 500')
     expect(pager).toHaveTextContent('one live read of the ledger')
     await user.click(within(pager).getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(router.state.location.search).toMatchObject({ page: 2 }))
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ page: '2' }))
     expect(screen.getByRole('navigation', { name: 'History pages' })).toHaveTextContent(
       '51–100 of 500',
     )
@@ -236,7 +236,9 @@ describe('the migration centre: counters, views and history', () => {
       within(notice.parentElement as HTMLElement).getByRole('button', { name: /^Go to page/ }),
     )
     await waitFor(() =>
-      expect(deep.router.state.location.search).toMatchObject({ page: expect.any(Number) }),
+      expect(deep.router.state.location.search).toMatchObject({
+        page: expect.stringMatching(/^\d+$/),
+      }),
     )
     expect(document.querySelector('[data-migration-elsewhere]')).toBeNull()
   })
