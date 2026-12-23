@@ -318,6 +318,7 @@ describe('the registry', () => {
       'drill record-offline': 'restore.drill.offline.record',
       'diagnose query-stats': 'query_stats.list',
       'diagnose query-history': 'query_stats.list',
+      'diagnose query-advice': 'query_stats.list',
       'diagnose table-stats': 'table_stats.list',
       'diagnose advisors': 'advisor.run',
       'finding summary': 'finding.summary',
@@ -1234,6 +1235,55 @@ describe('diagnostics', () => {
     expect([q?.get('range'), q?.get('role')]).toEqual(['30d', 'app_rw'])
     const wrong = await cli(['diagnose', 'query-history', TGT, 'select 1'])
     expect(wrong.code).toBe(EXIT.usage)
+  })
+
+  it('shows a proposal with its price and the way back, and why another table has none', async () => {
+    on(
+      'GET',
+      `/targets/${TGT}/query-stats/-4711/advice`,
+      ok('getStatementAdvice', {
+        targetId: TGT,
+        queryId: '-4711',
+        digest: HASH,
+        measured: {
+          from: T,
+          to: T,
+          calls: 1000,
+          totalTimeMs: 500000,
+          meanTimeMs: 500,
+          rowsPerCall: 12,
+          pagesPerCall: 900,
+        },
+        proposals: [
+          {
+            rule: 'missing_index',
+            confidence: 'likely',
+            object: 'public.leads',
+            message: 'One call reads 900 pages\u001b[2J.',
+            remediation: 'Create the index.',
+            evidence: { tableRows: 60000 },
+            price: ['About 3 MB of disk.'],
+            sql: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "leads_a_long_name_that_needs_more_than_eighty_columns_idx"\n  ON "public"."leads" ("a");',
+            rollbackSql: 'DROP INDEX CONCURRENTLY IF EXISTS "public"."i";',
+          },
+        ],
+        notes: [{ code: 'small_table', object: 'public.kinds', message: 'It has 2 pages.' }],
+        source: 'live',
+        observedAt: T,
+      }),
+    )
+    const out = await cli(['diagnose', 'query-advice', '--', TGT, '-4711'])
+    expect(out.code, out.stderr).toBe(0)
+    for (const text of [
+      'missing index (likely) on public.leads',
+      'CREATE INDEX CONCURRENTLY IF NOT EXISTS "leads_a_long_name_that_needs_more_than_eighty_columns_idx"\n  ON "public"."leads" ("a");',
+      'About 3 MB of disk.',
+      'DROP INDEX CONCURRENTLY',
+      'public.kinds: It has 2 pages.',
+    ]) {
+      expect(out.stdout).toContain(text)
+    }
+    expect(out.stdout).not.toContain('\u001b')
   })
 
   it('reads table statistics with an estimate labeled as such', async () => {

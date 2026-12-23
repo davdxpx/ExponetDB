@@ -41,13 +41,13 @@ export type EvidenceFact =
 
 export type LineageFact = 'match' | 'mismatch' | 'unknown' | 'not_required'
 
-/** `content.facts` of a `migration.apply` plan. */
 type OpenDrift = {
   readonly here: number
   readonly objects: readonly string[]
   readonly evidence: number
 }
 
+/** `content.facts` of a `migration.apply` plan. */
 export interface MigrationFacts {
   readonly compatibility: string
   readonly lockSeverity: string

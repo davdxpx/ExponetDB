@@ -135,7 +135,8 @@ export async function taskStates(q: Queryable): Promise<TaskState[]> {
   const { rows } = await q.query(
     'maintenance.states',
     `SELECT task, last_outcome, last_reason, last_finished_at, consecutive_failures, next_run_at
-       FROM control.maintenance_tasks ORDER BY task`,
+       FROM control.maintenance_tasks WHERE NOT starts_with(task, $1) ORDER BY task`,
+    [MARK],
   )
   return rows.map((r) => {
     const outcome = r.textOrNull('last_outcome')
@@ -149,4 +150,86 @@ export async function taskStates(q: Queryable): Promise<TaskState[]> {
       nextRunAt: r.date('next_run_at'),
     }
   })
+}
+
+/**
+ * Marks: facts a task found that must outlive its next run, whose outcome replaces the last one.
+ * A mark is a row of the same table under a name no task has. Nobody claims it, and it is never
+ * due: a release that does not know marks reads a task with a far next run.
+ */
+const MARK = 'mark.'
+
+export interface Mark {
+  readonly name: string
+  readonly reason: string
+  /** When it was set and not settled since. */
+  readonly setAt: Date
+  /** When it was last set again. */
+  readonly confirmedAt: Date
+}
+
+/** Sets a mark at the database's time, or confirms one that stands; since when it stands. */
+export async function setMark(q: Queryable, name: string, reason: string): Promise<Date> {
+  const { rows } = await q.query(
+    'maintenance.mark.set',
+    `INSERT INTO control.maintenance_tasks AS m
+            (task, next_run_at, last_started_at, last_finished_at, last_outcome, last_reason)
+     SELECT $1, t.now + interval '100 years', t.now, t.now, 'failed', $2
+       FROM (SELECT clock_timestamp() AS now) t
+     ON CONFLICT (task) DO UPDATE
+       SET last_started_at = CASE WHEN m.last_outcome = 'failed' THEN m.last_started_at
+                                  ELSE excluded.last_started_at END,
+           last_finished_at = excluded.last_finished_at, last_outcome = 'failed',
+           last_reason = excluded.last_reason
+     RETURNING last_started_at`,
+    [checkTaskName(`${MARK}${name}`), reason],
+  )
+  const setAt = rows[0]?.date('last_started_at')
+  if (setAt === undefined) throw new Error('the mark was not written')
+  return setAt
+}
+
+/** Settles marks last set before `before`; how many stood. */
+export async function settleMarks(
+  q: Queryable,
+  names: readonly string[],
+  before: Date,
+): Promise<number> {
+  const { rowCount } = await q.query(
+    'maintenance.mark.settle',
+    `UPDATE control.maintenance_tasks
+        SET last_outcome = 'succeeded', last_reason = NULL, last_finished_at = clock_timestamp()
+      WHERE task = ANY ($1::text[]) AND last_outcome = 'failed' AND last_finished_at < $2::timestamptz`,
+    [names.map((name) => checkTaskName(`${MARK}${name}`)), before.toISOString()],
+  )
+  return rowCount
+}
+
+/** The marks that stand and whose names begin with `prefix`, oldest first. */
+export async function readMarks(q: Queryable, prefix: string): Promise<Mark[]> {
+  const { rows } = await q.query(
+    'maintenance.mark.read',
+    `SELECT task, last_reason, last_started_at, last_finished_at FROM control.maintenance_tasks
+      WHERE starts_with(task, $1) AND last_outcome = 'failed' ORDER BY last_started_at, task`,
+    [`${MARK}${prefix}`],
+  )
+  return rows.map((r) => ({
+    name: r.text('task').slice(MARK.length),
+    reason: r.text('last_reason'),
+    setAt: r.date('last_started_at'),
+    confirmedAt: r.date('last_finished_at'),
+  }))
+}
+
+/**
+ * Makes a task due now unless a run of it started after `since`. While one is running the request
+ * has no effect (its end sets the next run), so ask again as long as the need lasts.
+ */
+export async function makeTaskDue(q: Queryable, task: string, since: Date): Promise<void> {
+  await q.query(
+    'maintenance.make_due',
+    `UPDATE control.maintenance_tasks SET next_run_at = LEAST(next_run_at, clock_timestamp())
+      WHERE task = $1 AND (last_started_at IS NULL OR last_started_at < $2::timestamptz + interval '1 millisecond')`,
+    [checkTaskName(task), since.toISOString()],
+  )
 }

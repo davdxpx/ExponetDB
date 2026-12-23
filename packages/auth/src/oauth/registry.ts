@@ -39,6 +39,12 @@ import {
 } from './fetch.ts'
 import type { OAuthBucket } from './limits.ts'
 import { addressBucket, GLOBAL_DCR_BUCKET, hit } from './limits.ts'
+import {
+  holdActingPerson,
+  refuseClientOfPeopleWhoLeft,
+  refuseKeysLeftBehind,
+} from './responsible.ts'
+import { activeServiceIdentity } from './service-accounts.ts'
 
 /**
  * The client registry (OD-5, oauth.md §3): CIMD clients added by an
@@ -447,6 +453,7 @@ export async function approveClient(
   clientId: OAuthClientId,
   fingerprint: string,
 ): Promise<OAuthClientRecord> {
+  await holdActingPerson(tx, by.identityId)
   const client = await readClient(tx, clientId, { forUpdate: true })
   if (client === undefined) {
     throw new AuthError('NOT_FOUND')
@@ -456,6 +463,11 @@ export async function approveClient(
   }
   if (client.metadataFingerprint !== fingerprint) {
     throw new AuthError('PLAN_STALE')
+  }
+  if (client.serviceIdentityId !== null) {
+    // Whoever left may have a key of it, kept once or not: such a client gets new keys instead.
+    await activeServiceIdentity(tx, client.serviceIdentityId)
+    await refuseClientOfPeopleWhoLeft(tx, clientId, client.jwks)
   }
   const { rows } = await tx.query(
     'oauth.client.approvable',
@@ -473,6 +485,9 @@ export async function approveClient(
       WHERE client_id = $1`,
     [clientId, by.identityId],
   )
+  if (client.serviceIdentityId !== null) {
+    await refuseKeysLeftBehind(tx, client.serviceIdentityId)
+  }
   const after = await readClient(tx, clientId)
   if (after === undefined) {
     throw new AuthError('NOT_FOUND')

@@ -805,6 +805,71 @@ export const diagnoseCommands: readonly CommandSpec[] = [
     ],
   }),
   showCommand({
+    path: ['diagnose', 'query-advice'],
+    summary:
+      'Proposals for one statement with their evidence, price and way back, or why there is none.',
+    description:
+      'The query id is the QUERY ID column of `diagnose query-stats`. Put `--` before an id that starts with a minus sign. The proposals rest on the last 7 days of samples and on the catalog and statistics of the tables, read now; the statement is not executed. Nothing is changed: take the SQL into a migration bundle and plan it.',
+    group: 'diagnose',
+    args: [
+      TARGET_ARG,
+      { name: 'query-id', description: 'The query id of pg_stat_statements.', required: true },
+    ],
+    flags: [
+      {
+        name: 'role',
+        type: 'string',
+        placeholder: 'name',
+        description: 'Only the calls of this database role.',
+      },
+    ],
+    action: 'query_stats.list',
+    scopes: DIAG,
+    output: 'StatementAdvice',
+    title: 'statement advice',
+    operation: 'getStatementAdvice',
+    params: (i) => ({ target: arg(i, 'target'), pgQueryId: pgQueryId(i) }),
+    query: (i) => (flag(i, 'role') === undefined ? {} : { role: flag(i, 'role') }),
+    view: (a) => [
+      {
+        kind: 'fields',
+        rows: [
+          ['Calls', a.measured === null ? 'not measured in 7 days' : String(a.measured.calls)],
+          ['Mean ms', a.measured === null ? null : ms(a.measured.meanTimeMs)],
+          ['Pages per call', a.measured === null ? null : ms(a.measured.pagesPerCall)],
+          ['Proposals', a.proposals.length === 0 ? 'none' : String(a.proposals.length)],
+        ],
+      },
+      // Whole lines, however narrow the terminal: a cut SQL statement is of no use.
+      ...a.proposals.flatMap((p, i) => [
+        {
+          kind: 'text' as const,
+          lines: [
+            `Proposal ${i + 1}: ${p.rule.replaceAll('_', ' ')} (${p.confidence})${p.object === null ? '' : ` on ${p.object}`}`,
+            p.message,
+            p.remediation,
+            ...p.price.map((line) => `Cost: ${line}`),
+          ],
+        },
+        ...(p.sql === null ? [] : [{ kind: 'text' as const, lines: ['SQL:', p.sql] }]),
+        ...(p.rollbackSql === null
+          ? []
+          : [{ kind: 'text' as const, lines: ['Way back:', p.rollbackSql] }]),
+      ]),
+      ...(a.notes.length === 0
+        ? []
+        : [
+            {
+              kind: 'text' as const,
+              lines: [
+                'Notes:',
+                ...a.notes.map((n) => `- ${n.object === null ? '' : `${n.object}: `}${n.message}`),
+              ],
+            },
+          ]),
+    ],
+  }),
+  showCommand({
     path: ['diagnose', 'table-stats'],
     summary:
       'Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target.',
