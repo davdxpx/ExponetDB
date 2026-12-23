@@ -3454,9 +3454,11 @@ export type RestorePlanRequest = {
 
 export type RestorePreview = {
   readonly archive: {
+    readonly checkedAt: string | null
     readonly continuous: unknown
+    readonly failing: unknown
+    readonly listedAt: string | null
     readonly newestAt: string | null
-    readonly observedAt: string | null
   }
   readonly backup: {
     readonly finishedAt: string
@@ -3488,10 +3490,10 @@ export type RestorePreview = {
   readonly recorded: {
     readonly changes: {
       readonly items: ReadonlyArray<{
-        readonly applyOutcome: "applied" | "partially_applied" | "unknown"
         readonly at: string
         readonly kind: string
         readonly operationId: string
+        readonly outcome: string
       }>
       readonly total: number
     }
@@ -3505,7 +3507,11 @@ export type RestorePreview = {
       readonly observedAt: string | null
       readonly total: number
     }
-    readonly otherMigrations: number
+    readonly otherMigrations: {
+      readonly total: number
+      readonly unread: number
+    }
+    readonly since: string
   }
   readonly repositoryId: string
   readonly targetId: string

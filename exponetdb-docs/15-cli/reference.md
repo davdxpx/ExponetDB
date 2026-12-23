@@ -3135,7 +3135,7 @@ Runs: against the server; effect: mutation; action: `backup.verify`; scopes: `ba
 
 Show what a recovery of a target would leave out: the point the copy reaches, the span missing since then, and what cannot be known. Changes and plans nothing.
 
-Without --at or --backup it reads the latest recoverable point. Every value is measured by the node or recorded by ExponetDB and carries its time; what neither knows is listed as not known, never estimated.
+Without --at or --backup it reads the latest recoverable point. Every value is measured by the node or recorded by ExponetDB; what neither knows is listed as not known, never estimated.
 
 ```text
 exponetdb restore preview <target> [flags]

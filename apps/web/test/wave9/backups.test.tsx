@@ -509,11 +509,12 @@ describe('backups of a target', () => {
     await user.click(within(action('recovery')).getByRole('button', { name: 'Plan a recovery' }))
     const dialog = await screen.findByRole('dialog')
     const shown = await within(dialog).findByRole('region', { name: 'What would be missing' })
-    await waitFor(() => expect(shown).toHaveTextContent('1 h 30 min, and growing'))
+    await waitFor(() => expect(shown).toHaveTextContent('At least 1 h 30 min, and growing'))
     for (const text of [
-      'Where the archive ended when it was last read.',
-      'If that cluster is lost, no restore brings it back.',
-      'so possibly not in the copy',
+      'Its data can be older, and WAL archived since leads further.',
+      'this repository cannot bring back what was written later',
+      'the copy may hold some of it',
+      'Whether archiving was behind.',
       'Migration applied: add-order-index',
       'Roles changed',
       '2 older entries are not listed.',
@@ -528,12 +529,16 @@ describe('backups of a target', () => {
     expect(within(dialog).queryByRole('region', { name: 'What would be missing' })).toBeNull()
     w.restorePreview = (url: URL) =>
       restorePreview({
+        backup: { ...(restorePreview()['backup'] as object), verification: 'pending' },
+        archive: { ...(restorePreview()['archive'] as object), failing: true },
         reaches: { at: url.searchParams.get('at'), basis: 'requested_time', bound: 'exact' },
       })
     fireEvent.change(within(dialog).getByLabelText('Point in time (your local time)'), {
       target: { value: '2026-11-04T21:15' },
     })
-    expect(await within(dialog).findByText('The time you chose.')).toBeInTheDocument()
+    expect(await within(dialog).findByText(/^The time you chose\./)).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Archiving was failing when the node last checked:')
+    expect(dialog).toHaveTextContent('A recovery from it is denied until they are.')
     expect(w.requests.filter((r) => r.includes('/restore-preview')).at(-1)).toContain('at=')
   })
 

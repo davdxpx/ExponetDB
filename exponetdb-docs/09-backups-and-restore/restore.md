@@ -101,23 +101,24 @@ Rules:
 **[DECIDED]** (2026-12-23) Before a recovery is planned, and stored in its plan
 for the approver, ExponetDB says what the copy would not hold
 (`GET /targets/{target}/restore-preview`, `exponetdb restore preview`, the
-recovery form and the plan page). It reads the Control Store only, plans
-nothing, and refuses for the same reasons as the plan.
+recovery form and the plan page). It reads the Control Store only and plans
+nothing. It chooses the source like the plan and refuses a time outside the
+proven window; it does not check the node or the policy, which the plan does.
 
 | Said | From |
 |---|---|
-| the point the copy reaches: the requested time (`exact`); for the latest point or a named backup the newest archived WAL as last read (`at_most`: WAL archived since brings it closer to now); the end of the backup when the archive has a gap after it or no measured time (`at_least`) | the catalog mirror and the WAL coverage |
+| the point the copy reaches. `exact`: the requested time; PostgreSQL ends a recovery that cannot reach it with an error. `at_most`, for the latest point or a named backup: when the newest listed WAL file was **copied** (`last_archived_time`). After an archive backlog its data is older, and WAL archived since leads further. `at_least`: the end of the backup, when WAL is missing after it, could not be listed or has no measured time | the catalog mirror and the WAL coverage |
 | the span missing since then, with the clock difference the node last reported | the same, and the heartbeat |
-| what no backup holds yet: everything since the newest archived WAL | the WAL coverage |
-| migrations applied or reverted after the point; how many in the other databases of the cluster | the ledger mirror, with the time it was read |
-| roles, passwords and extensions changed, databases registered or retired after the point | ExponetDB's own operations |
-| how many other databases go back to the same point (a physical backup restores the whole cluster) | the registry |
+| from when on nothing is known to be in this repository, when the archive was listed, and whether archiving was failing | the WAL coverage and `wal.archive_status` |
+| migrations applied or reverted, and roles, passwords and extensions changed by ExponetDB: after the requested time, otherwise since the end of the backup, the last point surely in the copy (then marked as possibly in it) | the ledger mirror with the time it was read, and the operations with the time their run ended |
+| how many other registered databases go back to the same point (a physical backup restores the whole cluster), the migrations recorded in them and how many ledgers were never read | the registry and the ledger mirror |
 | how long the last passed, counted drill took | the drill record |
 
-Never estimated, always named as not known: which rows changed, and anything
-done without ExponetDB (tables, extensions, roles, databases). Names of other
-targets are not shown, only their number: the caller may not be allowed to
-read them.
+Never estimated, always named as not known: which rows changed, anything done
+without ExponetDB (tables, extensions, roles, databases), and an archive
+backlog. Registering or retiring a database changes the registry only and is
+not listed. Names of other targets are not shown, only their number: the
+caller may not be allowed to read them.
 
 ## 3. Execution phases
 

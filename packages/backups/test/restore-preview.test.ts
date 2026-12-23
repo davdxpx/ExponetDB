@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CoverageRecord } from '../src/records.ts'
-import { reachOf, windowOf } from '../src/restore-preview.ts'
+import { continuityOf, reachOf, windowOf } from '../src/restore-preview.ts'
 import type { SelectableBackup } from '../src/selection.ts'
 
 /** The point a recovery reaches is said only as surely as it was measured (C-30). */
@@ -73,6 +73,18 @@ describe('the point a recovery reaches', () => {
         bound: 'at_least',
       })
     }
+  })
+})
+
+describe('whether WAL is missing after a backup', () => {
+  const end = '000000010000000000000070'
+  it('is unknown, not missing, when the node could not list it', () => {
+    expect(continuityOf(SECOND, archive())).toBe(true)
+    expect(continuityOf(SECOND, archive({ gapEnds: [end] }))).toBe(false)
+    expect(continuityOf(SECOND, archive({ gapEnds: [end], unlistedEnds: [end] }))).toBeNull()
+    expect(continuityOf(SECOND, undefined)).toBeNull()
+    // A gap before the backup concerns only older ones.
+    expect(continuityOf(SECOND, archive({ gapEnds: ['000000010000000000000020'] }))).toBe(true)
   })
 })
 

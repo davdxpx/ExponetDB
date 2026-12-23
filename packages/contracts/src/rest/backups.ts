@@ -630,16 +630,22 @@ export const RestorePreviewQuerySchema = z.strictObject({
   }),
 })
 
-/** Codes of what ExponetDB cannot say about the span a recovery leaves out (C-30). */
+/** Codes of what ExponetDB cannot say about a recovery (C-30). */
 export const RESTORE_NOT_KNOWN = [
   // Which rows were added, changed or deleted: ExponetDB reads no data.
   'changed_rows',
   // Anything done to the database without ExponetDB: tables, extensions, roles, databases.
   'changes_outside_exponetdb',
+  // Measured is when the newest WAL file was copied; after a backlog the data in it is older.
+  'archive_backlog',
   // The time of the newest archived WAL was never measured.
   'archive_end_time',
-  // WAL is missing after the backup: how far the replay gets is open.
+  // WAL is missing after the backup began: how far the replay gets is open.
   'replay_past_gap',
+  // The node could not list whether WAL is missing.
+  'archive_gaps',
+  // The ledgers of some other databases of the cluster were never read.
+  'other_ledgers',
 ] as const
 
 export const RestorePreviewSchema = z
@@ -663,12 +669,12 @@ export const RestorePreviewSchema = z
       })
       .meta({
         description:
-          'The point the copy reaches. exact: the requested time. at_most: the archive ended here when it was last read (WAL archived since brings it closer to now). at_least: the end of the backup, because how far the archive leads beyond it is not measured.',
+          'The point the copy reaches. exact: the requested time (a recovery that cannot reach it fails and leaves no usable copy). at_most: when the newest WAL file listed was copied to the archive; the data in it can be older, and WAL archived since leads further. at_least: the end of the backup, when nothing measured says how far the archive leads beyond it.',
       }),
     missing: z.object({
       seconds: z.int().min(0).meta({
         description:
-          'From the point reached to calculatedAt; it grows for as long as the running database is written to.',
+          'From reaches.at to calculatedAt: with at_most the least that is missing going by the last listing, with at_least the most. It grows for as long as the running database is written to.',
       }),
       uncertaintySeconds: z.int().min(0).nullable().meta({
         description:
@@ -676,24 +682,35 @@ export const RestorePreviewSchema = z
       }),
     }),
     archive: z.object({
-      newestAt: TimestampSchema.nullable(),
-      observedAt: TimestampSchema.nullable(),
-      continuous: z.boolean().nullable().meta({
-        description: 'Whether no WAL is known to be missing after the backup; null when unknown.',
+      newestAt: TimestampSchema.nullable().meta({
+        description: 'When the newest listed WAL file was copied to this repository.',
       }),
+      listedAt: TimestampSchema.nullable(),
+      continuous: z.boolean().nullable().meta({
+        description:
+          'Whether no WAL is missing since the backup began, by the last listing; null when that could not be listed.',
+      }),
+      failing: z.boolean().nullable().meta({
+        description: 'Whether archiving was failing when the node last looked; null when unknown.',
+      }),
+      checkedAt: TimestampSchema.nullable(),
     }),
     notArchived: z
       .object({ since: TimestampSchema, seconds: z.int().min(0) })
       .nullable()
       .meta({
         description:
-          'What was written since the newest archived WAL: at the last reading only the running cluster held it, so no restore brings it back if that cluster is lost. Null when unknown.',
+          'This repository is not known to hold anything written after this time. Null when unknown.',
       }),
     window: z.object({ from: TimestampSchema, to: TimestampSchema }).nullable().meta({
       description: 'The points in time this repository can restore to, going by the last reading.',
     }),
     recorded: z
       .object({
+        since: TimestampSchema.meta({
+          description:
+            'The requested time; otherwise the end of the backup, the last point surely in the copy.',
+        }),
         migrations: z.object({
           items: z
             .array(
@@ -710,17 +727,29 @@ export const RestorePreviewSchema = z
             description: "When the target's ledger was last read; null when never.",
           }),
         }),
-        otherMigrations: z.int().min(0).meta({
-          description: 'Migrations applied or reverted in the other databases of the cluster.',
-        }),
+        otherMigrations: z
+          .object({
+            total: z.int().min(0),
+            unread: z.int().min(0).meta({
+              description: 'Other registered databases whose ledger was never read.',
+            }),
+          })
+          .meta({
+            description: 'Migrations applied or reverted in the other databases of the cluster.',
+          }),
         changes: z.object({
           items: z
             .array(
               z.object({
                 kind: z.string().max(64),
                 operationId: OperationIdSchema,
-                applyOutcome: z.enum(['applied', 'partially_applied', 'unknown']),
-                at: TimestampSchema,
+                outcome: z.string().meta({
+                  'x-extensible-enum': ['applied', 'partially_applied', 'unknown', 'running'],
+                }),
+                at: TimestampSchema.meta({
+                  description:
+                    "When its run ended, or, while it runs, its last sign (ExponetDB's clock).",
+                }),
               }),
             )
             .max(50),
@@ -729,7 +758,7 @@ export const RestorePreviewSchema = z
       })
       .meta({
         description:
-          'What ExponetDB itself changed after the point reached (newest first): migrations, roles and passwords, extensions, and databases registered or retired. Anything else is in notKnown.',
+          'What ExponetDB itself changed after `since` (newest first): migrations, roles and passwords, extensions. Unless reaches.bound is exact, the copy may hold some of it.',
       }),
     otherDatabases: z.int().min(0).meta({
       description:

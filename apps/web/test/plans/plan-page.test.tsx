@@ -765,7 +765,12 @@ describe('the plan review page', () => {
     expect(section).toHaveTextContent('1 h 30 min, and growing')
     expect(section).toHaveTextContent('Anything done without ExponetDB')
     cleanup()
-    for (const analysis of [{}, { preview: null }, { preview: { reaches: {} } }]) {
+    for (const analysis of [
+      {},
+      { preview: null },
+      { preview: { reaches: {} } },
+      { preview: { ...restorePreview(), recorded: {} } },
+    ]) {
       world.plans.set(PLAN, recovery(analysis))
       mountApp(`/changes/plans/${PLAN}`, world)
       await pageHeader()

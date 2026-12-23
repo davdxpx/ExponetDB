@@ -1124,18 +1124,46 @@ describe('backups through REST, the worker and a simulated node', () => {
       },
       otherDatabases: 0,
       duration: null,
-      notKnown: ['changed_rows', 'changes_outside_exponetdb'],
+      notKnown: ['changed_rows', 'changes_outside_exponetdb', 'archive_backlog'],
     })
     const span = Date.parse(preview.body.calculatedAt) - Date.parse(at)
     expect(preview.body.missing.seconds).toBe(Math.floor(span / 1000))
-    expect(preview.body.recorded.changes).toMatchObject({
+    // Retiring a database changes only the registry, so the copy does not differ by it.
+    expect(preview.body.recorded.changes.total).toBe(0)
+    // As a password change that ran before the time and was verified again after it: in the copy.
+    const rename = (ranAt: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query(
+          `UPDATE operations.operations SET kind = 'credential.rotate' WHERE operation_id = $1`,
+          [retired.operation.id],
+        )
+        await c.query(
+          `UPDATE operations.operation_events SET at = $2 WHERE operation_id = $1 AND from_state = 'running'`,
+          [retired.operation.id, ranAt],
+        )
+      })
+    await rename(new Date(Date.parse(at) - 1_000).toISOString())
+    expect((await read(`&at=${encodeURIComponent(at)}`)).body.recorded.changes.total).toBe(0)
+    const ran = new Date(Date.parse(at) + 1_000).toISOString()
+    await rename(ran)
+    expect((await read(`&at=${encodeURIComponent(at)}`)).body.recorded.changes).toEqual({
       total: 1,
-      items: [{ kind: 'registry.database.retire', operationId: retired.operation.id }],
+      items: [
+        {
+          kind: 'credential.rotate',
+          operationId: retired.operation.id,
+          outcome: 'applied',
+          at: ran,
+        },
+      ],
     })
     expect(await plans(), 'a preview plans nothing').toBe(before)
 
     const end = await read('')
     expect(end.body.reaches).toMatchObject({ basis: 'archive_end', bound: 'at_most' })
+    // The end of the archive is no certain point, so the list starts at the backup.
+    expect(end.body.recorded.since).toBe(backup.finishedAt)
     const both = await read(`&at=${encodeURIComponent(at)}&backup=${backup.id}`)
     expect([both.status, both.body?.code]).toEqual([422, 'VALIDATION_FAILED'])
     const outside = await read(`&at=${encodeURIComponent('2020-01-01T00:00:00Z')}`)
@@ -1157,6 +1185,34 @@ describe('backups through REST, the worker and a simulated node', () => {
       recorded: { migrations: { total: 2 } },
       notKnown: preview.body.notKnown,
     })
+
+    // WAL missing after the backup: no copy to describe at that time; the latest point stays open.
+    const gap = (unlisted: boolean) =>
+      db.asSuperuser((c) =>
+        c.query(
+          `UPDATE backups.wal_coverage
+              SET gaps = jsonb_build_array(jsonb_build_object('to', max_segment) || $2::jsonb) WHERE repository_id = $1`,
+          [repositoryId, unlisted ? '{"unlisted": true}' : '{}'],
+        ),
+      )
+    await gap(false)
+    const behind = await read(`&at=${encodeURIComponent(at)}`)
+    expect([behind.status, behind.body?.details?.reason]).toEqual([
+      409,
+      'point_in_time_outside_window',
+    ])
+    const broken = await read('')
+    expect(broken.body).toMatchObject({
+      reaches: { at: backup.finishedAt, bound: 'at_least' },
+      archive: { continuous: false },
+      window: null,
+      notKnown: expect.arrayContaining(['replay_past_gap']),
+    })
+    await gap(true)
+    const unlisted = await read('')
+    expect(unlisted.body.archive.continuous).toBeNull()
+    expect(unlisted.body.notKnown).toContain('archive_gaps')
+    expect(unlisted.body.notKnown).not.toContain('replay_past_gap')
     await node.stop()
   })
 

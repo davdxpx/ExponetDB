@@ -782,7 +782,7 @@ export const backupCommands: readonly CommandSpec[] = [
     summary:
       'Show what a recovery of a target would leave out: the point the copy reaches, the span missing since then, and what cannot be known. Changes and plans nothing.',
     description:
-      'Without --at or --backup it reads the latest recoverable point. Every value is measured by the node or recorded by ExponetDB and carries its time; what neither knows is listed as not known, never estimated.',
+      'Without --at or --backup it reads the latest recoverable point. Every value is measured by the node or recorded by ExponetDB; what neither knows is listed as not known, never estimated.',
     group: 'backup',
     args: [{ name: 'target', description: 'A target id or path.', required: true }],
     flags: [REPOSITORY_FLAG, ...SOURCE_FLAGS],

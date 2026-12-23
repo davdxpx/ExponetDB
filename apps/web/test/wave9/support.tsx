@@ -387,10 +387,17 @@ export function restorePreview(over: Record<string, unknown> = {}): Record<strin
     },
     reaches: { at: at(90), basis: 'archive_end', bound: 'at_most' },
     missing: { seconds: 5_400, uncertaintySeconds: 2 },
-    archive: { newestAt: at(90), observedAt: at(5), continuous: true },
+    archive: {
+      newestAt: at(90),
+      listedAt: at(5),
+      continuous: true,
+      failing: false,
+      checkedAt: at(5),
+    },
     notArchived: { since: at(90), seconds: 5_400 },
     window: { from: at(600), to: at(90) },
     recorded: {
+      since: at(600),
       migrations: {
         items: [
           {
@@ -403,13 +410,13 @@ export function restorePreview(over: Record<string, unknown> = {}): Record<strin
         total: 1,
         observedAt: at(4),
       },
-      otherMigrations: 2,
+      otherMigrations: { total: 2, unread: 0 },
       changes: {
         items: [
           {
             kind: 'postgres.roles.apply',
             operationId: 'op_01M60000000000000000000001',
-            applyOutcome: 'applied',
+            outcome: 'applied',
             at: at(20),
           },
         ],
@@ -418,7 +425,7 @@ export function restorePreview(over: Record<string, unknown> = {}): Record<strin
     },
     otherDatabases: 1,
     duration: null,
-    notKnown: ['changed_rows', 'changes_outside_exponetdb'],
+    notKnown: ['changed_rows', 'changes_outside_exponetdb', 'archive_backlog'],
     calculatedAt: at(0),
     ...over,
   }

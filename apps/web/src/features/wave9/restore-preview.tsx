@@ -23,7 +23,10 @@ const BOUND_KEYS: Readonly<Record<string, MessageKey>> = {
 const NOT_KNOWN_KEYS: Readonly<Record<string, MessageKey>> = {
   changed_rows: 'wave9.preview.notKnown.rows',
   changes_outside_exponetdb: 'wave9.preview.notKnown.outside',
+  archive_backlog: 'wave9.preview.notKnown.backlog',
   archive_end_time: 'wave9.preview.notKnown.archiveEnd',
+  archive_gaps: 'wave9.preview.notKnown.gaps',
+  other_ledgers: 'wave9.preview.notKnown.otherLedgers',
   replay_past_gap: 'wave9.preview.notKnown.gap',
 }
 
@@ -32,9 +35,16 @@ const CHANGE_KEYS: Readonly<Record<string, MessageKey>> = {
   'postgres.roles.verifier.set': 'wave9.preview.change.password',
   'postgres.roles.apply': 'wave9.preview.change.roles',
   'postgres.extensions.apply': 'wave9.preview.change.extensions',
-  'registry.database.register': 'wave9.preview.change.databaseRegistered',
-  'registry.database.retire': 'wave9.preview.change.databaseRetired',
 }
+
+/** The span is a bound of its own: the later the copy ends, the less is missing. */
+const SPAN_KEYS = {
+  exact: 'wave9.preview.missing.at',
+  at_most: 'wave9.preview.missing.atLeast',
+  at_least: 'wave9.preview.missing.atMost',
+} as const
+const spanKey = (bound: string) =>
+  bound === 'exact' || bound === 'at_least' ? SPAN_KEYS[bound] : SPAN_KEYS.at_most
 
 const keyOf = (keys: Readonly<Record<string, MessageKey>>, code: string) =>
   Object.hasOwn(keys, code) ? keys[code] : undefined
@@ -69,12 +79,7 @@ export function RestorePreviewView({
           </span>
         </Fact>
         <Fact label={t('wave9.preview.missing')} data-fact="missing">
-          {t(
-            reaches.bound === 'at_least'
-              ? 'wave9.preview.missing.upTo'
-              : 'wave9.preview.missing.at',
-            { value: formatSeconds(missing.seconds) },
-          )}
+          {t(spanKey(reaches.bound), { value: formatSeconds(missing.seconds) })}
           <span className="block text-xs text-foreground-light">
             {t('wave9.preview.calculated')}{' '}
             <ObservedTime observedAt={preview.calculatedAt} withDate />.{' '}
@@ -92,10 +97,10 @@ export function RestorePreviewView({
               <ObservedTime observedAt={notArchived.since} withDate />
               <span className="block text-xs text-foreground-light">
                 {t('wave9.preview.notArchived.note')}{' '}
-                {archive.observedAt === null ? null : (
+                {archive.listedAt === null ? null : (
                   <>
                     {t('wave9.preview.archiveRead')}{' '}
-                    <ObservedTime observedAt={archive.observedAt} withDate />
+                    <ObservedTime observedAt={archive.listedAt} withDate />
                   </>
                 )}
               </span>
@@ -107,8 +112,7 @@ export function RestorePreviewView({
             <Missing>{t('wave9.preview.window.none')}</Missing>
           ) : (
             <>
-              <ObservedTime observedAt={preview.window.from} withDate />{' '}
-              {t('wave9.preview.window.to')}{' '}
+              <ObservedTime observedAt={preview.window.from} withDate /> –{' '}
               <ObservedTime observedAt={preview.window.to} withDate />
             </>
           )}
@@ -116,7 +120,7 @@ export function RestorePreviewView({
         <Fact label={t('wave9.preview.others')} data-fact="others">
           {t('wave9.preview.others.count', { count: preview.otherDatabases })}
           <span className="block text-xs text-foreground-light">
-            {t('wave9.preview.others.note', { count: otherMigrations })}
+            {t('wave9.preview.others.note', { count: otherMigrations.total })}
           </span>
         </Fact>
         <Fact label={t('wave9.preview.duration')} data-fact="duration">
@@ -135,10 +139,23 @@ export function RestorePreviewView({
           )}
         </Fact>
       </Facts>
+      {archive.failing === true ? (
+        <p className="m-0 text-sm text-warning-600" data-slot="archive-failing">
+          {t('wave9.preview.archiveFailing')}{' '}
+          {archive.checkedAt === null ? null : (
+            <ObservedTime observedAt={archive.checkedAt} withDate />
+          )}
+        </p>
+      ) : null}
+      {preview.backup.verification === 'passed' ? null : (
+        <p className="m-0 text-sm text-warning-600" data-slot="unverified">
+          {t('wave9.preview.unverified')}
+        </p>
+      )}
       <div className="flex flex-col gap-1 text-sm" data-slot="recorded">
         <p className="m-0 font-medium">
           {t(
-            // Only a requested time is a certain end: a replay may go on into later changes.
+            // Only a requested time is a certain end; otherwise the list starts at the backup.
             reaches.bound === 'exact' ? 'wave9.preview.recorded' : 'wave9.preview.recorded.maybe',
           )}
         </p>
@@ -159,7 +176,7 @@ export function RestorePreviewView({
             {changes.items.map((c) => (
               <li key={c.operationId} data-change-kind={c.kind}>
                 <Words keys={CHANGE_KEYS} code={c.kind} />,{' '}
-                {c.applyOutcome === 'applied' ? null : `${t('wave9.preview.change.unsure')} `}
+                {c.outcome === 'applied' ? null : `${t('wave9.preview.change.unsure')} `}
                 <ObservedTime observedAt={c.at} withDate />
               </li>
             ))}
@@ -230,9 +247,15 @@ export function storedPreviewOf(kind: string, analysis: unknown): RestorePreview
   const stored = (analysis as Readonly<Record<string, unknown>>)['preview']
   if (typeof stored !== 'object' || stored === null) return undefined
   const has = stored as Readonly<Record<string, unknown>>
-  return ['reaches', 'missing', 'archive', 'recorded', 'notKnown'].every(
-    (field) => typeof has[field] === 'object' && has[field] !== null,
-  )
+  const object = (value: unknown) => typeof value === 'object' && value !== null
+  if (!['backup', 'reaches', 'missing', 'archive', 'recorded'].every((f) => object(has[f]))) {
+    return undefined
+  }
+  const recorded = has['recorded'] as Readonly<Record<string, Record<string, unknown> | undefined>>
+  return Array.isArray(has['notKnown']) &&
+    Array.isArray(recorded['migrations']?.['items']) &&
+    Array.isArray(recorded['changes']?.['items']) &&
+    object(recorded['otherMigrations'])
     ? (stored as RestorePreview)
     : undefined
 }

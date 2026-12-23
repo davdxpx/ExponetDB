@@ -24636,11 +24636,44 @@
         "properties": {
           "archive": {
             "properties": {
+              "checkedAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "continuous": {
-                "description": "Whether no WAL is known to be missing after the backup; null when unknown.",
+                "description": "Whether no WAL is missing since the backup began, by the last listing; null when that could not be listed.",
                 "type": [
                   "boolean",
                   "null"
+                ]
+              },
+              "failing": {
+                "description": "Whether archiving was failing when the node last looked; null when unknown.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "listedAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "newestAt": {
@@ -24654,26 +24687,16 @@
                   {
                     "type": "null"
                   }
-                ]
-              },
-              "observedAt": {
-                "anyOf": [
-                  {
-                    "description": "RFC 3339, UTC (Z).",
-                    "format": "date-time",
-                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                ],
+                "description": "When the newest listed WAL file was copied to this repository."
               }
             },
             "required": [
               "newestAt",
-              "observedAt",
-              "continuous"
+              "listedAt",
+              "continuous",
+              "failing",
+              "checkedAt"
             ],
             "type": "object"
           },
@@ -24768,7 +24791,7 @@
           "missing": {
             "properties": {
               "seconds": {
-                "description": "From the point reached to calculatedAt; it grows for as long as the running database is written to.",
+                "description": "From reaches.at to calculatedAt: with at_most the least that is missing going by the last listing, with at_least the most. It grows for as long as the running database is written to.",
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
@@ -24819,7 +24842,7 @@
                 "type": "null"
               }
             ],
-            "description": "What was written since the newest archived WAL: at the last reading only the running cluster held it, so no restore brings it back if that cluster is lost. Null when unknown."
+            "description": "This repository is not known to hold anything written after this time. Null when unknown."
           },
           "notKnown": {
             "items": {
@@ -24827,8 +24850,11 @@
               "x-extensible-enum": [
                 "changed_rows",
                 "changes_outside_exponetdb",
+                "archive_backlog",
                 "archive_end_time",
-                "replay_past_gap"
+                "replay_past_gap",
+                "archive_gaps",
+                "other_ledgers"
               ]
             },
             "maxItems": 16,
@@ -24841,7 +24867,7 @@
             "type": "integer"
           },
           "reaches": {
-            "description": "The point the copy reaches. exact: the requested time. at_most: the archive ended here when it was last read (WAL archived since brings it closer to now). at_least: the end of the backup, because how far the archive leads beyond it is not measured.",
+            "description": "The point the copy reaches. exact: the requested time (a recovery that cannot reach it fails and leaves no usable copy). at_most: when the newest WAL file listed was copied to the archive; the data in it can be older, and WAL archived since leads further. at_least: the end of the backup, when nothing measured says how far the archive leads beyond it.",
             "properties": {
               "at": {
                 "description": "RFC 3339, UTC (Z).",
@@ -24874,23 +24900,15 @@
             "type": "object"
           },
           "recorded": {
-            "description": "What ExponetDB itself changed after the point reached (newest first): migrations, roles and passwords, extensions, and databases registered or retired. Anything else is in notKnown.",
+            "description": "What ExponetDB itself changed after `since` (newest first): migrations, roles and passwords, extensions. Unless reaches.bound is exact, the copy may hold some of it.",
             "properties": {
               "changes": {
                 "properties": {
                   "items": {
                     "items": {
                       "properties": {
-                        "applyOutcome": {
-                          "enum": [
-                            "applied",
-                            "partially_applied",
-                            "unknown"
-                          ],
-                          "type": "string"
-                        },
                         "at": {
-                          "description": "RFC 3339, UTC (Z).",
+                          "description": "When its run ended, or, while it runs, its last sign (ExponetDB's clock).",
                           "format": "date-time",
                           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                           "type": "string"
@@ -24903,12 +24921,21 @@
                           "description": "op_ id (ULID).",
                           "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                           "type": "string"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "x-extensible-enum": [
+                            "applied",
+                            "partially_applied",
+                            "unknown",
+                            "running"
+                          ]
                         }
                       },
                       "required": [
                         "kind",
                         "operationId",
-                        "applyOutcome",
+                        "outcome",
                         "at"
                       ],
                       "type": "object"
@@ -24998,12 +25025,34 @@
               },
               "otherMigrations": {
                 "description": "Migrations applied or reverted in the other databases of the cluster.",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
+                "properties": {
+                  "total": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "unread": {
+                    "description": "Other registered databases whose ledger was never read.",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "total",
+                  "unread"
+                ],
+                "type": "object"
+              },
+              "since": {
+                "description": "The requested time; otherwise the end of the backup, the last point surely in the copy.",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
               }
             },
             "required": [
+              "since",
               "migrations",
               "otherMigrations",
               "changes"

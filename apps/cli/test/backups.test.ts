@@ -780,10 +780,17 @@ describe('restores and drills', () => {
       backup: { id: BKP, finishedAt: T, sizeBytes: 1024, verification: 'passed' },
       reaches: { at: '2026-11-04T21:15:00.000Z', basis: 'archive_end', bound: 'at_most' },
       missing: { seconds: 5400, uncertaintySeconds: null },
-      archive: { newestAt: '2026-11-04T21:15:00.000Z', observedAt: T, continuous: true },
+      archive: {
+        newestAt: '2026-11-04T21:15:00.000Z',
+        listedAt: T,
+        continuous: true,
+        failing: true,
+        checkedAt: T,
+      },
       notArchived: { since: '2026-11-04T21:15:00.000Z', seconds: 5400 },
       window: null,
       recorded: {
+        since: T,
         migrations: {
           items: [
             {
@@ -796,7 +803,7 @@ describe('restores and drills', () => {
           total: 1,
           observedAt: T,
         },
-        otherMigrations: 2,
+        otherMigrations: { total: 2, unread: 1 },
         changes: { items: [], total: 0 },
       },
       otherDatabases: 1,
@@ -810,8 +817,11 @@ describe('restores and drills', () => {
     const [request] = sent('GET', `/targets/${TGT}/restore-preview`)
     expect(request?.query.get('at')).toBe(new Date(T).toISOString())
     for (const text of [
-      'where the archive ended when it was last read',
-      '1h 30m',
+      'its data can be older',
+      'at least 1h 30m',
+      'FAILING when checked',
+      '1 never read',
+      'the copy may hold some of it',
       'clock difference not measured',
       'migration applied',
       'not measured (no counted drill passed)',
@@ -828,7 +838,17 @@ describe('restores and drills', () => {
       plan('getPlan', 'restore.execute', { change: { content: {}, analysis: { preview } } }),
     )
     const shown = await cli(['plan', 'show', id('pln', 8)])
-    expect(shown.stdout, shown.stderr).toContain('where the archive ended when it was last read')
+    expect(shown.stdout, shown.stderr).toContain('its data can be older')
+    for (const odd of [null, { reaches: {} }]) {
+      on(
+        'GET',
+        `/plans/${id('pln', 8)}`,
+        plan('getPlan', 'restore.execute', {
+          change: { content: {}, analysis: { preview: odd } },
+        }),
+      )
+      expect((await cli(['plan', 'show', id('pln', 8)])).code).toBe(0)
+    }
   })
 
   it('builds drill selections and refuses a malformed one before sending', async () => {

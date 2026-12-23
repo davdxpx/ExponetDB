@@ -169,18 +169,24 @@ without ExponetDB (§3.2) is the recovery path.
    ```sh
    COPY=/var/lib/exponetdb-node-engine/scratch/<run id>
    PGBIN=/usr/lib/postgresql/<major>/bin
-   "$PGBIN/postgres" -D "$COPY" -c config_file="$COPY/exponetdb-scratch.conf" \
-     -c port=55999 -c unix_socket_permissions=0700 -c autovacuum=off \
-     -c max_logical_replication_workers=0 -c max_worker_processes=0 &
-   "$PGBIN/psql" -h "$COPY" -p 55999 -d <database>
-   "$PGBIN/pg_ctl" -D "$COPY" stop -m fast
+   export PGHOST="$COPY" PGPORT=55999
+   export PGOPTIONS="-c session_preload_libraries= -c local_preload_libraries= -c role=none"
+   # PostgreSQL 17 and later only: no login trigger of the copy runs.
+   # export PGOPTIONS="$PGOPTIONS -c event_triggers=off"
+   "$PGBIN/pg_ctl" -D "$COPY" -w -l "$COPY/exponetdb-manual.log" start -o "\
+     -c config_file=$COPY/exponetdb-scratch.conf -c port=55999 \
+     -c unix_socket_permissions=0700 -c autovacuum=off -c jit=off \
+     -c max_logical_replication_workers=0 -c max_worker_processes=0"
+   "$PGBIN/psql" -d <database>
+   "$PGBIN/pg_ctl" -D "$COPY" -m fast stop
    ```
 
-   Keep these settings: with the copy's own configuration, restored
-   subscriptions and scheduled jobs would start and reach the systems of the
-   running database. Single tables or rows that were lost can be taken out
-   with `"$PGBIN/pg_dump" -h "$COPY" -p 55999 …` and brought back by a person,
-   without replacing the running database.
+   Keep these settings: without them, restored subscriptions, scheduled jobs
+   and triggers can start and reach the systems of the running database. Even
+   so, code stored in the copy (functions, triggers, views) runs when it is
+   called: read, do not write. Single tables or rows that were lost can be
+   taken out with `"$PGBIN/pg_dump" -d <database> -t <table>` in the same
+   shell and brought back by a person, without replacing the running database.
 7. Switch the applications to the copy: **[PLANNED]**, ExponetDB has no
    operation for it (a placement move with a new target generation and
    identity marker, and the old cluster kept from writing). Until it exists, a

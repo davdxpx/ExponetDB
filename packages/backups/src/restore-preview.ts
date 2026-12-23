@@ -22,24 +22,34 @@ import {
 /** Entries of one list; its `total` says how many there are. */
 const SHOWN = 50
 
-/**
- * Operations that change what a physical restore takes back besides rows and migrations: roles and
- * passwords, extensions, and which databases are registered.
- */
+/** Operations that change what a physical restore takes back besides rows and migrations. */
 const RECORDED_KINDS = [
   'credential.rotate',
   'postgres.extensions.apply',
   'postgres.roles.apply',
   'postgres.roles.verifier.set',
-  'registry.database.register',
-  'registry.database.retire',
 ]
 
 const secondsBetween = (fromMs: number, toMs: number) =>
   Math.max(0, Math.floor((toMs - fromMs) / 1000))
 const iso = (ms: number) => new Date(ms).toISOString()
 
-/** Where the replay of a source ends, from the last reading of the archive. */
+/** Whether no WAL is missing since the backup began; null when the node could not list that. */
+export function continuityOf(
+  backup: SelectableBackup,
+  coverage: CoverageRecord | undefined,
+): boolean | null {
+  if (coverage === undefined || backup.walStart === null) return null
+  const after = coverage.gapEnds.filter((end) => end > (backup.walStart as string))
+  if (after.length === 0) return true
+  return after.every((end) => coverage.unlistedEnds?.includes(end) === true) ? null : false
+}
+
+/**
+ * Where the replay of a source ends, from the last listing of the archive. The time of the newest
+ * segment is when it was copied, so the data in it can be older; a requested time is exact, because
+ * PostgreSQL ends a recovery that cannot reach it with an error.
+ */
 export function reachOf(
   backup: SelectableBackup,
   coverage: CoverageRecord | undefined,
@@ -102,7 +112,18 @@ export async function previewRestore(
   const facts = await protectionFacts(q, target.clusterId, nowMs)
   const { rto } = computeProtection(facts)
   const newestMs = archive?.maxArchivedAt?.getTime()
-  const continuous = archive === undefined ? null : continuousFrom(backup, archive)
+  const continuous = continuityOf(backup, archive)
+  // A time behind missing WAL cannot be reached, so there is no copy to describe.
+  if (request.kind === 'pitr' && reach.bound !== 'exact') {
+    throw conflict('point_in_time_outside_window')
+  }
+  const finishedMs = Date.parse(backup.view.finishedAt)
+  const heldMs = newestMs === undefined ? undefined : Math.max(newestMs, finishedMs)
+  const recorded = await recordedAfter(
+    q,
+    target,
+    new Date(reach.bound === 'exact' ? reach.atMs : finishedMs),
+  )
   return {
     targetId: target.targetId as RestorePreview['targetId'],
     clusterId: target.clusterId as RestorePreview['clusterId'],
@@ -120,23 +141,24 @@ export async function previewRestore(
     },
     archive: {
       newestAt: newestMs === undefined ? null : iso(newestMs),
-      observedAt: archive?.observedAt.toISOString() ?? null,
+      listedAt: archive?.observedAt.toISOString() ?? null,
       continuous,
+      failing: facts.archive?.failing ?? null,
+      checkedAt: facts.archive === null ? null : iso(facts.archive.observedAtMs),
     },
     notArchived:
-      newestMs === undefined
-        ? null
-        : { since: iso(newestMs), seconds: secondsBetween(newestMs, nowMs) },
+      heldMs === undefined ? null : { since: iso(heldMs), seconds: secondsBetween(heldMs, nowMs) },
     window: windowOf(backups, coverage),
-    recorded: await recordedAfter(q, target, new Date(reach.atMs)),
+    recorded,
     otherDatabases: await otherDatabases(q, target),
     duration:
       rto.measuredSeconds === null ? null : { seconds: rto.measuredSeconds, drillAt: rto.drillAt },
     notKnown: [
       'changed_rows',
       'changes_outside_exponetdb',
-      ...(newestMs === undefined ? ['archive_end_time'] : []),
-      ...(continuous === false ? ['replay_past_gap'] : []),
+      ...(newestMs === undefined ? ['archive_end_time'] : ['archive_backlog']),
+      ...(continuous === false ? ['replay_past_gap'] : continuous === null ? ['archive_gaps'] : []),
+      ...(recorded.otherMigrations.unread > 0 ? ['other_ledgers'] : []),
     ],
     calculatedAt: iso(nowMs),
   }
@@ -175,22 +197,38 @@ async function recordedAfter(
     'SELECT observed_at FROM migrations.ledger_state WHERE target_id = $1',
     [target.targetId],
   )
+  const { rows: unread } = await q.query(
+    'backups.preview.unread_ledgers',
+    `SELECT count(*) AS total FROM registry.databases d
+      WHERE d.cluster_id = $1 AND d.state = 'registered'
+        AND NOT EXISTS (SELECT FROM registry.placements p
+                         WHERE p.database_id = d.database_id AND p.valid_to IS NULL
+                           AND (p.target_id = $2 OR EXISTS (SELECT FROM migrations.ledger_state l
+                                                             WHERE l.target_id = p.target_id)))`,
+    [target.clusterId, target.targetId],
+  )
+  // `updated_at` also moves with a later verification, so the end of the run comes from the events.
   // A plan body is parsed only when its text names the cluster; an escaped NUL (valid JSON jsonb
   // refuses) is replaced first, so no stored body can make the read fail.
   const { rows: changes } = await q.query(
     'backups.preview.changes',
-    `SELECT o.operation_id, o.kind, o.apply_outcome, o.updated_at, count(*) OVER () AS total
+    `SELECT o.operation_id, o.kind, r.at, count(*) OVER () AS total,
+            CASE WHEN o.state = 'running' THEN 'running' ELSE o.apply_outcome END AS outcome
        FROM operations.operations o JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
-      WHERE o.kind = ANY($2::text[]) AND o.updated_at > $3
-        AND o.apply_outcome IN ('applied', 'partially_applied', 'unknown')
+       CROSS JOIN LATERAL (
+         SELECT coalesce(max(e.at), o.updated_at) AS at FROM operations.operation_events e
+          WHERE e.operation_id = o.operation_id AND e.kind = 'transition' AND e.from_state = 'running') r
+      WHERE o.kind = ANY($2::text[]) AND o.updated_at > $3 AND r.at > $3
+        AND (o.state = 'running' OR o.apply_outcome IN ('applied', 'partially_applied', 'unknown'))
         AND CASE WHEN strpos(b.body, $1) > 0
                  THEN replace(b.body, '\\u0000', '\\ufffd')::jsonb -> 'subject' ->> 'clusterId'
             END = $1
-      ORDER BY o.updated_at DESC, o.operation_id LIMIT ${SHOWN}`,
+      ORDER BY r.at DESC, o.operation_id LIMIT ${SHOWN}`,
     [target.clusterId, RECORDED_KINDS, after],
   )
   type Recorded = RestorePreview['recorded']
   return {
+    since: after.toISOString(),
     migrations: {
       items: migrations.map((row) => ({
         migrationId: row.text(
@@ -203,15 +241,18 @@ async function recordedAfter(
       total: migrations[0]?.int('total') ?? 0,
       observedAt: ledger[0]?.date('observed_at').toISOString() ?? null,
     },
-    otherMigrations: others[0]?.int('total') ?? 0,
+    otherMigrations: {
+      total: others[0]?.int('total') ?? 0,
+      unread: unread[0]?.int('total') ?? 0,
+    },
     changes: {
       items: changes.map((row) => ({
         kind: row.text('kind'),
         operationId: row.text(
           'operation_id',
         ) as Recorded['changes']['items'][number]['operationId'],
-        applyOutcome: row.text('apply_outcome') as 'applied' | 'partially_applied' | 'unknown',
-        at: row.date('updated_at').toISOString(),
+        outcome: row.text('outcome'),
+        at: row.date('at').toISOString(),
       })),
       total: changes[0]?.int('total') ?? 0,
     },

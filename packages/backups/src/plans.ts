@@ -620,7 +620,8 @@ async function planRestoreLike(
           : 'The node restores into a new cluster directory named by the run and starts it for the checks without a network listener, and stops it again: a checked, stopped copy stays on the node. The running cluster is not touched and the target is not switched; what happens with the copy is for a person to do (backup-runbooks.md, RB-08).',
       dataLossWindow: s.pointInTime,
       // What the approver has to know: the span a recovery leaves out, measured when planned.
-      ...(d.targetId === null
+      // A time behind missing WAL has no copy to describe; policy denies that plan.
+      ...(d.targetId === null || (d.request.kind === 'pitr' && !s.walContinuous)
         ? {}
         : {
             preview: (await previewRestore(
