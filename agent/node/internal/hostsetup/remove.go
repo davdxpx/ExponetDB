@@ -18,6 +18,7 @@ import (
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/helper"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/journal"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/pgfiles"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/state"
 )
 
@@ -79,11 +80,11 @@ func (h *Host) LookRemoval(ctx context.Context, o RemovalOptions) (*Removal, err
 	}
 	if p.NodeID == "" {
 		// An unreadable identity keeps nobody from removing the agent.
-		if st, err := h.agentIdentity(); err == nil {
+		if st, err := within(ctx, h.agentIdentity); err == nil {
 			p.NodeID = st.NodeID
 		}
 	}
-	if err := h.checkIdle(p, o); err != nil {
+	if err := h.checkIdle(ctx, p, o); err != nil {
 		return nil, err
 	}
 	if err := h.checkMounts(); err != nil {
@@ -99,13 +100,9 @@ func (h *Host) LookRemoval(ctx context.Context, o RemovalOptions) (*Removal, err
 	p.do("stop the agent, its root helper and the update guard, and let none of them start again")
 	for i := range clusters {
 		c := &clusters[i]
-		if !c.Online {
-			if p.Record != nil && p.Record.cluster(c.LocalName) != nil {
-				return nil, fmt.Errorf("%s is not running, and it has the agent's role and rules; start it first (or remove it with pg_dropcluster when it is not needed)", c.name())
-			}
-			continue
-		}
-		if c.Unfit != "" {
+		if skip, err := h.outOfReach(p, c); err != nil {
+			return nil, err
+		} else if skip {
 			continue
 		}
 		a, err := h.assess(ctx, c, p.Record)
@@ -115,10 +112,95 @@ func (h *Host) LookRemoval(ctx context.Context, o RemovalOptions) (*Removal, err
 		p.does = append(p.does, a.does()...)
 		p.Kept = append(p.Kept, a.kept...)
 	}
+	h.lookElsewhere(p, clusters)
 	if err := h.assessFiles(ctx, p); err != nil {
 		return nil, err
 	}
 	return p, nil
+}
+
+// within gives a reader of the agent's own files 20 seconds: the agent's user
+// could put a pipe in the place of one, and opening it would never end.
+func within[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	type answer struct {
+		value T
+		err   error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		value, err := read()
+		got <- answer{value, err}
+	}()
+	select {
+	case a := <-got:
+		return a.value, a.err
+	case <-time.After(20 * time.Second):
+	case <-ctx.Done():
+	}
+	var none T
+	return none, errors.New("reading does not end")
+}
+
+// namesRole reports whether an access file has a line, not a comment, with the
+// agent's role.
+func namesRole(data []byte) bool {
+	for line := range bytes.Lines(data) {
+		rule, _, _ := bytes.Cut(line, []byte("#"))
+		if bytes.Contains(rule, []byte(databaseRole)) {
+			return true
+		}
+	}
+	return false
+}
+
+// outOfReach reports a cluster that cannot be asked. One that is stopped and
+// has the agent's rules is refused: its role would stay behind unnoticed. The
+// name does not matter, a cluster may have been renamed since the setup.
+func (h *Host) outOfReach(p *Removal, c *Cluster) (bool, error) {
+	if c.Online && c.Unfit == "" {
+		return false, nil
+	}
+	recorded := p.Record != nil && p.Record.cluster(c.LocalName) != nil
+	var unread error
+	for _, name := range []string{"pg_hba.conf", "pg_ident.conf"} {
+		data, _, err := h.readFile(postgresConfig + "/" + c.LocalName + "/" + name)
+		if err != nil {
+			unread = err
+		}
+		recorded = recorded || namesRole(data)
+	}
+	switch {
+	case recorded && !c.Online:
+		return false, fmt.Errorf("%s is not running, and it has the agent's rules and perhaps its role; start it first (or remove it with pg_dropcluster when it is not needed)", c.name())
+	case recorded:
+		p.keep("in %s: the role %s and its rules, because %s; take out the lines that name the role, reload, then DROP ROLE %s;", c.name(), databaseRole, c.Unfit, databaseRole)
+	case unread != nil:
+		p.keep("in %s: whatever the agent has there, because its access rules could not be read", c.name())
+	}
+	return true, nil
+}
+
+// lookElsewhere names the access files of the setup that no cluster uses any
+// more, and the clusters that are gone.
+func (h *Host) lookElsewhere(p *Removal, clusters []Cluster) {
+	if p.Record == nil {
+		return
+	}
+	for _, r := range p.Record.Clusters {
+		i := slices.IndexFunc(clusters, func(c Cluster) bool { return c.LocalName == r.LocalName })
+		if i < 0 {
+			p.keep("nothing of PostgreSQL %s, which the setup knew: it was renamed or dropped since", r.LocalName)
+			continue
+		}
+		for _, file := range []string{r.HbaFile, r.IdentFile} {
+			if f := clusters[i].facts; file == f.Hba || file == f.Ident {
+				continue
+			}
+			if data, _, err := h.readFile(file); err == nil && namesRole(data) {
+				p.keep("lines in %s that name %s; %s does not use this file any more", file, databaseRole, clusters[i].name())
+			}
+		}
+	}
 }
 
 func (p *Removal) do(format string, args ...any) {
@@ -166,13 +248,15 @@ func (h *Host) checkLayout() error {
 }
 
 // checkIdle refuses while something is open that only the agent can finish.
-func (h *Host) checkIdle(p *Removal, o RemovalOptions) error {
+func (h *Host) checkIdle(ctx context.Context, p *Removal, o RemovalOptions) error {
 	if active, err := h.Updater.Units.RunActive(); err != nil {
 		return err
 	} else if active {
 		return errors.New("a backup or restore is running; wait for its end (`systemctl list-units 'exponetdb-run-*'` shows it)")
 	}
-	if r, err := h.Updater.Record(); err == nil && r != nil && !r.Closed {
+	if r, err := h.Updater.Record(); err != nil && !o.GiveUpJobs {
+		return fmt.Errorf("the record of the last update of the agent cannot be read (%w); --give-up-jobs removes the agent all the same", err)
+	} else if err == nil && r != nil && !r.Closed {
 		return errors.New("an update of the agent is in progress; wait for its end (journalctl -u exponetdb-node-update-guard)")
 	}
 	if there, err := h.exists(helper.DefaultStateDirectory + "/" + helper.PairRecordName); err != nil {
@@ -188,10 +272,24 @@ func (h *Host) checkIdle(p *Removal, o RemovalOptions) error {
 		return fmt.Errorf("%s holds the copy of a database that a restore made; discard it first (`exponetdb restore discard`), or delete it yourself when nobody needs it",
 			strings.TrimPrefix(filepath.Dir(kept[0]), h.Root))
 	}
+	if p.Record != nil && p.Record.Removal != nil {
+		return nil // looked at when the agent was stopped for good
+	}
+	if look, err := h.Updater.Units.Look(); err != nil {
+		return err
+	} else if !look.AgentActive {
+		if busy, err := h.enrolling(); err != nil {
+			return err
+		} else if busy {
+			return errors.New("an enrollment of this server is still running; wait until it ended (`pgrep -a exponetdb-node`)")
+		}
+	}
 	if there, err := h.exists(agentState + "/" + state.JournalDir); err != nil || !there {
 		return err
 	}
-	j, err := journal.OpenReadOnly(h.path(agentState+"/"+state.JournalDir), h.Clock.Now)
+	j, err := within(ctx, func() (*journal.Journal, error) {
+		return journal.OpenReadOnly(h.path(agentState+"/"+state.JournalDir), h.Clock.Now)
+	})
 	if err != nil {
 		if !o.GiveUpJobs {
 			return fmt.Errorf("the agent's list of jobs cannot be read (%w), so nobody knows whether one is open; --give-up-jobs removes the agent all the same", err)
@@ -305,7 +403,9 @@ type assessment struct {
 	drop, lock bool
 	// hba and ident: the setup's lines are there and can go.
 	hba, ident bool
-	kept       []string
+	// recorded: the setup knew this cluster.
+	recorded bool
+	kept     []string
 }
 
 type roleUse struct {
@@ -314,7 +414,6 @@ type roleUse struct {
 	Databases []string `json:"databases"`
 	Uses      int      `json:"uses"`
 	Members   int      `json:"members"`
-	Sessions  int      `json:"sessions"`
 }
 
 // pg_shdepend holds everything that keeps a role from being dropped: what it
@@ -324,8 +423,7 @@ const roleUseQuery = `SELECT pg_catalog.json_build_object(
   'uses', (SELECT count(*) FROM pg_catalog.pg_shdepend WHERE refclassid = 'pg_catalog.pg_authid'::regclass AND refobjid = r.oid),
   'databases', (SELECT coalesce(pg_catalog.json_agg(DISTINCT d.datname), '[]') FROM pg_catalog.pg_shdepend s JOIN pg_catalog.pg_database d ON d.oid = s.dbid
                 WHERE s.refclassid = 'pg_catalog.pg_authid'::regclass AND s.refobjid = r.oid),
-  'members', (SELECT count(*) FROM pg_catalog.pg_auth_members WHERE r.oid IN (roleid, member, grantor)),
-  'sessions', (SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE usesysid = r.oid))
+  'members', (SELECT count(*) FROM pg_catalog.pg_auth_members WHERE r.oid IN (roleid, member, grantor)))
   FROM pg_catalog.pg_roles r WHERE r.rolname = 'exponetdb_node'`
 
 // assess decides about the role and the lines of a setup. The rules stay as
@@ -339,6 +437,33 @@ func (h *Host) assess(ctx context.Context, c *Cluster, r *Record) (*assessment, 
 	keep := func(format string, args ...any) {
 		a.kept = append(a.kept, "in "+c.name()+": "+fmt.Sprintf(format, args...))
 	}
+	// The access files first: who has a rule of their own uses the role.
+	type accessFile struct {
+		name, lines string
+		goes        *bool
+		foreign     bool
+		whole       bool
+	}
+	files := []*accessFile{{name: c.facts.Hba, lines: hbaLines, goes: &a.hba}, {name: c.facts.Ident, lines: identLines, goes: &a.ident}}
+	foreign := ""
+	for _, f := range files {
+		if !below(f.name, postgresConfig) {
+			keep("%s as it is: it is not below %s", f.name, postgresConfig)
+			continue
+		}
+		data, _, err := h.readFile(f.name)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", c.name(), err)
+		}
+		var rest []byte
+		rest, f.whole = without(data, f.lines)
+		if f.foreign = namesRole(rest); f.foreign {
+			foreign = f.name
+		}
+		if f.name == c.facts.Hba && bytes.Contains(rest, []byte(pgfiles.BeginMarker)) {
+			keep("the rules that ExponetDB manages in %s, between its two marks", f.name)
+		}
+	}
 	out, err := h.asOwner(ctx, c, roleUseQuery)
 	if err != nil {
 		return nil, err
@@ -351,12 +476,16 @@ func (h *Host) assess(ctx context.Context, c *Cluster, r *Record) (*assessment, 
 		}
 		const byHand = "When nothing needs it any more: DROP ROLE " + databaseRole + ";"
 		switch {
+		case c.facts.Recovery:
+			// Also one that cannot sign in: its primary can change that any time.
+			locked = false
+			keep("the role %s; this is a standby and has it from its primary", databaseRole)
 		case r == nil || use.Comment != roleComment(r.ID):
 			locked = !use.Login
 			keep("the role %s, which the setup on record did not make. %s", databaseRole, byHand)
-		case c.facts.Recovery:
-			locked = false
-			keep("the role %s; this is a standby and has it from its primary", databaseRole)
+		case foreign != "":
+			locked = !use.Login
+			keep("the role %s, because %s has rules for it that the setup did not write. %s", databaseRole, foreign, byHand)
 		case c.facts.Standbys:
 			locked = !use.Login
 			keep("the role %s, because standbys get their roles from here, and an agent on one of them needs it. %s", databaseRole, byHand)
@@ -372,26 +501,18 @@ func (h *Host) assess(ctx context.Context, c *Cluster, r *Record) (*assessment, 
 			a.drop = true
 		}
 	}
-	for _, file := range []struct {
-		name, lines string
-		goes        *bool
-	}{{c.facts.Hba, hbaLines, &a.hba}, {c.facts.Ident, identLines, &a.ident}} {
-		if !below(file.name, postgresConfig) {
-			continue
+	for _, f := range files {
+		*f.goes = f.whole && locked
+		if f.whole && !locked {
+			keep("the lines of the setup in %s, because the role can still sign in", f.name)
 		}
-		data, _, err := h.readFile(file.name)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", c.name(), err)
+		if f.foreign {
+			keep("lines in %s that name %s and are not as the setup wrote them; look at them yourself", f.name, databaseRole)
 		}
-		whole := bytes.Contains(data, []byte(file.lines))
-		rest := bytes.ReplaceAll(data, []byte(file.lines), nil)
-		*file.goes = whole && locked
-		switch {
-		case whole && !locked:
-			keep("the lines of the setup in %s, because the role can still sign in", file.name)
-		case bytes.Contains(rest, []byte(databaseRole)):
-			keep("lines in %s that name %s and are not as the setup wrote them; look at them yourself", file.name, databaseRole)
-		}
+	}
+	a.recorded = r != nil && r.cluster(c.LocalName) != nil
+	if (a.drop || a.lock || a.hba || a.ident || a.recorded) && len(c.facts.ConfigErrors) > 0 {
+		return nil, fmt.Errorf("the settings of %s have an error, so it would not load them again; repair it first: %s", c.name(), printable(c.facts.ConfigErrors[0]))
 	}
 	made, err := h.madeSettings(c)
 	if err != nil {
@@ -418,6 +539,10 @@ func (h *Host) madeSettings(c *Cluster) ([]string, error) {
 	return out, nil
 }
 
+// reloads: also when nothing is left to take out, because an interrupted run
+// may have ended right before it.
+func (a *assessment) reloads() bool { return a.hba || a.ident || a.recorded }
+
 func (a *assessment) does() []string {
 	var out []string
 	say := func(format string, args ...any) {
@@ -434,6 +559,9 @@ func (a *assessment) does() []string {
 	}
 	if a.ident {
 		say("take the setup's line out of %s", a.c.facts.Ident)
+	}
+	if a.reloads() {
+		say("load its settings again; changes already waiting in its files take effect then, too")
 	}
 	return out
 }
@@ -460,7 +588,7 @@ func (h *Host) takeOut(ctx context.Context, c *Cluster, r *Record) (*assessment,
 			return nil, err
 		}
 	}
-	if !a.hba && !a.ident {
+	if !a.reloads() {
 		return a, nil
 	}
 	var undo []func() error
@@ -490,9 +618,11 @@ func (h *Host) takeOut(ctx context.Context, c *Cluster, r *Record) (*assessment,
 	if err := h.readFacts(ctx, c); err != nil {
 		return nil, back(err)
 	}
-	if broken := append(c.facts.HbaErrors, c.facts.IdentErrors...); len(broken) > 0 && !hadErrors {
+	if broken := append(c.facts.HbaErrors, c.facts.IdentErrors...); len(broken) == 0 {
+		// PostgreSQL will use both files.
+	} else if !hadErrors {
 		return nil, back(fmt.Errorf("%s: %s", c.name(), printable(broken[0])))
-	} else if hadErrors {
+	} else {
 		a.kept = append(a.kept, "in "+c.name()+": the access rules in use, until you repair the error in its files: "+printable(broken[0]))
 	}
 	h.step("reload-" + c.LocalName)
@@ -535,7 +665,7 @@ func (h *Host) removeLines(file, lines string) (undo func() error, err error) {
 	if err := dir.RemoveTemporaries(name); err != nil {
 		return nil, err
 	}
-	after := bytes.ReplaceAll(before, []byte(lines), nil)
+	after, _ := without(before, lines)
 	if err := dir.InstallOver(name, before, after, owner); err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
@@ -675,21 +805,14 @@ func (h *Host) linkGoes(l [2]string) (bool, error) {
 // Remove takes the agent off. It can be repeated after any interruption: the
 // record goes when everything it names is gone, the programs go last.
 func (h *Host) Remove(ctx context.Context, p *Removal, o RemovalOptions) error {
-	h.step("record")
-	if r := p.Record; r != nil && r.Removal == nil {
-		r.Removal = &RecordRemoval{StartedAt: h.Clock.Now().UTC().Format(time.RFC3339), NodeID: p.NodeID}
-		if err := h.saveRecord(r); err != nil {
-			return err
-		}
-	}
 	p.Kept = nil
 	steps := []struct {
 		name, say string
 		do        func() error
 	}{
 		{"stop", "Stopping the agent", func() error { return h.stop(ctx, p, o) }},
-		{"postgres", "Taking its access to PostgreSQL away", func() error { return h.takeOutAll(ctx, p) }},
 		{"units", "Taking its units out of systemd", func() error { return h.removeUnits(ctx) }},
+		{"postgres", "Taking its access to PostgreSQL away", func() error { return h.takeOutAll(ctx, p) }},
 		{"files", "Deleting its data, its user and its configuration", func() error { return h.removeFiles(ctx, p) }},
 		{"programs", "Deleting its programs", h.removePrograms},
 	}
@@ -706,8 +829,23 @@ func (h *Host) Remove(ctx context.Context, p *Removal, o RemovalOptions) error {
 	return nil
 }
 
-// stop ends the agent and looks once more: a job may have begun since.
+// stop ends the agent for good. The person was asked in between and a job may
+// have begun: everything is looked at again, before and after, and a refusal
+// leaves the agent running.
 func (h *Host) stop(ctx context.Context, p *Removal, o RemovalOptions) error {
+	look := func() error {
+		if err := h.checkIdle(ctx, p, o); err != nil {
+			return err
+		}
+		clusters, err := h.clustersIfAny(ctx)
+		if err != nil {
+			return err
+		}
+		return h.checkCallers(ctx, p, clusters)
+	}
+	if err := look(); err != nil {
+		return err
+	}
 	before, err := h.Updater.Units.Look()
 	if err != nil {
 		return err
@@ -715,7 +853,11 @@ func (h *Host) stop(ctx context.Context, p *Removal, o RemovalOptions) error {
 	if err := h.Updater.Units.Stop(); err != nil {
 		return err
 	}
-	if err := h.checkIdle(p, o); err != nil {
+	err = look()
+	if err == nil {
+		err = h.nobodyRuns(ctx, p.Record)
+	}
+	if err != nil {
 		if before.AgentActive {
 			err = errors.Join(err, h.Updater.Units.Start())
 		}
@@ -732,6 +874,38 @@ func (h *Host) stop(ctx context.Context, p *Removal, o RemovalOptions) error {
 			return err
 		}
 	}
+	h.step("record")
+	r := p.Record
+	if r == nil || r.Removal != nil {
+		return nil
+	}
+	r.Removal = &RecordRemoval{StartedAt: h.Clock.Now().UTC().Format(time.RFC3339), NodeID: p.NodeID}
+	return h.saveRecord(r)
+}
+
+// nobodyRuns refuses while a process of the agent's user is left: the user
+// could not be deleted.
+func (h *Host) nobodyRuns(ctx context.Context, r *Record) error {
+	u, err := h.agentUser(ctx, r)
+	if err != nil || !u.ours {
+		return err
+	}
+	entries, err := os.ReadDir(h.path("/proc"))
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Name()[0] < '0' || e.Name()[0] > '9' {
+			continue
+		}
+		info, err := os.Lstat(h.path("/proc/" + e.Name()))
+		if err != nil {
+			continue // it ended
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) == u.UID {
+			return fmt.Errorf("the process %s still runs as the user %s; end it first", e.Name(), agentUser)
+		}
+	}
 	return nil
 }
 
@@ -740,16 +914,11 @@ func (h *Host) takeOutAll(ctx context.Context, p *Removal) error {
 	if err != nil {
 		return err
 	}
-	// Again: the person was asked in between.
-	if err := h.checkCallers(ctx, p, clusters); err != nil {
-		return err
-	}
 	for i := range clusters {
 		c := &clusters[i]
-		if c.Unfit != "" || !c.Online {
-			if p.Record != nil && p.Record.cluster(c.LocalName) != nil {
-				return fmt.Errorf("%s is not running any more; start it first", c.name())
-			}
+		if skip, err := h.outOfReach(p, c); err != nil {
+			return err
+		} else if skip {
 			continue
 		}
 		a, err := h.takeOut(ctx, c, p.Record)
@@ -758,6 +927,7 @@ func (h *Host) takeOutAll(ctx context.Context, p *Removal) error {
 		}
 		p.Kept = append(p.Kept, a.kept...)
 	}
+	h.lookElsewhere(p, clusters)
 	return nil
 }
 
@@ -830,6 +1000,11 @@ func (h *Host) removeFiles(ctx context.Context, p *Removal) error {
 		}
 	}
 	h.step("data")
+	// In one move: half a list of jobs would look like a damaged one.
+	jobs := h.path(agentState + "/" + state.JournalDir)
+	if err := os.Rename(jobs, jobs+".removed"); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, syscall.EEXIST) {
+		return err
+	}
 	for _, dir := range ownDirectories {
 		// Follows no link, also below: the agent owned some of it.
 		if err := os.RemoveAll(h.path(dir)); err != nil {

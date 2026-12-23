@@ -259,7 +259,8 @@ sudo exponetdb-node-helper remove
 
 It shows what goes and what stays, and goes on only when you type `yes`.
 `--check` only shows it; `--yes` is for a run without a terminal. PostgreSQL is
-not restarted.
+not restarted, but loads its settings again: changes already waiting in its
+files take effect then, too.
 
 **What goes:** the agent, its root helper and their units, the programs, the
 agent's data and keys, its configuration, its user and group, the lines in
@@ -271,14 +272,17 @@ the setup with its copies of the two files.
 - your databases and backups, and what ExponetDB made inside databases (its other
   roles, the schema `exponetdb`);
 - settings ExponetDB wrote for PostgreSQL (`conf.d/90-exponetdb.conf`, its block
-  in `pg_hba.conf`, certificates), because PostgreSQL works with them;
+  in `pg_hba.conf`), because PostgreSQL works with them. Certificates it renewed
+  stay, too, under their own names;
 - everything in `/etc/exponetdb-node` that the setup did not write, or that a
   person changed: the settings of backup repositories lie there, and you need
   them to restore without ExponetDB;
 - a role that owns something, has rights or members. It is never dropped by
   force: it only loses its right to sign in, and the command prints how to drop
   it. A later setup gives that right back;
-- a role that the setup did not make, or that standbys get from this server.
+- a role that the setup did not make, that somebody wrote rules of their own
+  for, or that standbys get from this server. (A standby that reads only from an
+  archive is not seen: its role goes with the one here.)
   While it can sign in, the rules that keep it off the network stay, too;
 - the agent's entries in the system's log.
 
@@ -293,7 +297,8 @@ the setup with its copies of the two files.
 - ExponetDB does not know yet how a job ended. The agent reports it, usually
   within a minute. When it cannot reach ExponetDB any more, `--give-up-jobs`
   removes it all the same, and the outcome stays unknown;
-- a cluster of the setup is stopped, or a file system is mounted inside a
+- a stopped cluster has the agent's rules, the settings of a cluster have an
+  error, an enrollment is still running, or a file system is mounted inside a
   directory that would be deleted.
 
 **Afterwards,** on your computer: `exponetdb node decommission <node> --apply`;

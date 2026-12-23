@@ -53,7 +53,7 @@ func TestJobsWithoutAnEndKeepTheAgent(t *testing.T) {
 	h := removalHost(t)
 	idle := func(give bool) (*Removal, error) {
 		p := &Removal{}
-		return p, h.checkIdle(p, RemovalOptions{GiveUpJobs: give})
+		return p, h.checkIdle(context.Background(), p, RemovalOptions{GiveUpJobs: give})
 	}
 	if _, err := idle(false); err != nil {
 		t.Fatalf("no agent state: %v", err)
@@ -139,24 +139,30 @@ func TestWhatHappensToTheRole(t *testing.T) {
 		use                 *roleUse
 		record              *Record
 		recovery, standbys  bool
+		foreign             bool
 		drop, lock, rulesGo bool
 	}{
-		"its own":                         {use: &roleUse{Comment: mine, Login: true}, record: r, drop: true, rulesGo: true},
-		"gone already":                    {record: r, rulesGo: true},
-		"it owns something":               {use: &roleUse{Comment: mine, Login: true, Uses: 1}, record: r, lock: true, rulesGo: true},
-		"it has members":                  {use: &roleUse{Comment: mine, Login: true, Members: 1}, record: r, lock: true, rulesGo: true},
-		"locked by an interrupted run":    {use: &roleUse{Comment: mine, Uses: 1}, record: r, rulesGo: true},
-		"somebody else's":                 {use: &roleUse{Comment: "", Login: true}, record: r},
-		"of another setup":                {use: &roleUse{Comment: roleComment("x"), Login: true}, record: r},
-		"no record":                       {use: &roleUse{Comment: mine, Login: true}},
-		"a standby":                       {use: &roleUse{Comment: mine, Login: true}, record: r, recovery: true},
-		"a primary with standbys":         {use: &roleUse{Comment: mine, Login: true}, record: r, standbys: true},
-		"somebody else's without sign-in": {use: &roleUse{Comment: ""}, record: r, rulesGo: true},
+		"its own":                          {use: &roleUse{Comment: mine, Login: true}, record: r, drop: true, rulesGo: true},
+		"gone already":                     {record: r, rulesGo: true},
+		"it owns something":                {use: &roleUse{Comment: mine, Login: true, Uses: 1}, record: r, lock: true, rulesGo: true},
+		"it has members":                   {use: &roleUse{Comment: mine, Login: true, Members: 1}, record: r, lock: true, rulesGo: true},
+		"locked by an interrupted run":     {use: &roleUse{Comment: mine, Uses: 1}, record: r, rulesGo: true},
+		"somebody else's":                  {use: &roleUse{Comment: "", Login: true}, record: r},
+		"of another setup":                 {use: &roleUse{Comment: roleComment("x"), Login: true}, record: r},
+		"no record":                        {use: &roleUse{Comment: mine, Login: true}},
+		"a standby":                        {use: &roleUse{Comment: roleComment("primary"), Login: true}, record: r, recovery: true},
+		"a standby, locked by its primary": {use: &roleUse{Comment: roleComment("primary")}, record: r, recovery: true},
+		"a rule of somebody else":          {use: &roleUse{Comment: mine, Login: true}, record: r, foreign: true},
+		"a primary with standbys":          {use: &roleUse{Comment: mine, Login: true}, record: r, standbys: true},
+		"somebody else's without sign-in":  {use: &roleUse{Comment: ""}, record: r, rulesGo: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := removalHost(t)
 			write(t, h, testHba, hbaLines+"local all all peer\n")
 			write(t, h, testIdent, identLines)
+			if c.foreign {
+				write(t, h, testHba, hbaLines+"local all exponetdb_node peer map=other\n")
+			}
 			cluster := goodCluster()
 			f := cluster.facts
 			f.Recovery, f.Standbys = c.recovery, c.standbys
@@ -201,6 +207,47 @@ func TestOnlyWholeLinesOfTheSetupGo(t *testing.T) {
 	a, err := h.assess(context.Background(), &cluster, testRecord())
 	if err != nil || a.hba || !strings.Contains(strings.Join(a.kept, "\n"), "not as the setup wrote them") {
 		t.Errorf("%+v %v", a, err)
+	}
+}
+
+func TestABlockCountsOnlyFromTheStartOfALine(t *testing.T) {
+	for _, c := range []struct {
+		data, rest string
+		found      bool
+	}{
+		{"", "", false},
+		{hbaLines, "", true},
+		{hbaLines + hbaLines + "x", "x", true},
+		{"x\n" + hbaLines + "y\n", "x\ny\n", true},
+		{"# " + hbaLines + "local all postgres peer\n", "# " + hbaLines + "local all postgres peer\n", false},
+	} {
+		if rest, found := without([]byte(c.data), hbaLines); string(rest) != c.rest || found != c.found {
+			t.Errorf("%q: %q %v", c.data, rest, found)
+		}
+	}
+}
+
+func TestAClusterThatCannotBeAskedIsNeverPassedOver(t *testing.T) {
+	h := removalHost(t)
+	write(t, h, testHba, hbaLines)
+	write(t, h, testIdent, "")
+	stopped := Cluster{LocalName: "16/main"}
+	if _, err := h.outOfReach(&Removal{}, &stopped); err == nil {
+		t.Error("a stopped cluster with the rules, unknown to the record")
+	}
+	p := &Removal{}
+	if skip, err := h.outOfReach(p, &Cluster{LocalName: "16/main", Online: true, Unfit: "x"}); err != nil || !skip || len(p.Kept) != 1 {
+		t.Errorf("an unsupported one: %v %v %q", skip, err, p.Kept)
+	}
+	write(t, h, testHba, "# exponetdb_node\n")
+	p = &Removal{}
+	if skip, err := h.outOfReach(p, &stopped); err != nil || !skip || len(p.Kept) != 0 {
+		t.Errorf("one without anything: %v %v %q", skip, err, p.Kept)
+	}
+	p = &Removal{Record: testRecord()}
+	h.lookElsewhere(p, nil)
+	if len(p.Kept) != 1 || !strings.Contains(p.Kept[0], "renamed or dropped") {
+		t.Errorf("gone: %q", p.Kept)
 	}
 }
 

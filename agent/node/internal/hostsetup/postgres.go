@@ -71,6 +71,8 @@ type facts struct {
 	// HbaErrors and IdentErrors name lines of the files PostgreSQL refuses.
 	HbaErrors   []string `json:"hbaErrors"`
 	IdentErrors []string `json:"identErrors"`
+	// ConfigErrors keep PostgreSQL from loading its files again.
+	ConfigErrors []string `json:"configErrors"`
 	// HbaFirst: the agent's two rules are the first ones. IdentMapped: its user is
 	// mapped. Both are read from the files as they are on the disk.
 	HbaFirst    bool `json:"hbaFirst"`
@@ -99,6 +101,8 @@ const factsQuery = `SELECT pg_catalog.json_build_object(
                 FROM pg_catalog.pg_hba_file_rules WHERE error IS NOT NULL),
   'identErrors', (SELECT coalesce(pg_catalog.json_agg(file_name || ':' || line_number || ': ' || error), '[]')
                   FROM pg_catalog.pg_ident_file_mappings WHERE error IS NOT NULL),
+  'configErrors', (SELECT coalesce(pg_catalog.json_agg(sourcefile || ':' || sourceline || ': ' || error), '[]')
+                   FROM pg_catalog.pg_file_settings WHERE error <> 'setting could not be applied'),
   'hbaFirst', (SELECT count(*) = 2 FROM pg_catalog.pg_hba_file_rules
                WHERE database = '{all,replication}' AND user_name = '{exponetdb_node}'
                  AND (rule_number = 1 AND type = 'local' AND auth_method = 'peer' AND options = '{map=exponetdb}'
@@ -228,6 +232,8 @@ func (c *Cluster) fits(r *RecordCluster) error {
 		return refuse("its configuration files are not below %s, and the agent may write nowhere else", postgresConfig)
 	case !path.IsAbs(c.socketDirectory()):
 		return refuse("it has no local socket (unix_socket_directories), the only way the agent signs in")
+	case len(f.ConfigErrors) > 0:
+		return refuse("its settings have an error, repair it first: %s", printable(f.ConfigErrors[0]))
 	case len(f.HbaErrors) > 0:
 		return refuse("pg_hba.conf has an error already, repair it first: %s", printable(f.HbaErrors[0]))
 	case len(f.IdentErrors) > 0:
@@ -281,6 +287,24 @@ func (h *Host) readFile(file string) ([]byte, fsafe.Stat, error) {
 	return dir.ReadFile(path.Base(file), maxFile)
 }
 
+// without takes every block of lines out of an access file, and reports
+// whether there was one. A block counts only from the start of a line.
+func without(data []byte, lines string) (rest []byte, found bool) {
+	block := []byte(lines)
+	for len(data) > 0 {
+		if bytes.HasPrefix(data, block) {
+			data, found = data[len(block):], true
+			continue
+		}
+		end := bytes.IndexByte(data, '\n') + 1
+		if end == 0 {
+			end = len(data)
+		}
+		rest, data = append(rest, data[:end]...), data[end:]
+	}
+	return rest, found
+}
+
 // addLines puts the agent's lines at the top of an access file: the first
 // matching rule decides, and a file that only grows at its start can be
 // brought back byte for byte. The content before is kept next to the record.
@@ -303,7 +327,7 @@ func (h *Host) addLines(file, lines, copyName string) (undo func() error, err er
 	defer kept.Close()
 	// The copy is the file without a setup's lines; a second block never
 	// replaces it.
-	if !bytes.Contains(before, []byte(lines)) {
+	if _, there := without(before, lines); !there {
 		if err := kept.Install(copyName, before, fsafe.Owner{UID: h.OwnerUID, GID: h.ownerGID(), Mode: 0o600}); err != nil {
 			return nil, err
 		}

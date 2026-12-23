@@ -426,9 +426,9 @@ func (h *Host) choose(ctx context.Context, plan *Plan, names []string) error {
 			if err != nil {
 				return refuse(fmt.Errorf("PostgreSQL %s: %s has to be a plain file of at most %d MiB: %w", c.LocalName, file, maxFile>>20, err))
 			}
-			*look.marked = strings.Contains(string(data), look.lines)
+			_, *look.marked = without(data, look.lines)
 		}
-		if c.facts.Role == nil && c.facts.Standbys {
+		if (c.facts.Role == nil || c.leftRole()) && c.facts.Standbys {
 			plan.Notes = append(plan.Notes, c.name()+" has standbys, and the role arrives there, too, without these rules. "+
 				"Put this at the top of pg_hba.conf on each of them and reload it, before you go on: host all,replication "+databaseRole+" all reject")
 		}

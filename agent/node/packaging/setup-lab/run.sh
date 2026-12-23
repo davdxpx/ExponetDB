@@ -10,14 +10,15 @@
 #        this script is built. LAB_PG (16) is the version of PostgreSQL in it.
 #        LAB_PARALLEL (4) scenarios run at a time.
 set -euo pipefail
+self="$(realpath "$0")"
 cd "$(dirname "$0")/../.."
 export pg="${LAB_PG:-16}"
 steps=(record install files user configuration postgres ident-$pg/main hba-$pg/main reload-$pg/main role-$pg/main
   enroll enrolled trust enable start complete)
 all=(fresh check terminal refusals broken-file early held renamed changed enrolling clusters)
 for step in "${steps[@]}"; do all+=("cut-$step"); done
-all+=(removed remove-refusals remove-kept remove-by-hand)
-for step in record stop postgres "role-$pg/main" "hba-$pg/main" "ident-$pg/main" "reload-$pg/main" units files data user record-gone programs versions; do
+all+=(removed remove-refusals remove-kept remove-by-hand remove-enrolling)
+for step in stop record postgres "role-$pg/main" "hba-$pg/main" "ident-$pg/main" "reload-$pg/main" units files data user record-gone programs versions; do
   all+=("remove-cut-$step")
 done
 
@@ -45,7 +46,7 @@ if [ "${1:-}" != --one ]; then
   chmod -R go+rX "$work/lab"
   export work prefix image version
   [ $# -gt 0 ] || set -- "${all[@]}"
-  if printf '%s\n' "$@" | xargs -P "${LAB_PARALLEL:-4}" -I{} "$0" --one {}; then
+  if printf '%s\n' "$@" | xargs -P "${LAB_PARALLEL:-4}" -I{} "$self" --one {}; then
     echo "all $# scenarios passed"
   else
     echo "FAILED: see above" >&2
@@ -375,9 +376,23 @@ case "$scenario" in
     set_up="$(picture)"
     stays "PostgreSQL $pg/two still uses a file of the agent"
     on pg_dropcluster "$pg" two
+    # The agent's user puts a pipe where the list of jobs lies.
+    on runuser -u exponetdb-node -- sh -c 'cd /var/lib/exponetdb-node/journal && for f in *; do mv "$f" "../$f.kept" && mkfifo "$f"; done'
+    if remove --check; then fail "a pipe"; fi
+    says "reading does not end"
+    on runuser -u exponetdb-node -- sh -c 'cd /var/lib/exponetdb-node/journal && for f in *; do mv "../$f.kept" "$f"; done'
+    set_up="$(picture)"
+    on sh -c "echo 'nonsense = 1' >> $f"; set_up="$(picture)"
+    stays "have an error, so it would not load them again"
+    on cp -a /root/kept "$f"
+    # A stopped cluster the record does not know has the rules: renamed since.
+    on pg_createcluster "$pg" other > /dev/null
+    on sh -c "head -n 3 /etc/postgresql/$pg/main/pg_hba.conf >> /etc/postgresql/$pg/other/pg_hba.conf"; set_up="$(picture)"
+    stays "$pg/other is not running, and it has the agent's r"
+    on pg_dropcluster "$pg" other
     on pg_ctlcluster "$pg" main stop
     if remove --yes; then fail "a stopped cluster"; fi
-    says "is not running, and it has the agent's role"
+    says "is not running, and it has the agent's r"
     on pg_ctlcluster "$pg" main start
     remove --yes || fail "the removal" ;;
   remove-kept)
@@ -420,8 +435,23 @@ case "$scenario" in
     says "because the role can still sign in"
     on test ! -e /usr/lib/exponetdb-node -a ! -L /usr/sbin/exponetdb-node-helper -a ! -e /var/lib/exponetdb-node || fail "something is left"
     on id exponetdb-node > /dev/null || fail "the user is gone" ;;
+  remove-enrolling)
+    # The setup was killed and its enrollment lives on.
+    gateway="$(on pgrep -f TestGateway | head -n 1)"
+    on kill -STOP "$gateway"
+    with_token & pid=$!
+    until_true 30 on pgrep -f 'exponetdb-node enroll' || fail "it did not get there"
+    on pkill -KILL -f 'linux-amd64 setup' || true
+    wait "$pid" && fail "it was not killed"
+    if remove --yes; then fail "a running enrollment"; fi
+    says "an enrollment of this server is still running"
+    on kill -CONT "$gateway"
+    until_true 30 on sh -c '! pgrep -f "exponetdb-node [e]nroll"' || fail "the enrollment does not end"
+    remove --yes || fail "the removal"
+    unchanged "an interrupted setup and its removal" ;;
   remove-cut-*)
     with_token || fail "the setup"
+    loaded="$(sql 'SELECT pg_conf_load_time()')"
     on sh -c "echo 'remove ${scenario#remove-cut-} crash' > /run/lab-fault"
     if remove --yes; then fail "it did not stop"; fi
     on test ! -e /run/lab-fault || fail "the step was not reached"
@@ -431,8 +461,10 @@ case "$scenario" in
         if with_token; then fail "a setup in the middle of a removal"; fi
         says "a removal of the agent from this server was interrupted" ;;
     esac
+    if [ "$scenario" = remove-cut-user ]; then on sh -c 'mkdir -p /var/lib/exponetdb-node/journal.removed && echo half > /var/lib/exponetdb-node/journal.removed/x'; fi
     remove --yes || fail "the second run"
     unchanged "a setup and an interrupted removal"
+    [ "$(sql 'SELECT pg_conf_load_time()')" != "$loaded" ] || fail "PostgreSQL still goes by the old rules"
     with_token || fail "a new setup"
     works ;;
   *) fail "no such scenario" ;;

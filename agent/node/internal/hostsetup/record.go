@@ -47,7 +47,8 @@ type Record struct {
 	Clusters []RecordCluster     `json:"clusters"`
 	// Node is what the token names; nothing of it is secret.
 	Node RecordNode `json:"node"`
-	// Removal is set once a removal began: from then on only it goes on.
+	// Removal is set once the agent is stopped for good and no job of it is
+	// open: from then on only the removal goes on.
 	Removal *RecordRemoval `json:"removal,omitempty"`
 }
 
