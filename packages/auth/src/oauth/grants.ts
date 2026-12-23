@@ -18,6 +18,7 @@ import {
 } from '@exponetdb/kernel'
 import { type AuditRequest, appendAudit, humanActor, webClient } from '../audit.ts'
 import type { AuthDeps } from '../deps.ts'
+import type { Position } from '../paging.ts'
 import type { SessionContext } from '../sessions.ts'
 import { CLIENT_COLUMNS, clientFromRow, clientSummary } from './clients.ts'
 import { resourceUri } from './metadata.ts'
@@ -140,6 +141,7 @@ export async function listGrantViews(
     readonly grantId?: GrantId
     readonly state?: 'active' | 'revoked' | 'expired'
     readonly limit: number
+    readonly after?: Position | undefined
   },
 ): Promise<GrantView[]> {
   const { rows } = await q.query(
@@ -160,9 +162,17 @@ export async function listGrantViews(
              OR ($3 = 'revoked' AND g.state = 'revoked')
              OR ($3 = 'expired' AND g.state <> 'revoked' AND g.expires_at <= clock_timestamp())
              OR ($3 = 'active' AND g.state <> 'revoked' AND g.expires_at > clock_timestamp()))
+        AND ($5::timestamptz IS NULL OR (g.created_at, g.grant_id) < ($5, $6))
       ORDER BY g.created_at DESC, g.grant_id DESC
       LIMIT $4`,
-    [filter.identityId ?? null, filter.grantId ?? null, filter.state ?? null, filter.limit],
+    [
+      filter.identityId ?? null,
+      filter.grantId ?? null,
+      filter.state ?? null,
+      filter.limit,
+      filter.after?.createdAt ?? null,
+      filter.after?.id ?? null,
+    ],
   )
   const out: GrantView[] = []
   for (const row of rows) {
