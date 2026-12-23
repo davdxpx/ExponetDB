@@ -6,10 +6,12 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/protocol"
 )
 
 // listen puts a server on an instance's socket that reads the startup message
@@ -61,8 +63,9 @@ func TestAHangingInstanceIsAskedOnce(t *testing.T) {
 			taken <- c
 		}
 	}()
-	look := Services(&Env{Config: &config.Config{Instances: []config.Instance{
-		{LocalName: "17/main", Port: 5432, SocketDirectory: dir}}}})
+	env := &Env{Config: &config.Config{Instances: []config.Instance{
+		{LocalName: "17/main", Port: 5432, SocketDirectory: dir}}}}
+	look := Services(env)
 	for range 5 {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		got := look(ctx)
@@ -94,6 +97,28 @@ func TestAHangingInstanceIsAskedOnce(t *testing.T) {
 	}
 }
 
+// The hello of every attempt to reconnect looks as well, for example while the
+// gateway is away.
+func TestTheHelloAsksAHangingInstanceOnce(t *testing.T) {
+	var l looks[*protocol.LocalCluster]
+	hang := make(chan struct{})
+	defer close(hang)
+	var asked atomic.Int32
+	at := func(config.Instance) *protocol.LocalCluster {
+		asked.Add(1)
+		<-hang
+		return nil
+	}
+	for range 3 {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		l.all(ctx, []config.Instance{{LocalName: "17/main"}}, at, func(config.Instance) *protocol.LocalCluster { return nil })
+		cancel()
+	}
+	if n := asked.Load(); n != 1 {
+		t.Fatalf("asked %d times", n)
+	}
+}
+
 func wire(kind byte, body string) []byte {
 	return append(binary.BigEndian.AppendUint32([]byte{kind}, uint32(len(body)+4)), body...)
 }
@@ -118,6 +143,7 @@ func TestServicesReportsEveryMappedInstance(t *testing.T) {
 		{"17/stopped", "stopped", t.TempDir()},
 		{"17/crashed", "stopped", crashed},
 		{"17/starting", "unknown", listen(t, refusal("57P03"))},
+		{"17/killed", "unknown", listen(t, refusal("57P02"))},
 		{"17/full", "running", listen(t, refusal("53300"))},
 		{"17/password", "running", listen(t, wire('R', "\x00\x00\x00\x03"))},
 		{"17/hangs", "unknown", listen(t, nil)},
@@ -128,7 +154,7 @@ func TestServicesReportsEveryMappedInstance(t *testing.T) {
 	}
 	start := time.Now()
 	got := Services(&Env{Config: &config.Config{Instances: instances}})(context.Background())
-	if took := time.Since(start); took >= 2*serviceLimit {
+	if took := time.Since(start); took >= 2*lookLimit {
 		t.Fatalf("two hanging instances delayed the heartbeat by %s", took)
 	}
 	if len(got) != len(instances) {

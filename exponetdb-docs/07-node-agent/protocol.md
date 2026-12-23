@@ -60,13 +60,14 @@ names only those that answered when the agent connected and ages with the
 session. For each heartbeat the agent opens one session to each instance's
 socket, side by side, and waits at most 3 s for all of them. A session that
 PostgreSQL has not answered by then is kept and not opened a second time, so a
-server that hangs loses one connection to the agent and not one every 15 s:
+server that hangs loses one connection to the agent and not one every 15 s; the
+hello looks in the same way, with a session of its own:
 
 | `serviceState` | What the agent saw |
 |---|---|
 | `running` | the server answers, or refuses the session for a reason of its own (for example too many connections) or ends the statement after 2 s |
 | `stopped` | nobody listens on the instance's socket |
-| `unknown` | no answer in time, or `57P03`: a server that starts, one that stops and one that recovers answer with the same code |
+| `unknown` | no answer in time, or an SQLSTATE of class `57P`, which does not tell a server that starts from one that stops or recovers |
 
 `starting`, `stopping` and `failed` are not sent. `pendingRestart`,
 `walDirectoryBytes` and `archiver` are read from a server that runs. The message

@@ -15,82 +15,105 @@ import (
 )
 
 const (
-	// serviceLimit is how long a heartbeat waits for the instances.
-	serviceLimit = 3 * time.Second
-	// serviceStatementLimit ends the statement on the server, before the
-	// heartbeat stops waiting for it.
-	serviceStatementLimit = 2 * time.Second
+	// lookLimit is how long a heartbeat or a hello waits for the instances.
+	lookLimit = 3 * time.Second
+	// lookStatementLimit ends the statement on the server, before the
+	// agent stops waiting for it.
+	lookStatementLimit = 2 * time.Second
 	// maxServices is the contract's limit of the heartbeat's clusters.
 	maxServices = 32
-	// sqlstateCannotConnectNow: the server starts, stops or is not ready yet.
-	sqlstateCannotConnectNow = "57P03"
 )
 
 const serviceSQL = `SELECT EXISTS (SELECT FROM pg_catalog.pg_settings WHERE pending_restart) AS pending_restart,
 	(SELECT coalesce(sum(size), 0) FROM pg_catalog.pg_ls_waldir()) AS wal,
 	failed_count, last_archived_time, last_failed_time FROM pg_catalog.pg_stat_archiver`
 
-// serviceLook is one look at one instance; found is set before done closes.
-type serviceLook struct {
+// looks keeps one look per instance under way. One that outlasts its caller
+// keeps its connection and is joined by the next caller, never started a second
+// time: a session that waits for a lock while it starts does not notice that
+// its client went away, so a new look every 15 s would use up the connections
+// of a server that hangs.
+type looks[T any] struct {
+	mu       sync.Mutex
+	underWay map[string]*look[T]
+}
+
+// look is one look at one instance; found is set before done closes.
+type look[T any] struct {
 	done  chan struct{}
-	found protocol.HeartbeatRequestCluster
+	found T
+}
+
+func (l *looks[T]) begin(in config.Instance, at func(config.Instance) T) *look[T] {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if k := l.underWay[in.LocalName]; k != nil {
+		return k
+	}
+	k := &look[T]{done: make(chan struct{})}
+	if l.underWay == nil {
+		l.underWay = map[string]*look[T]{}
+	}
+	l.underWay[in.LocalName] = k
+	go func() {
+		k.found = at(in)
+		l.mu.Lock()
+		delete(l.underWay, in.LocalName)
+		l.mu.Unlock()
+		close(k.done)
+	}()
+	return k
+}
+
+// all looks at every instance side by side and waits lookLimit for them
+// together; missing answers for one that has not said anything by then.
+func (l *looks[T]) all(ctx context.Context, instances []config.Instance, at, missing func(config.Instance) T) []T {
+	started := make([]*look[T], len(instances))
+	for i, in := range instances {
+		started[i] = l.begin(in, at)
+	}
+	wait, cancel := context.WithTimeout(ctx, lookLimit)
+	defer cancel()
+	out := make([]T, len(instances))
+	for i, k := range started {
+		select {
+		case <-k.done:
+			out[i] = k.found
+			continue
+		default:
+		}
+		select {
+		case <-k.done:
+			out[i] = k.found
+		case <-wait.Done():
+			out[i] = missing(instances[i])
+		}
+	}
+	return out
+}
+
+// glance opens the session of a look. It has no deadline of its own: it ends
+// when the server answers or goes away.
+func (e *Env) glance(in config.Instance) (*pgwire.Conn, error) {
+	return pgwire.Connect(context.Background(), pgwire.Options{
+		SocketDirectory: in.SocketDirectory, Port: in.Port, User: e.role(), Database: "postgres",
+		StatementTimeout: lookStatementLimit,
+	})
 }
 
 // Services reports every operator-mapped instance for the heartbeat
 // (protocol.md §3), also one that does not run: an instance that is left out
 // would keep the state it had when the agent connected.
-//
-// At most one look at an instance is under way. One that outlasts a heartbeat
-// keeps its connection and is not started again: a session that waits for a
-// lock while it starts does not notice that its client went away, so a new look
-// every 15 s would use up the connections of a server that hangs.
 func Services(e *Env) func(ctx context.Context) []protocol.HeartbeatRequestCluster {
-	var mu sync.Mutex
-	underWay := map[string]*serviceLook{}
-	begin := func(in config.Instance) *serviceLook {
-		mu.Lock()
-		defer mu.Unlock()
-		if l := underWay[in.LocalName]; l != nil {
-			return l
-		}
-		l := &serviceLook{done: make(chan struct{})}
-		underWay[in.LocalName] = l
-		go func() {
-			l.found = e.service(in)
-			mu.Lock()
-			delete(underWay, in.LocalName)
-			mu.Unlock()
-			close(l.done)
-		}()
-		return l
-	}
+	var l looks[protocol.HeartbeatRequestCluster]
 	return func(ctx context.Context) []protocol.HeartbeatRequestCluster {
 		instances := e.Config.Instances
 		if len(instances) > maxServices {
 			instances = instances[:maxServices]
 		}
-		looks := make([]*serviceLook, len(instances))
-		for i, in := range instances {
-			looks[i] = begin(in)
-		}
-		wait, cancel := context.WithTimeout(ctx, serviceLimit)
-		defer cancel()
-		out := make([]protocol.HeartbeatRequestCluster, len(instances))
-		for i, l := range looks {
-			select {
-			case <-l.done:
-				out[i] = l.found
-				continue
-			default:
-			}
-			select {
-			case <-l.done:
-				out[i] = l.found
-			case <-wait.Done():
-				out[i] = protocol.HeartbeatRequestCluster{LocalName: instances[i].LocalName, ServiceState: "unknown"}
-			}
-		}
-		return out
+		return l.all(ctx, instances, e.service, func(in config.Instance) protocol.HeartbeatRequestCluster {
+			return protocol.HeartbeatRequestCluster{LocalName: in.LocalName, ServiceState: "unknown"}
+		})
 	}
 }
 
@@ -98,24 +121,19 @@ func Services(e *Env) func(ctx context.Context) []protocol.HeartbeatRequestClust
 // the numbers, so they stay zero when they were not read; the WAL directory of
 // a server is never empty, which tells the two apart (protocol.md §3).
 func (e *Env) service(in config.Instance) protocol.HeartbeatRequestCluster {
-	// No deadline of its own: it ends when the server answers or goes away.
-	ctx := context.Background()
 	out := protocol.HeartbeatRequestCluster{LocalName: in.LocalName}
-	c, err := pgwire.Connect(ctx, pgwire.Options{
-		SocketDirectory: in.SocketDirectory, Port: in.Port, User: e.role(), Database: "postgres",
-		StatementTimeout: serviceStatementLimit,
-	})
+	c, err := e.glance(in)
 	out.ServiceState = serviceState(err)
 	if err != nil {
 		return out
 	}
 	defer c.Close()
-	rows, err := c.Query(ctx, serviceSQL)
+	rows, err := c.Query(context.Background(), serviceSQL)
 	if err != nil || len(rows.Each()) == 0 {
 		// It took the session and then went down: not reported as running. A
 		// server that refuses or ends the statement itself runs.
 		var refused *pgwire.Error
-		if !errors.As(err, &refused) || strings.HasPrefix(refused.Code, "57P") {
+		if !errors.As(err, &refused) || notServing(refused) {
 			out.ServiceState = "unknown"
 		}
 		return out
@@ -141,14 +159,14 @@ func (e *Env) service(in config.Instance) protocol.HeartbeatRequestCluster {
 // serviceState reads the state from the attempt to connect. Nobody listening
 // on the instance's socket is "stopped". A server that refuses the session for
 // a reason of its own (too many connections, no such role) runs. One that
-// starts or stops answers both with the same code: "unknown".
+// starts or stops says so with codes that do not tell the two apart: "unknown".
 func serviceState(err error) string {
 	var refused *pgwire.Error
 	switch {
 	case err == nil, errors.Is(err, pgwire.ErrAuthentication):
 		return "running"
 	case errors.As(err, &refused):
-		if refused.Code == sqlstateCannotConnectNow {
+		if notServing(refused) {
 			return "unknown"
 		}
 		return "running"
@@ -158,3 +176,6 @@ func serviceState(err error) string {
 		return "unknown"
 	}
 }
+
+// notServing: the server starts, stops or is not ready yet (class 57P).
+func notServing(e *pgwire.Error) bool { return strings.HasPrefix(e.Code, "57P") }
