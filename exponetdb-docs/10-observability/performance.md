@@ -463,7 +463,7 @@ every five minutes:
 A sample sees **one instant**. A lock wait that begins and ends between two
 samples is not in it, so "no wait seen" is not "nobody waited". Deadlocks are
 the exception: PostgreSQL counts them, and the history adds the differences of
-two samples with the same start of the statistics; without such a pair the
+two samples with the same start of the statistics (§7.2); without such a pair the
 number is `null`. A point without a successful sample is `no_sample` with
 `null`, never `0`.
 
@@ -487,15 +487,24 @@ of the day:
 become runs per day only between two measured days with the same start of the
 statistics; else they are `null`.
 
-**Unused is a statement about this server and a time.** `unusedSince` is the
-first day from which the scan counter of an index did not move, within one
-start of the statistics. After one measured day it is `null`. A standby counts
-its own scans, and a report may run once a year. An index that enforces a rule
-is needed without a single scan and is never shown as unused. A table or index
-whose `lastDay` is before the newest measured day was dropped or is no longer
-among the largest: it is shown as last measured then, not as unused. Proposals
-for unused indexes stay with the advisors (§4), which name the evidence and the
-way back.
+**Unused is a statement about this server and a time.** Per index `use` says
+`read`, `unread` or `not_known`, and `unusedSince` the first day from which the
+scan counter did not move, without a break until the last measured day. A run
+ends where counting began again: at a reset of the statistics, a crash of the
+server (PostgreSQL empties the counters and says so only in
+`pg_stat_bgwriter.stats_reset`), or another object id behind the same name (the
+index was dropped and created again, or rebuilt with `REINDEX CONCURRENTLY`).
+Right after that, or after one measured day, the use is `not_known`, never
+"read". A clean restart keeps the counters.
+
+`unusedIndexes` counts those nobody read for 28 days, all of them and not only
+the 50 listed; a shorter silence is shown as "not read since" without a warning,
+because a report may run once a month. A standby counts its own scans. An index
+that enforces a rule is needed without a single scan and is never counted as
+unused. A table or index whose `lastDay` is before the newest measured day was
+dropped or is no longer among the largest: it is shown as last measured then, not
+as unused. Proposals for unused indexes stay with the advisors (§4), which name
+the evidence and the way back.
 
 ### 7.3 What it costs
 
@@ -518,8 +527,10 @@ is locked exclusively for longer than a second makes that sample fail instead of
 waiting. Every sample stores its own `duration_ms`.
 
 **Old rows end.** All three tables are partitioned (activity by day, storage by
-month), and before each round the sampler creates the partitions ahead and drops
-the expired ones. No row is deleted one by one. A monthly partition goes when
+month). The worker task `history.partitions` creates partitions ahead and drops
+the expired ones every six hours; no row is deleted one by one. When a long read
+of the Control Store holds a drop back, that task fails with its reason and runs
+again, and sampling goes on. A monthly partition goes when
 its last day is past the retention, so storage rows live up to a month longer.
 
 Reading a history took 0.1 to 0.6 s for `24h` to `90d` of activity, and up to

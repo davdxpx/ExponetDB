@@ -308,6 +308,14 @@ import {
 } from './resources.ts'
 
 /** Base path of the REST API, major version in the path (versioning.md). */
+/** A name as PostgreSQL can hold it. */
+const RELATION_NAME = z
+  .string()
+  .min(1)
+  .max(63)
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: the pattern excludes NUL on purpose
+  .regex(/^[^\u0000]+$/)
+
 export const REST_API_BASE_PATH = '/api/v1'
 export const REST_API_VERSION = 'v1'
 
@@ -1125,8 +1133,8 @@ export const ROUTES = [
     action: 'table_stats.list',
     pathParams: targetParams,
     query: z.strictObject({
-      schema: z.string().min(1).max(63),
-      table: z.string().min(1).max(63),
+      schema: RELATION_NAME,
+      table: RELATION_NAME,
       range: z.enum(STORAGE_HISTORY_RANGES).optional(),
     }),
     response: { status: 200, schema: TableHistorySchema },

@@ -172,7 +172,11 @@ describe('statement statistics, table statistics, advisors and findings', () => 
     expect(accounts.body.points).toHaveLength(365)
     const none = await w.owner.browser.call('GET', `${table}?schema=public&table=nothing`)
     expect([none.status, none.body.code]).toEqual([404, 'NOT_FOUND'])
-    for (const path of [`${table}?schema=public`, `${at}/activity-history?range=1y`]) {
+    for (const path of [
+      `${table}?schema=public`,
+      `${table}?schema=public&table=a%00b`,
+      `${at}/activity-history?range=1y`,
+    ]) {
       const refused = await w.owner.browser.call('GET', path)
       expect([refused.status, refused.body.code], path).toEqual([422, 'VALIDATION_FAILED'])
     }

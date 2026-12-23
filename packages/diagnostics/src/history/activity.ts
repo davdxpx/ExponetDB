@@ -4,7 +4,14 @@ import { sql, TargetError, type TargetSession, type TrustedSql } from '@exponetd
 import { brand, type TargetRecord } from '@exponetdb/registry'
 import type { ActivityHistory } from '../contract-types.ts'
 import { clip } from '../findings.ts'
-import { type Attempt, attempt, type HistoryDeps, historyRead, samplingOf } from './sampling.ts'
+import {
+  type Attempt,
+  attempt,
+  COUNTING_SINCE,
+  type HistoryDeps,
+  historyRead,
+  samplingOf,
+} from './sampling.ts'
 
 /**
  * Connections and locks over time ([performance.md §7.1](../../../../exponetdb-docs/10-observability/performance.md#71-connections-and-locks)).
@@ -45,7 +52,7 @@ SELECT (SELECT count(*) FROM here)::text AS connections,
           FROM here)::text AS longest_transaction_ms,
        (SELECT count(*) FROM s)::text AS server_connections,
        pg_catalog.current_setting('max_connections') AS max_connections,
-       d.deadlocks::text AS deadlocks, ${US(sql`d.stats_reset`)} AS stats_since,
+       d.deadlocks::text AS deadlocks, ${US(COUNTING_SINCE)} AS stats_since,
        (SELECT coalesce(json_agg(json_build_object('application', g.application, 'role', g.role,
                  'connections', g.connections, 'active', g.active,
                  'idleInTransaction', g.idle_in_transaction, 'lockWaits', g.lock_waits)

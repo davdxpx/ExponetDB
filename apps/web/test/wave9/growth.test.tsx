@@ -43,21 +43,48 @@ describe('the growth page', () => {
     expect(await axeViolations(document.body)).toEqual([])
   })
 
-  it('never counts an index that enforces a rule as unused', async () => {
-    mountWave9(PATH, world())
-    await screen.findByText('orders_note_idx')
-    const [unused, unique] = indexRows()
-    expect(unused).toContain('Nobody read it since')
-    expect(unique).toContain('but it enforces a rule')
-    expect(figures()).toHaveTextContent('Indexes nobody read1They take 6.0 MiB')
+  it('calls an index unused only after weeks, and never one that enforces a rule', async () => {
+    const { indexes } = storageHistory()
+    const long = new Date(Date.now() - 40 * 86_400_000).toISOString().slice(0, 10)
+    const [recent, unique] = indexes
+    if (recent === undefined || unique === undefined) throw new Error('fixture')
+    mountWave9(
+      PATH,
+      world({
+        indexes: [
+          { ...recent, index: 'orders_old_idx', unusedSince: long },
+          { ...unique, unusedSince: long },
+          recent,
+        ],
+        // The server counts them all, also those the list leaves out.
+        unusedIndexes: { afterDays: 28, count: 70, bytes: 6 * 1024 ** 2 },
+      }),
+    )
+    await screen.findByText('orders_old_idx')
+    const [old, enforcing, fresh] = indexRows()
+    expect(old).toContain(`Nobody read it since ${long}`)
+    expect(enforcing).toContain('but it enforces a rule')
+    expect(fresh).toContain('Not read since')
+    expect(figures()).toHaveTextContent('Indexes nobody read for 28 days70They take 6.0 MiB')
     expect(screen.getByText(/a standby may read an index/)).toBeInTheDocument()
   })
 
-  it('does not judge an index after one day', async () => {
+  it('does not say "read" when the counter just began', async () => {
     const [first] = storageHistory().indexes
     if (first === undefined) throw new Error('fixture')
-    mountWave9(PATH, world({ indexes: [{ ...first, firstDay: first.lastDay, unusedSince: null }] }))
-    expect(await screen.findByText('One day measured, not known yet')).toBeInTheDocument()
+    mountWave9(
+      PATH,
+      world({
+        indexes: [
+          { ...first, use: 'not_known', unusedSince: null },
+          { ...first, index: 'orders_busy_idx', use: 'read', unusedSince: null },
+        ],
+      }),
+    )
+    await screen.findByText('orders_busy_idx')
+    const [began, busy] = indexRows()
+    expect(began).toContain('Counting just began, not known yet')
+    expect(busy).toContain('Read on the last measured day')
   })
 
   it('does not call a dropped index unused', async () => {
@@ -76,8 +103,7 @@ describe('the growth page', () => {
       }),
     )
     expect(await screen.findAllByText(/^Last measured on .*dropped/)).toHaveLength(2)
-    expect(figures()).toHaveTextContent('Indexes nobody read0')
-    expect(screen.queryByText(/Nobody read it since/)).toBeNull()
+    expect(screen.queryByText(/read it since|Not read since/)).toBeNull()
   })
 
   it('says when nothing is measured yet, and what a cut list leaves out', async () => {

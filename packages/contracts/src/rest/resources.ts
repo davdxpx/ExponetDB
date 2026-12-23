@@ -2216,7 +2216,7 @@ export const ActivityHistorySchema = z
 export const STORAGE_HISTORY_RANGES = ['30d', '90d', '1y'] as const
 const COUNTED = HISTORY_COUNT.meta({
   description:
-    'Counted between the measured days with the same start of the statistics; null when there is no such pair.',
+    'Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair.',
 })
 
 /** Growth of a database, its tables and its indexes (performance.md §7.2). REST only. */
@@ -2272,15 +2272,27 @@ export const StorageHistorySchema = z
           lastDay: HISTORY_DAY,
           firstBytes: z.int().min(0),
           sizeBytes: z.int().min(0),
+          use: z.enum(['read', 'unread', 'not_known']).meta({
+            description:
+              'read: scanned since the measured day before the last; unread: see unusedSince; not_known: nothing to compare with, because the index is new, was created again, or its counter began again. Scans on a standby are not counted here.',
+          }),
           unusedSince: HISTORY_DAY.nullable().meta({
             description:
-              'The first measured day since which the scan counter of this server did not rise; null when it rose on the last measured day or there is only one. Scans on a standby are not counted here.',
+              'The first measured day since which the scan counter of this server did not move, without a break until the last one; null unless `use` is unread.',
           }),
         }),
       )
       .max(50)
-      .meta({ description: 'Unused ones that enforce nothing first, then by size.' }),
+      .meta({
+        description: 'Those of `unusedIndexes` first, then by size; those no longer measured last.',
+      }),
     indexesTruncated: z.boolean(),
+    unusedIndexes: z
+      .object({ afterDays: z.int().min(1), count: z.int().min(0), bytes: z.int().min(0) })
+      .meta({
+        description:
+          'All indexes that nobody read for `afterDays` days, enforce nothing and were still measured on the last day, also those the list leaves out.',
+      }),
     measuredTruncated: z.boolean().meta({
       description: 'The target has more tables or indexes than the 200 and 400 that are measured.',
     }),

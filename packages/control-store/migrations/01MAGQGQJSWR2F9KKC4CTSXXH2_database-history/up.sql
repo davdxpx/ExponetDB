@@ -68,6 +68,8 @@ CREATE TABLE observation.relation_daily (
   sample_id         text        NOT NULL CHECK (sample_id ~ '^smp_[0-7][0-9A-HJKMNP-TV-Z]{25}$'),
   sampled_at        timestamptz NOT NULL,
   stats_since       timestamptz,
+  -- the relation behind the name: one that was dropped and created again counts from zero
+  relation_oid      oid         NOT NULL,
   size_bytes        bigint      NOT NULL CHECK (size_bytes >= 0),
   index_bytes       bigint      CHECK (index_bytes >= 0),
   -- an index that enforces a rule (unique, primary key, exclusion): never unused
@@ -122,17 +124,18 @@ BEGIN
   END LOOP;
   FOR i IN 0 .. 1 LOOP
     start := (date_trunc('month', today) + make_interval(months => i))::date;
-    name := format('relation_daily_m%s', to_char(start, 'YYYYMM'));
-    IF to_regclass(format('observation.%I', name)) IS NULL THEN
-      EXECUTE format('CREATE TABLE observation.%I PARTITION OF observation.relation_daily FOR VALUES FROM (%L) TO (%L)',
-                     name, start, (start + interval '1 month')::date);
-      EXECUTE format('REVOKE ALL ON observation.%I FROM PUBLIC', name);
-      created := created + 1;
-    END IF;
+    -- storage_samples before relation_daily, as every read and write of them does
     name := format('storage_samples_m%s', to_char(start, 'YYYYMM'));
     IF to_regclass(format('observation.%I', name)) IS NULL THEN
       EXECUTE format('CREATE TABLE observation.%I PARTITION OF observation.storage_samples FOR VALUES FROM (%L) TO (%L)',
                      name, start::timestamptz, (start + interval '1 month')::timestamptz);
+      EXECUTE format('REVOKE ALL ON observation.%I FROM PUBLIC', name);
+      created := created + 1;
+    END IF;
+    name := format('relation_daily_m%s', to_char(start, 'YYYYMM'));
+    IF to_regclass(format('observation.%I', name)) IS NULL THEN
+      EXECUTE format('CREATE TABLE observation.%I PARTITION OF observation.relation_daily FOR VALUES FROM (%L) TO (%L)',
+                     name, start, (start + interval '1 month')::date);
       EXECUTE format('REVOKE ALL ON observation.%I FROM PUBLIC', name);
       created := created + 1;
     END IF;
@@ -164,7 +167,8 @@ BEGIN
      WHERE (i.inhparent = 'observation.activity_samples'::regclass AND c.relname ~ '^activity_samples_d[0-9]{8}$')
         OR (i.inhparent = 'observation.relation_daily'::regclass AND c.relname ~ '^relation_daily_m[0-9]{6}$')
         OR (i.inhparent = 'observation.storage_samples'::regclass AND c.relname ~ '^storage_samples_m[0-9]{6}$')
-     ORDER BY c.relname
+     -- relation_daily last, as every read and write takes them
+     ORDER BY c.relname LIKE 'relation%', c.relname
   LOOP
     IF part.relname LIKE 'activity%' THEN
       bound := to_date(right(part.relname, 8), 'YYYYMMDD') + 1;

@@ -255,7 +255,7 @@ export const performanceMessages = {
   'wave9.growth.notKnown': 'Not known',
   'wave9.growth.figure.size': 'Size of the database',
   'wave9.growth.figure.change': 'Change',
-  'wave9.growth.figure.unused': 'Indexes nobody read',
+  'wave9.growth.figure.unused': 'Indexes nobody read for {days} days',
   'wave9.growth.figure.unusedSize': 'They take {size}',
   'wave9.growth.chart.size': 'Size of the database',
   'wave9.growth.tables': 'Tables that changed most',
@@ -270,10 +270,11 @@ export const performanceMessages = {
   'wave9.growth.column.use': 'Use',
   'wave9.growth.indexes': 'Indexes by use',
   'wave9.growth.indexes.note':
-    'Counted on this server only: a standby may read an index that nobody reads here. A restart starts the count again.',
-  'wave9.growth.indexes.truncated': 'Only 50 indexes are listed, the unused ones first.',
+    'Counted on this server only: a standby may read an index that nobody reads here. The count starts again after a crash, a reset or when the index is created again.',
+  'wave9.growth.indexes.truncated': 'Only 50 indexes are listed, those nobody read for long first.',
   'wave9.growth.use.read': 'Read on the last measured day',
-  'wave9.growth.use.oneDay': 'One day measured, not known yet',
+  'wave9.growth.use.notKnown': 'Counting just began, not known yet',
+  'wave9.growth.use.unread': 'Not read since {day}',
   'wave9.growth.use.unused': 'Nobody read it since {day}',
   'wave9.growth.use.enforces': 'Not read since {day}, but it enforces a rule',
   'wave9.growth.measuredTruncated':
@@ -281,7 +282,7 @@ export const performanceMessages = {
   'wave9.growth.unknown.title': 'No history of this table',
   'wave9.growth.unknown.body':
     'It was not measured in this range: it does not exist, is new, or is not among the 200 largest tables.',
-  'wave9.growth.gap.counter': 'Not known: the first measured day, or the statistics started again',
+  'wave9.growth.gap.counter': 'Not known: the first measured day, or counting started again',
   'wave9.growth.chart.table': 'Size of the table and its indexes',
   'wave9.growth.chart.rows': 'Rows',
   'wave9.growth.chart.rows.note':

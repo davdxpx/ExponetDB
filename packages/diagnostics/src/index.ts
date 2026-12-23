@@ -229,6 +229,7 @@ export {
 } from './history/activity.ts'
 export {
   ACTIVITY_SAMPLE_INTERVAL_SECONDS,
+  ensureHistoryPartitions,
   type HistoryDeps,
   maintainHistoryPartitions,
   STORAGE_SAMPLE_INTERVAL_SECONDS,

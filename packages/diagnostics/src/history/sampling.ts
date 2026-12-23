@@ -1,5 +1,5 @@
 import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
-import type { TargetSession } from '@exponetdb/postgres'
+import { sql, type TargetSession } from '@exponetdb/postgres'
 import type { TargetRecord } from '@exponetdb/registry'
 import type { ActivityHistory } from '../contract-types.ts'
 import { failureCodeOf } from '../errors.ts'
@@ -54,7 +54,7 @@ export async function attempt<T>(
 }
 
 /**
- * The reads of a history run in one transaction, so its parts agree, and without JIT: over a
+ * The reads of a history run on one snapshot, so its parts agree, and without JIT: over a
  * quarter of daily partitions PostgreSQL compiled a thousand small functions for one answer
  * (measured 2026-12-23: 6 s with it, under 1 s without).
  */
@@ -63,10 +63,14 @@ export function historyRead<T>(
   name: string,
   read: (tx: Tx) => Promise<T>,
 ): Promise<T> {
-  return store.transaction(name, async (tx) => {
-    await tx.query('observation.history.no_jit', "SELECT set_config('jit', 'off', true)")
-    return read(tx)
-  })
+  return store.transaction(
+    name,
+    async (tx) => {
+      await tx.query('observation.history.no_jit', "SELECT set_config('jit', 'off', true)")
+      return read(tx)
+    },
+    { isolation: 'repeatable read', readOnly: true },
+  )
 }
 
 type Sampling = ActivityHistory['sampling']
@@ -117,21 +121,39 @@ export async function samplingOf(
   }
 }
 
-/** Partitions ahead and expired ones dropped (data-retention.md §2: activity 90 days, storage 400). */
+/**
+ * When the counters of the current database began: its last reset, or a crash of the server.
+ * PostgreSQL empties every counter after a crash and writes no reset for a database, but it does
+ * for `pg_stat_bgwriter`; a clean restart keeps both (tried on PostgreSQL 16, 17 and 18).
+ */
+export const COUNTING_SINCE = sql`greatest(
+  (SELECT d.stats_reset FROM pg_catalog.pg_stat_database d WHERE d.datname = pg_catalog.current_database()),
+  (SELECT b.stats_reset FROM pg_catalog.pg_stat_bgwriter b))`
+
+/** The partitions a sample needs; every round makes sure of them, also after a long pause. */
+export async function ensureHistoryPartitions(worker: Queryable): Promise<number> {
+  const created = await worker.query(
+    'observation.history.partitions.ensure',
+    'SELECT observation.ensure_history_partitions() AS n',
+  )
+  return created.rows[0]?.int('n') ?? 0
+}
+
+/**
+ * Partitions ahead and expired ones dropped (data-retention.md §2: activity 90 days, storage 400).
+ * A task of its own: a drop waits for every reader of the table, and no sample waits for that.
+ */
 export async function maintainHistoryPartitions(
   worker: Queryable,
   retention: { readonly activityDays?: number; readonly storageDays?: number } = {},
 ): Promise<{ readonly created: number; readonly dropped: number }> {
   const activity = Math.min(400, Math.max(7, Math.trunc(retention.activityDays ?? 90)))
   const storage = Math.min(800, Math.max(90, Math.trunc(retention.storageDays ?? 400)))
-  const created = await worker.query(
-    'observation.history.partitions.ensure',
-    'SELECT observation.ensure_history_partitions() AS n',
-  )
+  const created = await ensureHistoryPartitions(worker)
   const dropped = await worker.query(
     'observation.history.partitions.drop',
     'SELECT observation.drop_expired_history_partitions($1, $2) AS n',
     [activity, storage],
   )
-  return { created: created.rows[0]?.int('n') ?? 0, dropped: dropped.rows[0]?.int('n') ?? 0 }
+  return { created, dropped: dropped.rows[0]?.int('n') ?? 0 }
 }

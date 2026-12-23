@@ -3,8 +3,10 @@ import type { TargetRecord } from '@exponetdb/registry'
 import { runAsSuperuser, serverFor, withSuperuser } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Harness } from '../../registry/test/harness.ts'
+import { historyRead } from '../src/history/sampling.ts'
 import {
   activityHistory,
+  ensureHistoryPartitions,
   maintainHistoryPartitions,
   sampleActivity,
   sampleStorage,
@@ -315,6 +317,7 @@ describe('the history of written samples', () => {
     readonly vacuums?: number
     readonly enforces?: boolean
     readonly generation?: number
+    readonly oid?: number
   }
   async function wroteDay(ms: number, relations: readonly Relation[]): Promise<void> {
     await monthPartitions(ms)
@@ -337,8 +340,8 @@ describe('the history of written samples', () => {
         await c.query(
           `INSERT INTO observation.relation_daily
              (target_id, generation, day, kind, schema_name, table_name, index_name, sample_id, sampled_at, stats_since,
-              size_bytes, index_bytes, enforces, scans, sequential_scans, live_rows, dead_rows, vacuums, autovacuums, autoanalyzes)
-           VALUES ($1, $2, $3, $4, 'public', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14, $15, $15, $15)`,
+              relation_oid, size_bytes, index_bytes, enforces, scans, sequential_scans, live_rows, dead_rows, vacuums, autovacuums, autoanalyzes)
+           VALUES ($1, $2, $3, $4, 'public', $5, $6, $7, $8, $9, $16, $10, $11, $12, $13, $14, $14, $14, $15, $15, $15)`,
           [
             target.targetId,
             r.generation ?? target.generation,
@@ -355,6 +358,7 @@ describe('the history of written samples', () => {
             r.scans,
             table ? 0 : null,
             table ? (r.vacuums ?? 0) : null,
+            r.oid ?? 1,
           ],
         )
       }
@@ -390,11 +394,12 @@ describe('the history of written samples', () => {
       // 3 to 5 and 5 to 5 before the reset, 1 to 4 after it; nothing across it.
       vacuums: 5,
     })
-    // Unused since the statistics began again, not since the week before.
+    // Unread since the statistics began again, not since the week before; two days are not unused.
     expect(history.indexes).toMatchObject([
-      { index: 'orders_used', unusedSince: dayOf(noon(2)), enforces: false },
       { index: 'orders_pkey', enforces: true },
+      { index: 'orders_used', use: 'unread', unusedSince: dayOf(noon(2)), enforces: false },
     ])
+    expect(history.unusedIndexes).toEqual({ afterDays: 28, count: 0, bytes: 0 })
     const table = await tableHistory(
       h.serve,
       target,
@@ -408,6 +413,69 @@ describe('the history of written samples', () => {
     await expect(
       tableHistory(h.serve, target, { schema: 'public', table: 'gone' }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  })
+
+  it('never calls an index unused that was read, was created again or is gone', async () => {
+    const since = iso(TODAY - 200 * DAY)
+    const crash = iso(TODAY - 12 * 3600_000)
+    const noon = (daysAgo: number) => TODAY - daysAgo * DAY + 2000
+    // `again` was read and then created again; `crashed` lost its count with the server.
+    for (const [ago, scans, oid] of [
+      [80, 0, 7],
+      [60, 20, 7],
+      [40, 0, 8],
+      [30, 0, 8],
+      [0, 0, 8],
+    ] as const) {
+      const table = 'busy'
+      await wroteDay(noon(ago), [
+        { table, size: 1, scans: 0, since, vacuums: 1 },
+        { table, index: 'again', size: 40, scans, since, oid },
+        { table, index: 'silent_swap', size: 30, scans: 0, since, oid: ago > 20 ? 1 : 2 },
+        { table, index: 'never', size: 20, scans: 0, since },
+        { table, index: 'rule', size: 90, scans: 0, since, enforces: true },
+        { table, index: 'read', size: 10, scans: 100 - ago, since },
+        { table, index: 'crashed', size: 5, scans: 0, since: ago === 0 ? crash : since },
+        ...(ago > 35 ? [{ table, index: 'gone', size: 500, scans: 0, since }] : []),
+      ])
+    }
+    const history = await storageHistory(h.serve, target, { range: '90d' }, TODAY + 3600_000)
+    const busy = history.indexes.filter((i) => i.table === 'busy')
+    expect(busy.map((i) => [i.index, i.use, i.unusedSince])).toEqual([
+      ['again', 'unread', dayOf(noon(40))],
+      ['never', 'unread', dayOf(noon(80))],
+      ['rule', 'unread', dayOf(noon(80))],
+      ['silent_swap', 'not_known', null],
+      ['read', 'read', null],
+      ['crashed', 'not_known', null],
+      ['gone', 'unread', dayOf(noon(80))],
+    ])
+    // Not the one that enforces a rule, not the one that is gone.
+    expect(history.unusedIndexes).toEqual({ afterDays: 28, count: 2, bytes: 60 })
+  })
+
+  it('reads one snapshot, and goes on sampling while a reader holds back a drop', async () => {
+    const old = TODAY - 95 * DAY
+    await wroteActivity(old, { connections: 1 })
+    await h.db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SELECT count(*) FROM observation.activity_samples')
+      try {
+        expect(await ensureHistoryPartitions(h.worker)).toBe(0)
+        await expect(maintainHistoryPartitions(h.worker)).rejects.toMatchObject({
+          code: 'control_store_timeout',
+        })
+      } finally {
+        await c.query('ROLLBACK')
+      }
+    })
+    expect(await maintainHistoryPartitions(h.worker)).toEqual({ created: 0, dropped: 1 })
+    const isolation = await historyRead(h.serve, 'test.history.isolation', async (tx) =>
+      (await tx.query('test.isolation', 'SHOW transaction_isolation')).rows[0]?.text(
+        'transaction_isolation',
+      ),
+    )
+    expect(isolation).toBe('repeatable read')
   })
 
   it('keeps partitions ahead and drops only the expired ones', async () => {

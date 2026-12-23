@@ -4190,6 +4190,7 @@ export type StorageHistory = {
     readonly sizeBytes: number
     readonly table: string
     readonly unusedSince: string | null
+    readonly use: "read" | "unread" | "not_known"
   }>
   readonly indexesTruncated: boolean
   readonly measuredTruncated: boolean
@@ -4222,6 +4223,11 @@ export type StorageHistory = {
   }>
   readonly tablesTruncated: boolean
   readonly targetId: string
+  readonly unusedIndexes: {
+    readonly afterDays: number
+    readonly bytes: number
+    readonly count: number
+  }
   readonly window: {
     readonly from: string
     readonly to: string

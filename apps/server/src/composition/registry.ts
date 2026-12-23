@@ -8,6 +8,7 @@ import {
 import type { ControlStore } from '@exponetdb/control-store'
 import {
   dueDriftTargets,
+  ensureHistoryPartitions,
   maintainHistoryPartitions,
   maintainSamplePartitions,
   maintainStatementPartitions,
@@ -223,8 +224,10 @@ export interface ObservationTasks {
   statementPartitions(): Promise<string | undefined>
   /** One activity sample (connections, locks) of every active, suspended or observed target (performance.md §7). */
   sampleActivity(): Promise<string | undefined>
-  /** One storage sample (tables, indexes) of the same targets; both keep the partitions in order first. */
+  /** One storage sample (tables, indexes) of the same targets. */
   sampleStorage(): Promise<string | undefined>
+  /** The partitions of both histories: those ahead made, expired ones dropped. */
+  historyPartitions(): Promise<string | undefined>
   /** OD-73: the system's own catalog refresh of every cluster with an observed repository. */
   refreshBackupCatalogs(): Promise<string | undefined>
 }
@@ -340,6 +343,12 @@ export function observationTasks(
     if (failed > 0) throw new TaskFailure(failure)
     return ids.length === 0 ? 'no_targets' : undefined
   }
+  // Partitions reach two days ahead, so a round goes on when this fails: a sample that finds none
+  // fails by itself.
+  const partitionsAhead = () =>
+    ensureHistoryPartitions(rt.store).catch((error: unknown) => {
+      logger.warn('history.partitions_failed', { ...describeError(error) })
+    })
   return {
     async verifyCredentials() {
       // A credential a rotation set through the node is the rotation's to
@@ -468,16 +477,23 @@ export function observationTasks(
       )
     },
     async sampleActivity() {
-      await maintainHistoryPartitions(rt.store)
+      await partitionsAhead()
       return eachTarget('activity.sample_failed', 'activity_samples_unrecorded', (target) =>
         sampleActivity(deps, target),
       )
     },
     async sampleStorage() {
-      await maintainHistoryPartitions(rt.store)
+      await partitionsAhead()
       return eachTarget('storage.sample_failed', 'storage_samples_unrecorded', (target) =>
         sampleStorage(deps, target),
       )
+    },
+    async historyPartitions() {
+      await maintainHistoryPartitions(rt.store).catch((error: unknown) => {
+        logger.warn('history.partitions_failed', { ...describeError(error) })
+        throw new TaskFailure('history_partitions_unmaintained')
+      })
+      return undefined
     },
     async rollupStatements() {
       await rollupStatements(rt.store, 3)

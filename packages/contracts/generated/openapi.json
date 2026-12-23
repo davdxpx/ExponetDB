@@ -29545,7 +29545,7 @@
       "StorageHistory": {
         "properties": {
           "indexes": {
-            "description": "Unused ones that enforce nothing first, then by size.",
+            "description": "Those of `unusedIndexes` first, then by size; those no longer measured last.",
             "items": {
               "properties": {
                 "enforces": {
@@ -29601,7 +29601,16 @@
                       "type": "null"
                     }
                   ],
-                  "description": "The first measured day since which the scan counter of this server did not rise; null when it rose on the last measured day or there is only one. Scans on a standby are not counted here."
+                  "description": "The first measured day since which the scan counter of this server did not move, without a break until the last one; null unless `use` is unread."
+                },
+                "use": {
+                  "description": "read: scanned since the measured day before the last; unread: see unusedSince; not_known: nothing to compare with, because the index is new, was created again, or its counter began again. Scans on a standby are not counted here.",
+                  "enum": [
+                    "read",
+                    "unread",
+                    "not_known"
+                  ],
+                  "type": "string"
                 }
               },
               "required": [
@@ -29613,6 +29622,7 @@
                 "lastDay",
                 "firstBytes",
                 "sizeBytes",
+                "use",
                 "unusedSince"
               ],
               "type": "object"
@@ -29711,7 +29721,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Counted between the measured days with the same start of the statistics; null when there is no such pair."
+                  "description": "Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair."
                 },
                 "autovacuums": {
                   "anyOf": [
@@ -29724,7 +29734,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Counted between the measured days with the same start of the statistics; null when there is no such pair."
+                  "description": "Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair."
                 },
                 "deadRows": {
                   "description": "PostgreSQL's estimate.",
@@ -29759,7 +29769,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Counted between the measured days with the same start of the statistics; null when there is no such pair."
+                  "description": "Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair."
                 },
                 "lastBytes": {
                   "description": "Table and indexes on the last day.",
@@ -29808,7 +29818,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Counted between the measured days with the same start of the statistics; null when there is no such pair."
+                  "description": "Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair."
                 },
                 "sizeBytes": {
                   "maximum": 9007199254740991,
@@ -29832,7 +29842,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Counted between the measured days with the same start of the statistics; null when there is no such pair."
+                  "description": "Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair."
                 }
               },
               "required": [
@@ -29866,6 +29876,32 @@
             "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
+          "unusedIndexes": {
+            "description": "All indexes that nobody read for `afterDays` days, enforce nothing and were still measured on the last day, also those the list leaves out.",
+            "properties": {
+              "afterDays": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "bytes": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "count": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "afterDays",
+              "count",
+              "bytes"
+            ],
+            "type": "object"
+          },
           "window": {
             "properties": {
               "from": {
@@ -29895,6 +29931,7 @@
           "tablesTruncated",
           "indexes",
           "indexesTruncated",
+          "unusedIndexes",
           "measuredTruncated",
           "sampling",
           "source",
@@ -30058,7 +30095,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Counted between the measured days with the same start of the statistics; null when there is no such pair."
+                  "description": "Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair."
                 },
                 "autovacuums": {
                   "anyOf": [
@@ -30071,7 +30108,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Counted between the measured days with the same start of the statistics; null when there is no such pair."
+                  "description": "Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair."
                 },
                 "day": {
                   "description": "A UTC day.",
@@ -30113,7 +30150,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Counted between the measured days with the same start of the statistics; null when there is no such pair."
+                  "description": "Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair."
                 },
                 "lastVacuumAt": {
                   "anyOf": [
@@ -30151,7 +30188,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Counted between the measured days with the same start of the statistics; null when there is no such pair."
+                  "description": "Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair."
                 },
                 "sizeBytes": {
                   "anyOf": [
@@ -30183,7 +30220,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Counted between the measured days with the same start of the statistics; null when there is no such pair."
+                  "description": "Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair."
                 }
               },
               "required": [
@@ -56574,6 +56611,7 @@
             "schema": {
               "maxLength": 63,
               "minLength": 1,
+              "pattern": "^[^\\u0000]+$",
               "type": "string"
             }
           },
@@ -56584,6 +56622,7 @@
             "schema": {
               "maxLength": 63,
               "minLength": 1,
+              "pattern": "^[^\\u0000]+$",
               "type": "string"
             }
           },

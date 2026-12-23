@@ -54,13 +54,15 @@ const STALE_MS = 36 * 3_600_000
 const LINES = 4
 /** `12.0 GiB` in one line: the narrow axis breaks a label at a plain space. */
 const formatAxisBytes = (bytes: number) => formatBytes(bytes).replaceAll(' ', '\u00a0')
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000)
 const noon = (day: string) => `${day}T12:00:00Z`
 
 /**
  * `/t/<product>/<project>/<environment>/performance/growth`: the size of the database per day, the
  * tables that changed most, the indexes nobody reads, and with `?schema&table` one table day by
- * day (performance.md §7.2). An index that enforces a rule is never called unused, and what is
- * unused is unused on this server since a day, never "unneeded".
+ * day (performance.md §7.2). An index that enforces a rule is never called unused, one that was
+ * not read for a few days neither, and what is unused is so on this server, never "unneeded".
  */
 export function GrowthPage({
   search,
@@ -160,9 +162,7 @@ function DatabaseView({ history }: { readonly history: StorageHistory }): ReactN
   if (first === undefined || last === undefined) {
     return <SamplingProblem sampling={history.sampling} nothing />
   }
-  const unused = history.indexes.filter(
-    (i) => i.unusedSince !== null && !i.enforces && i.lastDay === last.day,
-  )
+  const unused = history.unusedIndexes
   return (
     <div className="flex flex-col gap-6">
       <Observation source={history.source} observedAt={history.observedAt} />
@@ -180,16 +180,16 @@ function DatabaseView({ history }: { readonly history: StorageHistory }): ReactN
             : changed(first.databaseBytes ?? 0, last.databaseBytes ?? 0)}
         </Figure>
         <Figure
-          label={t('wave9.growth.figure.unused')}
+          label={t('wave9.growth.figure.unused', { days: unused.afterDays })}
           note={
-            unused.length === 0
+            unused.count === 0
               ? undefined
               : t('wave9.growth.figure.unusedSize', {
-                  size: formatBytes(unused.reduce((n, i) => n + i.sizeBytes, 0)),
+                  size: formatBytes(unused.bytes),
                 })
           }
         >
-          {formatCount(unused.length)}
+          {formatCount(unused.count)}
         </Figure>
       </dl>
       <ChartBlock title={t('wave9.growth.chart.size')}>
@@ -355,13 +355,12 @@ function IndexesByUse({ history, lastDay }: ListProps): ReactNode {
                   {row.lastDay !== lastDay ? (
                     t('wave9.growth.lastSeen', { day: row.lastDay })
                   ) : row.unusedSince === null ? (
-                    t(
-                      row.firstDay === row.lastDay
-                        ? 'wave9.growth.use.oneDay'
-                        : 'wave9.growth.use.read',
-                    )
+                    t(row.use === 'read' ? 'wave9.growth.use.read' : 'wave9.growth.use.notKnown')
                   ) : row.enforces ? (
                     t('wave9.growth.use.enforces', { day: row.unusedSince })
+                  ) : daysBetween(row.unusedSince, row.lastDay) <
+                    history.unusedIndexes.afterDays ? (
+                    t('wave9.growth.use.unread', { day: row.unusedSince })
                   ) : (
                     <Badge variant="warning">
                       {t('wave9.growth.use.unused', { day: row.unusedSince })}

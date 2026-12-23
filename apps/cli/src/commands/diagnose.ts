@@ -1001,6 +1001,10 @@ export const diagnoseCommands: readonly CommandSpec[] = [
                 ? 'not measured'
                 : `${bytes(last.databaseBytes)}, ${grown(first.databaseBytes ?? 0, last.databaseBytes ?? 0)} since ${first.day}`,
             ],
+            [
+              'Indexes not read',
+              `${h.unusedIndexes.count} for ${h.unusedIndexes.afterDays} days, ${bytes(h.unusedIndexes.bytes)}`,
+            ],
             samplingRow(h.sampling, now),
             ...(h.measuredTruncated
               ? [
@@ -1018,6 +1022,7 @@ export const diagnoseCommands: readonly CommandSpec[] = [
             { title: 'TABLE', flexible: true },
             { title: 'CHANGE', align: 'right' },
             { title: 'SINCE' },
+            { title: 'UNTIL' },
             { title: 'SIZE', align: 'right' },
             { title: 'INDEXES', align: 'right' },
             { title: 'LIVE', align: 'right' },
@@ -1029,6 +1034,7 @@ export const diagnoseCommands: readonly CommandSpec[] = [
             `${t.schema}.${t.table}`,
             grown(t.firstBytes, t.lastBytes),
             t.firstDay,
+            t.lastDay === last?.day ? 'now' : t.lastDay,
             bytes(t.sizeBytes),
             bytes(t.indexBytes),
             String(t.liveRows),
@@ -1047,14 +1053,20 @@ export const diagnoseCommands: readonly CommandSpec[] = [
             { title: 'INDEX', flexible: true },
             { title: 'TABLE', flexible: true },
             { title: 'SIZE', align: 'right' },
-            { title: 'NO SCAN SINCE' },
+            { title: 'LAST SCAN' },
             { title: 'ENFORCES A RULE' },
           ],
           rows: h.indexes.map((x) => [
             x.index,
             `${x.schema}.${x.table}`,
             bytes(x.sizeBytes),
-            dash(x.unusedSince),
+            x.lastDay !== last?.day
+              ? `last measured ${x.lastDay}`
+              : x.unusedSince !== null
+                ? `none since ${x.unusedSince}`
+                : x.use === 'read'
+                  ? 'on the last measured day'
+                  : 'not known yet',
             x.enforces ? 'yes' : 'no',
           ]),
           empty: 'No index was measured.',

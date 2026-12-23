@@ -1340,10 +1340,24 @@ describe('diagnostics', () => {
             lastDay: '2026-12-23',
             firstBytes: 8192,
             sizeBytes: 8192,
+            use: 'unread',
+            unusedSince: '2026-12-21',
+          },
+          {
+            schema: 'public',
+            table: 'orders',
+            index: 'orders_dropped_idx',
+            enforces: false,
+            firstDay: '2026-12-21',
+            lastDay: '2026-12-22',
+            firstBytes: 8192,
+            sizeBytes: 8192,
+            use: 'unread',
             unusedSince: '2026-12-21',
           },
         ],
         indexesTruncated: false,
+        unusedIndexes: { afterDays: 28, count: 3, bytes: 24576 },
         measuredTruncated: true,
         sampling,
         source: 'sampled',
@@ -1352,7 +1366,15 @@ describe('diagnostics', () => {
     )
     const out = await cli(['diagnose', 'storage-history', TGT])
     expect(out.code, out.stderr).toBe(0)
-    for (const text of ['2 of 3', '+2.0 MiB since 2026-12-21', 'orders_old_idx', 'largest 200']) {
+    for (const text of [
+      '2 of 3',
+      '+2.0 MiB since 2026-12-21',
+      'orders_old_idx',
+      'none since 2026-12-21',
+      'last measured 2026-12-22',
+      '3 for 28 days',
+      'largest 200',
+    ]) {
       expect(out.stdout).toContain(text)
     }
     const none = {

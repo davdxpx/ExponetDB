@@ -11,7 +11,14 @@ import { brand, type TargetRecord } from '@exponetdb/registry'
 import type { StorageHistory, TableHistory } from '../contract-types.ts'
 import { DiagnosticsError } from '../errors.ts'
 import { arrayParam, isoOf, usText } from '../live.ts'
-import { type Attempt, attempt, type HistoryDeps, historyRead, samplingOf } from './sampling.ts'
+import {
+  type Attempt,
+  attempt,
+  COUNTING_SINCE,
+  type HistoryDeps,
+  historyRead,
+  samplingOf,
+} from './sampling.ts'
 
 /**
  * Growth over time ([performance.md §7.2](../../../../exponetdb-docs/10-observability/performance.md#72-growth-of-tables-and-indexes)).
@@ -58,17 +65,16 @@ const INDEXES = sql`WITH chosen AS (
    ORDER BY c.relpages DESC, i.indexrelid
    LIMIT $2
 )
-SELECT ch.indrelid::text AS table_oid, ch.name, ch.enforces,
+SELECT ch.indrelid::text AS table_oid, ch.indexrelid::text AS oid, ch.name, ch.enforces,
        pg_catalog.pg_relation_size(ch.indexrelid)::text AS size_bytes,
        coalesce(s.idx_scan, 0)::text AS scans
   FROM chosen ch LEFT JOIN pg_catalog.pg_stat_all_indexes s ON s.indexrelid = ch.indexrelid`
 
 const DATABASE = sql`SELECT pg_catalog.pg_database_size(pg_catalog.current_database())::text AS bytes,
-       ${US(sql`coalesce((SELECT d.stats_reset FROM pg_catalog.pg_stat_database d
-                           WHERE d.datname = pg_catalog.current_database()),
-                          pg_catalog.pg_postmaster_start_time())`)} AS stats_since`
+       ${US(COUNTING_SINCE)} AS stats_since`
 
 interface Measured {
+  readonly oid: string
   readonly kind: 'table' | 'index'
   readonly schema: string
   readonly table: string
@@ -112,6 +118,7 @@ export async function readStorageSample(session: TargetSession): Promise<Storage
       : await session.query(INDEXES, [arrayParam([...byOid.keys()]), STORAGE_INDEXES_MAX + 1])
   const relations: Measured[] = chosen.map((r) => ({
     kind: 'table',
+    oid: r.text('oid'),
     schema: r.text('schema'),
     table: r.text('name'),
     index: '',
@@ -132,6 +139,7 @@ export async function readStorageSample(session: TargetSession): Promise<Storage
     if (of === undefined || r.isNull('size_bytes')) continue
     relations.push({
       kind: 'index',
+      oid: r.text('oid'),
       schema: of.text('schema'),
       table: of.text('name'),
       index: r.text('name'),
@@ -196,17 +204,17 @@ async function record(tx: Tx, target: TargetRecord, read: Attempt<StorageRead>):
     'observation.storage.relations_upsert',
     `INSERT INTO observation.relation_daily AS d
        (target_id, generation, day, kind, schema_name, table_name, index_name, sample_id, sampled_at, stats_since,
-        size_bytes, index_bytes, enforces, scans, sequential_scans, live_rows, dead_rows, vacuums, autovacuums,
+        relation_oid, size_bytes, index_bytes, enforces, scans, sequential_scans, live_rows, dead_rows, vacuums, autovacuums,
         autoanalyzes, last_vacuum_at)
      SELECT $1, $2, ($4::timestamptz AT TIME ZONE 'UTC')::date, r.kind, r.schema, r."table", r."index", $3,
-            $4::timestamptz, $5::timestamptz, r.size, r."indexBytes", r.enforces, r.scans, r."sequentialScans",
+            $4::timestamptz, $5::timestamptz, r.oid, r.size, r."indexBytes", r.enforces, r.scans, r."sequentialScans",
             r.live, r.dead, r.vacuums, r.autovacuums, r.autoanalyzes, r."lastVacuum"
-       FROM jsonb_to_recordset($6::jsonb) AS r(kind text, schema text, "table" text, "index" text, size bigint,
+       FROM jsonb_to_recordset($6::jsonb) AS r(kind text, oid oid, schema text, "table" text, "index" text, size bigint,
               "indexBytes" bigint, enforces boolean, scans bigint, "sequentialScans" bigint, live bigint,
               dead bigint, vacuums bigint, autovacuums bigint, autoanalyzes bigint, "lastVacuum" timestamptz)
      ON CONFLICT (target_id, generation, day, schema_name, table_name, index_name) DO UPDATE SET
        kind = excluded.kind, sample_id = excluded.sample_id, sampled_at = excluded.sampled_at,
-       stats_since = excluded.stats_since, size_bytes = excluded.size_bytes, index_bytes = excluded.index_bytes,
+       stats_since = excluded.stats_since, relation_oid = excluded.relation_oid, size_bytes = excluded.size_bytes, index_bytes = excluded.index_bytes,
        enforces = excluded.enforces, scans = excluded.scans, sequential_scans = excluded.sequential_scans,
        live_rows = excluded.live_rows, dead_rows = excluded.dead_rows, vacuums = excluded.vacuums,
        autovacuums = excluded.autovacuums, autoanalyzes = excluded.autoanalyzes,
@@ -229,6 +237,8 @@ export const STORAGE_RANGES = { '30d': 30, '90d': 90, '1y': 365 } as const
 export type StorageRange = keyof typeof STORAGE_RANGES
 export const STORAGE_LIST_MAX = 50
 const TABLE_INDEXES_MAX = 30
+/** Days without a scan before an index counts as unused: a report may run once a month. */
+export const UNUSED_AFTER_DAYS = 28
 const DAY_MS = 86_400_000
 
 const num = (r: Row, column: string): number =>
@@ -248,15 +258,16 @@ function daysOf(range: StorageRange, nowMs: number): string[] {
   return Array.from({ length: count }, (_, i) => day(today - (count - 1 - i) * DAY_MS))
 }
 
-/** The sum of a counter's differences between days that follow each other with the same start. */
+/** The sum of a counter's differences between days that follow each other, of one relation and one start. */
 const counted = (column: string) =>
   `sum(${column} - ${column}_before) FILTER (
-     WHERE had_before AND since_before IS NOT DISTINCT FROM stats_since AND ${column} >= ${column}_before)::text`
+     WHERE had_before AND oid_before = relation_oid AND since_before IS NOT DISTINCT FROM stats_since AND ${column} >= ${column}_before)::text`
 
 const before = (columns: readonly string[]) =>
-  `lag(true, 1, false) OVER w AS had_before, lag(stats_since) OVER w AS since_before, ${columns
-    .map((c) => `lag(${c}) OVER w AS ${c}_before`)
-    .join(', ')}`
+  `lag(true, 1, false) OVER w AS had_before, lag(stats_since) OVER w AS since_before,
+   lag(relation_oid) OVER w AS oid_before, ${columns
+     .map((c) => `lag(${c}) OVER w AS ${c}_before`)
+     .join(', ')}`
 
 /**
  * `GET /targets/{id}/storage-history`: the size of the database per day, the tables that changed
@@ -331,7 +342,7 @@ async function readStorageHistory(
             ${counted('autoanalyzes')} AS autoanalyzes,
             ${counted('sequential_scans')} AS sequential_scans, ${counted('scans')} AS scans
        FROM d GROUP BY schema_name, table_name, first_day, last_day, first_bytes, last_bytes
-      ORDER BY abs(last_bytes - first_bytes) DESC, last_bytes DESC, schema_name, table_name`,
+      ORDER BY abs(d.last_bytes - d.first_bytes) DESC, d.last_bytes DESC, schema_name, table_name`,
     params,
   )
   const indexes = await q.query(
@@ -344,21 +355,37 @@ async function readStorageHistory(
      ), j AS (
        SELECT l.schema_name, l.table_name, l.index_name, l.day AS last_day, l.enforces, l.size_bytes,
               min(r.day) AS first_day, (array_agg(r.size_bytes ORDER BY r.day))[1] AS first_bytes,
-              -- the counter only rises while it counts from the same start, so equal is unchanged
-              min(r.day) FILTER (WHERE r.scans = l.scans AND r.stats_since IS NOT DISTINCT FROM l.stats_since) AS quiet_since
+              array_agg(r.day ORDER BY r.day) AS days,
+              -- the last day on which the counter stood elsewhere, counted another index of that
+              -- name or began at another time; only what follows it without a break is unread
+              max(r.day) FILTER (WHERE r.scans <> l.scans OR r.relation_oid <> l.relation_oid
+                                    OR r.stats_since IS DISTINCT FROM l.stats_since) AS differs,
+              (array_agg(r.relation_oid = l.relation_oid AND r.stats_since IS NOT DISTINCT FROM l.stats_since
+                         ORDER BY r.day DESC))[2] AS comparable
          FROM last l JOIN observation.relation_daily r
            ON r.target_id = $1 AND r.generation = $2 AND r.schema_name = l.schema_name AND r.table_name = l.table_name
           AND r.index_name = l.index_name AND r.day BETWEEN $3::date AND l.day
         GROUP BY l.schema_name, l.table_name, l.index_name, l.day, l.enforces, l.size_bytes
+     ), q AS (
+       SELECT j.*, (SELECT min(d) FROM unnest(days) AS d WHERE differs IS NULL OR d > differs) AS quiet_since
+         FROM j
+     ), u AS (
+       SELECT q.*, last_day = $5::date AS current,
+              last_day = $5::date AND NOT enforces AND last_day - quiet_since >= $6::int AS unused
+         FROM q
      )
      SELECT schema_name, table_name, index_name, enforces, first_day::text AS first_day, last_day::text AS last_day,
             first_bytes::text AS first_bytes, size_bytes::text AS size_bytes,
-            CASE WHEN quiet_since < last_day THEN quiet_since::text END AS unused_since
-       FROM j
+            CASE WHEN quiet_since < last_day THEN 'unread' WHEN comparable THEN 'read' ELSE 'not_known' END AS use,
+            CASE WHEN quiet_since < last_day THEN quiet_since::text END AS unused_since,
+            (count(*) FILTER (WHERE unused) OVER ())::text AS unused_count,
+            coalesce(sum(size_bytes) FILTER (WHERE unused) OVER (), 0)::text AS unused_bytes
+       FROM u
+      -- by the number: the bare name would be the text above
       -- an index that is no longer measured (dropped, most likely) takes no place from those that are
-      ORDER BY (last_day = max(last_day) OVER ()) DESC, (quiet_since < last_day AND NOT enforces) DESC, size_bytes DESC, schema_name, table_name, index_name
+      ORDER BY current DESC, unused DESC, u.size_bytes DESC, schema_name, table_name, index_name
       LIMIT ${STORAGE_LIST_MAX + 1}`,
-    params,
+    [...params, sizes.rows.at(-1)?.text('day') ?? to, UNUSED_AFTER_DAYS],
   )
   const known = new Map(sizes.rows.map((r) => [r.text('day'), num(r, 'bytes')]))
   const sampling = await samplingOf(q, 'storage_samples', target, nowMs)
@@ -398,8 +425,14 @@ async function readStorageHistory(
       lastDay: r.text('last_day'),
       firstBytes: num(r, 'first_bytes'),
       sizeBytes: num(r, 'size_bytes'),
+      use: r.text('use') as StorageHistory['indexes'][number]['use'],
       unusedSince: r.textOrNull('unused_since'),
     })),
+    unusedIndexes: {
+      afterDays: UNUSED_AFTER_DAYS,
+      count: indexes.rows[0] === undefined ? 0 : num(indexes.rows[0], 'unused_count'),
+      bytes: indexes.rows[0] === undefined ? 0 : num(indexes.rows[0], 'unused_bytes'),
+    },
     indexesTruncated: indexes.rows.length > STORAGE_LIST_MAX,
     // The last measured day says whether tables or indexes are left out of the measurement.
     measuredTruncated: sizes.rows.at(-1)?.bool('truncated') ?? false,
@@ -456,7 +489,7 @@ async function readTableHistory(
               .map(
                 (
                   c,
-                ) => `CASE WHEN had_before AND since_before IS NOT DISTINCT FROM stats_since AND ${c} >= ${c}_before
+                ) => `CASE WHEN had_before AND oid_before = relation_oid AND since_before IS NOT DISTINCT FROM stats_since AND ${c} >= ${c}_before
                   THEN (${c} - ${c}_before)::text END AS ${c}`,
               )
               .join(', ')}
