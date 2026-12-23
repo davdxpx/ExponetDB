@@ -183,7 +183,7 @@ cancels one by the `queryId` the agent chose. Every read is audited as
 | `plan_apply` | depends on plan kind and tier: `migrations.apply:nonprod` / `migrations.apply:prod` for the plans of `migration_plan` and `migration_rollback_plan`, the only plans an MCP client creates (a plan is bound to its creator and client; no node plans, OD-29: the engine refuses an MCP client every node kind, SEC-02) | D, I | `planId` | operation handle: state (`queued`, `awaiting_approval` + `approvalUrl`, …) | `POST /plans/{id}/apply` | 7, served |
 | `plan_withdraw` | the identity and client that created the plan, with the plan kind's permission | I | `planId` | withdrawn plan | `POST /plans/{id}/withdraw` | 7, served |
 | `operation_get` | read scope of the kind | RO | `operationId` | state, per-step outcomes (apply/verification), per-migration outcomes (with the L0 `gate` of a migration the pre-commit gate rolled back), events | `GET /operations/{id}` | 7, served |
-| `operation_list` | read scope | RO | filters: target, kind, state, actor (`self` or `any`; absent = any, as REST) | the operations this grant can see, each decided by the engine; items carry no per-migration detail (`migrations`, `verifications`; `operation_get` has it, UXT-5 F16) | `GET /operations` | 7, served |
+| `operation_list` | read scope | RO | filters: target, kind, state, actor (`self` or `any`; absent = any, as REST) | the operations this grant can see, each decided by the engine; items name their migrations and how each ended, without gates, next steps and verifications (`operation_get` has them, UXT-5 F16) | `GET /operations` | 7, served |
 | `operation_cancel` | the identity that applied the plan, through the same client kind and the same registered client (another client of the same person is `PLAN_BINDING_ACTOR`), with the plan kind's apply permission (as REST) | I | `operationId` | canceled operation, or the refusal for one that started | `POST /operations/{id}/cancel` | 7, served |
 
 `plan_apply` is idempotent with respect to `planId`. It never accepts parameters
@@ -350,6 +350,16 @@ shortened so the served list keeps headroom under its bound (208 484 of
 220 000 characters; the Wave 7 subset 147 825, under its old 150 000); the
 tools whose definitions changed were re-versioned.
 
+**[DECIDED]** The first lines of a result (`server-lines.ts`) say what the call
+found and what comes next, before the JSON: the failed statement and its
+condition of an operation, the lock, the lint rules and the end of a plan, the
+session at the start of a lock wait, a migration that stopped part-way, and
+what an empty list means (a snapshot, no repository registered, nothing
+stored). They hold only server facts (ids, states, codes, rule ids, counts,
+fixed text), never a name, a message or a value from a bundle, a database or a
+client, and they are not part of the tool definitions: a change needs no new
+`toolVersion`.
+
 **[DECIDED]** (maturation AGT, REV-AGT round 2 P3-2 and P3-3, 2026-12-06) The
 remaining hints, stated as rules:
 
@@ -377,8 +387,10 @@ such a tool `recordsHistory` and the annotation test reads
 targets, the same text for a hidden and an unknown target (F4). The actor of
 a plan and an operation carries `agent` (true unless a person acted through
 the Web App or the CLI: the policy's own fact, F8). `operation_list` items
-leave out `migrations` (the per-migration detail stays on
-`operation_get`, F16). `OPERATION_NOT_CANCELABLE` guides by the
+name their migrations (id, name, outcome, failed statement) without gates,
+next steps and verifications, which stay on `operation_get` (F16; since
+version 10, before that they left `migrations` out and a list did not say what
+an operation changes). `OPERATION_NOT_CANCELABLE` guides by the
 operation's state (an already canceled or finished one is not "started",
 N5); a failure `OPERATION_CANCELLED` that no approver decided says it was its
 requester's own cancel (N6); an active plan past its `expiresAt` reads

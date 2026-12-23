@@ -1,3 +1,5 @@
+import type { FailureKind } from '@exponetdb/contracts'
+
 /**
  * What to do after an operation that is not a migration did not pass its
  * verification, or stopped before it. The catalog's texts for these codes
@@ -64,4 +66,49 @@ export function verificationAdvice(
         'It ran, but the check afterwards could not finish, so the result is not confirmed. Nothing runs again by itself: a person looks at what the operation changed and decides how it ends (Web App or CLI).')
     : (ENDED_UNCHECKED[kind] ??
         'It ran, but the check afterwards could not finish, so the result is not confirmed. The operation has ended. Look at what it changed before you plan it again.')
+}
+
+/** The statement a migration stopped at outside a transaction, as `migrations[]` of the operation shows it. */
+export interface StoppedStatement {
+  readonly statementIndex: number | null
+  /** The condition name of its SQLSTATE (`unique_violation`), never PostgreSQL's message. */
+  readonly condition?: string | undefined
+  readonly failureKind?: FailureKind | undefined
+}
+
+/** What has to happen before a resume can succeed, by the kind of the failure. */
+const BEFORE_RESUME: Readonly<Record<FailureKind, string>> = {
+  data: 'The rows that are there do not allow the change, so a resume fails again until they are corrected. No other migration can be planned here meanwhile: the application or a person corrects the rows.',
+  definition:
+    'The statement does not fit the database as it is, so a resume without another change fails the same way. Its text is fixed now: report it to your human.',
+  environment:
+    'The server refused it (space, memory, a limit or a permission). An administrator settles that first.',
+  transient: 'It met a lock, a conflict or a lost connection, so a resume can succeed.',
+  unknown: 'Find out from the condition and the statement why it failed, and settle that first.',
+}
+
+/**
+ * A migration outside a transaction stopped at a failed statement. The catalog's text of
+ * `VERIFICATION_FAILED` says that the change is applied, which is wrong here: the failed
+ * statement is the finding, not verify.sql.
+ */
+export function stoppedAdvice(stopped: StoppedStatement): { message: string; remediation: string } {
+  const which =
+    stopped.statementIndex === null
+      ? 'A statement'
+      : `Statement ${stopped.statementIndex} (counted from 0)`
+  return {
+    message: `${which} failed outside a transaction${stopped.condition === undefined ? '' : ` (${stopped.condition})`}. The statements before it stay applied; the change is not complete.`,
+    remediation: `${BEFORE_RESUME[stopped.failureKind ?? 'unknown']} Then plan the rest with migration_resume_plan; cleanup: true removes the INVALID index a failed concurrent index build leaves and builds it again. If no resume can be planned, report the operation id to your human.`,
+  }
+}
+
+/** The next step for a finding that blocks a resume plan (`migration.resume`). */
+export const RESUME_FINDING_REMEDIATION: Readonly<Record<string, string>> = {
+  resume_cleanup_required:
+    'Call migration_resume_plan again with cleanup: true: it removes the INVALID index and builds it again. Correct the cause of the first failure before you apply it.',
+  resume_readback_ambiguous:
+    'Do not plan it again: a person looks at the target and decides whether the statement took effect.',
+  statement_forbidden:
+    'The rest of the migration holds a statement that may not run. Report it to your human.',
 }

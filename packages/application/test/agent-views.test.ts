@@ -452,6 +452,41 @@ describe('explainPlan', () => {
     })
   })
 
+  it('a denied resume gives the step of its finding, not a fix in the bundle', () => {
+    const denied = (rule: string) =>
+      explainPlan(
+        read({ kind: 'migration.resume', decision: 'deny', requirements: [] }),
+        {
+          policy: {
+            rules: [
+              {
+                id: 'migration.lint-errors',
+                result: 'fail',
+                severity: 'deny',
+                message: `The bundles have 1 blocking finding: ${rule}.`,
+                remediation: 'Fix it in the same bundle.',
+              },
+            ],
+          },
+          analysis: {
+            migrationId: '01J9Z3K4M5N6P7Q8R9S0T1V2W3',
+            findings: [{ rule, statementIndex: 0, message: 'Left behind.' }],
+          },
+        } as never,
+        'mcp',
+      )
+    const cleanup = denied('resume_cleanup_required')
+    expect(cleanup.resolution).toMatchObject({
+      kind: 'replan',
+      reason: expect.stringContaining('cleanup: true'),
+    })
+    expect(cleanup.denials[0]?.remediation).toBe(cleanup.resolution.reason)
+    expect(cleanup.findings).toEqual([
+      expect.objectContaining({ rule: 'resume_cleanup_required', statementIndex: 0 }),
+    ])
+    expect(denied('resume_readback_ambiguous').resolution.kind).toBe('ask_human')
+  })
+
   it('denied: fix_input, or retry when every denial is an unknown evaluation', () => {
     const denied = explainPlan(
       read({ decision: 'deny', requirements: [] }),
@@ -565,6 +600,37 @@ describe('advice after an operation that is no migration', () => {
         expect(failure?.remediation, `${kind} ${state}`).not.toMatch(MIGRATION_WORDS)
       }
     }
+  })
+
+  it('names the failed statement of a migration that stopped, not verify.sql', () => {
+    const stopped = {
+      statementIndex: 0,
+      condition: 'unique_violation',
+      failureKind: 'data' as const,
+    }
+    const { failure } = failureOf('verification_failed', 'VERIFICATION_FAILED', null, null, {
+      kind: 'migration.apply',
+      applyOutcome: 'partially_applied',
+      stopped,
+    })
+    expect(failure?.message).toMatch(/^Statement 0 \(counted from 0\) failed .*unique_violation/)
+    expect(failure?.remediation).toMatch(/rows .* are corrected.*cleanup: true/)
+    expect(failure?.remediation).not.toMatch(/verify\.sql|change is applied/)
+    const resolve = (failureKind: 'data' | 'transient') =>
+      resolutionOfOperation({
+        state: 'verification_failed',
+        applyOutcome: 'partially_applied',
+        verificationOutcome: 'partial',
+        errorCode: 'VERIFICATION_FAILED',
+        kind: 'migration.apply',
+        approval: undefined,
+        blockedBy: undefined,
+        waitingFor: null,
+        stopped: { ...stopped, failureKind },
+      })
+    // Rows a session cannot correct through ExponetDB; a lock can pass by itself.
+    expect(resolve('data')).toMatchObject({ kind: 'ask_human' })
+    expect(resolve('transient')).toMatchObject({ kind: 'replan' })
   })
 
   it('says what a failed drill means and what comes next', () => {

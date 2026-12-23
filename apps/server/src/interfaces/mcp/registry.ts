@@ -7,7 +7,7 @@ import {
   isScope,
   MCP_CATALOG_TEXT_CAPS,
   MCP_SERVED_TOOL_LIST,
-  MCP_TOOLS,
+  type MCP_TOOLS,
   MCP_VERIFICATION_FAILURES_CAP,
   MCP_VERIFICATION_RUNS_CAP,
   type McpEra,
@@ -26,6 +26,7 @@ import { detailsOf, errorCodeOf, hasInternalCause } from '../http/request.ts'
 import type { CursorCodec } from './cursor.ts'
 import type { RequestStateBinding, RequestStateCodec } from './request-state.ts'
 import { escapeValue, renderError, renderText, toolError } from './results.ts'
+import { deniedPlanLines, serverLines } from './server-lines.ts'
 
 /**
  * The tools of `/mcp` (Wave 7 order §19 to §22; ADR-0027 §3). One host lists
@@ -413,7 +414,10 @@ export function withVerificationResults(value: unknown): unknown {
   return { ...value, verificationResults: { runs: summary, truncated } }
 }
 
-/** The items of a list without `migrations` (UXT-5 F16): the per-operation detail stays on operation_get. */
+/**
+ * The items of a list with the migrations named and their outcome, so a list says what each
+ * operation changes; gates, next steps and verifications stay on operation_get (UXT-5 F16).
+ */
 export function withoutMigrationDetail(value: unknown): unknown {
   if (typeof value !== 'object' || value === null) return value
   const items = (value as Record<string, unknown>)['items']
@@ -422,12 +426,16 @@ export function withoutMigrationDetail(value: unknown): unknown {
     ...value,
     items: items.map((item) => {
       if (typeof item !== 'object' || item === null) return item
-      const {
-        migrations: _migrations,
-        verifications: _verifications,
-        ...rest
-      } = item as Record<string, unknown>
-      return rest
+      const { migrations, verifications: _verifications, ...rest } = item as Record<string, unknown>
+      if (!Array.isArray(migrations) || migrations.length === 0) return rest
+      return {
+        ...rest,
+        migrations: migrations.map((m: unknown) => {
+          if (typeof m !== 'object' || m === null) return m
+          const { gate: _gate, nextSteps: _nextSteps, ...named } = m as Record<string, unknown>
+          return named
+        }),
+      }
     }),
   }
 }
@@ -470,11 +478,7 @@ function deniedPlan(
   return {
     kind: 'error',
     error,
-    text: [
-      head,
-      `Plan ${planId} is stored and denied. Blocked by: ${rules.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : rules.join(', ')}. plan_explain ${planId} gives each rule's remediation.`,
-      ...body,
-    ].join('\n'),
+    text: [head, ...deniedPlanLines(plan, planId, rules), ...body].join('\n'),
   }
 }
 
@@ -641,91 +645,6 @@ export function usable(
     case 'none':
       return false
   }
-}
-
-/** The output schemas of the tools that return one operation (operation_get adds its verification results). */
-const OPERATION_OUTPUTS: ReadonlySet<unknown> = new Set(
-  MCP_TOOLS.filter((t) => t.name === 'operation_get' || t.name === 'plan_apply').map(
-    (t) => t.output,
-  ),
-)
-
-/**
- * The plan schemas of the MCP tools (round 2: `plan_get` carries the approval round, the
- * other plan tools the plan without it); a result of either reads as a plan.
- */
-const PLAN_OUTPUTS: ReadonlySet<unknown> = new Set(
-  MCP_TOOLS.filter((t) => t.name === 'plan_get' || t.name === 'migration_plan').map(
-    (t) => t.output,
-  ),
-)
-
-/** Lines of the text block written from server facts only (ids, states, codes, links, the grant's scopes). */
-function serverLines(
-  tool: ToolContract,
-  value: Record<string, unknown>,
-  scopes: ReadonlySet<Scope>,
-): string[] {
-  const str = (k: string) => (typeof value[k] === 'string' ? (value[k] as string) : undefined)
-  const id = str('id')
-  if (OPERATION_OUTPUTS.has(tool.output) && id !== undefined) {
-    const lines = [
-      `Operation ${id}: state ${str('state')}, apply ${str('applyOutcome')}, verification ${str('verificationOutcome')}. Applied is not verified; observe it with operation_get.`,
-    ]
-    const approval = str('approvalUrl')
-    if (str('state') === 'awaiting_approval' && approval !== undefined) {
-      lines.push(
-        `It waits for a human approval. Give this link to your human; you cannot approve it yourself: ${approval}`,
-      )
-    }
-    return lines
-  }
-  if (PLAN_OUTPUTS.has(tool.output) && id !== undefined) {
-    const lines = [
-      `Plan ${id} (${str('kind')}): decision ${str('decision')}, state ${str('state')}, plan hash ${str('planHash')}.${str('decision') === 'deny' ? ' The policy denies it; it cannot be applied.' : str('state') === 'active' ? ' Apply it with plan_apply.' : ` It is ${str('state')} and can no longer be applied.`}`,
-    ]
-    // Maturation AGT (UXT-5 F2): a denied plan is a result, not a refusal; its blockers go on top.
-    // Rule ids and requirement kinds are catalog values, never database or caller text.
-    const rules = Array.isArray(value['policyRules'])
-      ? (value['policyRules'] as Record<string, unknown>[])
-      : []
-    const ids = (severity: string) =>
-      rules
-        .filter((r) => r['severity'] === severity && typeof r['id'] === 'string')
-        .map((r) => String(r['id']))
-        .filter((r) => /^[a-z][a-z0-9_]*(\.[a-z0-9-]+)+$/.test(r))
-        .slice(0, 16)
-    if (str('decision') === 'deny') {
-      const blocking = ids('deny')
-      lines.push(
-        `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. Resolution fix_input: change the bundle or the order of work and plan again; plan_explain ${id} gives each rule's remediation.`,
-      )
-    } else if (str('decision') === 'require') {
-      const requirements = Array.isArray(value['requirements'])
-        ? (value['requirements'] as Record<string, unknown>[])
-            .map((r) => r['kind'])
-            .filter((k): k is string => typeof k === 'string' && /^[a-z_]{1,32}$/.test(k))
-        : []
-      lines.push(
-        `It requires: ${requirements.join(', ') || 'nothing that can be met'}${ids('require').length === 0 ? '' : ` (rules ${ids('require').join(', ')})`}; plan_explain ${id} says who can satisfy each.`,
-      )
-    }
-    return lines
-  }
-  if (Array.isArray(value['items'])) {
-    const next = value['nextCursor']
-    const lines = [
-      `${tool.title}: ${value['items'].length} item(s)${typeof next === 'string' ? '; more with the cursor in nextCursor' : ''}.`,
-    ]
-    if (tool.name === 'targets_list' && value['items'].length === 0 && typeof next !== 'string') {
-      // Says nothing about what exists: the same line for "none registered" and "none visible".
-      lines.push(
-        `No target is visible to this grant: none is registered, none matches the filters, or neither the person's roles nor this consent cover one. This grant holds the scopes: ${[...scopes].sort().join(' ')}.`,
-      )
-    }
-    return lines
-  }
-  return [`${tool.title}: done.`]
 }
 
 /** The grant (or API key) a call is made with: what cursors are bound to. */
@@ -919,7 +838,7 @@ export function createToolHost(
       }
       // operation_get alone carries the bounded summary (REV-AGT P3-4).
       if (name === 'operation_get') value = withVerificationResults(value)
-      // UXT-5 F16: a list an agent polls carries no per-migration detail (operation_get has it).
+      // UXT-5 F16: a list an agent polls names the migrations only (operation_get has the detail).
       if (name === 'operation_list') value = withoutMigrationDetail(value)
       const output = tool.output.safeParse(value)
       if (!output.success) {

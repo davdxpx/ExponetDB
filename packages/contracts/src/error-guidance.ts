@@ -917,7 +917,7 @@ export const ERROR_GUIDANCE = {
   QUERY_CONSTRUCT_UNSUPPORTED: {
     resolution: 'fix_input',
     remediation:
-      'Rewrite the query without the unsupported construct (plain SELECT, no side-effecting functions).',
+      'details.construct names what was refused. A table or view without its schema: write the schema (public.orders). A function or operator that may have side effects or is not known: leave it out. Then send the query again.',
   },
   QUERY_TIMEOUT: {
     resolution: 'retry',

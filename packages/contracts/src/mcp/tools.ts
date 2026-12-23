@@ -741,9 +741,9 @@ export const MCP_TOOLS = [
   },
   {
     name: 'operation_list',
-    toolVersion: 9,
+    toolVersion: 10,
     title: 'List operations',
-    description: `Operations this grant can see, newest first, filtered by target, kind, state, planId or actor (self: the operations of the identity behind this grant). Own operations waiting for a person: state awaiting_approval, actor self. Items carry no per-migration detail; operation_get has it.${UNTRUSTED_NOTE}`,
+    description: `Operations this grant can see, newest first, filtered by target, kind, state, planId or actor (self: the operations of the identity behind this grant). Own operations waiting for a person: state awaiting_approval, actor self. Items name their migrations; operation_get has the detail.${UNTRUSTED_NOTE}`,
     action: 'operation.list',
     restOperationId: 'listOperations',
     annotations: RO_OPEN,
@@ -1107,7 +1107,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_resume_plan',
-    toolVersion: 5,
+    toolVersion: 6,
     title: 'Plan resuming a migration',
     description:
       'Plans continuing a non-transactional migration that stopped part-way, optionally cleaning an invalid concurrent index. Creates a plan; changes no database; apply with plan_apply.',
@@ -1117,7 +1117,10 @@ export const MCP_TOOLS = [
     input: z.strictObject({
       target,
       migrationId,
-      cleanup: z.boolean().optional(),
+      cleanup: z.boolean().optional().meta({
+        description:
+          'true: first remove the INVALID index a failed concurrent build left, then build it again.',
+      }),
       idempotencyKey,
     }),
     output: McpPlanSchema,
