@@ -366,7 +366,7 @@ answers. Both come from the Control Store; the database is not read for them.
 
 | Part | Content | Needs, beside `diagnostics.read` |
 |---|---|---|
-| `node` | the agent on the cluster's server: `agent_reported` with the time of its last heartbeat; `offline` is `inferred` with that same time (`GET /nodes/{id}` names the report itself, so it says `agent_reported` there); without a heartbeat, `inferred` with the time the state changed | `nodes.read` for the server |
+| `node` | the agent on the cluster's server: `agent_reported` with the time of its last heartbeat; `offline` is `inferred` with that same time (`GET /nodes/{id}` names the report itself, so it says `agent_reported` there); any other state, and a node that never sent a heartbeat, is `inferred` with the time the state changed | `nodes.read` for the server |
 | `backups` | the protection state of the cluster, computed as for `GET /clusters/{id}/backups`: `inferred`, at the time of the answer | `backups.read` for the cluster |
 
 A part that is `null`, or a protection that is `unknown` because nothing is set

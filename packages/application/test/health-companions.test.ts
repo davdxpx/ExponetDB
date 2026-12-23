@@ -51,9 +51,15 @@ describe('the node and the backups beside the health of a target', () => {
       backups: null,
       missing: { node: 'read_failed', backups: 'read_failed' },
     })
-    const defect = host({ fails: new TypeError('a defect') })
-    await expect(
-      healthCompanions(defect as never, {} as never, placement('agent')),
-    ).rejects.toThrow('a defect')
+    for (const error of [
+      new ControlStoreError('control_store_permission_denied'),
+      new ControlStoreError('control_store_invalid_result'),
+      new TypeError('a defect'),
+    ]) {
+      const defect = host({ fails: error })
+      await expect(healthCompanions(defect as never, {} as never, placement('agent'))).rejects.toBe(
+        error,
+      )
+    }
   })
 })

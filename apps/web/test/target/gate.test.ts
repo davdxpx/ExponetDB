@@ -240,6 +240,8 @@ describe('gateFor: node.online', () => {
 
   it('says there is no node for a cluster ExponetDB does not run an agent on', () => {
     expect(gate({ requires, health: ready(sample({ node: null })) }).kind).toBe('no_node')
+    const withheld = sample({ node: null, missing: { node: 'not_permitted' } })
+    expect(gate({ requires, health: ready(withheld) }).kind).toBe('node_cannot_tell')
   })
 
   it('cannot tell when the health read failed or is missing', () => {

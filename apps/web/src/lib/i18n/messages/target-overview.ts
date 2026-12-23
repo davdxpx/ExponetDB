@@ -112,7 +112,7 @@ export const targetOverviewMessages = {
   'overview.health.condition.oldest': 'Oldest: {duration}',
   'overview.health.condition.xidAge': 'Transaction ID age: {age}',
   'overview.health.condition.unknown': 'A condition this page does not know',
-  'overview.health.node': 'Agent on its server: {state}, source {source}, observed',
+  'overview.health.node': 'Agent on its server ({state}), source {source}, observed',
   'overview.health.node.none': 'No agent was enrolled for its cluster.',
   'overview.health.node.failed': 'The agent on its server could not be read.',
   'overview.health.node.notPermitted': 'The agent on its server is not shown to you.',

@@ -1,9 +1,9 @@
+import type { SubjectRef } from '@exponetdb/auth'
 import { computeProtection, protectionFacts } from '@exponetdb/backups'
-import { ControlStoreError } from '@exponetdb/control-store'
+import { ControlStoreError, type Queryable } from '@exponetdb/control-store'
 import type { HealthCompanions } from '@exponetdb/diagnostics'
 import { nodeHealthOfServer } from '@exponetdb/nodes'
 import { brand, getCluster, type TargetRecord } from '@exponetdb/registry'
-import type { CallerLike, RegistryHost } from './registry.ts'
 
 /**
  * The node and the backup protection beside a target's health (health.md §9), from what the
@@ -14,13 +14,17 @@ import type { CallerLike, RegistryHost } from './registry.ts'
  * of the database with it: that sample was read, and it is what a person needs in an incident.
  */
 
-type Host = Pick<RegistryHost, 'store' | 'clock' | 'allowed'>
+interface Host<Caller> {
+  readonly store: Queryable
+  readonly clock: { nowMs(): number }
+  allowed(q: Queryable, action: string, caller: Caller, subject: SubjectRef): Promise<boolean>
+}
 type Placement = NonNullable<TargetRecord['placement']>
 type Missing = NonNullable<HealthCompanions['missing']>
 
-export async function healthCompanions(
-  host: Host,
-  caller: CallerLike,
+export async function healthCompanions<Caller>(
+  host: Host<Caller>,
+  caller: Caller,
   placement: Placement | null,
 ): Promise<HealthCompanions> {
   if (placement === null) {
@@ -44,15 +48,22 @@ export async function healthCompanions(
   }
 }
 
-/** Only a store that did not answer is a missing part; anything else is a defect and stays an error. */
+/** The Control Store did not answer now; the server calls the same codes `CONTROL_PLANE_DEGRADED`. */
+const NO_ANSWER: ReadonlySet<string> = new Set([
+  'control_store_unavailable',
+  'control_store_timeout',
+  'control_store_serialization_failure',
+])
+
+/** Any other failure (a missing grant, wrong SQL, an invalid row) is a defect and stays an error. */
 function failedRead(error: unknown): 'read_failed' {
-  if (error instanceof ControlStoreError) return 'read_failed'
+  if (error instanceof ControlStoreError && NO_ANSWER.has(error.code)) return 'read_failed'
   throw error
 }
 
-async function nodePart(
-  host: Host,
-  caller: CallerLike,
+async function nodePart<Caller>(
+  host: Host<Caller>,
+  caller: Caller,
   placement: Placement,
 ): Promise<NonNullable<HealthCompanions['node']> | NonNullable<Missing['node']>> {
   if (placement.managementMode === 'external') return 'external'
@@ -66,9 +77,9 @@ async function nodePart(
   return { ...node, nodeId: brand('nod', node.nodeId) }
 }
 
-async function backupPart(
-  host: Host,
-  caller: CallerLike,
+async function backupPart<Caller>(
+  host: Host<Caller>,
+  caller: Caller,
   clusterId: string,
 ): Promise<{ readonly value: HealthCompanions['backups']; readonly why?: Missing['backups'] }> {
   if (!(await host.allowed(host.store, 'backup.list', caller, { kind: 'cluster', clusterId }))) {
