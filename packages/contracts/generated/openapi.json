@@ -11468,7 +11468,8 @@
               "node_offline",
               "identity_unverified",
               "settings_unreadable",
-              "activity_unreadable"
+              "activity_unreadable",
+              "disk_unreadable"
             ]
           },
           "count": {

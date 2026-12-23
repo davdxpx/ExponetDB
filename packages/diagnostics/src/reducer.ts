@@ -72,13 +72,16 @@ export interface HealthSample {
   readonly activity: ReadSample<ActivitySummary>
   /**
    * How full the filesystem of the data directory is, as the node agent last
-   * reported it; `null` when nobody reports it (no agent, an agent that is
-   * silent or did not list this cluster). `null` is not "fine": it only means
-   * that this condition is not judged.
+   * reported it; `null` when no node agent is enrolled on the cluster's server.
    */
-  readonly disk: DiskUsage | null
+  readonly disk: DiskReading | null
   readonly observedAt: string
 }
+
+/** `unknown`: an agent is enrolled, but its last report does not say it. Never read as "fine". */
+export type DiskReading =
+  | { readonly status: 'unknown'; readonly agentSilent: boolean }
+  | ({ readonly status: 'ok'; readonly reportAgeSeconds: number } & DiskUsage)
 
 export interface DiskUsage {
   readonly usedPercent: number
@@ -417,8 +420,10 @@ export function reduceHealth(
     }
   }
 
-  if (sample.disk !== null) {
-    const { usedPercent, inodesUsedPercent } = sample.disk
+  if (sample.disk?.status === 'unknown') {
+    add('disk_unreadable', 'info', 'none', { values: { agentSilent: sample.disk.agentSilent } })
+  } else if (sample.disk !== null) {
+    const { usedPercent, inodesUsedPercent, reportAgeSeconds } = sample.disk
     const fullest = Math.max(usedPercent, inodesUsedPercent ?? 0)
     if (fullest >= thresholds.diskHighPercent) {
       const critical = fullest >= thresholds.diskCriticalPercent
@@ -428,6 +433,7 @@ export function reduceHealth(
         values: {
           usedPercent: shown(usedPercent),
           inodesUsedPercent: inodesUsedPercent === null ? null : shown(inodesUsedPercent),
+          reportAgeSeconds,
         },
       })
     }

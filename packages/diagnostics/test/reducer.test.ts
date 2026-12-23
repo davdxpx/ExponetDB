@@ -141,7 +141,11 @@ describe('state and conditions', () => {
   ] as const)(
     'a disk at %s %% of its bytes and %s %% of its inodes: %s',
     (used, inodes, state, severity) => {
-      const r = reduceHealth(sample({ disk: { usedPercent: used, inodesUsedPercent: inodes } }))
+      const r = reduceHealth(
+        sample({
+          disk: { status: 'ok', reportAgeSeconds: 7, usedPercent: used, inodesUsedPercent: inodes },
+        }),
+      )
       expect(r.state).toBe(state)
       expect(r.conditions.map((c) => [c.condition, c.severity])).toEqual(
         severity === null ? [] : [['disk_high', severity]],
@@ -152,13 +156,25 @@ describe('state and conditions', () => {
   it('shows the measured percentages rounded down, and says so beside a database that is down', () => {
     const down = direct({ connect: { ok: false, code: 'TARGET_UNAVAILABLE', reason: 'refused' } })
     const r = reduceHealth(
-      sample({ endpoints: [down], disk: { usedPercent: 99.96, inodesUsedPercent: 3.21 } }),
+      sample({
+        endpoints: [down],
+        disk: { status: 'ok', reportAgeSeconds: 7, usedPercent: 99.96, inodesUsedPercent: 3.21 },
+      }),
     )
     expect(r.state).toBe('unreachable')
     expect(r.conditions.find((c) => c.condition === 'disk_high')?.values).toEqual({
       usedPercent: 99.9,
       inodesUsedPercent: 3.2,
+      reportAgeSeconds: 7,
     })
+  })
+
+  it('says when an enrolled agent does not report the disk, and does not call the database ill for it', () => {
+    const r = reduceHealth(sample({ disk: { status: 'unknown', agentSilent: true } }))
+    expect(r.state).toBe('healthy')
+    expect(r.conditions).toMatchObject([
+      { condition: 'disk_unreadable', severity: 'info', values: { agentSilent: true } },
+    ])
   })
 
   it('is never healthy when SELECT 1 works but the extended protocol hangs (the 2026-09-24 signature)', () => {

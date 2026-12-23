@@ -123,6 +123,7 @@ derived from them. Thresholds are defaults, configurable per environment.
 | `identity_unverified` | the identity marker could not be read (the read failed; not a mismatch) | `degraded` |
 | `settings_unreadable` | the capacity settings could not be read (capacity is not judged) | `degraded` |
 | `activity_unreadable` | `pg_stat_activity` could not be read: "this does not mean nothing is stuck" (§6) | `degraded` |
+| `disk_unreadable` | a node agent is enrolled on the cluster's server, but its last report does not say how full the disk is: this does not mean that there is room | informational |
 
 **[OPEN: OD-101]** The session conditions (`connections_high`, `connections_critical`,
 `stalled_sessions`, `idle_in_transaction`, `long_running`, `lock_waits`) are computed from
@@ -131,15 +132,22 @@ every target on that server. Whether they should count only the target's databas
 ([OD-101](../00-product/open-decisions.md#od-101-scope-of-the-session-conditions-of-target-health));
 nothing changes until the owner decides.
 
-**[OBSERVED]** (2026-12-23) `disk_high` is judged in every sample from the last
-heartbeat of the node agent on the cluster's server: the filesystem of the data
-directory, its bytes or its inodes, whichever is fuller. `values` carries
-`usedPercent` and `inodesUsedPercent`. It is not judged, and the condition is
-then absent, when no agent looks after the cluster, when the agent has been
-silent for 60 seconds, or when PostgreSQL did not answer the agent at its last
-connection, because only then does it name the data directory. A WAL directory
-on a filesystem of its own is not reported by the agent and therefore not
-judged. An alert to people about a full disk is separate.
+**[OBSERVED]** (2026-12-23) `disk_high` is judged in every sample that is taken,
+also when the database does not answer, from the last heartbeat of the node
+agent on the cluster's server: the filesystem of the data directory in the
+agent's configuration, its bytes or its inodes, whichever is fuller. `values`
+carries `usedPercent`, `inodesUsedPercent` and `reportAgeSeconds`, the age of
+that heartbeat. Without an enrolled agent nothing is said about the disk.
+`disk_unreadable` stands in its place when the agent has been silent for
+60 seconds (`agentSilent`), when it did not report that filesystem, when
+PostgreSQL did not answer it at its last connection (only then does it list the
+cluster), and when it lists two data directories with the cluster's system
+identifier.
+
+What these numbers do not contain: a WAL directory or a tablespace on a
+filesystem of its own, which the agent does not report; and the blocks that the
+filesystem reserves for root, which count as free, so PostgreSQL can run out of
+space some percent before 100. An alert to people about a full disk is separate.
 
 Rules shared between display and action: the condition that marks a session as
 "stalled" in the UI is the same function the terminate plan uses as its

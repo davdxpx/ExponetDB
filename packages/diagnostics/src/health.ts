@@ -43,11 +43,11 @@ import {
   exceptionFindingKey,
 } from './execution-role-exceptions.ts'
 import { type FindingRecord, openFindings, recordFinding, resolveFinding } from './findings.ts'
-import { clusterDiskUsage } from './host-disk.ts'
+import { clusterDisk } from './host-disk.ts'
 import { checkIdentity, mismatchField } from './identity.ts'
 import {
   DEFAULT_THRESHOLDS,
-  type DiskUsage,
+  type DiskReading,
   type EndpointSample,
   type HealthResult,
   type HealthSample,
@@ -296,12 +296,12 @@ async function takeSample(
   const endpoints = await listEndpoints(deps.store, placement.clusterId, 'active')
   let samples: EndpointSample[]
   let diagnostics: DiagnosticReads
-  let disk: DiskUsage | null
+  let disk: DiskReading | null
   try {
     ;[samples, diagnostics, disk] = await Promise.all([
       Promise.all(endpoints.map((e) => probeEndpoint(deps, target, e, deadline))),
       diagnosticReads(deps, target, roles),
-      clusterDiskUsage(deps.store, placement.clusterId),
+      clusterDisk(deps.store, placement.clusterId),
     ])
   } catch (error) {
     // ExponetDB itself cannot probe (no observer credential, no usable endpoint).
