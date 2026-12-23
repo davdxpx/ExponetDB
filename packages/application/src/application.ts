@@ -1712,7 +1712,9 @@ export class Application {
   }
 
   async approvals(caller: Caller): Promise<{ items: ApprovalQueueItem[] }> {
-    await this.#authorize(this.#d.auth.store, 'approval.list', caller, INSTALLATION)
+    // Phase 1 only: a person who approves for one product, project or environment has a queue
+    // too. Which operations are in it is decided below, for each plan on its recorded subject.
+    await this.#admit(this.#d.auth.store, 'approval.list', caller)
     const items = await approvalQueue(this.#d.auth.store, sessionOf(caller))
     // Only what the caller may decide on: the engine on each plan's recorded subject.
     const decidable: ApprovalQueueItem[] = []
