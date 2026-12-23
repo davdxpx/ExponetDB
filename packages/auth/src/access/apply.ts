@@ -19,7 +19,12 @@ import { releaseAfterCooling } from '../approvals.ts'
 import { freshProof, type Principal, type WindowProof } from '../authorization/engine.ts'
 import { AuthError } from '../errors.ts'
 import type { SessionContext } from '../sessions.ts'
-import { type AccessPolicyContext, operationActor, reevaluateAccessPlan } from './operations.ts'
+import {
+  type AccessPolicyContext,
+  operationActor,
+  type PlanActor,
+  reevaluateAccessPlan,
+} from './operations.ts'
 
 /**
  * Applying an access plan (operations-engine.md §3.2): the Operations
@@ -83,16 +88,8 @@ export function accessAcceptDependencies(
   tx: Tx,
   context: AccessPolicyContext,
   kinds: KindRegistry,
-  session: SessionContext,
-  window?: WindowProof,
+  applier: AccessApplier,
 ): AcceptDependencies {
-  const principal: Principal = {
-    kind: 'human',
-    identityId: session.identityId,
-    client: 'web',
-    session,
-    ...(window === undefined ? {} : { window }),
-  }
   return {
     kinds,
     clock: context.clock,
@@ -100,8 +97,8 @@ export function accessAcceptDependencies(
     async recheckPolicy(plan): Promise<Recheck> {
       const planned = storedDecision(plan)
       const current = await reevaluateAccessPlan(tx, context, plan, {
-        identityId: session.identityId,
-        reauthAt: session.reauthAt,
+        identityId: applier.actor.identityId,
+        reauthAt: applier.actor.reauthAt,
       })
       if (planned === undefined || current === undefined) {
         return { status: 'stale', reason: 'decision_stricter' }
@@ -111,11 +108,34 @@ export function accessAcceptDependencies(
     async requirementMet(requirement) {
       return (
         requirement.kind === 'reauth' &&
-        freshProof(principal, requirement.withinSeconds, 'plan.apply')
+        freshProof(applier.principal, requirement.withinSeconds, 'plan.apply')
       )
     },
   }
 }
+
+/**
+ * Who applies an access plan: a Web App session, or a person through the first-party CLI
+ * (ADR-0026), whose only proof is the receipt redeemed for this very request (or a window).
+ */
+export interface AccessApplier {
+  readonly actor: PlanActor
+  readonly principal: Principal
+  /** The Web App session; absent for the CLI. */
+  readonly session?: SessionContext
+}
+
+export const sessionApplier = (session: SessionContext, window?: WindowProof): AccessApplier => ({
+  actor: session,
+  principal: {
+    kind: 'human',
+    identityId: session.identityId,
+    client: 'web',
+    session,
+    ...(window === undefined ? {} : { window }),
+  },
+  session,
+})
 
 export type ApplyResult =
   | {
@@ -127,25 +147,30 @@ export type ApplyResult =
 
 /**
  * Accepts the plan (first apply) or, for the same actor applying again,
- * releases an operation whose approvals and cooling period are complete.
+ * releases an operation whose approvals and cooling period are complete. The
+ * CLI never releases one: that takes a Web App session (OD-9).
  */
 export async function applyAccessPlan(
   tx: Tx,
   context: AccessPolicyContext,
   kinds: KindRegistry,
-  session: SessionContext,
+  applier: AccessApplier,
   planId: string,
-  window?: WindowProof,
 ): Promise<ApplyResult> {
   const result = await acceptPlan(
     tx,
-    { planId, actor: operationActor(session) },
-    accessAcceptDependencies(tx, context, kinds, session, window),
+    { planId, actor: operationActor(applier.actor) },
+    accessAcceptDependencies(tx, context, kinds, applier),
   )
   if (result.status !== 'accepted') {
     return result
   }
-  if (result.alreadyAccepted && result.operation.state === 'awaiting_approval') {
+  const { session } = applier
+  if (
+    session !== undefined &&
+    result.alreadyAccepted &&
+    result.operation.state === 'awaiting_approval'
+  ) {
     try {
       const operation = await releaseAfterCooling(
         tx,

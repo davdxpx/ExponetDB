@@ -17,6 +17,7 @@ import {
 } from '@exponetdb/control-store'
 import {
   type Clock,
+  type GrantId,
   type IdentityId,
   isId,
   isJsonObject,
@@ -80,6 +81,8 @@ export interface PlanActor {
   readonly reauthAt: string | null
   readonly client?: 'web' | 'cli'
   readonly clientId?: OAuthClientId | null
+  /** The CLI's grant, for the audit. */
+  readonly grantId?: GrantId | null
 }
 
 export function operationActor(actor: PlanActor): OperationActor {
@@ -89,6 +92,7 @@ export function operationActor(actor: PlanActor): OperationActor {
     label: actor.label,
     client: actor.client ?? 'web',
     clientId: actor.clientId ?? null,
+    ...(actor.grantId === undefined ? {} : { grantId: actor.grantId }),
   }
 }
 

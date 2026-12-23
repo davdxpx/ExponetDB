@@ -265,7 +265,7 @@ export async function planView(q: Queryable, plan: PlanRecord): Promise<PlanView
               },
         }
       : {}),
-    ...(kind.startsWith('migration.') || kind.startsWith('drift.')
+    ...(kind.startsWith('migration.') || kind.startsWith('drift.') || kind.startsWith('access.')
       ? { policyRules: policyRulesOf(policy) }
       : {}),
   }

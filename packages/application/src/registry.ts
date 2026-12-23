@@ -300,6 +300,7 @@ export function registryActor(actor: PlanActor | SessionContext): RegistryActor 
     reauthAt,
     client: ('client' in actor ? actor.client : undefined) ?? 'web',
     clientId: ('clientId' in actor ? actor.clientId : undefined) ?? null,
+    ...('grantId' in actor && actor.grantId !== undefined ? { grantId: actor.grantId } : {}),
   }
 }
 
