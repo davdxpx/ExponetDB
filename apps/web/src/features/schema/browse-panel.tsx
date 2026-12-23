@@ -27,6 +27,7 @@ import {
   useResolvedNow,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
 import {
   type Dispatch,
   lazy,
@@ -48,6 +49,7 @@ import { classifyFailure } from '../../lib/query/errors.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { targetHref } from '../../shell/navigation.ts'
 import { actionError } from '../plans/failure.ts'
+import { offerSqlText } from '../sql/handoff.ts'
 import { newUlid } from '../sql/sql-model.ts'
 import type { TargetRoute } from '../target/params.ts'
 import { nounPhrase } from '../target/phrases.ts'
@@ -68,7 +70,6 @@ import {
   nextCursor,
   PAGE_SIZE,
 } from './browse-sql.ts'
-import { sqlHref } from './links.ts'
 import { PlainName } from './plain-name.tsx'
 import { primaryKeyOf } from './schema-model.ts'
 import {
@@ -78,7 +79,7 @@ import {
   isNullOp,
   MAX_FILTERS,
   type PanelState,
-  type UrlFilter,
+  type RowFilter,
 } from './search.ts'
 
 /**
@@ -166,7 +167,12 @@ function refusalFailure(reason: BrowseRefusal): Failure {
   }
 }
 
-function requestOf(object: SchemaObject, state: PanelState, cursor?: BrowseCursor): BrowseRequest {
+function requestOf(
+  object: SchemaObject,
+  state: PanelState,
+  filters: readonly RowFilter[],
+  cursor?: BrowseCursor,
+): BrowseRequest {
   return {
     schema: object.ref.schema,
     name: object.ref.name,
@@ -174,7 +180,7 @@ function requestOf(object: SchemaObject, state: PanelState, cursor?: BrowseCurso
     primaryKey: primaryKeyOf(object),
     sort:
       state.sort === undefined ? undefined : { column: state.sort, direction: state.dir ?? 'asc' },
-    filters: state.filter.map(([column, op, value]) => ({ column, op, value })),
+    filters: filters.map(([column, op, value]) => ({ column, op, value })),
     cursor,
   }
 }
@@ -185,13 +191,17 @@ function requestOf(object: SchemaObject, state: PanelState, cursor?: BrowseCurso
  * What the row browser has read, kept above the object's read state. The rows
  * already read, the press that started them and the read in flight must outlive
  * the panel (another tab of the object and back, a sort that changes the link),
- * so they live in the component that owns the object's read (`ObjectDetail`)
- * and the browser below only uses them. A read of the object that turns old no
+ * and the filters are never in the link (a value can be a value of a row), so
+ * they live in the component that owns the object's read (`ObjectDetail`) and
+ * the browser below only uses them. A read of the object that turns old no
  * longer mounts the panel again: `ReadableView` keeps one shape under a banner.
  */
 export interface BrowseSession {
   readonly phase: Phase
   readonly setPhase: Dispatch<SetStateAction<Phase>>
+  /** The filters, all of which must hold: kept for the page only, never in an address or in storage. */
+  readonly filters: readonly RowFilter[]
+  readonly setFilters: Dispatch<SetStateAction<readonly RowFilter[]>>
   /** The person pressed "Read rows" at least once. */
   readonly started: MutableRefObject<boolean>
   /** Counts the first-page reads; an answer of an older one is dropped. */
@@ -204,11 +214,12 @@ export interface BrowseSession {
 
 export function useBrowseSession(): BrowseSession {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
+  const [filters, setFilters] = useState<readonly RowFilter[]>([])
   const started = useRef(false)
   const generation = useRef(0)
   const inFlight = useRef(false)
   const signature = useRef<string | undefined>(undefined)
-  return { phase, setPhase, started, generation, inFlight, signature }
+  return { phase, setPhase, filters, setFilters, started, generation, inFlight, signature }
 }
 
 // ----- the gate -----
@@ -347,18 +358,30 @@ function BrowseBody(props: {
 }): ReactNode {
   const { route, object, state, onState } = props
   const { client } = useApi()
-  const Link = useLinkComponent()
-  const { phase, setPhase, started, generation, inFlight, signature: lastSignature } = props.session
+  const me = useMe()
+  const navigate = useNavigate()
+  const { phase, setPhase, filters, setFilters, started, generation, inFlight } = props.session
+  const lastSignature = props.session.signature
 
   const columns = object.columns ?? []
-  const preview = useMemo(() => buildBrowse(requestOf(object, state)), [object, state])
-  const editor = useMemo(() => editorSql(requestOf(object, state)), [object, state])
-  const editorLink = editor === undefined ? undefined : sqlHref(route, editor)
+  const preview = useMemo(
+    () => buildBrowse(requestOf(object, state, filters)),
+    [object, state, filters],
+  )
+  const editor = useMemo(
+    () => editorSql(requestOf(object, state, filters)),
+    [object, state, filters],
+  )
+  const openInEditor = (sql: string): void => {
+    // The text holds the filter values, so it goes over in memory and not in the address.
+    offerSqlText({ identityId: me.identity.id, path: route.path, sql })
+    void navigate({ to: targetHref(route, '/sql') })
+  }
 
   const readPage = useCallback(
     async (cursor: BrowseCursor | undefined, previous: Loaded | undefined): Promise<void> => {
       if (inFlight.current) return
-      const built = buildBrowse(requestOf(object, state, cursor))
+      const built = buildBrowse(requestOf(object, state, filters, cursor))
       const mine = generation.current
       if (!built.ok) {
         const failure = refusalFailure(built.reason)
@@ -410,7 +433,7 @@ function BrowseBody(props: {
         if (generation.current === mine) inFlight.current = false
       }
     },
-    [client, object, route.path, state, setPhase, generation, inFlight],
+    [client, object, route.path, state, filters, setPhase, generation, inFlight],
   )
 
   const readFirst = useCallback((): void => {
@@ -427,7 +450,7 @@ function BrowseBody(props: {
 
   // A sort or filter that changes after rows were read reads the first page again;
   // before the first press it only changes the statement the panel shows.
-  const signature = JSON.stringify([state.sort, state.dir, state.filter])
+  const signature = JSON.stringify([state.sort, state.dir, filters])
   const readFirstRef = useRef(readFirst)
   readFirstRef.current = readFirst
   useEffect(() => {
@@ -454,7 +477,7 @@ function BrowseBody(props: {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-foreground-light">{t('schema.browse.intro')}</p>
-      <FilterEditor object={object} state={state} onState={onState} ignored={ignored} />
+      <FilterEditor object={object} filters={filters} onFilters={setFilters} ignored={ignored} />
       <SortChip state={state} columns={columns.map((column) => column.name)} onState={onState} />
       <div className="flex flex-wrap items-center gap-2">
         <Button
@@ -466,10 +489,10 @@ function BrowseBody(props: {
         >
           {loaded === undefined ? t('schema.browse.read') : t('schema.browse.readAgain')}
         </Button>
-        {editorLink === undefined ? null : (
-          <Link href={editorLink} className="text-sm underline">
+        {editor === undefined ? null : (
+          <Button type="button" variant="outline" size="tiny" onClick={() => openInEditor(editor)}>
             {t('schema.browse.openSql')}
-          </Link>
+          </Button>
         )}
       </div>
       <p className="text-xs text-foreground-light">{t('schema.browse.openSqlNote')}</p>
@@ -547,11 +570,11 @@ function SortChip(props: {
 
 function FilterEditor(props: {
   readonly object: SchemaObject
-  readonly state: PanelState
-  readonly onState: (next: PanelState, options?: { readonly replace?: boolean }) => void
+  readonly filters: readonly RowFilter[]
+  readonly onFilters: (next: readonly RowFilter[]) => void
   readonly ignored: readonly IgnoredFilter[]
 }): ReactNode {
-  const { object, state, onState } = props
+  const { object, filters, onFilters } = props
   const base = useId()
   const columns = object.columns ?? []
   const [column, setColumn] = useState('')
@@ -561,19 +584,18 @@ function FilterEditor(props: {
   const operators = FILTER_OPS.filter(
     (candidate) => candidate !== 'ILIKE' || isTextType(chosen?.type ?? ''),
   )
-  const full = state.filter.length >= MAX_FILTERS
+  const full = filters.length >= MAX_FILTERS
   const needsValue = !isNullOp(op)
   const ready = chosen !== undefined && !full && (!needsValue || value.length > 0)
 
   const add = (event: { preventDefault(): void }): void => {
     event.preventDefault()
     if (chosen === undefined || !ready) return
-    const entry: UrlFilter = [chosen.name, op, needsValue ? value : '']
-    onState({ ...state, filter: [...state.filter, entry] }, { replace: true })
+    const entry: RowFilter = [chosen.name, op, needsValue ? value : '']
+    onFilters([...filters, entry])
     setValue('')
   }
-  const remove = (index: number): void =>
-    onState({ ...state, filter: state.filter.filter((_, i) => i !== index) }, { replace: true })
+  const remove = (index: number): void => onFilters(filters.filter((_, i) => i !== index))
 
   return (
     <fieldset
@@ -647,14 +669,14 @@ function FilterEditor(props: {
           {t('schema.browse.filter.max', { max: MAX_FILTERS })}
         </p>
       ) : null}
-      {state.filter.length === 0 ? (
+      {filters.length === 0 ? (
         <p className="text-xs text-foreground-light">{t('schema.browse.filter.none')}</p>
       ) : (
         <ul
           aria-label={t('schema.browse.filter.list')}
           className="m-0 flex list-none flex-col gap-1 p-0"
         >
-          {state.filter.map(([name, operator, filterValue], index) => {
+          {filters.map(([name, operator, filterValue], index) => {
             const dropped = props.ignored.find(
               (entry) =>
                 entry.filter.column === name &&
@@ -663,7 +685,7 @@ function FilterEditor(props: {
             )
             return (
               <li
-                // The same filter can stand twice in a link; the position tells them apart.
+                // The same filter can stand twice; the position tells them apart.
                 // biome-ignore lint/suspicious/noArrayIndexKey: filters have no identity of their own
                 key={index}
                 className="flex flex-wrap items-center gap-2 text-sm"

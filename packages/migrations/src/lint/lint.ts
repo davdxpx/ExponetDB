@@ -921,15 +921,26 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
           file: 'migration.yaml',
         },
       )
-    } else {
+    }
+    // A function call makes the class unknown, not milder: what the statements do besides still
+    // counts. Of a DO block, a CALL or a SELECT nothing else is known.
+    const classified = flags.filter((f) => f !== 'unknown')
+    const judged = statements.every(
+      (s) =>
+        !s.compatibility.includes('unknown') ||
+        s.type === 'ExplainStmt' ||
+        (s.details.callsFunctions === true && !s.procedural),
+    )
+    if (classified.length > 0 && judged) {
+      const worst = mostSevere(classified)
       const d = COMPATIBILITY_ORDER.indexOf(declaredClass as (typeof COMPATIBILITY_ORDER)[number])
-      const o = COMPATIBILITY_ORDER.indexOf(observed as (typeof COMPATIBILITY_ORDER)[number])
+      const o = COMPATIBILITY_ORDER.indexOf(worst as (typeof COMPATIBILITY_ORDER)[number])
       if (d < o) {
-        emit('compatibility_understated', `Declared ${declaredClass}, observed ${observed}.`, {
+        emit('compatibility_understated', `Declared ${declaredClass}, observed ${worst}.`, {
           file: 'migration.yaml',
         })
-      } else if (d > o) {
-        emit('declared_stricter_than_needed', `Declared ${declaredClass}, observed ${observed}.`, {
+      } else if (d > o && observed !== 'unknown') {
+        emit('declared_stricter_than_needed', `Declared ${declaredClass}, observed ${worst}.`, {
           file: 'migration.yaml',
         })
       }
