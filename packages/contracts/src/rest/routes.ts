@@ -58,6 +58,7 @@ import {
   RevokeRequestSchema,
   RevokeResultSchema,
   ServiceAccountCreateRequestSchema,
+  ServiceAccountResponsibleRequestSchema,
   ServiceAccountViewSchema,
   ServiceClientKeysRequestSchema,
 } from '../oauth/views.ts'
@@ -84,6 +85,7 @@ import {
   PolicySettingsViewSchema,
   ProfileUpdateRequestSchema,
   ProfileViewSchema,
+  ResponsibilitiesSchema,
   RoleBindingIdSchema,
   RoleBindingPlanRequestSchema,
   RoleBindingViewSchema,
@@ -124,6 +126,8 @@ import {
   OfflineDrillRecordRequestSchema,
   RestoreListSchema,
   RestorePlanRequestSchema,
+  RestorePreviewQuerySchema,
+  RestorePreviewSchema,
   RestoreRunbookSchema,
 } from './backups.ts'
 import {
@@ -288,6 +292,9 @@ import {
   SessionListSchema,
   SqlClassificationRequestSchema,
   SqlClassificationSchema,
+  STATEMENT_HISTORY_RANGES,
+  StatementAdviceSchema,
+  StatementHistorySchema,
   TableStatsSchema,
   TargetHealthHistoryQuerySchema,
   TargetHealthHistorySchema,
@@ -1025,6 +1032,39 @@ export const ROUTES = [
     errors: [...LIVE_TARGET_ERRORS, 'CAPABILITY_UNAVAILABLE'],
   },
   {
+    operationId: 'getStatementHistory',
+    method: 'get',
+    path: '/targets/{target}/query-stats/{pgQueryId}/history',
+    summary:
+      'One statement over time: calls, time and rows per interval, with the migrations and resets of the same time (sampled, nothing is read from the target).',
+    action: 'query_stats.list',
+    pathParams: z.strictObject({
+      target: TargetRefSchema,
+      pgQueryId: z.string().regex(/^-?[0-9]{1,20}$/),
+    }),
+    query: z.strictObject({
+      range: z.enum(STATEMENT_HISTORY_RANGES).optional(),
+      role: z.string().min(1).max(63).optional(),
+    }),
+    response: { status: 200, schema: StatementHistorySchema },
+    errors: ['TARGET_NOT_FOUND', 'NOT_FOUND'],
+  },
+  {
+    operationId: 'getStatementAdvice',
+    method: 'get',
+    path: '/targets/{target}/query-stats/{pgQueryId}/advice',
+    summary:
+      'Proposals for one statement, each with its evidence, its price and the way back, or the reason why there is none. Reads the catalog and statistics of its tables live; executes nothing of the statement and changes nothing.',
+    action: 'query_stats.list',
+    pathParams: z.strictObject({
+      target: TargetRefSchema,
+      pgQueryId: z.string().regex(/^-?[0-9]{1,20}$/),
+    }),
+    query: z.strictObject({ role: z.string().min(1).max(63).optional() }),
+    response: { status: 200, schema: StatementAdviceSchema },
+    errors: ['TARGET_NOT_FOUND', 'NOT_FOUND', 'TARGET_UNAVAILABLE'],
+  },
+  {
     operationId: 'getRawStatement',
     method: 'get',
     path: '/statements/{digest}/raw',
@@ -1389,9 +1429,25 @@ export const ROUTES = [
       'CSRF_FAILED',
       'NOT_FOUND',
       'CONFLICT',
+      'VALIDATION_FAILED',
+      'IDENTITY_STATE_INVALID',
       'OWNER_INVARIANT',
       'POLICY_DENIED',
+      'CONTROL_PLANE_DEGRADED',
+      'RESPONSIBILITIES_OPEN',
+      'RESPONSIBLE_NOT_ELIGIBLE',
     ],
+  },
+  {
+    operationId: 'getIdentityResponsibilities',
+    method: 'get',
+    path: '/identities/{identityId}/responsibilities',
+    summary:
+      'What a person would leave behind: the service accounts they are responsible for and the live keys and grants they set up.',
+    action: 'access.identity.responsibilities.get',
+    pathParams: z.strictObject({ identityId: IdentityIdSchema }),
+    response: { status: 200, schema: ResponsibilitiesSchema },
+    errors: ['NOT_FOUND'],
   },
   {
     operationId: 'planIdentityEnable',
@@ -1402,7 +1458,13 @@ export const ROUTES = [
     pathParams: z.strictObject({ identityId: IdentityIdSchema }),
     body: z.strictObject({}),
     response: { status: 201, schema: PlanViewSchema },
-    errors: ['CSRF_FAILED', 'NOT_FOUND', 'CONFLICT', 'IDEMPOTENCY_KEY_REUSED'],
+    errors: [
+      'CSRF_FAILED',
+      'NOT_FOUND',
+      'CONFLICT',
+      'IDEMPOTENCY_KEY_REUSED',
+      'RESPONSIBLE_NOT_ELIGIBLE',
+    ],
   },
   {
     operationId: 'planIdentityErasure',
@@ -1413,7 +1475,13 @@ export const ROUTES = [
     pathParams: z.strictObject({ identityId: IdentityIdSchema }),
     body: z.strictObject({}),
     response: { status: 201, schema: PlanViewSchema },
-    errors: ['CSRF_FAILED', 'NOT_FOUND', 'CONFLICT', 'IDEMPOTENCY_KEY_REUSED'],
+    errors: [
+      'CSRF_FAILED',
+      'NOT_FOUND',
+      'CONFLICT',
+      'IDEMPOTENCY_KEY_REUSED',
+      'RESPONSIBILITIES_OPEN',
+    ],
   },
   {
     operationId: 'listRoles',
@@ -1790,7 +1858,15 @@ export const ROUTES = [
     pathParams: z.strictObject({ oauthClientId: OAuthClientIdSchema }),
     body: ClientApprovalRequestSchema,
     response: { status: 200, schema: OAuthClientViewSchema },
-    errors: ['REAUTH_REQUIRED', 'CSRF_FAILED', 'NOT_FOUND', 'CONFLICT', 'PLAN_STALE'],
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'NOT_FOUND',
+      'CONFLICT',
+      'PLAN_STALE',
+      'IDENTITY_STATE_INVALID',
+      'RESPONSIBILITIES_OPEN',
+    ],
   },
   {
     operationId: 'rejectOAuthClient',
@@ -1822,7 +1898,13 @@ export const ROUTES = [
     summary: 'Service accounts with their client, API keys and machine grants (metadata only).',
     action: 'service_account.list',
     pathParams: noParams,
-    query: z.strictObject({ ...page(200, 50) }),
+    query: z.strictObject({
+      leftBehind: z.enum(['only']).optional().meta({
+        description:
+          '`only`: active accounts whose responsible person is no longer active, or with a live key or grant of a person who left that nobody decided to keep (additive).',
+      }),
+      ...page(200, 50),
+    }),
     response: { status: 200, schema: pageSchema(ServiceAccountViewSchema) },
     errors: [],
   },
@@ -1846,7 +1928,33 @@ export const ROUTES = [
     pathParams: noParams,
     body: ServiceAccountCreateRequestSchema,
     response: { status: 201, schema: ServiceAccountViewSchema },
-    errors: ['REAUTH_REQUIRED', 'CSRF_FAILED', 'VALIDATION_FAILED', 'NOT_FOUND'],
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'VALIDATION_FAILED',
+      'NOT_FOUND',
+      'IDENTITY_STATE_INVALID',
+    ],
+  },
+  {
+    operationId: 'changeServiceAccountResponsible',
+    method: 'post',
+    path: '/service-accounts/{identityId}/responsible',
+    summary:
+      'Name another person responsible for a service account (inline plan, re-authentication).',
+    action: 'service_account.responsible.change',
+    pathParams: z.strictObject({ identityId: IdentityIdSchema }),
+    body: ServiceAccountResponsibleRequestSchema,
+    response: { status: 200, schema: ServiceAccountViewSchema },
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'VALIDATION_FAILED',
+      'NOT_FOUND',
+      'IDENTITY_STATE_INVALID',
+      'RESPONSIBLE_NOT_ELIGIBLE',
+      'CONTROL_PLANE_DEGRADED',
+    ],
   },
   {
     operationId: 'registerServiceAccountClient',
@@ -1890,6 +1998,7 @@ export const ROUTES = [
       'SCOPE_NOT_DELEGABLE',
       'PRODUCTION_CONFIRMATION_REQUIRED',
       'POLICY_DENIED',
+      'RESPONSIBILITIES_OPEN',
     ],
   },
   {
@@ -2442,6 +2551,28 @@ export const NODE_ROUTES = [
     ],
   },
   {
+    operationId: 'planNodeAgentUpdate',
+    method: 'post',
+    path: '/nodes/{nodeId}/agent-updates',
+    summary:
+      'Plan an update of a node agent (node.agent.update) to the signed release this Control Plane carries; the host checks it, and returns to its installed version by itself when the new one does not prove that it works.',
+    action: 'node.agent.update.plan',
+    pathParams: nodeParams,
+    body: z.strictObject({}),
+    response: planned,
+    errors: [
+      'CSRF_FAILED',
+      'IDEMPOTENCY_KEY_REUSED',
+      'NOT_FOUND',
+      'CONFLICT',
+      'NODE_OFFLINE',
+      'NODE_REVOKED',
+      'CAPABILITY_UNAVAILABLE',
+      'REGISTRY_CONFLICT',
+      'POLICY_DENIED',
+    ],
+  },
+  {
     operationId: 'planNodeDecommissioning',
     method: 'post',
     path: '/nodes/{nodeId}/decommission',
@@ -2507,6 +2638,7 @@ export const NODE_ROUTES = [
       'NODE_OBSERVATION_STALE',
       'REGISTRY_CONFLICT',
       'HBA_WOULD_LOCK_OUT',
+      'EVENT_TRIGGERS_ENABLED',
     ],
   },
   {
@@ -2751,7 +2883,7 @@ export const MIGRATION_ROUTES = [
     method: 'post',
     path: '/targets/{target}/migrations/{migrationId}/resume-plans',
     summary:
-      'Plan resuming a non-transactional bundle that stopped part-way (migration.resume), bound to its event log and partial state.',
+      'Plan resuming a non-transactional bundle that stopped part-way (migration.resume), or giving it up (migration.give_up, `giveUp`), bound to its event log and partial state.',
     action: 'migration.resume.plan',
     pathParams: migrationParams,
     body: MigrationResumeRequestSchema,
@@ -3225,12 +3357,16 @@ const BACKUP_ROUTES: readonly RouteContract[] = [
     method: 'post',
     path: '/clusters/{clusterId}/backups/{backupId}/verify',
     summary:
-      "Verify one backup with the engine's verify command (inline plan, low); the backup is not counted as verified before the run passed.",
+      "Verify one backup with the engine's verify command (inline plan, low); the backup is not counted as verified before the run passed. While a check of this backup is open, nothing new starts and that operation is the answer, also when somebody else asked for it.",
     action: 'backup.verify',
     pathParams: z.strictObject({ clusterId: ClusterIdSchema, backupId: BackupIdSchema }),
     body: z.strictObject({}),
     response: { status: 202, schema: OperationSchema },
-    errors: [...BACKUP_RUN_ERRORS.filter((c) => c !== 'REGISTRY_CONFLICT'), 'CSRF_FAILED'],
+    errors: [
+      ...BACKUP_RUN_ERRORS.filter((c) => c !== 'REGISTRY_CONFLICT'),
+      'OPERATION_CONFLICT',
+      'CSRF_FAILED',
+    ],
   },
   {
     operationId: 'listClusterFindings',
@@ -3242,6 +3378,24 @@ const BACKUP_ROUTES: readonly RouteContract[] = [
     query: listQuery.extend({ state: z.enum(['open', 'resolved', 'all']).optional() }),
     response: { status: 200, schema: pageSchema(FindingSchema) },
     errors: ['NOT_FOUND'],
+  },
+  {
+    operationId: 'previewRestore',
+    method: 'get',
+    path: '/targets/{target}/restore-preview',
+    summary:
+      'What a recovery would leave out: the point the copy reaches, the span missing since then, what ExponetDB recorded in it and what cannot be known. Changes and plans nothing.',
+    action: 'restore.preview',
+    pathParams: targetParams,
+    query: RestorePreviewQuerySchema,
+    response: { status: 200, schema: RestorePreviewSchema },
+    errors: [
+      'NOT_FOUND',
+      'VALIDATION_FAILED',
+      'REGISTRY_CONFLICT',
+      'CAPABILITY_UNAVAILABLE',
+      'TARGET_OBSERVED_ONLY',
+    ],
   },
   {
     operationId: 'planRestore',

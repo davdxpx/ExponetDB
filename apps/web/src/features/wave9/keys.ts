@@ -10,6 +10,7 @@ import {
   type StatsWindow,
   windowRange,
 } from './model.ts'
+import { type HistoryRange, isPgQueryId } from './statement-model.ts'
 
 /**
  * Query keys and options of the Wave 9 pages. Every key is built from values
@@ -21,10 +22,17 @@ import {
  * they came; none carries a secret (a runbook is not cached: it is read when
  * the person downloads it).
  */
+/** What a recovery starts from: a backup, a time, or neither (the latest recoverable point). */
+export type PreviewSource = { readonly backup?: string; readonly at?: string }
+
 export const wave9Keys = {
   all: ['wave9'] as const,
   queryStats: (path: string, window: StatsWindow, order: StatsOrder, limit: StatementLimit) =>
     ['wave9', 'query-stats', path, window, order, limit] as const,
+  statementHistory: (path: string, queryId: string, range: HistoryRange, role?: string) =>
+    ['wave9', 'statement-history', path, queryId, range, role ?? null] as const,
+  statementAdvice: (path: string, queryId: string, role?: string) =>
+    ['wave9', 'statement-advice', path, queryId, role ?? null] as const,
   tableStats: (path: string, schema: string | undefined) =>
     ['wave9', 'table-stats', path, schema ?? null] as const,
   advisorFindings: (path: string) => ['wave9', 'advisor-findings', path] as const,
@@ -36,6 +44,8 @@ export const wave9Keys = {
   runs: (clusterId: string) => ['wave9', 'cluster', clusterId, 'runs'] as const,
   drills: (clusterId: string) => ['wave9', 'cluster', clusterId, 'drills'] as const,
   restores: (clusterId: string) => ['wave9', 'cluster', clusterId, 'restores'] as const,
+  restorePreview: (clusterId: string, repositoryId: string, source: PreviewSource) =>
+    ['wave9', 'cluster', clusterId, 'restore-preview', repositoryId, source] as const,
   clusterFindings: (clusterId: string) => ['wave9', 'cluster', clusterId, 'findings'] as const,
   overview: (state: ProtectionState | undefined) => ['wave9', 'overview', state ?? null] as const,
   overviewCounts: () => ['wave9', 'overview-counts'] as const,
@@ -43,6 +53,8 @@ export const wave9Keys = {
 
 /** How often an open page reads the Control Store's mirror again. */
 export const BACKUP_POLL_MS = 30_000
+/** The same while a check of a listed backup waits or runs. */
+export const CHECK_POLL_MS = 5_000
 /** How often the sampled statements and the live table statistics are read again. */
 export const STATS_POLL_MS = 60_000
 /** One page of a backup list. */
@@ -79,6 +91,46 @@ export function queryStatsQuery(
       }),
     enabled: isTargetPath(path),
     refetchInterval: poll(STATS_POLL_MS),
+  })
+}
+
+export function statementHistoryQuery(
+  client: ApiClient,
+  path: string,
+  queryId: string,
+  range: HistoryRange,
+  role: string | undefined,
+) {
+  return queryOptions({
+    queryKey: wave9Keys.statementHistory(path, queryId, range, role),
+    queryFn: ({ signal }) =>
+      client.operation('getStatementHistory', {
+        params: { target: path, pgQueryId: queryId },
+        query: { range, ...(role === undefined ? {} : { role }) },
+        signal,
+      }),
+    enabled: isTargetPath(path) && isPgQueryId(queryId),
+    refetchInterval: poll(5 * STATS_POLL_MS),
+  })
+}
+
+/** Read once per visit: it reads the target live, and an answer changes slowly. */
+export function statementAdviceQuery(
+  client: ApiClient,
+  path: string,
+  queryId: string,
+  role: string | undefined,
+) {
+  return queryOptions({
+    queryKey: wave9Keys.statementAdvice(path, queryId, role),
+    queryFn: ({ signal }) =>
+      client.operation('getStatementAdvice', {
+        params: { target: path, pgQueryId: queryId },
+        query: role === undefined ? {} : { role },
+        signal,
+      }),
+    enabled: isTargetPath(path) && isPgQueryId(queryId),
+    staleTime: 5 * STATS_POLL_MS,
   })
 }
 
@@ -134,7 +186,14 @@ export function catalogQuery(client: ApiClient, clusterId: string) {
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: isClusterId(clusterId),
-    refetchInterval: poll(BACKUP_POLL_MS),
+    refetchInterval: (query) => {
+      const checked = query.state.data?.pages.some((page) =>
+        page.backups.some(
+          (b) => b.latestCheck?.state === 'waiting' || b.latestCheck?.state === 'running',
+        ),
+      )
+      return poll(checked === true ? CHECK_POLL_MS : BACKUP_POLL_MS)(query)
+    },
   })
 }
 
@@ -217,6 +276,28 @@ export function restoresQuery(client: ApiClient, clusterId: string) {
     getNextPageParam: (last) => last.nextCursor,
     enabled: isClusterId(clusterId),
     refetchInterval: poll(BACKUP_POLL_MS),
+  })
+}
+
+/** What a recovery of the target would leave out (nothing is planned by reading it). */
+export function restorePreviewQuery(
+  client: ApiClient,
+  request: {
+    readonly targetPath: string
+    readonly clusterId: string
+    readonly repositoryId: string
+    readonly source: PreviewSource
+  },
+) {
+  return queryOptions({
+    queryKey: wave9Keys.restorePreview(request.clusterId, request.repositoryId, request.source),
+    queryFn: ({ signal }) =>
+      client.operation('previewRestore', {
+        params: { target: request.targetPath },
+        query: { repository: request.repositoryId, ...request.source },
+        signal,
+      }),
+    enabled: isTargetPath(request.targetPath),
   })
 }
 

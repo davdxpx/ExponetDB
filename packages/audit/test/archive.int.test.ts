@@ -106,7 +106,7 @@ describe('the chain against its checkpoint copies', () => {
 
   it('finds a rewritten chain, also after newer copies of it were exported', async () => {
     const first = await anchored()
-    await anchored()
+    const second = await anchored()
     await asIntruder(REWRITE(first))
     expect(await verifyAuditChain(worker)).toMatchObject({ ok: true })
     expect(
@@ -118,6 +118,7 @@ describe('the chain against its checkpoint copies', () => {
       firstFailingSeq: first,
       reason: 'checkpoint_mismatch',
       detail: 'hash_differs',
+      failingSeqs: [first, second],
     }
     expect(await compare()).toEqual(finding)
     await anchored()
@@ -132,10 +133,33 @@ describe('the chain against its checkpoint copies', () => {
     await asIntruder(TRUNCATE_AFTER(kept))
     expect(await verifyAuditChain(worker)).toMatchObject({ ok: true, lastSeq: kept })
     const finding = { ok: false, reason: 'checkpoint_mismatch', detail: 'event_missing' }
-    expect(await compare({ newest: 1 })).toEqual({ ...finding, firstFailingSeq: removed })
+    expect(await compare({ newest: 1 })).toEqual({
+      ...finding,
+      firstFailingSeq: removed,
+      failingSeqs: [removed],
+    })
     await asIntruder(TRUNCATE_AFTER(0))
     expect(await verifyAuditChain(worker)).toMatchObject({ ok: false, reason: 'empty_chain' })
-    expect(await compare()).toEqual({ ...finding, firstFailingSeq: kept })
+    expect(await compare()).toEqual({
+      ...finding,
+      firstFailingSeq: kept,
+      failingSeqs: [kept, removed],
+    })
+  })
+
+  it('says which copies held, and names no more than the first eight that differ', async () => {
+    const whole = await anchored()
+    const seqs: number[] = []
+    for (let i = 0; i < 10; i++) seqs.push(await anchored())
+    await asIntruder(REWRITE(whole + 1))
+    const held: number[] = []
+    const accepted = seqs[9] ?? 0
+    const result = await verifyAgainstArchive(worker, db.installationId, archive, {
+      acceptedGaps: [{ first: accepted, last: accepted }],
+      onHeld: (seq) => held.push(seq),
+    })
+    expect(result).toMatchObject({ ok: false, failingSeqs: seqs.slice(0, 8) })
+    expect(held).toEqual([whole, accepted])
   })
 
   it('finds an event at the place of a removed one', async () => {
@@ -195,6 +219,7 @@ describe('the chain against its checkpoint copies', () => {
       firstFailingSeq: first,
       reason: 'checkpoint_copy_missing',
       detail: 'copy_missing',
+      failingSeqs: [first],
     })
     // The same with every copy of the installation gone, the directory still there.
     await rm(join(dir, db.installationId), { recursive: true })
@@ -228,6 +253,7 @@ describe('the chain against its checkpoint copies', () => {
       firstFailingSeq: old,
       reason: 'checkpoint_mismatch',
       detail: 'event_missing',
+      failingSeqs: [old],
     })
     const path = join(dir, checkpointKey({ installationId: db.installationId, seq: old }))
     const copy = JSON.parse(await readFile(path, 'utf8')) as CheckpointDocument

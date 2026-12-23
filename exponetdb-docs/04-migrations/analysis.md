@@ -41,9 +41,53 @@ machine-readable.
 |---|---|---|
 | `additive` | Adds things old code does not see or tolerates. | `CREATE TABLE`, `ADD COLUMN` nullable or with a non-volatile default, `CREATE INDEX`, new function, new policy that only *grants* access (permissive, new role), `GRANT` |
 | `potentially_breaking` | Old code may fail or behave differently. | `RENAME` (table, column), `SET NOT NULL`, type narrowing, CHECK added or narrowed (`DROP CONSTRAINT` + `ADD CONSTRAINT` with a different expression), `REVOKE`, policy change or restrictive policy, `ENABLE`/`FORCE ROW LEVEL SECURITY` on a table that had none, function signature or return type change, dropping a default |
-| `data_rewrite` | Rewrites or bulk-modifies existing rows. | `ALTER COLUMN TYPE` with rewrite, `ADD COLUMN` with a volatile default, `UPDATE`/`DELETE` without a selective predicate, `VACUUM FULL`, `CLUSTER` |
-| `destructive` | Removes data or objects irreversibly. | `DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, `DELETE`, `DROP SCHEMA … CASCADE`, `DROP` of a type in use |
-| `unknown` | Not derivable. | `DO` blocks, dynamic SQL, statements the analyzer has no rule for |
+| `data_rewrite` | Rewrites or bulk-modifies existing rows. | `ALTER COLUMN TYPE` with rewrite, `ADD COLUMN` with a volatile default, `UPDATE`, an upsert that overwrites, `VACUUM FULL`, `CLUSTER` |
+| `destructive` | Removes data or objects irreversibly. | `DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, `DELETE`, also inside `WITH`, `MERGE`, `EXPLAIN ANALYZE` or the action of a rule, any `DROP … CASCADE`, `DROP` of a type in use |
+| `unknown` | Not derivable. | `DO` blocks, dynamic SQL, a statement that runs a function the analyzer does not know, statements it has no rule for |
+
+**[DECIDED]** A statement is classed by everything it does, not by its verb. A
+member of `WITH`, an action of `MERGE` or of a rule, and the statement `EXPLAIN
+ANALYZE` runs count like the statement alone. A function counts as known only
+when it is a built-in one listed as harmless; a statement that evaluates any
+other one (in a query, a default for existing rows, a check, a `USING`, an index
+key or predicate, a partition bound) is `unknown`, unless it is known to delete:
+then it is `destructive`. A statement is `unknown` too once the same file stored
+code that can run with it: for an `INSERT` an insert trigger or rule, or a
+default, check, view or policy that calls such a function, for a query a view or
+policy, for attaching a partition a partition key, and for whatever evaluates a
+value a domain that does. An update, a merge and a delete keep their own class.
+
+**[DECIDED]** A plan also reads what the target runs by itself with a statement:
+triggers (a disabled one counts), rules, policies, defaults, generated columns,
+checks, index expressions, partition keys and views, through partitions and other
+tables too, and the functions behind them. A statement that adds rows, validates a
+check, attaches a partition, reads a view or builds an index or statistics keeps its
+class only when all of that is proven quiet. Quiet is code that computes, reads and adds
+rows: a built-in function of the list, a function in C of an extension on a list
+(contrib modules that only compute, and `vector`), and an SQL or PL/pgSQL function
+whose whole body is made of such parts. Dynamic SQL, an explicit cursor, another
+language, `CALL`, and any `UPDATE`, `DELETE` or `TRUNCATE` are not. Otherwise the
+statement is `unknown`, and the plan names what it sets off (`runs_existing_code`,
+information). A policy counts whomever it holds back and whatever command it is for: a
+view reads as its owner, and `RETURNING` or a row lock asks further policies.
+
+Domains, casts, operators and range types run wherever a value is made, compared or
+converted, often without being named. When one of the target is not proven quiet, every
+statement that evaluates a value is `unknown`.
+
+The files of a plan are followed in their order: a table one of them renames keeps its
+triggers, a function one of them replaces counts with its new body beside the old one, a
+trigger one of them drops still counts, and after a schema is renamed nothing that adds or
+reads rows is proven. A rollback and a resume are judged
+the same way, without the finding; when the read fails, either is planned as `unknown`, never
+refused for it. The names in the finding stand in quotes: they are text from the database.
+
+Not covered: event triggers and the support functions of operator classes (only a
+superuser creates either), foreign tables on the other server, calls with constants that
+PostgreSQL evaluates while it plans a read of a table that keeps them in an index or a
+check, and a function in a schema outside the managed scope that is replaced between the
+plan and the apply. The linter without a target (CLI, CI) knows the files only and says
+nothing about the database.
 
 A migration's **observed class** is the most severe class over its statements,
 ordered `additive < potentially_breaking < data_rewrite < destructive`, with
@@ -58,7 +102,7 @@ The manifest's `compatibility.declared` is compared with the observed class:
 | equal | ok |
 | declared stricter than observed | ok (lint info `declared_stricter_than_needed`) |
 | declared less strict than observed | blocking lint `compatibility_understated` |
-| observed `unknown` | the declared class stands for display, but gating uses `unknown`; prod tier requires approval |
+| observed `unknown` | the declared class stands for display, but gating uses `unknown`; prod tier requires approval. Where only a function call or `EXPLAIN` makes it `unknown`, the declared class is still compared with the classes of the statements |
 
 The engine does **not** know the consumer's application code. It cannot prove
 that a new `NOT NULL` column with a default is harmless to a particular build; it
@@ -92,22 +136,39 @@ Rule table excerpt (PostgreSQL 17):
 | `DROP INDEX` | `ACCESS EXCLUSIVE` on table | brief | `high` |
 | `DROP INDEX CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` | waits for transactions | `low`; non-transactional |
 | `ADD COLUMN` (no default or non-volatile default) | `ACCESS EXCLUSIVE` | metadata only | `high` (brief, but queues; see below) |
-| `ADD COLUMN … DEFAULT volatile()` | `ACCESS EXCLUSIVE` | full rewrite | `critical` |
+| `ADD COLUMN … DEFAULT volatile()`, also when the default is the one of a domain | `ACCESS EXCLUSIVE` | full rewrite | `critical` |
+| `ADD COLUMN` with a `CHECK`, `UNIQUE` or `PRIMARY KEY` of its own | `ACCESS EXCLUSIVE` | scan, or an index build, also when the new column is empty | `critical` |
+| `ADD COLUMN` of a domain with a constraint, also through its base type | `ACCESS EXCLUSIVE` | full rewrite, also without a default | `critical`; class `data_rewrite` |
+| `ALTER TABLE … SET LOGGED`, `SET UNLOGGED`, `SET ACCESS METHOD` | `ACCESS EXCLUSIVE` | full rewrite | `critical`; class `unknown` |
+| `CREATE INDEX … ON ONLY` a partitioned table | `SHARE` | brief | `medium` |
+| `ALTER TABLE ONLY … ADD` a key, on a partitioned table | `ACCESS EXCLUSIVE` | brief | `high` |
+| `ALTER INDEX … ATTACH PARTITION` | `SHARE UPDATE EXCLUSIVE` on the index, `ACCESS EXCLUSIVE` on the attached one | brief | `high` |
+| `ALTER CONSTRAINT … ENFORCED` of a foreign key (PostgreSQL 18) | `ACCESS EXCLUSIVE`; `SHARE ROW EXCLUSIVE` on the referenced table | scan of both | `critical`; class `unknown` |
+| `ALTER COLUMN … SET EXPRESSION` | `ACCESS EXCLUSIVE` | rewrite of a stored column | `critical`; class `unknown` |
 | `ALTER COLUMN TYPE` (binary coercible, no `USING` content change) | `ACCESS EXCLUSIVE` | no rewrite; indexes may rebuild | `high` |
 | `ALTER COLUMN TYPE` (otherwise) | `ACCESS EXCLUSIVE` | rewrite + index rebuild | `critical` |
 | `SET NOT NULL` without a valid `CHECK (col IS NOT NULL)` | `ACCESS EXCLUSIVE` | full scan | `critical` above size threshold |
-| `SET NOT NULL` with a valid proving CHECK | `ACCESS EXCLUSIVE` | no scan | `high` |
+| `SET NOT NULL` with a valid proving CHECK on the plan's target or in the plan, not on a row type, that nothing before it can have taken away (a drop of the constraint or column, a cascade, a rename, code) | `ACCESS EXCLUSIVE` | no scan | `high` |
 | `ADD CONSTRAINT CHECK … NOT VALID` | `ACCESS EXCLUSIVE` | no scan | `high` |
 | `ADD CONSTRAINT CHECK` (validated) | `ACCESS EXCLUSIVE` | full scan | `critical` above threshold |
 | `ADD FOREIGN KEY … [NOT VALID]` | `SHARE ROW EXCLUSIVE` on both tables | scan unless `NOT VALID` | `medium` / `high` |
 | `VALIDATE CONSTRAINT` | `SHARE UPDATE EXCLUSIVE` (+ `ROW SHARE` on referenced table for FKs) | scan | `low` |
 | `CREATE TRIGGER`, `ENABLE/DISABLE TRIGGER` | `SHARE ROW EXCLUSIVE` | brief | `medium` |
+| `DROP TRIGGER`, `DROP RULE`, `DROP POLICY` | `ACCESS EXCLUSIVE` on the table | brief | `high` |
+| `REFERENCES` in `CREATE TABLE` or `ADD COLUMN` | `SHARE ROW EXCLUSIVE` on the referenced table | brief; with a `DEFAULT` on an added column, the scan | `medium` / `high` |
+| `CREATE TABLE … PARTITION OF` | `ACCESS EXCLUSIVE` on parent and default partition | brief; scan of the default partition | `high` |
+| `CREATE OR REPLACE VIEW` of a view that is there | `ACCESS EXCLUSIVE` on the view | brief | `high` |
+| `ALTER SEQUENCE` | `SHARE ROW EXCLUSIVE` on the sequence (`nextval` waits) | brief | `medium` |
+| `ALTER DOMAIN … ADD CONSTRAINT`, `VALIDATE`, `SET NOT NULL` | `SHARE` on every table with a column of the domain | scan (`ADD … NOT VALID`: none) | `high` |
+| `DROP … CASCADE`, `ALTER TABLE … DROP … CASCADE` | `ACCESS EXCLUSIVE` on the tables and views that depend on it | brief | `high` |
+| `DROP EXTENSION`, `ALTER EXTENSION … SET SCHEMA` | `ACCESS EXCLUSIVE` on the extension's tables and views | brief | `high` |
 | `CREATE POLICY`, `ALTER TABLE … ENABLE ROW LEVEL SECURITY` | `ACCESS EXCLUSIVE` | brief | `high` |
 | `ALTER TYPE … ADD VALUE` | lock on the type | brief; new value unusable until commit | `low`; lint if the same migration uses the value |
 | `ATTACH PARTITION` | `SHARE UPDATE EXCLUSIVE` on parent, `ACCESS EXCLUSIVE` on partition and default partition | scan of partition unless a CHECK proves bounds | `high` |
 | `DETACH PARTITION` | `ACCESS EXCLUSIVE` on parent and partition | brief | `high` |
-| `DETACH PARTITION … CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` on parent and partition | waits for transactions | `low`; non-transactional |
-| `VACUUM FULL`, `CLUSTER` | `ACCESS EXCLUSIVE` | full rewrite | `critical` |
+| `DETACH PARTITION … CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` on parent, at the end `ACCESS EXCLUSIVE` on the partition and `SHARE ROW EXCLUSIVE` on the tables of its foreign keys | waits for transactions; brief | `high`; non-transactional |
+| `VACUUM FULL`, `CLUSTER`, `REINDEX` | `ACCESS EXCLUSIVE`; without a table on every table in turn | full rewrite (`REINDEX`: scan) | `critical` |
+| a statement without a rule (`DROP OWNED`) | not derivable | | `unknown` |
 | `REFRESH MATERIALIZED VIEW` | `ACCESS EXCLUSIVE` on the view | query duration | `high` |
 | `REFRESH MATERIALIZED VIEW CONCURRENTLY` | `EXCLUSIVE` | query duration | `medium` |
 
@@ -166,9 +227,9 @@ newness to the new name. The size-gated rules use the same walk.
 (R3-2). **[DECIDED]** (review REV-MIG round 4, R4-1) The partition of
 `ATTACH PARTITION` is recorded with its own `ACCESS EXCLUSIVE` lock and
 validation scan, and the partition of `DETACH PARTITION` with its lock
-(`SHARE UPDATE EXCLUSIVE` with `CONCURRENTLY`), so a parent created in the
+(`ACCESS EXCLUSIVE`, with `CONCURRENTLY` too: corrected 2026-12-23), so a parent created in the
 bundle cannot hide the lock on a live table it attaches; a default
-partition, which is locked and scanned too, is not visible to the analysis.
+partition, which is locked and scanned too, is known from the live catalog only.
 A bundle whose `execution.searchPath` names `pg_temp` (or
 `pg_temp_N`) is refused by the fixed rule `search_path_temporary_schema`:
 unqualified creates would make session-private tables and resolution would
@@ -176,11 +237,39 @@ depend on the session (a quoted `"PG_TEMP"` is an ordinary schema). The
 statement keeps its lock in the analysis, marked `lock.onNewTable: true`. A
 table created by an **earlier** bundle of the same plan counts in full (that
 bundle committed; other sessions see it), and so does every lock of a
-non-transactional bundle. [OBSERVED] The parser records no lock for the
-referenced table of a `REFERENCES` clause inside `CREATE TABLE`; that is a
-gap of the statement analysis, not of this rule.
+non-transactional bundle. The table a
+`REFERENCES` clause of the new table names is an existing one: its lock counts.
 | `GRANT`/`REVOKE` | none on data (catalog) | brief | `none` |
-| `CREATE TABLE`, `CREATE FUNCTION`, `CREATE VIEW` | none on existing relations (for views: `ACCESS SHARE` on referenced) | brief | `none` |
+| `CREATE TABLE` (without the clauses above), `CREATE FUNCTION`, `CREATE VIEW` | none on existing relations (for views: `ACCESS SHARE` on referenced) | brief | `none` |
+
+**[DECIDED]** (2026-12-23) **Several commands of one `ALTER TABLE`** share one
+lock: the strongest mode, the longest duration and the highest severity any of
+them has.
+
+**[DECIDED]** (2026-12-23) **Tables a statement does not name.** With the live
+catalog (`relationLinks`: foreign keys, partitions, inheritance, views) the analysis adds
+them to the statement's lock objects: both sides of a foreign key that is
+dropped (with its table, column, constraint or, with `CASCADE`, its key) or
+rebuilt (`ALTER COLUMN TYPE`), the tables a `TRUNCATE … CASCADE` empties, the
+parent and the default partition when a partition is created, attached,
+detached (also `CONCURRENTLY`) or dropped, with the tables on both sides of the
+partitioned table's foreign keys. One table is one lock, the strongest. A statement adds at most
+100 tables by name and counts the rest. `CREATE OR REPLACE VIEW` counts only
+when the view can be there. Tables no link names are told in words ("tables and
+views that depend on public.f"); a name with a dot, a quote or a space is quoted.
+Offline the linked tables are not known. Their severity then does not count,
+and a replaced view always does.
+
+Limits: a partitioned or inherited table stands for its children, a table for
+its own sequences. A plan that resumes a stopped migration names only the tables
+of its statements. A replaced view without a schema counts when any schema of the
+search path has it. Links are the target's before the plan: one that an earlier
+bundle or statement of it creates or renames is not known. With more than 50,000 foreign
+keys, partitions or views the links are not used, as offline. On PostgreSQL 18 a
+`NOT ENFORCED` foreign key is told like an enforced one. The locks of a `DO`
+block or a called function are not derivable (its class is `unknown`).
+[OBSERVED] `second-table-locks.int.test.ts` runs 98 statements on
+PostgreSQL 16, 17 and 18 and compares `pg_locks` with the analysis.
 
 **Size threshold**: a table counts as "non-trivial" when its heap is larger than
 64 MiB or `reltuples` exceeds 1 million (project-configurable). Below that,
@@ -189,8 +278,49 @@ operation completes in well under a typical `lock_timeout`. Sizes come from the
 target at plan time and are shown in the plan; if statistics are missing
 (`reltuples = -1`), the size is `unknown` and the severity is not downgraded.
 
+A partitioned table is as large as its partitions together; before 2026-12-23 it
+counted as empty, so none of the size-gated rules named it.
+
+**[DECIDED]** (2026-12-23) **Work on existing rows** (`rowWork` of a migration's
+analysis): one entry for every table whose rows a statement goes through.
+
+| `work` | Statements | `extraBytes` |
+|---|---|---|
+| `read` | validated constraints, `VALIDATE`, `SET NOT NULL` that nothing proves, a default partition, an attached one | 0; for an attached table not known, it gets the indexes it lacks |
+| `index` | `CREATE INDEX`, keys, `REINDEX` | not known: nothing measured says how large the index will be |
+| `rewrite` | what the table above calls a full rewrite, `REFRESH MATERIALIZED VIEW` | table and indexes once more, until `COMMIT`; not known for a refresh, nor when the statement also builds an index |
+| `possible_rewrite` | `ALTER COLUMN TYPE`, `SET EXPRESSION`: only the column as it is tells | the same, if it happens |
+| `change` | `UPDATE`, `DELETE`, `MERGE`: how many rows depends on the condition | not known |
+
+`bytes` is the table's size when the plan was made, `rows` the planner's estimate.
+`blocks` says who waits meanwhile, with the locks earlier statements of the same
+transaction hold: a `VALIDATE CONSTRAINT` lets everybody work, but after an
+`ADD CONSTRAINT … NOT VALID` in the same transaction everybody waits; a lock on a
+partitioned table counts for its partitions, and theirs for it, and tables that
+inherit from another one likewise. A table keeps its
+size, its locks and its proofs when an earlier statement of the plan renames it, and
+brings its rows along when it becomes a partition or an heir. After code, a `REINDEX` or a change of an index, whose
+locks nothing here places, `blocks` is `unknown`. The size of a table has that of the
+tables that inherit from it in it, except for an index, which they do not get. A new table
+of the bundle is not in the list. Limits: the write-ahead log needs space too, a
+foreign key that is not valid counts like a valid one when a column's type
+changes, and what a `DO` block, a function or a query reads is not derivable, the rows that a
+`WITH` query, `ON CONFLICT` or a cascading foreign key changes are not listed, `SET ACCESS
+METHOD` of a partitioned table counts like a rewrite although it changes only the
+catalog.
+Whether the disk has the space is not checked. [OBSERVED]
+`row-work.int.test.ts` runs 55 statements on PostgreSQL 16, 17 and 18 and
+compares new files of tables and indexes and the rows their scans returned with
+the analysis, and 49 sequences of statements where an earlier one decides what the
+last one does, with the locks it holds.
+
 **[DECIDED]** No duration guarantees. The plan may show "rewrites ~1.2 GB" as an
 input for human judgement; it never says "takes 40 s".
+What it does show is a measured time (2026-12-23): a production plan carries
+`evidenceRun`, how long the same bundle took on the evidence target (waiting for
+locks and the checks before `COMMIT` included) beside the size of its tables
+there today, so a person can compare the two sizes. It is absent for a bundle
+that is not transactional, which records no time.
 
 **Lock-queue note.** Even a `high` statement that holds its lock for
 milliseconds can stall the application if it waits behind a long-running query,
@@ -235,10 +365,11 @@ blocker.
 | `search_path_temporary_schema` | error | yes (fixed) | `execution.searchPath` names `pg_temp`/`pg_temp_N` (REV-MIG round 3) |
 | `unknown_dependency` / `dependency_cycle` | error | yes | DAG errors |
 | `parallel_object_overlap` | warn | yes | two unordered migrations touch the same object; not when both are applied on the evidence target, whose order the plan follows (round 2, UXT-5 N4, [dependency-graph.md §5](./dependency-graph.md#5-target-specific-state)) |
-| `create_index_without_concurrently` | warn | no (yes above size threshold) | blocking index build on a non-trivial table |
+| `create_index_without_concurrently` | warn | no (yes above size threshold) | blocking index build on a non-trivial table; for a partitioned one the way is `ON ONLY`, then each partition |
 | `unsafe_not_null` | warn | yes above size threshold | `SET NOT NULL` without a validated proving CHECK; **[DECIDED]** (VC-030) a validated `CHECK (column IS NOT NULL)` counts when the target already has it (read from the catalog at plan time) or an earlier statement of the same request added it valid, or added it `NOT VALID` and validated it (and no statement dropped it since); the recipe is three bundles (add `NOT VALID`, `VALIDATE`, `SET NOT NULL`), because `lock_held_across_slow_statement` names the single-bundle form |
-| `add_constraint_without_not_valid` | warn | yes above size threshold | validated constraint added to a non-trivial table |
-| `volatile_default_rewrite` | warn | yes above size threshold | **[DECIDED]** (verification campaign VC-016/017/028, 2026-11-02) `ADD COLUMN` with `serial`, `smallserial`, `bigserial` or an `IDENTITY` column rewrites the table and is classified so; `DEFAULT now()`, `statement_timestamp()`, `transaction_timestamp()` and `current_timestamp` are STABLE and do not (an unknown function still counts as volatile: there is no per-function `provolatile` read yet) |
+| `add_constraint_without_not_valid` | warn | yes above size threshold | validated constraint added to a non-trivial table, also beside a new column (only when the size is known); a key gets the way with `CREATE UNIQUE INDEX CONCURRENTLY` and `USING INDEX`, on a partitioned table partition by partition; a foreign key on a partitioned table does not block once every partition has the same one, validated, and nothing before it in the plan changed one, because the way for it ends with this statement |
+| `unique_needs_distinct_rows` | info | no | a unique index or key on a table that is there fails when two rows have the same values |
+| `volatile_default_rewrite` | warn | yes above size threshold | a domain with a constraint counts too, with its own way out; after code that can have changed domains a column of a domain, or of a type nobody here knows, counts as a possible rewrite; **[DECIDED]** (verification campaign VC-016/017/028, 2026-11-02) `ADD COLUMN` with `serial`, `smallserial`, `bigserial` or an `IDENTITY` column rewrites the table and is classified so; `DEFAULT now()`, `statement_timestamp()`, `transaction_timestamp()` and `current_timestamp` are STABLE and do not (an unknown function still counts as volatile: there is no per-function `provolatile` read yet) |
 | `lock_held_across_slow_statement` | warn | yes above size threshold | **[DECIDED]** (VC-032) an `ACCESS EXCLUSIVE` or `SHARE ROW EXCLUSIVE` lock taken by one statement of a transactional bundle is held until `COMMIT`; a later backfill, validation or index build on the same table lengthens it. Split the bundle |
 | `type_change_rewrite` | warn | yes above size threshold | |
 | `drop_without_expand_contract` | warn | no | `DROP COLUMN` in the same migration that stops using it, or without a prior deprecation migration |

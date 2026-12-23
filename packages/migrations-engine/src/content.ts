@@ -1,4 +1,4 @@
-import { MigrationPlanContentSchema } from '@exponetdb/contracts'
+import { MigrationGiveUpContentSchema, MigrationPlanContentSchema } from '@exponetdb/contracts'
 import type { PlanRecord } from '@exponetdb/operations'
 import type { MigrationFacts } from '@exponetdb/policy'
 import type { ConsumerCode } from '@exponetdb/postgres'
@@ -41,6 +41,7 @@ export type Readback =
   | 'unreadable'
 
 export interface ResumeBinding {
+  /** The operation this resume continues: the last one that ran for the bundle. */
   readonly originalOperationId: string
   readonly startedSeq: string
   readonly eventLogDigest: string
@@ -54,6 +55,8 @@ export interface ResumeBinding {
     readonly indexOid: string
     readonly schema: string
     readonly name: string
+    /** The event log does not prove that the stopped statement made this index. */
+    readonly unproven?: boolean
   } | null
   readonly fingerprintBeforeMigration: string | null
 }
@@ -80,6 +83,8 @@ export interface PlanContent {
   readonly expectedState: {
     readonly schemaFingerprint: string
     readonly ledgerStateHash: string
+    /** The event that last gave up a migration on the target; absent when there is none. */
+    readonly givenUpSeq?: string
     readonly extensions: Readonly<Record<string, string>>
     readonly executionRoles: Readonly<Record<string, string>>
     /** Per role, the declared exception the plan relies on (ADR-0034); absent when none. */
@@ -106,6 +111,48 @@ export interface PlanContent {
   readonly breakGlass?: { readonly grantId: string; readonly rules: readonly string[] }
 }
 
+/** What a `migration.give_up` plan binds (give-up.ts): the stopped run it closes and what it leaves. */
+export interface GiveUpBinding
+  extends Pick<
+    ResumeBinding,
+    | 'originalOperationId'
+    | 'startedSeq'
+    | 'eventLogDigest'
+    | 'nextStatement'
+    | 'statements'
+    | 'readback'
+    /** The INVALID index the stopped statement left: the only thing a give-up removes. */
+    | 'cleanup'
+    | 'fingerprintBeforeMigration'
+  > {
+  /** The statements that took effect and stay; at most {@link GIVE_UP_SHOWN}, `finishedCount` is all. */
+  readonly finished: readonly { readonly statementIndex: number; readonly kind: string }[]
+  readonly finishedCount: number
+  /** The statement it stopped at; null when it had finished one and not begun the next (or only the record is missing). */
+  readonly stopped: {
+    readonly statementIndex: number
+    readonly kind: string
+    /** false: the catalog cannot prove that it left nothing else; a person looks at the target. */
+    readonly nothingElseLeft: boolean
+    /** An INVALID index that stays: see `giveUp.stopped.invalidIndex` of the contract. */
+    readonly invalidIndex: { readonly schema: string; readonly name: string } | null
+  } | null
+}
+
+export const GIVE_UP_SHOWN = 256
+
+export interface GiveUpContent {
+  readonly projectId: string
+  /** The one migration that is given up. */
+  readonly migrations: readonly PlanItem[]
+  readonly target: Omit<PlanContent['target'], 'mode'>
+  readonly expectedState: Pick<
+    PlanContent['expectedState'],
+    'schemaFingerprint' | 'ledgerStateHash' | 'executionRoles' | 'executionRoleExceptions'
+  >
+  readonly giveUp: GiveUpBinding
+}
+
 export class PlanContentInvalid extends Error {
   override readonly name = 'PlanContentInvalid'
 }
@@ -117,4 +164,13 @@ export function planContent(plan: Pick<PlanRecord, 'body'>): PlanContent {
     throw new PlanContentInvalid('the stored migration plan content does not match its schema')
   }
   return parsed.data as unknown as PlanContent
+}
+
+/** The content of a `migration.give_up` plan, checked like {@link planContent}. */
+export function giveUpContent(plan: Pick<PlanRecord, 'body'>): GiveUpContent {
+  const parsed = MigrationGiveUpContentSchema.safeParse(plan.body['content'])
+  if (!parsed.success) {
+    throw new PlanContentInvalid('the stored give-up plan content does not match its schema')
+  }
+  return parsed.data as unknown as GiveUpContent
 }

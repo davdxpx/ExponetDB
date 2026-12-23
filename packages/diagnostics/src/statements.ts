@@ -506,7 +506,7 @@ interface RegressionStats {
  * `minCalls24h` keeps only those that ran at least that often in the last
  * 24 hours (or `include`).
  */
-async function regressionStats(
+export async function regressionStats(
   q: Queryable,
   target: Pick<TargetRecord, 'targetId' | 'generation'>,
   toIso: string,
@@ -564,7 +564,7 @@ async function regressionStats(
  * mirror never observed the target's ledger (no `ledger_state`), so a
  * count of 0 is a measured 0. A time coincidence, never a cause.
  */
-async function migrationsBetween(
+export async function migrationsBetween(
   q: Queryable,
   target: TargetRecord,
   toIso: string,
@@ -749,6 +749,11 @@ const STATE_OF: Readonly<Record<string, SamplingState>> = {
   failed: 'failing',
 }
 
+/** The sampler's state from the outcome of the target's latest sample. */
+export function samplingStateOf(outcome: string | undefined): SamplingState {
+  return outcome === undefined ? 'not_sampled_yet' : (STATE_OF[outcome] ?? 'failing')
+}
+
 /**
  * `GET /targets/{id}/query-stats`: the sampled deltas of the window (by
  * default the last 24 hours, at most 7 days), by the statement's sum, with
@@ -889,7 +894,7 @@ async function samplingOf(
   const outcome = last?.text('outcome')
   const lastOk = last?.textOrNull('last_ok') ?? null
   return {
-    state: outcome === undefined ? 'not_sampled_yet' : (STATE_OF[outcome] ?? 'failing'),
+    state: samplingStateOf(outcome),
     intervalSeconds: STATEMENT_SAMPLE_INTERVAL_SECONDS,
     lastSampleAt: lastOk === null ? null : isoOf(lastOk),
     lastErrorCode:

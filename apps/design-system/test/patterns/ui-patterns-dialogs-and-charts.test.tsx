@@ -167,10 +167,10 @@ describe('charts', () => {
   it('lists a gap with its cause and draws no value for it', () => {
     renderDemo('ui-patterns/time-series-chart/line-with-gap')
     const figure = screen.getByRole('figure', { name: 'query latency' })
-    expect(figure).toHaveTextContent('Gaps: nothing was sampled, so no line is drawn across them')
+    expect(figure).toHaveTextContent('Gaps: no value, so no line is drawn across them')
     expect(figure).toHaveTextContent('p95 latency (ms): no samples: node agent offline')
     expect(figure).toHaveAccessibleDescription(/2 series, 24 points/)
-    expect(figure).toHaveAccessibleDescription(/1 gap where nothing was sampled/)
+    expect(figure).toHaveAccessibleDescription(/1 gap without a value/)
   })
 
   it('opens the data table with the same numbers and the cause of a missing one', async () => {

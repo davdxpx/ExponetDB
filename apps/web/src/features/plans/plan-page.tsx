@@ -49,7 +49,13 @@ import { type GrantRefusal, useGrantRefusal } from '../break-glass/plan-grant.ts
 import { BreakGlassPlanPanel } from '../break-glass/plan-panel.tsx'
 import { VerifyAgainAction } from '../changes/operation-actions.tsx'
 import { ViewSqlButton } from '../migrations/bundle-sheet.tsx'
+import {
+  RestorePreviewView,
+  recoveryNotActivated,
+  storedPreviewOf,
+} from '../wave9/restore-preview.tsx'
 import { ApplyAction, DecisionActions, type PageMessage } from './decision-actions.tsx'
+import { GiveUpBlock, giveUpOf } from './give-up-block.tsx'
 import { approvalQueueQuery, operationQuery, planKeys, planQuery } from './keys.ts'
 import { type DecisionState, PlanChecks } from './plan-checks.tsx'
 import {
@@ -585,8 +591,12 @@ function WhatChanges({
   const files = item?.review === undefined ? undefined : filesOf(item.review)
   // Without the queue's review (not an approver, nothing waiting, the queue unreadable), every
   // reader of the plan sees the files it runs from the bundle store, matched by its digest.
-  const stored = useStoredFiles(plan, isMigration && files === undefined)
+  const stored = useStoredFiles(
+    plan,
+    isMigration && plan.kind !== 'migration.give_up' && files === undefined,
+  )
   const summary = plan.confirmation?.summary
+  const preview = storedPreviewOf(plan.kind, plan.change?.analysis)
   return (
     <section
       aria-labelledby={headingId}
@@ -604,8 +614,36 @@ function WhatChanges({
           headingLevel={3}
         />
       )}
+      {preview === undefined ? null : (
+        <PlanBlock
+          title={t('wave9.preview.title')}
+          headingLevel={3}
+          data-plan-block="restore-preview"
+          {...(preview === 'unreadable' ? {} : { description: t('wave9.preview.planned') })}
+        >
+          {preview === 'unreadable' ? (
+            <p className="m-0 text-sm text-foreground-light">{t('wave9.preview.unreadable')}</p>
+          ) : (
+            <>
+              <RestorePreviewView preview={preview} />
+              {recoveryNotActivated(plan.change?.analysis) ? (
+                <p className="m-0 text-sm text-warning-600" data-slot="not-activated">
+                  {t('wave9.preview.notActivated')}
+                </p>
+              ) : null}
+            </>
+          )}
+        </PlanBlock>
+      )}
       {!isMigration ? (
         <StoredChange plan={plan} />
+      ) : plan.kind === 'migration.give_up' ? (
+        // No file of the bundle runs: no analysis, no lint, no SQL to review, only what stays and goes.
+        <>
+          <GiveUpBlock content={plan.change?.content} />
+          {giveUpOf(plan.change?.content) === undefined ? <StoredChange plan={plan} /> : null}
+          <PlanBundles plan={plan} />
+        </>
       ) : (
         <>
           <PlanBundles plan={plan} />
@@ -830,6 +868,8 @@ function PlanTechnicalDetails({
   const { plan, item } = data
   const analysis = analysisOf(plan)
   const evidence = evidenceOf(plan)
+  // Giving a migration up runs no statement of it: it has no classes and needs no backup.
+  const runsSql = isMigration && plan.kind !== 'migration.give_up'
   return (
     <details
       data-plan-details=""
@@ -852,7 +892,7 @@ function PlanTechnicalDetails({
             serverId: serverIdOf(plan.change?.content),
           }}
           tier={plan.subject.tier}
-          {...(isMigration ? { classifications: analysis?.classifications ?? null } : {})}
+          {...(runsSql ? { classifications: analysis?.classifications ?? null } : {})}
           creator={{
             kind: plan.actor.kind,
             identityId: plan.actor.identityId,
@@ -869,7 +909,7 @@ function PlanTechnicalDetails({
             ? {}
             : { rules: rulesOf(plan) })}
           {...(evidence === undefined ? {} : { schemaFingerprint: evidence.schemaFingerprint })}
-          {...(isMigration && production ? { newestBackup: null } : {})}
+          {...(runsSql && production ? { newestBackup: null } : {})}
         />
       </div>
     </details>

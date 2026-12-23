@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import type { BackupProtection, BackupRepository, Drill, RestoreRunbook } from '@exponetdb/sdk'
+import type {
+  BackupCatalog,
+  BackupProtection,
+  BackupRepository,
+  Drill,
+  RestoreRunbook,
+} from '@exponetdb/sdk'
 import { bodyFromFile, checkedBody, FILE_FLAG, planCommand } from '../cli/planning.ts'
 import { arg, fieldListCommand, flag, showCommand } from '../cli/reads.ts'
 import { must, RemoteFailure } from '../cli/remote.ts'
@@ -9,8 +15,9 @@ import { UsageError } from '../cli/usage.ts'
 import { inlineResult, WAIT_FLAGS } from '../cli/watch.ts'
 import { CliError } from '../errors.ts'
 import { checkNewPrivateFile, createNewPrivateFile } from '../files.ts'
-import { ago, dash, header, toneOf } from '../output/format.ts'
+import { ago, dash, header, seconds, toneOf } from '../output/format.ts'
 import { type Block, result, type Tone } from '../output/model.ts'
+import { restorePreviewBlocks } from '../output/restore-preview.ts'
 import { clean } from '../output/text.ts'
 
 /**
@@ -38,17 +45,68 @@ const REPOSITORY_FLAG: FlagSpec = {
   description: 'A backup repository id (bkr_…).',
   required: true,
 }
+const SOURCE_FLAGS: FlagSpec[] = [
+  {
+    name: 'at',
+    type: 'string',
+    placeholder: 'time',
+    description: 'Restore to this point in time (ISO 8601 with a time zone).',
+  },
+  {
+    name: 'backup',
+    type: 'string',
+    placeholder: 'bkp_…',
+    description: 'Restore this backup, replayed to the end of the archive.',
+  },
+]
+
+/** The source of a recovery: a time, a backup, or the latest recoverable point. */
+function sourceOf(
+  input: CommandInput,
+): { pointInTime: string } | { backupId: string } | { latest: true } {
+  const at = flag(input, 'at')
+  const backup = flag(input, 'backup')
+  if (at !== undefined && backup !== undefined)
+    throw new UsageError('Give --at or --backup, not both.')
+  if (backup !== undefined) return { backupId: backup }
+  if (at === undefined) return { latest: true }
+  // Strict: Date.parse alone takes a time without a zone as this machine's, and 30 February as 2 March.
+  const day =
+    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.exec(
+      at,
+    )?.[1]
+  const midnight = new Date(`${day}T00:00:00Z`)
+  const ms = Date.parse(at)
+  if (
+    day === undefined ||
+    Number.isNaN(ms) ||
+    Number.isNaN(midnight.getTime()) ||
+    midnight.toISOString().slice(0, 10) !== day
+  )
+    throw new UsageError(
+      `--at needs a time with its zone, like 2026-11-04T21:15:00Z, not ${JSON.stringify(at)}.`,
+    )
+  return { pointInTime: new Date(ms).toISOString() }
+}
+
+/** What the last finished check found, and that another one waits or runs now. */
+function filesChecked(b: BackupCatalog['backups'][number], now: number): string {
+  const check = b.latestCheck
+  const last = b.verification.state
+  switch (check?.state) {
+    case 'waiting':
+      return `${last}; check waits, ${ago(check.requestedAt, now)}`
+    case 'running':
+      return `${last}; being checked, ${ago(check.startedAt ?? check.requestedAt, now)}`
+    case 'needs_attention':
+      return `${last}; check needs a person: ${check.operationId}`
+    default:
+      return last
+  }
+}
+
 const KINDS = ['full', 'differential', 'incremental', 'logical']
 const PROTECTION_STATES = ['protected', 'at_risk', 'unprotected', 'unproven', 'unknown']
-
-/** A duration in seconds as a person reads it (`-` when unknown). */
-export function seconds(s: number | null | undefined): string {
-  if (s === null || s === undefined) return '-'
-  if (s < 60) return `${s}s`
-  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
-  if (s < 86_400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
-  return `${Math.floor(s / 86_400)}d ${Math.floor((s % 86_400) / 3600)}h`
-}
 
 /** A size in bytes (binary units; `-` when unknown). */
 export function bytes(n: number | null | undefined): string {
@@ -67,8 +125,76 @@ function protectionTone(state: BackupProtection['state']): Tone {
   return state === 'protected' ? 'ok' : state === 'unprotected' ? 'error' : 'warn'
 }
 
+/** A drill passed, and no backup policy says when the next one is due. */
+const cadenceMissing = (p: BackupProtection): boolean =>
+  p.drill.state === 'overdue' && p.reasons.includes('drill_cadence_missing')
+
+/** The state of the restore drills in words. */
+const drillWords = (p: BackupProtection): string =>
+  cadenceMissing(p) ? 'passed, no cadence set' : p.drill.state.replaceAll('_', ' ')
+
+/** A reason that needs more than its code: what is there, what is missing and what to do. */
+const REASON_WORDS: Readonly<Record<string, string>> = {
+  drill_cadence_missing:
+    'A restore drill passed, but no backup policy says how often one is due: set one with `exponetdb backup policy set`.',
+  checked_not_off_host:
+    'The files of a backup were checked and passed. It does not count for the protection: its repository is a directory on a server and can be lost with it. Add a repository at a storage provider.',
+  checked_logical_only:
+    'The files of a logical backup were checked and passed. It does not count for the protection: it may hold only some of the databases. Check a physical backup too.',
+  checked_not_listed:
+    'The files of a backup were checked and passed. It does not count for the protection: the engine no longer lists it.',
+  checked_catalog_stale:
+    'The files of a backup were checked and passed. It does not count for the protection: the list of its repository is out of date. Run `exponetdb backup refresh`.',
+  checked_before_timeline_change:
+    'The files of a backup were checked and passed. It does not count for the protection: it is older than the last promotion or switch of the server, or comes from the former one, or its place in the history is not known. Take a full backup now and check it.',
+  drill_before_timeline_change:
+    'The last restore drill used a backup from before the last promotion or switch of the server. Run one with a new backup.',
+}
+
+/** When a backup that counts was last checked: a check that passed and does not count is no "never". */
+const lastChecked = (p: BackupProtection, now: number): string =>
+  p.lastVerifiedBackupAt !== null
+    ? ago(p.lastVerifiedBackupAt, now)
+    : p.reasons.some((r) => r.startsWith('checked_'))
+      ? 'none that counts'
+      : 'never'
+
+/** What a recovery can reach, which is not what counts as protection. */
+function recoverableBlocks(c: BackupCatalog): Block[] {
+  const known = c.repositories.filter((r) => r.recoverable !== undefined)
+  if (known.length === 0) return []
+  return [
+    {
+      kind: 'table',
+      columns: [
+        { title: 'RESTORABLE FROM' },
+        { title: 'FIRST TIME', flexible: true },
+        { title: 'LAST TIME', flexible: true },
+      ],
+      rows: known.map((r) => [
+        r.id,
+        r.recoverable == null ? 'none proven' : r.recoverable.from,
+        r.recoverable == null ? '-' : r.recoverable.to,
+      ]),
+    },
+    ...(c.protection.pitrWindow === null && known.some((r) => r.recoverable != null)
+      ? [
+          {
+            kind: 'text',
+            lines: [
+              'These times can be restored, as last listed. They do not count as protection: only a complete, recent list of a copy away from the database server does.',
+            ],
+          } as const,
+        ]
+      : []),
+  ]
+}
+
 /** The measured protection of a cluster: the state, why it is not protected, RPO, RTO, drills. */
 export function protectionBlocks(p: BackupProtection, now: number): Block[] {
+  const words = p.reasons.flatMap((r) =>
+    Object.hasOwn(REASON_WORDS, r) ? [REASON_WORDS[r] ?? r] : [],
+  )
   return [
     {
       kind: 'status',
@@ -92,27 +218,25 @@ export function protectionBlocks(p: BackupProtection, now: number): Block[] {
         [
           'RTO (measured)',
           p.rto.measuredSeconds === null
-            ? 'not measured (no passed drill)'
-            : `${seconds(p.rto.measuredSeconds)} (drill ${dash(p.rto.drillId)}, ${ago(p.rto.drillAt, now)})`,
+            ? 'not measured (no counted drill passed)'
+            : `${seconds(p.rto.measuredSeconds)} (the restore alone, drill ${dash(p.rto.drillId)}, ${ago(p.rto.drillAt, now)})`,
         ],
         [
           'RTO objective',
           p.rto.objectiveSeconds === null ? 'not set' : seconds(p.rto.objectiveSeconds),
         ],
         [
-          'PITR window',
+          'PITR window that counts',
           p.pitrWindow === null ? 'none' : `${p.pitrWindow.from} to ${p.pitrWindow.to}`,
         ],
-        [
-          'Last physical backup checked',
-          p.lastVerifiedBackupAt === null ? 'never' : ago(p.lastVerifiedBackupAt, now),
-        ],
+        ['Last physical backup checked', lastChecked(p, now)],
         [
           'Drills',
-          `${p.drill.state.replaceAll('_', ' ')}${p.drill.lastPassedAt === null ? '' : `, last passed ${ago(p.drill.lastPassedAt, now)}`}${p.drill.cadenceDays === null ? '' : `, every ${p.drill.cadenceDays} days`}`,
+          `${drillWords(p)}${p.drill.lastPassedAt === null ? '' : `, last passed ${ago(p.drill.lastPassedAt, now)}`}${p.drill.cadenceDays === null ? '' : `, every ${p.drill.cadenceDays} days`}`,
         ],
       ],
     },
+    ...(words.length === 0 ? [] : [{ kind: 'text', lines: words, tone: 'warn' } as const]),
   ]
 }
 
@@ -210,6 +334,27 @@ function runbookFacts(rb: RestoreRunbook, where: string): Block[] {
   ]
 }
 
+/** How many checks passed, and what the failed ones found (a drill fails because of these). */
+function checksOf(
+  checks: readonly {
+    readonly check: string
+    readonly outcome: string
+    readonly detail: string | null
+  }[],
+): string {
+  if (checks.length === 0) return '-'
+  const skipped = checks.filter((c) => c.outcome === 'not_run').length
+  const run = checks.length - skipped
+  // A check that did not run is said so: "5/8 passed" alone reads like three failures.
+  const passed = `${checks.filter((c) => c.outcome === 'passed').length}/${run} passed${skipped === 0 ? '' : `, ${skipped} not run`}`
+  const failed = checks.filter((c) => c.outcome === 'failed' || c.outcome === 'error')
+
+  if (failed.length === 0) return passed
+  // The names first: a narrow terminal cuts the end of the line.
+  const details = failed.flatMap((c) => (c.detail === null ? [] : [`${c.check}: ${c.detail}`]))
+  return `${passed}; failed: ${failed.map((c) => c.check).join(', ')}${details.length === 0 ? '' : ` (${details.join('; ')})`}`
+}
+
 export const backupCommands: readonly CommandSpec[] = [
   // ----- reads -----
   fieldListCommand({
@@ -265,10 +410,8 @@ export const backupCommands: readonly CommandSpec[] = [
       String(c.repositories),
       c.protection.state,
       seconds(c.protection.rpo.achievableSeconds),
-      c.protection.lastVerifiedBackupAt === null
-        ? 'never'
-        : ago(c.protection.lastVerifiedBackupAt, now),
-      c.protection.drill.state.replaceAll('_', ' '),
+      lastChecked(c.protection, now),
+      drillWords(c.protection),
       c.protection.reasons.length === 0 ? '-' : c.protection.reasons.join(', '),
     ],
     empty: 'No clusters you may read.',
@@ -297,7 +440,7 @@ export const backupCommands: readonly CommandSpec[] = [
         rows: [
           ['Catalog', `${c.state}, ${c.source}, ${ago(c.observedAt, now)}`],
           [
-            'WAL window',
+            'WAL window that counts',
             c.walWindow === null ? 'none' : `${c.walWindow.from} to ${c.walWindow.to}`,
           ],
           ['Last drill', c.lastDrillAt === null ? 'never' : ago(c.lastDrillAt, now)],
@@ -330,6 +473,7 @@ export const backupCommands: readonly CommandSpec[] = [
         ]),
         empty: 'No repositories.',
       },
+      ...recoverableBlocks(c),
       {
         kind: 'table',
         columns: [
@@ -366,7 +510,7 @@ export const backupCommands: readonly CommandSpec[] = [
       b.repositoryId,
       b.kind,
       b.state,
-      b.verification.state,
+      filesChecked(b, now),
       b.restoreTest === undefined
         ? '-'
         : b.restoreTest.state === 'passed'
@@ -374,7 +518,11 @@ export const backupCommands: readonly CommandSpec[] = [
           : b.restoreTest.state,
       bytes(b.sizeBytes),
       ago(b.startedAt, now),
-      b.divergence === 'none' ? '-' : 'missing in engine',
+      b.divergence === 'missing_in_engine'
+        ? 'missing in engine'
+        : b.latestCheck?.state === 'not_finished'
+          ? `last check gave no answer: ${b.latestCheck.operationId}`
+          : '-',
       b.engineLabel,
     ],
     empty: 'No backups in the catalog mirror.',
@@ -728,7 +876,8 @@ export const backupCommands: readonly CommandSpec[] = [
     path: ['backup', 'verify'],
     summary:
       'Verify one backup with the engine’s verify command; its files count as checked only after the run passed.',
-    description: 'An inline operation (low). Waits by default; exit 0 only when the verify passed.',
+    description:
+      'An inline operation (low). A check of this backup that is already open is followed instead of a second one. Waits by default; exit 0 only when the verify passed.',
     group: 'backup',
     args: [CLUSTER_ARG, { name: 'backup', description: 'A backup id (bkp_…).', required: true }],
     flags: WAIT_FLAGS,
@@ -751,21 +900,75 @@ export const backupCommands: readonly CommandSpec[] = [
   },
 
   // ----- restores -----
+  showCommand({
+    path: ['restore', 'preview'],
+    summary:
+      'Show what a recovery of a target would leave out: the point the copy reaches, the span missing since then, and what cannot be known. Changes and plans nothing.',
+    description:
+      'Without --at or --backup it reads the latest recoverable point. Every value is measured by the node or recorded by ExponetDB; what neither knows is listed as not known, never estimated.',
+    group: 'backup',
+    args: [{ name: 'target', description: 'A target id or path.', required: true }],
+    flags: [REPOSITORY_FLAG, ...SOURCE_FLAGS],
+    action: 'restore.preview',
+    scopes: RESTORE_PLAN,
+    output: 'RestorePreview',
+    operation: 'previewRestore',
+    params: (i) => ({ target: arg(i, 'target') }),
+    query: (i) => {
+      const source = sourceOf(i)
+      return {
+        repository: flag(i, 'repository') as string,
+        ...('pointInTime' in source ? { at: source.pointInTime } : {}),
+        ...('backupId' in source ? { backup: source.backupId } : {}),
+      }
+    },
+    title: 'restore preview',
+    view: (p) => restorePreviewBlocks(p),
+    examples: [
+      'exponetdb restore preview demo/platform/staging --repository bkr_01J…',
+      'exponetdb restore preview demo/platform/staging --repository bkr_01J… --at 2026-11-04T21:15:00Z',
+    ],
+  }),
   planCommand({
     path: ['restore', 'plan'],
     summary:
       'Plan a recovery of a target into a new cluster directory on a node (never in place); a person applies it with `plan apply`.',
     description:
-      'The file names purpose recovery, the repository, the source (backupId, pointInTime or latest: true), the destination (kind new_cluster, nodeId) and the reason (an incident reference). The plan is shown, never run here: a person reviews it and applies it with `exponetdb plan apply <plan>`, which asks for a fresh re-authentication in the browser (restore.execute, human only). Switching the target to the restored cluster is a separate placement plan.',
+      'Without --at or --backup it plans the latest recoverable point. The plan shows what the recovery would leave out and is never run here: a person reviews it and applies it with `exponetdb plan apply <plan>`, which asks for a fresh re-authentication in the browser (restore.execute, human only). The running cluster is not touched: a checked, stopped copy stays on the node, and switching the target to it is not built (backup-runbooks.md, RB-08). With --file the file names purpose recovery, the repository, the source (backupId, pointInTime or latest: true), the destination (kind new_cluster, nodeId) and the reason.',
     group: 'backup',
     args: [{ name: 'target', description: 'A target id or path.', required: true }],
     action: 'restore.plan',
     scopes: RESTORE_PLAN,
     operation: 'planRestore',
     params: (i) => ({ target: arg(i, 'target') }),
-    body: fileOnly('recovery request'),
+    flags: [
+      REPOSITORY_FLAG,
+      ...SOURCE_FLAGS,
+      {
+        name: 'node',
+        type: 'string',
+        placeholder: 'nod_…',
+        description: 'The node that receives the new cluster directory (nod_…).',
+        required: true,
+      },
+      {
+        name: 'reason',
+        type: 'string',
+        placeholder: 'text',
+        description: 'Why the recovery is needed (an incident reference).',
+        required: true,
+      },
+    ],
+    body: (i) => ({
+      purpose: 'recovery',
+      repositoryId: flag(i, 'repository'),
+      source: sourceOf(i),
+      destination: { kind: 'new_cluster', nodeId: flag(i, 'node') },
+      reason: flag(i, 'reason'),
+    }),
     apply: false,
     examples: [
+      'exponetdb restore plan demo/platform/staging --repository bkr_01J… --at 2026-11-04T21:15:00Z --node nod_01J… --reason "INC-42"',
       'exponetdb restore plan demo/platform/staging --file recovery.yaml',
       'exponetdb plan apply pln_01J…',
     ],
@@ -800,9 +1003,7 @@ export const backupCommands: readonly CommandSpec[] = [
       dash(r.targetId),
       `${r.source.repositoryId} ${r.source.backupId ?? r.source.pointInTime ?? 'latest'}`,
       `${r.destination.kind} on ${r.destination.nodeId}`,
-      r.checks.length === 0
-        ? '-'
-        : `${r.checks.filter((c) => c.outcome === 'passed').length}/${r.checks.length} passed`,
+      checksOf(r.checks),
       ago(r.createdAt, now),
     ],
     empty: 'No restores.',

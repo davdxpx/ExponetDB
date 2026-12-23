@@ -38,6 +38,7 @@ export const KIND_TITLES: Readonly<Record<string, KindTitle>> = {
   'migration.baseline': target('plans.title.migration.baseline'),
   'migration.import.replay': target('plans.title.migration.import.replay'),
   'migration.resume': target('plans.title.migration.resume'),
+  'migration.give_up': target('plans.title.migration.give_up'),
   'migration.rebaseline': target('plans.title.migration.rebaseline'),
   'drift.accept': target('plans.title.drift.accept'),
   'connections.cancel': target('plans.title.connections.cancel'),
@@ -63,6 +64,7 @@ export const KIND_TITLES: Readonly<Record<string, KindTitle>> = {
   'node.revoke': node('plans.title.node.revoke', 'plans.title.node.revoke.byId'),
   'node.decommission': node('plans.title.node.decommission', 'plans.title.node.decommission.byId'),
   'node.inspect': node('plans.title.node.inspect', 'plans.title.node.inspect.byId'),
+  'node.agent.update': node('plans.title.node.agent.update', 'plans.title.node.agent.update.byId'),
   'node.config.update': node(
     'plans.title.node.config.update',
     'plans.title.node.config.update.byId',

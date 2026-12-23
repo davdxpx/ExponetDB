@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/procfs"
 )
 
 // ----- a server under a service manager -----
@@ -99,7 +100,7 @@ func launching(data string) bool {
 		if _, err := os.Readlink(filepath.Dir(f) + "/exe"); err != nil {
 			continue // a thread of the kernel, or gone
 		}
-		if args, err := commandLine(filepath.Dir(f)); err == nil && bytes.Contains(args, []byte("\x00-D\x00"+data+"\x00")) {
+		if args, err := procfs.CommandLine(filepath.Dir(f)); err == nil && bytes.Contains(args, []byte("\x00-D\x00"+data+"\x00")) {
 			return true
 		}
 	}
@@ -218,6 +219,14 @@ func (a *agent) do(ctx context.Context, what string, f func(context.Context) err
 
 func (a *agent) Stop(ctx context.Context) error  { return a.do(ctx, "stop", a.Server.Stop) }
 func (a *agent) Start(ctx context.Context) error { return a.do(ctx, "start", a.Server.Start) }
+
+// put lays a file into the data directory in one step: a server that runs would
+// give up over one that it finds there and may not read yet.
+func (n *node) put(name string, content []byte) error {
+	aside := n.dir + "/put"
+	return errors.Join(os.WriteFile(aside, content, 0o600), os.Chown(aside, int(n.cred.Uid), int(n.cred.Gid)),
+		os.Rename(aside, n.dir+"/data/"+name))
+}
 
 func (n *node) agent() *agent { return n.member.Server.(*agent) }
 

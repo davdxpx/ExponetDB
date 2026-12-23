@@ -1,5 +1,7 @@
 import { encodeUtf8 } from '@exponetdb/kernel'
+import { isAllowedType } from './allowlist.ts'
 import { lex, statementBodies } from './lexer.ts'
+import { lockedRelation, lockName, quotedForLock } from './lock-name.ts'
 import type { SupportedMajor } from './majors.ts'
 import {
   type JsonNode,
@@ -12,6 +14,14 @@ import {
   parseWith,
   walk,
 } from './parse.ts'
+import { isQuietBuiltin } from './quiet-functions.ts'
+import {
+  type AddedKind,
+  type RelationUse,
+  relationsRead,
+  StoredCode,
+  type StoredCodeCatalog,
+} from './stored-code.ts'
 
 /**
  * PostgreSQL knowledge about migration statements
@@ -88,8 +98,13 @@ export interface ObjectRef {
 
 export interface LockFact {
   readonly mode: LockMode
-  /** `schema.name` or `name` as written. */
+  /**
+   * `schema.name` or `name` as written ({@link lockName}, read back with {@link lockedRelation}), or
+   * words for tables the statement does not name (`tables that depend on …`).
+   */
   readonly on: string
+  /** The table whose dependents `on` describes in words. */
+  readonly of?: string
   /** What the lock's duration depends on: catalog only, a scan, a rewrite. */
   readonly duration: 'brief' | 'scan' | 'rewrite' | 'query'
   /** Severity before the size threshold (analysis.md §3). */
@@ -275,6 +290,29 @@ export type Expectation =
 
 export type Coverage = 'derived' | 'partly_derived' | 'underived'
 
+/** The table behind a lock, as the statements before left it. Sizes are null when not known. */
+export interface TableReach {
+  /** Its name on the target before the request, or an id of its own for a new table. */
+  readonly table?: string
+  readonly partitioned?: boolean
+  /** Of all rows a statement on it reaches: partitions and heirs too. */
+  readonly bytes: number | null
+  readonly indexBytes: number | null
+  readonly rows: number | null
+  /** What is known of a size that is not known as a whole. */
+  readonly atLeast?: { readonly bytes: number; readonly rows: number }
+  /** The strongest lock earlier statements of the file took on it, or on what it is tied to. */
+  readonly held: LockMode | null
+  /** The first statement of the file whose lock on it lets nobody write. */
+  readonly heldSince: { readonly statement: number; readonly on: string } | null
+  /** The request made it, and it has no row yet. */
+  readonly empty?: boolean
+  /** An earlier statement of the file took a lock nobody can place. */
+  readonly unsure: boolean
+  /** The request made it, and a table of the target became a part of it. */
+  readonly adopted: boolean
+}
+
 export interface StatementFacts {
   readonly index: number
   /** Parse node type, e.g. `IndexStmt`. */
@@ -290,6 +328,8 @@ export interface StatementFacts {
   readonly column: number
   readonly objects: readonly ObjectRef[]
   readonly locks: readonly LockFact[]
+  /** One for each lock, once the links of the target are known (`LinkedLocks`). */
+  readonly reach?: readonly TableReach[]
   readonly rewrite: 'none' | 'table' | 'possible' | 'unknown'
   /** Runs only outside a transaction block (CONCURRENTLY, VACUUM, …). */
   readonly autocommitOnly: boolean
@@ -313,6 +353,24 @@ export interface StatementDetails {
   readonly createdTable?: { readonly schema: string | null; readonly name: string }
   readonly rlsEnabledOn?: { readonly schema: string | null; readonly name: string }
   readonly grantOnTables?: readonly { readonly schema: string | null; readonly name: string }[]
+  /** A new owner: it may change the object, and row security does not hold it back. */
+  readonly ownerChange?: boolean
+  /**
+   * What a compound statement does beyond its verb: a `MERGE` that deletes, a data-modifying
+   * `WITH`, an upsert that overwrites. `delete` when any part deletes.
+   */
+  readonly alsoChanges?: 'delete' | 'update'
+  /** A partition leaves its table: its rows are no longer read through it. */
+  readonly detachesPartition?: boolean
+  /**
+   * Runs, or can run, code this parser does not know: a function, or what the same file stored
+   * before (a trigger, a default). It can change or delete anything.
+   */
+  readonly callsFunctions?: boolean
+  /** What of the database it sets off that is not proven quiet, by name (live catalog only). */
+  readonly runsExisting?: readonly string[]
+  /** A view's `security_invoker` or `security_barrier` is set or reset. */
+  readonly viewSecurity?: boolean
   readonly securityDefiner?: boolean
   readonly searchPathSet?: boolean
   readonly functionCreated?: boolean
@@ -322,8 +380,82 @@ export interface StatementDetails {
   readonly createIndex?: {
     readonly concurrent: boolean
     readonly table: { readonly schema: string | null; readonly name: string }
+    /** `ON ONLY`: of a partitioned table no partition gets the index, and no row is read. */
+    readonly only: boolean
   }
+  /** Two rows with the same values refuse the statement: a unique index or key on a table. */
+  readonly needsDistinctRows?: { readonly schema: string | null; readonly name: string }
+  /** An index is built over the rows that are there: an index, a key, REINDEX. */
+  readonly buildsIndex?: boolean
   readonly notNullWithoutProof?: readonly string[]
+  /** The table's lock when a CHECK proves every column of `notNullWithoutProof`: they read no row. */
+  readonly whenNotNullProven?: Pick<LockFact, 'duration' | 'severity'>
+  /** The types of added columns, as written: a domain can rewrite the table. */
+  readonly addedColumnTypes?: readonly {
+    readonly schema: string | null
+    readonly name: string
+    /** The column has a default of its own, so the domain's does not count. */
+    readonly hasDefault: boolean
+    readonly column: string | null
+  }[]
+  /** A domain this statement makes, changes, or gives another name (`from`: what it takes over). */
+  readonly domain?: {
+    readonly schema: string | null
+    readonly name: string
+    readonly from: { readonly schema: string | null; readonly name: string } | null
+    readonly renamed?: boolean
+    /** It gets a constraint. */
+    readonly checked: boolean
+    /** It gets a default: volatile or not. */
+    readonly computed?: boolean
+  }
+  /** The foreign keys `ADD FOREIGN KEY` adds. */
+  readonly foreignKeys?: readonly {
+    readonly name: string
+    readonly to: { readonly schema: string | null; readonly name: string } | null
+    readonly columns: readonly string[]
+    /** Null for the primary key. */
+    readonly referenced: readonly string[] | null
+    /** What it does and when, as {@link RelationLinks} writes it; null for a form it lacks. */
+    readonly rule: string | null
+  }[]
+  /** Every partition has the foreign keys this statement adds: it takes them over. */
+  readonly foreignKeysReady?: boolean
+  /** A new column has a type nobody here knows: the rewrite is only a possibility. */
+  readonly typeUnknown?: boolean
+  /** Columns and constraints that go, and the tables (by `TableReach.table`) that lose them. */
+  readonly loses?:
+    | {
+        readonly tables: readonly string[]
+        readonly columns: readonly string[]
+        readonly constraints: readonly string[]
+      }
+    | undefined
+  /** Columns the statement gives a type that can be a row type. */
+  readonly rowTyped?: readonly string[]
+  /** A command beside a foreign key or an index of the statement reads every row. */
+  readonly checksRows?: boolean
+  /** `ADD EXCLUDE`: nothing builds its index beforehand. */
+  readonly addsExclusion?: boolean
+  /** `ALTER TABLE ONLY`. */
+  readonly onlyItself?: boolean
+  /** The types of columns that get another one. */
+  readonly changedColumnTypes?: readonly {
+    readonly schema: string | null
+    readonly name: string
+    readonly column: string
+  }[]
+  /** `ADD COLUMN` of a domain with a constraint (set where the domains are known). */
+  readonly addsCheckedDomain?: boolean
+  /** `ADD COLUMN` with a CHECK, UNIQUE or PRIMARY KEY of its own. */
+  readonly addedColumnChecked?: boolean
+  /** A domain this statement makes; `checked` when a column of it cannot be added without a rewrite. */
+  readonly createdDomain?: {
+    readonly schema: string | null
+    readonly name: string
+    readonly base: { readonly schema: string | null; readonly name: string } | null
+    readonly checked: boolean
+  }
   /** Every `ADD CONSTRAINT … CHECK (column IS NOT NULL)` of the statement: what it proves once validated (VC-030). */
   readonly checksNotNull?: readonly {
     readonly table: { readonly schema: string | null; readonly name: string }
@@ -342,6 +474,27 @@ export interface StatementDetails {
     readonly name: string
   }[]
   readonly constraintValidated?: boolean
+  /**
+   * A partition is created on, attached to or detached from `parent`, or dropped: the default
+   * partition is locked with it, and read for rows of the new range when `bound`.
+   */
+  readonly partitionOf?: {
+    readonly parent: { readonly schema: string | null; readonly name: string }
+    /** The table that is attached. */
+    readonly attached?: { readonly schema: string | null; readonly name: string }
+    readonly bound: boolean
+    readonly concurrent?: boolean
+    readonly detached?: { readonly schema: string | null; readonly name: string }
+    readonly isDefault?: boolean
+  }
+  /** `ALTER TABLE … INHERIT` and, when it `ends`, `NO INHERIT`. */
+  readonly inherits?: {
+    readonly parent: { readonly schema: string | null; readonly name: string }
+    readonly heir: { readonly schema: string | null; readonly name: string }
+    readonly ends: boolean
+  }
+  /** PostgreSQL 18: `ALTER CONSTRAINT … [NOT] ENFORCED`. */
+  readonly enforces?: { readonly name: string; readonly on: boolean }
   /** An `INSERT … VALUES` (no query), which is not a slow statement. */
   readonly insertValuesOnly?: boolean
   readonly volatileDefault?: boolean
@@ -468,6 +621,21 @@ function notNullCheckColumn(expr: unknown): string | null {
   if (ref?.type !== 'ColumnRef') return null
   const parts = names(ref.body['fields'])
   return parts !== undefined && parts.length === 1 ? (parts[0] as string) : null
+}
+
+/** The type or domain `ALTER … RENAME TO` and `SET SCHEMA` name: a list, or a type name. */
+function objectName(body: JsonNode): { schema: string | null; name: string } | null {
+  const object = nodeType(body['object'])
+  const parts = object?.body[object.type === 'TypeName' ? 'names' : 'items']
+  return qualifiedName(parts)
+}
+
+/** The type of a column without quotes, for a look into the catalog; null for an array. */
+function plainTypeName(value: unknown): { schema: string | null; name: string } | null {
+  const n = nodeType(value)
+  const body = n?.type === 'TypeName' ? n.body : obj(value)
+  if (list(body['arrayBounds']).length > 0) return null
+  return qualifiedName(body['names'])
 }
 
 /** A `TypeName` → its name as written (schema.name, array suffix) and typmods. */
@@ -882,6 +1050,77 @@ function settingsCall(node: unknown): string | null {
   return found
 }
 
+/** Whether the options of a view (`security_invoker`, `security_barrier`) decide who reads through it. */
+function setsViewSecurity(options: unknown): boolean {
+  return list(options).some((o) =>
+    /^security_(invoker|barrier)$/.test(str(nodeType(o)?.body['defname']) ?? ''),
+  )
+}
+
+export const LOCK_ORDER: readonly LockMode[] = [
+  'ACCESS SHARE',
+  'ROW SHARE',
+  'ROW EXCLUSIVE',
+  'SHARE UPDATE EXCLUSIVE',
+  'SHARE',
+  'SHARE ROW EXCLUSIVE',
+  'EXCLUSIVE',
+  'ACCESS EXCLUSIVE',
+]
+export const DURATION_ORDER: readonly LockFact['duration'][] = ['brief', 'query', 'scan', 'rewrite']
+
+/** The later of two values in `order`. */
+export const stronger = <T>(order: readonly T[], a: T, b: T): T =>
+  order.indexOf(b) > order.indexOf(a) ? b : a
+
+/**
+ * The lock a foreign key takes on the table it references: writes to it wait. `scan` when
+ * the rows that are there are checked against it. None for a table that references itself.
+ */
+function referencedLock(d: Draft, on: string, constraint: JsonNode, scan: boolean): void {
+  const pk = rangeVar(constraint['pktable'])
+  if (pk === null || lockName(pk) === on) return
+  d.locks.push({
+    mode: 'SHARE ROW EXCLUSIVE',
+    on: lockName(pk),
+    duration: scan ? 'scan' : 'brief',
+    severity: scan ? 'high' : 'medium',
+  })
+}
+
+/** The locks CREATE TABLE takes on tables that exist: referenced ones, and what it is a part of. */
+function createTableLocks(
+  d: Draft,
+  body: JsonNode,
+  rel: { schema: string | null; name: string },
+): void {
+  for (const e of list(body['tableElts'])) {
+    const el = nodeType(e)
+    const constraints =
+      el?.type === 'Constraint'
+        ? [el.body]
+        : list(el?.body['constraints']).map((c) => obj(nodeType(c)?.body))
+    for (const c of constraints) {
+      if (str(c['contype']) === 'CONSTR_FOREIGN') referencedLock(d, lockName(rel), c, false)
+    }
+  }
+  const partition = body['partbound'] !== undefined
+  for (const p of list(body['inhRelations'])) {
+    const parent = rangeVar(p)
+    if (parent === null) continue
+    d.locks.push({
+      mode: partition ? 'ACCESS EXCLUSIVE' : 'SHARE UPDATE EXCLUSIVE',
+      on: lockName(parent),
+      duration: 'brief',
+      severity: partition ? 'high' : 'low',
+    })
+    if (partition) d.details.partitionOf = { parent, bound: true, ...ofDefault(body['partbound']) }
+  }
+}
+
+const ofDefault = (bound: unknown) =>
+  bool(obj(nodeType(bound)?.body ?? bound)['is_default']) ? { isDefault: true } : {}
+
 function alterTable(d: Draft, body: JsonNode): void {
   const rel = rangeVar(body['relation'])
   const objtype = str(body['objtype'])
@@ -890,13 +1129,19 @@ function alterTable(d: Draft, body: JsonNode): void {
     d.underivedParts = true
     return
   }
-  const on = qualified(rel)
+  const on = lockName(rel)
   if (bool(body['missing_ok'])) d.conditionalForm = true
   d.objects.push({ kind: objtype === 'OBJECT_INDEX' ? 'index' : 'table', ...rel, action: 'alter' })
-  let lock: LockMode = 'ACCESS EXCLUSIVE'
-  let severity: LockSeverity = 'high'
-  let duration: LockFact['duration'] = 'brief'
+  // Several commands share one lock: the strongest any of them needs, for the longest of them.
+  let held = null as Omit<LockFact, 'on'> | null
+  let proven = null as Pick<LockFact, 'duration' | 'severity'> | null
+  if (obj(nodeType(body['relation'])?.body ?? body['relation'])['inh'] !== true) {
+    d.details.onlyItself = true
+  }
   for (const c of list(body['cmds'])) {
+    let lock: LockMode = 'ACCESS EXCLUSIVE'
+    let severity: LockSeverity = 'high'
+    let duration: LockFact['duration'] = 'brief'
     const cmd = nodeType(c)
     if (cmd?.type !== 'AlterTableCmd') {
       d.compatibility.push('unknown')
@@ -930,11 +1175,42 @@ function alterTable(d: Draft, body: JsonNode): void {
             hasDefault = true
             // An identity column fills its sequence for every existing row, like a stored
             // generated column: the table is rewritten (VC-017).
-            volatileDefault = true
+            // A virtual one (PostgreSQL 18) is computed when it is read.
+            if (ck?.body['generated_kind'] !== 'v') volatileDefault = true
           }
           // PostgreSQL makes an identity column implicitly NOT NULL (attnotnull); the structural
           // verification compared false and rolled the apply back (the review of group F).
           if (contype === 'CONSTR_IDENTITY') notNull = true
+          // The constraint is checked, or its index built, for the rows that are there, also
+          // when the new column is null everywhere.
+          if (
+            contype === 'CONSTR_CHECK' ||
+            contype === 'CONSTR_UNIQUE' ||
+            contype === 'CONSTR_PRIMARY'
+          ) {
+            duration = 'scan'
+            severity = 'critical'
+            if (contype === 'CONSTR_CHECK') d.details.checksRows = true
+            else d.details.buildsIndex = true
+            d.details.addedColumnChecked = true
+          }
+        }
+        const type = serial === null ? plainTypeName(col['typeName']) : null
+        if (type !== null) {
+          d.details.addedColumnTypes = [
+            ...(d.details.addedColumnTypes ?? []),
+            { ...type, hasDefault, column: name },
+          ]
+        }
+        for (const k of list(col['constraints'])) {
+          const ck = obj(nodeType(k)?.body)
+          if (str(ck['contype']) !== 'CONSTR_FOREIGN') continue
+          // Without a default the new column is null everywhere: there is nothing to check.
+          referencedLock(d, on, ck, hasDefault)
+          if (hasDefault) {
+            duration = 'scan'
+            severity = 'critical'
+          }
         }
         if (bool(cmd.body['missing_ok'])) d.conditionalForm = true
         if (name !== null) {
@@ -1004,11 +1280,18 @@ function alterTable(d: Draft, body: JsonNode): void {
           })
         }
         // Whether the change is binary coercible needs the old type: assume a rewrite (C-30).
-        d.rewrite = 'possible'
+        d.rewrite = d.rewrite === 'table' ? 'table' : 'possible'
         duration = 'rewrite'
         severity = 'critical'
         d.compatibility.push('data_rewrite', 'potentially_breaking')
         d.details.typeChange = true
+        const type = plainTypeName(col['typeName'])
+        if (type !== null && colname !== null) {
+          d.details.changedColumnTypes = [
+            ...(d.details.changedColumnTypes ?? []),
+            { ...type, column: colname },
+          ]
+        }
         break
       }
       case 'AT_SetNotNull':
@@ -1029,6 +1312,7 @@ function alterTable(d: Draft, body: JsonNode): void {
           })
           d.details.notNullWithoutProof = [...(d.details.notNullWithoutProof ?? []), colname]
         }
+        d.details.checksRows = true
         duration = 'scan'
         severity = 'critical'
         d.compatibility.push('potentially_breaking')
@@ -1078,32 +1362,52 @@ function alterTable(d: Draft, body: JsonNode): void {
         }
         if (contype === 'CONSTR_FOREIGN') {
           lock = 'SHARE ROW EXCLUSIVE'
-          const pk = rangeVar(k['pktable'])
-          if (pk !== null) {
-            d.locks.push({
-              mode: 'SHARE ROW EXCLUSIVE',
-              on: qualified(pk),
-              duration: notValid ? 'brief' : 'scan',
-              severity: notValid ? 'medium' : 'high',
-            })
-          }
+          d.details.foreignKeys = [
+            ...(d.details.foreignKeys ?? []),
+            {
+              name: conname ?? `${rel.name}_${(names(k['fk_attrs']) ?? []).join('_')}_fkey`,
+              to: rangeVar(k['pktable']),
+              columns: names(k['fk_attrs']) ?? [],
+              referenced: list(k['pk_attrs']).length === 0 ? null : (names(k['pk_attrs']) ?? []),
+              rule:
+                list(k['fk_del_set_cols']).length > 0
+                  ? null
+                  : [
+                      str(k['fk_matchtype']) ?? 's',
+                      str(k['fk_upd_action']) ?? 'a',
+                      str(k['fk_del_action']) ?? 'a',
+                      bool(k['deferrable']) ? 't' : 'f',
+                      bool(k['initdeferred']) ? 't' : 'f',
+                    ].join(''),
+            },
+          ]
+          referencedLock(d, on, k, !notValid)
           severity = notValid ? 'medium' : 'high'
           duration = notValid ? 'brief' : 'scan'
         } else if (str(k['indexname']) !== null && contype === 'CONSTR_UNIQUE') {
           // UNIQUE USING INDEX attaches an index that already exists: no scan, a brief lock
           // (VC-031). PRIMARY KEY USING INDEX still scans: the key columns are made NOT NULL.
           usingIndex = true
-        } else if (contype === 'CONSTR_PRIMARY' || contype === 'CONSTR_UNIQUE') {
-          duration = 'scan'
-          severity = 'critical'
         } else if (!notValid) {
           duration = 'scan'
           severity = 'critical'
+          const unique = contype === 'CONSTR_PRIMARY' || contype === 'CONSTR_UNIQUE'
+          if ((unique || contype === 'CONSTR_EXCLUSION') && str(k['indexname']) === null) {
+            d.details.buildsIndex = true
+            if (unique) d.details.needsDistinctRows = rel
+            else d.details.addsExclusion = true
+          } else {
+            d.details.checksRows = true
+          }
         }
         // Every command counts: a scanning constraint next to a USING INDEX one still scans.
         d.details.constraintValidated =
           (d.details.constraintValidated ?? false) || (!notValid && !usingIndex)
-        const proved = contype === 'CONSTR_CHECK' ? notNullCheckColumn(k['raw_expr']) : null
+        // With NO INHERIT it says nothing about the tables that inherit from this one.
+        const proved =
+          contype === 'CONSTR_CHECK' && !bool(k['is_no_inherit'])
+            ? notNullCheckColumn(k['raw_expr'])
+            : null
         if (proved !== null) {
           d.details.checksNotNull = [
             ...(d.details.checksNotNull ?? []),
@@ -1117,6 +1421,7 @@ function alterTable(d: Draft, body: JsonNode): void {
         lock = 'SHARE UPDATE EXCLUSIVE'
         severity = 'low'
         duration = 'scan'
+        d.details.checksRows = true
         if (colname !== null) {
           d.details.validatesConstraints = [
             ...(d.details.validatesConstraints ?? []),
@@ -1191,9 +1496,26 @@ function alterTable(d: Draft, body: JsonNode): void {
         d.underivedParts = true
         break
       case 'AT_AttachPartition': {
+        if (objtype === 'OBJECT_INDEX') {
+          // The index of a partition joins the one of its table: no row is read.
+          const index = rangeVar(obj(def?.body)['name'])
+          if (index !== null) {
+            d.locks.push({
+              mode: 'ACCESS EXCLUSIVE',
+              on: lockName(index),
+              duration: 'brief',
+              severity: 'high',
+            })
+          }
+          lock = 'SHARE UPDATE EXCLUSIVE'
+          severity = 'high'
+          d.compatibility.push('potentially_breaking')
+          d.underivedParts = true
+          break
+        }
+        // The rows of the parent are not read.
         lock = 'SHARE UPDATE EXCLUSIVE'
         severity = 'high'
-        duration = 'scan'
         // The attached table is locked ACCESS EXCLUSIVE and scanned to validate the partition
         // bound unless a constraint proves it (PostgreSQL 16 to 18; review REV-MIG round 4,
         // R4-1). A default partition, when one exists, is locked and scanned too: not visible here.
@@ -1201,55 +1523,108 @@ function alterTable(d: Draft, body: JsonNode): void {
         if (part !== null) {
           d.locks.push({
             mode: 'ACCESS EXCLUSIVE',
-            on: qualified(part),
+            on: lockName(part),
             duration: 'scan',
             severity: 'high',
           })
           d.objects.push({ kind: 'table', ...part, action: 'alter' })
         }
+        d.details.partitionOf = {
+          parent: rel,
+          bound: true,
+          ...ofDefault(obj(def?.body)['bound']),
+          ...(part === null ? {} : { attached: part }),
+        }
         d.compatibility.push('potentially_breaking')
         d.underivedParts = true
         break
       }
+      // FINALIZE is the second transaction of a CONCURRENTLY that was cut off.
+      case 'AT_DetachPartitionFinalize':
       case 'AT_DetachPartition': {
+        d.details.detachesPartition = true
         // CONCURRENTLY cannot run in a transaction block and takes only a SHARE UPDATE
-        // EXCLUSIVE lock on the parent (VC-033) and on the partition; without it both are
-        // locked ACCESS EXCLUSIVE (REV-MIG round 4, R4-1).
-        const concurrent = bool(obj(def?.body)['concurrent'])
+        // EXCLUSIVE lock on the parent (VC-033); without it the parent is locked ACCESS
+        // EXCLUSIVE too, like the partition always (REV-MIG round 4, R4-1).
+        const finalize = sub === 'AT_DetachPartitionFinalize'
+        const concurrent = finalize || bool(obj(def?.body)['concurrent'])
         if (concurrent) {
-          d.autocommitOnly = true
+          if (!finalize) d.autocommitOnly = true
           lock = 'SHARE UPDATE EXCLUSIVE'
           severity = 'low'
         }
         const part = rangeVar(obj(def?.body)['name'])
+        d.details.partitionOf = {
+          parent: rel,
+          bound: false,
+          concurrent,
+          ...(part === null ? {} : { detached: part }),
+        }
         if (part !== null) {
-          d.locks.push(
-            concurrent
-              ? {
-                  mode: 'SHARE UPDATE EXCLUSIVE',
-                  on: qualified(part),
-                  duration: 'query',
-                  severity: 'low',
-                }
-              : {
-                  mode: 'ACCESS EXCLUSIVE',
-                  on: qualified(part),
-                  duration: 'brief',
-                  severity: 'high',
-                },
-          )
+          // With CONCURRENTLY the second transaction takes it.
+          d.locks.push({
+            mode: 'ACCESS EXCLUSIVE',
+            on: lockName(part),
+            duration: 'brief',
+            severity: 'high',
+          })
           d.objects.push({ kind: 'table', ...part, action: 'alter' })
         }
         d.compatibility.push('destructive')
         d.underivedParts = true
         break
       }
-      case 'AT_DetachPartitionFinalize':
-        d.compatibility.push('destructive')
+      case 'AT_ChangeOwner':
+        d.details.ownerChange = true
+        d.compatibility.push('potentially_breaking')
         d.underivedParts = true
         break
-      case 'AT_ChangeOwner':
-        d.compatibility.push('potentially_breaking')
+      case 'AT_SetExpression':
+        // A stored column is computed again for every row, a virtual one is not stored.
+        d.rewrite = d.rewrite === 'table' ? 'table' : 'possible'
+        duration = 'rewrite'
+        severity = 'critical'
+        d.compatibility.push('unknown')
+        d.underivedParts = true
+        break
+      case 'AT_AlterConstraint': {
+        // PostgreSQL 18 checks a foreign key again that is enforced from now on.
+        const enforces = obj(def?.body)
+        const constraint = str(enforces['conname'])
+        const enforced = bool(enforces['is_enforced'])
+        if (bool(enforces['alterEnforceability']) && constraint !== null) {
+          d.details.enforces = { name: constraint, on: enforced }
+        }
+        if (bool(enforces['alterEnforceability']) && enforced) {
+          duration = 'scan'
+          severity = 'critical'
+          d.details.checksRows = true
+        } else {
+          severity = 'unknown'
+        }
+        d.compatibility.push('unknown')
+        d.underivedParts = true
+        break
+      }
+      case 'AT_AddInherit':
+      case 'AT_DropInherit': {
+        const parent = rangeVar(cmd.body['def'])
+        if (parent !== null) {
+          d.details.inherits = { parent, heir: rel, ends: sub === 'AT_DropInherit' }
+        }
+        d.compatibility.push('unknown')
+        d.underivedParts = true
+        severity = 'unknown'
+        break
+      }
+      case 'AT_SetLogged':
+      case 'AT_SetUnLogged':
+      case 'AT_SetAccessMethod':
+        // The effect on what reads the table stays unknown; that it is written again is not.
+        d.rewrite = 'table'
+        duration = 'rewrite'
+        severity = 'critical'
+        d.compatibility.push('unknown')
         d.underivedParts = true
         break
       case 'AT_SetTableSpace':
@@ -1263,6 +1638,7 @@ function alterTable(d: Draft, body: JsonNode): void {
       case 'AT_AddIndexConstraint':
         duration = 'scan'
         severity = 'critical'
+        d.details.buildsIndex = true
         d.compatibility.push('potentially_breaking')
         d.underivedParts = true
         break
@@ -1275,6 +1651,13 @@ function alterTable(d: Draft, body: JsonNode): void {
       case 'AT_ReplicaIdentity':
       case 'AT_ClusterOn':
       case 'AT_DropCluster':
+        if (
+          setsViewSecurity(
+            cmd.body['def'] === undefined ? [] : obj(obj(cmd.body['def'])['List'])['items'],
+          )
+        ) {
+          d.details.viewSecurity = true
+        }
         lock = sub === 'AT_SetStatistics' ? 'SHARE UPDATE EXCLUSIVE' : 'ACCESS EXCLUSIVE'
         d.compatibility.push('additive')
         d.underivedParts = true
@@ -1284,8 +1667,24 @@ function alterTable(d: Draft, body: JsonNode): void {
         d.underivedParts = true
         severity = 'unknown'
     }
+    held = {
+      mode: stronger(LOCK_ORDER, held?.mode ?? lock, lock),
+      duration: stronger(DURATION_ORDER, held?.duration ?? duration, duration),
+      severity: worstSeverity([held?.severity ?? severity, severity]),
+    }
+    const notNull = sub === 'AT_SetNotNull'
+    const without = notNull ? 'brief' : duration
+    const least = notNull ? 'high' : severity
+    proven = {
+      duration: stronger(DURATION_ORDER, proven?.duration ?? without, without),
+      severity: worstSeverity([proven?.severity ?? least, least]),
+    }
   }
-  d.locks.unshift({ mode: lock, on, duration, severity })
+  if (d.details.notNullWithoutProof !== undefined && proven !== null) {
+    d.details.whenNotNullProven = proven
+  }
+  d.locks.unshift({ mode: 'ACCESS EXCLUSIVE', duration: 'brief', severity: 'high', ...held, on })
+  if (d.cascade) dependentsLock(d, on, objtype === 'OBJECT_TABLE')
   if (d.rewrite === 'table' || d.rewrite === 'possible') {
     d.locks[0] = { mode: 'ACCESS EXCLUSIVE', on, duration: 'rewrite', severity: 'critical' }
   }
@@ -1324,6 +1723,17 @@ function dropObjectKind(removeType: string | null): ObjectKind {
   }
 }
 
+/** What depends on a dropped object goes, or loses a part, with it: it is locked, not named. */
+function dependentsLock(d: Draft, of: string, ofTable = false): void {
+  d.locks.push({
+    mode: 'ACCESS EXCLUSIVE',
+    on: `tables and views that depend on ${of}`,
+    ...(ofTable ? { of } : {}),
+    duration: 'brief',
+    severity: 'high',
+  })
+}
+
 function dropStmt(d: Draft, body: JsonNode): void {
   const kind = dropObjectKind(str(body['removeType']))
   const concurrent = bool(body['concurrent'])
@@ -1335,9 +1745,16 @@ function dropStmt(d: Draft, body: JsonNode): void {
     const n = nodeType(o)
     let ref: { schema: string | null; name: string } | null = null
     let table: { schema: string | null; name: string } | undefined
+    let ruleTable: { schema: string | null; name: string } | null = null
     if (n?.type === 'List') {
       const parts = names(n.body['items'])
       if (parts !== undefined && parts.length > 0) {
+        if (parts.length > 1) {
+          ruleTable = {
+            schema: parts[parts.length - 3] ?? null,
+            name: parts[parts.length - 2] as string,
+          }
+        }
         if (kind === 'policy' || kind === 'trigger') {
           // [schema.]table.name
           const name = parts[parts.length - 1] as string
@@ -1371,7 +1788,7 @@ function dropStmt(d: Draft, body: JsonNode): void {
         d.expectations.push({ kind: 'relation', ...ref, relkinds: ['r', 'p'], present: false })
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(ref),
+          on: lockName(ref),
           duration: 'brief',
           severity: 'high',
         })
@@ -1380,7 +1797,7 @@ function dropStmt(d: Draft, body: JsonNode): void {
         d.expectations.push({ kind: 'relation', ...ref, relkinds: ['v'], present: false })
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(ref),
+          on: lockName(ref),
           duration: 'brief',
           severity: 'high',
         })
@@ -1389,19 +1806,25 @@ function dropStmt(d: Draft, body: JsonNode): void {
         d.expectations.push({ kind: 'relation', ...ref, relkinds: ['m'], present: false })
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(ref),
+          on: lockName(ref),
           duration: 'brief',
           severity: 'high',
         })
         break
       case 'sequence':
         d.expectations.push({ kind: 'relation', ...ref, relkinds: ['S'], present: false })
+        d.locks.push({
+          mode: 'ACCESS EXCLUSIVE',
+          on: lockName(ref),
+          duration: 'brief',
+          severity: 'high',
+        })
         break
       case 'index':
         d.expectations.push({ kind: 'index', ...ref, present: false })
         d.locks.push({
           mode: concurrent ? 'SHARE UPDATE EXCLUSIVE' : 'ACCESS EXCLUSIVE',
-          on: `table of ${qualified(ref)}`,
+          on: `table of ${lockName(ref)}`,
           duration: 'brief',
           severity: concurrent ? 'low' : 'high',
         })
@@ -1420,7 +1843,7 @@ function dropStmt(d: Draft, body: JsonNode): void {
           })
           d.locks.push({
             mode: 'ACCESS EXCLUSIVE',
-            on: qualified(table),
+            on: lockName(table),
             duration: 'brief',
             severity: 'high',
           })
@@ -1436,10 +1859,10 @@ function dropStmt(d: Draft, body: JsonNode): void {
             present: false,
           })
           d.locks.push({
-            mode: 'SHARE ROW EXCLUSIVE',
-            on: qualified(table),
+            mode: 'ACCESS EXCLUSIVE',
+            on: lockName(table),
             duration: 'brief',
-            severity: 'medium',
+            severity: 'high',
           })
         }
         break
@@ -1450,14 +1873,303 @@ function dropStmt(d: Draft, body: JsonNode): void {
         d.expectations.push({ kind: 'extension', name: ref.name, present: false })
         break
       default:
+        if (body['removeType'] === 'OBJECT_RULE' && ruleTable !== null) {
+          d.locks.push({
+            mode: 'ACCESS EXCLUSIVE',
+            on: lockName(ruleTable),
+            duration: 'brief',
+            severity: 'high',
+          })
+        }
         d.underivedParts = true
     }
+    if (kind === 'extension') {
+      d.locks.push({
+        mode: 'ACCESS EXCLUSIVE',
+        on: `tables and views of the extension ${quotedForLock(ref.name)}`,
+        duration: 'brief',
+        severity: 'high',
+      })
+    }
+    if (body['removeType'] === 'OBJECT_FOREIGN_TABLE') {
+      d.locks.push({
+        mode: 'ACCESS EXCLUSIVE',
+        on: lockName(ref),
+        duration: 'brief',
+        severity: 'high',
+      })
+    }
+    if (d.cascade && kind !== 'policy' && kind !== 'trigger') {
+      dependentsLock(
+        d,
+        kind === 'schema' ? quotedForLock(ref.name) : lockName(ref),
+        kind === 'table',
+      )
+    }
   }
+  // CASCADE takes everything along that depends on the object, a view for example.
   d.compatibility.push(
-    kind === 'index' || kind === 'policy' || kind === 'trigger'
+    !d.cascade && (kind === 'index' || kind === 'policy' || kind === 'trigger')
       ? 'potentially_breaking'
       : 'destructive',
   )
+}
+
+/** Whether a parameter can take the row of a table: no output, and no built-in scalar type. */
+function takesRow(parameter: unknown): boolean {
+  const p = nodeType(parameter)
+  const mode = str(p?.body['mode'])
+  if (mode === 'FUNC_PARAM_OUT' || mode === 'FUNC_PARAM_TABLE') return false
+  const parts = names(obj(p?.body['argType'])['names'])
+  if (parts === undefined) return true
+  const builtin = parts.length === 1 || (parts.length === 2 && parts[0] === 'pg_catalog')
+  return !(builtin && isAllowedType(parts[parts.length - 1] as string))
+}
+
+/** A function a statement creates, as the catalog would give it. */
+function functionOf(
+  name: { schema: string | null; name: string },
+  node: JsonNode,
+  definition: string,
+  searchPath: readonly string[],
+): StoredCodeCatalog['functions'][number] {
+  const options = defElems(node['options'])
+  const as = nodeType(options.get('as'))
+  const items = as?.type === 'List' ? names(as.body['items']) : undefined
+  return {
+    schema: name.schema ?? searchPath[0] ?? '',
+    name: name.name,
+    language: (str(nodeType(options.get('language'))?.body['sval']) ?? 'sql').toLowerCase(),
+    source: items?.length === 1 ? (items[0] ?? '') : '',
+    definition,
+    takesRow: list(node['parameters']).some(takesRow),
+    extension: null,
+  }
+}
+
+const FUNCTIONS: ReadonlySet<string> = new Set([
+  'OBJECT_FUNCTION',
+  'OBJECT_ROUTINE',
+  'OBJECT_AGGREGATE',
+])
+
+const RENAMED_RELATIONS: ReadonlySet<string> = new Set([
+  'OBJECT_TABLE',
+  'OBJECT_VIEW',
+  'OBJECT_MATVIEW',
+  'OBJECT_FOREIGN_TABLE',
+  'OBJECT_INDEX',
+])
+
+/** A statement, or the ones CREATE SCHEMA carries. */
+function withElements(
+  statement: Pick<ParsedStatement, 'type' | 'node'>,
+): Pick<ParsedStatement, 'type' | 'node'>[] {
+  if (statement.type !== 'CreateSchemaStmt') return [statement]
+  return list(statement.node['schemaElts']).flatMap((e) => {
+    const element = nodeType(e)
+    return element === undefined ? [] : [{ type: element.type, node: element.body }]
+  })
+}
+
+/**
+ * The functions a statement may call without doing more than its verb says. `pg_catalog` is
+ * searched first, so an unqualified name is the built-in one, unless the file itself creates a
+ * function of that name: its parameters may fit better.
+ */
+class KnownFunctions {
+  readonly #major: SupportedMajor
+  /** The code the database has (live catalog), when it is known. */
+  readonly code: StoredCode | undefined
+  /** The search path of the file: which function or relation an unqualified name means. */
+  searchPath: readonly string[] = []
+  /** The statement noted last gives a relation something to run that is not proven quiet. */
+  linked = false
+  readonly #created = new Set<string>()
+  /** Of those, the ones that can take a row: `t.name` can then be a call. */
+  readonly #ofRow = new Set<string>()
+
+  constructor(major: SupportedMajor, catalog?: StoredCodeCatalog) {
+    this.#major = major
+    this.code = catalog === undefined ? undefined : new StoredCode(major, catalog)
+  }
+
+  /** Takes in the function or the relation a statement creates, renames or attaches. */
+  note({ type, node }: Pick<ParsedStatement, 'type' | 'node'>, text: string): void {
+    this.linked = false
+    for (const s of withElements({ type, node })) this.#link(s.type, s.node)
+    const renamed = type === 'RenameStmt' && FUNCTIONS.has(str(node['renameType']) ?? '')
+    const moved = type === 'AlterObjectSchemaStmt' && FUNCTIONS.has(str(node['objectType']) ?? '')
+    const created = type === 'CreateFunctionStmt' ? qualifiedName(node['funcname']) : null
+    const name = renamed
+      ? str(node['newname'])
+      : moved
+        ? (qualifiedName(obj(nodeType(node['object'])?.body)['objname'])?.name ?? null)
+        : (created?.name ?? null)
+    if (name === null) return
+    this.#created.add(name)
+    if (created === null) this.code?.renameFunction(name)
+    else this.code?.addFunction(functionOf(created, node, text, this.searchPath))
+    if (created === null || list(node['parameters']).some(takesRow)) this.#ofRow.add(name)
+  }
+
+  /** A relation that runs what another one runs: a new name, a copy, a partition, a view. */
+  #link(type: string, node: JsonNode): void {
+    const linkTo = (a: ReturnType<typeof rangeVar>, b: ReturnType<typeof rangeVar>) => {
+      if (a !== null && b !== null && this.code?.link(a, b) === true) this.linked = true
+    }
+    const link = (to: unknown, from: unknown) => linkTo(rangeVar(to), rangeVar(from))
+    const partition = (table: unknown, part: unknown, fresh: boolean) => {
+      const a = rangeVar(table)
+      const b = rangeVar(part)
+      if (a !== null && b !== null && this.code?.partition(a, b, fresh) === true) this.linked = true
+    }
+    const relation = rangeVar(node['relation'])
+    switch (type) {
+      case 'RenameStmt':
+        if (relation !== null && RENAMED_RELATIONS.has(str(node['renameType']) ?? '')) {
+          linkTo({ schema: relation.schema, name: str(node['newname']) ?? '' }, relation)
+          // ALTER TABLE renames an index too.
+          this.code?.renameIndex()
+        }
+        return
+      case 'AlterObjectSchemaStmt':
+        if (relation !== null) {
+          linkTo({ schema: str(node['newschema']), name: relation.name }, relation)
+        }
+        return
+      case 'AlterTableStmt':
+        for (const c of list(node['cmds'])) {
+          const cmd = nodeType(c)?.body
+          if (cmd?.['subtype'] === 'AT_AttachPartition') {
+            const child = obj(nodeType(cmd['def'])?.body)['name']
+            partition(node['relation'], child, false)
+            link(child, node['relation'])
+          }
+        }
+        return
+      case 'CreateStmt':
+        for (const parent of list(node['inhRelations'])) {
+          link(node['relation'], parent)
+          // Rows added to the table above come down to a partition.
+          if (node['partbound'] !== undefined) partition(parent, node['relation'], true)
+        }
+        for (const e of list(node['tableElts'])) {
+          const element = nodeType(e)
+          if (element?.type === 'TableLikeClause') {
+            link(node['relation'], element.body['relation'])
+          }
+        }
+        return
+      case 'ViewStmt': {
+        const view = rangeVar(node['view'])
+        for (const read of relationsRead(node['query'])) linkTo(view, read)
+        return
+      }
+      default:
+    }
+  }
+
+  /** Whether `t.name` can be a call of a function the file creates or the database has. */
+  ofRow(name: string): boolean {
+    return this.#ofRow.has(name) || (this.code?.ofRow(name) ?? false)
+  }
+
+  quiet(funcname: unknown): boolean {
+    const n = qualifiedName(funcname)
+    if (n === null) return false
+    if (n.schema !== null && n.schema !== 'pg_catalog') return false
+    if (
+      n.schema === null &&
+      (this.#created.has(n.name) || this.code?.overloaded(n.name, this.searchPath) === true)
+    ) {
+      return false
+    }
+    return isQuietBuiltin(this.#major, n.name)
+  }
+}
+
+/** Where the nodes that carry an operator name it. */
+const OPERATOR_KEYS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['A_Expr', ['name']],
+  ['SubLink', ['operName']],
+  ['SortBy', ['useOp']],
+])
+
+/** Whether an expression calls a function, or an operator of a named schema, this parser does not know. */
+function callsUnknown(known: KnownFunctions, value: unknown): boolean {
+  let found = false
+  walk(value, (type, node) => {
+    if (type === 'FuncCall' && !known.quiet(node['funcname'])) found = true
+    // PostgreSQL reads `t.f` and `(t).f` as `f(t)` where t has no such column.
+    const parts =
+      type === 'ColumnRef'
+        ? list(node['fields']).slice(1)
+        : type === 'A_Indirection'
+          ? list(node['indirection'])
+          : []
+    if (parts.some((p) => known.ofRow(str(nodeType(p)?.body['sval']) ?? ''))) found = true
+    for (const key of OPERATOR_KEYS.get(type) ?? []) {
+      const operator = qualifiedName(node[key])
+      if (operator !== null && operator.schema !== null && operator.schema !== 'pg_catalog') {
+        found = true
+      }
+    }
+    return found ? false : undefined
+  })
+  return found
+}
+
+/** A statement that runs code this parser does not know can change or delete anything. */
+function runsExpression(d: Draft, known: KnownFunctions, value: unknown): void {
+  if (!callsUnknown(known, value)) return
+  d.details.callsFunctions = true
+  d.compatibility.push('unknown')
+}
+
+/**
+ * What a statement does beyond its verb: the rows a `WITH` member, a `MERGE` action, an upsert or
+ * the action of a rule deletes or overwrites, and calls of functions this parser does not know,
+ * which can do anything. The compatibility class follows: a statement that deletes is
+ * `destructive`, one that overwrites is `data_rewrite`, one that calls such a function is
+ * `unknown`. The tables of the members are locked, unless the statement only stores the action.
+ */
+function innerWrites(d: Draft, known: KnownFunctions, body: JsonNode, runs = true): void {
+  let found: 'delete' | 'update' | null = null
+  const locked = new Set(d.locks.map((l) => l.on))
+  const visit = (type: string, node: JsonNode) => {
+    if (type === 'DeleteStmt' || node['commandType'] === 'CMD_DELETE') found = 'delete'
+    else if (
+      found === null &&
+      (type === 'UpdateStmt' ||
+        node['commandType'] === 'CMD_UPDATE' ||
+        obj(node['onConflictClause'])['action'] === 'ONCONFLICT_UPDATE')
+    ) {
+      found = 'update'
+    }
+    if (runs && /^(Insert|Update|Delete|Merge)Stmt$/.test(type)) {
+      const rel = rangeVar(node['relation'])
+      if (rel !== null && !locked.has(lockName(rel))) {
+        locked.add(lockName(rel))
+        d.locks.push({
+          mode: 'ROW EXCLUSIVE',
+          on: lockName(rel),
+          duration: 'query',
+          severity: 'low',
+        })
+      }
+    }
+  }
+  visit('', body)
+  walk(body, (type, node) => {
+    visit(type, node)
+    return undefined
+  })
+  if (found !== null) {
+    d.details.alsoChanges = found
+    d.compatibility.push(found === 'delete' ? 'destructive' : 'data_rewrite')
+  }
+  runsExpression(d, known, body)
 }
 
 function functionArgs(parameters: unknown): string[] | null {
@@ -1724,8 +2436,345 @@ function variableSet(d: Draft, body: JsonNode): void {
   d.underivedParts = true
 }
 
+/** `CREATE_TABLE_LIKE_INDEXES` of PostgreSQL's `parsenodes.h`. */
+const LIKE_INDEXES = 64
+
+/** `TRIGGER_TYPE_INSERT` of PostgreSQL's `pg_trigger.h`. */
+const TRIGGER_ON_INSERT = 4
+
+/**
+ * What runs the code a statement stores, where that code can do anything: `insert` for an insert
+ * trigger or rule, `table` for a default, a check or a partition key, `read` for a view, a rule on
+ * it and a policy, `value` for a domain, whose check runs wherever a value of it is made.
+ */
+type AddedCode = 'insert' | 'table' | 'read' | 'value'
+
+/** The code a statement stores that a later statement runs; a schema can carry its objects. */
+function storedCode(
+  { type, node }: Pick<ParsedStatement, 'type' | 'node'>,
+  known: KnownFunctions,
+  loud: (tree: unknown) => boolean = (tree) => callsUnknown(known, tree),
+  trigger: (node: JsonNode) => boolean = () => true,
+): AddedCode[] {
+  switch (type) {
+    case 'CreateTrigStmt':
+      return (Number(node['events'] ?? 0) & TRIGGER_ON_INSERT) !== 0 && trigger(node)
+        ? ['insert']
+        : []
+    case 'RenameStmt':
+      // What is in the schema is found under names nobody has looked at.
+      return node['renameType'] === 'OBJECT_SCHEMA' && known.code !== undefined
+        ? ['insert', 'table', 'read', 'value']
+        : []
+    case 'CreateRangeStmt':
+      return list(node['params']).some((p) => {
+        const param = nodeType(p)?.body
+        const called = names(obj(nodeType(param?.['arg'])?.body)['names'])
+        return (
+          ['subtype_diff', 'canonical'].includes(str(param?.['defname']) ?? '') &&
+          called?.at(-1) !== 'float8mi'
+        )
+      })
+        ? ['value']
+        : []
+    case 'RuleStmt':
+      if (node['event'] === 'CMD_INSERT') return ['insert']
+      return node['event'] === 'CMD_SELECT' ? ['read'] : []
+    case 'CreateStmt':
+      return loud(node) ? ['table'] : []
+    case 'AlterTableStmt':
+      return [
+        ...(loud(node) ? (['table'] as const) : []),
+        ...(wakesPolicies(node, known) ? (['read'] as const) : []),
+      ]
+    case 'ViewStmt':
+    case 'CreatePolicyStmt':
+    case 'AlterPolicyStmt':
+      return loud(node) ? ['read'] : []
+    case 'CreateTableAsStmt':
+      return node['objtype'] === 'OBJECT_MATVIEW' && loud(node) ? ['read'] : []
+    case 'CreateDomainStmt':
+      return loud(node) ? ['value'] : []
+    case 'CreateSchemaStmt':
+      return list(node['schemaElts']).flatMap((e) => {
+        const element = nodeType(e)
+        return element === undefined
+          ? []
+          : storedCode({ type: element.type, node: element.body }, known, loud, trigger)
+      })
+    default:
+      return []
+  }
+}
+
+function enablesPolicies(node: JsonNode): boolean {
+  return list(node['cmds']).some((c) => nodeType(c)?.body['subtype'] === 'AT_EnableRowSecurity')
+}
+
+/** Whether policies that held nobody back do so from now on, and are not quiet. */
+function wakesPolicies(node: JsonNode, known: KnownFunctions): boolean {
+  const table = rangeVar(node['relation'])
+  return (
+    table !== null &&
+    known.code !== undefined &&
+    enablesPolicies(node) &&
+    known.code.runs(table, 'policies', known.searchPath).length > 0
+  )
+}
+
+/** The subcommands of ALTER TABLE that make or check a value for the rows that are there. */
+const EVALUATES = new Set([
+  'AT_AddColumn',
+  'AT_AlterColumnType',
+  'AT_AddConstraint',
+  'AT_ValidateConstraint',
+  'AT_AttachPartition',
+])
+
+/**
+ * Whether a statement can run code the file stored before it. On which table, view or column the
+ * code lies cannot be followed from the text (a view on the table, a partition of it), so the kind
+ * of the statement decides. An update, a merge and a delete keep their class: it is at least
+ * `data_rewrite` already.
+ */
+function runsStored(
+  { type, node }: Pick<ParsedStatement, 'type' | 'node'>,
+  stored: ReadonlySet<AddedCode>,
+): boolean {
+  if (stored.size === 0) return false
+  const reads = stored.has('read') || stored.has('value')
+  switch (type) {
+    case 'IndexStmt':
+      return stored.has('value')
+    case 'CreateStmt':
+      return stored.has('value') && evaluatedAtOnce(node).length > 0
+    case 'AlterTableStmt':
+      return list(node['cmds']).some((c) => {
+        const sub = str(nodeType(c)?.body['subtype']) ?? ''
+        return (
+          (stored.has('value') && EVALUATES.has(sub)) ||
+          (stored.has('table') && sub === 'AT_AttachPartition')
+        )
+      })
+    case 'CreateSchemaStmt':
+      return list(node['schemaElts']).some((e) => {
+        const element = nodeType(e)
+        return (
+          element !== undefined && runsStored({ type: element.type, node: element.body }, stored)
+        )
+      })
+    case 'CreateTableAsStmt':
+      return reads && !bool(obj(nodeType(node['into'])?.body ?? node['into'])['skipData'])
+    case 'RefreshMatViewStmt':
+      return reads && !bool(node['skipData'])
+    case 'ExplainStmt': {
+      const explained = nodeType(node['query'])
+      // Without ANALYZE nothing is written, but planning can evaluate what a view calls.
+      if (!optionOn(node['options'], 'analyze') || explained === undefined) return reads
+      return runsStored({ type: explained.type, node: explained.body }, stored)
+    }
+    case 'InsertStmt':
+      return true
+    case 'ReindexStmt':
+      return stored.has('value') || stored.has('table')
+    case 'VacuumStmt':
+      return (stored.has('value') || stored.has('table')) && buildsAnew(node)
+    case 'UpdateStmt':
+    case 'DeleteStmt':
+    case 'MergeStmt': {
+      let inserts = false
+      walk(node, (t) => {
+        if (t === 'InsertStmt') inserts = true
+        return inserts ? false : undefined
+      })
+      return inserts
+    }
+    default:
+      return false
+  }
+}
+
+/** Types of `pg_catalog` that are written without it; the parser puts it before `int` or `bool`. */
+const BUILTIN_TYPES: ReadonlySet<string> = new Set(
+  (
+    'bool bpchar bytea char cidr date float4 float8 inet int2 int4 int8 interval json jsonb macaddr ' +
+    'money name numeric oid point text time timestamp timestamptz timetz tsquery tsvector uuid ' +
+    'varbit varchar xml'
+  ).split(' '),
+)
+
+/** Whether a type cannot be a domain. */
+function isBuiltinType(value: unknown): boolean {
+  const parts = names(obj(nodeType(value)?.body ?? value)['names']) ?? []
+  return parts.length === 1
+    ? BUILTIN_TYPES.has(parts[0] ?? '')
+    : parts.length === 2 && parts[0] === 'pg_catalog'
+}
+
+/** A plain VACUUM runs nothing; ANALYZE evaluates the indexed expressions, FULL builds them anew. */
+function buildsAnew(node: JsonNode): boolean {
+  return (
+    !bool(node['is_vacuumcmd']) ||
+    optionOn(node['options'], 'analyze') ||
+    optionOn(node['options'], 'full')
+  )
+}
+
+/**
+ * What of CREATE TABLE is evaluated at once, not with the first row: the bounds of a partition,
+ * and in a generated column, a partition key or the index of an exclusion a call with nothing but
+ * constants.
+ */
+function evaluatedAtOnce(node: JsonNode): unknown[] {
+  const out: unknown[] = node['partbound'] === undefined ? [] : [node['partbound']]
+  const constantCalls = (tree: unknown) =>
+    walk(tree, (type, call) => {
+      if (type !== 'FuncCall') return undefined
+      let ofColumn = false
+      walk(call['args'], (t) => {
+        if (t === 'ColumnRef') ofColumn = true
+        return undefined
+      })
+      if (!ofColumn) out.push({ FuncCall: call })
+      return undefined
+    })
+  constantCalls(node['partspec'])
+  walk(node['tableElts'], (type, constraint) => {
+    if (type !== 'Constraint') return undefined
+    if (constraint['contype'] === 'CONSTR_GENERATED') constantCalls(constraint['raw_expr'])
+    if (constraint['contype'] === 'CONSTR_EXCLUSION') {
+      constantCalls([constraint['exclusions'], constraint['where_clause']])
+    }
+    return undefined
+  })
+  return out
+}
+
+/**
+ * What the database already has that this statement sets off and that is not proven quiet: a
+ * trigger or a default of the table it adds rows to, a check it validates, a view it reads. Only
+ * for statements that are milder without it; the class of the others covers what such code does.
+ */
+function runsExisting(
+  { type, node }: Pick<ParsedStatement, 'type' | 'node'>,
+  known: KnownFunctions,
+): string[] {
+  const { code, searchPath } = known
+  if (code === undefined) return []
+  const out = new Set<string>()
+  const add = (ref: ReturnType<typeof rangeVar>, use: RelationUse) => {
+    if (ref === null) return
+    for (const what of code.runs(ref, use, searchPath)) out.add(what)
+  }
+  const rebuildsAnywhere = () => {
+    for (const what of code.runsAnywhere('rebuild')) out.add(what)
+  }
+  const query = (tree: unknown, use: 'insert' | 'plan' = 'insert') => {
+    for (const ref of relationsRead(tree)) add(ref, 'read')
+    walk(tree, (t, n) => {
+      if (t === 'InsertStmt' || (use === 'plan' && /^(?:Update|Delete|Merge)Stmt$/.test(t))) {
+        add(rangeVar(n['relation']), use)
+      }
+      return undefined
+    })
+  }
+  switch (type) {
+    case 'CreateSchemaStmt':
+      for (const element of withElements({ type, node })) {
+        for (const what of runsExisting(element, known)) out.add(what)
+      }
+      break
+    case 'InsertStmt':
+      query({ InsertStmt: node })
+      break
+    case 'CreateTableAsStmt':
+      if (!bool(obj(nodeType(node['into'])?.body ?? node['into'])['skipData'])) query(node['query'])
+      break
+    case 'ExplainStmt': {
+      const explained = nodeType(node['query'])
+      if (explained !== undefined && optionOn(node['options'], 'analyze')) {
+        return runsExisting({ type: explained.type, node: explained.body }, known)
+      }
+      // Planning can evaluate a call with constants, wherever the tables keep it.
+      query(node['query'], 'plan')
+      break
+    }
+    case 'CreateStmt':
+      // A new partition: the rows of the default partition are looked through.
+      if (node['partbound'] !== undefined) {
+        for (const parent of list(node['inhRelations'])) {
+          add(rangeVar(parent), 'check')
+          add(rangeVar(parent), 'rebuild')
+        }
+      }
+      for (const e of list(node['tableElts'])) {
+        const like = nodeType(e)
+        if (
+          like?.type === 'TableLikeClause' &&
+          (Number(like.body['options']) & LIKE_INDEXES) !== 0
+        ) {
+          add(rangeVar(like.body['relation']), 'rebuild')
+        }
+      }
+      break
+    case 'AlterTableStmt':
+      for (const c of list(node['cmds'])) {
+        const cmd = obj(nodeType(c)?.body)
+        const sub = str(cmd['subtype']) ?? ''
+        // A column of a domain with a check writes the table anew, and with it its indexes.
+        if (sub === 'AT_AddColumn' && !isBuiltinType(obj(nodeType(cmd['def'])?.body)['typeName'])) {
+          add(rangeVar(node['relation']), 'rebuild')
+        }
+        if (sub === 'AT_ValidateConstraint' || sub === 'AT_AttachPartition') {
+          add(rangeVar(node['relation']), 'check')
+        }
+        if (sub === 'AT_AttachPartition') {
+          const child = rangeVar(obj(nodeType(cmd['def'])?.body)['name'])
+          add(child, 'check')
+          // It gets the indexes of the table.
+          add(child, 'rebuild')
+          add(rangeVar(node['relation']), 'rebuild')
+        }
+      }
+      break
+    case 'VacuumStmt': {
+      if (!buildsAnew(node)) break
+      const tables = list(node['rels']).map((r) => rangeVar(obj(nodeType(r)?.body)['relation']))
+      for (const table of tables) add(table, 'rebuild')
+      if (tables.length === 0) rebuildsAnywhere()
+      break
+    }
+    case 'ReindexStmt': {
+      const named = rangeVar(node['relation'])
+      if (named === null) rebuildsAnywhere()
+      else if (node['kind'] === 'REINDEX_OBJECT_TABLE') add(named, 'rebuild')
+      else for (const what of code.indexRuns(named)) out.add(what)
+      break
+    }
+    default:
+  }
+  return [...out].slice(0, 5)
+}
+
+/** Whether an option of EXPLAIN or VACUUM is given and not switched off. */
+function optionOn(options: unknown, name: string): boolean {
+  return list(options).some((o) => {
+    const option = nodeType(o)?.body
+    if (str(option?.['defname']) !== name) return false
+    const value = nodeType(option?.['arg'])
+    if (value === undefined) return true
+    if (value.type === 'Integer') return Number(value.body['ival'] ?? 0) !== 0
+    if (value.type === 'Boolean') return bool(value.body['boolval'])
+    return !/^(false|off)$/i.test(str(value.body['sval']) ?? '')
+  })
+}
+
 /** Classifies one parsed statement. */
-function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Draft {
+function classify(
+  statement: ParsedStatement,
+  known: KnownFunctions,
+  trusted: ReadonlySet<string>,
+): Draft {
   const { type, node: body } = statement
   const d = draft(
     type
@@ -1827,16 +2876,37 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         d.underivedParts = true
         return d
       }
+      runsExpression(d, known, evaluatedAtOnce(body))
       if (isTemporary(body['relation'], rel)) {
         temporaryTable(d, rel, 'CREATE TEMP TABLE')
         return d
       }
       createTable(d, body, rel)
+      createTableLocks(d, body, rel)
       return d
     }
     case 'AlterTableStmt':
       d.kind = `ALTER ${str(body['objtype']) === 'OBJECT_INDEX' ? 'INDEX' : 'TABLE'}`
       alterTable(d, body)
+      // Defaults, generated columns, checks and USING are evaluated for the existing rows; SET
+      // DEFAULT alone is not.
+      runsExpression(
+        d,
+        known,
+        list(body['cmds']).filter((c) => nodeType(c)?.body['subtype'] !== 'AT_ColumnDefault'),
+      )
+      // Dropped with CASCADE, a column or a constraint takes along what depends on it.
+      if (
+        list(body['cmds']).some((c) => {
+          const cmd = nodeType(c)?.body
+          return (
+            cmd?.['behavior'] === 'DROP_CASCADE' &&
+            (cmd['subtype'] === 'AT_DropColumn' || cmd['subtype'] === 'AT_DropConstraint')
+          )
+        })
+      ) {
+        d.compatibility.push('destructive')
+      }
       return d
     case 'IndexStmt': {
       const rel = rangeVar(body['relation'])
@@ -1850,7 +2920,9 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         d.underivedParts = true
         return d
       }
-      d.details.createIndex = { concurrent, table: rel }
+      const only = obj(nodeType(body['relation'])?.body ?? body['relation'])['inh'] !== true
+      d.details.createIndex = { concurrent, table: rel, only }
+      if (bool(body['unique'])) d.details.needsDistinctRows = rel
       if (name !== null) {
         d.objects.push({ kind: 'index', schema: rel.schema, name, table: rel, action: 'create' })
         d.expectations.push({
@@ -1871,11 +2943,13 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       d.objects.push({ kind: 'table', ...rel, action: 'alter' })
       d.locks.push({
         mode: concurrent ? 'SHARE UPDATE EXCLUSIVE' : 'SHARE',
-        on: qualified(rel),
+        on: lockName(rel),
         duration: 'scan',
         severity: concurrent ? 'low' : 'high',
       })
       d.compatibility.push(bool(body['unique']) ? 'potentially_breaking' : 'additive')
+      // The key and the predicate are evaluated for every row.
+      runsExpression(d, known, [body['indexParams'], body['whereClause']])
       return d
     }
     case 'DropStmt':
@@ -1888,11 +2962,22 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       const renameType = str(body['renameType'])
       d.kind = 'RENAME'
       d.details.rename = true
+      const renamed =
+        renameType === 'OBJECT_DOMAIN' || renameType === 'OBJECT_TYPE' ? objectName(body) : null
+      if (renamed !== null && newname !== null) {
+        d.details.domain = {
+          schema: renamed.schema,
+          name: newname,
+          from: renamed,
+          renamed: true,
+          checked: false,
+        }
+      }
       d.compatibility.push('potentially_breaking')
       if (rel !== null && newname !== null) {
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'brief',
           severity: 'high',
         })
@@ -1923,7 +3008,9 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
           )
         } else {
           d.objects.push({ kind: 'relation', ...rel, action: 'rename' })
-          d.details.renamedTo = { schema: rel.schema, name: newname }
+          if (renameType !== null && RENAMED_RELATIONS.has(renameType)) {
+            d.details.renamedTo = { schema: rel.schema, name: newname }
+          }
           d.underivedParts = true
         }
       } else {
@@ -1952,7 +3039,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         d.objects.push({ kind: 'policy', schema: rel.schema, name, table: rel, action: 'create' })
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'brief',
           severity: 'high',
         })
@@ -1978,7 +3065,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       if (rel !== null) {
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'brief',
           severity: 'high',
         })
@@ -2013,7 +3100,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         d.objects.push({ kind: 'trigger', schema: rel.schema, name, table: rel, action: 'create' })
         d.locks.push({
           mode: 'SHARE ROW EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'brief',
           severity: 'medium',
         })
@@ -2033,10 +3120,20 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
     case 'ViewStmt': {
       const rel = rangeVar(body['view'])
       d.kind = `CREATE${bool(body['replace']) ? ' OR REPLACE' : ''} VIEW`
+      if (setsViewSecurity(body['options'])) d.details.viewSecurity = true
       if (bool(body['replace'])) d.conditionalForm = true
       if (rel !== null) {
         d.objects.push({ kind: 'view', ...rel, action: 'create' })
         d.expectations.push({ kind: 'relation', ...rel, relkinds: ['v'], present: true })
+        // A view that is there is locked like by ALTER VIEW; one that is not, is only created.
+        if (bool(body['replace']) && !isTemporary(body['view'], rel)) {
+          d.locks.push({
+            mode: 'ACCESS EXCLUSIVE',
+            on: lockName(rel),
+            duration: 'brief',
+            severity: 'high',
+          })
+        }
       }
       d.compatibility.push(bool(body['replace']) ? 'potentially_breaking' : 'additive')
       return d
@@ -2047,6 +3144,8 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       const matview = body['objtype'] === 'OBJECT_MATVIEW'
       d.kind = matview ? 'CREATE MATERIALIZED VIEW' : 'CREATE TABLE AS'
       if (bool(body['if_not_exists'])) d.conditionalForm = true
+      // WITH NO DATA only stores the query.
+      if (!bool(into['skipData'])) innerWrites(d, known, body)
       if (rel !== null && !matview && isTemporary(into['rel'], rel)) {
         temporaryTable(d, rel, 'CREATE TEMP TABLE AS')
         d.underivedParts = true
@@ -2073,7 +3172,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       if (rel !== null) {
         d.locks.push({
           mode: concurrent ? 'EXCLUSIVE' : 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'query',
           severity: concurrent ? 'medium' : 'high',
         })
@@ -2095,6 +3194,18 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
     }
     case 'AlterSeqStmt':
       d.kind = 'ALTER SEQUENCE'
+      {
+        // nextval() waits for it, and with it every insert that takes a number from the sequence.
+        const rel = rangeVar(body['sequence'])
+        if (rel !== null) {
+          d.locks.push({
+            mode: 'SHARE ROW EXCLUSIVE',
+            on: lockName(rel),
+            duration: 'brief',
+            severity: 'medium',
+          })
+        }
+      }
       d.compatibility.push('potentially_breaking')
       d.underivedParts = true
       return d
@@ -2107,6 +3218,25 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         d.expectations.push({ kind: 'schema', name, present: true })
       }
       if (list(body['schemaElts']).length > 0) d.underivedParts = true
+      const made = new Set<string>()
+      for (const e of withElements({ type, node: body })) {
+        const created = e.type === 'CreateStmt' ? rangeVar(e.node['relation']) : null
+        if (created === null) continue
+        made.add(created.name)
+        const before = d.locks.length
+        createTableLocks(d, e.node, created)
+        // An element sees the new schema first: the tables made so far wait for nobody.
+        const added = d.locks.splice(before).filter((l) => {
+          const on = lockedRelation(l.on)
+          return !(on !== null && made.has(on.name) && (on.schema === null || on.schema === name))
+        })
+        d.locks.push(...added)
+      }
+      runsExpression(
+        d,
+        known,
+        withElements({ type, node: body }).map((e) => evaluatedAtOnce(e.node)),
+      )
       d.compatibility.push('additive')
       return d
     }
@@ -2147,6 +3277,18 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       if (n !== null) {
         d.objects.push({ kind: 'type', ...n, action: 'create' })
         d.expectations.push({ kind: 'type', ...n, present: true })
+        if (type === 'CreateDomainStmt') {
+          const parts = list(body['constraints']).map((c) => obj(nodeType(c)?.body))
+          const own = parts.find((k) => str(k['contype']) === 'CONSTR_DEFAULT')
+          d.details.domain = {
+            ...n,
+            from: plainTypeName(body['typeName']),
+            checked: parts.some((k) =>
+              ['CONSTR_CHECK', 'CONSTR_NOTNULL'].includes(str(k['contype']) ?? ''),
+            ),
+            ...(own === undefined ? {} : { computed: volatileExpression(own['raw_expr']) }),
+          }
+        }
       }
       d.compatibility.push('additive')
       return d
@@ -2245,7 +3387,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         d.objects.push({ kind: 'table', ...rel, action: 'write' })
         d.locks.push({
           mode: 'ROW EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'query',
           severity: 'low',
         })
@@ -2262,6 +3404,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
               ? 'data_rewrite'
               : 'data_rewrite',
       )
+      innerWrites(d, known, body)
       // Data changes are covered only by verify.sql (verification.md §3).
       d.underivedParts = true
       return d
@@ -2269,13 +3412,15 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
     case 'TruncateStmt':
       d.kind = 'TRUNCATE'
       d.details.dataChange = 'truncate'
+      // CASCADE empties every table that references these.
+      if (body['behavior'] === 'DROP_CASCADE') d.cascade = true
       for (const r of list(body['relations'])) {
         const rel = rangeVar(r)
         if (rel !== null) {
           d.objects.push({ kind: 'table', ...rel, action: 'write' })
           d.locks.push({
             mode: 'ACCESS EXCLUSIVE',
-            on: qualified(rel),
+            on: lockName(rel),
             duration: 'brief',
             severity: 'high',
           })
@@ -2286,7 +3431,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       return d
     case 'VacuumStmt': {
       const vacuum = bool(body['is_vacuumcmd'])
-      const full = list(body['options']).some((o) => str(nodeType(o)?.body['defname']) === 'full')
+      const full = optionOn(body['options'], 'full')
       d.kind = vacuum ? (full ? 'VACUUM FULL' : 'VACUUM') : 'ANALYZE'
       d.autocommitOnly = vacuum
       for (const r of list(body['rels'])) {
@@ -2294,11 +3439,19 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         if (rel !== null) {
           d.locks.push({
             mode: full ? 'ACCESS EXCLUSIVE' : 'SHARE UPDATE EXCLUSIVE',
-            on: qualified(rel),
+            on: lockName(rel),
             duration: full ? 'rewrite' : 'scan',
             severity: full ? 'critical' : 'low',
           })
         }
+      }
+      if (full && list(body['rels']).length === 0) {
+        d.locks.push({
+          mode: 'ACCESS EXCLUSIVE',
+          on: 'every table of the database',
+          duration: 'rewrite',
+          severity: 'critical',
+        })
       }
       if (full) d.rewrite = 'table'
       d.compatibility.push(full ? 'data_rewrite' : 'additive')
@@ -2310,6 +3463,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         (o) => str(nodeType(o)?.body['defname']) === 'concurrently',
       )
       d.kind = `REINDEX${concurrent ? ' CONCURRENTLY' : ''}`
+      d.details.buildsIndex = true
       d.autocommitOnly =
         concurrent ||
         body['kind'] === 'REINDEX_OBJECT_SCHEMA' ||
@@ -2319,7 +3473,14 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       if (rel !== null) {
         d.locks.push({
           mode: concurrent ? 'SHARE UPDATE EXCLUSIVE' : 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
+          duration: 'scan',
+          severity: concurrent ? 'low' : 'critical',
+        })
+      } else {
+        d.locks.push({
+          mode: concurrent ? 'SHARE UPDATE EXCLUSIVE' : 'ACCESS EXCLUSIVE',
+          on: 'every table of the schema or database',
           duration: 'scan',
           severity: concurrent ? 'low' : 'critical',
         })
@@ -2332,10 +3493,18 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       const rel = rangeVar(body['relation'])
       d.kind = 'CLUSTER'
       d.autocommitOnly = rel === null
+      if (rel === null) {
+        d.locks.push({
+          mode: 'ACCESS EXCLUSIVE',
+          on: 'every table clustered before',
+          duration: 'rewrite',
+          severity: 'critical',
+        })
+      }
       if (rel !== null) {
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'rewrite',
           severity: 'critical',
         })
@@ -2352,7 +3521,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         if (rel !== null) {
           d.locks.push({
             mode: 'ACCESS EXCLUSIVE',
-            on: qualified(rel),
+            on: lockName(rel),
             duration: 'query',
             severity: 'high',
           })
@@ -2367,11 +3536,22 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       const objtype = str(body['objectType'])
       const rel = rangeVar(body['relation'])
       const newschema = str(body['newschema'])
+      const moved =
+        objtype === 'OBJECT_DOMAIN' || objtype === 'OBJECT_TYPE' ? objectName(body) : null
+      if (moved !== null) {
+        d.details.domain = {
+          schema: newschema,
+          name: moved.name,
+          from: moved,
+          renamed: true,
+          checked: false,
+        }
+      }
       if (objtype === 'OBJECT_TABLE' && rel !== null && newschema !== null) {
         d.kind = 'ALTER TABLE SET SCHEMA'
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'brief',
           severity: 'high',
         })
@@ -2389,6 +3569,14 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         )
         d.compatibility.push('potentially_breaking')
         return d
+      }
+      if (rel !== null || objtype === 'OBJECT_EXTENSION') {
+        d.locks.push({
+          mode: 'ACCESS EXCLUSIVE',
+          on: rel === null ? 'tables and views of the extension' : lockName(rel),
+          duration: 'brief',
+          severity: 'high',
+        })
       }
       d.compatibility.push('unknown')
       d.underivedParts = true
@@ -2415,6 +3603,48 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
     case 'RuleStmt':
     case 'AlterExtensionStmt':
     case 'AlterExtensionContentsStmt':
+      if (type === 'RuleStmt') {
+        // Its action runs with every later statement on the table.
+        d.kind = 'CREATE RULE'
+        innerWrites(d, known, body, false)
+        const rel = rangeVar(body['relation'])
+        if (rel !== null) {
+          d.locks.push({
+            mode: 'ACCESS EXCLUSIVE',
+            on: lockName(rel),
+            duration: 'brief',
+            severity: 'high',
+          })
+        }
+      }
+      if (type === 'CreateForeignTableStmt') {
+        const base = obj(body['base'])
+        const table = rangeVar(base['relation'])
+        if (table !== null) createTableLocks(d, base, table)
+      }
+      if (type === 'AlterDomainStmt') {
+        // A new constraint or NOT NULL reads every table with a column of the domain; writes wait.
+        const domain = qualifiedName(body['typeName'])
+        const sub = str(body['subtype'])
+        if (domain !== null) {
+          d.details.domain = {
+            ...domain,
+            from: domain,
+            checked: sub === 'O' || sub === 'C',
+            ...(sub === 'T' ? { computed: volatileExpression(body['def']) } : {}),
+          }
+        }
+        const checks =
+          sub === 'O' || (sub === 'C' && !bool(obj(nodeType(body['def'])?.body)['skip_validation']))
+        if (domain !== null && (checks || sub === 'V')) {
+          d.locks.push({
+            mode: 'SHARE',
+            on: `tables that use ${lockName(domain)}`,
+            duration: 'scan',
+            severity: 'high',
+          })
+        }
+      }
       d.compatibility.push(type === 'RuleStmt' ? 'potentially_breaking' : 'unknown')
       d.underivedParts = true
       return d
@@ -2422,6 +3652,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       // A top-level SELECT can call functions with any effect.
       d.kind = 'SELECT'
       d.procedural = true
+      innerWrites(d, known, body)
       d.compatibility.push('unknown')
       d.underivedParts = true
       return d
@@ -2430,12 +3661,47 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       d.compatibility.push('additive')
       d.underivedParts = true
       return d
-    case 'VariableShowStmt':
     case 'ExplainStmt':
+      // ANALYZE runs the statement it explains, with everything it changes: its class is the class
+      // of that statement. Without it, planning can still evaluate the functions it calls.
+      if (optionOn(body['options'], 'analyze')) {
+        d.kind = 'EXPLAIN ANALYZE'
+        innerWrites(d, known, body)
+        const explained = nodeType(body['query'])
+        const inner =
+          explained === undefined
+            ? undefined
+            : classify({ ...statement, type: explained.type, node: explained.body }, known, trusted)
+        d.compatibility.push(...(inner?.compatibility ?? ['unknown' as const]))
+        // A CREATE TABLE AS runs a query as a SELECT does (procedural.ts).
+        d.procedural = (inner?.procedural ?? true) || explained?.type === 'CreateTableAsStmt'
+        d.objects.push(...(inner?.objects ?? []))
+        d.forbidden = inner?.forbidden ?? null
+      } else {
+        runsExpression(d, known, body)
+      }
       d.compatibility.push('additive')
       d.underivedParts = true
       return d
+    case 'VariableShowStmt':
+      d.compatibility.push('additive')
+      d.underivedParts = true
+      return d
+    // Measured without a lock on a relation.
+    case 'ConstraintsSetStmt':
+    case 'AlterOperatorStmt':
+    case 'AlterTSConfigurationStmt':
+      d.compatibility.push('unknown')
+      d.underivedParts = true
+      return d
     default:
+      // No rule for it, so none for its locks either.
+      d.locks.push({
+        mode: 'ACCESS EXCLUSIVE',
+        on: 'tables the analysis cannot tell',
+        duration: 'query',
+        severity: 'unknown',
+      })
       d.compatibility.push('unknown')
       d.underivedParts = true
       return d
@@ -2445,6 +3711,118 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
 export interface AnalyzeOptions {
   /** Extensions the project lists as trusted: `CREATE EXTENSION` of another is refused. */
   readonly trustedExtensions?: readonly string[]
+  /** What the files of one plan share ({@link planCode}); without it a file stands alone. */
+  readonly code?: PlanCode
+  /** The search path the file runs with; only asked for together with `code`. */
+  readonly searchPath?: readonly string[]
+}
+
+/** The code a database has, and what the files of a plan have added so far, in their order. */
+export interface PlanCode {
+  readonly known: KnownFunctions
+  /** What earlier files store and is not proven quiet. */
+  readonly stored: Set<AddedCode>
+  /** What they store and is quiet as the functions are now. */
+  readonly quiet: Set<AddedCode>
+}
+
+function triggerLoud(node: JsonNode, code: StoredCode): boolean {
+  const called = qualifiedName(node['funcname'])
+  return called === null || code.functionLoud(called) || code.treeLoud(node['whenClause'])
+}
+
+/**
+ * Tells the code of the database what a statement gives to a relation, also where that is quiet:
+ * whether it still is, is asked when something leads there.
+ */
+function giveCode(
+  { type, node }: Pick<ParsedStatement, 'type' | 'node'>,
+  known: KnownFunctions,
+  code: StoredCode,
+): void {
+  const add = (relation: unknown, kind: AddedKind, loud: () => boolean) => {
+    const ref = rangeVar(relation)
+    if (ref !== null) code.addCode(ref, kind, loud)
+  }
+  switch (type) {
+    case 'CreateTrigStmt':
+      if ((Number(node['events'] ?? 0) & TRIGGER_ON_INSERT) !== 0) {
+        add(node['relation'], 'insert', () => triggerLoud(node, code))
+      }
+      return
+    case 'RuleStmt':
+      if (node['event'] === 'CMD_INSERT') add(node['relation'], 'insert', () => true)
+      if (node['event'] === 'CMD_SELECT') add(node['relation'], 'read', () => true)
+      return
+    case 'CreateStmt':
+      add(node['relation'], 'table', () => code.treeLoud(node))
+      return
+    case 'AlterTableStmt': {
+      add(node['relation'], 'table', () => code.treeLoud(node))
+      const table = rangeVar(node['relation'])
+      const { searchPath } = known
+      if (table !== null && enablesPolicies(node)) {
+        add(node['relation'], 'read', () => code.runs(table, 'policies', searchPath).length > 0)
+      }
+      return
+    }
+    case 'ViewStmt':
+      add(node['view'], 'read', () => code.treeLoud(node['query']))
+      return
+    case 'CreatePolicyStmt':
+    case 'AlterPolicyStmt':
+      add(node['table'], 'read', () => code.treeLoud([node['qual'], node['with_check']]))
+      return
+    case 'IndexStmt':
+      add(node['relation'], 'index', () =>
+        code.treeLoud([node['indexParams'], node['whereClause']]),
+      )
+      return
+    case 'CreateStatsStmt':
+      for (const relation of list(node['relations'])) {
+        add(relation, 'statistics', () => code.treeLoud(node['exprs']))
+      }
+      return
+    default:
+  }
+}
+
+/**
+ * Within its own file, code a statement stores counts whatever it does. For the files after it,
+ * it is looked at: a trigger that only sets a column says nothing about their rows.
+ */
+function noteForPlan({ known, stored, quiet }: PlanCode, statement: ParsedStatement): void {
+  const { code } = known
+  if (code === undefined) return
+  const loud = new Set(
+    storedCode(
+      statement,
+      known,
+      (tree) => code.treeLoud(tree),
+      (node) => triggerLoud(node, code),
+    ),
+  )
+  // What the database has can lead there: a check whose function adds rows to this table.
+  for (const part of withElements(statement)) giveCode(part, known, code)
+  for (const c of loud) stored.add(c)
+  for (const c of storedCode(statement, known)) if (!loud.has(c)) quiet.add(c)
+  // What was quiet was so with the functions, tables and triggers there were then.
+  if (loud.size > 0 || known.linked || changesFunction(statement, code)) {
+    for (const c of quiet) stored.add(c)
+  }
+}
+
+/** Whether the statement leaves a function that is not proven quiet under a name. */
+function changesFunction({ type, node }: ParsedStatement, code: StoredCode): boolean {
+  const kind = str(node[type === 'RenameStmt' ? 'renameType' : 'objectType']) ?? ''
+  if (type === 'RenameStmt' || type === 'AlterObjectSchemaStmt') return FUNCTIONS.has(kind)
+  const created = type === 'CreateFunctionStmt' ? qualifiedName(node['funcname']) : null
+  return created !== null && code.functionLoud({ schema: null, name: created.name })
+}
+
+/** For the files of one plan, analyzed in the order they run on the database of `catalog`. */
+export function planCode(major: SupportedMajor, catalog: StoredCodeCatalog): PlanCode {
+  return { known: new KnownFunctions(major, catalog), stored: new Set(), quiet: new Set() }
 }
 
 /** The most severe compatibility class of a list (`unknown` wins for gating, C-30). */
@@ -2495,13 +3873,17 @@ export function analyzeMigrationSql(
     return { ok: false, failure, ...parseFailurePosition(text, failure) }
   }
   const trusted = new Set(options.trustedExtensions ?? [])
+  const known = options.code?.known ?? new KnownFunctions(major)
+  const plan = options.code
+  const stored = new Set<AddedCode>(plan?.stored)
+  known.searchPath = options.searchPath ?? []
   const statements: StatementFacts[] = []
   const firsts = parsed.statements.map((st) => firstToken(text, st.start, st.end))
   const positions = positionsOf(text, firsts)
   for (const [index, statement] of parsed.statements.entries()) {
     let d: Draft
     try {
-      d = classify(statement, trusted)
+      d = classify(statement, known, trusted)
     } catch (error) {
       if (error instanceof RangeError) {
         return {
@@ -2521,6 +3903,30 @@ export function analyzeMigrationSql(
       if (called !== undefined) d.forbidden = { reason: 'server_file_function', detail: called }
     }
     if (d.compatibility.length === 0) d.compatibility.push('unknown')
+    // What can run with any value: as if a file before had stored it.
+    const values = known.code?.values ?? []
+    if (values.length > 0) stored.add('value')
+    if (runsStored(statement, stored)) {
+      d.details.callsFunctions = true
+      if (values.length > 0) d.details.runsExisting = values
+      d.compatibility.push('unknown')
+    }
+    const existing = d.forbidden === null ? runsExisting(statement, known) : []
+    if (existing.length > 0) {
+      d.details.callsFunctions = true
+      d.details.runsExisting = existing
+      d.compatibility.push('unknown')
+    }
+    for (const c of storedCode(statement, known)) stored.add(c)
+    known.note(statement, text.slice(statement.start, statement.end))
+    if (plan !== undefined) {
+      noteForPlan(plan, statement)
+      for (const c of plan.stored) stored.add(c)
+    }
+    // What deletes is known: that the statement can do more yet does not make it milder.
+    if (d.compatibility.includes('destructive')) {
+      d.compatibility = d.compatibility.filter((c) => c !== 'unknown')
+    }
     const at = positions[index] ?? { line: 1, column: 1, byteOffset: 0 }
     const coverage: Coverage =
       d.expectations.length === 0 && d.sessionOnly

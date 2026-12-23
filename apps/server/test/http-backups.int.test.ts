@@ -29,6 +29,13 @@ import { workerObservation } from '../src/composition/registry.ts'
 import { WORKER_TASKS } from '../src/composition/worker-tasks.ts'
 import type { BackupExecutionConfig, ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
+import { createCursorCodec } from '../src/interfaces/mcp/cursor.ts'
+import { mcpMetrics } from '../src/interfaces/mcp/edge.ts'
+import { createToolHost } from '../src/interfaces/mcp/registry.ts'
+import { createRequestStateCodec } from '../src/interfaces/mcp/request-state.ts'
+import { createResourceHost } from '../src/interfaces/mcp/resources.ts'
+import { mcpGrant } from './support/mcp-grant.ts'
+import { McpCaller } from './support/mcp-int-world.ts'
 import {
   enrollOwner,
   NodeFailure,
@@ -98,6 +105,8 @@ interface Host {
   listRefused?: boolean
   /** What a verification finds; null: the backup was not read to its end. */
   verifyErrors?: number | null
+  /** Every run still runs. */
+  busy?: boolean
 }
 
 const walSegment = (n: number) => `0000000100000000${n.toString(16).toUpperCase().padStart(8, '0')}`
@@ -307,6 +316,9 @@ function answer(host: Host) {
           host.labels.push(run.label)
         }
         const status = forMajor(capability, statusOf(runId, run, 'succeeded', args))
+        if (host.busy === true) {
+          return { ...status, state: 'running', finishedAt: null, exitCode: null, outcome: null }
+        }
         if (host.verifyErrors === undefined || host.verifyErrors === 0) return status
         return {
           ...status,
@@ -468,12 +480,14 @@ beforeAll(async () => {
   )
   expect((await access.roleCatalogCheck.run()).status).toBe('pass')
   expect((await access.scopeCatalogCheck.run()).status).toBe('pass')
+  const metrics = new MetricsRegistry()
+  const cursors = createCursorCodec(() => access.auth.keys.mcpKey('mcp.cursor_key'))
   app = createPublicApp(
     {
       readiness: () => ({ status: 'ready', evaluatedAt: new Date().toISOString(), checks: [] }),
       version: '0.0.0-test',
       logger,
-      metrics: httpMetrics(new MetricsRegistry()),
+      metrics: httpMetrics(metrics),
       clock: systemClock,
     },
     {
@@ -483,6 +497,21 @@ beforeAll(async () => {
         trustedProxies: [],
         logger,
         available: access.available,
+      },
+      mcp: {
+        application: access.application,
+        tools: createToolHost(access.application, logger, {
+          cursors,
+          states: createRequestStateCodec(() => access.auth.keys.mcpKeys('mcp.request_state_key')),
+        }),
+        resources: createResourceHost(access.application, logger, cursors),
+        publicOrigin: ORIGIN,
+        extraOrigins: [],
+        version: '0.0.0-test',
+        logger,
+        metrics: mcpMetrics(metrics),
+        available: access.available,
+        pseudonymizer: () => access.auth.keys.pseudonymizer(),
       },
     },
   )
@@ -1031,6 +1060,284 @@ describe('backups through REST, the worker and a simulated node', () => {
     await node.stop()
   })
 
+  it('previews what a recovery would leave out from measured facts, and stores it in the plan', async () => {
+    const { w, node } = await setup('nonprod')
+    const repositoryId = await adopt(w)
+    const rows = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT p.target_id, p.database_id FROM registry.placements p JOIN registry.databases d USING (database_id)
+          WHERE d.cluster_id = $1`,
+        [w.clusterId],
+      ),
+    )
+    const targetId = String(rows.rows[0]?.target_id)
+    const read = (query: string) =>
+      owner.browser.call(
+        'GET',
+        `/api/v1/targets/${targetId}/restore-preview?repository=${repositoryId}${query}`,
+      )
+    const idle = newId('dbs', Date.now())
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `INSERT INTO registry.databases (database_id, cluster_id, name, state, created_at, created_by_operation_id)
+         SELECT $1, cluster_id, 'idle', 'registered', created_at, created_by_operation_id
+           FROM registry.databases WHERE database_id = $2`,
+        [idle, rows.rows[0]?.database_id],
+      )
+    })
+    // Nothing was read from the engine yet: a refusal, never an empty preview.
+    const early = await read('')
+    expect([early.status, early.body?.code, early.body?.details?.reason]).toEqual([
+      409,
+      'REGISTRY_CONFLICT',
+      'no_backup_selectable',
+    ])
+    await refresh(w)
+    const latest = await read('')
+    expect(latest.status, JSON.stringify(latest.body)).toBe(200)
+    expect(latest.body.otherDatabases).toBe(1)
+    const { backup } = latest.body
+    await verifyBackup(w.clusterId, backup.id)
+    // One second after the backup's end: inside what the archive below is said to reach.
+    const at = new Date(Date.parse(backup.finishedAt) + 1_000).toISOString()
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE backups.wal_coverage SET max_archived_at = $2::timestamptz + interval '1 minute', gaps = '[]'
+          WHERE repository_id = $1`,
+        [repositoryId, at],
+      )
+      const entry = `INSERT INTO migrations.ledger_mirror (target_id, generation, migration_id, origin, name, checksum,
+                       applied_seq, applied_at, operation_id, reverted_at)
+                     SELECT target_id, generation, $2, 'exponetdb', $3, 'c', $4, $5::timestamptz + $6::interval, 'op', $7
+                       FROM registry.targets WHERE target_id = $1`
+      const add = (n: number, name: string, after: string, reverted: string | null) =>
+        c.query(entry, [
+          targetId,
+          `01M6${String(n).padStart(22, '0')}`,
+          name,
+          n,
+          at,
+          after,
+          reverted,
+        ])
+      await add(1, 'before', '-1 second', null)
+      await add(2, 'after', '2 seconds', null)
+      await add(3, 'taken-back', '-1 second', new Date().toISOString())
+    })
+    const retired = await planAndApply(
+      `/api/v1/clusters/${w.clusterId}/databases/${idle}/retire`,
+      {},
+    )
+    expect(retired.operation.state).toBe('succeeded')
+    const plans = async () =>
+      (await db.asSuperuser((c) => c.query('SELECT count(*)::int AS n FROM operations.plans')))
+        .rows[0]?.n
+    const before = await plans()
+    const preview = await read(`&at=${encodeURIComponent(at)}`)
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200)
+    expect(preview.body).toMatchObject({
+      targetId,
+      clusterId: w.clusterId,
+      reaches: { at, basis: 'requested_time', bound: 'exact' },
+      archive: { continuous: true },
+      recorded: {
+        migrations: {
+          total: 2,
+          items: [
+            { name: 'taken-back', change: 'reverted' },
+            { name: 'after', change: 'applied' },
+          ],
+        },
+      },
+      otherDatabases: 0,
+      duration: null,
+      notKnown: ['changed_rows', 'changes_outside_exponetdb', 'archive_backlog'],
+    })
+    const span = Date.parse(preview.body.calculatedAt) - Date.parse(at)
+    expect(preview.body.missing.seconds).toBe(Math.floor(span / 1000))
+    // Retiring a database changes only the registry, so the copy does not differ by it.
+    expect(preview.body.recorded.changes.total).toBe(0)
+    // As a password change that ran before the time and was verified again after it: in the copy.
+    const rename = (ranAt: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query(
+          `UPDATE operations.operations SET kind = 'credential.rotate' WHERE operation_id = $1`,
+          [retired.operation.id],
+        )
+        await c.query(
+          `UPDATE operations.operation_events SET at = $2 WHERE operation_id = $1 AND from_state = 'running'`,
+          [retired.operation.id, ranAt],
+        )
+      })
+    await rename(new Date(Date.parse(at) - 1_000).toISOString())
+    expect((await read(`&at=${encodeURIComponent(at)}`)).body.recorded.changes.total).toBe(0)
+    const ran = new Date(Date.parse(at) + 1_000).toISOString()
+    await rename(ran)
+    expect((await read(`&at=${encodeURIComponent(at)}`)).body.recorded.changes).toEqual({
+      total: 1,
+      items: [
+        {
+          kind: 'credential.rotate',
+          operationId: retired.operation.id,
+          outcome: 'applied',
+          at: ran,
+        },
+      ],
+    })
+    expect(await plans(), 'a preview plans nothing').toBe(before)
+
+    const end = await read('')
+    expect(end.body.reaches).toMatchObject({ basis: 'last_known_copy', bound: 'last_known' })
+    // The end of the archive is no certain point, so the list starts at the backup.
+    expect(end.body.recorded.since).toBe(backup.finishedAt)
+    const both = await read(`&at=${encodeURIComponent(at)}&backup=${backup.id}`)
+    expect([both.status, both.body?.code]).toEqual([422, 'VALIDATION_FAILED'])
+    const outside = await read(`&at=${encodeURIComponent('2020-01-01T00:00:00Z')}`)
+    expect([outside.status, outside.body?.details?.reason]).toEqual([
+      409,
+      'point_in_time_outside_window',
+    ])
+
+    const planned = await owner.browser.call('POST', `/api/v1/targets/${targetId}/restore-plans`, {
+      purpose: 'recovery',
+      repositoryId,
+      source: { pointInTime: at },
+      destination: { kind: 'new_cluster', nodeId: node.nodeId },
+      reason: 'incident test',
+    })
+    expect(planned.status, JSON.stringify(planned.body)).toBe(201)
+    expect(planned.body.change.analysis.preview).toMatchObject({
+      reaches: preview.body.reaches,
+      recorded: { migrations: { total: 2 } },
+      notKnown: preview.body.notKnown,
+    })
+
+    // An agent prepares the same recovery: it gets the measured facts and a plan nobody can apply.
+    const mcp = new McpCaller(
+      app,
+      await mcpGrant((input, init) => app.request(input, init), owner, {
+        name: 'recovery-agent',
+        scopes: ['targets.read', 'backups.read', 'restore.plan'],
+        tiers: ['nonprod'],
+      }),
+    )
+    const ask = { target: targetId, repositoryId, nodeId: node.nodeId, reason: 'incident test' }
+    const prepared = await mcp.call('restore_plan', { ...ask, pointInTime: at })
+    expect(prepared.isError, JSON.stringify(prepared)).not.toBe(true)
+    expect(prepared.structuredContent).toMatchObject({
+      deniedBy: ['restore.human-only'],
+      activated: false,
+      leavesOut: {
+        backupId: backup.id,
+        reachesAt: at,
+        bound: 'exact',
+        recordedSince: at,
+        recordedChanges: 3,
+        notKnown: preview.body.notKnown,
+      },
+    })
+    expect(JSON.stringify(prepared.content)).toContain('nothing was restored')
+    const planId = String(prepared.structuredContent?.['planId'])
+    expect((await readPlan(storeOf(db, 'exdb_worker'), planId))?.body).toMatchObject({
+      content: { purpose: 'recovery', targetId, source: { pointInTime: at } },
+    })
+    // Neither the agent nor a person can apply it; the person plans the same recovery again.
+    const operations = async () =>
+      (
+        await db.asSuperuser((c) =>
+          c.query('SELECT count(*)::int AS n FROM operations.operations WHERE plan_id = $1', [
+            planId,
+          ]),
+        )
+      ).rows[0]?.n
+    const applied = await mcp.call('plan_apply', { planId })
+    expect(applied.isError).toBe(true)
+    expect(JSON.stringify(applied.content)).toMatch(/PERMISSION_DENIED.*client_kind/)
+    const byPerson = await owner.browser.call('POST', `/api/v1/plans/${planId}/apply`, {})
+    expect([byPerson.status, byPerson.body?.code]).toEqual([403, 'PLAN_BINDING_ACTOR'])
+    expect(await operations()).toBe(0)
+    const two = await mcp.call('restore_plan', { ...ask, pointInTime: at, backupId: backup.id })
+    expect(JSON.stringify(two.content)).toContain('VALIDATION_FAILED')
+    // The end of the archive is no certain point: what is counted starts at the backup, and says so.
+    const newest = await mcp.call('restore_plan', ask)
+    expect(newest.structuredContent?.['leavesOut']).toMatchObject({
+      bound: 'last_known',
+      recordedSince: backup.finishedAt,
+    })
+    // A target the grant does not cover answers as an unknown one, whatever its own state.
+    const hidden = await placeTarget(db, await registryWorld(db), 'prod')
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query('DELETE FROM registry.placements WHERE target_id = $1', [hidden])
+    })
+    const concealed = await mcp.call('restore_plan', { ...ask, target: hidden })
+    expect(concealed.content[0]?.text).toMatch(/^Refused: TARGET_NOT_FOUND\./)
+    const early2020 = await mcp.call('restore_plan', {
+      ...ask,
+      pointInTime: '2020-01-01T00:00:00Z',
+    })
+    expect(JSON.stringify(early2020.content)).toContain('point_in_time_outside_window')
+    // The refusal names what can be reached, and the backup list says the same.
+    const { window } = preview.body
+    expect(outside.body.details.window).toEqual(window)
+    expect(early2020.content[0]?.text).toContain(`${window.from} to ${window.to}`)
+    const listed = await mcp.call('backups_list', { cluster: targetId })
+    expect(listed.structuredContent?.['repositories']).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: repositoryId, recoverable: window })]),
+    )
+    const explained = await mcp.call('plan_explain', { planId })
+    expect(JSON.stringify(explained.content)).toContain('EXPONETDB_RESTORE_EXECUTION=all')
+
+    // WAL missing after the backup: no copy to describe at that time; the latest point stays open.
+    const gap = (...marks: string[]) =>
+      db.asSuperuser((c) =>
+        c.query(
+          `UPDATE backups.wal_coverage
+              SET gaps = (SELECT jsonb_agg(jsonb_build_object('to', max_segment) || m::jsonb) FROM unnest($2::text[]) m)
+            WHERE repository_id = $1`,
+          [repositoryId, marks],
+        ),
+      )
+    await gap('{}')
+    const behind = await read(`&at=${encodeURIComponent(at)}`)
+    expect([behind.status, behind.body?.details?.reason]).toEqual([
+      409,
+      'point_in_time_outside_window',
+    ])
+    const denied = await owner.browser.call('POST', `/api/v1/targets/${targetId}/restore-plans`, {
+      purpose: 'recovery',
+      repositoryId,
+      source: { pointInTime: at },
+      destination: { kind: 'new_cluster', nodeId: node.nodeId },
+      reason: 'incident test',
+    })
+    expect([denied.status, denied.body.decision]).toEqual([201, 'deny'])
+    expect(denied.body.change.analysis).not.toHaveProperty('preview')
+    const without = await mcp.call('restore_plan', { ...ask, pointInTime: at })
+    expect(without.structuredContent).toMatchObject({ leavesOut: null })
+    expect(without.structuredContent?.['deniedBy']).toHaveLength(2)
+    expect(JSON.stringify(without.content)).toContain('refused for a person too')
+    const broken = await read('')
+    expect(broken.body).toMatchObject({
+      reaches: { at: backup.finishedAt, bound: 'at_least' },
+      archive: { continuous: false },
+      window: null,
+      notKnown: expect.arrayContaining(['replay_past_gap']),
+    })
+    // A gap the node saw stays one when a later listing failed at the same end.
+    await gap('{}', '{"unlisted": true}')
+    expect((await read('')).body.archive.continuous).toBe(false)
+    await gap('{"unlisted": true}')
+    const unlisted = await read('')
+    expect(unlisted.body.archive.continuous).toBeNull()
+    expect(unlisted.body.notKnown).toContain('archive_gaps')
+    expect(unlisted.body.notKnown).not.toContain('replay_past_gap')
+    await node.stop()
+  })
+
   it('reads a list of any length completely, page by page', async () => {
     const { w, node, host } = await setup('nonprod')
     await adopt(w)
@@ -1572,6 +1879,148 @@ describe('backups through REST, the worker and a simulated node', () => {
     await node.stop()
   })
 
+  it('tells beside the backup that its check waits, runs and how it ended, and never queues a second one', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await adopt(w)
+    await refresh(w)
+    const entry = async () =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)).body.backups[0]
+    const backupId = (await entry()).id as string
+    expect((await entry()).latestCheck).toBeUndefined()
+    // Two at once, as two people press the button: one operation, and both are answered with it.
+    const [one, two] = await Promise.all([verifyOf(w, backupId), verifyOf(w, backupId)])
+    expect([one.status, two.status]).toEqual([202, 202])
+    expect(two.body.id).toBe(one.body.id)
+    expect((await entry()).latestCheck).toMatchObject({
+      operationId: one.body.id,
+      state: 'waiting',
+      reason: null,
+      startedAt: null,
+      finishedAt: null,
+    })
+    host.busy = true
+    const working = drive()
+    await vi.waitFor(
+      async () => {
+        const check = (await entry()).latestCheck
+        expect(check).toMatchObject({ operationId: one.body.id, state: 'running' })
+        expect(check.startedAt).not.toBeNull()
+      },
+      { timeout: 20_000, interval: 200 },
+    )
+    expect((await verifyOf(w, backupId)).body.id).toBe(one.body.id)
+    host.busy = false
+    await working
+    expect(await entry()).toMatchObject({
+      verification: { state: 'passed' },
+      latestCheck: { operationId: one.body.id, state: 'passed', reason: null },
+    })
+    // A check that ended is no answer to the next request; one that read nothing says so.
+    host.damage = 'deleted'
+    const lost = await verifyOf(w, backupId)
+    expect(lost.body.id).not.toBe(one.body.id)
+    await drive()
+    const after = await entry()
+    expect(after.verification.state).toBe('passed')
+    expect(after.latestCheck).toMatchObject({
+      operationId: lost.body.id,
+      state: 'not_finished',
+      reason: 'repository_missing',
+    })
+    expect(after.latestCheck.finishedAt).not.toBeNull()
+    // One that ran and could not read the backup proves nothing, and does not leave it checked.
+    host.damage = undefined
+    host.verifyErrors = null
+    await verifyOf(w, backupId)
+    await drive()
+    expect(await entry()).toMatchObject({
+      verification: { state: 'failed' },
+      latestCheck: { state: 'not_finished', reason: 'backup_not_read' },
+    })
+    host.verifyErrors = 2
+    const found = await verifyOf(w, backupId)
+    await drive()
+    expect((await entry()).latestCheck).toMatchObject({
+      operationId: found.body.id,
+      state: 'failed',
+      reason: 'backup_check_failed',
+    })
+    await node.stop()
+  })
+
+  it('does not show an open check to a caller that may not read it, only names it', async () => {
+    const { w, node } = await setup('nonprod')
+    await adopt(w)
+    await refresh(w)
+    const listed = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    const backupId = listed.body.backups[0].id as string
+    const open = await verifyOf(w, backupId)
+    expect(open.status).toBe(202)
+    await owner.reauth()
+    const account = await owner.browser.call('POST', '/api/v1/service-accounts', {
+      displayName: 'check robot',
+    })
+    expect(account.status, account.text).toBe(201)
+    const binding = await owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: account.body.id,
+      roleId: 'admin',
+      scope: { kind: 'global' },
+    })
+    expect(binding.status, binding.text).toBe(201)
+    await owner.reauth()
+    await owner.browser.call('POST', `/api/v1/plans/${binding.body.id}/apply`, {})
+    await drive()
+    const again = await verifyOf(w, backupId)
+    const ask = async (scopes: string[]) => {
+      await owner.reauth()
+      const key = await owner.browser.call(
+        'POST',
+        `/api/v1/service-accounts/${account.body.id}/api-keys`,
+        {
+          scopes,
+          restrictions: { tiers: ['nonprod'], targets: { kind: 'all' } },
+          lifetimeDays: 30,
+        },
+      )
+      expect(key.status, key.text).toBe(201)
+      const answer = await app.request(
+        `${ORIGIN}/api/v1/clusters/${w.clusterId}/backups/${backupId}/verify`,
+        {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${key.body.secret}`,
+            'content-type': 'application/json',
+          },
+          body: '{}',
+        },
+      )
+      return { status: answer.status, body: (await answer.json()) as Record<string, unknown> }
+    }
+    const narrow = await ask(['backups.run'])
+    expect([narrow.status, narrow.body['code']]).toEqual([409, 'OPERATION_CONFLICT'])
+    expect(narrow.body['details']).toEqual({ blockingOperationId: again.body.id })
+    expect(JSON.stringify(narrow.body)).not.toContain('actor')
+    const reads = await ask(['backups.run', 'backups.read'])
+    expect([reads.status, reads.body['id']]).toEqual([202, again.body.id])
+    await drive()
+    await node.stop()
+  })
+
+  it('does not name the open check of another cluster', async () => {
+    const { w, node } = await setup('nonprod')
+    await adopt(w)
+    await refresh(w)
+    const listed = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    const backupId = listed.body.backups[0].id as string
+    expect((await verifyOf(w, backupId)).status).toBe(202)
+    const other = await setup('nonprod')
+    const asked = await verifyOf(other.w, backupId)
+    expect([asked.status, asked.body?.code]).toEqual([404, 'NOT_FOUND'])
+    await drive()
+    await node.stop()
+    await other.node.stop()
+  })
+
   it('does not call a pgBackRest backup damaged when its verification only reports a problem', async () => {
     const { w, node, host } = await setup('nonprod')
     await adopt(w)
@@ -1690,6 +2139,44 @@ describe('backups through REST, the worker and a simulated node', () => {
       409,
       'PLAN_STALE',
     ])
+    // The archive went on under another timeline (a promotion, a switch to a restored copy): a plan
+    // to its end is stale, and a new one from the same backup is refused with what to do instead.
+    const planned = await plan()
+    const known = (n: number | null) =>
+      db.asSuperuser((c) =>
+        c.query('UPDATE backups.catalog SET timeline = $2 WHERE repository_id = $1', [
+          repositoryId,
+          n,
+        ]),
+      )
+    await known(null)
+    const plannedUnknown = await plan()
+    await known(1)
+    const timeline = (n: number) =>
+      db.asSuperuser((c) =>
+        c.query(
+          `UPDATE backups.wal_coverage SET max_segment = lpad($2::text, 8, '0') || substr(max_segment, 9)
+            WHERE repository_id = $1`,
+          [repositoryId, n],
+        ),
+      )
+    await timeline(3)
+    const changed = await owner.browser.call('POST', `/api/v1/plans/${planned}/apply`, {})
+    expect([changed.status, changed.body?.code]).toEqual([409, 'PLAN_STALE'])
+    expect(JSON.stringify(changed.body.details)).toContain('"timeline"')
+    const unknown = await owner.browser.call('POST', `/api/v1/plans/${plannedUnknown}/apply`, {})
+    expect([unknown.status, unknown.body?.code]).toEqual([409, 'PLAN_STALE'])
+    expect(JSON.stringify(unknown.body.details)).toContain('"timeline"')
+    const older = await owner.browser.call('POST', `/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId,
+      selection: { kind: 'latest' },
+    })
+    expect([older.status, older.body?.details?.reason]).toEqual([
+      409,
+      'backup_before_timeline_change',
+    ])
+    expect(older.body.remediation).toContain('take a new full backup')
+    await timeline(1)
     // Started by the earlier release (whose bindings knew no census), finished by this one.
     const running = await plan()
     await uncounted(running)
@@ -1730,6 +2217,12 @@ describe('backups through REST, the worker and a simulated node', () => {
         selection: { kind: 'latest' },
       })
       expect(short.operation.state).toBe('verification_failed')
+      // The advice of a failed drill is its own, never that of a migration.
+      expect(short.operation.nextAction).toBe('inspect')
+      expect(short.operation.failure?.remediation).toMatch(/plan a new drill/)
+      expect(JSON.stringify([short.operation.failure, short.operation.resolution])).not.toMatch(
+        /verify\.sql|migration|forward/,
+      )
       const restores = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/restores`)
       expect(restores.body.restores[0].checks).toEqual(
         expect.arrayContaining([
