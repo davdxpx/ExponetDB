@@ -78,8 +78,8 @@ describe('the certificates page', () => {
     const world = new World()
     world.hang.add('GET /api/v1/nodes/certificates')
     mountApp(PATH, world)
-    expect(await screen.findByText('Loading Certificates')).toBeInTheDocument()
-    expect(screen.queryByText('Could not read Certificates')).toBeNull()
+    expect(await screen.findByText('Loading certificates')).toBeInTheDocument()
+    expect(screen.queryByText('Could not read certificates')).toBeNull()
   })
 
   it('shows a failed read as failed, and a refused one with its permission', async () => {
@@ -90,7 +90,7 @@ describe('the certificates page', () => {
       message: 'Boom.',
     })
     mountApp(PATH, world)
-    expect(await screen.findByText('Could not read Certificates')).toBeInTheDocument()
+    expect(await screen.findByText('Could not read certificates')).toBeInTheDocument()
     cleanup()
     const refused = new World()
     refused.failures.set('GET /api/v1/nodes/certificates', {
@@ -107,7 +107,7 @@ describe('the certificates page', () => {
     mountApp(PATH, world)
     await waitFor(() =>
       expect(document.querySelector('[data-state="stale"]')?.textContent).toMatch(
-        /Showing an earlier read of Certificates/,
+        /Showing an earlier read of certificates/,
       ),
     )
   })
@@ -127,6 +127,6 @@ describe('the certificates page', () => {
       await screen.findByText('The Control Store holds no certificate authority yet.'),
     ).toBeInTheDocument()
     expect(screen.getByText('No node can connect, so no node certificate is listed.')).toBeVisible()
-    expect(screen.queryByText('Could not read Certificates')).toBeNull()
+    expect(screen.queryByText('Could not read certificates')).toBeNull()
   })
 })

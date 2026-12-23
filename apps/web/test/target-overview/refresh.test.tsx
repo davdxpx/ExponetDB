@@ -50,7 +50,7 @@ const READS = {
 
 async function loaded(): Promise<void> {
   await screen.findByRole('table', { name: 'Open findings' })
-  await screen.findByRole('table', { name: 'Recent operations on this target' })
+  await screen.findByRole('list', { name: 'Recent operations on this target' })
   await screen.findByRole('table', { name: 'Stretches without samples' })
   await screen.findAllByText('1 applied')
 }
@@ -120,12 +120,9 @@ describe('the refresh button of the overview', () => {
     const findings = document.querySelector('[data-block="findings"]') as HTMLElement
     await waitFor(() => expect(findings).toHaveTextContent('The findings did not come.'))
     expect(
-      within(document.querySelector('[data-block="operations"]') as HTMLElement).getByRole(
-        'table',
-        {
-          name: 'Recent operations on this target',
-        },
-      ),
+      within(document.querySelector('[data-block="operations"]') as HTMLElement).getByRole('list', {
+        name: 'Recent operations on this target',
+      }),
     ).toBeInTheDocument()
   })
 

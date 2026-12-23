@@ -74,7 +74,7 @@ export function ConnectPage({
         </PageHeaderMeta>
       </PageHeader>
       <PageContainer size="default" className="flex flex-col gap-10 py-8">
-        <PageSection>
+        <PageSection className="pt-2 last:pb-6">
           <PageSectionMeta>
             <PageSectionSummary>
               <PageSectionTitle>{t('connect.url.title')}</PageSectionTitle>
@@ -86,7 +86,7 @@ export function ConnectPage({
           </PageSectionContent>
         </PageSection>
 
-        <PageSection>
+        <PageSection className="pt-2 last:pb-6">
           <PageSectionMeta>
             <PageSectionSummary>
               <PageSectionTitle>{t('connect.clients.title')}</PageSectionTitle>
@@ -117,7 +117,7 @@ export function ConnectPage({
           </PageSectionContent>
         </PageSection>
 
-        <PageSection>
+        <PageSection className="pt-2 last:pb-6">
           <PageSectionMeta>
             <PageSectionSummary>
               <PageSectionTitle>{t('connect.scopes.title')}</PageSectionTitle>

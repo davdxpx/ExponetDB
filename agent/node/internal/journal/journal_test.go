@@ -511,15 +511,14 @@ func TestFullJournalRefusesWithoutBreaking(t *testing.T) {
 	dir, c := t.TempDir(), newClock()
 	j := mustOpen(t, dir, c)
 	_ = j.Accept(accepted(job1, "n1"))
-	defer func(old int64) { maxFileBytes = old }(maxFileBytes)
-	maxFileBytes = j.Stats().Bytes + 10
+	defer LimitForTest(j.Stats().Bytes + 10)()
 	if err := j.Accept(accepted(job2, "n2")); !errors.Is(err, ErrFull) {
 		t.Fatalf("full journal: %v", err)
 	}
 	if j.Err() != nil || j.Known(job2) {
 		t.Fatal("a refused record broke the journal or was kept")
 	}
-	maxFileBytes = 1 << 20
+	maxFileBytes.Store(1 << 20)
 	if err := j.Accept(accepted(job2, "n2")); err != nil {
 		t.Fatal(err)
 	}
@@ -704,8 +703,7 @@ func TestFullJournalOfReadsFreesItself(t *testing.T) {
 		settle(a)
 	}
 	highest := c.t // frozen: nothing is accepted while the journal is full
-	defer func(old int64) { maxFileBytes = old }(maxFileBytes)
-	maxFileBytes = j.Stats().Bytes + 10
+	defer LimitForTest(j.Stats().Bytes + 10)()
 	if err := j.Accept(accepted(job2, "n2")); !errors.Is(err, ErrFull) {
 		t.Fatalf("full journal: %v", err)
 	}

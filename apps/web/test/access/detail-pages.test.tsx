@@ -25,7 +25,7 @@ describe('the read states of a resource page under Access', () => {
     const id = world.accounts[0]?.id ?? ''
     const { container } = mountApp(ACCOUNT_PATH(id), world)
     expect(
-      await screen.findByText('Could not read Service account', {}, { timeout: 10_000 }),
+      await screen.findByText('Could not read service account', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
     expect(screen.queryByText('Page not found')).toBeNull()
     expect(document.querySelector('article[data-service]')).toBeNull()
@@ -56,7 +56,7 @@ describe('the read states of a resource page under Access', () => {
       await queryClient.refetchQueries({ queryKey: ['access', 'service-accounts', 'one', id] })
     })
     expect(
-      await screen.findByText('Showing an earlier read of Service account'),
+      await screen.findByText('Showing an earlier read of service account'),
     ).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Refresh' }).length).toBeGreaterThan(0)
     expect(document.querySelector('article[data-service]')).not.toBeNull()
@@ -84,7 +84,7 @@ describe('the read states of a resource page under Access', () => {
     })
     mountApp(`/access/people/${world.identities[0]?.id}`, world)
     expect(
-      await screen.findByText('Could not read Person', {}, { timeout: 10_000 }),
+      await screen.findByText('Could not read person', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
     expect(screen.queryByText('Page not found')).toBeNull()
   })

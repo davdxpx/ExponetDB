@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
@@ -103,15 +104,19 @@ const (
 
 // maxFileBytes bounds each file (architecture.md §4: about 1.6 KB per simple
 // job, so about 41,000 jobs within the 90-day retention); a variable only so
-// that tests can reach it.
-var maxFileBytes int64 = 64 * 1024 * 1024
+// that tests can reach it, and atomic because an agent that runs reads it with
+// every heartbeat.
+var maxFileBytes = func() *atomic.Int64 {
+	var n atomic.Int64
+	n.Store(64 * 1024 * 1024)
+	return &n
+}()
 
-// LimitForTest sets the limit of each file until restore is called. Tests of
-// other packages only, and only while no other goroutine writes.
+// LimitForTest sets the limit of each file until restore is called. Tests only;
+// an agent may run meanwhile.
 func LimitForTest(n int64) (restore func()) {
-	old := maxFileBytes
-	maxFileBytes = n
-	return func() { maxFileBytes = old }
+	old := maxFileBytes.Swap(n)
+	return func() { maxFileBytes.Store(old) }
 }
 
 // chain is one append-only file of canonical JSON lines. Each record carries
@@ -262,8 +267,8 @@ func (c *chain) replay(visit func(canon.Object) error) error {
 	if err != nil {
 		return err
 	}
-	if info.Size() > maxFileBytes {
-		return fmt.Errorf("%w: %s is larger than %d bytes", ErrCorrupt, c.path, maxFileBytes)
+	if limit := maxFileBytes.Load(); info.Size() > limit {
+		return fmt.Errorf("%w: %s is larger than %d bytes", ErrCorrupt, c.path, limit)
 	}
 	size, err := eachLine(c.f, info.Size(), func(line []byte) error {
 		record, err := c.check(line)
@@ -364,7 +369,7 @@ func (c *chain) append(fields canon.Object) (canon.Object, error) {
 	if len(line) > maxRecordBytes {
 		return nil, errors.New("journal: record too large")
 	}
-	if c.size+int64(len(line))+1 > maxFileBytes {
+	if c.size+int64(len(line))+1 > maxFileBytes.Load() {
 		return nil, ErrFull
 	}
 	if _, err := c.f.Write(append(line, '\n')); err != nil {
@@ -494,7 +499,7 @@ func (r *rechained) add(fields canon.Object) error {
 		return err
 	}
 	r.last = hash
-	if r.size += int64(len(line)) + 1; r.size > maxFileBytes {
+	if r.size += int64(len(line)) + 1; r.size > maxFileBytes.Load() {
 		return ErrFull
 	}
 	_, err = r.w.Write(append(line, '\n'))
@@ -505,7 +510,7 @@ func (r *rechained) add(fields canon.Object) error {
 func (c *chain) full() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.broken == nil && c.size > maxFileBytes-maxRecordBytes
+	return c.broken == nil && c.size > maxFileBytes.Load()-maxRecordBytes
 }
 
 // inPlace reports whether the open file is still the one under the path.

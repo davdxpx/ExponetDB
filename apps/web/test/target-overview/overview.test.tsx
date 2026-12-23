@@ -99,7 +99,7 @@ describe('the overview: every block of a healthy staging target', () => {
 
     const operations = await block('operations')
     expect(
-      await within(operations).findByRole('table', { name: 'Recent operations on this target' }),
+      await within(operations).findByRole('list', { name: 'Recent operations on this target' }),
     ).toBeInTheDocument()
     const findings = await block('findings')
     expect(
@@ -154,6 +154,138 @@ describe('the overview: every block of a healthy staging target', () => {
     await user.click(within(history).getByRole('button', { name: 'Last 7 days' }))
     await waitFor(() =>
       expect(world.requests.filter((r) => r.includes('/health/history')).length).toBeGreaterThan(1),
+    )
+  })
+})
+
+describe('the overview: what is fine takes one line', () => {
+  it('folds a question without a problem and leaves every other one open', async () => {
+    const world = readyWorld()
+    mountApp(OVERVIEW, world)
+    const health = await block('health')
+    await within(health).findAllByRole('heading', { level: 3 })
+    const path = health.querySelector('[data-group="path"]') as HTMLElement
+    const fold = path.querySelector('details') as HTMLDetailsElement
+    expect(fold.open).toBe(false)
+    expect(within(fold).getByRole('heading', { level: 3 })).toHaveTextContent('Can we reach it')
+    expect(fold).toHaveTextContent('Probe results of the latest sample')
+    // Not observed is not fine: it is never behind a click.
+    const stuck = health.querySelector('[data-group="stuck"]') as HTMLElement
+    expect(stuck).toHaveAttribute('data-verdict', 'not_observed')
+    expect(stuck.querySelector('details')).toBeNull()
+    expect(stuck).toHaveTextContent('No probe of this kind is in the sample')
+  })
+
+  it('keeps what the sample notes beside a passed question in sight', async () => {
+    const world = readyWorld()
+    world.sample(STAGING, {
+      probes: [
+        {
+          probe: 'simple',
+          outcome: 'ok',
+          durationMs: 4,
+          errorClass: null,
+          observedAt: new Date().toISOString(),
+          tls: 'verified',
+          endpoint: { id: null, kind: 'private', label: 'primary', verified: true },
+        },
+      ],
+      conditions: [
+        {
+          condition: 'probe_simple_failed',
+          severity: 'info',
+          count: null,
+          observedAt: new Date().toISOString(),
+        },
+      ],
+    })
+    mountApp(OVERVIEW, world)
+    const note = await within(await block('health')).findByText(
+      'The simple probe failed or timed out',
+    )
+    const group = note.closest('[data-group]')
+    expect(group).toHaveAttribute('data-verdict', 'ok')
+    expect(note.closest('details')).toBeNull()
+  })
+
+  it('shows the newest five changes in words, applied and verified apart, and the way to all', async () => {
+    const world = readyWorld()
+    world.operations = [
+      operationFixture({ verificationOutcome: 'failed', state: 'verification_failed' }),
+      ...[2, 3, 4, 5, 6].map((n) => operationFixture({ id: `op_0000000000000000000000000${n}` })),
+    ]
+    world.operationsNext = 'next'
+    mountApp(OVERVIEW, world)
+    const operations = await block('operations')
+    const list = await within(operations).findByRole('list', {
+      name: 'Recent operations on this target',
+    })
+    const rows = within(list).getAllByRole('listitem')
+    expect(rows).toHaveLength(5)
+    expect(rows[0]).toHaveTextContent('Applied. Verification failed.')
+    expect(rows[1]).toHaveTextContent('Applied and verified')
+    expect(rows[1]).toHaveTextContent(/(29|30) min ago/)
+    // Five are what the block promises: nothing it shows is missing, so there is no banner.
+    expect(operations).not.toHaveTextContent('More operations exist')
+    expect(
+      within(operations).getByRole('link', { name: 'Open the whole history' }),
+    ).toHaveAttribute('href', '/t/shop/platform/staging/activity')
+  })
+
+  it('gives the time a change ran later with its day and UTC, for no day stands above it', async () => {
+    const world = readyWorld()
+    world.operations = [
+      operationFixture({
+        createdAt: '2026-10-05T09:00:00.000Z',
+        steps: [{ startedAt: '2026-10-05T14:03:00.000Z' }] as never,
+      }),
+    ]
+    mountApp(OVERVIEW, world)
+    expect(
+      await within(await block('operations')).findByText('Ran at 2026-10-05 14:03 UTC'),
+    ).toBeInTheDocument()
+  })
+
+  it('says what was not read when a page of changes holds none for this person', async () => {
+    const world = readyWorld()
+    world.operations = []
+    world.operationsNext = 'next'
+    mountApp(OVERVIEW, world)
+    const operations = await block('operations')
+    expect(
+      await within(operations).findByText(/None of those read is shown to you/),
+    ).toBeInTheDocument()
+    expect(within(operations).queryByRole('list', { name: /Recent operations/ })).toBeNull()
+    expect(operations).not.toHaveTextContent('No change that you may see')
+    // A later read that fails turns the page old; what was not read stays said.
+    world.failures.set('/operations', { status: 500, code: 'INTERNAL_ERROR', message: 'Down.' })
+    await userEvent
+      .setup()
+      .click(
+        within(screen.getByRole('group', { name: 'Refresh the reads of this page' })).getByRole(
+          'button',
+        ),
+      )
+    await waitFor(() => expect(operations.querySelector('[data-state="stale"]')).not.toBeNull())
+    expect(operations).toHaveTextContent(/None of those read is shown to you/)
+    expect(operations).not.toHaveTextContent('No change that you may see')
+  })
+
+  it('stands in the order of a question: is it well, what is wrong, what changed', async () => {
+    mountApp(OVERVIEW, readyWorld())
+    await block('facts')
+    expect(
+      [...document.querySelectorAll('[data-block]')].map((el) => el.getAttribute('data-block')),
+    ).toEqual(['hero', 'health', 'findings', 'operations', 'migrations', 'history', 'facts'])
+  })
+
+  it('counts the samples of the range per state', async () => {
+    mountApp(OVERVIEW, readyWorld())
+    const history = await block('history')
+    await waitFor(() =>
+      expect(history.querySelector('[data-slot="sample-counts"]')).toHaveTextContent(
+        'Samples by worst state: 5 Degraded, 55 Healthy.',
+      ),
     )
   })
 })
@@ -230,9 +362,8 @@ describe('the overview: each block reads and fails on its own', () => {
     expect(
       await within(health).findByText(/The sampler store did not answer\./),
     ).toBeInTheDocument()
-    expect(
-      within(health).getByText(/This does not mean there is no target health/),
-    ).toBeInTheDocument()
+    expect(within(health).getByText('Could not read target health')).toBeInTheDocument()
+    expect(within(health).getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
     expect(health.querySelector('[data-group]')).toBeNull()
     const findings = await block('findings')
     expect(
@@ -242,8 +373,8 @@ describe('the overview: each block reads and fails on its own', () => {
 
   it.each([
     ['history', '/health/history', 'No sample in this range'],
-    ['findings', '/findings', 'The read succeeded and found no open finding.'],
-    ['operations', '/operations', 'The read succeeded and found no operation on this target.'],
+    ['findings', '/findings', 'No open finding.'],
+    ['operations', '/operations', 'No change that you may see.'],
   ])('shows a failed %s read as failed, never as its empty text', async (name, path, emptyText) => {
     const world = readyWorld()
     world.failures.set(path, { status: 503, code: 'UNAVAILABLE', message: 'Not reachable now.' })
@@ -265,7 +396,7 @@ describe('the overview: each block reads and fails on its own', () => {
     expect(await within(el).findByText(/Ledger read failed\./)).toBeInTheDocument()
     // The stream (from mirrors) still shows.
     expect(
-      await within(el).findByRole('table', { name: 'State of each bundle per environment' }),
+      await within(el).findByRole('table', { name: 'State of each migration per environment' }),
     ).toBeInTheDocument()
     expect(el.textContent).not.toContain('No migration is applied')
   })
@@ -281,7 +412,7 @@ describe('the overview: each block reads and fails on its own', () => {
     const el = await block('migrations')
     expect(await within(el).findByText(/Mirror read failed\./)).toBeInTheDocument()
     expect(await within(el).findByText('1 applied')).toBeInTheDocument()
-    expect(within(el).queryByText(/The project has no bundle/)).toBeNull()
+    expect(within(el).queryByText(/The project has no migration/)).toBeNull()
   })
 
   it('takes the ledger facts from the ledger read when the target read has none (UXT-1 F-14)', async () => {
@@ -338,25 +469,23 @@ describe('the overview: each block reads and fails on its own', () => {
     world.migrations = migrationStatusFixture({ applied: [], pending: [] })
     mountApp(OVERVIEW, world)
     const findings = await block('findings')
-    expect(
-      await within(findings).findByText('The read succeeded and found no open finding.'),
-    ).toBeInTheDocument()
+    expect(await within(findings).findByText('No open finding.')).toBeInTheDocument()
     const operations = await block('operations')
-    expect(
-      await within(operations).findByText(
-        'The read succeeded and found no operation on this target.',
-      ),
-    ).toBeInTheDocument()
+    expect(await within(operations).findByText('No change that you may see.')).toBeInTheDocument()
+    // An empty list says when it was checked, so it is not mistaken for one that was not read.
+    for (const el of [findings, operations]) {
+      expect(el.querySelector('[data-slot="checked-none"]')).toHaveTextContent(
+        /List read just now$/,
+      )
+    }
     const migrations = await block('migrations')
     expect(
-      await within(migrations).findByText('The project has no bundle in its stream yet.'),
+      await within(migrations).findByText('The project has no migration yet.'),
     ).toBeInTheDocument()
     expect(
-      within(migrations).getByText('No migration is applied on this target.'),
+      within(migrations).getByText('No migration is applied to this database.'),
     ).toBeInTheDocument()
-    expect(
-      within(migrations).getByText('No bundle is pending for this target.'),
-    ).toBeInTheDocument()
+    expect(within(migrations).getByText('No known migration is left to apply.')).toBeInTheDocument()
   })
 
   it('names what is missing from a partial read (more findings, more operations, a cut-off stream)', async () => {
@@ -375,7 +504,7 @@ describe('the overview: each block reads and fails on its own', () => {
     ).toBeInTheDocument()
     const migrations = await block('migrations')
     expect(
-      await within(migrations).findByText(/The stream is longer than one read returns/),
+      await within(migrations).findByText(/There are more migrations than one read returns/),
     ).toBeInTheDocument()
   })
 
@@ -409,20 +538,39 @@ describe('the overview: each block reads and fails on its own', () => {
 })
 
 describe('the migration matrix on the overview', () => {
+  it('speaks of several newest migrations only when there are several, and folds the numbers', async () => {
+    mountApp(OVERVIEW, readyWorld())
+    const one = await block('migrations')
+    await within(one).findByRole('table')
+    expect(one).not.toHaveTextContent('side by side')
+    const numbers = (await block('facts')).querySelector('[data-slot="numbers"]')
+    expect(numbers).not.toHaveAttribute('open')
+    expect(numbers).toHaveTextContent('Database generation')
+    cleanup()
+    const world = readyWorld()
+    world.stream = streamFixture({
+      heads: ['01M4S9000000000000000000A2', '01M4S9000000000000000000A3'],
+    })
+    mountApp(OVERVIEW, world)
+    expect(
+      await within(await block('migrations')).findByText(
+        /^2 migrations are the newest side by side/,
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('shows unknown for an environment without a mirror, never "not applied", and marks this target', async () => {
     mountApp(OVERVIEW, readyWorld())
     const migrations = await block('migrations')
     const table = await within(migrations).findByRole('table', {
-      name: 'State of each bundle per environment',
+      name: 'State of each migration per environment',
     })
     const production = within(table)
       .getAllByRole('cell')
       .filter((c) => c.getAttribute('data-env') === 'production')
     expect(production.map((c) => c.textContent)).toEqual(['Unknown', 'Unknown'])
-    expect(within(table).getByText('This target')).toBeInTheDocument()
-    expect(
-      within(table).getAllByText('The mirror of this environment has not been read yet.').length,
-    ).toBe(1)
+    expect(within(table).getByText('This database')).toBeInTheDocument()
+    expect(within(table).getAllByText('Its history has not been read yet.').length).toBe(1)
     // The one cell that says "Not applied" is staging's own mirror cell.
     expect(within(table).getAllByText('Not applied')).toHaveLength(1)
     expect(within(table).getByText(/Checksum differs/)).toBeInTheDocument()
@@ -510,7 +658,7 @@ describe('accessibility', () => {
     const findings = await block('findings')
     await within(findings).findByRole('table', { name: 'Open findings' })
     await within(await block('migrations')).findByRole('table', {
-      name: 'State of each bundle per environment',
+      name: 'State of each migration per environment',
     })
     await within(await block('history')).findByRole('table', { name: 'Stretches without samples' })
     expect(await axeViolations(document.body)).toEqual([])

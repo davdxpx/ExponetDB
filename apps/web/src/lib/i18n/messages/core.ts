@@ -24,7 +24,7 @@ export const coreMessages = {
   'reauth.code.submit': 'Confirm with code',
   'reauth.cancel': 'Cancel',
   'passkey.canceled': 'The passkey prompt was closed or timed out. Try again.',
-  'state.failed': 'Could not read {subject}: {reason}. This does not mean there is no {subject}.',
+  'state.failed': 'Could not read {subject}: {reason}. This does not mean that nothing is there.',
   'state.stale': 'Last read {age} ago from {source}.',
   'state.partial': 'Partly read. Missing: {missing}.',
   'state.notAvailableYet': '{feature} is not available yet. It arrives with {wave}.',

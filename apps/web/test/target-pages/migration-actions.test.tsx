@@ -417,9 +417,7 @@ describe('the SQL side panel', () => {
     mountOps(page(), w)
     const sheet = await openSheet(user)
     expect(await within(sheet).findByText(/Could not read verify\.sql/)).toBeInTheDocument()
-    expect(
-      within(sheet).getByText(/This does not mean there is no verify\.sql/),
-    ).toBeInTheDocument()
+    expect(within(sheet).getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
     expect(await within(sheet).findByText(DOWN_SQL)).toBeInTheDocument()
     expect(sheet.querySelector('[data-bundle-file="up.sql"]')).not.toBeNull()
   })

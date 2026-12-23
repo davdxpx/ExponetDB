@@ -71,6 +71,26 @@ describe('the activity page', () => {
     }
   })
 
+  it('folds how the list is made behind one line, and opens it under an empty list', async () => {
+    mountOps(PAGE, world())
+    const notes = (await timeline()).querySelector('[data-slot="timeline-notes"]') as HTMLElement
+    const fold = notes.querySelector('details') as HTMLDetailsElement
+    expect(fold.open).toBe(false)
+    expect(fold.querySelector('summary')).toHaveTextContent('How this list is made')
+    expect(fold).toHaveTextContent('A change stands at the time it was asked for.')
+    // Health that begins inside the 14 days is missing before it: said in sight.
+    const since = within(notes).getByText(/The first sample kept is from/)
+    expect(fold).not.toContainElement(since)
+    cleanup()
+    const w = world()
+    w.on('GET', OPERATIONS, { items: [], nextCursor: null })
+    w.on('GET', FINDINGS, { items: [], nextCursor: null })
+    mountOps(`${PAGE}?show=changes`, w)
+    const root = await timeline()
+    expect(await within(root).findByText('No change to show')).toBeInTheDocument()
+    expect((root.querySelector('details') as HTMLDetailsElement).open).toBe(true)
+  })
+
   it('keeps applied and verified apart in a change and links the operation and plan', async () => {
     mountOps(PAGE, world())
     const change = row(await timeline(), `[data-operation="op_${ulid(1)}"]`)
@@ -356,6 +376,25 @@ describe('the activity page', () => {
     expect(await within(root).findByText(/^Older entries could not be read\./)).toBeInTheDocument()
     expect(w.calls.filter((call) => call.url.includes('cursor=c2'))).toHaveLength(0)
     expect(root.querySelector('[data-state="stale"]')).not.toBeNull()
+  })
+
+  it('leaves the notes open that opened under an empty list when older entries arrive', async () => {
+    const w = world()
+    w.on('GET', FINDINGS, { items: [], nextCursor: null })
+    w.on('GET', OPERATIONS, (request) => ({
+      status: 200,
+      body: request.url.includes('cursor=c2')
+        ? { items: [operation(1)], nextCursor: null }
+        : { items: [], nextCursor: 'c2' },
+    }))
+    mountOps(`${PAGE}?show=changes`, w)
+    const root = await timeline()
+    const fold = () => root.querySelector('[data-slot="timeline-notes"] details')
+    expect(fold()).toHaveAttribute('open')
+    const user = (await import('@testing-library/user-event')).default.setup()
+    await user.click(within(root).getByRole('button', { name: 'Show older entries' }))
+    await waitFor(() => expect(root.querySelector('[data-operation]')).not.toBeNull())
+    expect(fold()).toHaveAttribute('open')
   })
 
   it('says that a page held nothing, and leaves the focus where the person put it', async () => {

@@ -233,17 +233,15 @@ describe('the projects portfolio', () => {
     const world = new World()
     world.projects = []
     mountApp('/projects', world)
-    expect(
-      await screen.findByText('The read succeeded and no project is registered yet.'),
-    ).toBeVisible()
+    expect(await screen.findByText('No project is registered yet')).toBeVisible()
   })
 
   it('shows a failed read as failed, never as no project', async () => {
     const world = new World()
     world.failures.set('GET /api/v1/projects', { status: 500, code: 'INTERNAL', message: 'Down.' })
     mountApp('/projects', world)
-    expect(await screen.findByText(/Could not read Projects/)).toBeVisible()
-    expect(screen.queryByText('The read succeeded and no project is registered yet.')).toBeNull()
+    expect(await screen.findByText(/Could not read projects/)).toBeVisible()
+    expect(screen.queryByText('No project is registered yet')).toBeNull()
   })
 
   it('says the cards show no health when the environments could not be read, not that there are none', async () => {
