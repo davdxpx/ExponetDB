@@ -5,7 +5,9 @@
 #   old-agent [n]   this commit, with the agent of the n-th newest release node-agent@*
 #   old-server [n]  the n-th newest release exponetdb@*, with the agent of this commit
 #
-# The scenarios are those of the server's side. Needs the release tags
+# The scenarios are those of the server's side. The world they run in (host-world.ts: it builds the
+# agent and rewrites its shipped units for the test) is always the one of this commit, because an old
+# one does not know the units of a newer agent; the server stays the released one. Needs the release tags
 # (`git fetch --tags`). For development and CI: the checkout is a git worktree
 # at <directory>, which must not exist; remove it with `git worktree remove --force`.
 #
@@ -35,5 +37,7 @@ if [ "$side" = old-agent ]; then server="$here" agent="$tag"; else server="$tag"
 git worktree add --quiet --detach "$dir" "$server" >&2
 rm -rf "$dir/agent/node"
 git archive "$agent" agent/node | tar -x -C "$dir"
+world=apps/server/test/support/host-world.ts
+git show "$here:$world" > "$dir/$world"
 echo "server of $server, node agent of $agent" >&2
 if [ "$side" = old-agent ]; then echo "export EXDB_NODE_AGENT_RELEASE=${tag#*@}"; fi

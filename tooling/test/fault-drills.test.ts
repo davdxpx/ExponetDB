@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
@@ -34,6 +34,36 @@ function titles(path: string): string[] {
     : /^ *(?:it|\]\))\((['"])(.+)\1, async/gm
   return [...read(path).matchAll(pattern)].map((m) => m.at(-1) ?? '')
 }
+
+/** Runs every scenario there is with every pair: a new one runs by itself, and only `update` is left out. */
+const MIXED_LOOP = `failed=""
+for nth in $releases; do
+  mixed="$RUNNER_TEMP/mixed-$nth"
+  # The scenarios recreate the cluster with their own release's script and expect the same one.
+  # The units have the same names in every pair: each starts with an empty log.
+  if versions="$(tooling/dev/mixed-versions.sh "$side" "$nth" "$mixed")" &&
+    (cd "$mixed" && bun install --frozen-lockfile) &&
+    cluster="$(sudo EXDB_NODE_PG_VERSIONS=17 EXDB_NODE_AGENT_USER="root exdbagent" "$mixed/tooling/dev/node-clusters.sh" "$RUNNER_TEMP/exdb-node")" &&
+    sudo journalctl --quiet --rotate --vacuum-time=1s; then
+    eval "$versions"
+    eval "$cluster"
+  else
+    failed="$failed $side-$nth:setup"
+    continue
+  fi
+  for file in "$mixed"/apps/server/test/host/*.host.test.ts; do
+    scenario="$(basename "$file" .host.test.ts)"
+    # The agents up to 0.9 cannot update themselves (ADR-0042).
+    if [ "$scenario" = update ] && [[ "\${EXDB_NODE_AGENT_RELEASE:-}" =~ ^0\\.[0-9]\\. ]]; then continue; fi
+    echo "::group::$side $nth: $scenario"
+    sudo -E env "PATH=$PATH" "EXDB_TEST_PG_URL=$EXDB_TEST_PG_URL" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \\
+      EXDB_NODE_E2E_AGENT_USER=exdbagent "EXDB_LAB_RUN_DIR=$RUNNER_TEMP/lab-runs/$side-$nth" \\
+      \${EXDB_NODE_AGENT_RELEASE:+"EXDB_NODE_AGENT_RELEASE=$EXDB_NODE_AGENT_RELEASE"} \\
+      bun run --cwd "$mixed/apps/server" test:host "test/host/$scenario.host.test.ts" || failed="$failed $side-$nth:$scenario"
+    echo "::endgroup::"
+  done
+done
+`
 
 describe('the fault drills', () => {
   it('are at least 30, numbered without a gap', () => {
@@ -94,17 +124,11 @@ describe('the fault drills', () => {
       'if: always()',
     ])
     // §5 of the list: old and new versions together, and servers that start late.
-    expect(matrix('mix')).toEqual(['old-agent 1', 'old-agent 2', 'old-server 1'])
-    const mixed = nightly.slice(nightly.indexOf('\n  mixed-versions:'))
-    for (const part of [
-      'tooling/dev/mixed-versions.sh "$side" "$nth" "$RUNNER_TEMP/mixed"',
-      'cd "$RUNNER_TEMP/mixed/apps/server"',
-      'for scenario in test/host/*.host.test.ts; do',
-      'bun run test:host "$scenario" || failed="$failed $scenario"',
-      'if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi',
-    ]) {
-      expect(mixed, part).toContain(part)
-    }
+    expect(matrix('mix')).toEqual(['old-agent 1 2', 'old-server 1'])
+    const mixed = nightly.slice(nightly.indexOf('\n  mixed-versions:')).replace(/^ {10}/gm, '')
+    expect(mixed).toContain(MIXED_LOOP)
+    expect(mixed).toContain('\nif [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi\n')
+    expect(existsSync(`${ROOT}apps/server/test/host/update.host.test.ts`)).toBe(true)
     expect(nightly).toMatch(
       /slow-postgres\.sh 3 \\\n +go test -tags pglab .* -run TestPglab \.\/internal\/replica/,
     )
