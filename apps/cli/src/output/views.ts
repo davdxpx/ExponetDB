@@ -307,6 +307,7 @@ export function operationBlocks(o: Operation): Block[] {
       ],
     },
   ]
+  blocks.push(...runBlocks(o))
   if (o.steps.length > 0) {
     blocks.push({
       kind: 'table',
@@ -349,8 +350,8 @@ export function operationBlocks(o: Operation): Block[] {
   return blocks
 }
 
-type Run = NonNullable<Operation['verifications']>[number]
-type RunFailure = NonNullable<Run['structural']['failures']>[number]
+type VerificationRun = NonNullable<Operation['verifications']>[number]
+type RunFailure = NonNullable<VerificationRun['structural']['failures']>[number]
 
 /** How many failing expectations the human output lists per run (the JSON has up to 200). */
 const FAILURES_LISTED = 20
@@ -362,7 +363,7 @@ const FAILURES_LISTED = 20
  */
 export function verificationFailureBlocks(
   runs: readonly Pick<
-    Run,
+    VerificationRun,
     'verificationId' | 'migrationId' | 'status' | 'structural' | 'runtime' | 'engine'
   >[],
 ): Block[] {
@@ -440,6 +441,107 @@ export function verificationFailureBlocks(
     }
   }
   return blocks
+}
+
+type Run = NonNullable<Operation['run']>
+
+const RUN_WAITS: Readonly<Record<Run['waitsFor'][number], string>> = {
+  locks_refused: 'it did not get its lock in time',
+  sessions_waiting: 'other sessions wait for its locks',
+  standby_behind: 'a standby is behind',
+  archiving_behind: 'the archiving of the change log is behind',
+  connections_used: 'most connections of the server are in use',
+  slower_than_before: 'the pieces have become slower',
+  waiting_unknown: 'it is not known whether others wait for its locks',
+  target_unavailable: 'the database does not answer',
+  schema_locked: 'another change of this database has its lock',
+}
+
+const RUN_BLIND: Readonly<Record<Run['notMeasured'][number], string>> = {
+  standbys: 'the standbys',
+  archiving: 'the archiving',
+  connections: 'the connections',
+}
+
+/** How far a run in pieces is, in one line. */
+export function runLine(run: Run): string {
+  const rows =
+    run.rows === null
+      ? 'no piece finished yet'
+      : `${run.rows.toLocaleString('en-US')} rows changed${
+          run.estimatedRows === null
+            ? ''
+            : `, the table has about ${run.estimatedRows.toLocaleString('en-US')}`
+        }`
+  return `${RUN_WORDS[run.state]}: ${rows}`
+}
+
+const RUN_WORDS: Readonly<Record<Run['state'], string>> = {
+  running: 'Running in pieces',
+  waiting: 'Resting, goes on by itself',
+  paused: 'Paused, a person continues it',
+  stopping: 'Stopping after the piece at work',
+}
+
+/** How far a run in pieces is, and why it rests. */
+function runFacts(run: Run): string[] {
+  return [
+    `${runLine(run)}.`,
+    ...run.waitsFor.map((w) => `It rests because ${RUN_WAITS[w] ?? w}.`),
+    ...(run.notMeasured.length === 0
+      ? []
+      : [
+          `Not readable here: ${run.notMeasured.map((n) => RUN_BLIND[n] ?? n).join(', ')}. It goes on in its smallest pieces.`,
+        ]),
+    ...(run.pause === null
+      ? []
+      : [
+          run.pause.reason === 'no_progress'
+            ? `It paused itself at ${run.pause.since}: no piece finished for 30 minutes.`
+            : `Paused by ${run.pause.by ?? 'a person'} at ${run.pause.since}.`,
+          `Not continued by ${run.pause.endsAt}, it is stopped. What is finished stays.`,
+        ]),
+  ]
+}
+
+/** A data change in pieces: how far it is, why it rests, and what waits for it (ADR-0049 §7). */
+export function runBlocks(o: Operation): Block[] {
+  const run = o.run
+  if (run === undefined) return []
+  const lines = [
+    ...runFacts(run),
+    'Finished pieces are committed: until the end, readers see old and new rows side by side.',
+  ]
+  const blocks: Block[] = [
+    { kind: 'text', lines, tone: run.state === 'running' ? 'muted' : 'warn' },
+  ]
+  if (run.waiting.length > 0)
+    blocks.push({
+      kind: 'text',
+      lines: [
+        'These operations start only when this one has ended:',
+        ...run.waiting.map((w) => `  ${w.operationId} (waits since ${w.since})`),
+      ],
+      tone: 'warn',
+    })
+  return blocks
+}
+
+/** For an operation that waits: the run in pieces it waits for, and how to free the database. */
+export function waitsForRunBlocks(blocker: Operation): Block[] {
+  if (blocker.run === undefined) return []
+  const names = (blocker.migrations ?? []).map((m) => `${m.migrationId}_${m.name}`)
+  return [
+    {
+      kind: 'text',
+      lines: [
+        `It waits for ${blocker.id}${names.length === 0 ? '' : `, which runs ${names.join(', ')}`} (since ${blocker.createdAt}).`,
+        ...runFacts(blocker.run),
+        `To free the database, stop that run: exponetdb operation stop ${blocker.id}. A pause does not free it.`,
+      ],
+      tone: 'warn',
+    },
+  ]
 }
 
 /**
@@ -553,6 +655,8 @@ export function operationNext(o: Operation & { readonly retryable?: boolean }): 
     case 'approve':
       return [`exponetdb approval open ${o.id}`, `exponetdb operation watch ${o.id}`]
     case 'wait':
+      if (o.run?.state === 'paused')
+        return [`exponetdb operation continue ${o.id}`, `exponetdb operation stop ${o.id}`]
       return [`exponetdb operation watch ${o.id}`]
     case 'inspect':
       // The server decides what can be verified again (VC-049); anything else stuck is released

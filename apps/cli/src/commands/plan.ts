@@ -17,7 +17,7 @@ import {
 import { createNewPrivateFile } from '../files.ts'
 import { ago, countLine, header } from '../output/format.ts'
 import { result } from '../output/model.ts'
-import { planBlocks } from '../output/views.ts'
+import { planBlocks, waitsForRunBlocks } from '../output/views.ts'
 
 /**
  * Plans, operations and approvals ([`15-cli/README.md` §6](../../../../exponetdb-docs/15-cli/README.md#6-watching-operations)).
@@ -45,6 +45,40 @@ const OPERATION_COLUMNS = [
   { title: 'TARGET', flexible: true },
   { title: 'UPDATED' },
 ] as const
+
+/** `operation pause|continue|stop`: the server decides, the command shows the operation after it. */
+function steerCommand(
+  wish: 'pause' | 'continue' | 'stop',
+  route: 'pauseOperation' | 'continueOperation' | 'stopOperation',
+  summary: string,
+  description: string,
+): CommandSpec {
+  return {
+    path: ['operation', wish],
+    summary,
+    description,
+    group: 'operation',
+    args: [{ name: 'operation', description: 'The operation id (op_…).', required: true }],
+    locality: 'remote',
+    effect: 'mutation',
+    action: `operation.${wish}`,
+    output: 'Operation',
+    async run(ctx, input) {
+      const remote = await ctx.remote()
+      const o = must(
+        await remote.sdk.call(route, {
+          params: { operationId: String(input.args['operation']) },
+          body: {},
+        }),
+      )
+      return operationResult(`operation ${wish}`, remote, o, {
+        status: 'ok',
+        exitCode: EXIT.ok,
+        error: null,
+      })
+    },
+  }
+}
 
 export const planCommands: readonly CommandSpec[] = [
   {
@@ -496,12 +530,22 @@ export const planCommands: readonly CommandSpec[] = [
           params: { operationId: String(input.args['operation']) },
         }),
       )
+      // What it waits for is extra: a refused or failed read of it does not fail this one.
+      const blocker =
+        o.waitingFor === null
+          ? undefined
+          : await remote.sdk.call('getOperation', {
+              params: { operationId: o.waitingFor.operationId },
+            })
       // A read reports the state as it is: exit 0 for a successful read of any state.
-      return operationResult('operation show', remote, o, {
+      const shown = operationResult('operation show', remote, o, {
         status: 'ok',
         exitCode: EXIT.ok,
         error: null,
       })
+      return blocker?.ok !== true
+        ? shown
+        : { ...shown, blocks: [...(shown.blocks ?? []), ...waitsForRunBlocks(blocker.value)] }
     },
   },
   {
@@ -559,6 +603,24 @@ export const planCommands: readonly CommandSpec[] = [
       })
     },
   },
+  steerCommand(
+    'pause',
+    'pauseOperation',
+    'Pause a data change that runs in pieces, after the piece at work.',
+    'Finished pieces stay committed. While it is paused no other change of this database starts, and after 24 hours without `operation continue` it is stopped.',
+  ),
+  steerCommand(
+    'continue',
+    'continueOperation',
+    'Continue a paused data change with its next piece.',
+    'It goes on with the plan that was approved; nothing is planned again. On production only a person may do it.',
+  ),
+  steerCommand(
+    'stop',
+    'stopOperation',
+    'Stop a data change that runs in pieces for good, after the piece at work.',
+    'Finished pieces stay committed and the database is free for other changes. `migration resume` plans the rest, `migration resume --give-up` ends it.',
+  ),
   {
     path: ['operation', 'retry-verification'],
     summary: 'Verify again an operation that needs attention after an applied change.',

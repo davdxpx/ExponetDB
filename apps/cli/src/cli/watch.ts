@@ -2,7 +2,7 @@ import type { Operation } from '@exponetdb/sdk'
 import { CliError } from '../errors.ts'
 import { header } from '../output/format.ts'
 import type { CommandResult, SafeError, Status } from '../output/model.ts'
-import { operationBlocks, operationNext } from '../output/views.ts'
+import { operationBlocks, operationNext, runLine } from '../output/views.ts'
 import { EXIT, exitFor } from './exit.ts'
 import type { FlagSpec, Remote, RunContext } from './types.ts'
 
@@ -119,6 +119,7 @@ function progressLine(o: Operation, stale: boolean): string {
     ...(migration === undefined || migration.statementIndex === null
       ? []
       : [`${migration.name} statement ${migration.statementIndex}`]),
+    ...(o.run === undefined ? [] : [runLine(o.run)]),
     ...(o.waitingFor === null ? [] : [`waiting for ${o.waitingFor.operationId}`]),
     ...(stale ? ['(stale: the server did not answer)'] : []),
   ]
