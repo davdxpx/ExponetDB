@@ -27,6 +27,9 @@ NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER
 ProtectSystem=strict
 ReadWritePaths=/etc/postgresql /etc/exponetdb-node -/var/lib/exponetdb-node-engine
+# The agent's own versions and the record of its update (ADR-0042); the switch
+# itself is the guard's, never this unit's.
+ReadWritePaths=-/usr/lib/exponetdb-node -/var/lib/exponetdb-node-update
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

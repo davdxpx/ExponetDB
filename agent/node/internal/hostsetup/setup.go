@@ -77,7 +77,7 @@ func (p *Plan) Done() bool { return p.Record != nil && p.Record.CompletedAt != "
 // NeedsToken reports whether SetToken has to be called.
 func (p *Plan) NeedsToken() bool { return !p.Enrolled }
 
-// Lock keeps two setups apart until the returned function is called.
+// Lock keeps two setups or removals apart until the returned function is called.
 func (h *Host) Lock() (func(), error) {
 	f, err := os.OpenFile(h.path(lockPath), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
@@ -85,7 +85,7 @@ func (h *Host) Lock() (func(), error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
-		return nil, errors.New("another setup of the node agent is running on this server")
+		return nil, errors.New("another setup or removal of the node agent is running on this server")
 	}
 	return func() { _ = f.Close() }, nil
 }
@@ -97,6 +97,9 @@ func (h *Host) Look(ctx context.Context, p agentupdate.Package, names []string) 
 	var err error
 	if plan.Record, err = h.LoadRecord(); err != nil {
 		return nil, err
+	}
+	if plan.Record != nil && plan.Record.Removal != nil {
+		return nil, errors.New("a removal of the agent from this server was interrupted; finish it first, with `remove` in place of `setup`")
 	}
 	if plan.Done() {
 		for _, name := range names {
@@ -132,6 +135,8 @@ func (h *Host) Look(ctx context.Context, p agentupdate.Package, names []string) 
 		if err := h.isNew(); err != nil {
 			return nil, err
 		}
+	} else if err := h.Updater.Repeatable(plan.Manifest.Version); err != nil {
+		return nil, err
 	} else if plan.Enrolled, err = h.enrolledAs(plan.Record); err != nil {
 		return nil, err
 	}
@@ -142,9 +147,14 @@ func (h *Host) Look(ctx context.Context, p agentupdate.Package, names []string) 
 			return nil, fmt.Errorf("%w; only root may be able to write there", err)
 		}
 	}
-	if plan.UserThere, err = h.agentUserThere(ctx, plan.Record); err != nil {
+	u, err := h.agentUser(ctx, plan.Record)
+	if err != nil {
 		return nil, err
 	}
+	if err := u.fits(); err != nil {
+		return nil, err
+	}
+	plan.UserThere = u.there && !u.ours
 	if err := h.choose(ctx, plan, names); err != nil {
 		return nil, err
 	}
@@ -158,38 +168,62 @@ func (h *Host) Look(ctx context.Context, p agentupdate.Package, names []string) 
 	return plan, nil
 }
 
-// agentUserThere reports whether the agent's user exists without a setup's
-// doing, and refuses one a person can sign in as: it will be a superuser of
-// the databases.
-func (h *Host) agentUserThere(ctx context.Context, r *Record) (bool, error) {
+// osUser is the agent's user as it is on this host.
+type osUser struct {
+	User
+	there bool
+	// ours: a setup made it.
+	ours  bool
+	shell string
+}
+
+func (h *Host) agentUser(ctx context.Context, r *Record) (osUser, error) {
 	u, err := h.LookupUser(agentUser)
 	if isUnknownUser(err) {
-		return false, nil
+		return osUser{}, nil
 	} else if err != nil {
-		return false, err
-	}
-	if u.UID == 0 {
-		return false, fmt.Errorf("the user %s is root", agentUser)
+		return osUser{}, err
 	}
 	entry, err := h.Run(ctx, Command{Path: getent, Args: []string{"passwd", agentUser}})
 	if err != nil {
-		return false, err
+		return osUser{}, err
 	}
 	fields := strings.Split(strings.TrimSpace(entry), ":")
 	if len(fields) != 7 {
-		return false, fmt.Errorf("the entry of the user %s cannot be read", agentUser)
-	}
-	if name := path.Base(fields[6]); name != "nologin" && name != "false" {
-		return false, fmt.Errorf("the user %s exists already and has a login shell, but the agent's user becomes a superuser of the databases; "+
-			"take the shell away (`usermod --shell /usr/sbin/nologin %s`) or remove the user", agentUser, agentUser)
-	}
-	if r == nil || !r.User {
-		return true, nil
+		return osUser{}, fmt.Errorf("the entry of the user %s cannot be read", agentUser)
 	}
 	// The setup's own has the recorded id, unless that is not recorded yet, and
 	// still looks as it was made (packaging/sysusers.d). In doubt it is theirs.
-	ours := (r.UID == -1 || r.UID == u.UID) && fields[4] == "ExponetDB node agent" && fields[5] == agentState
-	return !ours, nil
+	ours := r != nil && r.User && (r.UID == -1 || r.UID == u.UID) && u.UID != 0 &&
+		fields[4] == "ExponetDB node agent" && fields[5] == agentState
+	return osUser{User: u, there: true, ours: ours, shell: fields[6]}, nil
+}
+
+// groupThere reports whether a group of the user's name exists. getent ends
+// with 2 when it does not; anything else is no answer.
+func (h *Host) groupThere(ctx context.Context) (bool, error) {
+	_, err := h.Run(ctx, Command{Path: getent, Args: []string{"group", agentUser}})
+	var exit interface{ ExitCode() int }
+	if errors.As(err, &exit) && exit.ExitCode() == 2 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// fits refuses a user a person can sign in as: it will be a superuser of the
+// databases.
+func (u osUser) fits() error {
+	if !u.there {
+		return nil
+	}
+	if u.UID == 0 {
+		return fmt.Errorf("the user %s is root", agentUser)
+	}
+	if name := path.Base(u.shell); name != "nologin" && name != "false" {
+		return fmt.Errorf("the user %s exists already and has a login shell, but the agent's user becomes a superuser of the databases; "+
+			"take the shell away (`usermod --shell /usr/sbin/nologin %s`) or remove the user", agentUser, agentUser)
+	}
+	return nil
 }
 
 // written reads a file a setup writes; ours reports that nobody changed it
@@ -256,8 +290,8 @@ func (h *Host) packaged(m *agentrelease.Manifest, p agentupdate.Package) error {
 	return nil
 }
 
-func checkFile(f agentrelease.File, open func(string) (io.ReadCloser, error)) error {
-	in, err := open(f.Path)
+func checkFile(f agentrelease.File, open func(agentrelease.File) (io.ReadCloser, error)) error {
+	in, err := open(f)
 	if err != nil {
 		return err
 	}
@@ -275,20 +309,26 @@ func checkFile(f agentrelease.File, open func(string) (io.ReadCloser, error)) er
 
 // isNew refuses a host that has an agent, or parts of one, without a record.
 func (h *Host) isNew() error {
+	found, err := h.found()
+	if err != nil || len(found) == 0 {
+		return err
+	}
+	return fmt.Errorf("this server has a node agent already, or parts of one, that this command did not install; nothing was changed. Found: %s. "+
+		"An agent that works is updated, not set up again (node-runbook.md, section 2). `remove` in place of `setup` takes one off", strings.Join(found, ", "))
+}
+
+// found lists what of an agent lies on this host.
+func (h *Host) found() ([]string, error) {
 	var found []string
 	for _, p := range ownPaths() {
 		if there, err := h.exists(p); err != nil {
-			return err
+			return nil, err
 		} else if there {
 			found = append(found, p)
 		}
 	}
-	if len(found) == 0 {
-		return nil
-	}
 	slices.Sort(found)
-	return fmt.Errorf("this server has a node agent already, or parts of one, that this command did not install; nothing was changed. Found: %s. "+
-		"An agent that works is updated, not set up again (node-runbook.md, section 2)", strings.Join(found, ", "))
+	return found, nil
 }
 
 // enrolledAs reports whether the node has its identity, and refuses another's.
@@ -399,9 +439,9 @@ func (h *Host) choose(ctx context.Context, plan *Plan, names []string) error {
 			if err != nil {
 				return refuse(fmt.Errorf("PostgreSQL %s: %s has to be a plain file of at most %d MiB: %w", c.LocalName, file, maxFile>>20, err))
 			}
-			*look.marked = strings.Contains(string(data), look.lines)
+			_, *look.marked = without(data, look.lines)
 		}
-		if c.facts.Role == nil && c.facts.Standbys {
+		if (c.facts.Role == nil || c.leftRole()) && c.facts.Standbys {
 			plan.Notes = append(plan.Notes, c.name()+" has standbys, and the role arrives there, too, without these rules. "+
 				"Put this at the top of pg_hba.conf on each of them and reload it, before you go on: host all,replication "+databaseRole+" all reject")
 		}
@@ -535,6 +575,8 @@ func (p *Plan) Describe() []string {
 		say("In PostgreSQL %s (port %d), without a restart:", c.LocalName, c.Port)
 		if c.facts.Role == nil {
 			say("  the role %s: a superuser that can sign in only on this server, only as the agent's user, without a password", databaseRole)
+		} else if c.leftRole() {
+			say("  the role %s, which a removal left without its right to sign in, gets it back", databaseRole)
 		} else {
 			say("  the role %s is there already and stays as it is", databaseRole)
 		}
@@ -649,6 +691,11 @@ func (h *Host) Apply(ctx context.Context, p *Plan) error {
 }
 
 func (h *Host) install(p *Plan, enable bool) error {
+	// Asked again before anything stops: a person may have taken a while to
+	// say yes, and the agent of an interrupted run can be updated meanwhile.
+	if err := h.Updater.Repeatable(p.Manifest.Version); err != nil {
+		return err
+	}
 	// Units of an interrupted run may be up; a stopped one stays stopped.
 	if err := h.Updater.Units.Stop(); err != nil {
 		return err
@@ -684,6 +731,12 @@ func (h *Host) place(r *Record, file string, data []byte) error {
 func (h *Host) files(ctx context.Context, p *Plan, r *Record) error {
 	// Any run of systemd-sysusers makes the user once its file is there.
 	if _, err := h.LookupUser(agentUser); isUnknownUser(err) {
+		if !r.User {
+			var err error
+			if r.GroupThere, err = h.groupThere(ctx); err != nil {
+				return err
+			}
+		}
 		r.User, r.UID = true, -1
 		if err := h.saveRecord(r); err != nil {
 			return err

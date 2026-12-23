@@ -48,7 +48,7 @@ export interface TargetState {
   readonly extensions: Readonly<Record<string, string>>
   readonly relations: ReadonlyMap<string, RelationSize>
   /** `schema.table.column` with a validated CHECK (column IS NOT NULL) (VC-030). */
-  readonly provenNotNull: ReadonlySet<string>
+  readonly provenNotNull: ReadonlyMap<string, readonly string[]>
   /** What a statement locks beside what it names; null when not read, or too much to read. */
   readonly links: RelationLinks | null
   readonly systemIdentifier: string
@@ -156,7 +156,8 @@ export async function readTargetState(
   })
   const extensions = await installedExtensions(tx)
   const relations = options.sizes === false ? new Map() : await relationSizes(tx)
-  const provenNotNull = options.sizes === false ? new Set<string>() : await provenNotNullColumns(tx)
+  const provenNotNull =
+    options.sizes === false ? new Map<string, string[]>() : await provenNotNullColumns(tx)
   const links = options.sizes === false ? null : await relationLinks(tx)
   return {
     marker: marker.marker,

@@ -95,7 +95,7 @@ func setup(ctx context.Context, o setupOptions, stdin *os.File, d deps) error {
 			o.signature = o.manifest + ".sig"
 		}
 	}
-	host, err := setupHost(d)
+	host, err := setupHost(d, "setup")
 	if err != nil {
 		return err
 	}
@@ -171,7 +171,7 @@ Remove the downloaded package when you like: the installed one is a copy.
 }
 
 // setupHost is this machine.
-func setupHost(d deps) (*hostsetup.Host, error) {
+func setupHost(d deps, operation string) (*hostsetup.Host, error) {
 	u, err := d.update()
 	if err != nil {
 		return nil, err
@@ -182,7 +182,7 @@ func setupHost(d deps) (*hostsetup.Host, error) {
 		Say: func(format string, args ...any) { fmt.Fprintf(d.stdout, format+"\n", args...) },
 	}
 	if d.boundary != nil {
-		h.Step = func(name string) { d.boundary("setup", name) }
+		h.Step = func(name string) { d.boundary(operation, name) }
 	}
 	return h, nil
 }

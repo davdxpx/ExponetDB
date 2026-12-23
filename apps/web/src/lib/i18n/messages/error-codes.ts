@@ -130,6 +130,8 @@ export const errorCodeMessages = {
   'errorCode.MIGRATION_STATEMENT_FORBIDDEN': 'A statement class is not allowed in this context.',
   'errorCode.NODE_ALREADY_ENROLLED':
     'The server already has a node that is not revoked or decommissioned.',
+  'errorCode.NODE_AGENT_UPDATE_NOT_KEPT':
+    'The new agent version did not stay: the host went back to the version that was installed before, or never left it.',
   'errorCode.NODE_CAPABILITY_FAILED':
     'The node did not carry out a step of the operation; the reason names why. This step changed nothing on the host.',
   'errorCode.NODE_CERTIFICATE_REFUSED':
@@ -198,6 +200,9 @@ export const errorCodeMessages = {
   'errorCode.SAMPLE_STALE':
     'The diagnostics are older than the freshness threshold and a live read failed.',
   'errorCode.SCHEMA_FINGERPRINT_MISMATCH': 'The schema fingerprint differs from the expectation.',
+  'errorCode.RESPONSIBILITIES_OPEN':
+    'Somebody who leaves or has left is responsible for service accounts, or set up keys, that would go on without them. Nothing was changed.',
+  'errorCode.RESPONSIBLE_NOT_ELIGIBLE': 'This person cannot take over the service account.',
   'errorCode.SCOPE_NOT_DELEGABLE':
     'A scope cannot be delegated: the identity does not hold its permission, or the client may never receive it.',
   'errorCode.SECRET_KEY_UNAVAILABLE':

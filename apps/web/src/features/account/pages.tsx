@@ -25,6 +25,7 @@ import {
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { heldPermissions, holdsAt } from '../../lib/session/holds-at.ts'
 import { FeedbackLines, useFeedback } from '../sign-in/feedback.tsx'
 import { TimeText } from '../sign-in/time-text.tsx'
 import { AccessSection } from './access-section.tsx'
@@ -210,10 +211,14 @@ const CLIENT = {
  * The tab `/account/activity`: the audit events with the person as the
  * actor, newest first (`GET /audit-events?actor=self`). Reading audit needs
  * `audit.read`: anyone else sees the named not-permitted state, never an
- * empty list.
+ * empty list. Who holds it for some databases only gets their events of those,
+ * and the page says so.
  */
 export function ActivityPage(): ReactNode {
   const { client } = useApi()
+  const me = useMe()
+  // The audit of some databases only: the server lists what the person did on those.
+  const partly = heldPermissions(me).has('audit.read') && !holdsAt(me, 'audit.read', {})
   const query = useInfiniteQuery(activityQuery(client))
   const refused =
     query.data === undefined &&
@@ -223,7 +228,7 @@ export function ActivityPage(): ReactNode {
   return (
     <AccountSection
       title={t('account.activity.heading')}
-      description={t('account.activity.description')}
+      description={t(partly ? 'account.activity.partly' : 'account.activity.description')}
     >
       {refused ? (
         <NotPermittedState
@@ -239,17 +244,21 @@ export function ActivityPage(): ReactNode {
           onRetry={() => void query.refetch()}
           onRefresh={() => void query.refetch()}
           empty={{
-            isEmpty: (value) => value.items.length === 0,
+            isEmpty: (value) => value.items.length === 0 && !value.hasMore,
             content: (
               <p id="no-activity" className="text-sm text-foreground-light">
-                {t('account.activity.none')}
+                {t(partly ? 'account.activity.none.partly' : 'account.activity.none')}
               </p>
             ),
           }}
           ready={(value) => (
             <div className="flex flex-col gap-3">
+              {value.items.length === 0 ? (
+                <p className="m-0 text-sm text-foreground-light">{t('account.activity.noneYet')}</p>
+              ) : null}
               <ul
                 id="activity-list"
+                hidden={value.items.length === 0}
                 className="flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-default bg-surface-100 shadow-xs"
               >
                 {value.items.map((event) => (

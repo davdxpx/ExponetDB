@@ -23,6 +23,8 @@ function worldWithProject(): World {
 /** The sections that have their own screen: they are no placeholder any more. */
 const BUILT_SECTIONS: readonly string[] = [
   'overview',
+  // Its tests are in test/schema/data-page.test.tsx.
+  'data',
   'schema',
   'sql',
   'migrations',
@@ -401,7 +403,7 @@ describe('pages that need the target to be reachable', () => {
     expect(world.apiRequests).toContain('/api/v1/targets/shop%2Fplatform%2Fstaging/health')
   })
 
-  it.each(['sql', 'connections', 'locks'])('gates /%s on health too', async (section) => {
+  it.each(['data', 'sql', 'connections', 'locks'])('gates /%s on health too', async (section) => {
     const world = worldWithProject()
     world.sample('shop/platform/staging', { state: 'unreachable' })
     mountApp(`/t/shop/platform/staging/${section}`, world)

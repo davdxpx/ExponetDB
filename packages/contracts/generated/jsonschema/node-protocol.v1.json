@@ -205,6 +205,185 @@
       ],
       "type": "object"
     },
+    "NodeCapAgentUpdateConfirmArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "manifestDigest": {
+          "description": "The digest of the release's signed manifest.",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "updateId": {
+          "description": "The update: the id of the agent.update.start@1 job that ordered it.",
+          "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "updateId",
+        "manifestDigest"
+      ],
+      "type": "object"
+    },
+    "NodeCapAgentUpdateConfirmResult": {
+      "additionalProperties": false,
+      "description": "The version that stays: the one of the helper that recorded the confirmation.",
+      "properties": {
+        "updateId": {
+          "description": "The update: the id of the agent.update.start@1 job that ordered it.",
+          "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "updateId",
+        "version"
+      ],
+      "type": "object"
+    },
+    "NodeCapAgentUpdateStartArgs": {
+      "additionalProperties": false,
+      "description": "The release to switch to. The node fetches it through its own session and the root helper checks its signature; nothing else can be asked for (ADR-0042 §3).",
+      "properties": {
+        "manifestDigest": {
+          "description": "The digest of the release's signed manifest.",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "manifestDigest"
+      ],
+      "type": "object"
+    },
+    "NodeCapAgentUpdateStartResult": {
+      "additionalProperties": false,
+      "description": "The release is checked and lies on the host, and the guard was started. It does not say that the new version runs.",
+      "properties": {
+        "fromVersion": {
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$",
+          "type": "string"
+        },
+        "toVersion": {
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$",
+          "type": "string"
+        },
+        "updateId": {
+          "description": "The update: the id of the agent.update.start@1 job that ordered it.",
+          "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "updateId",
+        "fromVersion",
+        "toVersion"
+      ],
+      "type": "object"
+    },
+    "NodeCapAgentUpdateStatusArgs": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "NodeCapAgentUpdateStatusResult": {
+      "additionalProperties": false,
+      "properties": {
+        "agentVersion": {
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$",
+          "type": "string"
+        },
+        "helperVersion": {
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$",
+          "type": "string"
+        },
+        "update": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "closed": {
+                  "description": "Nothing is left to do for this update.",
+                  "type": "boolean"
+                },
+                "fromVersion": {
+                  "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$",
+                  "type": "string"
+                },
+                "manifestDigest": {
+                  "description": "The digest of the release's signed manifest.",
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "pattern": "^[a-z_]{1,64}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Why the new version did not stay; null otherwise."
+                },
+                "state": {
+                  "enum": [
+                    "prepared",
+                    "switching",
+                    "watching",
+                    "returning",
+                    "confirmed",
+                    "abandoned",
+                    "returned",
+                    "return_failed"
+                  ],
+                  "type": "string"
+                },
+                "toVersion": {
+                  "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$",
+                  "type": "string"
+                },
+                "updateId": {
+                  "description": "The update: the id of the agent.update.start@1 job that ordered it.",
+                  "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "updateId",
+                "state",
+                "fromVersion",
+                "toVersion",
+                "manifestDigest",
+                "reason",
+                "closed"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last update on this host; null when there never was one."
+        }
+      },
+      "required": [
+        "agentVersion",
+        "helperVersion",
+        "update"
+      ],
+      "type": "object"
+    },
     "NodeCapBackupExpireArgs": {
       "additionalProperties": false,
       "description": "Only on repositories whose host mode is owned.",
@@ -6619,6 +6798,68 @@
       ],
       "type": "object"
     },
+    "NodeJobPackageRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "jobId": {
+          "description": "job_ id (ULID).",
+          "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        "nodeId": {
+          "description": "nod_ id (ULID).",
+          "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "part": {
+          "enum": [
+            "manifest",
+            "signature",
+            "file"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId",
+        "nodeId",
+        "part",
+        "digest",
+        "offset"
+      ],
+      "type": "object"
+    },
+    "NodeJobPackageResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "description": "base64url from the offset: 512 KiB, or what is left. Nothing here is trusted before the root helper checked the signature and every digest.",
+          "maxLength": 699051,
+          "pattern": "^[A-Za-z0-9_-]*$",
+          "type": "string"
+        },
+        "size": {
+          "description": "Bytes of the whole part.",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "size",
+        "data"
+      ],
+      "type": "object"
+    },
     "NodeJobProgressRequest": {
       "additionalProperties": false,
       "description": "Renews the lease; sent at least every 20 s while running.",
@@ -7398,6 +7639,60 @@
       "reloadStep": null,
       "result": {
         "$ref": "#/$defs/NodeCapAgentDiagnosticsResult"
+      },
+      "runSeconds": 300,
+      "sealedFields": [],
+      "settleSeconds": 95
+    },
+    "agent.update.confirm@1": {
+      "args": {
+        "$ref": "#/$defs/NodeCapAgentUpdateConfirmArgs"
+      },
+      "effectStep": "confirm",
+      "kind": "apply",
+      "major": 1,
+      "name": "agent.update.confirm",
+      "path": "helper",
+      "reconcile": "idempotent",
+      "reloadStep": null,
+      "result": {
+        "$ref": "#/$defs/NodeCapAgentUpdateConfirmResult"
+      },
+      "runSeconds": 300,
+      "sealedFields": [],
+      "settleSeconds": 240
+    },
+    "agent.update.start@1": {
+      "args": {
+        "$ref": "#/$defs/NodeCapAgentUpdateStartArgs"
+      },
+      "effectStep": "prepare",
+      "kind": "apply",
+      "major": 1,
+      "name": "agent.update.start",
+      "path": "agent_and_helper",
+      "reconcile": "observable",
+      "reloadStep": null,
+      "result": {
+        "$ref": "#/$defs/NodeCapAgentUpdateStartResult"
+      },
+      "runSeconds": 900,
+      "sealedFields": [],
+      "settleSeconds": 240
+    },
+    "agent.update.status@1": {
+      "args": {
+        "$ref": "#/$defs/NodeCapAgentUpdateStatusArgs"
+      },
+      "effectStep": null,
+      "kind": "read",
+      "major": 1,
+      "name": "agent.update.status",
+      "path": "agent_and_helper",
+      "reconcile": "none",
+      "reloadStep": null,
+      "result": {
+        "$ref": "#/$defs/NodeCapAgentUpdateStatusResult"
       },
       "runSeconds": 300,
       "sealedFields": [],
@@ -8243,6 +8538,7 @@
     "enroll": "/agent/v1/enroll",
     "heartbeat": "/agent/v1/heartbeat",
     "hello": "/agent/v1/hello",
+    "package": "/agent/v1/jobs/{jobId}/package",
     "progress": "/agent/v1/jobs/{jobId}/progress",
     "renew": "/agent/v1/renew",
     "start": "/agent/v1/jobs/{jobId}/start"
@@ -8263,6 +8559,7 @@
     "leaseSeconds": 60,
     "nonceReplayWindowDays": 7,
     "outputExcerptBytes": 32768,
+    "packagePieceBytes": 524288,
     "progressIntervalSecondsMax": 20,
     "requestBytes": 1048576,
     "startDeadlineSeconds": 60,
@@ -8301,6 +8598,12 @@
     },
     "JobEnvelope": {
       "$ref": "#/$defs/NodeJobEnvelope"
+    },
+    "JobPackageRequest": {
+      "$ref": "#/$defs/NodeJobPackageRequest"
+    },
+    "JobPackageResponse": {
+      "$ref": "#/$defs/NodeJobPackageResponse"
     },
     "JobProgressRequest": {
       "$ref": "#/$defs/NodeJobProgressRequest"

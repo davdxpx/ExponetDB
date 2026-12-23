@@ -287,6 +287,9 @@ agent is compromised" from meaning "root":
 | `tls.generate_key` | `postgres.tls.plan@1` | yes | a P-256 key staged root-only for a day (at most 16), its public key and proof of possession |
 | `tls.install` | `postgres.tls.rotate@1` | yes | the staged key (`0600`) and the chain (`0644`), after checking the key, the chain's signatures, validity and the current certificate's fingerprint; both or neither, through the installation record (item 9) |
 | `packages.audit`, `packages.plan_update` | `packages.audit@1`, `packages.plan_update@1` | — | the allowlist only; `dpkg-query` (a half-installed package is an error, never "installed"), `apt-cache policy` (as of the host's last list update) and `apt-get -s` without the lock and without writing apt's caches; a downgrade is refused |
+| `update.start` | `agent.update.start@1` | yes | copies the release the agent downloaded into its own directory of versions: regular files only, no link followed, the signature before anything else, every digest on the root-owned copy; then records the update and starts the guard. Nothing of the new version runs here |
+| `update.status` | `agent.update.status@1` | — | the helper's version and the record of the last update |
+| `update.confirm` | `agent.update.confirm@1` | yes | writes `confirmed`, only from `watching` and only when its own version is the target. While an update is open, or its record cannot be read, every other effect of this table is refused |
 | `trust.update` | `config.update@1` | yes | the key changes of the job applied to the helper's own trust, toward the job's target set |
 | `trust.inspect` | `agent.diagnostics@2` | no | the helper's own job keys (the job is verified against them, so a job a new key signed proves the helper trusts it) |
 
@@ -546,6 +549,13 @@ record, so it is no format of ADR-0042 §6. The root helper gets the job keys
 only when they are the ones the person's token named, as with `trust
 --expect-key`.
 
+`remove` takes off what the record names, and nothing else: each thing is looked
+at again first (the role by the setup's id in its comment, the lines and files
+by their content, the user by its id, comment and home). What was changed, is
+used or was made by somebody else stays and is named. It refuses while
+PostgreSQL, a job or a run still needs the agent
+([node-runbook.md §2.3](../12-operations/node-runbook.md#23-taking-the-agent-off)).
+
 **[PLANNED]** (after Wave 5; no release PKI yet, a residual in the
 [G5 record](../14-roadmap/gates/5.md#9-open-for-the-owner))
 
@@ -556,10 +566,12 @@ only when they are the ones the person's token named, as with `trust
   tool): install package, place `config.json` (§4), run `exponetdb-node
   enroll --token-file -` with the token on standard input. ExponetDB never
   installs its own agent remotely.
-- **Upgrades**: an `agent.update` capability is **not** in V1; upgrades are
-  performed by the package manager under operator control (runbook), because an
-  agent that upgrades itself through its own job channel creates a bootstrap risk
-  (a bad version cannot fix itself). Version compatibility: the control plane
+- **Upgrades**: through ExponetDB
+  ([ADR-0042](../01-architecture/adr/0042-agent-updates-through-exponetdb.md),
+  [`control-plane.md` §9.10](./control-plane.md#910-updating-the-agent-nodeagentupdate))
+  or by the operator (runbook). An agent that replaced itself would create a
+  bootstrap risk (a bad version cannot fix itself); therefore the installed
+  version guards the new one and returns. Version compatibility: the control plane
   supports the current and previous protocol major; the agent refuses to operate
   against an unsupported control plane and reports why.
 - Downgrades: allowed within the same protocol major only while the journal

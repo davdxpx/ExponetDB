@@ -59,8 +59,8 @@ func packageFrom(dir, manifest, signature string) (agentupdate.Package, error) {
 	if err != nil {
 		return agentupdate.Package{}, err
 	}
-	p := agentupdate.Package{Manifest: data, Open: func(path string) (io.ReadCloser, error) {
-		return os.Open(filepath.Join(dir, path))
+	p := agentupdate.Package{Manifest: data, Open: func(f agentrelease.File) (io.ReadCloser, error) {
+		return os.Open(filepath.Join(dir, f.Path))
 	}}
 	if signature != "" {
 		p.Signature, err = fsutil.ReadLimited(signature, agentrelease.MaxSignatureBytes)

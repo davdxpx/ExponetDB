@@ -3648,6 +3648,37 @@
       "wave": "5"
     },
     {
+      "basis": "ADR-0042 §8: node.agent.update takes one node to the agent release of this Control Plane; a stored plan, plan.apply executes it",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "node.agent.update.plan",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "registry.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "registry.manage"
+      },
+      "subject": "node",
+      "tierSemantics": "production",
+      "title": "Plan an update of a node agent",
+      "verification": "none",
+      "wave": "5"
+    },
+    {
       "basis": "enrollment.md §5: node.decommission is a stored plan; plan.apply executes it",
       "class": {
         "class": "read",
@@ -3801,6 +3832,38 @@
       "subject": "server",
       "tierSemantics": "production",
       "title": "Reveal an enrollment token once (re-authentication; the CLI through a step-up)",
+      "verification": "required",
+      "wave": "5"
+    },
+    {
+      "basis": "ADR-0042 §8: the signed agent release of the image, checked by the host; high with re-authentication like the other node changes, an approval on production",
+      "class": {
+        "class": "high",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "consequential",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "node.agent.update",
+      "mechanism": "stored_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "registry.manage"
+      },
+      "reauthWithinSeconds": 300,
+      "reauthentication": true,
+      "scope": {
+        "kind": "fixed",
+        "scope": "registry.manage"
+      },
+      "subject": "node",
+      "tierSemantics": "production",
+      "title": "Update a node agent",
       "verification": "required",
       "wave": "5"
     },
@@ -4924,6 +4987,37 @@
       "tierSemantics": "none",
       "title": "Disable an identity (sessions and links end at once)",
       "verification": "required",
+      "wave": "3A"
+    },
+    {
+      "basis": "resources.md (Access)",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "access.identity.responsibilities.get",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "access.read"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "access.read"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "List the service accounts, keys and grants a person would leave behind",
+      "verification": "none",
       "wave": "3A"
     },
     {
@@ -7397,6 +7491,38 @@
       "subject": "identity",
       "tierSemantics": "none",
       "title": "Create a service account (no role, no credential)",
+      "verification": "required",
+      "wave": "3B"
+    },
+    {
+      "basis": "identity.md §5",
+      "class": {
+        "class": "low",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "consequential",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "service_account.responsible.change",
+      "mechanism": "inline_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "access.manage"
+      },
+      "reauthWithinSeconds": 300,
+      "reauthentication": true,
+      "scope": {
+        "kind": "fixed",
+        "scope": "access.manage"
+      },
+      "subject": "identity",
+      "tierSemantics": "none",
+      "title": "Name another person responsible for a service account",
       "verification": "required",
       "wave": "3B"
     },
@@ -10829,7 +10955,9 @@
               "statement_invalid",
               "no_answer",
               "worker_interrupted",
-              "lease_expired"
+              "lease_expired",
+              "agent_return_failed",
+              "agent_update_open"
             ],
             "type": "string"
           }
@@ -12543,6 +12671,101 @@
       "type": "https://db.exponet.cloud/errors/owner-invariant"
     },
     {
+      "code": "RESPONSIBILITIES_OPEN",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/RESPONSIBILITIES_OPEN",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "credentialIds": {
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "credentials": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "serviceAccountIds": {
+            "items": {
+              "description": "idn_ id (ULID).",
+              "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "serviceAccounts": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "serviceAccounts",
+          "credentials",
+          "serviceAccountIds",
+          "credentialIds"
+        ],
+        "type": "object"
+      },
+      "group": "authentication_and_authorization",
+      "message": "Somebody who leaves or has left is responsible for service accounts, or set up keys, that would go on without them. Nothing was changed.",
+      "retryable": false,
+      "status": 409,
+      "title": "Responsibilities open",
+      "type": "https://db.exponet.cloud/errors/responsibilities-open"
+    },
+    {
+      "code": "RESPONSIBLE_NOT_ELIGIBLE",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/RESPONSIBLE_NOT_ELIGIBLE",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "permissions": {
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "reason": {
+            "enum": [
+              "not_active",
+              "same_person",
+              "missing_permissions"
+            ],
+            "type": "string"
+          },
+          "serviceAccountId": {
+            "description": "idn_ id (ULID).",
+            "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "serviceAccountId",
+          "reason",
+          "permissions"
+        ],
+        "type": "object"
+      },
+      "group": "authentication_and_authorization",
+      "message": "This person cannot take over the service account.",
+      "retryable": false,
+      "status": 409,
+      "title": "Responsible person not eligible",
+      "type": "https://db.exponet.cloud/errors/responsible-not-eligible"
+    },
+    {
       "code": "TARGET_NOT_FOUND",
       "details": null,
       "group": "targets_clusters_nodes",
@@ -12849,7 +13072,10 @@
               "backup_before_timeline_change",
               "nothing_to_purge",
               "cluster_not_external",
-              "node_not_served"
+              "node_not_served",
+              "agent_release_missing",
+              "agent_release_not_newer",
+              "agent_release_incompatible"
             ]
           },
           "window": {
@@ -12947,7 +13173,8 @@
                 "enum": [
                   "capability_unsupported",
                   "capability_disabled",
-                  "capability_replaced"
+                  "capability_replaced",
+                  "agent_update_by_hand"
                 ],
                 "type": "string"
               }
@@ -13125,7 +13352,8 @@
               "proof_invalid",
               "statement_invalid",
               "no_answer",
-              "worker_interrupted"
+              "worker_interrupted",
+              "agent_update_refused"
             ],
             "type": "string"
           }
@@ -13141,6 +13369,44 @@
       "status": 422,
       "title": "Node capability failed",
       "type": "https://db.exponet.cloud/errors/node-capability-failed"
+    },
+    {
+      "code": "NODE_AGENT_UPDATE_NOT_KEPT",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/NODE_AGENT_UPDATE_NOT_KEPT",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "agent_restarts",
+              "guard_not_started",
+              "guard_restarted",
+              "helper_failed",
+              "host_restarted",
+              "link_changed",
+              "not_confirmed_in_time",
+              "not_started_in_time",
+              "record_lost",
+              "run_active",
+              "switch_failed",
+              "watch_restarted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "group": "targets_clusters_nodes",
+      "message": "The new agent version did not stay: the host went back to the version that was installed before, or never left it.",
+      "retryable": false,
+      "status": 409,
+      "title": "Agent update not kept",
+      "type": "https://db.exponet.cloud/errors/node-agent-update-not-kept"
     },
     {
       "code": "HBA_WOULD_LOCK_OUT",

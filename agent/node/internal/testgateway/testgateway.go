@@ -71,6 +71,7 @@ type Gateway struct {
 	completions  map[string]Completion
 	hellos       []protocol.HelloRequest
 	heartbeats   int
+	lastBeat     protocol.HeartbeatRequest
 	starts       []string
 	cancel       map[string]bool
 	refuseStart  map[string]bool
@@ -82,8 +83,11 @@ type Gateway struct {
 	loseAcks     int
 	refuseFor    map[string]bool
 	seenKeys     []string
+	refuseClaims bool
 	renewals     int
 	identity     tls.Certificate
+	// Package answers the pieces of an agent release (ServePackage).
+	pkg func(protocol.JobPackageRequest) ([]byte, int64, *Refused)
 	// claiming: the start times of the claims being answered, by number.
 	claiming  map[int]time.Time
 	nextClaim int
@@ -291,8 +295,11 @@ func (g *Gateway) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if !g.node(w, r) {
 		return
 	}
+	var req protocol.HeartbeatRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
 	g.mu.Lock()
 	g.heartbeats++
+	g.lastBeat = req
 	slow := g.SlowHeartbeat
 	g.mu.Unlock()
 	time.Sleep(slow)
@@ -316,6 +323,13 @@ func (g *Gateway) claim(w http.ResponseWriter, r *http.Request) {
 		delete(g.claiming, n)
 		g.mu.Unlock()
 	}()
+	g.mu.Lock()
+	refused := g.refuseClaims
+	g.mu.Unlock()
+	if refused {
+		g.fail(w, http.StatusForbidden, "NODE_CERTIFICATE_REFUSED", false)
+		return
+	}
 	deadline := time.Now().Add(50 * time.Millisecond)
 	for {
 		g.connMu.Lock()
@@ -381,7 +395,7 @@ func (g *Gateway) job(w http.ResponseWriter, r *http.Request) {
 	// Never hold mu while reading the body or writing the answer: both wait
 	// for the connection's serve loop, which may be waiting for mu itself.
 	var data []byte
-	if action == "complete" {
+	if action == "complete" || action == "package" {
 		data, _ = io.ReadAll(r.Body)
 	}
 	answer := httptest.NewRecorder()
@@ -449,10 +463,37 @@ func (g *Gateway) decide(w http.ResponseWriter, jobID, action string, data []byt
 		}
 		g.answer(w, protocol.JobCompleteResponse{Accepted: !dup, Duplicate: dup})
 		return true
+	case "package":
+		var req protocol.JobPackageRequest
+		if g.pkg == nil || json.Unmarshal(data, &req) != nil || req.JobID != jobID {
+			g.fail(w, 404, "NOT_FOUND", false)
+			return false
+		}
+		piece, size, refused := g.pkg(req)
+		if refused != nil {
+			g.fail(w, refused.Status, refused.Code, refused.Retryable)
+			return false
+		}
+		g.answer(w, protocol.JobPackageResponse{Size: size, Data: nodecrypto.B64U(piece)})
 	default:
 		g.fail(w, 404, "NOT_FOUND", false)
 	}
 	return false
+}
+
+// Refused is an error the gateway answers a request with.
+type Refused struct {
+	Status    int
+	Code      string
+	Retryable bool
+}
+
+// ServePackage makes answer give the pieces of an agent release: the bytes of
+// the piece and the size of the whole part.
+func (g *Gateway) ServePackage(answer func(protocol.JobPackageRequest) ([]byte, int64, *Refused)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pkg = answer
 }
 
 // Enqueue hands out an envelope at the next claim; argsHash is what the
@@ -548,6 +589,13 @@ func (g *Gateway) Heartbeats() int {
 	return g.heartbeats
 }
 
+// LastHeartbeat returns the newest heartbeat.
+func (g *Gateway) LastHeartbeat() protocol.HeartbeatRequest {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.lastBeat
+}
+
 // Starts returns the jobs whose start was acknowledged.
 func (g *Gateway) Starts() []string {
 	g.mu.Lock()
@@ -576,6 +624,14 @@ func (g *Gateway) LoseAcks(n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.loseAcks = n
+}
+
+// RefuseClaims refuses every claim, as the control plane does for a node that
+// is enrolled and not bound yet; hello and heartbeat stay allowed.
+func (g *Gateway) RefuseClaims(refuse bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.refuseClaims = refuse
 }
 
 // RefuseCompletions refuses every completion of jobID for good (a
