@@ -994,14 +994,20 @@ export async function planMigrationApply(
   const major = Math.floor(state.serverVersionNum / 10000) as 16 | 17 | 18
   const nontransactional = order.some((r) => !r.transactional)
   if (nontransactional && order.length > 1) {
+    const nameOf = (r: StoredRevision) => `${r.migrationId} (${r.name})`
     throw new MigrationError('MIGRATION_LINT_BLOCKED', {
-      findings: [
-        {
-          rule: 'nontransactional_not_alone',
-          level: 'error',
-          message: 'A non-transactional bundle is planned alone; plan its dependencies first.',
-        },
-      ],
+      findings: order
+        .filter((r) => !r.transactional)
+        .slice(0, 32)
+        .map((r) => {
+          const others = order.filter((o) => o !== r)
+          const more = others.length > 5 ? ` and ${others.length - 5} more` : ''
+          return {
+            rule: 'nontransactional_not_alone',
+            level: 'error',
+            message: `${nameOf(r)} is not transactional and is planned alone. This plan also has ${others.slice(0, 5).map(nameOf).join(', ')}${more}: plan and apply what it depends on first, the rest after it.`,
+          }
+        }),
     })
   }
 
@@ -1225,6 +1231,7 @@ export async function planMigrationApply(
           lineageDifference: {
             missingHere: [...evidence.lineageDifference.missingHere],
             onlyHere: [...evidence.lineageDifference.onlyHere],
+            openDrift: evidence.lineageDifference.openDrift,
           },
         }),
     dependenciesVerified: dependenciesVerified(

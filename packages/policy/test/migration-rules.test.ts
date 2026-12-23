@@ -746,6 +746,79 @@ describe('lint and lineage messages (maturation F-02, F-12)', () => {
     expect(r?.message).toContain('drift')
   })
 
+  it('says what the drift checks found', async () => {
+    const message = async (openDrift: object | undefined) => {
+      const r = await rule(
+        'prod',
+        {
+          lineage: 'mismatch',
+          lineageDifference: {
+            missingHere: [],
+            onlyHere: [],
+            ...(openDrift === undefined ? {} : { openDrift: openDrift as never }),
+          },
+        },
+        'migration.fingerprint-lineage',
+      )
+      return `${r?.message} ${r?.remediation}`
+    }
+    const named = await message({ here: 3, objects: ['table public.a', 'index b'], evidence: 2 })
+    expect(named).toContain(
+      'At its last drift check production had 3 open drift findings: table public.a, index b and 1 more. The evidence target had 2 open drift findings at its last check.',
+    )
+    const none = { here: 0, objects: [], evidence: 0 }
+    // Nothing known, a plan made before, and a malformed count read the same.
+    for (const d of [none, undefined, { here: 'x' }]) {
+      expect(await message(d)).toContain('(drift). Run a drift check on both targets')
+    }
+  })
+
+  it('keeps the message readable however long the lists are', async () => {
+    const id = (n: number) => `legacy:${String(n).padStart(193, 'x')}`
+    const lists = [0, 1, 8, 32].map((n) => Array.from({ length: n }, (_, i) => id(i)))
+    const ulids = Array.from({ length: 32 }, (_, i) => `01JB2Z6G8M4Q7R9T1V3W5X${1000 + i}`)
+    const objects = Array.from({ length: 5 }, (_, i) => `table ${String(i).repeat(124)}`)
+    for (const missingHere of [...lists, ulids]) {
+      for (const onlyHere of [...lists, ulids]) {
+        for (const openDrift of [
+          { here: 0, objects: [], evidence: 0 },
+          { here: 123_456, objects, evidence: 123_456 },
+        ]) {
+          const r = await rule(
+            'prod',
+            { lineage: 'mismatch', lineageDifference: { missingHere, onlyHere, openDrift } },
+            'migration.fingerprint-lineage',
+          )
+          expect(r?.result).toBe('fail')
+          expect(r?.message).toMatch(/^Production and the evidence target diverged/)
+          if (missingHere.length > 0) expect(r?.message).toContain(`: ${missingHere[0]}`)
+          if (openDrift.here > 0) expect(r?.message).toContain(objects[0])
+        }
+      }
+    }
+  })
+
+  it('counts what it leaves out, and does not claim to know all of a full list', async () => {
+    const said = async (n: number, name = (i: number) => `01JB2Z6G8M4Q7R9T1V3W5X${1000 + i}`) =>
+      (
+        await rule(
+          'prod',
+          {
+            lineage: 'mismatch',
+            lineageDifference: {
+              missingHere: Array.from({ length: n }, (_, i) => name(i)),
+              onlyHere: [],
+            },
+          },
+          'migration.fingerprint-lineage',
+        )
+      )?.message
+    expect(await said(31)).toMatch(/X1021 and 9 more\.$/)
+    expect(await said(32)).toMatch(/X1021 and at least 10 more\.$/)
+    expect(await said(32, (i) => `legacy:${i}`)).toMatch(/legacy:31, possibly more\.$/)
+    expect(await said(2)).toMatch(/X1000, 01JB2Z6G8M4Q7R9T1V3W5X1001\.$/)
+  })
+
   it('treats a malformed lineage difference as unreadable facts', async () => {
     const d = await decide('prod', {
       lineage: 'mismatch',

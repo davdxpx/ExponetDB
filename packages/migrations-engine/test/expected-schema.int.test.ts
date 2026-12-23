@@ -9,6 +9,8 @@ import {
   RegistrationSnapshotStore,
   runDriftCheck,
 } from '@exponetdb/diagnostics'
+import type { JsonObject } from '@exponetdb/kernel'
+import type { PlanRecord } from '@exponetdb/operations'
 import type { Connector } from '@exponetdb/registry'
 import { runAsSuperuser, serverFor, superuserClient } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -1179,4 +1181,46 @@ describe('a target that collected thousands of findings', () => {
     expect(await open(t)).toBe(0)
     expect(took).toBeLessThan(60_000)
   }, 240_000)
+})
+
+describe('a production plan after a change by hand', () => {
+  const rule = (plan: PlanRecord) =>
+    (plan.body['policy'] as { rules: { id: string; message: string }[] }).rules.find(
+      (r) => r.id === 'migration.fingerprint-lineage',
+    )?.message
+
+  it('names the changed objects of production, and how many the evidence target has', async () => {
+    const staging = await w.registerTarget('exp-l-stg', 'nonprod')
+    const production = await w.registerTarget('exp-l-prd', 'prod', 'exp-l-stg')
+    const id = await apply(staging, 'l_one')
+    const plan = () => w.plan(production, { migrationIds: [id] })
+    await check(production)
+
+    // Known to nobody yet: the plan says how to find out.
+    await byHand(production, 'CREATE TABLE public.extra (id int)')
+    const unknown = await plan()
+    expect(rule(unknown)).toMatch(/something changed outside of migrations \(drift\)\.$/)
+
+    await check(production)
+    const known = await plan()
+    expect(rule(known)).toContain(
+      'production had 2 open drift findings: table public.extra, column public.extra.id.',
+    )
+    expect(rule(known)).not.toContain('The evidence target had')
+    expect(
+      (known.body['content'] as { facts: JsonObject }).facts['lineageDifference'],
+    ).toMatchObject({
+      openDrift: {
+        here: 2,
+        objects: ['table public.extra', 'column public.extra.id'],
+        evidence: 0,
+      },
+    })
+
+    await byHand(staging, 'CREATE TABLE public.secret_try (id int)')
+    await check(staging)
+    const both = rule(await plan())
+    expect(both).toContain('The evidence target had 2 open drift findings at its last check.')
+    expect(both).not.toContain('secret_try')
+  })
 })
