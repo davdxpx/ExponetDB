@@ -1,6 +1,7 @@
 package hostsetup
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,6 +46,8 @@ type Cluster struct {
 	Unfit string
 	// facts is what the running server says.
 	facts facts
+	// hbaMarked and identMarked: the lines of a setup are in the files.
+	hbaMarked, identMarked bool
 }
 
 // facts are read from the server itself, never guessed from file names.
@@ -73,6 +76,8 @@ type facts struct {
 	// OtherMappings are other users in the agent's map.
 	HostRules     int `json:"hostRules"`
 	OtherMappings int `json:"otherMappings"`
+	// Standbys: a copy of this server gets its roles, but not its files.
+	Standbys bool `json:"standbys"`
 }
 
 const factsQuery = `SELECT pg_catalog.json_build_object(
@@ -97,6 +102,8 @@ const factsQuery = `SELECT pg_catalog.json_build_object(
                    OR rule_number = 2 AND type = 'host' AND address = 'all' AND auth_method = 'reject')),
   'identMapped', EXISTS (SELECT FROM pg_catalog.pg_ident_file_mappings
                  WHERE map_name = 'exponetdb' AND sys_name = 'exponetdb-node' AND pg_username = 'exponetdb_node'),
+  'standbys', EXISTS (SELECT FROM pg_catalog.pg_stat_replication)
+           OR EXISTS (SELECT FROM pg_catalog.pg_replication_slots WHERE slot_type = 'physical'),
   'hostRules', (SELECT count(*) FROM pg_catalog.pg_hba_file_rules
                 WHERE type LIKE 'host%' AND auth_method <> 'reject' AND 'exponetdb_node' = ANY (user_name)),
   'otherMappings', (SELECT count(*) FROM pg_catalog.pg_ident_file_mappings
@@ -278,8 +285,12 @@ func (h *Host) addLines(file, lines, copyName string) (undo func() error, err er
 		return nil, err
 	}
 	defer kept.Close()
-	if err := kept.Install(copyName, before, fsafe.Owner{UID: h.OwnerUID, GID: h.ownerGID(), Mode: 0o600}); err != nil {
-		return nil, err
+	// The copy is the file without a setup's lines; a second block never
+	// replaces it.
+	if !bytes.Contains(before, []byte(lines)) {
+		if err := kept.Install(copyName, before, fsafe.Owner{UID: h.OwnerUID, GID: h.ownerGID(), Mode: 0o600}); err != nil {
+			return nil, err
+		}
 	}
 	owner := fsafe.Owner{UID: st.UID, GID: st.GID, Mode: st.Mode}
 	if err := dir.RemoveTemporaries(name); err != nil {
@@ -365,6 +376,12 @@ func (h *Host) letIn(ctx context.Context, c *Cluster, r *Record) error {
 	if !c.facts.HbaFirst || !c.facts.IdentMapped {
 		return back(fmt.Errorf("PostgreSQL %s does not see the agent's lines at the top of its access files", c.LocalName))
 	}
+	// The role comes last: before the rules are in use, a rule further down
+	// could let anybody in as it.
+	h.step("reload-" + c.LocalName)
+	if err := h.reload(ctx, c); err != nil {
+		return err
+	}
 	if c.facts.Role == nil {
 		if err := mark(&mine.Role); err != nil {
 			return err
@@ -376,11 +393,34 @@ func (h *Host) letIn(ctx context.Context, c *Cluster, r *Record) error {
 			return fmt.Errorf("PostgreSQL %s: the role %s could not be created: %w", c.LocalName, databaseRole, err)
 		}
 	}
-	h.step("reload-" + c.LocalName)
+	return h.signIn(ctx, c)
+}
+
+// reload makes PostgreSQL use its files and waits until it does. A reload is
+// only a signal. The server's first process handles it as one step, settings
+// and access files, and every new connection starts as its copy: one that
+// knows a later load time has the new access rules.
+func (h *Host) reload(ctx context.Context, c *Cluster) error {
+	const loaded = "SELECT pg_catalog.pg_conf_load_time()"
+	before, err := h.asOwner(ctx, c, loaded)
+	if err != nil {
+		return err
+	}
 	if _, err := h.asOwner(ctx, c, "SELECT pg_catalog.pg_reload_conf()"); err != nil {
 		return err
 	}
-	return h.signIn(ctx, c)
+	for try := 0; ; try++ {
+		now, err := h.asOwner(ctx, c, loaded)
+		if err == nil && now != before {
+			return nil
+		}
+		if try == 10 {
+			return errors.Join(fmt.Errorf("%s did not load its settings again; the end of its log says why (an error in postgresql.conf does this)", c.name()), err)
+		}
+		if err := pause(ctx, second); err != nil {
+			return err
+		}
+	}
 }
 
 func (c *Cluster) name() string { return "PostgreSQL " + c.LocalName }
@@ -391,7 +431,6 @@ func (h *Host) signIn(ctx context.Context, c *Cluster) error {
 	if err != nil {
 		return err
 	}
-	// A reload is only a signal; the server follows it within moments.
 	for try := 0; ; try++ {
 		out, err := h.psql(ctx, c, agent, databaseRole, "SELECT pg_catalog.current_setting('is_superuser')")
 		if err == nil && out == "on" {

@@ -376,14 +376,28 @@ func TestAUserThatExistsAlready(t *testing.T) {
 	h.LookupUser = func(string) (User, error) { return User{UID: 900, GID: 900}, nil }
 	for shell, fine := range map[string]bool{"/usr/sbin/nologin": true, "/bin/false": true, "/bin/bash": false, "": false} {
 		h.Run = func(context.Context, Command) (string, error) {
-			return "exponetdb-node:x:900:900::/home/x:" + shell + "\n", nil
+			return "exponetdb-node:x:900:900:ExponetDB node agent:/var/lib/exponetdb-node:" + shell + "\n", nil
 		}
 		if there, err := h.agentUserThere(context.Background(), nil); there != fine || (err == nil) != fine {
 			t.Errorf("%q: %v %v", shell, there, err)
 		}
 	}
-	if there, err := h.agentUserThere(context.Background(), &Record{User: true}); there || err != nil {
-		t.Errorf("the setup's own user: %v %v", there, err)
+	entry := "exponetdb-node:x:900:900:ExponetDB node agent:/var/lib/exponetdb-node:/usr/sbin/nologin\n"
+	h.Run = func(context.Context, Command) (string, error) { return entry, nil }
+	for name, c := range map[string]struct {
+		uid    int
+		entry  string
+		theirs bool
+	}{
+		"the setup's own":                    {900, entry, false},
+		"another one since":                  {901, entry, true},
+		"cut off before its id was recorded": {-1, entry, false},
+		"somebody else's then":               {-1, strings.Replace(entry, "/var/lib", "/home", 1), true},
+	} {
+		entry = c.entry
+		if there, err := h.agentUserThere(context.Background(), &Record{User: true, UID: c.uid}); there != c.theirs || err != nil {
+			t.Errorf("%s: %v %v", name, there, err)
+		}
 	}
 }
 

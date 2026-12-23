@@ -99,6 +99,11 @@ func (h *Host) Look(ctx context.Context, p agentupdate.Package, names []string) 
 		return nil, err
 	}
 	if plan.Done() {
+		for _, name := range names {
+			if plan.Record.cluster(name) == nil {
+				return nil, fmt.Errorf("this server was set up already, without PostgreSQL %s; nothing was changed. A cluster is added by hand (node-runbook.md, section 2.2, steps 2 and 3)", name)
+			}
+		}
 		return plan, nil
 	}
 	if there, err := h.exists("/run/systemd/system"); err != nil {
@@ -130,6 +135,13 @@ func (h *Host) Look(ctx context.Context, p agentupdate.Package, names []string) 
 	} else if plan.Enrolled, err = h.enrolledAs(plan.Record); err != nil {
 		return nil, err
 	}
+	if there, err := h.exists(configDirectory); err != nil {
+		return nil, err
+	} else if there {
+		if err := fsutil.CheckParent(h.path(configPath), h.OwnerUID); err != nil {
+			return nil, fmt.Errorf("%w; only root may be able to write there", err)
+		}
+	}
 	if plan.UserThere, err = h.agentUserThere(ctx, plan.Record); err != nil {
 		return nil, err
 	}
@@ -151,7 +163,7 @@ func (h *Host) Look(ctx context.Context, p agentupdate.Package, names []string) 
 // the databases.
 func (h *Host) agentUserThere(ctx context.Context, r *Record) (bool, error) {
 	u, err := h.LookupUser(agentUser)
-	if isUnknownUser(err) || err == nil && r != nil && r.User {
+	if isUnknownUser(err) {
 		return false, nil
 	} else if err != nil {
 		return false, err
@@ -163,12 +175,23 @@ func (h *Host) agentUserThere(ctx context.Context, r *Record) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	shell := entry[strings.LastIndex(entry, ":")+1:]
-	if name := path.Base(strings.TrimSpace(shell)); name != "nologin" && name != "false" {
+	fields := strings.Split(strings.TrimSpace(entry), ":")
+	if len(fields) != 7 {
+		return false, fmt.Errorf("the entry of the user %s cannot be read", agentUser)
+	}
+	if name := path.Base(fields[6]); name != "nologin" && name != "false" {
 		return false, fmt.Errorf("the user %s exists already and has a login shell, but the agent's user becomes a superuser of the databases; "+
 			"take the shell away (`usermod --shell /usr/sbin/nologin %s`) or remove the user", agentUser, agentUser)
 	}
-	return true, nil
+	if r == nil || !r.User {
+		return true, nil
+	}
+	if r.UID == -1 {
+		// Interrupted between the record and the user's id: it is the setup's
+		// when it looks like it (packaging/sysusers.d).
+		return fields[4] != "ExponetDB node agent" || fields[5] != agentState, nil
+	}
+	return r.UID != u.UID, nil
 }
 
 // written reads a file a setup writes; ours reports that nobody changed it
@@ -357,17 +380,32 @@ func (h *Host) choose(ctx context.Context, plan *Plan, names []string) error {
 		} else if agentThere && owner.UID == agent.UID {
 			return fmt.Errorf("the user %s owns PostgreSQL %s; the agent must not", agentUser, c.LocalName)
 		}
+		refuse := func(err error) error {
+			if mine != nil || len(names) > 0 || len(all) < 2 {
+				return err
+			}
+			return fmt.Errorf("%w. To leave this cluster out, name the others with --cluster", err)
+		}
 		if err := h.readFacts(ctx, &c); err != nil {
-			return h.orLeaveOut(err, names, all)
+			return refuse(err)
 		}
 		if err := c.fits(mine); err != nil {
-			return h.orLeaveOut(err, names, all)
+			return refuse(err)
 		}
 		// A link in the place of one of them would only be found halfway.
-		for _, file := range []string{c.facts.Hba, c.facts.Ident} {
-			if _, _, err := h.readFile(file); err != nil {
-				return fmt.Errorf("PostgreSQL %s: %s has to be a plain file of at most %d MiB: %w", c.LocalName, file, maxFile>>20, err)
+		for file, look := range map[string]struct {
+			lines  string
+			marked *bool
+		}{c.facts.Hba: {hbaLines, &c.hbaMarked}, c.facts.Ident: {identLines, &c.identMarked}} {
+			data, _, err := h.readFile(file)
+			if err != nil {
+				return refuse(fmt.Errorf("PostgreSQL %s: %s has to be a plain file of at most %d MiB: %w", c.LocalName, file, maxFile>>20, err))
 			}
+			*look.marked = strings.Contains(string(data), look.lines)
+		}
+		if c.facts.Role == nil && c.facts.Standbys {
+			plan.Notes = append(plan.Notes, c.name()+" has standbys, and the role arrives there, too, without these rules. "+
+				"Put this at the top of pg_hba.conf on each of them and reload it, before you go on: host all,replication "+databaseRole+" all reject")
 		}
 		if c.instance().TLSCertificateFile == "" {
 			plan.Notes = append(plan.Notes, c.name()+" uses a certificate outside its own directory, so ExponetDB will not renew it. "+
@@ -389,14 +427,6 @@ func (h *Host) choose(ctx context.Context, plan *Plan, names []string) error {
 		return fmt.Errorf("no running PostgreSQL cluster that the agent can look after was found on this server%s; pg_lsclusters lists them", why)
 	}
 	return nil
-}
-
-// orLeaveOut names the way around a cluster that does not fit.
-func (h *Host) orLeaveOut(err error, names []string, all []Cluster) error {
-	if len(names) > 0 || len(all) < 2 {
-		return err
-	}
-	return fmt.Errorf("%w. To leave this cluster out, name the others with --cluster", err)
 }
 
 // configuration is the operator configuration this setup writes.
@@ -427,13 +457,36 @@ func (h *Host) SetToken(ctx context.Context, p *Plan, text string) error {
 		return errors.New("the token has expired; create a new one: exponetdb node enrollment create " + token.ServerID + " --token-file <new file>")
 	}
 	if r := p.Record; r != nil && (token.InstallationID != r.Node.InstallationID || token.ServerID != r.Node.ServerID) {
-		return fmt.Errorf("the token is for another server (%s) than the interrupted setup (%s)", token.ServerID, r.Node.ServerID)
+		// Nothing is enrolled yet, so a wrong token can still be corrected,
+		// unless the first one is being redeemed this moment.
+		if busy, err := h.enrolling(); err != nil {
+			return err
+		} else if busy {
+			return fmt.Errorf("the interrupted setup is still enrolling this server as %s; wait until that ended (`pgrep -a exponetdb-node`)", r.Node.ServerID)
+		}
+		p.Notes = append(p.Notes, fmt.Sprintf("The interrupted setup was for the server %s; this token is for %s.", r.Node.ServerID, token.ServerID))
 	}
 	if err := h.Reach(ctx, token.Gateway); err != nil {
 		return fmt.Errorf("this server does not reach ExponetDB at %s: %w; nothing was changed", token.Gateway, err)
 	}
 	p.token, p.decoded = text, token
 	return nil
+}
+
+// enrolling reports whether an agent holds its state directory.
+func (h *Host) enrolling() (bool, error) {
+	f, err := os.OpenFile(h.path(agentState+"/lock"), os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return true, nil
+	}
+	return false, err
 }
 
 // Describe says in plain words what Apply will change.
@@ -510,11 +563,19 @@ func (h *Host) begin(p *Plan) (*Record, error) {
 	var clusters []RecordCluster
 	for i := range p.Clusters {
 		c := &p.Clusters[i]
-		if mine := r.cluster(c.LocalName); mine != nil {
-			clusters = append(clusters, *mine)
-		} else {
-			clusters = append(clusters, RecordCluster{LocalName: c.LocalName, HbaFile: c.facts.Hba, IdentFile: c.facts.Ident})
+		mine := RecordCluster{LocalName: c.LocalName, HbaFile: c.facts.Hba, IdentFile: c.facts.Ident}
+		if known := r.cluster(c.LocalName); known != nil {
+			mine = *known
 		}
+		// A cluster that was renamed since brings along what it was given.
+		mine.HbaLine = mine.HbaLine || c.hbaMarked
+		mine.IdentLine = mine.IdentLine || c.identMarked
+		mine.Role = mine.Role || c.facts.Role != nil && c.facts.Role.Comment == roleComment(r.ID)
+		clusters = append(clusters, mine)
+	}
+	if p.UserThere {
+		// Not the one an interrupted run made, if it made one.
+		r.User, r.UID = false, -1
 	}
 	r.Clusters = clusters
 	r.Version = p.Manifest.Version
@@ -616,7 +677,7 @@ func (h *Host) files(ctx context.Context, p *Plan, r *Record) error {
 		}
 	}
 	if _, err := h.LookupUser(agentUser); isUnknownUser(err) {
-		r.User = true
+		r.User, r.UID = true, -1
 		if err := h.saveRecord(r); err != nil {
 			return err
 		}

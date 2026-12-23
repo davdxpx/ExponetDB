@@ -42,7 +42,7 @@ and object grants.
 | `exponetdb_migrator` | yes | membership in the project's execution role(s) `WITH INHERIT FALSE, SET TRUE` (PostgreSQL 16+), `CONNECT`, `INSERT`/limited `UPDATE` on `exponetdb` ledger tables | migrations (`SET LOCAL ROLE <execution role>` inside the migration transaction) | own application objects itself; be a superuser; create roles |
 | `exponetdb_agent` | no | `BYPASSRLS`; member of no role; `SELECT` on the single columns a project's migrations grant it. The reader is a member `WITH INHERIT FALSE, SET TRUE` | agent reads under `data.read` mode `agents_restricted` (`SET LOCAL`, ADR-0028) | hold a table-wide grant or any membership (the read is refused) |
 | `exponetdb_ledger_owner` | no | owns schema `exponetdb` | nothing logs in | |
-| `exponetdb_node` | local socket only (`peer`, mapped from OS user `exponetdb-node`) | superuser | node agent capabilities on its own host | network login (no `pg_hba` network line exists for it) |
+| `exponetdb_node` | local socket only (`peer`, mapped from OS user `exponetdb-node`) | superuser | node agent capabilities on its own host | network login (the only `pg_hba` network line for it is a `reject`) |
 
 Notes:
 
@@ -561,7 +561,9 @@ roles:
   `pg_hba` change keeps ExponetDB's roles reachable from the addresses in
   `EXPONETDB_EGRESS_ADDRESSES` (**[DECIDED]** Wave 5 Phase 5 review,
   [control-plane.md §9.6](../07-node-agent/control-plane.md#96-verification-by-kind));
-- `exponetdb_node` only via `local … peer map=exponetdb`.
+- `exponetdb_node` only via `local … peer map=exponetdb`, followed by
+  `host all,replication exponetdb_node all reject`: it has no password, and a
+  later rule for everybody must not reach it.
 
 **[OBSERVED]** (owner's Wave 9 order §6, 2026-10-21; measured by the owner)
 Containers on `app-01` reach `db-01` SNAT'ed from the host's private

@@ -66,9 +66,9 @@ reached ExponetDB. It needs a release that brings the command (after 0.9.0).
 | `--from <directory>`, `--manifest <file>`, `--signature <file>` | where the unpacked release, its manifest and its signature lie, when not as in step 2 |
 
 What it does to PostgreSQL, without a restart: two rules at the top of
-`pg_hba.conf`, one line at the top of `pg_ident.conf`, the role
-`exponetdb_node`, and a reload. The first rule lets the role in locally, for the
-agent's user only; the second turns it away over the network, whatever the
+`pg_hba.conf`, one line at the top of `pg_ident.conf`, a reload, and then the
+role `exponetdb_node`. The first rule lets the role in locally, for the agent's
+user only; the second turns it away over the network, whatever the
 rules below say. Both files are copied to
 `/var/lib/exponetdb-node-setup/` first, PostgreSQL checks them
 (`pg_hba_file_rules`, `pg_ident_file_mappings`) before they are used, and they
@@ -93,6 +93,11 @@ not have the role from its primary yet. It also refuses a damaged package, and a
 user `exponetdb-node` that exists already and has a login shell. A cluster older
 than PostgreSQL 16, or with a name the agent does not support, is left out and
 named; it is refused only when you ask for it with `--cluster`.
+
+**A standby gets the role** from its primary, but not the rules. When a cluster
+has standbys, the plan says so: put
+`host all,replication exponetdb_node all reject` at the top of their
+`pg_hba.conf` and reload it before you type `yes`.
 
 It does not bind backup repositories
 ([`packaging/README.md`](../../agent/node/packaging/README.md)), and a cluster
@@ -170,21 +175,28 @@ As root on the host:
    over the links: that breaks them. **[PLANNED]** ExponetDB does not order updates
    yet; until it does, the layout changes nothing else.
 
-2. PostgreSQL, for each cluster the agent manages (as `postgres`):
+2. PostgreSQL, for each cluster the agent manages. The rules come first and
+   the role last: it is a superuser without a password, and before the rules
+   are in use another rule could let anybody in as it. At the top of
+   `/etc/postgresql/<major>/<cluster>/pg_hba.conf`:
 
-   ```sql
-   CREATE ROLE exponetdb_node SUPERUSER LOGIN;   -- local socket only, see pg_hba below
+   ```text
+   local all,replication exponetdb_node peer map=exponetdb
+   host all,replication exponetdb_node all reject
    ```
 
-   In `/etc/postgresql/<major>/<cluster>/pg_ident.conf`:
-   `exponetdb exponetdb-node exponetdb_node`; as the **first** line of
-   `pg_hba.conf`: `local all exponetdb_node peer map=exponetdb`. As the
-   second line `host all,replication exponetdb_node all reject`: the role has no
-   password, and a rule below that trusts everybody would let it in. No other
-   `host` rule may name `exponetdb_node`. Keep `include_dir = 'conf.d'` in
+   No other `host` rule may name `exponetdb_node`. In `pg_ident.conf`:
+   `exponetdb exponetdb-node exponetdb_node`. Keep `include_dir = 'conf.d'` in
    `postgresql.conf` (the Debian default): it is the managed include of
    OD-20, and configuration changes are refused without it. Reload
-   PostgreSQL.
+   PostgreSQL, then create the role (as `postgres`):
+
+   ```sql
+   CREATE ROLE exponetdb_node SUPERUSER LOGIN;
+   ```
+
+   A standby gets the role from its primary, but not the rules: put them there
+   before the role exists.
 
 3. The operator configuration `/etc/exponetdb-node/config.json`, owned by
    root, mode `0644` (the agent refuses a configuration anyone else can

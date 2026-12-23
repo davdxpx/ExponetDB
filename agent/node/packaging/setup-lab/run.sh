@@ -10,9 +10,9 @@
 #        this script is built. LAB_PARALLEL (4) scenarios run at a time.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-steps=(record install files user configuration postgres ident-16/main hba-16/main role-16/main reload-16/main
+steps=(record install files user configuration postgres ident-16/main hba-16/main reload-16/main role-16/main
   enroll enrolled trust enable start complete)
-all=(fresh check terminal refusals broken-file changed enrolling clusters)
+all=(fresh check terminal refusals broken-file early renamed changed enrolling clusters)
 for step in "${steps[@]}"; do all+=("cut-$step"); done
 
 if [ "${1:-}" != --one ]; then
@@ -125,7 +125,7 @@ case "$scenario" in
     if setup --yes --token-file /root/token; then fail "a server without a connection is called fine"; fi
     says "the agent runs, but has no connection to ExponetDB"
     # Nothing says any more what became of the connection: it is not called broken.
-    on systemctl stop exponetdb-node-helper.service
+    on systemctl stop exponetdb-node-helper.service 2> /dev/null
     on sh -c 'journalctl --rotate && journalctl --vacuum-time=1s' > /dev/null 2>&1; on systemctl kill -s STOP exponetdb-node.service
     on sh -c 'sleep 2; journalctl --rotate && journalctl --vacuum-time=1s' > /dev/null 2>&1
     setup --yes --token-file /root/token || fail "a server whose log is gone is called broken"
@@ -170,6 +170,8 @@ case "$scenario" in
     refuses "is not the file the manifest names" --from "/opt/bad/exponetdb-node-$version-linux-amd64"
     on sh -c "mv $f/pg_hba.conf $f/real && ln -s real $f/pg_hba.conf"; before="$(picture)"
     refuses "has to be a plain file"; on mv "$f/real" "$f/pg_hba.conf"
+    on install -d -m 0775 /etc/exponetdb-node; before="$(picture)"
+    refuses "is writable by group or others"; on rmdir /etc/exponetdb-node
     on useradd -m -s /bin/bash exponetdb-node; before="$(picture)"
     refuses "has a login shell"; on userdel -r exponetdb-node 2> /dev/null
     with_token || fail "the setup after a changed package"
@@ -193,6 +195,47 @@ case "$scenario" in
     [ "$(sql "SELECT count(*) FROM pg_roles WHERE rolname = 'exponetdb_node'")" == 0 ] || fail "a role without its rule"
     on cp -a /root/kept "$f/pg_hba.conf"
     with_token || fail "the setup after the repair"
+    works ;;
+  early)
+    # The role never exists while the old rules are in use.
+    on sh -c "printf '%s\n' 'local all postgres peer' 'host all all 127.0.0.1/32 trust' > /etc/postgresql/16/main/pg_hba.conf"
+    sql 'SELECT pg_reload_conf()' > /dev/null
+    hba="$(on cat /etc/postgresql/16/main/pg_hba.conf | sha256sum)"
+    on sh -c 'while [ ! -e /run/enough ]; do psql -h 127.0.0.1 -U exponetdb_node -d postgres -XAtqc "SELECT 1"; done > /run/got-in 2> /run/kept-out' &
+    for step in reload role enroll; do
+      on sh -c "echo 'setup $step$([ $step = enroll ] || echo -16/main) crash' > /run/lab-fault"
+      if with_token; then fail "it did not stop"; fi
+      sleep 1
+    done
+    on touch /run/enough; wait
+    [ -z "$(on cat /run/got-in)" ] || fail "the role got in over the network"
+    for words in 'does not exist' 'pg_hba.conf rejects'; do on grep -q "$words" /run/kept-out || fail "nothing tried: $words"; done
+    # A person makes a user of that name, and corrects the server.
+    on userdel exponetdb-node
+    on useradd -m -s /bin/bash exponetdb-node
+    if with_token; then fail "a user with a login shell"; fi
+    says "has a login shell"
+    on usermod -s /usr/sbin/nologin exponetdb-node
+    on chown -R exponetdb-node: /var/lib/exponetdb-node
+    on sed -i 's/"serverId": "srv_./"serverId": "srv_7/' /var/lib/exponetdb-node-setup/record.json
+    # The cluster gets another name and its rules are no longer the first.
+    kept="$(on sha256sum < <(on cat /var/lib/exponetdb-node-setup/16-main-pg_hba.conf))"
+    on sed -i '1i local all postgres peer' /etc/postgresql/16/main/pg_hba.conf
+    with_token || fail "the last run"
+    says "The interrupted setup was for the server srv_7"
+    says "the user exponetdb-node is there already"
+    on grep -q '"user": false' /var/lib/exponetdb-node-setup/record.json || fail "a person's user is called the setup's"
+    [ "$(on sha256sum < <(on cat /var/lib/exponetdb-node-setup/16-main-pg_hba.conf))" == "$kept" ] || fail "the first copy is gone"
+    if setup --yes --token-file /root/token --cluster 17/main; then fail "a cluster it does not look after"; fi
+    says "without PostgreSQL 17/main" ;;
+  renamed)
+    on pg_createcluster 16 two --start > /dev/null
+    on sh -c 'echo "setup enroll crash" > /run/lab-fault'
+    if with_token; then fail "it did not stop"; fi
+    on pg_renamecluster 16 two prod > /dev/null
+    with_token --cluster 16/prod || fail "the second run"
+    says "16/two, which the interrupted setup had begun with, is gone"
+    [ "$(on grep -c '"\(role\|hbaLine\|identLine\)": true' /var/lib/exponetdb-node-setup/record.json)" == 6 ] || fail "the record forgot what the renamed cluster got"
     works ;;
   changed)
     # Everybody may come in over the network, but never as the agent's role.
