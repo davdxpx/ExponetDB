@@ -336,8 +336,9 @@ export async function projectStream(
   const ids = [...bundles.keys()].sort()
   const order = graph.ok ? graph.value.order().filter((id) => bundles.has(id)) : ids
   const heads = graph.ok ? graph.value.heads().filter((id) => bundles.has(id)) : []
-  const outside = (mirror: Mirror) =>
-    [...mirror.rows.keys()].filter((id) => !bundles.has(id)).length
+  // Counted against every stored bundle: a discarded one that a target reverted is left out of the
+  // list above, but it is stored, and this number says what ExponetDB does not hold.
+  const outside = (mirror: Mirror) => [...mirror.rows.keys()].filter((id) => !all.has(id)).length
   const environmentViews: Environment[] = environments.map((e) => {
     const base = placed.get(e.slug) as Environment
     const target = seen.find((s) => s.slug === e.slug)
