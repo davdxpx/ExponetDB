@@ -470,7 +470,7 @@ export const DriftCheckSchema = z
           'failed',
         ],
         description:
-          'incomplete: a part was not readable, so nothing was compared; not_comparable: baseline and schema differ in canonicalizer or PostgreSQL major; failed: the read failed (errorCode). None of these is clean or changes a finding.',
+          'incomplete: a part was unreadable, nothing compared, currentFingerprint not authoritative; not_comparable: canonicalizer or PostgreSQL major differs; failed: the read failed (errorCode). None is clean or changes a finding.',
       }),
     baselineFingerprint: SchemaFingerprintSchema.nullable(),
     currentFingerprint: SchemaFingerprintSchema.nullable(),
@@ -519,7 +519,7 @@ export const DriftCheckSummarySchema = DriftCheckSchema.pick({
       ])
       .meta({
         description:
-          'The schedule, or the identity that ran the check (a delegated client acts as the identity that delegated; the client itself is not recorded).',
+          'The schedule, or the identity that ran the check (for a delegated client, the delegating one; the client is not recorded). No audit event.',
       }),
     startedAt: TimestampSchema,
     finishedAt: TimestampSchema,
