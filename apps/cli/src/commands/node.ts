@@ -675,6 +675,19 @@ export const nodeCommands: readonly CommandSpec[] = [
     body: (i) => ({ addJobKeys: i.flags['add'] ?? [], retireJobKeys: i.flags['retire'] ?? [] }),
     file: false,
   }),
+  planCommand({
+    path: ['node', 'update-agent'],
+    summary: 'Plan updating the agent of a node to the release this Control Plane carries.',
+    description:
+      'The host switches, waits up to 15 minutes for the confirmation ExponetDB sends once the new version answers, and returns to the installed version without it. An update that returns takes longer than the default wait: use --timeout-wait 40m with --apply to see its end.',
+    group: 'node',
+    args: [{ name: 'node', description: 'The node id.', required: true }],
+    action: 'node.agent.update.plan',
+    scopes: MANAGE,
+    operation: 'planNodeAgentUpdate',
+    params: (i) => ({ nodeId: arg(i, 'node') }),
+    file: false,
+  }),
   ...(['revoke', 'decommission'] as const).map((verb) =>
     planCommand({
       path: ['node', verb],

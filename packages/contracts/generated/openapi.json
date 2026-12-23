@@ -1371,11 +1371,13 @@
               "node.enroll.plan",
               "node.revoke.plan",
               "node.config.update.plan",
+              "node.agent.update.plan",
               "node.decommission.plan",
               "credential.rotate.plan",
               "node.inspect",
               "node.enrollment_token.list",
               "node.enrollment_token.reveal",
+              "node.agent.update",
               "node.config.update",
               "access.role_binding.create",
               "access.role_binding.delete",
@@ -1552,6 +1554,8 @@
               "backup.repository.retire",
               "backup.repository.attest_offline_key.plan",
               "backup.repository.attest_offline_key",
+              "backup.repository.record_check.plan",
+              "backup.repository.record_check",
               "backup.policy.set.plan",
               "backup.policy.set",
               "backup.catalog.refresh",
@@ -4205,6 +4209,80 @@
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
           },
+          "latestCheck": {
+            "properties": {
+              "finishedAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "operationId": {
+                "description": "op_ id (ULID).",
+                "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Code, for failed and not_finished."
+              },
+              "requestedAt": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "startedAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "description": "failed: the backup was read and a problem was found. not_finished: the check ended without an answer and says nothing about the backup. needs_attention: whether it still runs is not known; a person decides.",
+                "type": "string",
+                "x-extensible-enum": [
+                  "waiting",
+                  "running",
+                  "needs_attention",
+                  "passed",
+                  "failed",
+                  "not_finished"
+                ]
+              }
+            },
+            "required": [
+              "operationId",
+              "state",
+              "reason",
+              "requestedAt",
+              "startedAt",
+              "finishedAt"
+            ],
+            "type": "object"
+          },
           "lsnStart": {
             "anyOf": [
               {
@@ -4986,6 +5064,9 @@
                 "lock_not_proven",
                 "offline_key_unconfirmed",
                 "engine_advisory",
+                "subkey_check_missing",
+                "subkeys_weak",
+                "lock_ineffective",
                 "not_off_host",
                 "wal_continuity_unproven"
               ]
@@ -5134,6 +5215,13 @@
       },
       "BackupRepository": {
         "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/BackupRepositoryCheck"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
           "clusterId": {
             "description": "cls_ id (ULID).",
             "pattern": "^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
@@ -5473,6 +5561,129 @@
           "engine",
           "provider",
           "location"
+        ],
+        "type": "object"
+      },
+      "BackupRepositoryCheck": {
+        "description": "A person's record of a check made by hand (an attestation with its evidence).",
+        "properties": {
+          "checkedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "observed": {
+            "description": "What the person saw, in their words.",
+            "maxLength": 500,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "operationId": {
+            "description": "op_ id (ULID).",
+            "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "passed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "recordedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "recordedBy": {
+            "properties": {
+              "identityId": {
+                "description": "idn_ id (ULID).",
+                "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              "name": {
+                "anyOf": [
+                  {
+                    "description": "The name of the person who recorded it.",
+                    "maxLength": 200,
+                    "type": "string",
+                    "x-untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "identityId",
+              "name"
+            ],
+            "type": "object"
+          },
+          "subject": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "type": "string",
+            "x-extensible-enum": [
+              "deletion_lock",
+              "encryption_subkeys"
+            ]
+          }
+        },
+        "required": [
+          "subject",
+          "outcome",
+          "observed",
+          "checkedAt",
+          "recordedAt",
+          "recordedBy",
+          "operationId"
+        ],
+        "type": "object"
+      },
+      "BackupRepositoryCheckRequest": {
+        "additionalProperties": false,
+        "description": "Record a check of a backup repository a person made by hand (ADR-0036 §2 and §5). ExponetDB reads no key and touches nothing in the bucket or on the host.",
+        "properties": {
+          "checkedAt": {
+            "description": "When the check was made; not in the future.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "observed": {
+            "description": "What was done and seen, for example that the provider refused to delete a WAL file. Everybody who may read the backups or the plan sees it: name no bucket or address. Never a key: a run of 32 or more letters, digits and +/=_- with both letters and digits is refused as key-like.",
+            "maxLength": 500,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-untrusted": true
+          },
+          "outcome": {
+            "description": "failed: an object could be deleted or overwritten, or a sub-key is weak or could not be checked.",
+            "enum": [
+              "passed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "description": "deletion_lock: with the host's own storage credential, deleting and overwriting a protected object were both refused, rewriting backup.info was accepted, and the credential cannot change the lock or bypass it. encryption_subkeys: the check pgBackRest publishes with release 2.59.3 found no weak sub-key.",
+            "enum": [
+              "deletion_lock",
+              "encryption_subkeys"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "outcome",
+          "checkedAt",
+          "observed"
         ],
         "type": "object"
       },
@@ -12790,7 +13001,8 @@
           "backup.timers@1",
           "run.status@1",
           "run.status@2",
-          "restore.prepare@1"
+          "restore.prepare@1",
+          "agent.update.status@1"
         ],
         "type": "string"
       },
@@ -18840,11 +19052,13 @@
               "node.enroll.plan",
               "node.revoke.plan",
               "node.config.update.plan",
+              "node.agent.update.plan",
               "node.decommission.plan",
               "credential.rotate.plan",
               "node.inspect",
               "node.enrollment_token.list",
               "node.enrollment_token.reveal",
+              "node.agent.update",
               "node.config.update",
               "access.role_binding.create",
               "access.role_binding.delete",
@@ -19021,6 +19235,8 @@
               "backup.repository.retire",
               "backup.repository.attest_offline_key.plan",
               "backup.repository.attest_offline_key",
+              "backup.repository.record_check.plan",
+              "backup.repository.record_check",
               "backup.policy.set.plan",
               "backup.policy.set",
               "backup.catalog.refresh",
@@ -19925,11 +20141,13 @@
               "node.enroll.plan",
               "node.revoke.plan",
               "node.config.update.plan",
+              "node.agent.update.plan",
               "node.decommission.plan",
               "credential.rotate.plan",
               "node.inspect",
               "node.enrollment_token.list",
               "node.enrollment_token.reveal",
+              "node.agent.update",
               "node.config.update",
               "access.role_binding.create",
               "access.role_binding.delete",
@@ -20106,6 +20324,8 @@
               "backup.repository.retire",
               "backup.repository.attest_offline_key.plan",
               "backup.repository.attest_offline_key",
+              "backup.repository.record_check.plan",
+              "backup.repository.record_check",
               "backup.policy.set.plan",
               "backup.policy.set",
               "backup.catalog.refresh",
@@ -21207,11 +21427,13 @@
               "node.enroll.plan",
               "node.revoke.plan",
               "node.config.update.plan",
+              "node.agent.update.plan",
               "node.decommission.plan",
               "credential.rotate.plan",
               "node.inspect",
               "node.enrollment_token.list",
               "node.enrollment_token.reveal",
+              "node.agent.update",
               "node.config.update",
               "access.role_binding.create",
               "access.role_binding.delete",
@@ -21388,6 +21610,8 @@
               "backup.repository.retire",
               "backup.repository.attest_offline_key.plan",
               "backup.repository.attest_offline_key",
+              "backup.repository.record_check.plan",
+              "backup.repository.record_check",
               "backup.policy.set.plan",
               "backup.policy.set",
               "backup.catalog.refresh",
@@ -21745,11 +21969,13 @@
                     "node.enroll.plan",
                     "node.revoke.plan",
                     "node.config.update.plan",
+                    "node.agent.update.plan",
                     "node.decommission.plan",
                     "credential.rotate.plan",
                     "node.inspect",
                     "node.enrollment_token.list",
                     "node.enrollment_token.reveal",
+                    "node.agent.update",
                     "node.config.update",
                     "access.role_binding.create",
                     "access.role_binding.delete",
@@ -21926,6 +22152,8 @@
                     "backup.repository.retire",
                     "backup.repository.attest_offline_key.plan",
                     "backup.repository.attest_offline_key",
+                    "backup.repository.record_check.plan",
+                    "backup.repository.record_check",
                     "backup.policy.set.plan",
                     "backup.policy.set",
                     "backup.catalog.refresh",
@@ -22230,11 +22458,13 @@
               "node.enroll.plan",
               "node.revoke.plan",
               "node.config.update.plan",
+              "node.agent.update.plan",
               "node.decommission.plan",
               "credential.rotate.plan",
               "node.inspect",
               "node.enrollment_token.list",
               "node.enrollment_token.reveal",
+              "node.agent.update",
               "node.config.update",
               "access.role_binding.create",
               "access.role_binding.delete",
@@ -22411,6 +22641,8 @@
               "backup.repository.retire",
               "backup.repository.attest_offline_key.plan",
               "backup.repository.attest_offline_key",
+              "backup.repository.record_check.plan",
+              "backup.repository.record_check",
               "backup.policy.set.plan",
               "backup.policy.set",
               "backup.catalog.refresh",
@@ -22814,11 +23046,13 @@
               "node.enroll.plan",
               "node.revoke.plan",
               "node.config.update.plan",
+              "node.agent.update.plan",
               "node.decommission.plan",
               "credential.rotate.plan",
               "node.inspect",
               "node.enrollment_token.list",
               "node.enrollment_token.reveal",
+              "node.agent.update",
               "node.config.update",
               "access.role_binding.create",
               "access.role_binding.delete",
@@ -22995,6 +23229,8 @@
               "backup.repository.retire",
               "backup.repository.attest_offline_key.plan",
               "backup.repository.attest_offline_key",
+              "backup.repository.record_check.plan",
+              "backup.repository.record_check",
               "backup.policy.set.plan",
               "backup.policy.set",
               "backup.catalog.refresh",
@@ -23593,6 +23829,7 @@
               "NODE_ALREADY_ENROLLED",
               "NODE_CERTIFICATE_REFUSED",
               "NODE_CAPABILITY_FAILED",
+              "NODE_AGENT_UPDATE_NOT_KEPT",
               "HBA_WOULD_LOCK_OUT",
               "EVENT_TRIGGERS_ENABLED",
               "NODE_OBSERVATION_STALE",
@@ -34495,6 +34732,109 @@
         "x-exponetdb-wave": "3A"
       }
     },
+    "/backup-repositories/{repositoryId}/checks": {
+      "post": {
+        "operationId": "planBackupRepositoryCheck",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repositoryId",
+            "required": true,
+            "schema": {
+              "description": "bkr_ id (ULID).",
+              "pattern": "^bkr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupRepositoryCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanView"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: REGISTRY_CONFLICT."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: IDEMPOTENCY_KEY_REUSED, VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "registry.manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Plan the record of a check a person made by hand: the deletion lock or the encryption sub-keys, with when and what was seen (high, human, re-authentication; an approval on production).",
+        "tags": [
+          "backup-repositories"
+        ],
+        "x-exponetdb-action": "backup.repository.record_check.plan",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "IDEMPOTENCY_KEY_REUSED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "REGISTRY_CONFLICT",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "9"
+      }
+    },
     "/backup-repositories/{repositoryId}/offline-key-attestation": {
       "post": {
         "operationId": "planBackupRepositoryOfflineKeyAttestation",
@@ -36839,7 +37179,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CAPABILITY_UNAVAILABLE, FEATURE_NOT_ACTIVATED."
+            "description": "Error codes: CAPABILITY_UNAVAILABLE, FEATURE_NOT_ACTIVATED, OPERATION_CONFLICT."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -36871,7 +37211,7 @@
             "session": []
           }
         ],
-        "summary": "Verify one backup with the engine's verify command (inline plan, low); the backup is not counted as verified before the run passed.",
+        "summary": "Verify one backup with the engine's verify command (inline plan, low); the backup is not counted as verified before the run passed. While a check of this backup is open, nothing new starts and that operation is the answer, also when somebody else asked for it.",
         "tags": [
           "clusters"
         ],
@@ -36889,6 +37229,7 @@
           "INTERNAL",
           "NODE_OFFLINE",
           "NOT_FOUND",
+          "OPERATION_CONFLICT",
           "PERMISSION_DENIED",
           "RATE_LIMITED",
           "TOKEN_EXPIRED",
@@ -43120,6 +43461,116 @@
           "NOT_FOUND",
           "PERMISSION_DENIED",
           "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "5"
+      }
+    },
+    "/nodes/{nodeId}/agent-updates": {
+      "post": {
+        "operationId": "planNodeAgentUpdate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeId",
+            "required": true,
+            "schema": {
+              "description": "nod_ id (ULID).",
+              "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanView"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED, POLICY_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CAPABILITY_UNAVAILABLE, CONFLICT, NODE_REVOKED, REGISTRY_CONFLICT."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: IDEMPOTENCY_KEY_REUSED, VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED, NODE_OFFLINE."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "registry.manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Plan an update of a node agent (node.agent.update) to the signed release this Control Plane carries; the host checks it, and returns to its installed version by itself when the new one does not prove that it works.",
+        "tags": [
+          "nodes"
+        ],
+        "x-exponetdb-action": "node.agent.update.plan",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CAPABILITY_UNAVAILABLE",
+          "CONFLICT",
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "IDEMPOTENCY_KEY_REUSED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NODE_OFFLINE",
+          "NODE_REVOKED",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "POLICY_DENIED",
+          "RATE_LIMITED",
+          "REGISTRY_CONFLICT",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"

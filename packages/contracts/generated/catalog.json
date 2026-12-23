@@ -3648,6 +3648,37 @@
       "wave": "5"
     },
     {
+      "basis": "ADR-0042 §8: node.agent.update takes one node to the agent release of this Control Plane; a stored plan, plan.apply executes it",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "node.agent.update.plan",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "registry.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "registry.manage"
+      },
+      "subject": "node",
+      "tierSemantics": "production",
+      "title": "Plan an update of a node agent",
+      "verification": "none",
+      "wave": "5"
+    },
+    {
       "basis": "enrollment.md §5: node.decommission is a stored plan; plan.apply executes it",
       "class": {
         "class": "read",
@@ -3801,6 +3832,38 @@
       "subject": "server",
       "tierSemantics": "production",
       "title": "Reveal an enrollment token once (re-authentication; the CLI through a step-up)",
+      "verification": "required",
+      "wave": "5"
+    },
+    {
+      "basis": "ADR-0042 §8: the signed agent release of the image, checked by the host; high with re-authentication like the other node changes, an approval on production",
+      "class": {
+        "class": "high",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "consequential",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "node.agent.update",
+      "mechanism": "stored_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "registry.manage"
+      },
+      "reauthWithinSeconds": 300,
+      "reauthentication": true,
+      "scope": {
+        "kind": "fixed",
+        "scope": "registry.manage"
+      },
+      "subject": "node",
+      "tierSemantics": "production",
+      "title": "Update a node agent",
       "verification": "required",
       "wave": "5"
     },
@@ -9282,6 +9345,69 @@
       "wave": "9"
     },
     {
+      "basis": "ADR-0036 §2 and §5: the deletion lock and the encryption sub-keys; no key is read",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "backup.repository.record_check.plan",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "registry.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "registry.manage"
+      },
+      "subject": "cluster",
+      "tierSemantics": "cluster_registry",
+      "title": "Plan the record of a person's check of a backup repository",
+      "verification": "none",
+      "wave": "9"
+    },
+    {
+      "basis": "ADR-0036 §2 and §5; bundle backup-repository-checks",
+      "class": {
+        "class": "high",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "consequential",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "backup.repository.record_check",
+      "mechanism": "stored_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "registry.manage"
+      },
+      "reauthWithinSeconds": 300,
+      "reauthentication": true,
+      "scope": {
+        "kind": "fixed",
+        "scope": "registry.manage"
+      },
+      "subject": "cluster",
+      "tierSemantics": "cluster_registry",
+      "title": "Record a person's check of a backup repository (deletion lock, encryption sub-keys)",
+      "verification": "required",
+      "wave": "9"
+    },
+    {
       "basis": "architecture.md §5 (09-backups-and-restore): repository or policy change, high, human",
       "class": {
         "class": "read",
@@ -10892,7 +11018,9 @@
               "statement_invalid",
               "no_answer",
               "worker_interrupted",
-              "lease_expired"
+              "lease_expired",
+              "agent_return_failed",
+              "agent_update_open"
             ],
             "type": "string"
           }
@@ -13003,11 +13131,19 @@
               "no_backup_selectable",
               "repository_engine_below_floor",
               "repository_unencrypted",
+              "check_not_applicable",
+              "check_in_future",
+              "check_before_advisory",
+              "check_before_adoption",
+              "repository_engine_unknown",
               "archive_time_unknown",
               "backup_before_timeline_change",
               "nothing_to_purge",
               "cluster_not_external",
-              "node_not_served"
+              "node_not_served",
+              "agent_release_missing",
+              "agent_release_not_newer",
+              "agent_release_incompatible"
             ]
           },
           "window": {
@@ -13105,7 +13241,8 @@
                 "enum": [
                   "capability_unsupported",
                   "capability_disabled",
-                  "capability_replaced"
+                  "capability_replaced",
+                  "agent_update_by_hand"
                 ],
                 "type": "string"
               }
@@ -13283,7 +13420,8 @@
               "proof_invalid",
               "statement_invalid",
               "no_answer",
-              "worker_interrupted"
+              "worker_interrupted",
+              "agent_update_refused"
             ],
             "type": "string"
           }
@@ -13299,6 +13437,44 @@
       "status": 422,
       "title": "Node capability failed",
       "type": "https://db.exponet.cloud/errors/node-capability-failed"
+    },
+    {
+      "code": "NODE_AGENT_UPDATE_NOT_KEPT",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/NODE_AGENT_UPDATE_NOT_KEPT",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "agent_restarts",
+              "guard_not_started",
+              "guard_restarted",
+              "helper_failed",
+              "host_restarted",
+              "link_changed",
+              "not_confirmed_in_time",
+              "not_started_in_time",
+              "record_lost",
+              "run_active",
+              "switch_failed",
+              "watch_restarted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "group": "targets_clusters_nodes",
+      "message": "The new agent version did not stay: the host went back to the version that was installed before, or never left it.",
+      "retryable": false,
+      "status": 409,
+      "title": "Agent update not kept",
+      "type": "https://db.exponet.cloud/errors/node-agent-update-not-kept"
     },
     {
       "code": "HBA_WOULD_LOCK_OUT",

@@ -379,6 +379,9 @@ fake server only, not yet against a running installation.)
   is sent (exit 2). It is applied like every high plan, with
   `exponetdb plan apply <plan>` and its step-up; production also waits for
   an approval.
+  **[OBSERVED]** `backup record-check <repository> --subject … --outcome …
+  --checked-at … --observed "…"` plans the record of a check made by hand (the
+  deletion lock or the encryption sub-keys) in the same way.
 - **No direct restore.** `restore preview` shows what a recovery would leave
   out and plans nothing. `restore plan` takes the repository, the node, the
   reason and `--at` or `--backup` as flags, or the whole request with

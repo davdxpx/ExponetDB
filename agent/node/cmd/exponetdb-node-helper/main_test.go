@@ -15,12 +15,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentupdate"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/clock"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/helper"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/helperclient"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/helperproto"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/journal"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/nodecrypto"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/state"
 )
@@ -36,7 +38,9 @@ func testDeps(out, errs *bytes.Buffer, agentUID int) deps {
 			}
 			return agentUID, os.Getegid(), nil
 		},
-		listen: helper.Listen,
+		listen:  helper.Listen,
+		compact: func(l *journal.Ledger) error { return l.Compact(helper.LedgerRetention) },
+		updater: func() (*agentupdate.Updater, error) { return &agentupdate.Updater{State: "/nonexistent"}, nil },
 	}
 }
 
@@ -203,12 +207,16 @@ func TestServe(t *testing.T) {
 
 // serveOnce starts serve, waits for its socket, stops it and returns what it
 // logged.
-func serveOnce(t *testing.T, args []string) string {
+func serveOnce(t *testing.T, args []string, change ...func(*deps)) string {
 	t.Helper()
 	var out, errs bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int)
-	go func() { done <- run(ctx, args, testDeps(&out, &errs, os.Geteuid()+1)) }()
+	d := testDeps(&out, &errs, os.Geteuid()+1)
+	for _, c := range change {
+		c(&d)
+	}
+	go func() { done <- run(ctx, args, d) }()
 	socket := filepath.Join(filepath.Dir(args[2]), "helper.sock")
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -274,6 +282,20 @@ func TestServeNeverRecreatesALostLedger(t *testing.T) {
 	errs.Reset()
 	if code := run(context.Background(), []string{"ledger"}, d); code != 2 || !strings.Contains(errs.String(), "NEVER PERFORMED AN") {
 		t.Fatalf("help: %d %q", code, errs.String())
+	}
+}
+
+// A ledger that cannot be compacted at the start (a full disk) is said, and
+// the helper serves.
+func TestServeWithoutCompaction(t *testing.T) {
+	dir := t.TempDir()
+	args := []string{"serve", "--config", writeConfig(t, dir, "exponetdb"), "--trust", filepath.Join(dir, "trust.json"),
+		"--state-dir", filepath.Join(dir, "helper-state")}
+	logged := serveOnce(t, args, func(d *deps) {
+		d.compact = func(*journal.Ledger) error { return syscall.ENOSPC }
+	})
+	if !strings.Contains(logged, "could not be compacted: no space left") {
+		t.Fatalf("the failed compaction was not logged: %q", logged)
 	}
 }
 
