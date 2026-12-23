@@ -242,7 +242,8 @@ state of every configured instance and whether a restart is pending with each
 heartbeat ([`protocol.md` §3](./protocol.md#3-heartbeat)). **Open limit:** the
 REST shape has no "unknown", so with an older agent `running` keeps the state of
 the hello and `pendingRestart` reads `false`, and an instance whose state the
-agent could not tell reads as not running; the certificate expiry is not
+agent could not tell reads as not running, and `pendingRestart` also reads
+`false` when the agent could not read it; the certificate expiry is not
 reported yet and reads `null` (a nullable shape is a later, additive contract
 change).
 Revocation and decommissioning cancel waiting

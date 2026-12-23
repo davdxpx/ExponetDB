@@ -6,12 +6,10 @@ import (
 	"io"
 	"net"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
-	"github.com/davdxpx/ExponetDB/agent/node/internal/protocol"
 )
 
 // listen puts a server on an instance's socket that reads the startup message
@@ -100,22 +98,32 @@ func TestAHangingInstanceIsAskedOnce(t *testing.T) {
 // The hello of every attempt to reconnect looks as well, for example while the
 // gateway is away.
 func TestTheHelloAsksAHangingInstanceOnce(t *testing.T) {
-	var l looks[*protocol.LocalCluster]
-	hang := make(chan struct{})
-	defer close(hang)
-	var asked atomic.Int32
-	at := func(config.Instance) *protocol.LocalCluster {
-		asked.Add(1)
-		<-hang
-		return nil
+	dir := t.TempDir()
+	l, err := net.Listen("unix", filepath.Join(dir, ".s.PGSQL.5432"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for range 3 {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-		l.all(ctx, []config.Instance{{LocalName: "17/main"}}, at, func(config.Instance) *protocol.LocalCluster { return nil })
-		cancel()
+	t.Cleanup(func() { _ = l.Close() })
+	taken := make(chan net.Conn, 16)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			taken <- c
+		}
+	}()
+	hello := Inventory(&Env{Config: &config.Config{Instances: []config.Instance{
+		{LocalName: "17/main", Port: 5432, SocketDirectory: dir}}}})
+	for range 2 {
+		if got := hello(); len(got) != 0 {
+			t.Fatalf("an instance that does not answer is in the hello: %+v", got)
+		}
 	}
-	if n := asked.Load(); n != 1 {
-		t.Fatalf("asked %d times", n)
+	_ = (<-taken).Close()
+	if n := len(taken); n != 0 {
+		t.Fatalf("%d more connections to a server that hangs", n)
 	}
 }
 
