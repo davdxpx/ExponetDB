@@ -1891,6 +1891,16 @@ describe('backups through REST, the worker and a simulated node', () => {
     // The archive went on under another timeline (a promotion, a switch to a restored copy): a plan
     // to its end is stale, and a new one from the same backup is refused with what to do instead.
     const planned = await plan()
+    const known = (n: number | null) =>
+      db.asSuperuser((c) =>
+        c.query('UPDATE backups.catalog SET timeline = $2 WHERE repository_id = $1', [
+          repositoryId,
+          n,
+        ]),
+      )
+    await known(null)
+    const plannedUnknown = await plan()
+    await known(1)
     const timeline = (n: number) =>
       db.asSuperuser((c) =>
         c.query(
@@ -1903,6 +1913,9 @@ describe('backups through REST, the worker and a simulated node', () => {
     const changed = await owner.browser.call('POST', `/api/v1/plans/${planned}/apply`, {})
     expect([changed.status, changed.body?.code]).toEqual([409, 'PLAN_STALE'])
     expect(JSON.stringify(changed.body.details)).toContain('"timeline"')
+    const unknown = await owner.browser.call('POST', `/api/v1/plans/${plannedUnknown}/apply`, {})
+    expect([unknown.status, unknown.body?.code]).toEqual([409, 'PLAN_STALE'])
+    expect(JSON.stringify(unknown.body.details)).toContain('"timeline"')
     const older = await owner.browser.call('POST', `/api/v1/clusters/${w.clusterId}/drills`, {
       repositoryId,
       selection: { kind: 'latest' },

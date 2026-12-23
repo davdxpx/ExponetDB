@@ -20,6 +20,7 @@ import type {
   WalFact,
 } from './protection.ts'
 import { durationMs, verifiedBackupWithin } from './protection.ts'
+import { beforeTimelineChange, currentArchives, highestTimeline } from './timelines.ts'
 
 /**
  * The backup domain's records in the Control Store (schema `backups`,
@@ -316,6 +317,7 @@ export interface CoverageRecord {
   readonly archiverWal?: string | null
 }
 
+/** The WAL ranges of the live repositories' current archives. */
 export async function listCoverage(q: Queryable, clusterId: string): Promise<CoverageRecord[]> {
   const { rows } = await q.query(
     'backups.wal_coverage.list',
@@ -331,10 +333,10 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
           WHERE c.cluster_id = r.cluster_id
           ORDER BY x.observed_at DESC LIMIT 1) o ON true
       WHERE r.cluster_id = $1 AND r.state <> 'retired'
-      ORDER BY w.repository_id, w.timeline LIMIT 64`,
+      ORDER BY w.max_segment IS NULL, w.repository_id, w.timeline DESC LIMIT 64`,
     [clusterId],
   )
-  return rows.map((row) => {
+  const listed = rows.map((row) => {
     const stored = row.json('gaps')
     const gaps = (Array.isArray(stored) ? stored : []).flatMap((g: unknown) => {
       const { from, to, unlisted } = (g ?? {}) as {
@@ -363,6 +365,7 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
       archiverWal: row.textOrNull('archiver_wal'),
     }
   })
+  return currentArchives(listed)
 }
 
 /** A WAL segment name as an LSN at its start (`TTTTTTTTXXXXXXXXYYYYYYYY` with 16 MiB segments). */
@@ -637,7 +640,7 @@ export async function protectionFacts(
   const { rows: backupRows } = await q.query(
     'backups.protection.backups',
     `SELECT c.repository_id, c.kind, c.state, c.started_at, c.finished_at, c.verification_state, c.divergence,
-            o.wal_start
+            c.pg_major, c.timeline, o.wal_start
        FROM backups.catalog c JOIN backups.repositories r USING (repository_id)
        LEFT JOIN LATERAL (
          SELECT b ->> 'walStart' AS wal_start
@@ -647,6 +650,7 @@ export async function protectionFacts(
       ORDER BY c.started_at DESC LIMIT 2000`,
     [clusterId],
   )
+  const coverage = await listCoverage(q, clusterId)
   const backups: BackupFact[] = backupRows.map((row) => ({
     repositoryId: row.text('repository_id'),
     kind: row.text('kind') as BackupFact['kind'],
@@ -656,10 +660,14 @@ export async function protectionFacts(
     verification: row.text('verification_state') as BackupFact['verification'],
     divergence: row.text('divergence') as BackupFact['divergence'],
     walStart: row.textOrNull('wal_start'),
+    postgresMajor: row.intOrNull('pg_major'),
+    beforeTimelineChange: beforeTimelineChange(row.intOrNull('timeline'), coverage),
   }))
-  const wal: WalFact[] = (await listCoverage(q, clusterId)).map((c) => ({
+  const wal: WalFact[] = coverage.map((c) => ({
     repositoryId: c.repositoryId,
+    archiveId: c.archiveId,
     timeline: c.timeline,
+    current: c.timeline === highestTimeline(coverage),
     minSegment: c.minSegment,
     maxSegment: c.maxSegment,
     maxArchivedAtMs: c.maxArchivedAt?.getTime() ?? null,
@@ -704,9 +712,10 @@ export async function protectionFacts(
   }
   const { rows: drillRows } = await q.query(
     'backups.protection.drills',
-    `SELECT drill_id, mode, outcome, finished_at, measured_rto_seconds, ${DRILL_COUNTED} AS counted
-       FROM backups.drills d
-      WHERE cluster_id = $1 ORDER BY created_at DESC LIMIT 200`,
+    `SELECT d.drill_id, d.mode, d.outcome, d.finished_at, d.measured_rto_seconds, ${DRILL_COUNTED} AS counted,
+            s.timeline
+       FROM backups.drills d LEFT JOIN backups.restores s ON s.restore_id = d.restore_id
+      WHERE d.cluster_id = $1 ORDER BY d.created_at DESC LIMIT 200`,
     [clusterId],
   )
   const drills: DrillFact[] = drillRows.map((row) => ({
@@ -716,6 +725,7 @@ export async function protectionFacts(
     finishedAtMs: row.dateOrNull('finished_at')?.getTime() ?? null,
     measuredRtoSeconds: row.intOrNull('measured_rto_seconds'),
     counted: row.bool('counted'),
+    beforeTimelineChange: beforeTimelineChange(row.intOrNull('timeline'), coverage),
   }))
   const policyRecord = await activePolicy(q, clusterId)
   const policy: PolicyFact | null =
