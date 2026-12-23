@@ -541,6 +541,27 @@ describe('explainPlan', () => {
     expect(denied('resume_readback_ambiguous').resolution.kind).toBe('ask_human')
   })
 
+  it('a denied restore: a person plans it again, no corrected input helps', () => {
+    const denied = explainPlan(
+      read({ kind: 'restore.execute', decision: 'deny', requirements: [] }),
+      body([
+        {
+          id: 'restore.human-only',
+          result: 'fail',
+          severity: 'deny',
+          message: 'Only a person executes a restore.',
+          remediation: 'A person re-plans the same restore.',
+          overridableByBreakGlass: false,
+        },
+      ]),
+      'mcp',
+    )
+    expect(denied.resolution).toEqual({
+      kind: 'ask_human',
+      reason: 'A person re-plans the same restore.',
+    })
+  })
+
   it('denied: fix_input, or retry when every denial is an unknown evaluation', () => {
     const denied = explainPlan(
       read({ decision: 'deny', requirements: [] }),
