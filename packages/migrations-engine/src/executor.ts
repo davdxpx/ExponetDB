@@ -39,7 +39,7 @@ import {
   type ResolvedExecutionRoles,
   rolesStillUsable,
 } from './execution-roles.ts'
-import { type PieceHost, type PieceResult, runPieces } from './piece-runner.ts'
+import { endBetweenSlices, type PieceHost, type PieceResult, runPieces } from './piece-runner.ts'
 import {
   drainDeferredTriggers,
   failed,
@@ -593,6 +593,29 @@ export async function runNontransactional(
     })
   } catch (error) {
     if (error instanceof ReviewRefused) {
+      const slice = input.pieces?.slice
+      // A run that is under way ends in the target too, or it would block every other migration.
+      const ended =
+        slice === undefined
+          ? null
+          : await endBetweenSlices(
+              session,
+              {
+                installationId: input.installationId,
+                targetId: input.content.target.targetId,
+                generation: input.content.target.generation,
+                systemIdentifier: input.content.target.clusterSystemIdentifier,
+              },
+              {
+                migrationId: item.migrationId,
+                operationId: input.operationId,
+                revision: item.revision,
+                resumes: input.resume?.of,
+              },
+              slice,
+              'MIGRATION_STATEMENT_FORBIDDEN',
+            )
+      if (ended === 'unknown') return { result: 'unknown', statementIndex: 0 }
       return {
         result: 'failed',
         errorCode: 'MIGRATION_STATEMENT_FORBIDDEN',
@@ -600,7 +623,7 @@ export async function runNontransactional(
         sqlstate: null,
         position: null,
         // What an earlier attempt or an earlier slice did still stands.
-        partial: input.resume !== undefined || input.pieces?.slice !== undefined,
+        partial: ended === null ? input.resume !== undefined : ended === 'partially_applied',
         gate: null,
       }
     }

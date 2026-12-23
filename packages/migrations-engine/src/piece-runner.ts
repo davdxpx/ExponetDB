@@ -145,6 +145,25 @@ export function pieceProgress(
   }
 }
 
+/** A person stopped it, or its pause lasted too long: the next slice only ends it. */
+const isToEnd = (slice: SliceRun): boolean =>
+  slice.stopRequested !== null || slice.paused?.tooLong === true
+
+/** Since when the target could not be told so; the copy of a slice that reached it says nothing. */
+const endFailing = (slice: SliceRun): number | null => {
+  const since = slice.progress['endFailsSince']
+  return typeof since === 'number' ? since : null
+}
+
+/** How long a run that is to end tries to reach its target. */
+const END_LIMIT_MS = 5 * 60_000
+
+/** It is to end, and for so long the target did not answer or its lock was not free. */
+export const endIsOverdue = (slice: SliceRun): boolean => {
+  const since = endFailing(slice)
+  return isToEnd(slice) && since !== null && Date.now() - since >= END_LIMIT_MS
+}
+
 /** Somebody continued a run that had paused itself: the time without a piece counts from there. */
 const idleBefore = (slice: SliceRun, { idleMs }: PaceState): number =>
   slice.paused === null && idleMs >= PACE.idleLimitMs ? 0 : idleMs
@@ -162,12 +181,14 @@ export function laterSlice(
   const before = paceFrom(slice.progress['pace'])
   const waitMs = 30_000
   const pace = { ...before, holds: [reason], idleMs: idleBefore(slice, before) + tookMs + waitMs }
+  const endFailsSince = isToEnd(slice) ? (endFailing(slice) ?? Date.now()) : null
   return {
     result: 'continue',
     afterMs: waitMs,
     pause: pace.idleMs >= PACE.idleLimitMs,
     progress: {
       ...slice.progress,
+      endFailsSince,
       pace: {
         ...(pieceProgress(
           { end: null, last: null, rows: 0, count: 0, stop: null, seq: '0', operationId: '' },

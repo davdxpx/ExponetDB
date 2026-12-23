@@ -175,7 +175,7 @@ describe('the plan of a data change in pieces', () => {
     expect(lint.filter((l) => l.blocking).map((l) => l.rule)).toEqual([])
     const told = lint.filter((l) => l.rule === 'pieces_effect').map((l) => l.message)
     expect(told[0]).toMatch(
-      /at least about 7 for about 30,000 rows .* about 14 seconds; load, locks/,
+      /at least about 16 for about 30,000 rows .* about 32 seconds; load, locks/,
     )
     expect(p.body['analysis']).toMatchObject({
       perMigration: [

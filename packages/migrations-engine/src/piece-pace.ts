@@ -17,7 +17,10 @@ export const PACE = {
   slowMs: 1000,
   /** A piece slower than this may shrink below the smallest one: the next could reach the time limit. */
   tooSlowMs: 2000,
-  /** From this size or time on a piece says how long a row takes, and not what each piece costs. */
+  /**
+   * From this size on, or this much slower than the fastest piece, a piece says how long a row takes:
+   * the time of the fastest one is what every piece costs, however few its rows.
+   */
   tellingSize: 500,
   tellingMs: 50,
   /** One run writes at most this many events into the target's log. */
@@ -25,6 +28,8 @@ export const PACE = {
   sliceMs: 10_000,
   /** A longer wait gives the worker back. */
   holdMs: 2000,
+  /** Less than this for a row is not told apart from nothing. */
+  leastRowMs: 0.01,
   /** So long without a piece, and the run pauses itself. */
   idleLimitMs: 30 * 60_000,
   lockTimeoutMs: 1000,
@@ -52,6 +57,8 @@ export interface PaceState {
   /** Milliseconds for each row of the first ten pieces that tell it, and of the last three. */
   readonly first: readonly number[]
   readonly recent: readonly number[]
+  /** Milliseconds of the fastest piece so far. */
+  readonly fastest: number | null
   readonly refused: number
   /** Time since the last piece in which the run had the worker or waited on purpose. */
   readonly idleMs: number
@@ -70,6 +77,7 @@ export const START: PaceState = {
   size: PACE.start,
   first: [],
   recent: [],
+  fastest: null,
   refused: 0,
   idleMs: 0,
   holds: [],
@@ -82,7 +90,7 @@ export const START: PaceState = {
 const clamp = (size: number, smallest: number) =>
   Math.min(PACE.largest, Math.max(smallest, Math.round(size)))
 
-/** The smallest piece of a table of that size: the largest number of events is never exceeded by it. */
+/** The smallest piece of a table of that size: pieces of it stay below the largest number of events. */
 export const smallestPiece = (rows: number | null): number =>
   clamp(Math.ceil((rows ?? 0) / (PACE.events * 0.9)), PACE.smallest)
 
@@ -102,18 +110,28 @@ export function afterPiece(
   smallest: number,
   now: number,
 ): PaceState {
-  const each = ms / Math.max(1, size)
-  const tells = size >= PACE.tellingSize || ms >= PACE.tellingMs
+  const fastest = Math.min(ms, state.fastest ?? ms)
+  const each = Math.max(PACE.leastRowMs, (ms - fastest) / Math.max(1, size))
+  const tells = size >= PACE.tellingSize || ms - fastest >= PACE.tellingMs
   const first = tells && state.first.length < 10 ? [...state.first, each] : state.first
   const recent = tells ? [...state.recent, each].slice(-3) : state.recent
   const slower =
     first.length === 10 && ms > PACE.fastMs && median(recent) > 3 * median(first.slice(0, 10))
-  const next = slower ? size / 4 : ms < PACE.fastMs ? size * 2 : ms > PACE.slowMs ? size / 2 : size
+  // Up to the smallest piece it grows also when that is not fast: with smaller ones for long, a run
+  // over a large table would reach the largest number of events before its end.
+  const next = slower
+    ? size / 4
+    : ms < PACE.fastMs
+      ? size * 2
+      : ms > PACE.slowMs
+        ? size / 2
+        : Math.max(size, Math.min(size * 2, smallest))
   return {
     ...state,
     // Below the smallest piece only on the way up, or when even that one is too slow.
     size: clamp(next, ms > PACE.tooSlowMs ? 1 : Math.min(size, smallest)),
     first,
+    fastest,
     // Measured anew after the rest, or one slow moment would hold it for ever.
     recent: slower ? [] : recent,
     refused: 0,
@@ -226,6 +244,7 @@ export function paceFrom(stored: JsonValue | undefined): PaceState {
     size: number('size', PACE.start),
     first: numbers(o['first']),
     recent: numbers(o['recent']),
+    fastest: typeof o['fastest'] === 'number' ? o['fastest'] : null,
     refused: number('refused', 0),
     idleMs: number('idleMs', 0),
     holds: texts('holds').filter((h): h is HoldReason =>

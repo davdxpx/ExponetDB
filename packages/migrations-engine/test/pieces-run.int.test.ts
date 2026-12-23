@@ -7,7 +7,7 @@ import {
   type TrustedSql,
   takeTargetLock,
 } from '@exponetdb/postgres'
-import type { Connector } from '@exponetdb/registry'
+import { type Connector, RegistryError } from '@exponetdb/registry'
 import { serverFor, superuserClient } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { planMigrationGiveUp, planMigrationResume, readProgress } from '../src/index.ts'
@@ -459,6 +459,14 @@ describe('between two slices', () => {
 })
 
 describe('a run that cannot go on where it is', () => {
+  const failingForSixMinutes = (id: string) =>
+    w.h.worker.query(
+      'test.pieces.failing',
+      `UPDATE operations.operation_slices SET progress = jsonb_set(progress, '{endFailsSince}',
+              to_jsonb((extract(epoch FROM clock_timestamp()) * 1000 - 360000)::bigint))
+        WHERE operation_id = $1`,
+      [id],
+    )
   const begun = async (name: string, rows = 1000) => {
     await table(name, rows)
     const b = bundle(name)
@@ -498,11 +506,12 @@ describe('a run that cannot go on where it is', () => {
     try {
       await w.drive({ polls: 1 })
       expect((await shown(id)).holds).toEqual(['target_suspended'])
-      await slices(id, stopped('1 minute'))
+      // Asked for long ago, but this is the first try to carry it out.
+      await slices(id, stopped('6 minutes'))
       await due(id)
       await w.drive({ polls: 1 })
       expect(await w.operation(id)).toMatchObject({ state: 'running' })
-      await slices(id, stopped('6 minutes'))
+      await failingForSixMinutes(id)
       await due(id)
       await w.drive({ polls: 1 })
       expect(await w.operation(id)).toMatchObject({
@@ -514,6 +523,67 @@ describe('a run that cannot go on where it is', () => {
     }
     expect(await resumed(migrationId)).toMatchObject({ state: 'succeeded' })
     expect(await state('suspended')).toMatchObject({ old: 0, most: 1 })
+  })
+
+  it.each([
+    ['was stopped', () => stopped('10 minutes'), 'stopped'],
+    [
+      'was paused for too long',
+      () => "paused_at = clock_timestamp() - interval '25 hours', pause_reason = 'no_progress'",
+      'paused_too_long',
+    ],
+  ])(
+    'ends a run that %s once the lock of its target is free, not as unknown',
+    async (_, asked, stop) => {
+      const { id, migrationId } = await begun(`held_${stop}`)
+      const holder = await w.h.workerConnector.forTarget(t.record, 'migrator', 'test')
+      const release = await takeTargetLock(holder.session, t.record.targetId, 'schema')
+      await slices(id, asked())
+      await due(id)
+      await w.drive({ polls: 1 })
+      expect(await w.operation(id)).toMatchObject({ state: 'running' })
+      await release()
+      await holder.session.close()
+      await due(id)
+      await w.drive({ polls: 1 })
+      expect(await w.operation(id)).toMatchObject({ applyOutcome: 'partially_applied' })
+      expect(await resumed(migrationId)).toMatchObject({ state: 'succeeded' })
+    },
+  )
+
+  it('tries again while the registry has no way to its target', async () => {
+    const { id } = await begun('unregistered')
+    await w.drive({
+      polls: 1,
+      wrap: (real) =>
+        new Proxy(real, {
+          get: (c, prop) =>
+            prop === 'forTarget'
+              ? async () => {
+                  throw new RegistryError('REGISTRY_CONFLICT', { reason: 'no_active_endpoint' })
+                }
+              : Reflect.get(c, prop, c),
+        }),
+    })
+    expect((await shown(id)).holds).toEqual(['target_unavailable'])
+    await due(id)
+    expect(await toEnd(id)).toMatchObject({ state: 'succeeded' })
+  })
+
+  it('ends at the largest number of pieces, and a resume goes on', async () => {
+    const { id, migrationId } = await begun('many')
+    // Past the guard that keeps the log append-only: 20,000 real pieces would take minutes.
+    await admin(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE exponetdb.migration_events SET detail = jsonb_set(detail, '{pieces,count}', '19997')
+          WHERE event_seq = (SELECT max(event_seq) FROM exponetdb.migration_events WHERE migration_id = $1)`,
+        [migrationId],
+      )
+    })
+    expect(await toEnd(id)).toMatchObject({ applyOutcome: 'partially_applied' })
+    expect(await resumed(migrationId)).toMatchObject({ state: 'succeeded' })
+    expect(await state('many')).toMatchObject({ old: 0, most: 1 })
   })
 
   it('gives the worker back soon while another session holds the lock of the target', async () => {

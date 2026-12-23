@@ -6,6 +6,7 @@ import {
   holdFor,
   measure,
   nextSize,
+  PACE,
   type PaceState,
   paceFrom,
   START,
@@ -112,6 +113,30 @@ describe('the size of a piece', () => {
     expect(state.first).toHaveLength(6)
   })
 
+  it.each([
+    ['fast rows', 0.02],
+    ['rows that take a tenth of a millisecond', 0.1],
+    ['rows that take twice as long', 0.2],
+  ])('finishes a large table of %s below the limit of events', (_, each) => {
+    const rows = 90_000_000
+    const smallest = smallestPiece(rows)
+    let state = START
+    let pieces = 0
+    for (let left = rows; left > 0; pieces++) {
+      const size = nextSize(state, smallest)
+      state = afterPiece(state, size, 10 + size * each, smallest, 0)
+      left -= size
+    }
+    expect(state.slowUntil).toBeNull()
+    expect(pieces).toBeLessThan(PACE.events - 3)
+  })
+
+  it('climbs back to the smallest piece after one that was too slow', () => {
+    const slow = afterPiece({ ...START, size: 5000 }, 5000, 2500, 5000, 0)
+    expect(slow.size).toBe(2500)
+    expect(afterPiece(slow, 2500, 500, 5000, 0).size).toBe(5000)
+  })
+
   it('grows from what really ran, not from what it could have taken', () => {
     let state: PaceState = { ...START, size: 400, unknown: ['standbys'] }
     for (let i = 0; i < 10; i++) {
@@ -126,6 +151,20 @@ describe('the size of a piece', () => {
     expect(smallestPiece(1000)).toBe(50)
     expect(smallestPiece(90_000_000)).toBe(5000)
     expect(200_000_000 / smallestPiece(200_000_000)).toBeLessThanOrEqual(20_000)
+  })
+
+  it.each([0, 10, 60, 100])('sees slower rows when each piece itself costs %s ms', (cost) => {
+    let state = START
+    const run = (each: number, times: number) => {
+      for (let i = 0; i < times && state.slowUntil === null; i++) {
+        const size = nextSize(state, 50)
+        state = afterPiece(state, size, cost + size * each, 50, 0)
+      }
+    }
+    run(0.05, 40)
+    expect(state.slowUntil).toBeNull()
+    run(0.5, 4)
+    expect(state.slowUntil).toBe(30_000)
   })
 
   it('rests once the pieces became three times as slow, then measures anew', () => {

@@ -47,7 +47,13 @@ import { MigrationError } from './errors.ts'
 import { evidenceTrust, readEvidenceTarget } from './evidence.ts'
 import { boundExceptionsHold, executionRolesFor } from './execution-roles.ts'
 import { executionRolesChanged, runNontransactional, runTransactional } from './executor.ts'
-import { endBetweenSlices, laterSlice, type PieceHost, type PieceResult } from './piece-runner.ts'
+import {
+  endBetweenSlices,
+  endIsOverdue,
+  laterSlice,
+  type PieceHost,
+  type PieceResult,
+} from './piece-runner.ts'
 import {
   type Fence,
   fenced,
@@ -368,7 +374,7 @@ export class MigrationApplyKind implements OperationKind {
       reason: 'target_unavailable' | 'target_suspended' | 'schema_locked',
       of: SliceRun,
     ): SliceOutcome =>
-      of.stopRequested?.overdue === true || of.paused?.tooLong === true
+      endIsOverdue(of)
         ? 'unknown'
         : continued(laterSlice(of, reason, performance.now() - startedAt))
     // Progress rows first: the operation shows every planned migration from the start.
@@ -423,7 +429,10 @@ export class MigrationApplyKind implements OperationKind {
       const errorCode = errorCodeOf(error)
       if (slice === undefined) return { outcome: 'not_applied', errorCode }
       if (errorCode === 'TARGET_SUSPENDED') return later('target_suspended', slice)
-      return errorCode === 'TARGET_UNAVAILABLE' ? later('target_unavailable', slice) : 'unknown'
+      // A conflict in the registry too (an endpoint or a login is being replaced): nothing ran.
+      return errorCode === 'TARGET_UNAVAILABLE' || errorCode === 'REGISTRY_CONFLICT'
+        ? later('target_unavailable', slice)
+        : 'unknown'
     }
     const session = opened.session
     let release: (() => Promise<void>) | undefined

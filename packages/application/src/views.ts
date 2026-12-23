@@ -47,6 +47,7 @@ import {
   endedPiecesAdvice,
   GIVE_UP_KIND,
   isMigrationKind,
+  PIECES_ENDED_BY,
   resumeFindingStep,
   type StoppedStatement,
   stoppedAdvice,
@@ -645,6 +646,12 @@ export function piecesDone(progress: JsonValue): boolean {
   return isJsonObject(pieces) && pieces['last'] === pieces['end']
 }
 
+const STATEMENT_FAILED: ReadonlySet<string> = new Set([
+  'MIGRATION_EXECUTION_FAILED',
+  'MIGRATION_LOCK_TIMEOUT',
+  'VERIFICATION_FAILED',
+])
+
 /** Why a data change in pieces ended before its last piece; undefined for everything else. */
 async function endedPiecesOf(q: Queryable, operationId: string): Promise<EndedPieces | undefined> {
   const { rows } = await q.query(
@@ -658,12 +665,12 @@ async function endedPiecesOf(q: Queryable, operationId: string): Promise<EndedPi
   const row = rows[0]
   const code = row?.textOrNull('error_code') ?? null
   if (row === undefined || code === null || !isErrorCode(code)) return undefined
-  const why = row.textOrNull('why')
+  const said = row.textOrNull('why')
+  const why = PIECES_ENDED_BY.find((w) => w === said)
   const partial = row.bool('partial')
-  const asked = why === 'stopped' || why === 'paused_too_long'
   // A statement that failed has its own advice, and so has whatever took no effect.
-  if (!asked && (!partial || code === 'MIGRATION_EXECUTION_FAILED')) return undefined
-  return { why: asked ? why : 'other', message: ERRORS[code].message, partial }
+  if (why === undefined && (!partial || STATEMENT_FAILED.has(code))) return undefined
+  return { why: why ?? 'other', code, partial }
 }
 
 const PIECE_WAITS = OperationRunSchema.shape.waitsFor.element
@@ -1204,7 +1211,10 @@ async function blockingOf(
             ) AS checked_again,
             (SELECT ${iso('(s.paused_at + make_interval(secs => $3::double precision))')}
                FROM operations.operation_slices s
-              WHERE s.operation_id = o.operation_id AND s.stop_requested_at IS NULL) AS paused_until
+              WHERE s.operation_id = o.operation_id AND s.stop_requested_at IS NULL
+                AND s.returned_at IS NOT NULL) AS paused_until,
+            (SELECT s.progress FROM operations.operation_slices s
+              WHERE s.operation_id = o.operation_id) AS progress
        FROM operations.operations o WHERE o.operation_id = $1`,
     [operationId, LEDGER_SETTLED_KINDS, PAUSE_LIMIT_SECONDS],
   )
@@ -1221,7 +1231,10 @@ async function blockingOf(
     return { blockedBy: { operationId, state, actor: 'operator' }, checkedAgain: true }
   }
   if (state === 'running') {
-    return { checkedAgain: false, pausedUntil: rows[0]?.textOrNull('paused_until') ?? null }
+    // As `run.state` says it: not while a piece is at work, nor once every piece is done.
+    const until = rows[0]?.textOrNull('paused_until') ?? null
+    const rests = until !== null && !piecesDone(rows[0]?.json('progress') as JsonValue)
+    return { checkedAgain: false, pausedUntil: rests ? until : null }
   }
   return undefined
 }
@@ -1279,7 +1292,7 @@ export function resolutionOfOperation(o: {
     return {
       kind: 'ask_human',
       pollAfterSeconds: 300,
-      reason: `${operationId === null ? 'It is paused' : `It waits for operation ${operationId}, a data change in pieces that is paused`}. Waiting alone does not help: a person continues or stops it in the Web App or the command line. Unless continued by ${endsAt}, it is stopped. Tell your human.`,
+      reason: `${operationId === null ? 'It is paused' : `It waits for operation ${operationId}, a data change in pieces that is paused`}. Waiting alone does not help: a person continues it in the Web App (outside production in the command line too) or stops it in either. Unless continued by ${endsAt}, it is stopped. Tell your human.`,
     }
   }
   if (o.endedPieces !== undefined && (o.state === 'failed' || o.state === 'verification_failed')) {

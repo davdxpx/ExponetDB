@@ -21,8 +21,6 @@ export interface SliceRun {
   readonly stopRequested: {
     readonly at: Date
     readonly by: string
-    /** Asked for longer ago than {@link STOP_LIMIT_SECONDS} and still not carried out. */
-    readonly overdue: boolean
   } | null
   /** What the kind wrote down at the end of the last slice. */
   readonly progress: JsonObject
@@ -31,8 +29,6 @@ export interface SliceRun {
 }
 
 export const PAUSE_LIMIT_SECONDS = 24 * 3600
-/** So long a stop is tried while the target does not answer; then its end is unknown to ExponetDB. */
-export const STOP_LIMIT_SECONDS = 300
 
 /**
  * The SQL test, over the slices row `s`, that a run given back is due. `$n` is the pause limit. A stop
@@ -50,10 +46,9 @@ export async function readSliceRun(
   const { rows } = await q.query(
     'operations.slices.read',
     `SELECT paused_at, paused_by, pause_reason, stop_requested_at, stop_requested_by, next_at, progress,
-            coalesce(paused_at <= clock_timestamp() - make_interval(secs => $2::double precision), false) AS too_long,
-            coalesce(stop_requested_at <= clock_timestamp() - make_interval(secs => $3::double precision), false) AS overdue
+            coalesce(paused_at <= clock_timestamp() - make_interval(secs => $2::double precision), false) AS too_long
        FROM operations.operation_slices WHERE operation_id = $1`,
-    [operationId, PAUSE_LIMIT_SECONDS, STOP_LIMIT_SECONDS],
+    [operationId, PAUSE_LIMIT_SECONDS],
   )
   const row = rows[0]
   if (row === undefined) return undefined
@@ -69,10 +64,7 @@ export async function readSliceRun(
             reason: row.text('pause_reason') === 'person' ? 'person' : 'no_progress',
             tooLong: row.bool('too_long'),
           },
-    stopRequested:
-      stopAt === null
-        ? null
-        : { at: stopAt, by: row.text('stop_requested_by'), overdue: row.bool('overdue') },
+    stopRequested: stopAt === null ? null : { at: stopAt, by: row.text('stop_requested_by') },
     progress: row.json('progress') as JsonObject,
     nextAt: row.dateOrNull('next_at'),
   }

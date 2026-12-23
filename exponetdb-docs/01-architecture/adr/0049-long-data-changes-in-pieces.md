@@ -177,7 +177,8 @@ In the target: the event `nontx_started`, repeated per piece with
 exists in every ledger, so no target needs a change. The log is kept for ever and
 every later migration reads it, so one run writes **at most 20,000 events**: the smallest
 piece grows with the estimated size of the table, up to the largest of 10,000 rows, which is why one run covers at most
-200 million. At the limit the run stops for a person. A new query reads only the latest event of a run; the readers of today, which load every
+200 million. Where rows take so long that even this size is too much, the pieces are
+smaller. At the limit the run stops for a person, who resumes it. A new query reads only the latest event of a run; the readers of today, which load every
 event of a migration (status, resume, give up, reconcile), learn to pass over the pieces in between.
 
 A run that stopped never writes `nontx_failed` or the closing
@@ -237,7 +238,7 @@ means one of these measurements, read by the observer login:
 | a standby that streams, by what it has **written**, not replayed (a standby may replay late on purpose) | it is more than 10 s behind | below 5 s |
 | archiving of the write-ahead log, if it is switched on | the last attempt failed, or more than 100 files wait | the next one succeeded and fewer than 50 wait |
 | connections | more than 80 % are in use | below 70 % |
-| time per key covered, over the last pieces | three times the median of the first ten pieces, and the piece took more than 250 ms | after 30 s, with a quarter of the size |
+| time per key covered, over the last pieces, without what every piece costs (the time of the fastest one) | three times the median of the first ten pieces, and the piece took more than 250 ms | after 30 s, with a quarter of the size |
 
 A value that cannot be read does not count as "calm": the run goes on with
 the smallest size and the screen names what is not known. If the waiting sessions themselves
@@ -247,7 +248,8 @@ waiting for the brake counts, not the work of other operations and not an update
 no measurement can hold it silently for ever.
 
 The size adapts: it starts with one row, because how long a row takes is not known before, doubles while a
-piece takes less than 250 ms and is halved above 1 s, between 50 rows (more on a large table, §4) and 10,000.
+piece takes less than 250 ms and is halved above 1 s, between 50 rows (more on a large table, §4) and 10,000. Up to that
+smallest size it doubles as long as a piece takes less than 1 s; only a piece above 2 s makes it smaller than that.
 Only when a piece takes more than 2 s does it go below the 50, down to one row: the next one could otherwise reach
 the time limit. After each piece the
 run rests at least as long as the piece took. A piece has a lock timeout of 1 s
@@ -279,7 +281,8 @@ row stays locked and how much is written at a time.
   go on, and a signed-in command line may be driven by a program (authorization.md §6.3). After 24 hours of pause the
   worker stops the run. Other migrations can be planned again once the rest is resumed or given up. What is left needs a resume plan with its own
   approval, because the approval was given for the state of that day.
-- **Stop**: when the target does not answer or is suspended, the stop is tried for five minutes. Then the
+- **Stop**: when the target does not answer, is suspended, or another session holds its schema lock, the stop (also the
+  one after 24 hours of pause) is tried for five minutes from the first failed try. Then the
   outcome is unknown to ExponetDB (`needs_attention`), and a person can release the database from there. Otherwise it
   ends the operation at the last bound as `partially_applied`,
   which is the state a non-transactional migration has today when it breaks
