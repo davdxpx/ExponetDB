@@ -149,6 +149,13 @@ import {
   NotificationSchema,
 } from './breakglass.ts'
 import {
+  DatabaseAccessSchema,
+  RelationAccessParamsSchema,
+  RelationAccessSchema,
+  RoleAccessParamsSchema,
+  RoleAccessSchema,
+} from './database-access.ts'
+import {
   BaselinePlanRequestSchema,
   BreakGlassActivateRequestSchema,
   BreakGlassGrantListQuerySchema,
@@ -1029,6 +1036,39 @@ export const ROUTES = [
     pathParams: targetParams,
     response: { status: 200, schema: PgRoleListSchema },
     errors: LIVE_TARGET_ERRORS,
+  },
+  {
+    operationId: 'getDatabaseAccess',
+    method: 'get',
+    path: '/targets/{target}/access',
+    summary:
+      'Every role of the target database at a glance: how much it reads and changes, what stands out, and which roles it may take on. Needs diagnostics.read and schema.read.',
+    action: 'database_access.get',
+    pathParams: targetParams,
+    response: { status: 200, schema: DatabaseAccessSchema },
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE'],
+  },
+  {
+    operationId: 'getRoleAccess',
+    method: 'get',
+    path: '/targets/{target}/access/roles/{role}',
+    summary:
+      'What one role may do: each table and view it reaches, the way it gets there, and whether row policies hold it. Needs diagnostics.read and schema.read.',
+    action: 'database_access.get',
+    pathParams: RoleAccessParamsSchema,
+    response: { status: 200, schema: RoleAccessSchema },
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE', 'NOT_FOUND'],
+  },
+  {
+    operationId: 'getRelationAccess',
+    method: 'get',
+    path: '/targets/{target}/access/relations/{qualifiedName}',
+    summary:
+      'Who may do what with one table or view (schema.name, URL-encoded): each role with its way, and the views, functions and related tables that lead to the same rows. Needs diagnostics.read and schema.read.',
+    action: 'database_access.get',
+    pathParams: RelationAccessParamsSchema,
+    response: { status: 200, schema: RelationAccessSchema },
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE', 'NOT_FOUND'],
   },
   {
     operationId: 'getQueryStats',
