@@ -120,6 +120,22 @@ If any input is missing or stale, the value is `unknown`, never a guess (C-28,
 C-30). A cluster whose last drill is older than its cadence shows "unproven"
 next to its backup status.
 
+**[DECIDED]** (2026-12-23) Two states say what is really missing instead of
+"overdue" and "never"; neither changes what counts as protected:
+
+- A drill passed and no backup policy sets a cadence: the reason is
+  `drill_cadence_missing`, not `drill_overdue`. Nothing is late, and nothing says
+  when the next drill is due, so the cluster stays "unproven" until a policy is
+  set. `drill.state` stays `overdue` with `cadenceDays: null` on the wire, because
+  the list is closed and a released CLI refuses an answer with an unknown value;
+  the CLI and the Web App show "Passed, no cadence set".
+- No checked backup counts, but the check of one passed: beside
+  `no_verified_backup` a reason names why the newest of them does not count (a physical backup before a
+  logical one):
+  `checked_not_off_host` (its repository is a directory on a server),
+  `checked_logical_only`, `checked_not_listed` (the engine no longer lists it) or
+  `checked_catalog_stale` (the list of its repository is out of date).
+
 Objectives are per **environment** (production may promise RPO 15 min / RTO
 4 h; staging may promise nothing). V1 recommendation for REOSA production:
 RPO ≤ 15 min, RTO ≤ 4 h, drill monthly for the first quarter, then quarterly.

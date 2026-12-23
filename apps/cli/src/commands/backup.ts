@@ -103,8 +103,41 @@ function protectionTone(state: BackupProtection['state']): Tone {
   return state === 'protected' ? 'ok' : state === 'unprotected' ? 'error' : 'warn'
 }
 
+/** A drill passed, and no backup policy says when the next one is due. */
+const cadenceMissing = (drill: BackupProtection['drill']): boolean =>
+  drill.state === 'overdue' && drill.cadenceDays === null
+
+/** The state of the restore drills in words. */
+const drillWords = (drill: BackupProtection['drill']): string =>
+  cadenceMissing(drill) ? 'passed, no cadence set' : drill.state.replaceAll('_', ' ')
+
+/** A reason that needs more than its code: what is there, what is missing and what to do. */
+const REASON_WORDS: Readonly<Record<string, string>> = {
+  drill_cadence_missing:
+    'A restore drill passed, but no backup policy says how often one is due: set one with `exponetdb backup policy set`.',
+  checked_not_off_host:
+    'The files of a backup were checked and passed. It does not count for the protection: its repository is a directory on a server and can be lost with it. Add a repository at a storage provider.',
+  checked_logical_only:
+    'The files of a logical backup were checked and passed. It does not count for the protection: it may hold only some of the databases. Check a physical backup too.',
+  checked_not_listed:
+    'The files of a backup were checked and passed. It does not count for the protection: the engine no longer lists it.',
+  checked_catalog_stale:
+    'The files of a backup were checked and passed. It does not count for the protection: the list of its repository is out of date. Run `exponetdb backup refresh`.',
+}
+
+/** When a backup that counts was last checked: a check that passed and does not count is no "never". */
+const lastChecked = (p: BackupProtection, now: number): string =>
+  p.lastVerifiedBackupAt !== null
+    ? ago(p.lastVerifiedBackupAt, now)
+    : p.reasons.some((r) => r.startsWith('checked_'))
+      ? 'none that counts'
+      : 'never'
+
 /** The measured protection of a cluster: the state, why it is not protected, RPO, RTO, drills. */
 export function protectionBlocks(p: BackupProtection, now: number): Block[] {
+  const words = p.reasons.flatMap((r) =>
+    Object.hasOwn(REASON_WORDS, r) ? [REASON_WORDS[r] ?? r] : [],
+  )
   return [
     {
       kind: 'status',
@@ -139,16 +172,14 @@ export function protectionBlocks(p: BackupProtection, now: number): Block[] {
           'PITR window',
           p.pitrWindow === null ? 'none' : `${p.pitrWindow.from} to ${p.pitrWindow.to}`,
         ],
-        [
-          'Last physical backup checked',
-          p.lastVerifiedBackupAt === null ? 'never' : ago(p.lastVerifiedBackupAt, now),
-        ],
+        ['Last physical backup checked', lastChecked(p, now)],
         [
           'Drills',
-          `${p.drill.state.replaceAll('_', ' ')}${p.drill.lastPassedAt === null ? '' : `, last passed ${ago(p.drill.lastPassedAt, now)}`}${p.drill.cadenceDays === null ? '' : `, every ${p.drill.cadenceDays} days`}`,
+          `${drillWords(p.drill)}${p.drill.lastPassedAt === null ? '' : `, last passed ${ago(p.drill.lastPassedAt, now)}`}${p.drill.cadenceDays === null ? '' : `, every ${p.drill.cadenceDays} days`}`,
         ],
       ],
     },
+    ...(words.length === 0 ? [] : [{ kind: 'text', lines: words, tone: 'warn' } as const]),
   ]
 }
 
@@ -301,10 +332,8 @@ export const backupCommands: readonly CommandSpec[] = [
       String(c.repositories),
       c.protection.state,
       seconds(c.protection.rpo.achievableSeconds),
-      c.protection.lastVerifiedBackupAt === null
-        ? 'never'
-        : ago(c.protection.lastVerifiedBackupAt, now),
-      c.protection.drill.state.replaceAll('_', ' '),
+      lastChecked(c.protection, now),
+      drillWords(c.protection.drill),
       c.protection.reasons.length === 0 ? '-' : c.protection.reasons.join(', '),
     ],
     empty: 'No clusters you may read.',
