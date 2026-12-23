@@ -66,6 +66,8 @@ export const wave9Messages = {
   'wave9.protection.state.unproven': 'Unproven',
   'wave9.protection.state.unknown': 'Unknown',
   'wave9.protection.reasons': 'Why it is not protected',
+  'wave9.protection.unproven': 'Not proven yet',
+  'wave9.protection.unproven.item': 'Not proven yet:',
   'wave9.protection.rpo': 'Recovery point',
   'wave9.protection.rpo.unknown': 'Not measured',
   'wave9.protection.rpo.uncertainty': '(± {value})',
@@ -116,7 +118,10 @@ export const wave9Messages = {
     'The files of a backup were checked and passed. It does not count: the list of its repository is out of date. Refresh the catalog.',
   'wave9.reason.noVerifiedBackup': 'No checked backup counts for the protection.',
   'wave9.reason.walArchiveFailing': 'WAL archiving is failing.',
-  'wave9.reason.walGap': 'The archived WAL has a gap.',
+  'wave9.reason.walGap':
+    'The archived WAL has a gap that cuts off a backup in the list. Take a full backup now.',
+  'wave9.reason.walContinuityUnproven':
+    'No archived WAL is missing by name, but nothing read all of it. The check of a backup reads only the WAL that backup needs.',
   'wave9.reason.rpoAboveObjective': 'The recovery point is above its objective.',
   'wave9.reason.rpoUnknown': 'The recovery point could not be measured.',
   'wave9.reason.drillNever': 'No restore drill has run.',
@@ -126,7 +131,13 @@ export const wave9Messages = {
   'wave9.reason.drillCadenceMissing':
     'No backup policy says how often a restore drill is due. Set a policy with a drill cadence.',
   'wave9.reason.drillFailed': 'The last restore drill failed.',
-  'wave9.reason.lockNotProven': 'No repository lock is proven.',
+  'wave9.reason.lockNotProven':
+    'Nobody recorded in the last year that the provider refuses to delete a backup.',
+  'wave9.reason.lockIneffective': 'The server can delete or overwrite the backups: no lock holds.',
+  'wave9.reason.subkeyCheckMissing':
+    'Nobody recorded the check of the encryption sub-keys (pgBackRest before 2.59.3).',
+  'wave9.reason.subkeysWeak':
+    'An encryption sub-key is weak or could not be checked. Make a new repository and a full backup into it.',
   'wave9.reason.offlineKeyUnconfirmed': 'Nobody confirmed an offline copy of the key.',
   'wave9.reason.engineAdvisory': 'The backup engine has an advisory.',
   'wave9.reason.notOffHost': 'No copy is off the host.',

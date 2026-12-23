@@ -2558,6 +2558,20 @@ export const ACTIONS = {
     'cluster',
     { ...REAUTH, wave: '9', basis: 'ADR-0036 §4; bundle offline-key-attestation' },
   ),
+  'backup.repository.record_check.plan': registryPlan(
+    "Plan the record of a person's check of a backup repository",
+    'cluster',
+    {
+      wave: '9',
+      basis: 'ADR-0036 §2 and §5: the deletion lock and the encryption sub-keys; no key is read',
+    },
+  ),
+  'backup.repository.record_check': registryKind(
+    "Record a person's check of a backup repository (deletion lock, encryption sub-keys)",
+    fixed('high'),
+    'cluster',
+    { ...REAUTH, wave: '9', basis: 'ADR-0036 §2 and §5; bundle backup-repository-checks' },
+  ),
   'backup.policy.set.plan': registryPlan('Plan a backup policy for a cluster', 'cluster', {
     wave: '9',
     basis: 'architecture.md §5 (09-backups-and-restore): repository or policy change, high, human',

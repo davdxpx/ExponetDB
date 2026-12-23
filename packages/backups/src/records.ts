@@ -16,10 +16,11 @@ import type {
   DrillFact,
   PolicyFact,
   ProtectionInput,
+  RecordedFact,
   RepositoryFact,
   WalFact,
 } from './protection.ts'
-import { durationMs, verifiedBackupWithin } from './protection.ts'
+import { durationMs, lockState, verifiedBackupWithin } from './protection.ts'
 import { beforeTimelineChange, currentArchives, highestTimeline } from './timelines.ts'
 
 /**
@@ -126,7 +127,7 @@ export async function listRepositories(
   q: Queryable,
   clusterId: string,
   options: { readonly includeRetired?: boolean } = {},
-): Promise<RepositoryRecord[]> {
+): Promise<ListedRepository[]> {
   const { rows } = await q.query(
     'backups.repositories.list',
     `SELECT ${REPOSITORY_COLUMNS} FROM backups.repositories
@@ -134,7 +135,82 @@ export async function listRepositories(
       ORDER BY priority, created_at, repository_id LIMIT 64`,
     [clusterId, options.includeRetired ?? true],
   )
-  return rows.map(repositoryOf)
+  const checks = await newestChecks(
+    q,
+    rows.map((row) => row.text('repository_id')),
+  )
+  return rows.map(repositoryOf).map((r) => ({
+    ...r,
+    checks: checks.filter((c) => c.repositoryId === r.repositoryId),
+  }))
+}
+
+/** What a person checked by hand and recorded; the newest check of a subject counts, of two at one time the failed one. */
+export interface RecordedCheck {
+  readonly repositoryId: string
+  readonly subject: string
+  readonly outcome: 'passed' | 'failed'
+  readonly observed: string
+  readonly checkedAt: Date
+  readonly recordedAt: Date
+  readonly recordedBy: string
+  readonly operationId: string
+}
+
+export interface ListedRepository extends RepositoryRecord {
+  readonly checks: readonly RecordedCheck[]
+}
+
+export async function newestChecks(
+  q: Queryable,
+  repositoryIds: readonly string[],
+): Promise<RecordedCheck[]> {
+  if (repositoryIds.length === 0) return []
+  const { rows } = await q.query(
+    'backups.repositories.checks',
+    `SELECT DISTINCT ON (repository_id, subject) repository_id, subject, outcome, observed, checked_at, recorded_at,
+            recorded_by, operation_id
+       FROM backups.repository_checks WHERE repository_id = ANY ($1::text[])
+      ORDER BY repository_id, subject, checked_at DESC, outcome, recorded_at DESC`,
+    [repositoryIds],
+  )
+  return rows.map((row) => ({
+    repositoryId: row.text('repository_id'),
+    subject: row.text('subject'),
+    outcome: row.text('outcome') as RecordedCheck['outcome'],
+    observed: row.text('observed'),
+    checkedAt: row.date('checked_at'),
+    recordedAt: row.date('recorded_at'),
+    recordedBy: row.text('recorded_by'),
+    operationId: row.text('operation_id'),
+  }))
+}
+
+function recordedFact(r: ListedRepository, subject: string): RecordedFact | null {
+  const c = r.checks.find((x) => x.subject === subject)
+  return c === undefined ? null : { outcome: c.outcome, checkedAtMs: c.checkedAt.getTime() }
+}
+
+/** The lock as every interface shows it: `proven` only by a recorded check that is not too old. */
+export function lockCapabilityOf(
+  r: ListedRepository,
+  nowMs: number,
+): BackupRepositoryView['lock']['capability'] {
+  const lockCheck = recordedFact(r, 'deletion_lock')
+  const { lockMode, lockCapability } = r
+  return lockState({ lockMode, lockCapability, lockCheck }, nowMs) === 'proven'
+    ? 'proven'
+    : lockCheck?.outcome === 'failed'
+      ? 'unproven'
+      : r.lockCapability
+}
+
+/** The engine advisory as every interface shows it: a passed sub-key check ends that one only. */
+function advisoryOf(r: ListedRepository): RepositoryFact['engineAdvisory'] {
+  return r.engineAdvisory === 'subkey_check_missing' &&
+    recordedFact(r, 'encryption_subkeys')?.outcome === 'passed'
+    ? 'none'
+    : r.engineAdvisory
 }
 
 export async function getRepository(
@@ -152,7 +228,13 @@ export async function getRepository(
 }
 
 /** The REST view; `withLocation` only for `registry.manage` holders (ADR-0036 §1). */
-export function repositoryView(r: RepositoryRecord, withLocation: boolean): BackupRepositoryView {
+export function repositoryView(
+  r: ListedRepository,
+  withLocation: boolean,
+  nowMs: number,
+  names: ReadonlyMap<string, string>,
+): BackupRepositoryView {
+  const capability = lockCapabilityOf(r, nowMs)
   return {
     id: r.repositoryId as BackupRepositoryView['id'],
     clusterId: r.clusterId as BackupRepositoryView['clusterId'],
@@ -175,15 +257,18 @@ export function repositoryView(r: RepositoryRecord, withLocation: boolean): Back
     secretSource: 'host_config',
     lock: {
       mode: r.lockMode,
-      capability: r.lockCapability,
+      capability,
       retentionDays: r.lockRetentionDays,
-      provenAt: null,
+      provenAt:
+        capability === 'proven'
+          ? iso(r.checks.find((c) => c.subject === 'deletion_lock')?.checkedAt ?? null)
+          : null,
     },
     encryption: { cipher: r.cipher, offlineCopyConfirmedAt: iso(r.offlineCopyConfirmedAt) },
     engineVersion: {
       pinned: r.pinnedEngineVersion,
       observed: r.observedEngineVersion,
-      advisory: r.engineAdvisory,
+      advisory: advisoryOf(r),
     },
     state: r.state,
     revision: r.revision,
@@ -196,6 +281,15 @@ export function repositoryView(r: RepositoryRecord, withLocation: boolean): Back
             errorCode: r.reconciliationError,
             reason: r.reconciliationReason,
           },
+    checks: r.checks.map((c) => ({
+      subject: c.subject,
+      outcome: c.outcome,
+      observed: c.observed,
+      checkedAt: c.checkedAt.toISOString(),
+      recordedAt: c.recordedAt.toISOString(),
+      recordedBy: { identityId: c.recordedBy as never, name: names.get(c.recordedBy) ?? null },
+      operationId: c.operationId as never,
+    })),
     createdAt: r.createdAt.toISOString(),
     retiredAt: iso(r.retiredAt),
   }
@@ -744,7 +838,10 @@ export async function protectionFacts(
       provider: r.provider,
       state: r.state,
       ownership: r.ownership,
+      lockMode: r.lockMode,
       lockCapability: r.lockCapability,
+      lockCheck: recordedFact(r, 'deletion_lock'),
+      subkeyCheck: recordedFact(r, 'encryption_subkeys'),
       // What the engine said wins over what a person declared at adoption (review finding A-8).
       cipher: r.observedCipher ?? r.cipher,
       offlineCopyConfirmed: r.offlineCopyConfirmedAt !== null,

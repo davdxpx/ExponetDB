@@ -17,6 +17,7 @@ import {
   listRepositories,
   listRestores,
   listRuns,
+  lockCapabilityOf,
   openCheckOf,
   planBackupRun,
   planBackupVerify,
@@ -26,6 +27,7 @@ import {
   planPolicySet,
   planRecovery,
   planRepositoryAdopt,
+  planRepositoryCheck,
   planRepositoryOwnership,
   planRepositoryRetire,
   planRestoreDiscard,
@@ -42,6 +44,7 @@ import type {
   BackupPolicyBody,
   BackupPolicyView,
   BackupRepositoryAdoptRequest,
+  BackupRepositoryCheckRequest,
   BackupRepositoryList,
   BackupRepositoryOfflineKeyAttestRequest,
   BackupRepositoryOwnershipRequest,
@@ -88,6 +91,18 @@ export interface BackupHostOptions {
 const LIMIT = 200
 /** At most this many clusters are summed into the overview's counts (an internal installation is far below). */
 const OVERVIEW_CLUSTERS = 1000
+
+/** The names of people for a view; never an email address. */
+async function namesOf(q: Queryable, ids: readonly string[]): Promise<ReadonlyMap<string, string>> {
+  if (ids.length === 0) return new Map()
+  const { rows } = await q.query(
+    'application.backups.names',
+    `SELECT identity_id, coalesce(display_name, kind || ' #' || label_number) AS name
+       FROM auth.identities WHERE identity_id = ANY ($1::text[])`,
+    [ids],
+  )
+  return new Map(rows.map((row) => [row.text('identity_id'), row.text('name')]))
+}
 
 export class BackupUseCases {
   readonly #h: RegistryHost
@@ -265,7 +280,7 @@ export class BackupUseCases {
         provider: r.provider as never,
         ownership: r.ownership,
         state: r.state,
-        lockCapability: r.lockCapability,
+        lockCapability: lockCapabilityOf(r, nowMs),
         reconciledAt: r.reconciledAt?.toISOString() ?? null,
         ...(r.reconciliationOutcome === 'partial' && r.reconciliationReason !== null
           ? { incompleteReason: r.reconciliationReason }
@@ -288,9 +303,14 @@ export class BackupUseCases {
     await this.#cluster('backup.repository.list', caller, clusterId)
     const withLocation = await this.#seesLocation(caller, clusterId)
     const items = await listRepositories(this.#h.store, clusterId, { includeRetired: true })
+    const nowMs = this.#h.clock.nowMs()
+    const names = await namesOf(
+      this.#h.store,
+      items.flatMap((r) => r.checks.map((c) => c.recordedBy)),
+    )
     return {
       clusterId: clusterId as never,
-      repositories: items.slice(0, 64).map((r) => repositoryView(r, withLocation)),
+      repositories: items.slice(0, 64).map((r) => repositoryView(r, withLocation, nowMs, names)),
       source: 'control_store',
       observedAt: this.#now(),
     }
@@ -500,6 +520,24 @@ export class BackupUseCases {
       idem,
       async () => ({ kind: 'cluster', clusterId }),
       (tx, actor) => planOfflineKeyAttestation(tx, context, actor, repositoryId, request.statement),
+    )
+  }
+
+  /** A person's record of a check made by hand (ADR-0036 §2 and §5). */
+  async planRepositoryCheck(
+    caller: CallerLike,
+    repositoryId: string,
+    request: BackupRepositoryCheckRequest,
+    idem?: Idempotency,
+  ): Promise<PlanView> {
+    const context = this.#context()
+    const clusterId = await this.#repositoryCluster(repositoryId)
+    return this.#h.plan(
+      caller,
+      'backup.repository.record_check.plan',
+      idem,
+      async () => ({ kind: 'cluster', clusterId }),
+      (tx, actor) => planRepositoryCheck(tx, context, actor, repositoryId, request),
     )
   }
 

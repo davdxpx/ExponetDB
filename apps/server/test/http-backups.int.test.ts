@@ -93,6 +93,9 @@ interface Host {
   runLabel: string
   /** VC-061: the repository's key was changed, or the repository was deleted. */
   damage?: 'wrong_key' | 'deleted' | undefined
+  /** What the listing says of the stanza and the engine (default: not encrypted, 2.60.0). */
+  cipher?: string
+  engineVersion?: string
   /** `labels` are restic snapshots of logical backups. */
   logical?: boolean
   /** WAL gaps the repository has; an agent of backup.list@1 reports the newest 64 of them. */
@@ -201,12 +204,12 @@ function listing(host: Host): JsonObject {
     }
   })
   return {
-    engineVersion: '2.60.0',
+    engineVersion: host.engineVersion ?? '2.60.0',
     stanza: {
       status: 'ok',
       message: 'ok',
       systemIdentifier: host.systemIdentifier,
-      cipher: 'none',
+      cipher: host.cipher ?? 'none',
     },
     backups: [
       ...older,
@@ -2036,6 +2039,65 @@ describe('backups through REST, the worker and a simulated node', () => {
     await node.stop()
   })
 
+  it('records a check only where it applies, and on nonprod without an approval', async () => {
+    const { w, node } = await logicalWorld()
+    const { id } = (
+      await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backup-repositories`)
+    ).body.repositories[0]
+    const record = (subject: string) =>
+      owner.browser.call('POST', `/api/v1/backup-repositories/${id}/checks`, {
+        subject,
+        outcome: 'failed',
+        checkedAt: new Date(Date.now() - 60_000).toISOString(),
+        observed: 'Seen in a test.',
+      })
+    const reason = async (subject: string) => {
+      const answer = await record(subject)
+      return [answer.status, answer.body?.details?.reason]
+    }
+    // Only pgBackRest has these sub-keys.
+    expect(await reason('encryption_subkeys')).toEqual([409, 'check_not_applicable'])
+    const lock = await record('deletion_lock')
+    expect([lock.status, lock.body?.approvals?.required], lock.text).toEqual([201, 0])
+    const retired = await planAndApply(`/api/v1/backup-repositories/${id}/retire`, {
+      acknowledge: { storageKept: true, noLongerProtectedByExponetdb: true },
+    })
+    expect(retired.operation.state).toBe('succeeded')
+    expect(await reason('deletion_lock')).toEqual([409, 'repository_retired'])
+    // The plan made before does not record anything any more.
+    await owner.reauth()
+    const late = await owner.browser.call('POST', `/api/v1/plans/${lock.body.id}/apply`, {})
+    expect([late.status, late.body?.code]).toEqual([409, 'PLAN_STALE'])
+    await node.stop()
+  })
+
+  it('lets only a check made after the adoption outweigh a repository declared without a lock', async () => {
+    const { w, node } = await setup('nonprod')
+    await planAndApply(`/api/v1/clusters/${w.clusterId}/backup-repositories`, {
+      ...ADOPT,
+      declaredLockMode: 'none',
+    })
+    const reasons = async () =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)).body.protection
+        .reasons as string[]
+    const { id } = (
+      await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backup-repositories`)
+    ).body.repositories[0]
+    expect(await reasons()).toContain('lock_ineffective')
+    const lock = (checkedAt: number) => ({
+      subject: 'deletion_lock',
+      outcome: 'passed',
+      checkedAt: new Date(checkedAt).toISOString(),
+      observed: 'Both were refused.',
+    })
+    const path = `/api/v1/backup-repositories/${id}/checks`
+    const old = await owner.browser.call('POST', path, lock(Date.now() - 3_600_000))
+    expect([old.status, old.body?.details?.reason]).toEqual([409, 'check_before_adoption'])
+    await planAndApply(path, lock(Date.now() - 1))
+    expect(await reasons()).not.toContain('lock_ineffective')
+    await node.stop()
+  })
+
   it('refuses to verify a logical backup on an agent that reads only a part of it', async () => {
     const { w, node, host, backupId } = await logicalWorld(['backup.verify@2'])
     const refused = await verifyOf(w, backupId)
@@ -2422,6 +2484,119 @@ describe('backups through REST, the worker and a simulated node', () => {
       'REGISTRY_CONFLICT',
       'repository_retired',
     ])
+    await node.stop()
+  })
+
+  it("records a person's check of the lock and of the sub-keys with who, when and what was seen, and the protection follows it", async () => {
+    const { w, node, host } = await setup('prod')
+    const repositoryId = await adopt(w)
+    host.cipher = 'aes-256-cbc'
+    const checks = `/api/v1/backup-repositories/${repositoryId}/checks`
+    const read = async () => {
+      const [catalog, listed] = await Promise.all([
+        owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`),
+        owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backup-repositories`),
+      ])
+      expect([catalog.status, listed.status]).toEqual([200, 200])
+      const repo = listed.body.repositories.find((r: { id: string }) => r.id === repositoryId)
+      return { reasons: catalog.body.protection.reasons as string[], repo }
+    }
+    const before = await read()
+    expect(before.reasons).toContain('lock_not_proven')
+    expect(before.repo.checks).toEqual([])
+    const lock = {
+      subject: 'deletion_lock',
+      outcome: 'passed',
+      checkedAt: new Date(Date.now() - 3_600_000).toISOString(),
+      observed: 'Delete and overwrite of a WAL file: AccessDenied. backup.info was rewritten.',
+    }
+    // Nothing is recorded that says nothing, lies ahead, or carries a key.
+    for (const [body, status, code, reason] of [
+      [{ ...lock, observed: '  ' }, 422, 'VALIDATION_FAILED', undefined],
+      [{ ...lock, observed: 'aZ09'.repeat(10) }, 422, 'VALIDATION_FAILED', undefined],
+      [
+        { ...lock, checkedAt: new Date(Date.now() + 3_600_000).toISOString() },
+        409,
+        'REGISTRY_CONFLICT',
+        'check_in_future',
+      ],
+      [
+        { ...lock, subject: 'encryption_subkeys', checkedAt: '1970-01-01T00:00:00.000Z' },
+        409,
+        'REGISTRY_CONFLICT',
+        'check_before_advisory',
+      ],
+    ] as const) {
+      const refused = await owner.browser.call('POST', checks, body)
+      expect([refused.status, refused.body?.code, refused.body?.details?.reason]).toEqual([
+        status,
+        code,
+        reason,
+      ])
+    }
+    const { plan, operation } = await planAndApply(checks, lock)
+    expect(plan).toMatchObject({
+      kind: 'backup.repository.record_check',
+      class: 'high',
+      approvals: { required: 1 },
+    })
+    expect([operation.state, operation.verificationOutcome]).toEqual(['succeeded', 'passed'])
+    const proven = await read()
+    expect(proven.reasons).not.toContain('lock_not_proven')
+    expect(proven.repo.lock).toMatchObject({ capability: 'proven', provenAt: lock.checkedAt })
+    expect(proven.repo.checks).toEqual([
+      expect.objectContaining({
+        ...lock,
+        recordedBy: { identityId: owner.identityId, name: expect.any(String) },
+        operationId: operation.id,
+      }),
+    ])
+    // A name, never the address the person signs in with.
+    expect(proven.repo.checks[0].recordedBy.name).not.toContain('@')
+
+    // A later check that failed counts, and a passed one after it.
+    const subkeys = (outcome: string, minutesAgo: number) => ({
+      subject: 'encryption_subkeys',
+      outcome,
+      checkedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+      observed: 'Ran the published check on the host.',
+    })
+    // A passed one needs an engine that was read and does not write weak sub-keys itself.
+    const refusedFor = async () =>
+      (await owner.browser.call('POST', checks, subkeys('passed', 40))).body?.details?.reason
+    expect(await refusedFor()).toBe('repository_engine_unknown')
+    expect((await refresh(w)).state).toBe('succeeded')
+    expect((await read()).reasons).toContain('subkey_check_missing')
+    const early = await owner.browser.call('POST', checks, subkeys('passed', 40))
+    expect(early.status, early.text).toBe(201)
+    host.engineVersion = '2.58.0'
+    expect((await refresh(w)).state).toBe('succeeded')
+    expect(await refusedFor()).toBe('repository_engine_below_floor')
+    await owner.reauth()
+    const stale = await owner.browser.call('POST', `/api/v1/plans/${early.body.id}/apply`, {})
+    expect([stale.status, stale.body?.code]).toEqual([409, 'PLAN_STALE'])
+    host.engineVersion = '2.60.0'
+    expect((await refresh(w)).state).toBe('succeeded')
+    await planAndApply(checks, subkeys('failed', 30))
+    expect((await read()).reasons).toContain('subkeys_weak')
+    // An older check, recorded later, does not hide the newer one.
+    await planAndApply(checks, subkeys('passed', 60))
+    expect((await read()).reasons).toContain('subkeys_weak')
+    await planAndApply(checks, subkeys('passed', 5))
+    const after = await read()
+    expect(after.reasons).not.toContain('subkeys_weak')
+    expect(after.repo.checks.map((c: { subject: string }) => c.subject)).toEqual([
+      'deletion_lock',
+      'encryption_subkeys',
+    ])
+    // Of two checks with one time the failed one counts.
+    const same = new Date(Date.now() - 1000).toISOString()
+    await planAndApply(checks, { ...lock, outcome: 'failed', checkedAt: same })
+    await planAndApply(checks, { ...lock, checkedAt: same })
+    const failed = await read()
+    expect(failed.reasons).toContain('lock_ineffective')
+    expect(failed.repo.lock).toMatchObject({ provenAt: null })
+    expect(failed.repo.lock.capability).not.toBe('proven')
     await node.stop()
   })
 

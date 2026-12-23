@@ -454,6 +454,8 @@ describe('backup reads', () => {
     })
     const text = (await cli(['backup', 'list', CLS])).stdout.replace(/\s+/g, ' ')
     expect(text).toContain('RESTORABLE FROM FIRST TIME LAST TIME')
+    // What is wrong and what nobody proved are told apart.
+    expect(text).toContain('because drill_never; not proven yet: lock_not_proven')
     expect(text).toContain(`${BKR} 2026-10-20T00:00:00Z 2026-10-26T09:00:00Z`)
     expect(text).toContain('They do not count as protection')
   })
@@ -520,6 +522,17 @@ describe('backup reads', () => {
               errorCode: null,
               reason: 'wal_gaps_over_limit',
             },
+            checks: [
+              {
+                subject: 'encryption_subkeys',
+                outcome: 'passed',
+                observed: 'The check found none.',
+                checkedAt: T,
+                recordedAt: T,
+                recordedBy: { identityId: id('idn', 1), name: 'Ada\u001b[31m' },
+                operationId: id('op', 1),
+              },
+            ],
             createdAt: T,
             retiredAt: null,
           },
@@ -533,6 +546,9 @@ describe('backup reads', () => {
     expect(repos.stdout).toContain('withheld')
     expect(repos.stdout).toContain('below_floor')
     expect(repos.stdout).toContain('(wal_gaps_over_limit)')
+    // Who recorded a check, its result and what was seen.
+    expect(repos.stdout).toMatch(/encryption subkeys\s+passed.*Ada.*The check found none/)
+    expect(repos.stdout).not.toContain('\u001b')
     on(
       'GET',
       `/clusters/${CLS}/backup-policy`,
@@ -719,6 +735,29 @@ describe('backup plans', () => {
     expect(out.code, out.stderr).toBe(0)
     expect(sent('POST', path)[0]?.body).toEqual({
       statement: 'The passphrase is in the password manager.',
+    })
+  })
+
+  it('plans the record of a check made by hand, with a time that has a zone', async () => {
+    const path = `/backup-repositories/${BKR}/checks`
+    on('POST', path, plan('planBackupRepositoryCheck', 'backup.repository.record_check'))
+    const record = (at: string) =>
+      cli([
+        ...['backup', 'record-check', BKR, '--subject', 'deletion_lock', '--outcome', 'failed'],
+        ...['--checked-at', at, '--observed', 'A WAL file could be deleted.'],
+      ])
+    for (const at of ['2026-12-01T10:00:00', '2026-02-30T10:00:00Z', 'yesterday']) {
+      const out = await record(at)
+      expect([out.code, out.stderr.includes('--checked-at')], at).toEqual([EXIT.usage, true])
+    }
+    expect(sent('POST', path)).toHaveLength(0)
+    const out = await record('2026-12-01T10:00:00+01:00')
+    expect(out.code, out.stderr).toBe(0)
+    expect(sent('POST', path)[0]?.body).toEqual({
+      subject: 'deletion_lock',
+      outcome: 'failed',
+      checkedAt: '2026-12-01T09:00:00.000Z',
+      observed: 'A WAL file could be deleted.',
     })
   })
 

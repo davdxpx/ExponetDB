@@ -40,6 +40,7 @@ import {
   BackupIdSchema,
   BackupPolicyBodySchema,
   BackupRepositoryAdoptRequestSchema,
+  BackupRepositoryCheckRequestSchema,
   BackupRepositoryIdSchema,
   BackupRepositoryOfflineKeyAttestRequestSchema,
   BackupRepositoryOwnershipRequestSchema,
@@ -1913,6 +1914,15 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         BackupRepositoryIdSchema.parse(field(call.params, 'repositoryId')),
         BackupRepositoryOfflineKeyAttestRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  planBackupRepositoryCheck: async (app, call) =>
+    value(
+      await app.backups.planRepositoryCheck(
+        caller(call),
+        BackupRepositoryIdSchema.parse(field(call.params, 'repositoryId')),
+        BackupRepositoryCheckRequestSchema.parse(call.body),
         idempotency(call),
       ),
     ),
