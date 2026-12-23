@@ -176,6 +176,27 @@ describe('read tools answer what their REST route answers', () => {
     const search = await reader.call('schema_search', { target: t, q: 'accounts' })
     const restSearch = await w.rest(cli, 'GET', `/api/v1/targets/${t}/schema/search?q=accounts`)
     expect(stable(search.structuredContent)).toEqual(stable(restSearch.body))
+    // Without a term it lists the objects of the kinds, page by page.
+    const all = await reader.call('schema_search', { target: t, kinds: ['column'], limit: 1 })
+    const restAll = await w.rest(
+      cli,
+      'GET',
+      `/api/v1/targets/${t}/schema/objects?kinds=column&limit=1`,
+    )
+    expect(restAll.status).toBe(200)
+    expect(all.structuredContent?.['items']).toHaveLength(1)
+    expect(all.structuredContent?.['items']).toEqual((restAll.body as { items: unknown }).items)
+    expect(all.structuredContent?.['complete']).toBe(true)
+    const cursor = all.structuredContent?.['nextCursor']
+    expect(cursor).toEqual(expect.any(String))
+    const second = await reader.call('schema_search', {
+      target: t,
+      kinds: ['column'],
+      limit: 1,
+      cursor,
+    })
+    expect(second.structuredContent?.['items']).toHaveLength(1)
+    expect(second.structuredContent?.['items']).not.toEqual(all.structuredContent?.['items'])
   })
 
   it('migrations, operations and plans', async () => {
@@ -368,6 +389,16 @@ describe('the engine decides; a grant sees only what it covers', () => {
     }[]
     expect(all.some((e) => e.subject.targetId === w.ids.productionTarget)).toBe(true)
     expect(all.some((e) => e.subject.targetId === null)).toBe(true)
+    // A path reads the same events as the id; a path the grant may not see is not found.
+    const path = `${w.ids.slug}/platform/production`
+    const byId = await both.call('audit_search', { target: w.ids.productionTarget, limit: 200 })
+    const byPath = await both.call('audit_search', { target: path, limit: 200 })
+    expect(byPath.structuredContent?.['items']).not.toEqual([])
+    expect(byPath.structuredContent?.['items']).toEqual(byId.structuredContent?.['items'])
+    const hidden = await reader.call('audit_search', { target: path })
+    const unknown = await reader.call('target_get', { target: path })
+    expect(hidden.isError).toBe(true)
+    expect(hidden.content[0]?.text.split('\n')[0]).toBe(unknown.content[0]?.text.split('\n')[0])
   })
 
   it("consent offers the person's targets and what each scope does; a target list grant sees only its targets", async () => {
@@ -544,6 +575,10 @@ describe('pagination and resources', () => {
     expect(JSON.parse(guide.body.result.contents[0].text)).toMatchObject({
       catalog: 'exponetdb.errors/v1',
     })
+    const one = await reader.request('resources/read', {
+      uri: 'exponetdb://guides/error-codes/PLAN_STALE',
+    })
+    expect(JSON.parse(one.body.result.contents[0].text)).toMatchObject({ code: 'PLAN_STALE' })
   })
 
   it('writes no token, argument or catalog text to the logs', async () => {
