@@ -248,9 +248,9 @@ heard: at most 60 s old, and not revoked, decommissioned or refused. Agents up t
 0.9.0 list no instance in the heartbeat, so with them both are `not_known`;
 `unknown`, `starting` and `stopping` read `not_known` too, never `stopped`.
 `failed` reads `stopped`.
-`host.notReported` names the host values (`load`, `memory`, `disk`) without a
+`host.notReported` names the host values (`load`, `memory`, `disk`, `inodes`) without a
 report, and `host.diskInodesUsedPercent` is the share in use on the
-filesystem that has used the largest share of its inodes (`null` without a
+filesystem that has used the largest share of its inodes (absent without a
 report). Both percentages are rounded down, so a value just below a limit does
 not read as having reached it, and both cover only the filesystems the agent
 reports: one it could not read is missing without a word. The agent sends `0` for memory and

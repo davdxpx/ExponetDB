@@ -498,8 +498,7 @@ describe('node agent control plane (control-plane.md)', () => {
       loadAverage1m: 0,
       memoryUsedBytes: 1,
       diskUsedPercent: 0,
-      diskInodesUsedPercent: null,
-      notReported: ['disk'],
+      notReported: ['disk', 'inodes'],
     })
     await beat(
       [reported('running', { walDirectoryBytes: 16_777_216 })],
@@ -523,8 +522,7 @@ describe('node agent control plane (control-plane.md)', () => {
       loadAverage1m: 0,
       memoryUsedBytes: 0,
       diskUsedPercent: 0,
-      diskInodesUsedPercent: null,
-      notReported: ['memory'],
+      notReported: ['memory', 'inodes'],
     })
     expect(await first()).toMatchObject({ serviceState: 'running' })
 

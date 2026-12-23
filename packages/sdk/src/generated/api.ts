@@ -2522,7 +2522,7 @@ export type NodeStatus = {
     readonly serviceState?: string
   }>
   readonly host: ({
-    readonly diskInodesUsedPercent?: number | null
+    readonly diskInodesUsedPercent?: number
     readonly diskUsedPercent: number
     readonly loadAverage1m: number
     readonly memoryUsedBytes: number

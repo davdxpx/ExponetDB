@@ -237,8 +237,8 @@ function NodeStatusView({
                       : t('infra.node.host.gib', {
                           count: (node.host.memoryUsedBytes / 1024 ** 3).toFixed(1),
                         }),
-                    disk: percent(missing(node, 'disk') ? null : node.host.diskUsedPercent),
-                    inodes: percent(node.host.diskInodesUsedPercent ?? null),
+                    disk: percent(missing(node, 'disk') ? undefined : node.host.diskUsedPercent),
+                    inodes: percent(node.host.diskInodesUsedPercent),
                   }),
           },
           {
@@ -327,8 +327,8 @@ function missing(node: NodeStatus, value: string): boolean {
   return node.host?.notReported?.includes(value) === true
 }
 
-function percent(value: number | null): string {
-  return value === null
+function percent(value: number | undefined): string {
+  return value === undefined
     ? t('infra.value.notKnown')
     : t('infra.node.host.percent', { count: Math.floor(value) })
 }

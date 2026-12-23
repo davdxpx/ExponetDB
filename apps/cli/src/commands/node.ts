@@ -55,9 +55,7 @@ function hostRows(host: NodeStatus['host']): [string, string | null][] {
     ['Memory used', value('memory', `${(host.memoryUsedBytes / 1024 ** 3).toFixed(1)} GiB`)],
     [
       'Disk used',
-      inodes === undefined
-        ? bytes
-        : `${bytes}, ${inodes === null ? 'inodes not reported' : `${Math.floor(inodes)} % of the inodes`}`,
+      `${bytes}, ${inodes === undefined ? 'inodes not reported' : `${Math.floor(inodes)} % of the inodes`}`,
     ],
   ]
 }

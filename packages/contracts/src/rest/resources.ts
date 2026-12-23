@@ -2302,21 +2302,15 @@ export const NodeStatusSchema = NodeSchema.extend({
     z.object({
       clusterId: ClusterIdSchema.nullable(),
       localName: name(64, 'Local cluster name such as 17/main.'),
-      running: z.boolean().meta({
-        description:
-          'Kept for older clients: it has no word for "not known" and may be as old as the connection of the agent. Read serviceState.',
-      }),
+      // The old members have no word for "not known" and stay for released clients
+      // (control-plane.md §7). These texts are short: the list of MCP tools has a size limit.
+      running: z.boolean().meta({ description: 'Old: read serviceState.' }),
       serviceState: openEnum(
         ['running', 'stopped', 'not_known'],
-        'As the last heartbeat says; not_known: the agent does not report it, could not tell, or is no longer heard.',
+        'By the last heartbeat.',
       ).optional(),
-      pendingRestart: z.boolean().meta({
-        description: 'Kept for older clients: false also when it is not known. Read restart.',
-      }),
-      restart: openEnum(
-        ['pending', 'none', 'not_known'],
-        'Whether settings wait for a restart, as the last heartbeat says.',
-      ).optional(),
+      pendingRestart: z.boolean().meta({ description: 'Old: read restart.' }),
+      restart: openEnum(['pending', 'none', 'not_known'], 'By the last heartbeat.').optional(),
       serverCertificateExpiresAt: TimestampSchema.nullable(),
     }),
   ),
@@ -2324,20 +2318,13 @@ export const NodeStatusSchema = NodeSchema.extend({
     .object({
       loadAverage1m: z.number().min(0),
       memoryUsedBytes: z.int().min(0),
-      diskUsedPercent: z.number().min(0).max(100).meta({
-        description: 'Bytes of the fullest filesystem the agent reports.',
-      }),
-      diskInodesUsedPercent: z.number().min(0).max(100).nullable().optional().meta({
-        description:
-          'Share of the inodes in use on the filesystem that has used the largest share; at 100 no file can be created, however many bytes are free. null: not reported.',
-      }),
+      diskUsedPercent: z.number().min(0).max(100),
+      // The filesystem with the largest share of its inodes in use; absent when not reported.
+      diskInodesUsedPercent: z.number().min(0).max(100).optional(),
       notReported: z
-        .array(openEnum(['load', 'memory', 'disk'], 'A host value.'))
+        .array(openEnum(['load', 'memory', 'disk', 'inodes'], 'Its number says nothing.'))
         .max(8)
-        .optional()
-        .meta({
-          description: 'Values the agent did not report; their number above is 0 and says nothing.',
-        }),
+        .optional(),
     })
     .nullable(),
   nodeCertificateExpiresAt: TimestampSchema.nullable(),
