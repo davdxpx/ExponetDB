@@ -220,3 +220,17 @@ export async function readObservedState(
 export function targetRefusal(error: unknown): MigrationError | TargetError | unknown {
   return error
 }
+
+const INCOMPLETE_NONTX = sql`SELECT DISTINCT e.migration_id FROM exponetdb.migration_events e
+ WHERE e.event = 'nontx_started'
+   AND NOT EXISTS (SELECT 1 FROM exponetdb.schema_migrations m WHERE m.migration_id = e.migration_id)
+   AND NOT EXISTS (SELECT 1 FROM exponetdb.migration_events r
+                    WHERE r.migration_id = e.migration_id AND r.event = 'ledger_reconciled'
+                      AND r.event_seq > e.event_seq)`
+
+/** The non-transactional migrations of a target that were started and neither recorded nor closed. */
+export async function incompleteStarts(
+  tx: Parameters<typeof readLedgerRows>[0],
+): Promise<string[]> {
+  return (await tx.query(INCOMPLETE_NONTX)).map((r) => r.text('migration_id'))
+}
