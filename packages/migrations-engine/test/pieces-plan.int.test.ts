@@ -345,7 +345,7 @@ describe('the plan of a data change in pieces', () => {
     ],
     ['row security that holds for the owner', update('walled'), /Row security of "public.walled"/],
     ['a schema the role may not use', update('closed.t'), /lacks USAGE on the whole/],
-    ['too many rows', update('huge'), /about 300 million rows; one run covers at most 200 million/],
+    ['too many rows', update('huge'), /about 300 million rows; one run covers at most 190 million/],
   ])('refuses %s', async (_, up, why) => {
     const p = await plan(up)
     const refused = lintOf(p).filter((l) => l.rule === 'pieces_refused')

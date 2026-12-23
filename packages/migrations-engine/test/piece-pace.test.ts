@@ -149,6 +149,36 @@ describe('the size of a piece', () => {
     },
   )
 
+  it('sees a second slow phase after the first one', () => {
+    let state = START
+    const rests = [0, 0, 0, 0].map((_, phase) => {
+      let n = 0
+      for (let i = 0; i < 60; i++) {
+        const size = nextSize(state, 3000)
+        state = afterPiece(state, size, 10 + size * (phase % 2 === 0 ? 0.05 : 0.4), 3000, 0)
+        if (state.slowUntil !== null) n++
+      }
+      return n
+    })
+    expect(rests).toEqual([0, 1, 0, 1])
+  })
+
+  it.each([
+    [180_000_000, 800, 0.05],
+    [90_000_000, 600, 0.2],
+    [190_000_000, 10, 0.01],
+  ])('finishes %s rows below the limit when each piece costs %s ms', (rows, cost, each) => {
+    const smallest = smallestPiece(rows)
+    let state = START
+    let pieces = 0
+    for (let left = rows; left > 0; pieces++) {
+      const size = nextSize(state, smallest)
+      state = afterPiece(state, size, cost + size * each, smallest, 0)
+      left -= size
+    }
+    expect(pieces).toBeLessThan(PACE.events - 3)
+  })
+
   it('climbs back to the smallest piece after one that was too slow', () => {
     const slow = afterPiece({ ...START, size: 5000 }, 5000, 2500, 5000, 0)
     expect(slow.size).toBe(2500)
@@ -168,7 +198,7 @@ describe('the size of a piece', () => {
     expect(smallestPiece(null)).toBe(50)
     expect(smallestPiece(1000)).toBe(50)
     expect(smallestPiece(90_000_000)).toBe(5000)
-    expect(200_000_000 / smallestPiece(200_000_000)).toBeLessThanOrEqual(20_000)
+    expect(190_000_000 / smallestPiece(190_000_000)).toBeLessThanOrEqual(20_000)
   })
 
   it.each([0, 10, 60, 100])('sees slower rows when each piece itself costs %s ms', (cost) => {

@@ -462,8 +462,7 @@ describe('a run that cannot go on where it is', () => {
   const failingForSixMinutes = (id: string) =>
     w.h.worker.query(
       'test.pieces.failing',
-      `UPDATE operations.operation_slices SET progress = jsonb_set(progress, '{endFailsSince}',
-              to_jsonb((extract(epoch FROM clock_timestamp()) * 1000 - 360000)::bigint))
+      `UPDATE operations.operation_slices SET progress = jsonb_set(progress, '{endFails,ms}', '360000')
         WHERE operation_id = $1`,
       [id],
     )
@@ -507,8 +506,11 @@ describe('a run that cannot go on where it is', () => {
       await w.drive({ polls: 1 })
       expect((await shown(id)).holds).toEqual(['target_suspended'])
       // What failed before this stop was asked for does not count.
-      await slices(id, stopped('0 seconds'))
+      await slices(id, stopped('10 minutes'))
+      await due(id)
+      await w.drive({ polls: 1 })
       await failingForSixMinutes(id)
+      await slices(id, stopped('0 seconds'))
       await due(id)
       await w.drive({ polls: 1 })
       expect(await w.operation(id)).toMatchObject({ state: 'running' })
