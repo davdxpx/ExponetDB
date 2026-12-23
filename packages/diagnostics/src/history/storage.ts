@@ -355,7 +355,8 @@ async function readStorageHistory(
             first_bytes::text AS first_bytes, size_bytes::text AS size_bytes,
             CASE WHEN quiet_since < last_day THEN quiet_since::text END AS unused_since
        FROM j
-      ORDER BY (quiet_since < last_day AND NOT enforces) DESC, size_bytes DESC, schema_name, table_name, index_name
+      -- an index that is no longer measured (dropped, most likely) takes no place from those that are
+      ORDER BY (last_day = max(last_day) OVER ()) DESC, (quiet_since < last_day AND NOT enforces) DESC, size_bytes DESC, schema_name, table_name, index_name
       LIMIT ${STORAGE_LIST_MAX + 1}`,
     params,
   )

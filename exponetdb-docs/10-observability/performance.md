@@ -427,3 +427,100 @@ read; the operator session of a signal gets the same limits.
   relations) run at most hourly and on demand with rate limits.
 - Every collection records its own duration; a collection that regularly takes
   more than half its timeout raises a self-observability warning.
+
+## 7. The history of activity and growth
+
+**[OBSERVED]** (2026-12-23, `packages/diagnostics/src/history/`, Control Store
+bundle `database-history`) Sessions, locks, sizes and vacuum runs are live
+values: PostgreSQL forgets them. Two samplers keep them, so that "since when"
+has an answer. Both read as the observer on the path of §6 (identity marker
+first, 5 s statement and 1 s lock timeout), need `pg_read_all_stats`, and never
+read a statement text or a row of a table. An attempt that fails is recorded
+with its code, never as zeros. Nothing is changed on the target and nothing
+starts by itself from what they find.
+
+REST, CLI and Web App only; there is no MCP tool. The histories read only the
+Control Store, never the target. `sampling.state` says whether the newest value
+can be trusted: `active`, `not_sampled_yet`, `not_permitted` (the observer lacks
+`pg_read_all_stats`), `failing` (with the code) or `stopped` (no attempt for
+three periods).
+
+### 7.1 Connections and locks
+
+`GET /targets/{id}/activity-history?range` (`24h`, `7d`, `30d`, `90d`; action
+`session.list`), `exponetdb diagnose activity-history`, page
+`…/performance/activity`. The worker task `activity.sample` takes one sample
+every five minutes:
+
+- of the target's database: client connections, those running a statement, idle
+  in a transaction and waiting for a lock, the age of the longest open
+  transaction and of the longest lock wait, the deadlock counter;
+- of the whole server: client connections and `max_connections`;
+- per application name and role: the same four counts for at most the 20 largest
+  groups. ExponetDB's own connections count as the application `exponetdb`. A
+  name is what the client calls itself: untrusted text.
+
+A sample sees **one instant**. A lock wait that begins and ends between two
+samples is not in it, so "no wait seen" is not "nobody waited". Deadlocks are
+the exception: PostgreSQL counts them, and the history adds the differences of
+two samples with the same start of the statistics; without such a pair the
+number is `null`. A point without a successful sample is `no_sample` with
+`null`, never `0`.
+
+### 7.2 Growth of tables and indexes
+
+`GET /targets/{id}/storage-history?range` and
+`GET /targets/{id}/storage-history/table?schema&table&range` (`30d`, `90d`, `1y`;
+action `table_stats.list`), `exponetdb diagnose storage-history` and
+`table-history`, page `…/performance/growth`. The worker task `storage.sample`
+measures every six hours, one row per relation and UTC day, the newest sample
+of the day:
+
+- the size of the database;
+- the 200 largest tables by the catalog's page count (as `table-stats` chooses
+  them): size, size of their indexes, estimated live and dead rows, vacuum,
+  autovacuum and autoanalyze runs, scans, the last vacuum;
+- the 400 largest indexes of those tables: size, scans, and whether the index
+  enforces a rule (unique, primary key, exclusion).
+
+`measuredTruncated` says that the database has more than is measured. Counters
+become runs per day only between two measured days with the same start of the
+statistics; else they are `null`.
+
+**Unused is a statement about this server and a time.** `unusedSince` is the
+first day from which the scan counter of an index did not move, within one
+start of the statistics. After one measured day it is `null`. A standby counts
+its own scans, and a report may run once a year. An index that enforces a rule
+is needed without a single scan and is never shown as unused. A table or index
+whose `lastDay` is before the newest measured day was dropped or is no longer
+among the largest: it is shown as last measured then, not as unused. Proposals
+for unused indexes stay with the advisors (§4), which name the evidence and the
+way back.
+
+### 7.3 What it costs
+
+Measured on 2026-12-23 on a PostgreSQL 17 container with synthetic data; a real
+server differs.
+
+| | `activity.sample` | `storage.sample` |
+|---|---|---|
+| Period | 5 minutes | 6 hours |
+| On the target, per sample | one connection, 6 short statements of the checks, 1 of the sample (2 while a session waits for a lock) | one connection, 6 short statements of the checks, 3 of the sample |
+| Per minute on the target | 0.2 connections, 1.4 to 1.6 statements | 0.003 connections, 0.03 statements |
+| Time per sample, connecting included | about 30 ms | 70 to 100 ms with 1,000 tables |
+| Rows per target and day in the Control Store | 288 | 4, and one per measured relation: at most 600 |
+| Kept | 90 days | 400 days |
+| Control Store at full retention, per target | about 21 MB (12 applications) | about 102 MB with 600 relations |
+
+`pg_locks` is read only when a session waits for a lock. Sizes are read from the
+files of the chosen relations and take a short `ACCESS SHARE` lock; a table that
+is locked exclusively for longer than a second makes that sample fail instead of
+waiting. Every sample stores its own `duration_ms`.
+
+**Old rows end.** All three tables are partitioned (activity by day, storage by
+month), and before each round the sampler creates the partitions ahead and drops
+the expired ones. No row is deleted one by one. A monthly partition goes when
+its last day is past the retention, so storage rows live up to a month longer.
+
+Reading a history took 0.1 to 0.6 s for `24h` to `90d` of activity, and up to
+0.9 s for a year of growth with 600 relations.

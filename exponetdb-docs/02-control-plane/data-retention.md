@@ -21,6 +21,8 @@ dropping partitions (cheap, no bloat).
 | Health rollups (5-minute min/avg/max) | 400 days | Capacity planning and yearly comparisons with a margin | 90 days-5 years |
 | Statement statistics samples (deltas of `pg_stat_statements` every 5 min, top 200 by total time) | 30 days | Regressions after deploys surface within weeks | 7-90 days |
 | Statement statistics daily aggregates | 400 days | Trend per query fingerprint | 90 days-5 years |
+| Activity samples (connections, locks, every 5 min) | 90 days, dropped as daily partitions **[OBSERVED]** ([`performance.md` §7.3](../10-observability/performance.md#73-what-it-costs)) | Compare this week with the last quarter | 7-400 days |
+| Storage samples and sizes per table, index and day | 400 days, dropped as monthly partitions (up to a month later) **[OBSERVED]** | Yearly growth with a margin; indexes used once a quarter | 90-800 days |
 | Node heartbeats | latest only; state transitions 400 days | Only changes are interesting historically | |
 | Findings | open: until resolved; resolved: 400 days | Recurrence analysis | |
 | Plans: denied, expired, withdrawn, invalidated | 90 days | Explaining recent refusals to humans and agents | 30-400 days |
