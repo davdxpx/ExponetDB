@@ -76,7 +76,9 @@ func (h *Helper) check(op string, raw []byte) (*verify.Job, *Refusal) {
 // operation's read-only preconditions held: one effect per job, and the HBA
 // restore only right after that job's write.
 func (h *Helper) admitEffect(op string, job *verify.Job) *Refusal {
-	if h.Ledger.Err() != nil {
+	// A ledger that a failed write broke (a full disk) is opened again; one
+	// that is damaged or lost stays broken.
+	if h.Ledger.Reopen() != nil {
 		return refuse(CodeFailed, "the effect ledger is broken")
 	}
 	done := h.Ledger.Ops(job.JobID)

@@ -168,6 +168,25 @@ applied before the store is deleted.
 | 53 | The save does not know the newest changes of a database | `refuses every new change until the ledger of the database is adopted` |
 | 54 | The way back | `is usable again after the adoption, and knows what happened without it` |
 
+### Node agent: its disk is full
+
+File: `agent/node/internal/agent/diskfull_test.go`
+
+The agent's files lie on a filesystem of 16 MiB of their own, filled to the last byte.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 55 | The disk fills while a job runs, and has room again later | `TestAFullDiskHealsWithoutARestart` |
+| 56 | The journal lost records while the disk was full | `TestAJournalThatLostRecordsIsNotHealed` |
+
+### Node agent: the disk of its root helper is full
+
+File: `agent/node/internal/helper/ledger_test.go`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 57 | The disk of the root helper is full when it records an effect | `TestAFullDiskHealsTheLedger` |
+
 ## 3. Running them
 
 ```bash
@@ -178,6 +197,9 @@ bun run --cwd apps/server test:drills connection       # one file
 
 # Backup storage: root, PostgreSQL 17, pgBackRest 2.59.3 or newer.
 cd agent/node && go test -tags pglab -count=1 -timeout 20m -run '^TestDrill' -v ./internal/helper
+
+# The full disk of the agent: root, because each drill mounts a small filesystem.
+cd agent/node && go test -count=1 -run 'FullDisk|LostRecords' ./internal/agent ./internal/helper
 ```
 
 The nightly run uses one runner per file. GitHub notifies about a failed scheduled run. A pull
@@ -187,5 +209,5 @@ until it is explained: it is never repeated until it is green, and never switche
 ## 4. What they do not prove
 
 - The managed databases of a drill are single servers. Failover to a second server is not drilled here.
-- A full disk is drilled for PostgreSQL and for the storage, not for the host of the worker.
+- A full disk is drilled for PostgreSQL, for the storage and for the agent, not for the host of the worker.
 - The wrong clock is the clock of the worker process. The databases keep the right time.
