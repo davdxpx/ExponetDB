@@ -10,12 +10,11 @@ import {
   TableRow,
 } from '@exponetdb/ui'
 import {
-  type BreakdownSegment,
   DatePicker,
   type DatePickerRange,
+  formatCount,
   ObservedTime,
   ReadableView,
-  StackedBreakdown,
   TimeSeriesChart,
   type TimeSeriesSeries,
   UntrustedName,
@@ -27,8 +26,8 @@ import { Block, HealthStateChip } from './block.tsx'
 import {
   gapCauseKey,
   gapReasonKey,
-  historyBreakdown,
   historyPoints,
+  historyTotals,
   SERIES_KEYS,
   seriesLabelKey,
   worstOf,
@@ -64,7 +63,7 @@ export function gapWords(gap: TargetHealthHistory['gaps'][number]): string {
 }
 
 /**
- * The chart's series and the breakdown's segments, labelled when they are drawn: a label made
+ * The chart's series, labelled when they are drawn: a label made
  * at module scope would read the message catalog before it is loaded (it loads beside the
  * page, WEB-BUNDLE) and keep the raw key.
  */
@@ -72,8 +71,19 @@ function historySeries(): readonly TimeSeriesSeries[] {
   return SERIES_KEYS.map((key) => ({ key, label: t(seriesLabelKey(key)) }))
 }
 
-function historySegments(): readonly BreakdownSegment[] {
-  return SERIES_KEYS.map((key) => ({ key, label: t(seriesLabelKey(key)) }))
+/** How many samples of the range had which state, worst first; a state without one is left out. */
+function sampleCounts(history: TargetHealthHistory): string {
+  const totals = historyTotals(history)
+  const parts = [...SERIES_KEYS]
+    .reverse()
+    .filter((key) => totals[key] > 0)
+    .map((key) =>
+      t('overview.history.samples.part', {
+        count: formatCount(totals[key]),
+        state: t(seriesLabelKey(key)),
+      }),
+    )
+  return parts.length === 0 ? '0' : parts.join(', ')
 }
 
 /**
@@ -190,10 +200,6 @@ function NoSamples(): ReactNode {
 
 function HistoryBody({ history }: { readonly history: TargetHealthHistory }): ReactNode {
   const points = useMemo(() => historyPoints(history, gapWords), [history])
-  const bars = useMemo(
-    () => historyBreakdown(history, t('overview.history.breakdown.bar')),
-    [history],
-  )
   const worst = worstOf(history)
   return (
     <div className="flex flex-col gap-5">
@@ -221,17 +227,9 @@ function HistoryBody({ history }: { readonly history: TargetHealthHistory }): Re
         emptyTitle={t('overview.history.chart.empty')}
         emptyDescription={t('overview.history.chart.emptyDescription')}
       />
-      <StackedBreakdown
-        name={nounPhrase('overview.history.breakdown.name')}
-        data={{
-          state: 'ready',
-          value: bars,
-          source: 'sampled',
-          observedAt: history.observedAt,
-        }}
-        segments={historySegments()}
-        height={120}
-      />
+      <p className="text-sm text-foreground-light" data-slot="sample-counts">
+        {t('overview.history.samples', { counts: sampleCounts(history) })}
+      </p>
       {history.firstSampleAt === null ? (
         <p className="text-sm text-foreground-light">{t('overview.history.noFirstSample')}</p>
       ) : (

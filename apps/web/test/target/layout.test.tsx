@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { t } from '../../src/lib/i18n/i18n.ts'
 import { TARGET_NAV, targetHref } from '../../src/shell/navigation.ts'
 import { mountApp, project, World } from './support.tsx'
 
@@ -101,7 +102,11 @@ describe('route parameters: anything that is not a slug is "page not found" and 
   it('opens a schema kind', async () => {
     mountApp('/t/shop/platform/staging/schema/tables', worldWithProject())
     expect(await screen.findByRole('heading', { level: 1, name: 'Schema' })).toBeInTheDocument()
-    expect(screen.getByText('Object kind: tables')).toBeInTheDocument()
+    const kinds = await screen.findByRole('navigation', { name: t('schema.nav.label') })
+    expect(within(kinds).getByRole('link', { name: 'Tables' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
   })
 })
 
@@ -182,7 +187,7 @@ describe('a target read that does not succeed', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('The control store did not answer.')).toBeInTheDocument()
     expect(screen.getByText('INTERNAL_ERROR')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no target.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Page not found' })).not.toBeInTheDocument()
     expect(screen.queryByText(/not available yet/)).not.toBeInTheDocument()
     // The page chrome stays, so the person can still move around.

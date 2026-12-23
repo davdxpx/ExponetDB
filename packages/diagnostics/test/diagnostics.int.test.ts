@@ -194,6 +194,8 @@ afterAll(async () => {
 
 const ddl = (statements: readonly string[]) => runAsSuperuser(pg17, databaseName, statements)
 
+const nothing = { node: null, backups: null } as const
+
 describe('registration snapshot and baseline (the real port)', () => {
   it('stores a complete registration snapshot as the baseline, with the scope and the schemas outside it', async () => {
     const baseline = await currentBaseline(h.worker, target)
@@ -640,7 +642,7 @@ describe('health sampler', () => {
     )
     expect(o?.result.state).toBe('healthy')
     const status = (await readStatuses(h.serve, [target.targetId])).get(target.targetId)
-    const view = targetHealthView(await fresh(target), status)
+    const view = targetHealthView(await fresh(target), status, nothing)
     expect(view).toMatchObject({
       state: 'healthy',
       source: 'sampled',
@@ -729,11 +731,11 @@ describe('health sampler', () => {
   it('serves an old status as cached, and a target never sampled as unknown, never as healthy', async () => {
     const status = (await readStatuses(h.serve, [target.targetId])).get(target.targetId)
     if (status === undefined) throw new Error('no status')
-    const stale = targetHealthView(target, { ...status, ageMs: 45_000 })
+    const stale = targetHealthView(target, { ...status, ageMs: 45_000 }, nothing)
     expect(stale).toMatchObject({ source: 'cached', state: status.state })
-    const lagging = targetHealthView(target, { ...status, ageMs: 10 * 60_000 })
+    const lagging = targetHealthView(target, { ...status, ageMs: 10 * 60_000 }, nothing)
     expect(lagging).toMatchObject({ state: 'unknown', unknownBecause: 'sampler_lagging' })
-    expect(targetHealthView(target, undefined)).toMatchObject({
+    expect(targetHealthView(target, undefined, nothing)).toMatchObject({
       state: 'unknown',
       unknownBecause: 'never_sampled',
       source: 'inferred',
@@ -761,7 +763,7 @@ describe('health sampler', () => {
       // Without the activity read there are no connections to report: absent, not 0.
       const status = (await readStatuses(h.serve, [target.targetId])).get(target.targetId)
       expect(status?.capacity).toBeNull()
-      expect('capacity' in targetHealthView(await fresh(target), status)).toBe(false)
+      expect('capacity' in targetHealthView(await fresh(target), status, nothing)).toBe(false)
     } finally {
       await runAsSuperuser(pg17, database, [
         'GRANT SELECT ON pg_catalog.pg_stat_activity TO PUBLIC',

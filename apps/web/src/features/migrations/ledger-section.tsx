@@ -32,6 +32,7 @@ import { readSourceOf } from '../target/gate.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import type { Target } from '../target/queries.ts'
 import { useTargetScope } from '../target/scope.tsx'
+import { EmptyList } from '../target-ops/empty-list.tsx'
 import { operationPath } from '../target-ops/ids.ts'
 import { ledgerQuery, streamQuery } from '../target-ops/keys.ts'
 import { ReadSection } from '../target-ops/read-section.tsx'
@@ -123,7 +124,11 @@ export function PendingSection({ target }: { readonly target: Target }): ReactNo
         permission="migrations.read"
         ready={(status) => (
           <div className="flex flex-col gap-6">
-            <PendingBlock pending={status.pending} context={context} />
+            <PendingBlock
+              pending={status.pending}
+              checkedAt={status.observedAt}
+              context={context}
+            />
             <DiscardedBlock discarded={status.discarded ?? []} />
           </div>
         )}
@@ -236,7 +241,7 @@ function LedgerBody({
         />
       )}
       {status.applied.length === 0 ? (
-        <p className="m-0 text-sm text-foreground-light">{t('migrations.ledger.empty')}</p>
+        <EmptyList title={t('migrations.ledger.empty')} checkedAt={status.observedAt} />
       ) : (
         <History entries={status.applied} context={context} search={search} change={change} />
       )}
@@ -517,10 +522,10 @@ function LedgerTable({
         <TableHeader>
           <TableRow>
             <TableHead scope="col">{t('migrations.ledger.column.migration')}</TableHead>
-            <TableHead scope="col">{t('migrations.ledger.column.checksum')}</TableHead>
-            <TableHead scope="col">{t('migrations.ledger.column.origin')}</TableHead>
-            <TableHead scope="col">{t('migrations.ledger.column.applied')}</TableHead>
             <TableHead scope="col">{t('migrations.ledger.column.verification')}</TableHead>
+            <TableHead scope="col">{t('migrations.ledger.column.applied')}</TableHead>
+            <TableHead scope="col">{t('migrations.ledger.column.origin')}</TableHead>
+            <TableHead scope="col">{t('migrations.ledger.column.checksum')}</TableHead>
             <TableHead scope="col">
               <span className="sr-only">{t('migrations.ledger.column.sql')}</span>
             </TableHead>
@@ -552,16 +557,8 @@ function LedgerTable({
                     </div>
                   ) : null}
                 </TableCell>
-                <TableCell className="font-mono text-xs">
-                  <UntrustedName
-                    name={entry.checksum}
-                    mono
-                    maxCodePoints={40}
-                    label={t('migrations.ledger.column.checksum')}
-                  />
-                </TableCell>
                 <TableCell>
-                  <UntrustedName name={entry.origin} label={t('migrations.ledger.column.origin')} />
+                  <Verification entry={entry} />
                 </TableCell>
                 <TableCell>
                   <ObservedTime observedAt={entry.appliedAt} withDate />
@@ -574,7 +571,15 @@ function LedgerTable({
                   )}
                 </TableCell>
                 <TableCell>
-                  <Verification entry={entry} />
+                  <UntrustedName name={entry.origin} label={t('migrations.ledger.column.origin')} />
+                </TableCell>
+                <TableCell className="font-mono text-xs">
+                  <UntrustedName
+                    name={entry.checksum}
+                    mono
+                    maxCodePoints={40}
+                    label={t('migrations.ledger.column.checksum')}
+                  />
                 </TableCell>
                 <TableCell>
                   <div className="flex flex-wrap items-center justify-end gap-2">
@@ -684,9 +689,12 @@ const PENDING_PAGE_SIZE = 50
 
 function PendingBlock({
   pending,
+  checkedAt,
   context,
 }: {
   readonly pending: MigrationStatus['pending']
+  /** When the ledger was read. */
+  readonly checkedAt: string
   readonly context: LedgerContext
 }): ReactNode {
   const plannable = pending.filter((bundle) => isMigrationId(bundle.migrationId))
@@ -709,7 +717,7 @@ function PendingBlock({
         {discarded}
       </p>
       {pending.length === 0 ? (
-        <p className="m-0 text-sm text-foreground-light">{t('migrations.pending.empty')}</p>
+        <EmptyList title={t('migrations.pending.empty')} checkedAt={checkedAt} />
       ) : (
         <>
           <Table>

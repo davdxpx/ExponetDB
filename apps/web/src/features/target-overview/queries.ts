@@ -3,9 +3,11 @@ import { useQuery } from '@tanstack/react-query'
 import type { ResponseOf } from '../../lib/api/client.ts'
 import { useApi } from '../../lib/api/context.tsx'
 import { type QueryLike, toReadable } from '../../lib/query/readable.ts'
+import { useSettled } from '../fleet/settled.ts'
 import type { HistorySelection } from './history-range.ts'
 import {
   findingsQuery,
+  HISTORY_POLL_MS,
   historyQuery,
   migrationStreamQuery,
   operationsQuery,
@@ -22,9 +24,13 @@ export interface BlockRead<T> {
 function block<T>(
   query: QueryLike<T> & { readonly isFetching: boolean; readonly refetch: () => unknown },
   missing?: (value: T) => readonly string[] | undefined,
+  staleAfterMs?: number,
 ): BlockRead<T> {
   return {
-    readable: toReadable(query, missing === undefined ? {} : { missing }),
+    readable: toReadable(query, {
+      ...(missing === undefined ? {} : { missing }),
+      ...(staleAfterMs === undefined ? {} : { staleAfterMs }),
+    }),
     refetch: () => void query.refetch(),
     fetching: query.isFetching,
   }
@@ -42,7 +48,12 @@ export function useHealthHistory(
   missing: (value: HealthHistory) => readonly string[] | undefined,
 ): BlockRead<HealthHistory> {
   const { client } = useApi()
-  return block(useQuery(historyQuery(client, path, selection)), missing)
+  return block(
+    useQuery(historyQuery(client, path, selection)),
+    missing,
+    // It is asked for once a minute: old is what missed an answer, not what waits for the next.
+    2 * HISTORY_POLL_MS,
+  )
 }
 
 export function useTargetFindings(
@@ -50,7 +61,12 @@ export function useTargetFindings(
   missing: (value: Findings) => readonly string[] | undefined,
 ): BlockRead<Findings> {
   const { client } = useApi()
-  return block(useQuery(findingsQuery(client, path)), missing)
+  const query = useQuery(findingsQuery(client, path))
+  // The answer at the top reads it too: a failed read must not go back and forth at every poll.
+  return block(
+    { ...useSettled(query), isFetching: query.isFetching, refetch: query.refetch },
+    missing,
+  )
 }
 
 export function useTargetMigrations(path: string): BlockRead<TargetMigrations> {

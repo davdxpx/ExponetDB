@@ -88,6 +88,7 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/access/people-page.tsx': {
     tests: ['admin/access-pages.test.tsx', 'admin/people-filters.test.tsx'],
   },
+  'src/features/access/project-roles-page.tsx': { tests: ['access/project-roles.test.tsx'] },
   'src/features/access/roles-page.tsx': { tests: ['admin/access-pages.test.tsx'] },
   'src/features/access/access-review-page.tsx': { tests: ['access/access-lifecycle.test.tsx'] },
   'src/features/account/factors-section.tsx': { tests: ACCOUNT },
@@ -97,6 +98,9 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/account/security-page.tsx': { tests: ACCOUNT },
   'src/features/account/sessions-section.tsx': { tests: ACCOUNT },
   'src/features/activity/activity-page.tsx': {
+    tests: ['target-pages/activity.test.tsx', TARGET_PAGES],
+  },
+  'src/features/activity/timeline-section.tsx': {
     tests: ['target-pages/activity.test.tsx', TARGET_PAGES],
   },
   'src/features/approvals/approvals-page.tsx': {
@@ -222,6 +226,9 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/infrastructure/node-detail.tsx': { tests: NODES },
   'src/features/infrastructure/nodes-page.tsx': { tests: NODES },
   'src/features/infrastructure/retirement.tsx': { tests: ['infrastructure/retirement.test.tsx'] },
+  'src/features/infrastructure/server-answer.tsx': {
+    tests: ['infrastructure/server-answer.test.tsx'],
+  },
   'src/features/infrastructure/server-detail.tsx': { tests: SERVERS },
   'src/features/infrastructure/servers-page.tsx': { tests: SERVERS },
   'src/features/migrations/bundle-sheet.tsx': {
@@ -273,6 +280,12 @@ export const COVERAGE: Record<string, Coverage> = {
     ],
   },
   'src/features/target-overview/activity-blocks.tsx': { tests: OVERVIEW },
+  'src/features/target-overview/answer.tsx': {
+    tests: ['target-overview/answer.test.ts', 'target-overview/hero.test.tsx'],
+  },
+  'src/features/target-overview/hero.tsx': {
+    tests: ['target-overview/answer.test.ts', 'target-overview/hero.test.tsx'],
+  },
   'src/features/target-overview/capacity-row.tsx': {
     tests: ['target-overview/capacity.test.tsx'],
     exempt: {

@@ -38,6 +38,7 @@ import { performanceMessages } from './messages/performance.ts'
 import { planLineageMessages } from './messages/plan-lineage.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
+import { projectRolesMessages } from './messages/project-roles.ts'
 import { projectsMessages } from './messages/projects.ts'
 import { refusalMessages } from './messages/refusals.ts'
 import { repositoryLifecycleMessages } from './messages/repository-lifecycle.ts'
@@ -52,6 +53,7 @@ import { sqlstateMessages } from './messages/sqlstate.ts'
 import { targetMessages } from './messages/target.ts'
 import { targetOverviewMessages } from './messages/target-overview.ts'
 import { targetPageMessages } from './messages/target-pages.ts'
+import { timelineMessages } from './messages/timeline.ts'
 import { wave9Messages } from './messages/wave9.ts'
 
 const core = coreMessages
@@ -71,6 +73,7 @@ export const CATALOG_PARTS = {
   fleet: fleetMessages,
   fleetAnswer: fleetAnswerMessages,
   search: searchMessages,
+  timeline: timelineMessages,
   projects: projectsMessages,
   targetOverview: targetOverviewMessages,
   schema: schemaMessages,
@@ -92,6 +95,7 @@ export const CATALOG_PARTS = {
   resourceForms: resourceFormMessages,
   accessDetail: accessDetailMessages,
   accessLifecycle: accessLifecycleMessages,
+  projectRoles: projectRolesMessages,
   backupPrerequisites: backupPrerequisitesMessages,
   bundleDiscard: bundleDiscardMessages,
   clusterAdmin: clusterAdminMessages,
@@ -122,6 +126,7 @@ export const en = {
   ...fleetMessages,
   ...fleetAnswerMessages,
   ...searchMessages,
+  ...timelineMessages,
   ...projectsMessages,
   ...targetOverviewMessages,
   ...schemaMessages,
@@ -143,6 +148,7 @@ export const en = {
   ...resourceFormMessages,
   ...accessDetailMessages,
   ...accessLifecycleMessages,
+  ...projectRolesMessages,
   ...backupPrerequisitesMessages,
   ...bundleDiscardMessages,
   ...clusterAdminMessages,

@@ -183,6 +183,7 @@ export {
   fleetTargetCounts,
 } from './fleet.ts'
 export {
+  type HealthCompanions,
   type HealthDeps,
   type HealthObservation,
   healthSummary,

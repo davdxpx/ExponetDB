@@ -165,9 +165,11 @@ export {
 export {
   getNode,
   listNodes,
+  type NodeHealthRead,
   type NodePage,
   type NodeRead,
   type NodeStatusRead,
+  nodeHealthOfServer,
   OFFLINE_AFTER_MS,
 } from './views.ts'
 export * from './x509/certificate.ts'

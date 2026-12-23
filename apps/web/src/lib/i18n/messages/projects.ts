@@ -17,7 +17,7 @@ export const projectsMessages = {
   'projects.view.label': 'View',
   'projects.view.grid': 'Show as cards',
   'projects.view.table': 'Show as a table',
-  'projects.empty': 'The read succeeded and no project is registered yet.',
+  'projects.empty': 'No project is registered yet',
   'projects.empty.filtered': 'No project matches this search.',
   'projects.reset': 'Reset the search',
   'projects.more': 'More projects exist than the {count} this page reads.',

@@ -25,6 +25,20 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (USE_CLASS)',
   },
+  'src/features/activity/change-row.tsx': {
+    calls: 3,
+    reason:
+      'keys from the key maps of changes/model.ts (APPLY_TEXT, VERIFICATION_TEXT, stateTextKey)',
+  },
+  'src/features/activity/timeline-section.tsx': {
+    calls: 5,
+    reason:
+      'keys looked up in the literal key maps of this module (FILTERS, EMPTY, SEVERITY, ENDED, UNWELL), the names of the reads (key literals of use-timeline.ts) and a helper whose literal keys the analysis reaches (gapCauseKey)',
+  },
+  'src/features/activity/use-timeline.ts': {
+    calls: 1,
+    reason: 'the name of a source: key literals of the list of sources in this module',
+  },
   'src/features/approvals/approvals-page.tsx': {
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (CLIENTS)',
@@ -80,6 +94,10 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason:
       'a MessageKey parameter or field; the key literals are at its callers, which the analysis reaches',
   },
+  'src/features/fleet/control-plane-parts.tsx': {
+    calls: 1,
+    reason: 'a key looked up in the literal key map of this module (SOURCES)',
+  },
   'src/features/fleet/operation-words.ts': {
     calls: 2,
     reason: 'a key looked up in the literal key maps of this module (KINDS, FAMILIES)',
@@ -111,6 +129,11 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 1,
     reason:
       'a MessageKey parameter or field; the key literals are at its callers, which the analysis reaches',
+  },
+  'src/features/infrastructure/server-answer.tsx': {
+    calls: 2,
+    reason:
+      'the sentence and the causes of an answer; their literal keys are in server-answer-model.ts, which the analysis reaches',
   },
   'src/features/migrations/bundle-sheet.tsx': {
     calls: 1,
@@ -167,6 +190,11 @@ export const DYNAMIC_KEY_CALLS: Readonly<
   'src/features/step-up/step-up-page.tsx': {
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (ACTIONS)',
+  },
+  'src/features/target-overview/answer.tsx': {
+    calls: 3,
+    reason:
+      'the key of the answer and of the backup line, literals of this module (BY_STATE, answerOf, PROTECTION_TEXT), and the key of a condition from conditionKey',
   },
   'src/features/target-overview/health-block.tsx': {
     calls: 1,

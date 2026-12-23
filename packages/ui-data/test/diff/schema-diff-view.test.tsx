@@ -184,7 +184,7 @@ describe('SchemaDiffView', () => {
     const onRetry = vi.fn()
     renderView(FAILED, { onRetry })
     expect(screen.getByRole('alert')).toHaveTextContent('Could not read schema changes')
-    expect(screen.getByText(/This does not mean there is no schema changes/)).toBeInTheDocument()
+    expect(screen.getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
     expect(screen.queryByText('No differences')).toBeNull()
     expect(screen.queryByRole('region')).toBeNull()
   })

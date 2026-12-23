@@ -7,6 +7,7 @@ import { TargetContextBar } from '../features/target/context-bar.tsx'
 import { type TargetRoute, targetOfPathname } from '../features/target/params.ts'
 import { useTarget } from '../features/target/queries.ts'
 import { t } from '../lib/i18n/i18n.ts'
+import { HeaderPath } from './header-path.tsx'
 import type { ShellLevel } from './levels.ts'
 import { PathSeparator } from './path-separator.tsx'
 
@@ -14,9 +15,11 @@ import { PathSeparator } from './path-separator.tsx'
  * The bar across the top of every signed-in page, as Studio's header
  * (information-architecture.md §2): the mark that leads back to the fleet,
  * then the path of where the page is, each step divided by a slanted stroke —
- * the installation, and on a target's pages its product and project and its
- * environment with the tier and the health, each a switcher — then, at the
- * end, the target's Connect, the search and the account. The addresses stay
+ * the installation, then on a target's pages its product and project and its
+ * environment with the tier and the health, each a switcher, and on every
+ * other page its section, the page and the id of a detail page
+ * (`header-path.tsx`) — then, at the end, the target's Connect, the search and
+ * the account. The addresses stay
  * as they are; the path is only drawn here. On a phone a menu button opens
  * the rail as a sheet.
  */
@@ -52,20 +55,21 @@ export function AppHeader({
         <TooltipContent side="bottom">{t('shell.home')}</TooltipContent>
       </Tooltip>
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-        <PathStep className={cn(level === 'target' && 'max-md:hidden')}>
-          <Link
-            href="/"
-            className="truncate rounded-md px-1 text-sm font-medium text-foreground focus-ring"
-          >
-            {t('app.name')}
-          </Link>
-        </PathStep>
-        {level === 'target' ? <TargetContextBar /> : null}
-        {level === 'account' ? (
-          <PathStep>
-            <span className="truncate px-1 text-sm text-foreground">{t('shell.account')}</span>
-          </PathStep>
-        ) : null}
+        {level === 'target' ? (
+          <>
+            <PathStep className="max-md:hidden">
+              <Link
+                href="/"
+                className="truncate rounded-md px-1 text-sm font-medium text-foreground focus-ring"
+              >
+                {t('app.name')}
+              </Link>
+            </PathStep>
+            <TargetContextBar />
+          </>
+        ) : (
+          <HeaderPath level={level} pathname={pathname} />
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {target === undefined ? null : <ConnectButton target={target} />}
