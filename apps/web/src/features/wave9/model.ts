@@ -96,36 +96,6 @@ export function samplingProblem(
   return sampling.state
 }
 
-export const SAMPLING_KEYS: Readonly<
-  Record<
-    Exclude<Sampling['state'], 'active'>,
-    { readonly title: MessageKey; readonly body: MessageKey }
-  >
-> = {
-  extension_missing: {
-    title: 'wave9.statements.sampling.missing.title',
-    body: 'wave9.statements.sampling.missing.body',
-  },
-  not_permitted: {
-    title: 'wave9.statements.sampling.notPermitted.title',
-    body: 'wave9.statements.sampling.notPermitted.body',
-  },
-  failing: {
-    title: 'wave9.statements.sampling.failing.title',
-    body: 'wave9.statements.sampling.failing.body',
-  },
-  not_sampled_yet: {
-    title: 'wave9.statements.sampling.notYet.title',
-    body: 'wave9.statements.sampling.notYet.body',
-  },
-}
-
-export const RESET_KEYS: Readonly<Record<Sampling['resets'][number]['kind'], MessageKey>> = {
-  stats_reset: 'wave9.statements.reset.stats',
-  server_restart: 'wave9.statements.reset.restart',
-  entries_deallocated: 'wave9.statements.reset.deallocated',
-}
-
 // ----- tables and indexes -----
 
 /** An index nobody used since the statistics count: never a primary key or a unique index. */
@@ -234,6 +204,8 @@ const REASON_KEYS: Readonly<Record<string, MessageKey>> = {
   checked_logical_only: 'wave9.reason.checkedLogicalOnly',
   checked_not_listed: 'wave9.reason.checkedNotListed',
   checked_catalog_stale: 'wave9.reason.checkedCatalogStale',
+  checked_before_timeline_change: 'wave9.reason.checkedBeforeTimelineChange',
+  drill_before_timeline_change: 'wave9.reason.drillBeforeTimelineChange',
   drill_cadence_missing: 'wave9.reason.drillCadenceMissing',
   drill_failed: 'wave9.reason.drillFailed',
   lock_not_proven: 'wave9.reason.lockNotProven',

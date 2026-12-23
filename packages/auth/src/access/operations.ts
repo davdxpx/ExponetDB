@@ -43,6 +43,7 @@ import {
   principalFacts,
   type RuleRegistry,
   resolveParams,
+  takesTargetSettings,
 } from '@exponetdb/policy'
 import { bindingScope, liveBinding, scopeColumns } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
@@ -557,6 +558,19 @@ export async function planPolicySettingsUpdate(
     throw new AuthError('VALIDATION_FAILED')
   }
   if (scope.scopeKind === 'target') {
+    if (!takesTargetSettings(rule)) {
+      throw new AuthError('VALIDATION_FAILED', {
+        details: {
+          errors: [
+            {
+              path: '/scopeKind',
+              code: 'no_effect',
+              message: `${rule.id} is not decided for a single target, so a setting of one target would change nothing. Change the setting of the installation.`,
+            },
+          ],
+        },
+      })
+    }
     const { rows } = await tx.query(
       'auth.policy_settings.target',
       `SELECT 1 FROM registry.targets WHERE target_id = $1 AND state <> 'decommissioned'`,

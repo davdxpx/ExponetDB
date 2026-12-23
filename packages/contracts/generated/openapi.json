@@ -1538,7 +1538,7 @@
                   "type": "string"
                 },
                 "targetOverrides": {
-                  "description": "Targets with their own setting of this rule (may require more or fewer).",
+                  "description": "Targets with their own setting of this rule (may require more or fewer); 0 for a rule that takes none.",
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
@@ -4564,6 +4564,7 @@
                 "checked_logical_only",
                 "checked_not_listed",
                 "checked_catalog_stale",
+                "checked_before_timeline_change",
                 "wal_archive_failing",
                 "wal_gap",
                 "rpo_above_objective",
@@ -4571,6 +4572,7 @@
                 "drill_never",
                 "drill_overdue",
                 "drill_cadence_missing",
+                "drill_before_timeline_change",
                 "drill_failed",
                 "drill_not_counted",
                 "lock_not_proven",
@@ -10922,6 +10924,12 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "failed_recently": {
+                "description": "Operations that ended `failed` in the last 48 hours and were not closed by a recovery. One made more than 30 days before is not counted.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
               "lowerBound": {
                 "description": "true when the count is a lower bound: something was capped or could not be read. The real number is at least the one shown.",
                 "type": "boolean"
@@ -10945,6 +10953,12 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "needs_reconciliation": {
+                "description": "Operations whose outcome is not known yet. Like the three counts below, without the backup list reads the system starts by itself.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
               "observedAt": {
                 "description": "When the counts were read from the Control Store.",
                 "format": "date-time",
@@ -10952,6 +10966,12 @@
                 "type": "string"
               },
               "running": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "slow": {
+                "description": "Operations that have been queued, or verifying, for more than 30 minutes without a break.",
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
@@ -10969,6 +10989,12 @@
                   "agent_reported",
                   "inferred"
                 ]
+              },
+              "verification_failed_recently": {
+                "description": "Operations that ended `verification_failed` in the last 48 hours and were not closed by a recovery. One made more than 30 days before is not counted.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "required": [
@@ -10976,6 +11002,10 @@
               "running",
               "needs_attention",
               "awaiting_approval",
+              "needs_reconciliation",
+              "slow",
+              "failed_recently",
+              "verification_failed_recently",
               "source",
               "observedAt",
               "lowerBound",
@@ -22404,6 +22434,10 @@
             ],
             "type": "string"
           },
+          "takesTargetSettings": {
+            "description": "Whether a setting of one target can change what this rule decides. When false, a plan for such a setting is refused and an existing one has no effect.",
+            "type": "boolean"
+          },
           "version": {
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -27972,6 +28006,425 @@
         "required": [
           "code",
           "reason"
+        ],
+        "type": "object"
+      },
+      "StatementHistory": {
+        "properties": {
+          "bucketSeconds": {
+            "maximum": 9007199254740991,
+            "minimum": 60,
+            "type": "integer"
+          },
+          "database": {
+            "anyOf": [
+              {
+                "description": "Database name.",
+                "maxLength": 63,
+                "type": "string",
+                "x-untrusted": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "migrations": {
+            "anyOf": [
+              {
+                "items": {
+                  "properties": {
+                    "appliedAt": {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    "migrationId": {
+                      "description": "Migration id.",
+                      "maxLength": 210,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "name": {
+                      "description": "Migration name.",
+                      "maxLength": 200,
+                      "type": "string",
+                      "x-untrusted": true
+                    }
+                  },
+                  "required": [
+                    "migrationId",
+                    "name",
+                    "appliedAt"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Migrations applied to the target in the window, newest first. A time coincidence, never a proven cause; null unless migrationsState is listed."
+          },
+          "migrationsState": {
+            "description": "ledger_unknown: the ledger was never observed; not_permitted: the caller may read statistics, not migrations (migrations.read), so their names are left out.",
+            "enum": [
+              "listed",
+              "ledger_unknown",
+              "not_permitted"
+            ],
+            "type": "string"
+          },
+          "migrationsTruncated": {
+            "type": "boolean"
+          },
+          "normalizedText": {
+            "description": "Normalized statement with constants removed.",
+            "maxLength": 16384,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "observedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "properties": {
+                "calls": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "from": {
+                  "description": "RFC 3339, UTC (Z).",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "meanTimeMs": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "rows": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sharedBlocksHit": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sharedBlocksRead": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "description": "not_recorded: the sampler ran, but holds no value of this statement (it did not run, was not among the 200 statements with the most total time, its counters were just reset, or the target was replaced by another generation that day); no_sample: no successful sample. Neither is a zero.",
+                  "enum": [
+                    "measured",
+                    "not_recorded",
+                    "no_sample"
+                  ],
+                  "type": "string"
+                },
+                "to": {
+                  "description": "RFC 3339, UTC (Z).",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "totalTimeMs": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "state",
+                "calls",
+                "totalTimeMs",
+                "meanTimeMs",
+                "rows",
+                "sharedBlocksHit",
+                "sharedBlocksRead"
+              ],
+              "type": "object"
+            },
+            "maxItems": 400,
+            "type": "array"
+          },
+          "queryId": {
+            "pattern": "^-?[0-9]{1,20}$",
+            "type": "string"
+          },
+          "range": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d",
+              "1y"
+            ],
+            "type": "string"
+          },
+          "regression": {
+            "$ref": "#/components/schemas/StatementRegression"
+          },
+          "resets": {
+            "items": {
+              "properties": {
+                "at": {
+                  "description": "RFC 3339, UTC (Z).",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "stats_reset",
+                    "server_restart"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "resetsTruncated": {
+            "type": "boolean"
+          },
+          "roles": {
+            "description": "The roles whose calls are counted. A role is known while deltas of its calls are kept (30 days by default); older calls are counted without a name.",
+            "items": {
+              "description": "Role name.",
+              "maxLength": 63,
+              "type": "string",
+              "x-untrusted": true
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "rolesTruncated": {
+            "description": "More roles ran the statement than are listed; above 200 only the calls of the most recent ones are counted.",
+            "type": "boolean"
+          },
+          "sampling": {
+            "properties": {
+              "lastErrorCode": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Z][A-Z0-9_]{1,63}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "lastSampleAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "description": "extension_missing: pg_stat_statements is not installed or not preloaded (CAPABILITY_UNAVAILABLE for live reads); not_permitted: the observer role cannot read other roles' statements (pg_read_all_stats); failing: the last samples failed.",
+                "enum": [
+                  "active",
+                  "extension_missing",
+                  "not_sampled_yet",
+                  "failing",
+                  "not_permitted"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "lastSampleAt",
+              "lastErrorCode"
+            ],
+            "type": "object"
+          },
+          "source": {
+            "description": "live, sampled, cached, agent_reported or inferred.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_.:-]*$",
+            "type": "string",
+            "x-extensible-enum": [
+              "live",
+              "sampled",
+              "cached",
+              "agent_reported",
+              "inferred"
+            ]
+          },
+          "targetId": {
+            "description": "tgt_ id (ULID).",
+            "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "textRedacted": {
+            "type": "boolean"
+          },
+          "total": {
+            "description": "Over the measured points; null when there is none.",
+            "properties": {
+              "calls": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "meanTimeMs": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "totalTimeMs": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "calls",
+              "totalTimeMs",
+              "meanTimeMs"
+            ],
+            "type": "object"
+          },
+          "window": {
+            "properties": {
+              "from": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "to": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "targetId",
+          "queryId",
+          "digest",
+          "normalizedText",
+          "textRedacted",
+          "database",
+          "roles",
+          "rolesTruncated",
+          "range",
+          "window",
+          "bucketSeconds",
+          "points",
+          "total",
+          "regression",
+          "resets",
+          "resetsTruncated",
+          "migrations",
+          "migrationsState",
+          "migrationsTruncated",
+          "sampling",
+          "source",
+          "observedAt"
         ],
         "type": "object"
       },
@@ -41876,6 +42329,17 @@
           },
           {
             "in": "query",
+            "name": "routine",
+            "required": false,
+            "schema": {
+              "enum": [
+                "exclude"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "planId",
             "required": false,
             "schema": {
@@ -52484,6 +52948,139 @@
           "TARGET_TLS_FAILED",
           "TARGET_UNAVAILABLE",
           "TIER_NOT_PERMITTED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "9"
+      }
+    },
+    "/targets/{target}/query-stats/{pgQueryId}/history": {
+      "get": {
+        "operationId": "getStatementHistory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "tgt_ id (ULID).",
+                  "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "<product>/<project>/<environment>",
+                  "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                  "type": "string"
+                }
+              ],
+              "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+            }
+          },
+          {
+            "in": "path",
+            "name": "pgQueryId",
+            "required": true,
+            "schema": {
+              "pattern": "^-?[0-9]{1,20}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "enum": [
+                "24h",
+                "7d",
+                "30d",
+                "1y"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "maxLength": 63,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementHistory"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND, TARGET_NOT_FOUND."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "diagnostics.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "One statement over time: calls, time and rows per interval, with the migrations and resets of the same time (sampled, nothing is read from the target).",
+        "tags": [
+          "targets"
+        ],
+        "x-exponetdb-action": "query_stats.list",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TARGET_NOT_FOUND",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"

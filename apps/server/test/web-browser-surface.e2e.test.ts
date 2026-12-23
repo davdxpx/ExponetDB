@@ -12,7 +12,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadWebAssets } from '../src/composition/access.ts'
 import { type McpWorld, mcpWorld } from './support/mcp-int-world.ts'
-import { ORIGIN, RP_ID } from './support/node-world.ts'
+import { enrollFromLink, ORIGIN, type Person, RP_ID } from './support/node-world.ts'
 
 /**
  * The browser surface of the Web App in a real Chromium (Wave 8 order section 10, Phase 15):
@@ -21,6 +21,7 @@ import { ORIGIN, RP_ID } from './support/node-world.ts'
  * `Referer`, and are not left in the address bar, the history, a storage or a cookie; and a
  * secret shown once (an API key, an invitation link, a node enrollment token) is in exactly one
  * element while it is shown and nowhere in the document, an attribute or a storage afterwards.
+ * An open page belongs to one person: it leaves when somebody else is signed in.
  */
 const WEB_DIST =
   process.env['EXDB_TEST_WEB_DIST'] ?? fileURLToPath(new URL('../../web/dist/', import.meta.url))
@@ -35,6 +36,7 @@ interface Sent {
 
 let w: McpWorld
 let fragmentLink = ''
+let other: Person
 let enrollServerId = ''
 let browser: Browser
 let context: BrowserContext
@@ -176,6 +178,10 @@ beforeAll(async () => {
   })
   expect(invited.status, invited.text).toBe(201)
   fragmentLink = invited.body.invitation.link
+  const second = await w.owner.browser.call('POST', '/api/v1/identities', {
+    email: 'second@example.test',
+  })
+  expect(second.status, second.text).toBe(201)
   // A server and an applied node enrollment plan, whose token the page reveals once (the apply
   // needs a fresh proof of the test client's own passkey, so it happens before the browser). A
   // token is anchored to the node PKI's job keys, so the PKI is initialized first.
@@ -232,6 +238,16 @@ beforeAll(async () => {
     authenticatorId,
     credential: w.owner.authenticator.forVirtualAuthenticator(RP_ID),
   })
+  // A session belongs to the browser it began in: the second person's begins in this one.
+  const userAgent = await page.evaluate<string>('navigator.userAgent')
+  other = await enrollFromLink(
+    async (url, init) =>
+      w.app.request(url, {
+        ...init,
+        headers: { ...(init.headers as Record<string, string>), 'user-agent': userAgent },
+      }),
+    second.body.invitation.link,
+  )
 }, 300_000)
 
 afterAll(async () => {
@@ -503,6 +519,69 @@ describe('secrets shown once: node enrollment', () => {
     await page.reload()
     await row.first().waitFor()
     expect(await exposure(token, '#none')).toEqual([])
+  })
+})
+
+describe('an open page belongs to one person', () => {
+  /** The other person signs in in another tab: the browser now holds the cookies of their session. */
+  async function otherPersonSignsIn(): Promise<void> {
+    await context.addCookies(
+      [...other.browser.jar].map(([name, value]) => ({
+        name,
+        value,
+        domain: new URL(ORIGIN).hostname,
+        path: '/',
+        secure: true,
+        httpOnly: name === '__Host-exdb_session',
+        sameSite: 'Strict' as const,
+      })),
+    )
+  }
+
+  /** What the open page sent before the start page was loaded. */
+  function sentByThePage(from: number): string[] {
+    const requests = sent.slice(from).map((r) => `${r.method} ${r.url.slice(ORIGIN.length)}`)
+    const loaded = requests.indexOf('GET /')
+    expect(loaded).toBeGreaterThan(-1)
+    return requests.slice(0, loaded)
+  }
+
+  it('that comes back into view after another person signed in opens the start page for them', async () => {
+    await signIn()
+    expect(await page.textContent('#me-email')).toBe('owner@example.test')
+    await otherPersonSignsIn()
+    const from = sent.length
+    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    await page.waitForURL(`${ORIGIN}/`)
+    await page.locator('main').waitFor()
+    // It asked who is signed in and sent nothing else.
+    expect(new Set(sentByThePage(from))).toEqual(new Set(['GET /api/v1/me']))
+    await page.goto(`${ORIGIN}/account`)
+    await expect.poll(() => page.textContent('#me-email')).toBe('second@example.test')
+  })
+
+  it('sends none of its own requests after another person signed in', async () => {
+    await signIn()
+    // The menu is open already, so that the press is the page's first request afterwards.
+    await page.click('#account-menu')
+    const signOut = page.getByRole('menuitem', { name: 'Sign out' })
+    await signOut.waitFor()
+    await page.waitForLoadState('networkidle')
+    await otherPersonSignsIn()
+    await page.evaluate(`localStorage.setItem('exdb.sql.tabs.${other.identityId}.tgt_1', '{}')`)
+    const from = sent.length
+    await signOut.click()
+    await page.waitForURL(`${ORIGIN}/`)
+    await expect
+      .poll(() => sent.slice(from).some((r) => r.url === `${ORIGIN}/api/v1/me`))
+      .toBe(true)
+    await page.waitForLoadState('networkidle')
+    expect(sent.slice(from).filter((r) => r.url.endsWith('/auth/logout'))).toEqual([])
+    // The other person is still signed in, and what the browser keeps for them is still there.
+    expect(
+      await page.evaluate(`localStorage.getItem('exdb.sql.tabs.${other.identityId}.tgt_1')`),
+    ).toBe('{}')
+    expect((await other.browser.call('GET', '/api/v1/me')).status).toBe(200)
   })
 })
 

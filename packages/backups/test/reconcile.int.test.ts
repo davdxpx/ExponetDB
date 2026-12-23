@@ -3,13 +3,16 @@ import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/cont
 import { newId } from '@exponetdb/kernel'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
+  computeProtection,
   getRepository,
   type ListResult,
   listCoverage,
   protectionFacts,
   type ReconcileInput,
   reconcileCatalog,
+  selectSource,
 } from '../src/index.ts'
+import { selectable } from '../src/selectable.ts'
 
 /**
  * Review findings on the catalog mirror against a real Control Store
@@ -361,7 +364,7 @@ describe('archive times of a repository', () => {
 
   // VC-062 review: after a major upgrade (stanza-upgrade) the stanza keeps the old archive id; WAL
   // names restart, so the new cluster's segment lies inside the old archive's range too.
-  it("gives the archiver's time only to the current archive id, never to an older major's", async () => {
+  it("reads the current archive id only, never an older major's", async () => {
     const w = await world()
     await reconcile(
       w,
@@ -379,7 +382,7 @@ describe('archive times of a repository', () => {
         c.maxArchivedAt?.toISOString() ?? null,
       ]),
     )
-    expect(byId).toEqual({ '16-1': null, '17-2': '2026-10-21T01:00:00.000Z' })
+    expect(byId).toEqual({ '17-2': '2026-10-21T01:00:00.000Z' })
   })
 
   it('records no time when the archiver is ahead of what this repository lists (a lagging copy)', async () => {
@@ -424,5 +427,147 @@ describe('cipher of a repository', () => {
     expect((await protectionFacts(serve, w.clusterId, Date.now())).repositories[0]?.cipher).toBe(
       'none',
     )
+  })
+})
+
+// pgBackRest reports one oldest and one newest segment for all timelines of an archive id.
+describe('the WAL of several timelines', () => {
+  const NOW = Date.parse('2026-10-22T12:00:00.000Z')
+  const LAST = '000000020000000000000009'
+  const OLD_END = '000000010000000000000007'
+  const newBackup = (w: World) => ({
+    ...(listing(w).backups[0] as ListResult['backups'][number]),
+    label: '20261022-010000F',
+    startedAt: '2026-10-22T01:00:00.000Z',
+    finishedAt: '2026-10-22T01:10:00.000Z',
+    lsnStart: '0/8000028',
+    lsnStop: '0/8000100',
+    walStart: '000000020000000000000008',
+  })
+  type Gaps = NonNullable<ListResult['archive'][number]['gaps']>
+  const archive = (max: string, gaps: Gaps = [], min = WAL_START): ListResult['archive'] => [
+    { id: '17-1', min, max, gaps },
+  ]
+  /** What a passed file check leaves; that only a real run may write it is tested elsewhere. */
+  const passed = (w: World, label: string) =>
+    db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query("SET LOCAL session_replication_role = 'replica'")
+      await c.query(
+        `UPDATE backups.catalog SET verification_state = 'passed', verified_at = now(), verification_run_id = $3
+          WHERE repository_id = $1 AND engine_label = $2`,
+        [w.repositoryId, label, newId('run', Date.now())],
+      )
+      await c.query('COMMIT')
+    })
+  const row = async (w: World, timeline: number) =>
+    (await listCoverage(serve, w.clusterId)).find((c) => c.timeline === timeline)
+
+  /** Timeline 1 was listed to its end, then the server was promoted and backed up again. */
+  async function promotedWorld(gaps: Gaps = [], checked = true) {
+    const w = await world()
+    await reconcile(
+      w,
+      listing(w, { archive: archive(OLD_END) }),
+      { lastArchivedWal: OLD_END, lastArchivedAt: '2026-10-21T12:00:00.000Z' },
+      NOW,
+    )
+    await passed(w, '20261020-010000F')
+    const after = () =>
+      reconcile(
+        w,
+        listing(w, {
+          backups: [...listing(w).backups, newBackup(w)],
+          archive: archive(LAST, gaps),
+        }),
+        { lastArchivedWal: LAST, lastArchivedAt: '2026-10-22T11:58:00.000Z' },
+        NOW,
+      )
+    await after()
+    if (checked) await passed(w, newBackup(w).label)
+    await after()
+    return w
+  }
+  const point = async (w: World, at: string) =>
+    selectSource(await selectable(serve, w.repositoryId), await listCoverage(serve, w.clusterId), {
+      kind: 'pitr',
+      atMs: Date.parse(at),
+    })
+
+  it('offers points in time after a promotion, from a checked backup of the new timeline', async () => {
+    const w = await promotedWorld()
+    expect(await point(w, '2026-10-22T06:00:00.000Z')).toMatchObject({
+      ok: true,
+      source: { label: '20261022-010000F', timeline: 2, walTo: '0/9000000', walContinuous: true },
+    })
+    const facts = await protectionFacts(serve, w.clusterId, NOW)
+    expect(computeProtection(facts).pitrWindow).toEqual({
+      from: '2026-10-22T01:10:00.000Z',
+      to: '2026-10-22T11:58:00.000Z',
+    })
+  })
+
+  // Retention can remove the end of an older timeline, and the engine's oldest and newest segment
+  // look the same afterwards (seen with pgBackRest 2.50).
+  it('claims no end for an older timeline: its points need the offline script', async () => {
+    const w = await promotedWorld()
+    expect(await row(w, 1)).toMatchObject({
+      minSegment: WAL_START,
+      maxSegment: null,
+      maxArchivedAt: null,
+    })
+    for (const at of ['2026-10-21T06:00:00.000Z', '2026-10-21T18:00:00.000Z']) {
+      expect(await point(w, at)).toEqual({ ok: false, reason: 'backup_before_timeline_change' })
+    }
+  })
+
+  it('claims nothing continuous on a new timeline the node could not list', async () => {
+    const w = await promotedWorld()
+    const backups = [...listing(w).backups, newBackup(w)]
+    await reconcile(
+      w,
+      listing(w, { backups, archive: [{ id: '17-1', min: WAL_START, max: LAST }] }),
+      { lastArchivedWal: LAST, lastArchivedAt: '2026-10-22T11:58:00.000Z' },
+      NOW,
+    )
+    expect((await row(w, 2))?.gapEnds).toEqual([LAST])
+    const got = await point(w, '2026-10-22T06:00:00.000Z')
+    expect(got.ok && got.source.walContinuous).toBe(false)
+  })
+
+  it('proves nothing before the first checked backup of a timeline, nor across a gap', async () => {
+    const unchecked = await promotedWorld([], false)
+    expect((await row(unchecked, 2))?.minSegment).toBeNull()
+    const checked = await promotedWorld()
+    expect((await row(checked, 2))?.minSegment).toBe('000000020000000000000008')
+    const holed = await promotedWorld([{ from: '000000020000000000000008', to: LAST }])
+    expect((await row(holed, 2))?.gapEnds).toEqual([LAST])
+    expect((await row(holed, 1))?.gapEnds).toEqual([])
+    const facts = await protectionFacts(serve, holed.clusterId, NOW)
+    expect(computeProtection(facts).pitrWindow).toBeNull()
+  })
+
+  it('forgets a timeline the archive no longer holds', async () => {
+    const w = await promotedWorld()
+    // The oldest segment is of the new timeline now.
+    await reconcile(
+      w,
+      listing(w, {
+        backups: [newBackup(w)],
+        archive: archive(LAST, [], '000000020000000000000008'),
+      }),
+      null,
+      NOW,
+    )
+    expect(await row(w, 1)).toMatchObject({ minSegment: null, maxSegment: null, gapEnds: [] })
+    // A stray copy's timeline was removed from the archive again.
+    await reconcile(w, listing(w, { archive: archive(OLD_END) }), null, NOW)
+    expect(await row(w, 2)).toMatchObject({ minSegment: null, maxSegment: null, gapEnds: [] })
+    const latest = selectSource(
+      await selectable(serve, w.repositoryId),
+      await listCoverage(serve, w.clusterId),
+      { kind: 'latest' },
+    )
+    expect(latest).toMatchObject({ ok: true, source: { timeline: 1 } })
   })
 })

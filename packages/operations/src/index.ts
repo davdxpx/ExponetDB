@@ -84,7 +84,7 @@ export {
   storedPolicyDecision,
   withdrawPlan,
 } from './plans.ts'
-export { readPolicySettings } from './settings.ts'
+export { type RecordedSetting, readPolicySettings, readRecordedSettings } from './settings.ts'
 export {
   APPLY_OUTCOMES,
   type ApplyOutcome,

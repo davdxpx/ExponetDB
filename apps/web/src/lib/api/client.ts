@@ -1,6 +1,13 @@
 import { OPERATIONS, type OperationId, type Operations } from '@exponetdb/sdk/operations'
 import { CSRF_HEADER, readCsrf } from './csrf.ts'
-import { ApiError, CLIENT_CODES, isSessionGone, networkError, problemOf } from './errors.ts'
+import {
+  ApiError,
+  CLIENT_CODES,
+  isSessionGone,
+  networkError,
+  personChanged,
+  problemOf,
+} from './errors.ts'
 import { RequestGate } from './gate.ts'
 
 /**
@@ -11,12 +18,25 @@ import { RequestGate } from './gate.ts'
  * REST calls are typed by the generated operations table of the SDK's
  * browser subpath; `/auth` ceremonies are called by path.
  *
+ * The page belongs to one person: the one its first `GET /me` named. The
+ * CSRF token changes with the session, so a token the page has not seen yet
+ * is a question, answered by `GET /me` before anything is sent with it: the
+ * same person (a re-authentication here or in another tab) goes on, another
+ * person ends the page (`onPersonChanged`), and an answer that cannot be had
+ * sends nothing. The token that was checked travels with the request, so the
+ * server refuses a change whose session was replaced after the check.
+ *
  * A request that answers `SESSION_EXPIRED` while its CSRF token was rotated
  * under it (a re-authentication finished while it was in flight) is sent
- * once more: the server refused it before doing anything. Any other
- * `SESSION_EXPIRED` ends the session in the page (`onSessionGone`).
+ * once more, for the same person only: the server refused it before doing
+ * anything. Any other `SESSION_EXPIRED` ends the session in the page
+ * (`onSessionGone`).
  */
 export const API_BASE = '/api/v1'
+
+const ME = `${API_BASE}${OPERATIONS.getMe.path}`
+/** How often the person is asked for when the token keeps changing during the answer. */
+const PERSON_READS = 3
 
 export interface ClientDeps {
   readonly fetch: typeof fetch
@@ -24,6 +44,11 @@ export interface ClientDeps {
   readonly cookies: () => string
   /** The session is gone: the page leaves for the sign-in page. */
   readonly onSessionGone: () => void
+  /**
+   * Another person is signed in in this browser now: nothing of the page of `person` (its
+   * identity) may stay. Without it the page leaves like after an ended session.
+   */
+  readonly onPersonChanged?: (person: string) => void
   readonly gate?: RequestGate
 }
 
@@ -84,10 +109,72 @@ export class RawBody {
 export class ApiClient {
   readonly gate: RequestGate
   readonly #deps: ClientDeps
+  /** The identity this page belongs to, once a `GET /me` named it. */
+  #person: string | undefined
+  /** The CSRF token known to be that person's. */
+  #token: string | undefined
+  #checking: { readonly token: string; readonly done: Promise<void> } | undefined
+  #ended = false
 
   constructor(deps: ClientDeps) {
     this.#deps = deps
     this.gate = deps.gate ?? new RequestGate()
+  }
+
+  /** Another person is signed in: the page is being left, and nothing is sent any more. */
+  get ended(): boolean {
+    return this.#ended
+  }
+
+  /**
+   * Whether the page still belongs to the signed-in person, for a page that comes back into
+   * view. A failed read says nothing and is asked again with the next request.
+   */
+  async checkPerson(): Promise<void> {
+    await this.#samePerson(readCsrf(this.#deps.cookies())).catch(() => undefined)
+  }
+
+  /** The token to send with, known to be the page's person's; rejects when that is not known. */
+  async #samePerson(token: string | undefined): Promise<string | undefined> {
+    if (this.#ended) throw personChanged()
+    // No person yet (the sign-in pages), or no session at all: the server's answer decides.
+    if (this.#person === undefined || token === undefined || token === this.#token) {
+      return token
+    }
+    if (this.#checking?.token !== token) {
+      this.#checking = { token, done: this.#readPerson() }
+    }
+    const checking = this.#checking
+    try {
+      await checking.done
+    } finally {
+      if (this.#checking === checking) this.#checking = undefined
+    }
+    if (this.#token === undefined) throw networkError()
+    return this.#token
+  }
+
+  async #readPerson(): Promise<void> {
+    for (let i = 0; i < PERSON_READS; i++) {
+      await this.#attempt('GET', ME, undefined, undefined, true)
+      if (this.#token !== undefined && this.#token === readCsrf(this.#deps.cookies())) return
+    }
+  }
+
+  /** What a `GET /me` sent with `token` says about whom the page belongs to. */
+  #learn(me: unknown, token: string | undefined): void {
+    const id = (me as { identity?: { id?: unknown } } | undefined)?.identity?.id
+    if (typeof id !== 'string') return
+    this.#person ??= id
+    if (this.#person !== id) {
+      if (this.#ended) throw personChanged()
+      this.#ended = true
+      if (this.#deps.onPersonChanged === undefined) this.#deps.onSessionGone()
+      else this.#deps.onPersonChanged(this.#person)
+      throw personChanged()
+    }
+    // The answer belongs to `token` only if the token did not change meanwhile.
+    this.#token = token === readCsrf(this.#deps.cookies()) ? token : undefined
   }
 
   /** A REST operation of `/api/v1`, typed by the generated operations table. */
@@ -163,7 +250,13 @@ export class ApiClient {
     expect: 'json' | 'text' = 'json',
     idempotencyKey?: string,
   ): Promise<T> {
-    const csrf = readCsrf(this.#deps.cookies())
+    const asksPerson = method === 'GET' && path === ME
+    let csrf = readCsrf(this.#deps.cookies())
+    if (asksPerson) {
+      if (this.#ended) throw personChanged()
+    } else {
+      csrf = await this.#samePerson(csrf)
+    }
     const headers: Record<string, string> = {
       accept: expect === 'text' ? 'application/x-ndjson, application/json' : 'application/json',
     }
@@ -198,14 +291,30 @@ export class ApiClient {
     }
     if (!response.ok) {
       const error = problemOf(response.status, parsed, response.headers.get('retry-after'))
+      const now = readCsrf(this.#deps.cookies())
       if (isSessionGone(error)) {
-        const now = readCsrf(this.#deps.cookies())
-        if (mayRetry && now !== undefined && now !== csrf) {
-          return this.#attempt<T>(method, path, body, signal, false, expect, idempotencyKey)
+        // Sent again only for a person the page knows; `#samePerson` checks it is still the same.
+        const known = asksPerson || this.#person !== undefined
+        if (known && now !== undefined && now !== csrf) {
+          if (mayRetry) {
+            return this.#attempt<T>(method, path, body, signal, false, expect, idempotencyKey)
+          }
+          if (!asksPerson) await this.#samePerson(now)
         }
         this.#deps.onSessionGone()
+      } else if (!asksPerson) {
+        // The refusal may have been another person's; when that cannot be learned it stands.
+        await this.#samePerson(now).catch((reason: unknown) => {
+          if (this.#ended) throw reason
+        })
       }
       throw error
+    }
+    if (asksPerson) {
+      this.#learn(parsed, csrf)
+    } else if (method === 'GET') {
+      // A read carries no token the server compares, so its answer is checked instead.
+      await this.#samePerson(readCsrf(this.#deps.cookies()))
     }
     if (expect === 'text') {
       return text as T

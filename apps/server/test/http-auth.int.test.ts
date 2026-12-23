@@ -444,6 +444,46 @@ describe('sessions', () => {
     expect((await second.call('GET', '/api/v1/me')).status).toBe(401)
   })
 
+  it('a late refusal of an ended session leaves the cookies of a new sign-in alone', async () => {
+    const browser = await signIn(owner.authenticator)
+    const { rows } = await db.asSuperuser((c) =>
+      c.query('SELECT session_id FROM auth.web_sessions ORDER BY created_at DESC LIMIT 1'),
+    )
+    const ended = String(rows[0]?.session_id)
+    let late: ReturnType<Browser['call']> | undefined
+    await db.asSuperuser(async (holder) => {
+      // The request below was admitted with the first session and waits for its row.
+      await holder.query('BEGIN')
+      await holder.query('SELECT 1 FROM auth.web_sessions WHERE session_id = $1 FOR UPDATE', [
+        ended,
+      ])
+      late = browser.call('POST', '/auth/reauth/passkey/options', {})
+      await expect
+        .poll(
+          async () => {
+            const waiting = await holder.query(
+              `SELECT count(*)::int AS n FROM pg_stat_activity
+                WHERE datname = current_database() AND pg_backend_pid() = ANY (pg_blocking_pids(pid))`,
+            )
+            return waiting.rows[0]?.n
+          },
+          { timeout: 10_000 },
+        )
+        .toBe(1)
+      // Meanwhile that session ends elsewhere and the person signs in again in this browser.
+      await holder.query(
+        `UPDATE auth.web_sessions SET revoked_at = clock_timestamp(), revoke_reason = 'logout'
+          WHERE session_id = $1`,
+        [ended],
+      )
+      await signIn(owner.authenticator, browser)
+      await holder.query('COMMIT')
+    })
+    const refused = await late
+    expect([refused?.status, refused?.body.code]).toEqual([401, 'SESSION_EXPIRED'])
+    expect((await browser.call('GET', '/api/v1/me')).status).toBe(200)
+  })
+
   it('an idle session expires after 30 minutes on the database clock', async () => {
     const browser = await signIn(owner.authenticator)
     const me = await browser.call('GET', '/api/v1/me')
@@ -616,6 +656,27 @@ describe('access management over HTTP', () => {
     ])
     const listed = await owner.browser.call('GET', '/api/v1/operations?state=canceled')
     expect(listed.body.items.map((o: { id: string }) => o.id)).toContain(system)
+    // `routine=exclude` leaves out the system's own backup list reads, and nothing else: a
+    // suspension the system started stays in the list.
+    const routine = newId('op', Date.now())
+    await db.asSuperuser(async (c) => {
+      await c.query(
+        `INSERT INTO operations.operations (operation_id, kind, kind_version, state, apply_outcome,
+                                            verification_outcome, actor_kind, client_kind)
+         VALUES ($1, 'backup.catalog.refresh', 1, 'queued', 'not_started', 'not_applicable', 'system', 'system')`,
+        [routine],
+      )
+      await c.query(`UPDATE operations.operations SET state = 'canceled' WHERE operation_id = $1`, [
+        routine,
+      ])
+    })
+    const idsOf = async (path: string): Promise<string[]> =>
+      (await owner.browser.call('GET', path)).body.items.map((o: { id: string }) => o.id)
+    const everyId = await idsOf('/api/v1/operations')
+    expect(everyId).toEqual(expect.arrayContaining([system, routine]))
+    expect(await idsOf('/api/v1/operations?routine=exclude')).toEqual(
+      everyId.filter((id) => id !== routine),
+    )
     expect((await invitee.browser.call('GET', `/api/v1/operations/${system}`)).status).toBe(404)
   })
 
@@ -1486,6 +1547,117 @@ describe('OAuth over HTTP (Wave 3B)', () => {
  * The browser surface (Wave 8 order section 10, Phase 15): what a browser can be made to do
  * through the cookies, the headers, the request protection and the redirects of the program.
  */
+describe('access lists page truthfully', () => {
+  const seeded = Date.now()
+  const clients = [newId('cli', seeded), newId('cli', seeded), newId('cli', seeded)]
+
+  it('has several rows of every kind, some of them of the same instant', async () => {
+    const browser = await signIn(owner.authenticator)
+    for (const displayName of ['Paging bot one', 'Paging bot two']) {
+      const account = await browser.call('POST', '/api/v1/service-accounts', { displayName })
+      expect(account.status).toBe(201)
+      const key = await browser.call(
+        'POST',
+        `/api/v1/service-accounts/${account.body.id}/api-keys`,
+        {
+          scopes: ['targets.read'],
+          restrictions: { tiers: ['nonprod'], targets: { kind: 'all' } },
+          lifetimeDays: 30,
+        },
+      )
+      expect(key.status).toBe(201)
+    }
+    // Two clients that wait for review and one refused, then grants: all created at one instant.
+    // Without the triggers, which would set the time of each row.
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      for (const [n, id] of clients.entries()) {
+        await c.query(
+          `INSERT INTO oauth.clients (client_id, external_id, registration, kind, state, display_name,
+              redirect_uris, token_endpoint_auth_method, grant_types, metadata_fingerprint, created_at,
+              state_changed_at, pending_expires_at)
+           VALUES ($1, $2, 'dcr', 'mcp', 'pending', 'Paging client', ARRAY['https://client.example.test/callback'],
+              'none', ARRAY['authorization_code'], $3, date_trunc('day', now()), now(),
+              now() + interval '1 day')`,
+          [id, `exdb-dcr-${String(n).repeat(43)}`, `sha256:${'a'.repeat(64)}`],
+        )
+        await c.query(
+          `INSERT INTO oauth.grants (grant_id, kind, identity_id, client_id, client_kind, resource, scopes, tiers,
+              created_by_identity_id, created_at, consent_at, expires_at, state, revoked_at, revoke_reason)
+           SELECT $1, 'delegated', $2, c.client_id, 'cli', 'api', ARRAY['targets.read'], ARRAY['nonprod'],
+              $2, date_trunc('day', now()), now(), now() + interval '1 day', 'active', NULL, NULL
+             FROM oauth.clients c WHERE c.external_id = 'exponetdb-cli'`,
+          [newId('grt', seeded), owner.identityId],
+        )
+      }
+      await c.query(
+        `UPDATE oauth.clients SET state = 'rejected', pending_expires_at = NULL, state_changed_at = now()
+          WHERE client_id = $1`,
+        [clients[0]],
+      )
+      await c.query('SET session_replication_role = DEFAULT')
+    })
+  })
+
+  it.each([
+    ['identities', ''],
+    ['identities', 'state=active&'],
+    ['grants', ''],
+    ['grants', 'state=revoked&'],
+    ['oauth-clients', ''],
+    ['oauth-clients', 'state=pending&'],
+    ['service-accounts', ''],
+    ['api-keys', ''],
+  ])('/%s?%s returns every item exactly once, in order, page by page', async (route, filter) => {
+    const browser = await signIn(owner.authenticator)
+    const all = await browser.call('GET', `/api/v1/${route}?${filter}limit=200`)
+    expect(all.status).toBe(200)
+    expect(all.body.nextCursor).toBeNull()
+    const ids = all.body.items.map((i: { id: string }) => i.id)
+    expect(ids.length).toBeGreaterThan(1)
+    // A page that holds exactly the rest says that nothing follows.
+    const exact = await browser.call('GET', `/api/v1/${route}?${filter}limit=${ids.length}`)
+    expect(exact.body.nextCursor).toBeNull()
+
+    if (['grants?', 'oauth-clients?'].includes(`${route}?${filter}`)) {
+      const times = all.body.items.map((i: { createdAt: string }) => i.createdAt)
+      expect(new Set(times).size).toBeLessThan(times.length)
+    }
+
+    const seen: string[] = []
+    let cursor = ''
+    do {
+      const page = await browser.call('GET', `/api/v1/${route}?${filter}limit=1${cursor}`)
+      expect(page.status).toBe(200)
+      expect(page.body.items).toHaveLength(1)
+      seen.push(page.body.items[0].id)
+      cursor = page.body.nextCursor === null ? '' : `&cursor=${page.body.nextCursor}`
+    } while (cursor !== '' && seen.length <= ids.length)
+    expect(seen).toEqual(ids)
+
+    const list = route.replace('-', '_')
+    const made = (text: string) => `ac1p_${Buffer.from(text).toString('base64url')}`
+    // The largest number a cursor can hold is one PostgreSQL can compare with.
+    const largest = made(`${list}|${'9'.repeat(15)}|2026-02-01T00:00:00.000000Z|${ids[0]}`)
+    expect((await browser.call('GET', `/api/v1/${route}?cursor=${largest}`)).status).toBe(200)
+    // The cursor of another list, whose items have ids of the same kind, is refused as well.
+    const other = route === 'identities' ? 'service-accounts' : 'identities'
+    const others = await browser.call('GET', `/api/v1/${other}?limit=1`)
+    expect(others.body.nextCursor).toMatch(/^ac1p_/)
+    for (const foreign of [
+      others.body.nextCursor,
+      made('nope'),
+      made(`${list}|0|2026-02-31T00:00:00.000000Z|${ids[0]}`),
+      made(`${list}|0|0000-01-01T00:00:00.000000Z|${ids[0]}`),
+      made(`${list}|0|2026-02-01T00:00:00.000000Z|`),
+      made(`${list}|${'9'.repeat(16)}|2026-02-01T00:00:00.000000Z|${ids[0]}`),
+    ]) {
+      const refused = await browser.call('GET', `/api/v1/${route}?cursor=${foreign}`)
+      expect([refused.status, refused.body.code]).toEqual([422, 'VALIDATION_FAILED'])
+    }
+  })
+})
+
 describe('browser surface', () => {
   const SURFACES: readonly [string, string, boolean][] = [
     ['GET', '/login', true],
