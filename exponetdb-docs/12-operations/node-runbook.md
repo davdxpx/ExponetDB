@@ -517,6 +517,22 @@ file refuses every job as `journal_corrupt` (§8).
 **Verify:** `exponetdb-node status` shows far fewer journal bytes, and an
 inspection succeeds (§4).
 
+### 8.2 The disk of the state directory was full
+
+**Symptom:** jobs are refused as in §8.1, and the agent's heartbeats and its
+log name "no space left on device".
+
+**Fix:** free space on the disk that holds `/var/lib/exponetdb-node`; never
+delete files inside that directory. The agent accepts jobs again within about
+a minute, without a restart (its log says "writing works again"); within the
+hour if its journal was full as well (§8.1). Agents up
+to 0.9.0 stay refusing until `exponetdb-node-helper.service` and
+`exponetdb-node.service` are restarted.
+
+**What it means for a job that ran at that moment:** its result could not be
+stored, so it is reported as interrupted and the Control Plane looks at the
+host to find out what happened. It is never run again.
+
 ## 9. Upgrading to the Wave 5 correction
 
 **[DECIDED]** (Wave 5 corrections F1 and F8, 2026-10-08;
@@ -604,3 +620,40 @@ installation.
 3. **Verify:** the census reads zero, `exponetdb control-store migrate`
    reports the store current, and the audit chain verifies. Start the
    worker and the server again.
+
+## 11. A newer node agent after a server update
+
+A server release can need a newer agent for single capabilities. Until the
+agent is updated they are refused with `CAPABILITY_UNAVAILABLE`
+(`capability_unsupported`). That is no fault, and nothing was changed; everything
+else keeps working. The same refusal comes from a current agent whose operator
+turned the capability off (`disabledCapabilities`, §2).
+
+**Update the agent**, as root on the database host:
+
+1. Install the files of the new release (§2 step 1).
+2. `systemctl restart exponetdb-node-helper.service exponetdb-node.service`.
+   Until then the old agent keeps running.
+3. The node's page and `exponetdb node list` show the version that runs.
+
+### 11.1 Extensions
+
+**[DECIDED]** (2026-12-23) The server inspects and changes extensions only
+through `postgres.extensions.inspect@2` and `postgres.extensions.apply@2`,
+which node agents up to 0.9.0 do not have. With such an agent, extensions can
+be neither inspected nor changed through ExponetDB after the server update.
+Backups, restores, roles, configuration and every other capability keep
+working.
+
+- Where the new agent is released already, update the agents first and the
+  server after them: the new agent still answers an earlier server, and there
+  is no time without extension changes. The other order is safe too.
+- Finish extension operations before the server update. One planned before it
+  is stale afterwards (`PLAN_STALE`) with an old agent: update the agent, then
+  plan again. One that was applied but not yet verified needs the new agent
+  for the check: update it, then verify again.
+- Update the `exponetdb` CLI where it is used. An older one asks for the
+  earlier inspection and is told so.
+
+**Verify:** `exponetdb node inspect` with `postgres.extensions.inspect@2`
+succeeds.

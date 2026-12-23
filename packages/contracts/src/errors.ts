@@ -798,7 +798,7 @@ export const ERRORS = {
     message:
       'A non-transactional migration on this target stopped part-way; no other schema change is planned until it is resolved.',
     remediation:
-      'Look at its operation (operation_list for the target, then operation_get). Still running: wait for its end. Ended: it says why it stopped; correct that cause first, then resume the migration in details.migrationId (migration_resume_plan; CLI: migration resume), with cleanup when a failed index build left an INVALID index. If no resume can be planned, report it to your human.',
+      'Look at its operation (operation_list for the target, then operation_get). Still running: wait for its end. Ended: it says why it stopped; correct that cause first, then resume the migration in details.migrationId (migration_resume_plan; CLI: migration resume), with cleanup when a failed index build left an INVALID index. If it shall not be completed, or no resume can be planned, plan giving it up (giveUp; CLI: --give-up): what finished stays, and the target takes migrations again.',
     details: z.strictObject({ migrationId: MigrationIdSchema }),
   },
   MIGRATION_REVERTED: {
@@ -832,7 +832,7 @@ export const ERRORS = {
     message:
       'The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.',
     remediation:
-      'applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or clean it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.',
+      'applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or give it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.',
     details: z.strictObject({
       migrationId: MigrationIdSchema,
       reason: z.enum(['applied', 'partially_applied', 'in_use', 'dependents']),
@@ -1276,6 +1276,7 @@ export const ERRORS = {
       'This target is observed only: ExponetDB reads its catalogs and statistics as the observer and never writes to it or reads its rows.',
     remediation:
       'Observed targets (ADR-0039) allow health, schema, drift, statistics and session reads. To change the database, register it as a managed target once it may be written to.',
+    details: z.strictObject({ reason: z.enum(['recovery']) }).optional(),
   },
   TARGET_UNAVAILABLE: {
     group: 'targets_clusters_nodes',
@@ -1367,6 +1368,7 @@ export const ERRORS = {
             'credential_missing',
             'lock_unavailable',
             'ledger_owner_cannot_create',
+            'event_trigger_function_owner',
             'stamp_failed',
           ],
         }),
@@ -1378,8 +1380,10 @@ export const ERRORS = {
     retryable: false,
     title: 'Registry conflict',
     message:
-      'The registry does not allow this change in its current state: the name, path or address is taken, or an object is in the wrong state.',
+      'This is not possible in the current state; the reason in the details says why (for example a name, path or address that is taken, or an object in the wrong state).',
     details: z.strictObject({
+      // Only with point_in_time_outside_window: the times that can be reached; null when none is proven.
+      window: z.object({ from: z.iso.datetime(), to: z.iso.datetime() }).nullable().optional(),
       reason: z
         .string()
         .regex(/^[a-z][a-z0-9_]{0,63}$/)
@@ -1506,7 +1510,9 @@ export const ERRORS = {
           extension: z.enum(['pg_stat_statements']),
         }),
         // Additive: the node refused the job itself.
-        z.strictObject({ reason: z.enum(['capability_unsupported', 'capability_disabled']) }),
+        z.strictObject({
+          reason: z.enum(['capability_unsupported', 'capability_disabled', 'capability_replaced']),
+        }),
       ])
       .optional(),
   },
@@ -1591,6 +1597,23 @@ export const ERRORS = {
         .meta({ description: 'The 1-based planned rule that decides it.' }),
     }),
   },
+  EVENT_TRIGGERS_ENABLED: {
+    group: 'targets_clusters_nodes',
+    status: 409,
+    retryable: false,
+    title: 'Event triggers are enabled',
+    message:
+      'The database has enabled event triggers, and its PostgreSQL version (16) cannot keep them from running for one extension change.',
+    remediation:
+      'As a superuser, disable the named event triggers in that database (ALTER EVENT TRIGGER <name> DISABLE), inspect and plan the extension change again, apply it, then enable them again (ALTER EVENT TRIGGER <name> ENABLE). From PostgreSQL 17 on this is not needed.',
+    details: z.strictObject({
+      eventTriggers: z
+        .array(z.string().max(256))
+        .min(1)
+        .max(64)
+        .meta({ description: 'The enabled event triggers by name, the first 64.' }),
+    }),
+  },
   NODE_OBSERVATION_STALE: {
     group: 'targets_clusters_nodes',
     status: 409,
@@ -1657,7 +1680,7 @@ export const ERRORS = {
     message:
       'This installation has not activated the action for this tier: backup runs and restores stay off until the evidence they need exists.',
     remediation:
-      'An operator activates it with EXPONETDB_BACKUP_EXECUTION or EXPONETDB_RESTORE_EXECUTION after the pre-Wave-11 drills passed; until then plan it only.',
+      'An operator activates it with EXPONETDB_BACKUP_EXECUTION or EXPONETDB_RESTORE_EXECUTION after the pre-Wave-11 drills passed; until then plan it only. A recovery that cannot wait runs from the offline script of the repository (exponetdb restore runbook), with RESTORE_TYPE=time and RESTORE_TARGET just before the damage.',
     details: z.strictObject({
       setting: z.enum(['EXPONETDB_BACKUP_EXECUTION', 'EXPONETDB_RESTORE_EXECUTION']),
       current: z.enum(['disabled', 'nonprod', 'scratch', 'all']),

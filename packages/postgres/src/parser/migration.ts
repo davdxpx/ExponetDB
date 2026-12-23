@@ -1,5 +1,5 @@
 import { encodeUtf8 } from '@exponetdb/kernel'
-import { isAllowedFunction, isAllowedType } from './allowlist.ts'
+import { isAllowedType } from './allowlist.ts'
 import { lex, statementBodies } from './lexer.ts'
 import type { SupportedMajor } from './majors.ts'
 import {
@@ -13,6 +13,14 @@ import {
   parseWith,
   walk,
 } from './parse.ts'
+import { isQuietBuiltin } from './quiet-functions.ts'
+import {
+  type AddedKind,
+  type RelationUse,
+  relationsRead,
+  StoredCode,
+  type StoredCodeCatalog,
+} from './stored-code.ts'
 
 /**
  * PostgreSQL knowledge about migration statements
@@ -328,6 +336,8 @@ export interface StatementDetails {
    * before (a trigger, a default). It can change or delete anything.
    */
   readonly callsFunctions?: boolean
+  /** What of the database it sets off that is not proven quiet, by name (live catalog only). */
+  readonly runsExisting?: readonly string[]
   /** A view's `security_invoker` or `security_barrier` is set or reset. */
   readonly viewSecurity?: boolean
   readonly securityDefiner?: boolean
@@ -1495,38 +1505,6 @@ function dropStmt(d: Draft, body: JsonNode): void {
   )
 }
 
-/** Built-in functions beyond the read allowlist that delete and overwrite no rows. */
-const QUIET_FUNCTIONS = new Set(
-  // sequences: they only count up
-  (
-    'nextval currval lastval ' +
-    // casts in the form of a function
-    'bool int2 int4 int8 float4 float8 numeric text varchar bpchar date time timestamp ' +
-    'timestamptz interval ' +
-    // what PostgreSQL's parser writes for IS NORMALIZED, COLLATION FOR and SYSTEM_USER
-    'is_normalized pg_collation_for system_user ' +
-    'sin cos tan cot asin acos atan atan2 sinh cosh tanh asinh acosh atanh bit_count parse_ident ' +
-    'erf erfc ' +
-    'to_tsvector to_tsquery plainto_tsquery phraseto_tsquery websearch_to_tsquery setweight strip ' +
-    'xpath xmlexists jsonb_path_exists_tz inet_client_addr xpath_exists txid_current ' +
-    'pg_current_xact_id ' +
-    'ts_rank ts_rank_cd ts_headline ts_delete ts_filter array_to_tsvector tsvector_to_array ' +
-    'json_to_tsvector jsonb_to_tsvector numnode querytree ' +
-    'hashtext hashtextextended ' +
-    'int4range int8range numrange tsrange tstzrange daterange int4multirange int8multirange ' +
-    'nummultirange tsmultirange tstzmultirange datemultirange multirange isempty lower_inc ' +
-    'upper_inc lower_inf upper_inf range_merge range_agg range_intersect_agg ' +
-    'json_agg_strict jsonb_agg_strict json_object_agg_strict jsonb_object_agg_strict ' +
-    'json_object_agg_unique jsonb_object_agg_unique json_object_agg_unique_strict ' +
-    'jsonb_object_agg_unique_strict corr covar_pop covar_samp regr_avgx regr_avgy regr_count ' +
-    'regr_intercept regr_r2 regr_slope regr_sxx regr_sxy regr_syy ' +
-    'point box circle line lseg path polygon area center diameter radius'
-  ).split(' '),
-)
-
-/** The same, from PostgreSQL 17 on: before, only a function of the database can have the name. */
-const QUIET_FROM_17 = new Set(['uuid_extract_timestamp', 'uuid_extract_version'])
-
 /** Whether a parameter can take the row of a table: no output, and no built-in scalar type. */
 function takesRow(parameter: unknown): boolean {
   const p = nodeType(parameter)
@@ -1538,6 +1516,52 @@ function takesRow(parameter: unknown): boolean {
   return !(builtin && isAllowedType(parts[parts.length - 1] as string))
 }
 
+/** A function a statement creates, as the catalog would give it. */
+function functionOf(
+  name: { schema: string | null; name: string },
+  node: JsonNode,
+  definition: string,
+  searchPath: readonly string[],
+): StoredCodeCatalog['functions'][number] {
+  const options = defElems(node['options'])
+  const as = nodeType(options.get('as'))
+  const items = as?.type === 'List' ? names(as.body['items']) : undefined
+  return {
+    schema: name.schema ?? searchPath[0] ?? '',
+    name: name.name,
+    language: (str(nodeType(options.get('language'))?.body['sval']) ?? 'sql').toLowerCase(),
+    source: items?.length === 1 ? (items[0] ?? '') : '',
+    definition,
+    takesRow: list(node['parameters']).some(takesRow),
+    extension: null,
+  }
+}
+
+const FUNCTIONS: ReadonlySet<string> = new Set([
+  'OBJECT_FUNCTION',
+  'OBJECT_ROUTINE',
+  'OBJECT_AGGREGATE',
+])
+
+const RENAMED_RELATIONS: ReadonlySet<string> = new Set([
+  'OBJECT_TABLE',
+  'OBJECT_VIEW',
+  'OBJECT_MATVIEW',
+  'OBJECT_FOREIGN_TABLE',
+  'OBJECT_INDEX',
+])
+
+/** A statement, or the ones CREATE SCHEMA carries. */
+function withElements(
+  statement: Pick<ParsedStatement, 'type' | 'node'>,
+): Pick<ParsedStatement, 'type' | 'node'>[] {
+  if (statement.type !== 'CreateSchemaStmt') return [statement]
+  return list(statement.node['schemaElts']).flatMap((e) => {
+    const element = nodeType(e)
+    return element === undefined ? [] : [{ type: element.type, node: element.body }]
+  })
+}
+
 /**
  * The functions a statement may call without doing more than its verb says. `pg_catalog` is
  * searched first, so an unqualified name is the built-in one, unless the file itself creates a
@@ -1545,43 +1569,113 @@ function takesRow(parameter: unknown): boolean {
  */
 class KnownFunctions {
   readonly #major: SupportedMajor
+  /** The code the database has (live catalog), when it is known. */
+  readonly code: StoredCode | undefined
+  /** The search path of the file: which function or relation an unqualified name means. */
+  searchPath: readonly string[] = []
+  /** The statement noted last gives a relation something to run that is not proven quiet. */
+  linked = false
   readonly #created = new Set<string>()
   /** Of those, the ones that can take a row: `t.name` can then be a call. */
   readonly #ofRow = new Set<string>()
 
-  constructor(major: SupportedMajor) {
+  constructor(major: SupportedMajor, catalog?: StoredCodeCatalog) {
     this.#major = major
+    this.code = catalog === undefined ? undefined : new StoredCode(major, catalog)
   }
 
-  /** Takes in the function a statement creates or renames. */
-  note({ type, node }: ParsedStatement): void {
-    const renamed =
-      type === 'RenameStmt' &&
-      ['OBJECT_FUNCTION', 'OBJECT_ROUTINE', 'OBJECT_AGGREGATE'].includes(
-        str(node['renameType']) ?? '',
-      )
+  /** Takes in the function or the relation a statement creates, renames or attaches. */
+  note({ type, node }: Pick<ParsedStatement, 'type' | 'node'>, text: string): void {
+    this.linked = false
+    for (const s of withElements({ type, node })) this.#link(s.type, s.node)
+    const renamed = type === 'RenameStmt' && FUNCTIONS.has(str(node['renameType']) ?? '')
+    const moved = type === 'AlterObjectSchemaStmt' && FUNCTIONS.has(str(node['objectType']) ?? '')
+    const created = type === 'CreateFunctionStmt' ? qualifiedName(node['funcname']) : null
     const name = renamed
       ? str(node['newname'])
-      : type === 'CreateFunctionStmt'
-        ? (qualifiedName(node['funcname'])?.name ?? null)
-        : null
+      : moved
+        ? (qualifiedName(obj(nodeType(node['object'])?.body)['objname'])?.name ?? null)
+        : (created?.name ?? null)
     if (name === null) return
     this.#created.add(name)
-    if (renamed || list(node['parameters']).some(takesRow)) this.#ofRow.add(name)
+    if (created === null) this.code?.renameFunction(name)
+    else this.code?.addFunction(functionOf(created, node, text, this.searchPath))
+    if (created === null || list(node['parameters']).some(takesRow)) this.#ofRow.add(name)
   }
 
-  /** Whether `t.name` can be a call of a function the file creates. */
+  /** A relation that runs what another one runs: a new name, a copy, a partition, a view. */
+  #link(type: string, node: JsonNode): void {
+    const linkTo = (a: ReturnType<typeof rangeVar>, b: ReturnType<typeof rangeVar>) => {
+      if (a !== null && b !== null && this.code?.link(a, b) === true) this.linked = true
+    }
+    const link = (to: unknown, from: unknown) => linkTo(rangeVar(to), rangeVar(from))
+    const partition = (table: unknown, part: unknown, fresh: boolean) => {
+      const a = rangeVar(table)
+      const b = rangeVar(part)
+      if (a !== null && b !== null && this.code?.partition(a, b, fresh) === true) this.linked = true
+    }
+    const relation = rangeVar(node['relation'])
+    switch (type) {
+      case 'RenameStmt':
+        if (relation !== null && RENAMED_RELATIONS.has(str(node['renameType']) ?? '')) {
+          linkTo({ schema: relation.schema, name: str(node['newname']) ?? '' }, relation)
+          // ALTER TABLE renames an index too.
+          this.code?.renameIndex()
+        }
+        return
+      case 'AlterObjectSchemaStmt':
+        if (relation !== null) {
+          linkTo({ schema: str(node['newschema']), name: relation.name }, relation)
+        }
+        return
+      case 'AlterTableStmt':
+        for (const c of list(node['cmds'])) {
+          const cmd = nodeType(c)?.body
+          if (cmd?.['subtype'] === 'AT_AttachPartition') {
+            const child = obj(nodeType(cmd['def'])?.body)['name']
+            partition(node['relation'], child, false)
+            link(child, node['relation'])
+          }
+        }
+        return
+      case 'CreateStmt':
+        for (const parent of list(node['inhRelations'])) {
+          link(node['relation'], parent)
+          // Rows added to the table above come down to a partition.
+          if (node['partbound'] !== undefined) partition(parent, node['relation'], true)
+        }
+        for (const e of list(node['tableElts'])) {
+          const element = nodeType(e)
+          if (element?.type === 'TableLikeClause') {
+            link(node['relation'], element.body['relation'])
+          }
+        }
+        return
+      case 'ViewStmt': {
+        const view = rangeVar(node['view'])
+        for (const read of relationsRead(node['query'])) linkTo(view, read)
+        return
+      }
+      default:
+    }
+  }
+
+  /** Whether `t.name` can be a call of a function the file creates or the database has. */
   ofRow(name: string): boolean {
-    return this.#ofRow.has(name)
+    return this.#ofRow.has(name) || (this.code?.ofRow(name) ?? false)
   }
 
   quiet(funcname: unknown): boolean {
     const n = qualifiedName(funcname)
     if (n === null) return false
     if (n.schema !== null && n.schema !== 'pg_catalog') return false
-    if (n.schema === null && this.#created.has(n.name)) return false
-    if (this.#major >= 17 && QUIET_FROM_17.has(n.name)) return true
-    return QUIET_FUNCTIONS.has(n.name) || isAllowedFunction(this.#major, n.name)
+    if (
+      n.schema === null &&
+      (this.#created.has(n.name) || this.code?.overloaded(n.name, this.searchPath) === true)
+    ) {
+      return false
+    }
+    return isQuietBuiltin(this.#major, n.name)
   }
 }
 
@@ -1932,6 +2026,9 @@ function variableSet(d: Draft, body: JsonNode): void {
   d.underivedParts = true
 }
 
+/** `CREATE_TABLE_LIKE_INDEXES` of PostgreSQL's `parsenodes.h`. */
+const LIKE_INDEXES = 64
+
 /** `TRIGGER_TYPE_INSERT` of PostgreSQL's `pg_trigger.h`. */
 const TRIGGER_ON_INSERT = 4
 
@@ -1940,40 +2037,79 @@ const TRIGGER_ON_INSERT = 4
  * trigger or rule, `table` for a default, a check or a partition key, `read` for a view, a rule on
  * it and a policy, `value` for a domain, whose check runs wherever a value of it is made.
  */
-type StoredCode = 'insert' | 'table' | 'read' | 'value'
+type AddedCode = 'insert' | 'table' | 'read' | 'value'
 
 /** The code a statement stores that a later statement runs; a schema can carry its objects. */
 function storedCode(
   { type, node }: Pick<ParsedStatement, 'type' | 'node'>,
   known: KnownFunctions,
-): StoredCode[] {
+  loud: (tree: unknown) => boolean = (tree) => callsUnknown(known, tree),
+  trigger: (node: JsonNode) => boolean = () => true,
+): AddedCode[] {
   switch (type) {
     case 'CreateTrigStmt':
-      return (Number(node['events'] ?? 0) & TRIGGER_ON_INSERT) === 0 ? [] : ['insert']
+      return (Number(node['events'] ?? 0) & TRIGGER_ON_INSERT) !== 0 && trigger(node)
+        ? ['insert']
+        : []
+    case 'RenameStmt':
+      // What is in the schema is found under names nobody has looked at.
+      return node['renameType'] === 'OBJECT_SCHEMA' && known.code !== undefined
+        ? ['insert', 'table', 'read', 'value']
+        : []
+    case 'CreateRangeStmt':
+      return list(node['params']).some((p) => {
+        const param = nodeType(p)?.body
+        const called = names(obj(nodeType(param?.['arg'])?.body)['names'])
+        return (
+          ['subtype_diff', 'canonical'].includes(str(param?.['defname']) ?? '') &&
+          called?.at(-1) !== 'float8mi'
+        )
+      })
+        ? ['value']
+        : []
     case 'RuleStmt':
       if (node['event'] === 'CMD_INSERT') return ['insert']
       return node['event'] === 'CMD_SELECT' ? ['read'] : []
     case 'CreateStmt':
+      return loud(node) ? ['table'] : []
     case 'AlterTableStmt':
-      return callsUnknown(known, node) ? ['table'] : []
+      return [
+        ...(loud(node) ? (['table'] as const) : []),
+        ...(wakesPolicies(node, known) ? (['read'] as const) : []),
+      ]
     case 'ViewStmt':
     case 'CreatePolicyStmt':
     case 'AlterPolicyStmt':
-      return callsUnknown(known, node) ? ['read'] : []
+      return loud(node) ? ['read'] : []
     case 'CreateTableAsStmt':
-      return node['objtype'] === 'OBJECT_MATVIEW' && callsUnknown(known, node) ? ['read'] : []
+      return node['objtype'] === 'OBJECT_MATVIEW' && loud(node) ? ['read'] : []
     case 'CreateDomainStmt':
-      return callsUnknown(known, node) ? ['value'] : []
+      return loud(node) ? ['value'] : []
     case 'CreateSchemaStmt':
       return list(node['schemaElts']).flatMap((e) => {
         const element = nodeType(e)
         return element === undefined
           ? []
-          : storedCode({ type: element.type, node: element.body }, known)
+          : storedCode({ type: element.type, node: element.body }, known, loud, trigger)
       })
     default:
       return []
   }
+}
+
+function enablesPolicies(node: JsonNode): boolean {
+  return list(node['cmds']).some((c) => nodeType(c)?.body['subtype'] === 'AT_EnableRowSecurity')
+}
+
+/** Whether policies that held nobody back do so from now on, and are not quiet. */
+function wakesPolicies(node: JsonNode, known: KnownFunctions): boolean {
+  const table = rangeVar(node['relation'])
+  return (
+    table !== null &&
+    known.code !== undefined &&
+    enablesPolicies(node) &&
+    known.code.runs(table, 'policies', known.searchPath).length > 0
+  )
 }
 
 /** The subcommands of ALTER TABLE that make or check a value for the rows that are there. */
@@ -1993,7 +2129,7 @@ const EVALUATES = new Set([
  */
 function runsStored(
   { type, node }: Pick<ParsedStatement, 'type' | 'node'>,
-  stored: ReadonlySet<StoredCode>,
+  stored: ReadonlySet<AddedCode>,
 ): boolean {
   if (stored.size === 0) return false
   const reads = stored.has('read') || stored.has('value')
@@ -2001,7 +2137,7 @@ function runsStored(
     case 'IndexStmt':
       return stored.has('value')
     case 'CreateStmt':
-      return stored.has('value') && node['partbound'] !== undefined
+      return stored.has('value') && evaluatedAtOnce(node).length > 0
     case 'AlterTableStmt':
       return list(node['cmds']).some((c) => {
         const sub = str(nodeType(c)?.body['subtype']) ?? ''
@@ -2029,6 +2165,10 @@ function runsStored(
     }
     case 'InsertStmt':
       return true
+    case 'ReindexStmt':
+      return stored.has('value') || stored.has('table')
+    case 'VacuumStmt':
+      return (stored.has('value') || stored.has('table')) && buildsAnew(node)
     case 'UpdateStmt':
     case 'DeleteStmt':
     case 'MergeStmt': {
@@ -2042,6 +2182,168 @@ function runsStored(
     default:
       return false
   }
+}
+
+/** Types of `pg_catalog` that are written without it; the parser puts it before `int` or `bool`. */
+const BUILTIN_TYPES: ReadonlySet<string> = new Set(
+  (
+    'bool bpchar bytea char cidr date float4 float8 inet int2 int4 int8 interval json jsonb macaddr ' +
+    'money name numeric oid point text time timestamp timestamptz timetz tsquery tsvector uuid ' +
+    'varbit varchar xml'
+  ).split(' '),
+)
+
+/** Whether a type cannot be a domain. */
+function isBuiltinType(value: unknown): boolean {
+  const parts = names(obj(nodeType(value)?.body ?? value)['names']) ?? []
+  return parts.length === 1
+    ? BUILTIN_TYPES.has(parts[0] ?? '')
+    : parts.length === 2 && parts[0] === 'pg_catalog'
+}
+
+/** A plain VACUUM runs nothing; ANALYZE evaluates the indexed expressions, FULL builds them anew. */
+function buildsAnew(node: JsonNode): boolean {
+  return (
+    !bool(node['is_vacuumcmd']) ||
+    optionOn(node['options'], 'analyze') ||
+    optionOn(node['options'], 'full')
+  )
+}
+
+/**
+ * What of CREATE TABLE is evaluated at once, not with the first row: the bounds of a partition,
+ * and in a generated column, a partition key or the index of an exclusion a call with nothing but
+ * constants.
+ */
+function evaluatedAtOnce(node: JsonNode): unknown[] {
+  const out: unknown[] = node['partbound'] === undefined ? [] : [node['partbound']]
+  const constantCalls = (tree: unknown) =>
+    walk(tree, (type, call) => {
+      if (type !== 'FuncCall') return undefined
+      let ofColumn = false
+      walk(call['args'], (t) => {
+        if (t === 'ColumnRef') ofColumn = true
+        return undefined
+      })
+      if (!ofColumn) out.push({ FuncCall: call })
+      return undefined
+    })
+  constantCalls(node['partspec'])
+  walk(node['tableElts'], (type, constraint) => {
+    if (type !== 'Constraint') return undefined
+    if (constraint['contype'] === 'CONSTR_GENERATED') constantCalls(constraint['raw_expr'])
+    if (constraint['contype'] === 'CONSTR_EXCLUSION') {
+      constantCalls([constraint['exclusions'], constraint['where_clause']])
+    }
+    return undefined
+  })
+  return out
+}
+
+/**
+ * What the database already has that this statement sets off and that is not proven quiet: a
+ * trigger or a default of the table it adds rows to, a check it validates, a view it reads. Only
+ * for statements that are milder without it; the class of the others covers what such code does.
+ */
+function runsExisting(
+  { type, node }: Pick<ParsedStatement, 'type' | 'node'>,
+  known: KnownFunctions,
+): string[] {
+  const { code, searchPath } = known
+  if (code === undefined) return []
+  const out = new Set<string>()
+  const add = (ref: ReturnType<typeof rangeVar>, use: RelationUse) => {
+    if (ref === null) return
+    for (const what of code.runs(ref, use, searchPath)) out.add(what)
+  }
+  const rebuildsAnywhere = () => {
+    for (const what of code.runsAnywhere('rebuild')) out.add(what)
+  }
+  const query = (tree: unknown, use: 'insert' | 'plan' = 'insert') => {
+    for (const ref of relationsRead(tree)) add(ref, 'read')
+    walk(tree, (t, n) => {
+      if (t === 'InsertStmt' || (use === 'plan' && /^(?:Update|Delete|Merge)Stmt$/.test(t))) {
+        add(rangeVar(n['relation']), use)
+      }
+      return undefined
+    })
+  }
+  switch (type) {
+    case 'CreateSchemaStmt':
+      for (const element of withElements({ type, node })) {
+        for (const what of runsExisting(element, known)) out.add(what)
+      }
+      break
+    case 'InsertStmt':
+      query({ InsertStmt: node })
+      break
+    case 'CreateTableAsStmt':
+      if (!bool(obj(nodeType(node['into'])?.body ?? node['into'])['skipData'])) query(node['query'])
+      break
+    case 'ExplainStmt': {
+      const explained = nodeType(node['query'])
+      if (explained !== undefined && optionOn(node['options'], 'analyze')) {
+        return runsExisting({ type: explained.type, node: explained.body }, known)
+      }
+      // Planning can evaluate a call with constants, wherever the tables keep it.
+      query(node['query'], 'plan')
+      break
+    }
+    case 'CreateStmt':
+      // A new partition: the rows of the default partition are looked through.
+      if (node['partbound'] !== undefined) {
+        for (const parent of list(node['inhRelations'])) {
+          add(rangeVar(parent), 'check')
+          add(rangeVar(parent), 'rebuild')
+        }
+      }
+      for (const e of list(node['tableElts'])) {
+        const like = nodeType(e)
+        if (
+          like?.type === 'TableLikeClause' &&
+          (Number(like.body['options']) & LIKE_INDEXES) !== 0
+        ) {
+          add(rangeVar(like.body['relation']), 'rebuild')
+        }
+      }
+      break
+    case 'AlterTableStmt':
+      for (const c of list(node['cmds'])) {
+        const cmd = obj(nodeType(c)?.body)
+        const sub = str(cmd['subtype']) ?? ''
+        // A column of a domain with a check writes the table anew, and with it its indexes.
+        if (sub === 'AT_AddColumn' && !isBuiltinType(obj(nodeType(cmd['def'])?.body)['typeName'])) {
+          add(rangeVar(node['relation']), 'rebuild')
+        }
+        if (sub === 'AT_ValidateConstraint' || sub === 'AT_AttachPartition') {
+          add(rangeVar(node['relation']), 'check')
+        }
+        if (sub === 'AT_AttachPartition') {
+          const child = rangeVar(obj(nodeType(cmd['def'])?.body)['name'])
+          add(child, 'check')
+          // It gets the indexes of the table.
+          add(child, 'rebuild')
+          add(rangeVar(node['relation']), 'rebuild')
+        }
+      }
+      break
+    case 'VacuumStmt': {
+      if (!buildsAnew(node)) break
+      const tables = list(node['rels']).map((r) => rangeVar(obj(nodeType(r)?.body)['relation']))
+      for (const table of tables) add(table, 'rebuild')
+      if (tables.length === 0) rebuildsAnywhere()
+      break
+    }
+    case 'ReindexStmt': {
+      const named = rangeVar(node['relation'])
+      if (named === null) rebuildsAnywhere()
+      else if (node['kind'] === 'REINDEX_OBJECT_TABLE') add(named, 'rebuild')
+      else for (const what of code.indexRuns(named)) out.add(what)
+      break
+    }
+    default:
+  }
+  return [...out].slice(0, 5)
 }
 
 /** Whether an option of EXPLAIN or VACUUM is given and not switched off. */
@@ -2164,8 +2466,7 @@ function classify(
         d.underivedParts = true
         return d
       }
-      // Defaults and checks run with the first row, the bounds of a partition at once.
-      runsExpression(d, known, body['partbound'])
+      runsExpression(d, known, evaluatedAtOnce(body))
       if (isTemporary(body['relation'], rel)) {
         temporaryTable(d, rel, 'CREATE TEMP TABLE')
         return d
@@ -2473,7 +2774,7 @@ function classify(
       runsExpression(
         d,
         known,
-        list(body['schemaElts']).map((e) => nodeType(e)?.body['partbound']),
+        withElements({ type, node: body }).map((e) => evaluatedAtOnce(e.node)),
       )
       d.compatibility.push('additive')
       return d
@@ -2852,6 +3153,118 @@ function classify(
 export interface AnalyzeOptions {
   /** Extensions the project lists as trusted: `CREATE EXTENSION` of another is refused. */
   readonly trustedExtensions?: readonly string[]
+  /** What the files of one plan share ({@link planCode}); without it a file stands alone. */
+  readonly code?: PlanCode
+  /** The search path the file runs with; only asked for together with `code`. */
+  readonly searchPath?: readonly string[]
+}
+
+/** The code a database has, and what the files of a plan have added so far, in their order. */
+export interface PlanCode {
+  readonly known: KnownFunctions
+  /** What earlier files store and is not proven quiet. */
+  readonly stored: Set<AddedCode>
+  /** What they store and is quiet as the functions are now. */
+  readonly quiet: Set<AddedCode>
+}
+
+function triggerLoud(node: JsonNode, code: StoredCode): boolean {
+  const called = qualifiedName(node['funcname'])
+  return called === null || code.functionLoud(called) || code.treeLoud(node['whenClause'])
+}
+
+/**
+ * Tells the code of the database what a statement gives to a relation, also where that is quiet:
+ * whether it still is, is asked when something leads there.
+ */
+function giveCode(
+  { type, node }: Pick<ParsedStatement, 'type' | 'node'>,
+  known: KnownFunctions,
+  code: StoredCode,
+): void {
+  const add = (relation: unknown, kind: AddedKind, loud: () => boolean) => {
+    const ref = rangeVar(relation)
+    if (ref !== null) code.addCode(ref, kind, loud)
+  }
+  switch (type) {
+    case 'CreateTrigStmt':
+      if ((Number(node['events'] ?? 0) & TRIGGER_ON_INSERT) !== 0) {
+        add(node['relation'], 'insert', () => triggerLoud(node, code))
+      }
+      return
+    case 'RuleStmt':
+      if (node['event'] === 'CMD_INSERT') add(node['relation'], 'insert', () => true)
+      if (node['event'] === 'CMD_SELECT') add(node['relation'], 'read', () => true)
+      return
+    case 'CreateStmt':
+      add(node['relation'], 'table', () => code.treeLoud(node))
+      return
+    case 'AlterTableStmt': {
+      add(node['relation'], 'table', () => code.treeLoud(node))
+      const table = rangeVar(node['relation'])
+      const { searchPath } = known
+      if (table !== null && enablesPolicies(node)) {
+        add(node['relation'], 'read', () => code.runs(table, 'policies', searchPath).length > 0)
+      }
+      return
+    }
+    case 'ViewStmt':
+      add(node['view'], 'read', () => code.treeLoud(node['query']))
+      return
+    case 'CreatePolicyStmt':
+    case 'AlterPolicyStmt':
+      add(node['table'], 'read', () => code.treeLoud([node['qual'], node['with_check']]))
+      return
+    case 'IndexStmt':
+      add(node['relation'], 'index', () =>
+        code.treeLoud([node['indexParams'], node['whereClause']]),
+      )
+      return
+    case 'CreateStatsStmt':
+      for (const relation of list(node['relations'])) {
+        add(relation, 'statistics', () => code.treeLoud(node['exprs']))
+      }
+      return
+    default:
+  }
+}
+
+/**
+ * Within its own file, code a statement stores counts whatever it does. For the files after it,
+ * it is looked at: a trigger that only sets a column says nothing about their rows.
+ */
+function noteForPlan({ known, stored, quiet }: PlanCode, statement: ParsedStatement): void {
+  const { code } = known
+  if (code === undefined) return
+  const loud = new Set(
+    storedCode(
+      statement,
+      known,
+      (tree) => code.treeLoud(tree),
+      (node) => triggerLoud(node, code),
+    ),
+  )
+  // What the database has can lead there: a check whose function adds rows to this table.
+  for (const part of withElements(statement)) giveCode(part, known, code)
+  for (const c of loud) stored.add(c)
+  for (const c of storedCode(statement, known)) if (!loud.has(c)) quiet.add(c)
+  // What was quiet was so with the functions, tables and triggers there were then.
+  if (loud.size > 0 || known.linked || changesFunction(statement, code)) {
+    for (const c of quiet) stored.add(c)
+  }
+}
+
+/** Whether the statement leaves a function that is not proven quiet under a name. */
+function changesFunction({ type, node }: ParsedStatement, code: StoredCode): boolean {
+  const kind = str(node[type === 'RenameStmt' ? 'renameType' : 'objectType']) ?? ''
+  if (type === 'RenameStmt' || type === 'AlterObjectSchemaStmt') return FUNCTIONS.has(kind)
+  const created = type === 'CreateFunctionStmt' ? qualifiedName(node['funcname']) : null
+  return created !== null && code.functionLoud({ schema: null, name: created.name })
+}
+
+/** For the files of one plan, analyzed in the order they run on the database of `catalog`. */
+export function planCode(major: SupportedMajor, catalog: StoredCodeCatalog): PlanCode {
+  return { known: new KnownFunctions(major, catalog), stored: new Set(), quiet: new Set() }
 }
 
 /** The most severe compatibility class of a list (`unknown` wins for gating, C-30). */
@@ -2902,8 +3315,10 @@ export function analyzeMigrationSql(
     return { ok: false, failure, ...parseFailurePosition(text, failure) }
   }
   const trusted = new Set(options.trustedExtensions ?? [])
-  const known = new KnownFunctions(major)
-  const stored = new Set<StoredCode>()
+  const known = options.code?.known ?? new KnownFunctions(major)
+  const plan = options.code
+  const stored = new Set<AddedCode>(plan?.stored)
+  known.searchPath = options.searchPath ?? []
   const statements: StatementFacts[] = []
   const firsts = parsed.statements.map((st) => firstToken(text, st.start, st.end))
   const positions = positionsOf(text, firsts)
@@ -2930,12 +3345,26 @@ export function analyzeMigrationSql(
       if (called !== undefined) d.forbidden = { reason: 'server_file_function', detail: called }
     }
     if (d.compatibility.length === 0) d.compatibility.push('unknown')
+    // What can run with any value: as if a file before had stored it.
+    const values = known.code?.values ?? []
+    if (values.length > 0) stored.add('value')
     if (runsStored(statement, stored)) {
       d.details.callsFunctions = true
+      if (values.length > 0) d.details.runsExisting = values
+      d.compatibility.push('unknown')
+    }
+    const existing = d.forbidden === null ? runsExisting(statement, known) : []
+    if (existing.length > 0) {
+      d.details.callsFunctions = true
+      d.details.runsExisting = existing
       d.compatibility.push('unknown')
     }
     for (const c of storedCode(statement, known)) stored.add(c)
-    known.note(statement)
+    known.note(statement, text.slice(statement.start, statement.end))
+    if (plan !== undefined) {
+      noteForPlan(plan, statement)
+      for (const c of plan.stored) stored.add(c)
+    }
     // What deletes is known: that the statement can do more yet does not make it milder.
     if (d.compatibility.includes('destructive')) {
       d.compatibility = d.compatibility.filter((c) => c !== 'unknown')
