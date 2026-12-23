@@ -50,6 +50,8 @@ class World {
   readonly script: string
   /** The label of the backup before the change. */
   before = ''
+  /** What the script said about the last restore. */
+  said = ''
   /** A point in the new history. */
   point = ''
   #n = 0
@@ -189,6 +191,7 @@ class World {
       `${target}.exponetdb/socket`,
       port,
     )
+    this.said = r.stdout
     ok(`${PG}/pg_ctl`, ['-D', target, '-m', 'immediate', '-w', 'stop'])
     return rows
   }
@@ -282,6 +285,8 @@ describe('the offline script and a change of timeline (lab)', () => {
     expect(question).toContain('say which history you mean with TIMELINE or BACKUP_SET')
     expect(byHand.restore({ TARGET_DIR, TIMELINE: '7' })).toContain('TIMELINE must be from 1')
     expect(byHand.restore({ TARGET_DIR, TIMELINE: '01' })).toContain('TIMELINE must be a number')
+    const huge = byHand.restore({ TARGET_DIR, TIMELINE: '99999999999999999999' })
+    expect(huge).toContain('TIMELINE must be a number')
     expect(byHand.restore({ TARGET_DIR, BACKUP_SET: 'no' })).toContain('named by BACKUP_SET')
     expect(byHand.restore({ TARGET_DIR, TIMELINE: '2' })).toContain(
       'the archive has no history file of timeline 2',
@@ -302,7 +307,9 @@ describe('the offline script and a change of timeline (lab)', () => {
     expect(promoted.restore({ TIMELINE: '3' })).toBe(
       'in backup, before point, given up, between, new, after point',
     )
+    expect(promoted.said).toContain('restored timeline 3 up to ')
     expect(promoted.restore({ TIMELINE: '1' })).toBe('in backup, before point, given up')
+    expect(promoted.said).toContain('restored timeline 1 up to ')
     // Timeline 2 ended inside its first segment, which was never archived whole.
     expect(promoted.restore({ TIMELINE: '2' })).toContain('the archive lacks 00000002')
     // A point in time in the new history, from the old backup.

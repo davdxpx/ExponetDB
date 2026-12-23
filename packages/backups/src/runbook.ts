@@ -133,12 +133,16 @@ until [ "$("$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SEL
   [ "$waited" -le "$RECOVERY_WAIT_SECONDS" ] || fail "recovery has not ended after $RECOVERY_WAIT_SECONDS seconds; the cluster still runs, see $CONF_DIR/restore.log"
   sleep 1
 done
-"$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc "SELECT 'recovery ended; replayed to ' || coalesce(pg_last_wal_replay_lsn()::text, 'no WAL') || ' on timeline ' || (SELECT timeline_id FROM pg_control_checkpoint())"
+"$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc "SELECT 'recovery ended; replayed to ' || coalesce(pg_last_wal_replay_lsn()::text, 'no WAL')"
+# The end of a recovery always starts a new timeline; its history file names the one it came from.
+NOW_TL="$("$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SELECT timeline_id FROM pg_control_checkpoint()')"
+CAME_FROM="$(awk '$1 ~ /^[0-9]+$/ { l = "restored timeline " $1 " up to " $2 } END { print l }' "$TARGET_DIR/pg_wal/$(printf '%08X' "$NOW_TL").history" 2>/dev/null || :)"
+printf '%s\\n' "\${CAME_FROM:-the timeline it came from cannot be read} (the restored cluster itself goes on as timeline $NOW_TL)"
 
 cat <<NEXT
 The cluster runs and its recovery has ended. Compare the replayed position above with the
-newest archived WAL the engine listed at the start: a replay that stops well before it, or on
-another timeline than you meant, lost data.
+newest archived WAL the engine listed at the start: a replay that stops well before it lost data.
+The restored timeline has to be the one you meant.
 Check it before you trust it (restore.md §3):
   1. index integrity:  CREATE EXTENSION IF NOT EXISTS amcheck; SELECT bt_index_check(c.oid) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am a ON a.oid = c.relam WHERE a.amname = 'btree';
   2. data:             row counts of the tables you know, and your application's own checks.
@@ -201,6 +205,8 @@ command -v pgbackrest >/dev/null 2>&1 || fail "pgbackrest is not installed"
   lines += `CONF="$CONF_DIR/pgbackrest.conf"
 # Until the restore begins, whatever stops the script leaves nothing behind: answer and run it again.
 trap 'rm -f "$CONF"; rmdir "$CONF_DIR" 2>/dev/null || :' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 {
   printf '[global]\\n'
 `
@@ -271,7 +277,7 @@ case "$RESTORE_TYPE" in
   time|lsn) : "\${RESTORE_TARGET:?set RESTORE_TARGET (see the header)}" ;;
   *) fail "RESTORE_TYPE must be default, time, lsn or immediate" ;;
 esac
-case "\${TIMELINE:-}" in *[!0-9]*|0*) fail "TIMELINE must be a number" ;; esac
+case "\${TIMELINE:-}" in *[!0-9]*|0*|??????????*) fail "TIMELINE must be a number" ;; esac
 
 # Which history: every promotion, also of a restored copy, starts a new timeline. A backup older
 # than such a change can bring back rows that were given up, or miss the newer ones, and neither
@@ -336,7 +342,7 @@ else
     printf '%s\\n' "$NAMES" | grep -qxF "$WANT_TL.history" || fail "the archive has no history file of timeline $TIMELINE, so it cannot be reached from this backup. Use a backup of timeline $TIMELINE, $OWN"
   fi
 fi
-trap - EXIT
+trap - EXIT INT TERM
 mkdir -p "$TARGET_DIR"
 set -- --config="$CONF" --stanza=${stanza} --repo=${repo} --pg1-path="$TARGET_DIR"
 case "$RESTORE_TYPE" in

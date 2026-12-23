@@ -312,19 +312,23 @@ export interface CoverageRecord {
   /** Gap ends that only say the node could not list the gaps. */
   readonly unlistedEnds?: readonly string[]
   readonly observedAt: Date
-  /** What the archiver of the registered server last archived, and when the node read that. */
-  readonly archiver?: { readonly wal: string | null; readonly observedAt: Date } | null
+  /** The last file the archiver of the registered server copied, as its node last read it. */
+  readonly archiverWal?: string | null
 }
 
 export async function listCoverage(q: Queryable, clusterId: string): Promise<CoverageRecord[]> {
   const { rows } = await q.query(
     'backups.wal_coverage.list',
     `SELECT w.repository_id, w.archive_id, w.timeline, w.min_segment, w.max_segment, w.max_archived_at,
-            w.gaps, w.observed_at, o.wal AS archiver_wal, o.observed_at AS archiver_at
+            w.gaps, w.observed_at, o.wal AS archiver_wal
        FROM backups.wal_coverage w JOIN backups.repositories r USING (repository_id)
        LEFT JOIN LATERAL (
-         SELECT x.result ->> 'lastArchivedWal' AS wal, x.observed_at FROM nodes.observations x
-          WHERE x.cluster_id = r.cluster_id AND x.capability = 'wal.archive_status@1'
+         SELECT x.result ->> 'lastArchivedWal' AS wal
+           FROM registry.clusters c
+           JOIN nodes.nodes n ON n.server_id = c.server_id AND n.state IN ('active', 'degraded')
+           JOIN nodes.observations x ON x.node_id = n.node_id AND x.cluster_id = c.cluster_id
+            AND x.capability = 'wal.archive_status@1'
+          WHERE c.cluster_id = r.cluster_id
           ORDER BY x.observed_at DESC LIMIT 1) o ON true
       WHERE r.cluster_id = $1 AND r.state <> 'retired'
       ORDER BY w.repository_id, w.timeline LIMIT 64`,
@@ -332,7 +336,6 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
   )
   return rows.map((row) => {
     const stored = row.json('gaps')
-    const archiverAt = row.dateOrNull('archiver_at')
     const gaps = (Array.isArray(stored) ? stored : []).flatMap((g: unknown) => {
       const { from, to, unlisted } = (g ?? {}) as {
         from?: unknown
@@ -357,10 +360,7 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
         .filter((g) => g.unlisted && !gaps.some((x) => !x.unlisted && x.to === g.to))
         .map((g) => g.to),
       observedAt: row.date('observed_at'),
-      archiver:
-        archiverAt === null
-          ? null
-          : { wal: row.textOrNull('archiver_wal'), observedAt: archiverAt },
+      archiverWal: row.textOrNull('archiver_wal'),
     }
   })
 }
