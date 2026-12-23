@@ -8,7 +8,12 @@ import {
 } from '@exponetdb/postgres'
 import { describe, expect, it } from 'vitest'
 import { newPartitions } from '../src/index.ts'
-import { unknownPartitions, withoutPartitions, withPartitions } from '../src/partitions.ts'
+import {
+  type ObjectRef,
+  unknownPartitions,
+  withoutPartitions,
+  withPartitions,
+} from '../src/partitions.ts'
 
 /** New partitions that are no deviation (drift-detection.md §7), on documents built here. */
 const header = scopeHeader(17, {})
@@ -43,11 +48,7 @@ const key = (table: string, name: string, to: string) =>
   })
 
 const base = [parent(), partition('p1'), at('p1')]
-const names = (
-  expected: CanonicalEntry[],
-  current: CanonicalEntry[],
-  unsure: CanonicalEntry[] = [],
-) => {
+const names = (expected: CanonicalEntry[], current: CanonicalEntry[], unsure: ObjectRef[] = []) => {
   const e = makeDocument(header, expected)
   const c = makeDocument(header, current)
   return newPartitions(e, c, diffDocuments(e, c), unsure).map((p) => p.table.key[1])
@@ -98,7 +99,7 @@ describe('new partitions', () => {
     expect(names(base, [...base, ...own], [at('p1')])).toEqual([])
     expect(names(base, [...base, ...own], [parent()])).toEqual([])
     // An index neither schema has could belong to any table.
-    expect(names(base, [...base, ...own], [at('gone')])).toEqual([])
+    expect(names(base, [...base, ...own], [{ class: 'index', key: at('gone').key }])).toEqual([])
     expect(names(base, [...base, ...own], [parent('other')])).toEqual(['p2'])
   })
 
@@ -193,7 +194,11 @@ describe('new partitions', () => {
     const lost = makeEntry('table', ['public', 'gone'], {})
     expect(names(base, grown, [lost])).toEqual(['p2'])
     expect(names(base, grown, [makeEntry('column', ['public', 'p1', 'x'], {})])).toEqual([])
-    expect(names(base, grown, [index('p9', 'lost_idx', 'x')])).toEqual([])
+    const { attributes: _, ...unplaced } = index('p9', 'lost_idx', 'x')
+    expect(names(base, grown, [unplaced])).toEqual([])
+    expect(names(base, grown, [index('p9', 'lost_idx', 'x')])).toEqual(['p2'])
+    expect(names(base, grown, [index('p1', 'lost_idx', 'x')])).toEqual([])
+    expect(names(base, grown, [index('p2', 'lost_idx', 'x')])).toEqual([])
   })
 
   it('takes a proven partition along for a migration, and out again whatever became of it', () => {
@@ -232,5 +237,46 @@ describe('new partitions', () => {
     const own = at('p2')
     expect(names(base, [...base, partition('p2', { partitionBound: 'DEFAULT' }), own])).toEqual([])
     expect(names(base, [...base, partition('p2', { partitioned: true }), own])).toEqual([])
+  })
+
+  it('proves nothing of a partition that is not known itself, and compares every right', () => {
+    const own = [partition('p2'), at('p2')]
+    expect(names(base, [...base, ...own], [partition('p2')])).toEqual([])
+    const column = (table: string, over: Record<string, unknown> = {}) =>
+      makeEntry('column', ['public', table, 'a'], { type: 'text', ...over } as never)
+    const known = [...base, column('p1')]
+    expect(names(known, [...known, ...own, column('p2')])).toEqual(['p2'])
+    expect(names(known, [...known, ...own, column('p2', { acl: 'x' })])).toEqual([])
+    // The siblings disagree in a right on a column, or in forced row security.
+    const uneven = [...known, partition('p3'), at('p3'), column('p3', { acl: 'x' })]
+    expect(names(uneven, [...uneven, ...own, column('p2')])).toEqual([])
+    const forced = [...base, partition('p3', { rowSecurityForced: true }), at('p3')]
+    expect(names(forced, [...forced, ...own])).toEqual([])
+  })
+
+  it('asks the default partition too who may read', () => {
+    const rest = (over: Record<string, unknown>) =>
+      partition('rest', { partitionBound: 'DEFAULT', ...over })
+    const own = [partition('p2'), at('p2')]
+    const same = [...base, rest({})]
+    expect(names(same, [...same, ...own])).toEqual(['p2'])
+    const strict = [...base, rest({ rowSecurity: true })]
+    expect(names(strict, [...strict, ...own])).toEqual([])
+  })
+
+  it('needs one parent that is partitioned, and a range open on no side', () => {
+    const plain = makeEntry('table', ['public', 'events'], { owner: 'app', parents: [] })
+    const known = [plain, partition('p1'), at('p1')]
+    expect(names(known, [...known, partition('p2'), at('p2')])).toEqual([])
+    const two = {
+      parents: [
+        ['public', 'events'],
+        ['public', 'more'],
+      ],
+    }
+    const both = [parent(), parent('more'), partition('p1', two), at('p1')]
+    expect(names(both, [...both, partition('p2', two), at('p2')])).toEqual([])
+    const open = { partitionBound: 'FOR VALUES FROM (MINVALUE) TO (5)' }
+    expect(names(base, [...base, partition('p2', open), at('p2')])).toEqual([])
   })
 })

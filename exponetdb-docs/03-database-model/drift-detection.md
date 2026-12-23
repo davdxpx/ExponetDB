@@ -417,7 +417,7 @@ refused as `drift_open`, and added its own objects to the findings.
     rules, owner, rights, row security, storage options, listing in publications, and the foreign
     keys PostgreSQL repeats for each partition in the tables that point at the parent. Only the
     bound may differ, and the names of indexes, constraints and statistics;
-  - all expected partitions of the parent agree about owner, rights, row security and policies.
+  - all expected partitions of the parent, the default one included, agree about owner, rights, row security and policies.
     Where one of them is laxer than the others, nobody can say which is the rule.
 
   It is told as one open finding `partition_added` of severity `info` in the bucket `matched`, and
@@ -425,7 +425,7 @@ refused as `drift_open`, and added its own objects to the findings.
   open findings of a target and of the fleet; the check is
   `clean` when there is nothing else. Everything else stays a deviation with all its objects: a
   partition with one right, index, trigger or default more or less than its
-  siblings, a default partition or one whose range has no end (`MAXVALUE`, `infinity`), one that is partitioned itself, the
+  siblings, a default partition or one whose range is open on a side (`MINVALUE`, `MAXVALUE`, `infinity`), one that is partitioned itself, the
   first partition of a parent, a
   partition whose parent or whose only siblings deviate. ExponetDB does not know who made the
   partition and does not say so. The proof is made anew in every check, so a later change to the
@@ -438,6 +438,10 @@ refused as `drift_open`, and added its own objects to the findings.
     foreign keys (`DISABLE TRIGGER ALL`) and the storage options of the TOAST table.
   - Never proven, so reported as a deviation: a partition whose `REPLICA IDENTITY` names an index
     and one with a policy whose text names the partition.
+  - A range that ends in a far year (`TO ('9999-01-01')`) takes all later rows like an open one, and
+    is not told apart from any other range.
+  - One that was a deviation when a migration changed it stays one until a person accepts it, also
+    when the migration made it like its siblings: that holds for every object changed by hand.
   - Each of them leaves a gap in the chain of migrations above; after 20 such gaps the expected
     schema is not known completely until a person accepts the drift.
 - The check computes this on each run and stores no baseline (`serve` runs

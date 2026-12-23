@@ -38,6 +38,10 @@ export interface NewPartition {
 
 export type RelationName = readonly [schema: string, name: string]
 
+/** An object of a schema document; an index with its attributes names its table. */
+export type ObjectRef = Pick<CanonicalEntry, 'class' | 'key'> &
+  Partial<Pick<CanonicalEntry, 'attributes'>>
+
 const CHILDREN: ReadonlySet<string> = new Set(['column', 'constraint', 'trigger', 'policy', 'rule'])
 
 /** Classes whose entry holds a definition that names the table. */
@@ -233,7 +237,7 @@ export function newPartitions(
   expected: CanonicalDocument,
   current: CanonicalDocument,
   diff: DocumentDiff,
-  unsure: readonly Pick<CanonicalEntry, 'class' | 'key'>[] = [],
+  unsure: readonly ObjectRef[] = [],
 ): NewPartition[] {
   const candidates = new Map<string, { table: CanonicalEntry; parent: RelationName }>()
   for (const table of diff.added) {
@@ -255,7 +259,22 @@ export function newPartitions(
     const parent = parentOf(entry)
     const relation = relationOf(entry)
     if (parent === undefined || relation === undefined || !parents.has(idOf(parent))) continue
-    siblings.set(idOf(parent), [...(siblings.get(idOf(parent)) ?? []), relation])
+    const list = siblings.get(idOf(parent))
+    if (list === undefined) siblings.set(idOf(parent), [relation])
+    else list.push(relation)
+  }
+  // Whoever asks what the rule for rights is asks every partition, also the default one.
+  const children = new Map<string, RelationName[]>()
+  for (const entry of expected.entries) {
+    const relation = relationOf(entry)
+    const above = entry.attributes['parents']
+    if (entry.class !== 'table' || relation === undefined || !Array.isArray(above)) continue
+    for (const parent of above.map((p) => pairOf(p))) {
+      if (parent === undefined || !parents.has(idOf(parent))) continue
+      const list = children.get(idOf(parent))
+      if (list === undefined) children.set(idOf(parent), [relation])
+      else list.push(relation)
+    }
   }
   const relatives = [...parents.values(), ...[...siblings.values()].flat()]
 
@@ -289,10 +308,10 @@ export function newPartitions(
     touch(seen)
     for (const entry of seen) ids.delete(entryId(entry))
     for (const entry of ids.values()) {
-      // Its key does not name the table, and nothing else does any more.
-      if (entry.class === 'index' || entry.class === 'statistics') return []
-      const relation = relationOf({ ...entry, attributes: {} } as CanonicalEntry)
+      const relation = relationOf({ attributes: {}, ...entry } as CanonicalEntry)
       if (relation !== undefined) touched.add(idOf(relation))
+      // Its key does not name the table, and nothing else does any more.
+      else if (entry.class === 'index' || entry.class === 'statistics') return []
     }
   }
   const partitioned = new Set(
@@ -351,10 +370,21 @@ export function newPartitions(
   }
   const agree = new Set(
     [...parents.keys()].filter((id) => {
-      const each = (siblings.get(id) ?? []).map((s) => together(rights.get(idOf(s)) ?? []))
+      const each = (children.get(id) ?? []).map((s) => together(rights.get(idOf(s)) ?? []))
       return new Set(each).size === 1
     }),
   )
+
+  // The first sibling of each shape, by parent.
+  const patterns = new Map<string, Map<string, RelationName>>()
+  for (const [parent, list] of siblings) {
+    const first = new Map<string, RelationName>()
+    for (const sibling of list) {
+      const shape = touched.has(idOf(sibling)) ? undefined : shapeOf(sibling)
+      if (shape !== undefined && !first.has(shape)) first.set(shape, sibling)
+    }
+    patterns.set(parent, first)
+  }
 
   const added = new Set(diff.added.map(entryId))
   const proven: NewPartition[] = []
@@ -363,9 +393,7 @@ export function newPartitions(
     if (!agree.has(idOf(parent))) continue
     const shape = shapeOf(relationOf(table) as RelationName)
     if (shape === undefined) continue
-    const sibling = siblings
-      .get(idOf(parent))
-      ?.find((s) => !touched.has(idOf(s)) && shapeOf(s) === shape)
+    const sibling = patterns.get(idOf(parent))?.get(shape)
     if (sibling === undefined) continue
     const covers = [...(own.get(id) ?? []), ...(pointing.get(id) ?? [])].map(entryId)
     proven.push({ table, parent, sibling, covers: new Set(covers.filter((e) => added.has(e))) })
@@ -377,7 +405,7 @@ export function newPartitions(
 export function withPartitions(
   document: CanonicalDocument,
   seen: CanonicalDocument,
-  unsure: readonly Pick<CanonicalEntry, 'class' | 'key'>[],
+  unsure: readonly ObjectRef[],
 ): { readonly document: CanonicalDocument; readonly partitions: readonly RelationName[] } {
   const proven = newPartitions(document, seen, diffDocuments(document, seen), unsure)
   if (proven.length === 0) return { document, partitions: [] }
@@ -412,13 +440,18 @@ export function withoutPartitions(
   }
 }
 
-/** The partitions of `seen` that `document` does not hold: what a migration did to them is theirs. */
+/** The partitions of any kind of `seen` that `document` does not hold. */
 export function unknownPartitions(
   document: CanonicalDocument,
   seen: CanonicalDocument,
 ): readonly RelationName[] {
   const known = new Set(document.entries.map(entryId))
   return seen.entries
-    .filter((e) => parentOf(e) !== undefined && !known.has(entryId(e)))
+    .filter(
+      (e) =>
+        e.class === 'table' &&
+        typeof e.attributes['partitionBound'] === 'string' &&
+        !known.has(entryId(e)),
+    )
     .map((e) => relationOf(e) as RelationName)
 }

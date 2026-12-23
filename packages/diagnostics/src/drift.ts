@@ -371,6 +371,7 @@ function findingDetails(
     bucket: 'drifted',
     class: item.entry.class,
     key: item.entry.key.slice(0, 8).map((k) => clip(k, 256)),
+    ...(item.entry.class === 'index' ? { table: item.entry.attributes['table'] ?? null } : {}),
     object: objectLabel(item.entry),
     attributes: keptAttributes(item.attributes),
     securityRelevant: item.securityRelevant,
@@ -580,6 +581,16 @@ export async function runDriftCheck(
   const partitions = newPartitions(expected.document, snapshot.document, diff, conflicts)
   const covered = new Set(partitions.flatMap((p) => [...p.covers]))
   const calm = new Set(diff.added.filter((e) => covered.has(entryId(e))).map(objectKey))
+  const calmTables = new Set(partitions.map((p) => JSON.stringify(p.table.key)))
+  // Something was added to such a partition, and is gone now that it is proven.
+  const ofCalmTable = ({ class: kind, key, table }: JsonObject): boolean => {
+    const owner = kind === 'index' ? table : Array.isArray(key) ? key.slice(0, 2) : undefined
+    return (
+      ['column', 'constraint', 'trigger', 'policy', 'rule', 'index'].includes(String(kind)) &&
+      Array.isArray(owner) &&
+      calmTables.has(JSON.stringify(owner))
+    )
+  }
   const items = driftItems({ ...diff, added: diff.added.filter((e) => !covered.has(entryId(e))) })
   const named = new Set(items.map((i) => objectKey(i.entry)))
   const unnamed = !whole || conflicts.some((c) => !named.has(objectKey(c)))
@@ -613,6 +624,7 @@ export async function runDriftCheck(
       if (f.code === PARTITION_ADDED) return !keys.has(f.dedupKey)
       // And what is proven to be no deviation is not told as one beside it.
       if (calm.has(f.dedupKey.split(':').slice(2).join(':'))) return true
+      if (f.code === 'object_added' && !keys.has(f.dedupKey) && ofCalmTable(f.details)) return true
       // Only a comparison with the expected schema itself shows that a deviation has ended.
       if (!whole) return false
       if (f.dedupKey === UNKNOWN_KEY) return !unnamed

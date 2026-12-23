@@ -1278,10 +1278,10 @@ describe('partitions an application adds between migrations', () => {
   const part = (n: number) =>
     `CREATE TABLE public.log_${n} PARTITION OF public.log FOR VALUES FROM (${n}) TO (${n + 1})`
   /** Adds a partition as the owner of the table, as an application does. */
-  const add = (t: Target, n: number) =>
+  const add = (t: Target, n: number | 'rest') =>
     byHand(
       t,
-      part(n),
+      n === 'rest' ? 'CREATE TABLE public.log_rest PARTITION OF public.log DEFAULT' : part(n),
       `DO $$ BEGIN EXECUTE format('ALTER TABLE public.log_${n} OWNER TO %I',
          (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.log'::regclass)); END $$`,
     )
@@ -1374,18 +1374,60 @@ describe('partitions an application adds between migrations', () => {
     const t = await w.registerTarget('exp-parts-unknown', 'nonprod')
     await apply(t, 'log', { up: START })
     await add(t, 3)
-    await byHand(t, 'GRANT SELECT ON public.log_3 TO pg_monitor')
+    await byHand(
+      t,
+      'GRANT SELECT ON public.log_3 TO pg_monitor',
+      'CREATE POLICY open_all ON public.log_3 USING (true)',
+      'CREATE INDEX by_hand ON public.log_3 (note)',
+    )
     keep = false
     await apply(t, 'lost').finally(() => {
       keep = true
     })
     await apply(t, 'later')
     expect(drifted(await check(t))).toContain('public.log_3')
-    await byHand(t, 'REVOKE SELECT ON public.log_3 FROM pg_monitor')
+    await byHand(
+      t,
+      'REVOKE SELECT ON public.log_3 FROM pg_monitor',
+      'DROP POLICY open_all ON public.log_3',
+      'DROP INDEX public.by_hand',
+    )
     await check(t)
     const objects = (await openFindings(w.h.worker, t.record.targetId, 'drift')).filter((f) =>
-      f.summary.includes('log_3'),
+      /log_3|by_hand/.test(f.summary),
     )
     expect(objects.map((f) => f.code)).toEqual(['partition_added'])
+  })
+
+  it('stay calm beside one that deviates, whose own index a migration replaced', async () => {
+    const t = await w.registerTarget('exp-parts-beside', 'nonprod')
+    await apply(t, 'log', {
+      up: `${START}CREATE INDEX log_note_idx ON public.log (note);\n`,
+    })
+    await add(t, 3)
+    await add(t, 4)
+    await byHand(t, 'GRANT SELECT ON public.log_4 TO pg_monitor')
+    expect((await check(t)).partitions).toHaveLength(1)
+    await apply(t, 'replaced', {
+      breaking: true,
+      up: 'CREATE TABLE public.replaced (id int);\nDROP INDEX public.log_note_idx;\nCREATE INDEX log_note_idx ON public.log (lower(note));\n',
+    })
+    const after = await check(t)
+    expect(after.partitions.map((p) => p.partition.table.key[1])).toEqual(['log_3'])
+    expect(drifted(after).some((name) => name.startsWith('public.log_3'))).toBe(false)
+    await byHand(t, 'DROP TABLE public.log_4')
+    expect((await check(t)).partitions).toHaveLength(1)
+  })
+
+  it('leave nothing of a default partition that was added by hand and is gone', async () => {
+    const t = await w.registerTarget('exp-parts-rest', 'nonprod')
+    await apply(t, 'log', { up: START })
+    await add(t, 'rest')
+    await apply(t, 'extended', {
+      up: 'CREATE TABLE public.extended (id int);\nALTER TABLE public.log ADD COLUMN later text;\n',
+    })
+    expect(drifted(await check(t))).toEqual(['public.log_rest'])
+    await byHand(t, 'DROP TABLE public.log_rest')
+    expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0 })
   })
 })
