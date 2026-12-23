@@ -15,6 +15,7 @@ export const CHUNK_NAMES = [
   'app',
   'changes',
   'data',
+  'overview',
   'ops',
   'admin',
   'break-glass',
@@ -56,12 +57,12 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'planLineage',
     'operationFailure',
   ],
-  // A database's own pages: schema, SQL, overview, connections, migrations.
+  // The first page of a database and its history, which share the words of health and its gaps.
+  overview: ['targetOverview', 'timeline'],
+  // A database's own pages: schema, SQL, connections, migrations.
   data: [
     'schema',
     'sql',
-    'targetOverview',
-    'timeline',
     'connections',
     'draftExecution',
     'migrationRecovery',
@@ -97,6 +98,7 @@ export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule
   app: () => import('./chunks/catalog-app.ts'),
   changes: () => import('./chunks/catalog-changes.ts'),
   data: () => import('./chunks/catalog-data.ts'),
+  overview: () => import('./chunks/catalog-overview.ts'),
   ops: () => import('./chunks/catalog-ops.ts'),
   admin: () => import('./chunks/catalog-admin.ts'),
   'break-glass': () => import('./chunks/catalog-break-glass.ts'),
@@ -123,6 +125,12 @@ const anyUnder = (path: string, prefixes: readonly string[]): boolean =>
   prefixes.some((prefix) => under(path, prefix))
 
 /**
+ * A target's overview and its Activity page; with them the pages that share the overview's page
+ * module (`features/target/section-page.tsx`): the schema browser, the data and the SQL editor.
+ */
+const OVERVIEW = /^\/t\/[^/]+\/[^/]+\/[^/]+(?:\/(?:activity|data|sql|schema(?:\/[^/]+)?))?$/
+
+/**
  * The chunks a path needs: `auth` always; for a page with a session the shell's `app`; for a
  * signed-in page also `changes` and the chunks of its area. A path no rule names (a page not
  * found) gets the shell's chunks. The rules follow what each route's modules use, which
@@ -137,6 +145,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   if (anyUnder(path, HANDOFF)) return ['auth', 'app']
   const chunks = new Set<ChunkName>(['auth', 'app', 'changes'])
   if (anyUnder(path, ['/t', '/p', '/changes', '/backups'])) chunks.add('data')
+  if (OVERVIEW.test(path)) chunks.add('overview')
   if (path === '/' || anyUnder(path, ['/t', '/p', '/changes', '/backups', '/infrastructure'])) {
     chunks.add('ops')
   }

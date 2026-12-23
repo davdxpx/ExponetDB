@@ -45,7 +45,7 @@ describe('the plan list', () => {
     })
     mountApp('/changes/plans', world)
     expect(await screen.findByText('You may not list plans.')).toBeInTheDocument()
-    expect(screen.queryByText(/found no Plans/)).toBeNull()
+    expect(screen.queryByText(/found no plans/)).toBeNull()
   })
 
   it('shows an old read as stale with its age and a refresh, keeping the plans', async () => {
@@ -59,7 +59,7 @@ describe('the plan list', () => {
     })
     await waitFor(() =>
       expect(document.querySelector('[data-state="stale"]')?.textContent).toMatch(
-        /Showing an earlier read of Plans.*Observed/,
+        /Showing an earlier read of plans.*Observed/,
       ),
     )
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()

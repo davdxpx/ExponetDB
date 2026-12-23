@@ -43,7 +43,7 @@ function diskSeverity(health: TargetHealth): HealthCondition['severity'] | undef
  *   placement, not an error;
  * - a health read that failed, or is running, cannot name the node: said so,
  *   and that this does not mean the host is fine;
- * - an agent placement without a bound node, a node that has reported no
+ * - an agent placement whose health read names no node, a node that has reported no
  *   host values, and a node read that failed or is old are each their own
  *   state, never a zero.
  */

@@ -9,34 +9,36 @@ import {
   TableRow,
 } from '@exponetdb/ui'
 import {
+  formatAge,
   ObservedTime,
   ReadableView,
   UntrustedName,
   UntrustedText,
   useLinkComponent,
+  useResolvedNow,
 } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { targetHref } from '../../shell/navigation.ts'
-import { planPath } from '../plans/plan-model.ts'
+import { Change } from '../activity/change-row.tsx'
 import type { TargetRoute } from '../target/params.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import { Block } from './block.tsx'
-import {
-  type BlockRead,
-  type Findings,
-  type Operations,
-  useTargetFindings,
-  useTargetOperations,
-} from './queries.ts'
+import { type BlockRead, type Findings, type Operations, useTargetOperations } from './queries.ts'
 
 const HEADING = 3
 
-/** The newest operations that name this target. Applied and verified are separate columns (C-28). */
-export function OperationsBlock(props: { readonly path: string }): ReactNode {
+/** The overview shows the newest few; the whole list is one click away, in the history. */
+const SHOWN_OPERATIONS = 5
+
+/** The newest operations that name this target. Applied and verified stay two statements (C-28). */
+export function OperationsBlock(props: { readonly target: TargetRoute }): ReactNode {
   const Link = useLinkComponent()
-  const read = useTargetOperations(props.path, (value) =>
-    value.nextCursor === null ? undefined : [t('overview.operations.more')],
+  const read = useTargetOperations(props.target.path, (value) =>
+    // Said only when the page came back short: with the newest few in hand nothing shown is missing.
+    value.nextCursor === null || value.items.length >= SHOWN_OPERATIONS
+      ? undefined
+      : [t(value.items.length === 0 ? 'overview.operations.none' : 'overview.operations.more')],
   )
   return (
     <Block
@@ -45,7 +47,10 @@ export function OperationsBlock(props: { readonly path: string }): ReactNode {
       description={t('overview.operations.description')}
     >
       <OperationsView read={read} />
-      <Link href="/changes/plans" className="text-sm text-foreground underline">
+      <Link
+        href={targetHref(props.target, '/activity')}
+        className="text-sm text-foreground underline"
+      >
         {t('overview.operations.link')}
       </Link>
     </Block>
@@ -63,65 +68,54 @@ export function OperationsView(props: { readonly read: BlockRead<Operations> }):
       busy={read.fetching}
       headingLevel={HEADING}
       empty={{
-        isEmpty: (value) => value.items.length === 0,
-        content: <p className="text-sm">{t('overview.operations.empty')}</p>,
+        // With more behind an empty page, nothing is known to be none.
+        isEmpty: (value) => value.items.length === 0 && value.nextCursor === null,
+        content: (meta) => (
+          <CheckedNone text={t('overview.operations.empty')} checkedAt={meta.observedAt} />
+        ),
       }}
-      ready={(value) => <OperationTable items={value.items} />}
+      ready={(value, meta) =>
+        value.items.length > 0 ? (
+          <OperationList items={value.items.slice(0, SHOWN_OPERATIONS)} />
+        ) : meta.state === 'partial' ? null : (
+          <p className="m-0 text-sm">{t('overview.operations.none')}</p>
+        )
+      }
     />
   )
 }
 
-function OperationTable({ items }: { readonly items: readonly OperationRead[] }): ReactNode {
-  const Link = useLinkComponent()
+/** One line for a block that was read and holds nothing: what there is none of, and since when. */
+function CheckedNone(props: { readonly text: string; readonly checkedAt: string }): ReactNode {
   return (
-    <Table>
-      <TableCaption className="sr-only">{t('overview.operations.caption')}</TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead scope="col">{t('overview.operations.column.operation')}</TableHead>
-          <TableHead scope="col">{t('overview.operations.column.kind')}</TableHead>
-          <TableHead scope="col">{t('overview.operations.column.state')}</TableHead>
-          <TableHead scope="col">{t('overview.operations.column.applied')}</TableHead>
-          <TableHead scope="col">{t('overview.operations.column.verified')}</TableHead>
-          <TableHead scope="col">{t('overview.operations.column.updated')}</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {items.map((operation) => {
-          const href = operation.planId === null ? undefined : planPath(operation.planId)
-          return (
-            <TableRow key={operation.id} data-operation={operation.id}>
-              <TableCell className="font-mono text-xs">
-                {href === undefined ? (
-                  <UntrustedName
-                    name={operation.id}
-                    mono
-                    label={t('overview.operations.column.operation')}
-                  />
-                ) : (
-                  <Link href={href} className="text-primary underline focus-ring">
-                    {operation.id}
-                  </Link>
-                )}
-              </TableCell>
-              <TableCell>
-                <UntrustedName
-                  name={operation.kind}
-                  mono
-                  label={t('overview.operations.column.kind')}
-                />
-              </TableCell>
-              <TableCell>{operation.state}</TableCell>
-              <TableCell>{operation.applyOutcome}</TableCell>
-              <TableCell>{operation.verificationOutcome}</TableCell>
-              <TableCell>
-                <ObservedTime observedAt={operation.updatedAt} />
-              </TableCell>
-            </TableRow>
-          )
-        })}
-      </TableBody>
-    </Table>
+    <p className="m-0 flex flex-wrap gap-x-2 text-sm" data-slot="checked-none">
+      <span>{props.text}</span>
+      <span className="text-foreground-light">
+        {t('emptyList.read')} <ObservedTime observedAt={props.checkedAt} />
+      </span>
+    </p>
+  )
+}
+
+function OperationList({ items }: { readonly items: readonly OperationRead[] }): ReactNode {
+  const now = useResolvedNow()
+  return (
+    <ol
+      aria-label={t('overview.operations.caption')}
+      className="m-0 flex list-none flex-col overflow-hidden rounded-lg border bg-surface-100 p-0 shadow-xs"
+    >
+      {items.map((operation) => {
+        const age = formatAge(operation.createdAt, now)
+        return (
+          <Change
+            key={operation.id}
+            atMs={Date.parse(operation.createdAt)}
+            operation={operation}
+            {...(age === undefined ? {} : { time: age })}
+          />
+        )
+      })}
+    </ol>
   )
 }
 
@@ -129,21 +123,22 @@ function OperationTable({ items }: { readonly items: readonly OperationRead[] })
 export function FindingsBlock(props: {
   readonly target: TargetRoute
   readonly openCount: number
+  readonly read: BlockRead<Findings>
 }): ReactNode {
   const Link = useLinkComponent()
-  const read = useTargetFindings(props.target.path, (value) =>
-    value.nextCursor === null ? undefined : [t('overview.findings.more')],
-  )
   return (
     <Block
       id="findings"
       title={t('overview.findings.title')}
       description={t('overview.findings.description')}
     >
-      <p className="text-sm text-foreground-light" data-slot="finding-count">
-        {t('overview.findings.countHeader', { count: props.openCount })}
-      </p>
-      <FindingsView read={read} />
+      {/* The record's own count: said when it holds some, so it can be held against the list. */}
+      {props.openCount === 0 ? null : (
+        <p className="text-sm text-foreground-light" data-slot="finding-count">
+          {t('overview.findings.countHeader', { count: props.openCount })}
+        </p>
+      )}
+      <FindingsView read={props.read} />
       <Link
         href={targetHref(props.target, '/findings')}
         className="text-sm text-foreground underline"
@@ -166,7 +161,9 @@ export function FindingsView(props: { readonly read: BlockRead<Findings> }): Rea
       headingLevel={HEADING}
       empty={{
         isEmpty: (value) => value.items.length === 0,
-        content: <p className="text-sm">{t('overview.findings.empty')}</p>,
+        content: (meta) => (
+          <CheckedNone text={t('overview.findings.empty')} checkedAt={meta.observedAt} />
+        ),
       }}
       ready={(value) => <FindingTable items={value.items} />}
     />

@@ -454,7 +454,7 @@ describe('SchemaErd: truthful states', () => {
     })
 
     expect(screen.getByText(/Could not read schema diagram/)).toBeInTheDocument()
-    expect(screen.getByText(/This does not mean there is no schema diagram/)).toBeInTheDocument()
+    expect(screen.getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
     expect(screen.getByText('TARGET_UNREACHABLE')).toBeInTheDocument()
     expect(container.querySelector('.react-flow')).toBeNull()
     expect(screen.queryByText('No tables')).toBeNull()

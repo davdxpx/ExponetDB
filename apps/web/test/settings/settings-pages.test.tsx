@@ -194,10 +194,10 @@ describe('the products and environments pages', () => {
       return problem(503, 'CONTROL_PLANE_DEGRADED', 'Down.')
     })
     mountApp('/settings/products', world)
-    expect(await screen.findByText('Loading Product list')).toBeInTheDocument()
+    expect(await screen.findByText('Loading product list')).toBeInTheDocument()
     hold.resolve()
     expect(
-      await screen.findByText('Could not read Product list', {}, { timeout: 10_000 }),
+      await screen.findByText('Could not read product list', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
     expect(screen.queryByText('No products yet')).toBeNull()
     cleanup()
@@ -213,11 +213,11 @@ describe('the products and environments pages', () => {
           : { items: [{ id: PRODUCT, slug: 'shop', displayName: 'Shop' }], nextCursor: 'more' },
     }))
     mountApp('/settings/products', partial)
-    expect(await screen.findByText('Showing part of Product list')).toBeInTheDocument()
+    expect(await screen.findByText('Showing part of product list')).toBeInTheDocument()
     // One paging component: "Load more" reads the next page and the notice goes away.
     await userEvent.setup().click(screen.getByRole('button', { name: 'Load more products' }))
     expect(await screen.findByText('Blog')).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByText('Showing part of Product list')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Showing part of product list')).toBeNull())
     expect(screen.queryByRole('button', { name: 'Load more products' })).toBeNull()
   })
 

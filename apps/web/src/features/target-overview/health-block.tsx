@@ -1,3 +1,4 @@
+import { ChevronRight } from '@exponetdb/icons'
 import type { HealthCondition, ProbeResult } from '@exponetdb/sdk/operations'
 import {
   Table,
@@ -85,9 +86,6 @@ function HealthBody({ health }: { readonly health: TargetHealth }): ReactNode {
         <span className="sr-only">{t('overview.health.state')}</span>
         <HealthStateChip state={health.state} />
         <Observation source={health.source} observedAt={health.observedAt} />
-        <span className="text-sm text-foreground-light">
-          {t('overview.health.lifecycle', { lifecycle: health.lifecycle })}
-        </span>
       </div>
       {health.state === 'unknown' ? (
         <p className="text-sm" data-slot="unknown-because">
@@ -98,7 +96,7 @@ function HealthBody({ health }: { readonly health: TargetHealth }): ReactNode {
           )}
         </p>
       ) : null}
-      <ol className="flex flex-col gap-4">
+      <ol className="m-0 flex list-none flex-col divide-y overflow-hidden rounded-lg border bg-surface-100 p-0 shadow-xs">
         {incidentGroups(health).map((group) => (
           <li key={group.id}>
             <GroupView group={group} />
@@ -132,25 +130,56 @@ function verdictText(verdict: GroupVerdict): string {
   }
 }
 
+/**
+ * One of the three questions. A question without a problem is one line that opens to its probes;
+ * any other verdict stands open, so nothing that is wrong or not known is ever behind a click.
+ * What the sample notes beside a passed question (`info`) stays in sight below its line.
+ */
 function GroupView(props: { readonly group: IncidentGroup }): ReactNode {
   const { group } = props
+  const id = `health-group-${group.id}`
+  const heading = (
+    <h3 id={id} className="text-sm font-medium">
+      {t(GROUP_TITLE[group.id])}
+    </h3>
+  )
+  const conditions =
+    group.conditions.length === 0 ? null : <ConditionList conditions={group.conditions} />
+  const probes =
+    group.probes.length === 0 ? null : <ProbeTable id={group.id} probes={group.probes} />
   return (
-    <section
-      aria-labelledby={`health-group-${group.id}`}
-      data-group={group.id}
-      data-verdict={group.verdict}
-      className="flex flex-col gap-2 rounded-md border border-default p-4"
-    >
-      <div className="flex flex-wrap items-center gap-3">
-        <h3 id={`health-group-${group.id}`} className="text-base font-medium">
-          {t(GROUP_TITLE[group.id])}
-        </h3>
-        <GroupChip group={group} />
-      </div>
-      <p className="text-sm text-foreground-light">{t(GROUP_HINT[group.id])}</p>
-      <p className="text-sm">{verdictText(group.verdict)}</p>
-      {group.probes.length === 0 ? null : <ProbeTable id={group.id} probes={group.probes} />}
-      {group.conditions.length === 0 ? null : <ConditionList conditions={group.conditions} />}
+    <section aria-labelledby={id} data-group={group.id} data-verdict={group.verdict}>
+      {group.verdict === 'ok' ? (
+        <>
+          <details className="group">
+            <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 focus-inset hover:bg-surface-200/60 [&::-webkit-details-marker]:hidden">
+              <ChevronRight
+                aria-hidden="true"
+                className="size-4 shrink-0 text-foreground-light transition-transform group-open:rotate-90 motion-reduce:transition-none"
+              />
+              <span className="min-w-0 flex-1">{heading}</span>
+              <GroupChip group={group} />
+            </summary>
+            <div className="flex flex-col gap-2 px-4 pb-4">
+              <p className="text-sm text-foreground-light">{t(GROUP_HINT[group.id])}</p>
+              <p className="text-sm">{verdictText(group.verdict)}</p>
+              {probes}
+            </div>
+          </details>
+          {conditions === null ? null : <div className="px-4 pb-3">{conditions}</div>}
+        </>
+      ) : (
+        <div className="flex flex-col gap-2 p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            {heading}
+            <GroupChip group={group} />
+          </div>
+          <p className="text-sm text-foreground-light">{t(GROUP_HINT[group.id])}</p>
+          <p className="text-sm">{verdictText(group.verdict)}</p>
+          {conditions}
+          {probes}
+        </div>
+      )}
     </section>
   )
 }
@@ -317,9 +346,8 @@ function ConditionList(props: { readonly conditions: readonly HealthCondition[] 
 function Companions({ health }: { readonly health: TargetHealth }): ReactNode {
   return (
     <div className="flex flex-col gap-2 text-sm text-foreground-light">
-      {health.node === null ? (
-        <p>{t('overview.health.noNode')}</p>
-      ) : (
+      {/* Without the agent's part the answer says nothing about an agent, so neither does the page. */}
+      {health.node === null ? null : (
         <p data-slot="node">
           {t('overview.health.node', { state: health.node.state, source: health.node.source })}{' '}
           <ObservedTime observedAt={health.node.observedAt} />

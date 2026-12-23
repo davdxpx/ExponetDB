@@ -137,9 +137,7 @@ describe('performance: statements', () => {
     expect(
       await screen.findByRole('heading', { name: 'Could not read statement statistics' }),
     ).toBeInTheDocument()
-    expect(
-      screen.getByText('This does not mean there is no statement statistics.'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
   })
 
   it('shows loading while the read runs', async () => {
