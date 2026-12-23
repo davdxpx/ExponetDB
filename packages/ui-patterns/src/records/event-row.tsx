@@ -107,7 +107,8 @@ export function EventRow({
       <span className="w-full shrink-0 text-foreground-lighter sm:w-48">
         <ObservedTime observedAt={occurredAt} withDate now={now} />
       </span>
-      <span className="min-w-0 flex-1">
+      {/* A line of its own on a phone: beside the outcome and the links it had a letter's width. */}
+      <span className="w-full min-w-0 sm:w-auto sm:flex-1">
         <UntrustedName name={actor} label="actor" />
         {client !== undefined && (
           <>

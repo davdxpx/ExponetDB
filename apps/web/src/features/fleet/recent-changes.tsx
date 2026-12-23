@@ -1,13 +1,3 @@
-import {
-  AlertTriangle,
-  Check,
-  CircleAlert,
-  CircleHelp,
-  Clock,
-  Loader2,
-  type LucideIcon,
-  X,
-} from '@exponetdb/icons'
 import type { OperationRead } from '@exponetdb/sdk/operations'
 import { cn } from '@exponetdb/ui'
 import {
@@ -25,24 +15,10 @@ import { toReadable } from '../../lib/query/readable.ts'
 import { operationPath, stateTextKey } from '../changes/model.ts'
 import { recentChangesQuery } from './keys.ts'
 import { OPERATIONS_PATH } from './links.ts'
+import { OperationMark } from './operation-mark.tsx'
 import { kindWords } from './operation-words.ts'
 import { SectionHeading } from './section-heading.tsx'
 import { useSettled } from './settled.ts'
-
-/** Each state has a shape of its own, so the color is never the only signal. */
-const MARKS: Readonly<Record<string, readonly [LucideIcon, string]>> = {
-  succeeded: [Check, 'bg-success/10 text-success-600'],
-  failed: [X, 'bg-destructive/10 text-destructive'],
-  verification_failed: [CircleAlert, 'bg-destructive/10 text-destructive'],
-  needs_attention: [CircleAlert, 'bg-destructive/10 text-destructive'],
-  needs_reconciliation: [AlertTriangle, 'bg-warning/10 text-warning-600'],
-  awaiting_approval: [Clock, 'bg-warning/10 text-warning-600'],
-  queued: [Clock, 'bg-surface-200 text-foreground-light'],
-  running: [Loader2, 'bg-surface-200 text-foreground-light'],
-  verifying: [Loader2, 'bg-surface-200 text-foreground-light'],
-  canceled: [X, 'bg-surface-200 text-foreground-light'],
-}
-const UNKNOWN_MARK = [CircleHelp, 'bg-surface-200 text-foreground-light'] as const
 
 /** The newest changes in plain words, whatever became of them: what happened here lately. */
 export function RecentChanges(): ReactNode {
@@ -84,8 +60,6 @@ export function RecentChanges(): ReactNode {
 }
 
 function RecentRow({ operation }: { readonly operation: OperationRead }): ReactNode {
-  const [Icon, tint] =
-    (Object.hasOwn(MARKS, operation.state) ? MARKS[operation.state] : undefined) ?? UNKNOWN_MARK
   const stateKey = stateTextKey(operation.state)
   const href = operationPath(operation.id)
   const words = kindWords(operation.kind)
@@ -100,9 +74,7 @@ function RecentRow({ operation }: { readonly operation: OperationRead }): ReactN
         href !== undefined && 'transition-colors hover:bg-surface-200/60',
       )}
     >
-      <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-full', tint)}>
-        <Icon aria-hidden="true" strokeWidth={2} className="size-3.5" />
-      </span>
+      <OperationMark state={operation.state} />
       <span className="flex min-w-0 flex-1 flex-col">
         {href === undefined ? (
           <span className="font-medium">{words}</span>

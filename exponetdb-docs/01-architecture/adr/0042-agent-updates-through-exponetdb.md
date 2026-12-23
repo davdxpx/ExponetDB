@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed**; of §10, pieces 1 and 2 are built; nothing orders an update yet. The key question OD-102 is decided. Revised the same day after an independent review (systemd 255 and ext4 tested in containers) |
+| Status | **Proposed**; of §10, pieces 1 to 3 are built; nothing orders an update yet. The key question OD-102 is decided. Revised the same day after an independent review (systemd 255 and ext4 tested in containers) |
 | Date | 2026-12-22 |
 | Replaces | "No agent self-update in V1" ([`upgrades.md` §2](../../12-operations/upgrades.md#2-node-agent), [`07-node-agent/architecture.md` §6](../../07-node-agent/architecture.md#6-packaging-installation-and-upgrades)), once the last piece of §10 is merged |
 | Builds on | [ADR-0024](./0024-node-trust-model.md) (job keys, job identity), [ADR-0037](./0037-durable-long-running-node-capabilities.md) (short signed jobs around a supervised unit) |
@@ -140,7 +140,7 @@ closed record and no guard):
    version, and `versions/`; then write `prepared` with the update's id, both
    versions and the manifest digest, and start the guard. If it cannot be
    started, write `abandoned`. A helper that finds an open record at its own
-   start starts the guard (**[PLANNED]**, piece 3).
+   start starts the guard.
 2. The guard waits until the helper has answered the job, takes the lock,
    checks again that no run is active (§6), lays the link of the way back ready
    (`return`, so that the return needs only a rename and no room on the disk),
@@ -185,7 +185,9 @@ A guard whose record is lost or damaged while it works still knows the way back
 and takes it: nobody can confirm the new version then. It does not replace the
 damaged record. A guard that finds the record damaged at its own start knows
 nothing: it reports that every few seconds and leaves the running version alone,
-until a person installs one by hand. An update still `prepared` after 10 minutes is abandoned: nobody would be waiting
+until a person moves the record away and installs one by hand
+([runbook, section 12](../../12-operations/node-runbook.md#12-the-record-of-an-agent-update-cannot-be-read)).
+An update still `prepared` after 10 minutes is abandoned: nobody would be waiting
 to confirm it.
 
 | Power lost | Found at the next start | What happens |
@@ -209,8 +211,7 @@ return as soon as there is room.
 
 A file system that cannot be read, or a record that is damaged, is not
 guessed at: the settle unit leaves the links as they are, writes the reason
-to the log, and the helper refuses every change until a person resolved it
-(the refusal is **[PLANNED]**, piece 3).
+to the log, and the helper refuses every change until a person resolved it.
 
 ### 5. Healthy means: ExponetDB ran jobs through it
 
@@ -355,6 +356,24 @@ Each can be merged alone and changes nothing on a host until the next one:
 4. The operation kind, REST, CLI and Web App, the package in the image, and a
    host scenario from the plan to the verification, both ways.
 
+## Capability scope matrix
+
+What piece 3 adds to the catalog; the contract test `node-capabilities.test.ts`
+holds the catalog to the G5 and G9 matrices plus this one.
+
+| Capability | In piece 3 | Notes |
+|---|---|---|
+| `agent.update.start`, `.status`, `.confirm` | yes | offered only with a release key and the layout of §1 |
+
+As built, two choices the sections above leave open: an update has the id of
+its start job, so nothing else has to be agreed on; and the helper enters that
+job in its ledger only after every check that reads nothing but the manifest
+and the host's state. The agent runs a job once all the same, so every refused
+order needs a new job. Its statement says that the effect began, because the
+helper was asked; whether an update exists is what `agent.update.status@1`
+says, by its id. An open record whose guard does not run is not left alone:
+the helper starts the guard at its own start and with every change it refuses.
+
 ## Alternatives
 
 - **The agent replaces its own file and restarts.** One step less, and
@@ -381,3 +400,6 @@ Each can be merged alone and changes nothing on a host until the next one:
 - A state format change costs one more release.
 - While an update is open (minutes, at most a quarter of an hour per watch)
   the node runs no other change, and scheduled backups of its clusters wait.
+  The root helper refuses its own operations; the changes the agent makes over
+  its database connection (reload, roles, extensions) are held back by the
+  Control Plane's locks (piece 4).

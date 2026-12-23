@@ -149,7 +149,16 @@ endpoint but `enroll`. Per request:
 - `claim`, `start`, `progress`, `complete`: the job state machine of §2 for
   this node only; `claim` hands out the envelope as the worker stored it and
   `complete` stores the completion as the agent sent it (not a schema's
-  output), leaving the verdict to the worker.
+  output), leaving the verdict to the worker;
+- `package`: a piece of the agent release this image carries
+  (`agent-package/` beside the program: `manifest.json`, `manifest.json.sig`,
+  `files/<sha256>`), only for a running `agent.update.start@1` job of this
+  node ([`protocol.md` §4.5](./protocol.md#45-pieces-of-an-agent-release)).
+  When the gateway starts it reads manifest and signature and looks for every
+  file in its size; a release that is not whole is logged as an error and not
+  offered, and the gateway serves everything else.
+  Whether the content is right is the host's to check. **[PLANNED]** (ADR-0042 §10, piece 4) No image
+  carries one yet.
 
 Heartbeats and hello facts are gateway-sourced observations: shown with their
 source, never deciding an operation.
@@ -240,12 +249,16 @@ whether it runs, the system identifier), each refined by the heartbeat's entry o
 the same local name (service state, pending restart, server certificate expiry), and
 `clusterId` is the live registry cluster whose `system_identifier` the node
 reported (`null` when the registry does not know it). The view read only the
-heartbeat's list, and the agent sends an empty list by construction, so it was
-always empty and `clusterId` was hard-coded `null`. **Open limit:** the agent does
-not yet send clusters in its heartbeat, so for every cluster `pendingRestart` reads
-`false` and the certificate expiry `null` because they are not reported (the REST
-shape has no "unknown"; a nullable `pendingRestart` and an agent that reports
-state in the heartbeat are a later, additive protocol and contract change).
+heartbeat's list, and the agent sent an empty list by construction, so it was
+always empty and `clusterId` was hard-coded `null`. Agents after 0.9.0 report the
+state of every configured instance and whether a restart is pending with each
+heartbeat ([`protocol.md` §3](./protocol.md#3-heartbeat)). **Open limit:** the
+REST shape has no "unknown", so with an older agent `running` keeps the state of
+the hello and `pendingRestart` reads `false`, and an instance whose state the
+agent could not tell reads as not running, and `pendingRestart` also reads
+`false` when the agent could not read it; the certificate expiry is not
+reported yet and reads `null` (a nullable shape is a later, additive contract
+change).
 Revocation and decommissioning cancel waiting
 jobs; running ones are left to their lease and reconciled (§6), never assumed
 undone.
@@ -534,7 +547,8 @@ reconciliation waits for the job's end and records the observation, or ends
 #### 9.4.1 Run limits
 
 Every capability has a run limit and a settle time in the contracts
-(`runSeconds`, `settleSeconds`; 300 s and 95 s, a restart 720 s and 635 s).
+(`runSeconds`, `settleSeconds`; 300 s and 95 s, a restart 720 s and 635 s, the
+start of an agent update 900 s and 240 s).
 The agent stops a capability at its run limit after the start; the gateway
 never extends a running job's lease past its start plus its run limit and
 one lease (60 s), so a job the node stopped reporting on ends

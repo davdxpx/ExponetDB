@@ -171,7 +171,8 @@ func (h *host) pack(version string, change func(*agentrelease.Manifest)) Package
 	}
 	signature, _ := json.Marshal(map[string]string{"schema": agentrelease.SignatureSchema, "keyId": h.u.Keys[0].ID,
 		"signature": nodecrypto.B64U(ed25519.Sign(h.key, agentrelease.SigningInput(data)))})
-	return Package{Manifest: data, Signature: signature, Open: func(path string) (io.ReadCloser, error) {
+	return Package{Manifest: data, Signature: signature, Open: func(f agentrelease.File) (io.ReadCloser, error) {
+		path := f.Path
 		text, ok := content[path]
 		if !ok {
 			return nil, os.ErrNotExist
@@ -199,9 +200,16 @@ func newHost(t *testing.T) *host {
 	return h
 }
 
+// order names the release p, as the job of an update does.
+func order(id string, p Package) Order {
+	var m struct{ Version string }
+	_ = json.Unmarshal(p.Manifest, &m)
+	return Order{ID: id, Version: m.Version, ManifestSHA256: ManifestDigest(p.Manifest)}
+}
+
 func (h *host) prepare() error {
 	p := h.pack(newVersion, nil)
-	_, err := h.u.Prepare(updateID, ManifestDigest(p.Manifest), p)
+	_, err := h.u.Prepare(order(updateID, p), p)
 	return err
 }
 
@@ -266,7 +274,7 @@ func TestUpdateIsConfirmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := h.pack("1.2.0", nil)
-	if _, err := h.u.Prepare("upd_2", ManifestDigest(p.Manifest), p); err != nil {
+	if _, err := h.u.Prepare(order("upd_2", p), p); err != nil {
 		t.Fatal(err)
 	}
 	h.onLook = func() { _ = h.u.Confirm("upd_2", ManifestDigest(p.Manifest), h.helper) }
@@ -412,7 +420,7 @@ func TestNothingIsSwitched(t *testing.T) {
 		unsigned := good
 		unsigned.Signature = h.pack("1.3.0", nil).Signature
 		other := good
-		other.Open = func(string) (io.ReadCloser, error) {
+		other.Open = func(agentrelease.File) (io.ReadCloser, error) {
 			return io.NopCloser(strings.NewReader("something else")), nil
 		}
 		older := h.pack("0.9.0", nil)
@@ -424,9 +432,25 @@ func TestNothingIsSwitched(t *testing.T) {
 			"other manifest": {h.pack("1.3.0", nil), digest}, "signature": {unsigned, digest}, "content": {other, digest},
 			"older": {older, ManifestDigest(older.Manifest)}, "layout": {layout, ManifestDigest(layout.Manifest)},
 		} {
-			if _, err := h.u.Prepare(updateID, c.digest, c.p); err == nil {
+			began := false
+			o := order(updateID, c.p)
+			o.ManifestSHA256, o.Begin = c.digest, func() error { began = true; return nil }
+			if _, err := h.u.Prepare(o, c.p); err == nil {
 				t.Errorf("%s was accepted", name)
 			}
+			if began != (name == "content") {
+				t.Errorf("%s: begin was called: %v", name, began)
+			}
+		}
+		wrong := order(updateID, good)
+		wrong.Version = "1.3.0"
+		if _, err := h.u.Prepare(wrong, good); err == nil {
+			t.Error("the release of another version was accepted")
+		}
+		refused, stop := order(updateID, good), errors.New("stop")
+		refused.Begin = func() error { return stop }
+		if _, err := h.u.Prepare(refused, good); !errors.Is(err, stop) {
+			t.Error(err)
 		}
 		if r, err := h.u.Record(); r != nil || err != nil {
 			t.Fatalf("%+v %v", r, err)
@@ -650,7 +674,7 @@ func TestAPersonResolvesTheDamagedRecord(t *testing.T) {
 				_ = h.Stop()
 				_, err = h.u.Install(filepath.Join(filepath.Dir(h.u.Lib), "root"), false, p)
 			} else {
-				_, err = h.u.Prepare("upd_2", ManifestDigest(p.Manifest), p)
+				_, err = h.u.Prepare(order("upd_2", p), p)
 			}
 			if err != nil {
 				t.Error(err)
@@ -1057,6 +1081,49 @@ func TestInstallByHand(t *testing.T) {
 	}
 	if v, _ := h.u.linked(linkCurrent); v != oldVersion {
 		t.Fatal(v)
+	}
+}
+
+// A setup that is repeated neither disturbs an update nor takes one back.
+func TestRepeatable(t *testing.T) {
+	h := newHost(t)
+	for _, v := range []string{oldVersion, newVersion} {
+		if err := h.u.Repeatable(v); err != nil {
+			t.Fatalf("%s over %s: %v", v, oldVersion, err)
+		}
+	}
+	p := h.pack(newVersion, nil)
+	if _, err := h.u.Prepare(order(updateID, p), p); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.u.Repeatable(oldVersion); !errors.Is(err, ErrOpen) {
+		t.Fatalf("during an update: %v", err)
+	}
+	// A record nobody can read stops it too, and the installation by hand;
+	// that goes on once the record is moved away (node-runbook.md §12).
+	record := filepath.Join(h.u.State, recordName)
+	if err := os.WriteFile(record, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = h.Stop()
+	root := filepath.Join(filepath.Dir(h.u.Lib), "root")
+	if err := h.u.Repeatable(oldVersion); !errors.Is(err, ErrDamaged) {
+		t.Fatalf("a damaged record: %v", err)
+	}
+	if _, err := h.u.Install(root, false, p); !errors.Is(err, ErrDamaged) {
+		t.Fatalf("installed over a damaged record: %v", err)
+	}
+	if err := os.Rename(record, record+".damaged"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.u.Install(root, false, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.u.Repeatable(oldVersion); err == nil || !strings.Contains(err.Error(), newVersion) {
+		t.Fatalf("%s over %s: %v", oldVersion, newVersion, err)
+	}
+	if err := h.u.Repeatable(newVersion); err != nil {
+		t.Fatal(err)
 	}
 }
 

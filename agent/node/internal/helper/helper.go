@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentupdate"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/clock"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
@@ -66,6 +67,11 @@ type Helper struct {
 	// Paths are the engine run locations (DefaultPaths when unset).
 	Paths Paths
 
+	// Version is this program's.
+	Version string
+	// Update works on this host's update layout (ADR-0042).
+	Update *agentupdate.Updater
+
 	// supervisor starts and observes engine runs (systemd when nil; the lab
 	// test runs them as direct children). lookupUser names a uid (os/user
 	// when nil; tests).
@@ -118,6 +124,9 @@ var handlers = map[string]handler{
 	OpRestoreExecute:      restoreExecute,
 	OpRestoreVerify:       restoreVerify,
 	OpRestoreDiscard:      restoreDiscard,
+	OpUpdateStart:         updateStart,
+	OpUpdateStatus:        updateStatus,
+	OpUpdateConfirm:       updateConfirm,
 }
 
 // QueueWait bounds how long a request waits for the one before it: an
@@ -176,7 +185,11 @@ func (h *Helper) handle(ctx context.Context, data []byte) (json.RawMessage, *Ref
 	if refusal != nil {
 		return nil, refusal
 	}
-	if operations[req.Op].effect {
+	// A confirmation ends the update that keeps every other change away.
+	if operations[req.Op].effect && req.Op != OpUpdateConfirm {
+		if refusal := h.updateIdle(); refusal != nil {
+			return nil, refusal
+		}
 		// An interrupted TLS installation is settled from its record before
 		// any other change (tlspair.go), never with this job; one that
 		// cannot be settled refuses the change before its effect is

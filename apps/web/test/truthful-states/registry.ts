@@ -99,6 +99,9 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/activity/activity-page.tsx': {
     tests: ['target-pages/activity.test.tsx', TARGET_PAGES],
   },
+  'src/features/activity/timeline-section.tsx': {
+    tests: ['target-pages/activity.test.tsx', TARGET_PAGES],
+  },
   'src/features/approvals/approvals-page.tsx': {
     tests: ['approvals/approvals-page.test.tsx'],
     exempt: {
@@ -236,6 +239,7 @@ export const COVERAGE: Record<string, Coverage> = {
     },
   },
   'src/features/schema/browse-panel.tsx': { tests: ['schema/browse.test.tsx'] },
+  'src/features/schema/data-page.tsx': { tests: ['schema/data-page.test.tsx'] },
   'src/features/schema/object-detail.tsx': { tests: SCHEMA },
   'src/features/schema/object-list.tsx': { tests: SCHEMA },
   'src/features/schema/schema-page.tsx': { tests: SCHEMA },

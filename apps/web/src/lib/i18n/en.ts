@@ -44,6 +44,7 @@ import { repositoryLifecycleMessages } from './messages/repository-lifecycle.ts'
 import { resourceFormMessages } from './messages/resource-forms.ts'
 import { rollbackDraftMessages } from './messages/rollback-draft.ts'
 import { schemaMessages } from './messages/schema.ts'
+import { searchMessages } from './messages/search.ts'
 import { sessionEndedMessages } from './messages/session-ended.ts'
 import { settingsMessages } from './messages/settings.ts'
 import { sqlMessages } from './messages/sql.ts'
@@ -51,6 +52,7 @@ import { sqlstateMessages } from './messages/sqlstate.ts'
 import { targetMessages } from './messages/target.ts'
 import { targetOverviewMessages } from './messages/target-overview.ts'
 import { targetPageMessages } from './messages/target-pages.ts'
+import { timelineMessages } from './messages/timeline.ts'
 import { wave9Messages } from './messages/wave9.ts'
 
 const core = coreMessages
@@ -69,6 +71,8 @@ export const CATALOG_PARTS = {
   plans: plansMessages,
   fleet: fleetMessages,
   fleetAnswer: fleetAnswerMessages,
+  search: searchMessages,
+  timeline: timelineMessages,
   projects: projectsMessages,
   targetOverview: targetOverviewMessages,
   schema: schemaMessages,
@@ -119,6 +123,8 @@ export const en = {
   ...plansMessages,
   ...fleetMessages,
   ...fleetAnswerMessages,
+  ...searchMessages,
+  ...timelineMessages,
   ...projectsMessages,
   ...targetOverviewMessages,
   ...schemaMessages,

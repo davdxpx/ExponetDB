@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentrelease"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentupdate"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/state"
 )
@@ -379,8 +381,9 @@ func TestAUserThatExistsAlready(t *testing.T) {
 		h.Run = func(context.Context, Command) (string, error) {
 			return "exponetdb-node:x:900:900:ExponetDB node agent:/var/lib/exponetdb-node:" + shell + "\n", nil
 		}
-		if there, err := h.agentUserThere(context.Background(), nil); there != fine || (err == nil) != fine {
-			t.Errorf("%q: %v %v", shell, there, err)
+		u, err := h.agentUser(context.Background(), nil)
+		if err != nil || !u.there || u.ours || (u.fits() == nil) != fine {
+			t.Errorf("%q: %+v %v", shell, u, err)
 		}
 	}
 	entry := "exponetdb-node:x:900:900:ExponetDB node agent:/var/lib/exponetdb-node:/usr/sbin/nologin\n"
@@ -397,8 +400,8 @@ func TestAUserThatExistsAlready(t *testing.T) {
 		"somebody else's then":               {-1, strings.Replace(entry, "/var/lib", "/home", 1), true},
 	} {
 		entry = c.entry
-		if there, err := h.agentUserThere(context.Background(), &Record{User: true, UID: c.uid}); there != c.theirs || err != nil {
-			t.Errorf("%s: %v %v", name, there, err)
+		if u, err := h.agentUser(context.Background(), &Record{User: true, UID: c.uid}); u.ours == c.theirs || err != nil {
+			t.Errorf("%s: %+v %v", name, u, err)
 		}
 	}
 }
@@ -534,5 +537,32 @@ func TestExecuteKeepsTheEndOfTheErrorOutput(t *testing.T) {
 	if _, err := Execute(context.Background(), Command{Path: "/bin/sleep", Args: []string{"5"}, Timeout: 50 * time.Millisecond}); err == nil ||
 		!strings.Contains(err.Error(), "no answer within") {
 		t.Errorf("%v", err)
+	}
+}
+
+// stopCounter counts how often the agent was stopped.
+type stopCounter struct {
+	quietUnits
+	stops int
+}
+
+func (u *stopCounter) Stop() error { u.stops++; return nil }
+
+// An unfinished setup that is repeated leaves an agent alone that was updated
+// to a newer version in between.
+func TestARepeatedSetupTakesNoUpdateBack(t *testing.T) {
+	h := testHost(t)
+	units := &stopCounter{}
+	h.Updater = &agentupdate.Updater{Lib: h.path(agentupdate.DefaultLib), State: h.path(agentupdate.DefaultState), Units: units}
+	if err := os.MkdirAll(h.Updater.Lib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(h.Updater.Lib, "current")
+	if err := os.Symlink("versions/1.1.0", current); err != nil {
+		t.Fatal(err)
+	}
+	err := h.install(&Plan{Manifest: &agentrelease.Manifest{Version: "1.0.0"}}, false)
+	if err == nil || !strings.Contains(err.Error(), "use the package of 1.1.0") || units.stops != 0 {
+		t.Fatalf("%v, stopped %d times", err, units.stops)
 	}
 }
