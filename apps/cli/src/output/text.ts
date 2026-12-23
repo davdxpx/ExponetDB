@@ -32,6 +32,28 @@ export function clean(value: string): string {
     .replace(BIDI, '')
 }
 
+// Every control, format, blank and invisible character but the line end, the tab and the space.
+const HIDDEN =
+  /(?![\t\n ])[\p{Zs}\u2800\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u3164\uffa0\ufff0-\ufffb]/gu
+
+/**
+ * Text a person reads to judge what it does (stored SQL): nothing is removed, because a removed
+ * sequence could take a statement with it. What cannot be seen is shown as `⟨U+XXXX⟩`; a lone
+ * carriage return, which ends a line for PostgreSQL, also ends it here.
+ */
+export function reveal(value: string): {
+  readonly lines: readonly string[]
+  readonly hidden: number
+} {
+  let hidden = 0
+  const shown = value.replaceAll('\r\n', '\n').replace(HIDDEN, (c) => {
+    hidden++
+    const cp = (c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')
+    return `⟨U+${cp}⟩${c === '\r' ? '\n' : ''}`
+  })
+  return { lines: shown.replace(/\n$/, '').split('\n'), hidden }
+}
+
 /** One line: cleaned, with newlines and tabs as spaces. */
 export function cleanLine(value: string): string {
   return clean(value).replace(/[\t\n]+/g, ' ')

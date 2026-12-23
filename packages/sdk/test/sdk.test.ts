@@ -156,6 +156,13 @@ describe('requests', () => {
     )
   })
 
+  it('sends a path parameter that is a number in the contract', async () => {
+    const { fetch, calls } = fakeFetch(json(200, {}))
+    const params = { projectId: 'prj_x', migrationId: '01J', revision: 2, file: 'up.sql' } as const
+    await client(fetch, { kind: 'apiKey', key: KEY }).call('getBundleFile', { params })
+    expect(calls[0]?.url).toBe(`${BASE}/api/v1/projects/prj_x/bundles/01J/revisions/2/files/up.sql`)
+  })
+
   it('refuses a missing path parameter before sending anything', async () => {
     const { fetch, calls } = fakeFetch()
     const sdk = client(fetch, { kind: 'apiKey', key: KEY })

@@ -1,6 +1,7 @@
 import type { MigrationStream } from '@exponetdb/contracts'
 import type { Queryable, Row } from '@exponetdb/control-store'
 import { buildGraph, type GraphFailure, isBaselineRef } from '@exponetdb/migrations/graph'
+import { discardedIds } from './discard.ts'
 
 /**
  * The promotion stream of a project (`migration.stream.get`, Wave 8 order §9),
@@ -10,7 +11,8 @@ import { buildGraph, type GraphFailure, isBaselineRef } from '@exponetdb/migrati
  * mirror of the project's target there says (`ledger_mirror`, `ledger_state`,
  * `verification_mirror`, written by the worker after each operation). A target
  * the mirror has no record of at its current generation reads `unknown` in
- * every cell, never `not_applied`.
+ * every cell, never `not_applied`. A bundle whose newest revision was discarded is left out: it
+ * cannot be planned, and the target status does not call it pending either.
  */
 export const STREAM_BUNDLE_LIMIT = 1000
 
@@ -170,6 +172,10 @@ async function mirrorsOf(
   return mirrors
 }
 
+/** Whether the ledger of the target differs from its mirror at this migration. */
+const divergesAt = ({ divergence: d }: Mirror, id: string): boolean =>
+  d !== null && [...d.missing, ...d.checksumDiffers, ...d.unrecorded].includes(id)
+
 function cellOf(environment: string, bundle: StoredBundle, mirror: Mirror | undefined): Cell {
   if (mirror === undefined) {
     return {
@@ -184,13 +190,8 @@ function cellOf(environment: string, bundle: StoredBundle, mirror: Mirror | unde
   }
   const row = mirror.rows.get(bundle.migrationId)
   const check = mirror.verifications.get(bundle.migrationId)
-  const named = new Set([
-    ...(mirror.divergence?.missing ?? []),
-    ...(mirror.divergence?.checksumDiffers ?? []),
-    ...(mirror.divergence?.unrecorded ?? []),
-  ])
   let state: Cell['state']
-  if (named.has(bundle.migrationId)) state = 'divergent'
+  if (divergesAt(mirror, bundle.migrationId)) state = 'divergent'
   else if (row === undefined) state = 'not_applied'
   else if (row.reverted) state = 'reverted'
   else if (check?.status === 'passed') state = 'verified'
@@ -235,6 +236,30 @@ function graphErrors(failure: GraphFailure): { code: string; migrationIds: strin
 }
 
 /**
+ * The stored bundles without the discarded ones. A discarded bundle stays when a mirror says
+ * that a target has it applied, or its ledger differs there, or when a bundle that stays depends
+ * on it (the graph keeps every bundle it needs). A target without a mirror says nothing: a
+ * discarded bundle is then left out until the mirror is written.
+ */
+export function withoutDiscarded<T extends { readonly dependsOn: readonly string[] }>(
+  stored: ReadonlyMap<string, T>,
+  discarded: ReadonlySet<string>,
+  mayBeApplied: (id: string) => boolean,
+): Map<string, T> {
+  const kept = new Map([...stored].filter(([id]) => !discarded.has(id) || mayBeApplied(id)))
+  const visit = [...kept.values()]
+  for (const bundle of visit) {
+    for (const id of bundle.dependsOn) {
+      const needed = stored.get(id)
+      if (needed === undefined || kept.has(id)) continue
+      kept.set(id, needed)
+      visit.push(needed)
+    }
+  }
+  return kept
+}
+
+/**
  * Reads the stream. `visible` decides, per target, whether the caller may
  * see it (the central engine, in the use case); a target it refuses is
  * left out as if the environment had none. Reads nothing from a target.
@@ -251,7 +276,7 @@ export async function projectStream(
       ORDER BY migration_id, revision DESC`,
     [projectId],
   )
-  const bundles = new Map<string, StoredBundle>(
+  const all = new Map<string, StoredBundle>(
     stored.rows.map((r) => [
       r.text('migration_id'),
       {
@@ -263,17 +288,6 @@ export async function projectStream(
       },
     ]),
   )
-  const baselines = [
-    ...new Set([...bundles.values()].flatMap((b) => b.dependsOn.filter(isBaselineRef))),
-  ].sort()
-  const graph = buildGraph({
-    migrations: [...bundles.values()].map((b) => ({ id: b.migrationId, dependsOn: b.dependsOn })),
-    baselines,
-  })
-  const ids = [...bundles.keys()].sort()
-  const order = graph.ok ? graph.value.order().filter((id) => bundles.has(id)) : ids
-  const heads = graph.ok ? graph.value.heads().filter((id) => bundles.has(id)) : []
-
   const raw = await environmentsOf(q, projectId)
   const environments = evidenceOrder(
     raw.map((r) => ({
@@ -309,6 +323,19 @@ export async function projectStream(
     })
   }
   const mirrors = await mirrorsOf(q, seen)
+  const bundles = withoutDiscarded(all, await discardedIds(q, projectId), (id) =>
+    [...mirrors.values()].some((m) => m.rows.get(id)?.reverted === false || divergesAt(m, id)),
+  )
+  const baselines = [
+    ...new Set([...bundles.values()].flatMap((b) => b.dependsOn.filter(isBaselineRef))),
+  ].sort()
+  const graph = buildGraph({
+    migrations: [...bundles.values()].map((b) => ({ id: b.migrationId, dependsOn: b.dependsOn })),
+    baselines,
+  })
+  const ids = [...bundles.keys()].sort()
+  const order = graph.ok ? graph.value.order().filter((id) => bundles.has(id)) : ids
+  const heads = graph.ok ? graph.value.heads().filter((id) => bundles.has(id)) : []
   const outside = (mirror: Mirror) =>
     [...mirror.rows.keys()].filter((id) => !bundles.has(id)).length
   const environmentViews: Environment[] = environments.map((e) => {

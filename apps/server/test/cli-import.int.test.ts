@@ -40,7 +40,7 @@ import { type McpWorld, mcpWorld, OWNER_ROLE } from './support/mcp-int-world.ts'
  *   SQL's grant.
  *
  * It then reads the imported database with the commands for one database (README §11) and accepts
- * a change made outside ExponetDB.
+ * a change made outside ExponetDB, and it stores a migration, follows it and discards it.
  *
  * The CLI talks REST only; the test reads the databases as a superuser only
  * to check independently. EXDB_CLI_BIN runs it against an installed CLI.
@@ -606,4 +606,44 @@ describe('the CLI for an external cluster and a legacy import', () => {
     expect(json(applied).data).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
     expect(json(await cli(['drift', 'check', paths.imported, '--json'])).data.status).toBe('clean')
   }, 120_000)
+
+  it('follows a stored migration: how far it is, its text, and discarding it', async () => {
+    const project = paths.imported.split('/').slice(0, 2).join('/')
+    const environment = paths.imported.split('/')[2] ?? ''
+    const created = await cli(['migration', 'new', 'acme-never-applied', '--json'])
+    expect(created.code, created.stdout + created.stderr).toBe(0)
+    const { migrationId: id, path } = json(created).data
+    const sql = 'CREATE TABLE public.acme_never_applied (id bigint PRIMARY KEY);\n'
+    await writeFile(join(path, 'up.sql'), sql)
+    const manifest = await readFile(join(path, 'migration.yaml'), 'utf8')
+    await writeFile(
+      join(path, 'migration.yaml'),
+      manifest.replace('execution:\n', 'execution:\n  role: owner\n  searchPath: [public]\n'),
+    )
+    const stored = await cli(['migration', 'ingest', id, '--json'])
+    expect(stored.code, stored.stdout + stored.stderr).toBe(0)
+
+    const open = async () => {
+      const r = await cli([
+        ...['migration', 'promotion', project, '--environment', environment, '--json'],
+      ])
+      expect(r.code, r.stdout + r.stderr).toBe(0)
+      return json(r).data.bundles.map((b: { migrationId: string }) => b.migrationId)
+    }
+    expect(await open()).toEqual([id])
+    const table = await cli(['migration', 'promotion', project])
+    expect(table.stdout).toMatch(new RegExp(`${id}\\s+acme-never-applied\\s+.*not applied`))
+    const shown = await cli(['migration', 'bundle', 'show', project, id])
+    expect(shown.stdout).toMatch(/1\s+\S+ ago|1\s+just now|1\s+0s ago/)
+    const file = await cli(['migration', 'bundle', 'file', project, id, '--json'])
+    expect(json(file).data).toMatchObject({ file: 'up.sql', revision: 1, text: sql })
+
+    const discard = () =>
+      cli(['migration', 'discard', project, id, '--reason', 'Never needed', '--json'])
+    const first = await discard()
+    expect(first.code, first.stdout + first.stderr).toBe(0)
+    expect(json(first).data).toMatchObject({ migrationId: id, status: 'discarded' })
+    expect(json(await discard()).data.status).toBe('unchanged')
+    expect(await open()).toEqual([])
+  }, 60_000)
 })

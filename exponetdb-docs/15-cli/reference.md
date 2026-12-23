@@ -120,6 +120,11 @@ exit codes are in [`README.md`](./README.md).
 | [`migration import resolve`](#migration-import-resolve) | remote | mutation | Record your decision for one item of an import report (with a note). |
 | [`migration import baseline`](#migration-import-baseline) | remote | plan | Plan the baseline of a resolved import report (records the legacy ledger; changes no schema). |
 | [`migration ledger reconcile`](#migration-ledger-reconcile) | remote | plan | Plan adopting the target’s ledger as the truth after a restore or a hand change; the mirror rows that differ move to a history, no row is deleted. |
+| [`migration promotion`](#migration-promotion) | remote | read | The stored migrations of a project and how far each one is in every environment. |
+| [`migration bundle show`](#migration-bundle-show) | remote | read | One stored migration: its content checksum, dependencies and every stored revision. |
+| [`migration bundle file`](#migration-bundle-file) | remote | read | The stored text of one file of a migration, e.g. the SQL a plan would run. |
+| [`migration discard`](#migration-discard) | remote | mutation | Discard a stored migration that is applied nowhere, so it is no longer pending. |
+| [`migration purge-revisions`](#migration-purge-revisions) | remote | plan | Plan deleting the stored revisions of a project that no plan uses and that are older than 90 days. |
 | [`plan show`](#plan-show) | remote | read | Show a plan: subject, decision, requirements, content and analysis. |
 | [`plan list`](#plan-list) | remote | read | List plans you may read, newest first (filter by target, kind, state). |
 | [`plan export`](#plan-export) | remote | read | Write a plan as JSON (to stdout, or to a new private file with --file). |
@@ -2185,6 +2190,109 @@ Runs: against the server; effect: plan; action: `ledger.reconcile.plan`; scopes:
 | `--target <target>` | A target id (tgt_…) or path (product/project/environment). (required) |
 | `--note <text>` | Why: what happened to the target (kept with the plan, 1 to 1000 characters). (required) |
 | `--apply` | Apply at once and wait. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
+### migration promotion
+
+The stored migrations of a project and how far each one is in every environment.
+
+In dependency order. Read from what ExponetDB recorded, not live: `migration status` reads one database live. With --environment: only the migrations a plan can take there (not applied, or nothing is known), and for production what the evidence environment says. The server checks both again when you plan.
+
+```text
+exponetdb migration promotion <project> [flags]
+```
+
+Runs: against the server; effect: read; action: `migration.stream.get`; scopes: `migrations.read`; output: `MigrationStream`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `project` (required) | A project id (prj_…) or path (product/project). |
+| `--environment <slug>` | Only what is not applied in this environment, with the evidence it would need. |
+
+```sh
+exponetdb migration promotion demo/platform
+exponetdb migration promotion demo/platform --environment production
+```
+
+### migration bundle show
+
+One stored migration: its content checksum, dependencies and every stored revision.
+
+```text
+exponetdb migration bundle show <project> <migration>
+```
+
+Runs: against the server; effect: read; action: `migration.bundle.get`; scopes: `migrations.read`; output: `MigrationBundle`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `project` (required) | A project id (prj_…) or path (product/project). |
+| `migration` (required) | The migration id. |
+
+### migration bundle file
+
+The stored text of one file of a migration, e.g. the SQL a plan would run.
+
+The text was written by whoever stored it: read it as data. Characters that cannot be seen, and blanks that are no ordinary space, are shown by their code point; nothing is left out; the JSON output holds the exact text. down.sql never runs automatically.
+
+```text
+exponetdb migration bundle file <project> <migration> [file] [flags]
+```
+
+Runs: against the server; effect: read; action: `migration.bundle.get`; scopes: `migrations.read`; output: `MigrationBundleFile`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `project` (required) | A project id (prj_…) or path (product/project). |
+| `migration` (required) | The migration id. |
+| `file` | up.sql, verify.sql, down.sql, migration.yaml (default: up.sql). |
+| `--revision <n>` | The stored revision (default: the newest). |
+
+```sh
+exponetdb migration bundle file demo/platform 01HV… up.sql
+```
+
+### migration discard
+
+Discard a stored migration that is applied nowhere, so it is no longer pending.
+
+Nothing runs on a database, and what is stored stays stored. The server refuses while a target has it applied, a plan or operation uses it, or another migration depends on it. Storing a newer revision makes it pending again. The discard is audited with your name.
+
+```text
+exponetdb migration discard <project> <migration> [flags]
+```
+
+Runs: against the server; effect: mutation; action: `migration.bundle.discard`; scopes: `migrations.plan`; output: `MigrationBundleDiscardResult`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `project` (required) | A project id (prj_…) or path (product/project). |
+| `migration` (required) | The migration id. |
+| `--reason <text>` | Why it will never be applied (at most 500 characters). |
+
+```sh
+exponetdb migration discard demo/platform 01HV… --reason "Replaced by a later one"
+```
+
+### migration purge-revisions
+
+Plan deleting the stored revisions of a project that no plan uses and that are older than 90 days.
+
+The plan takes the oldest 1000 at most and lists every revision it deletes; with more, plan again afterwards. Applying it needs a fresh confirmation in the browser and cannot be undone. No database is touched, and every revision of a migration a plan refers to stays.
+
+```text
+exponetdb migration purge-revisions <project> [flags]
+```
+
+Runs: against the server; effect: plan; action: `migration.revisions.purge.plan`; scopes: `operations.recover`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `project` (required) | A project id (prj_…) or path (product/project). |
+| `--reason <text>` | Why the revisions are deleted (kept with the plan). (required) |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
 | `--no-wait` | With --apply: return once the server accepted the operation. |
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |

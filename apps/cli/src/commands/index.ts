@@ -3,6 +3,7 @@ import { accessCommands } from './access.ts'
 import { authCommands } from './auth.ts'
 import { backupCommands } from './backup.ts'
 import { breakGlassCommands } from './breakglass.ts'
+import { bundleCommands } from './bundles.ts'
 import { databaseCommands } from './database.ts'
 import { devCommands } from './dev.ts'
 import { diagnoseCommands } from './diagnose.ts'
@@ -23,6 +24,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   ...registryCommands,
   ...nodeCommands,
   ...migrationCommands,
+  ...bundleCommands,
   ...planCommands,
   ...breakGlassCommands,
   ...diagnoseCommands,
