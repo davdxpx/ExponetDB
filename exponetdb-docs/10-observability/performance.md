@@ -539,3 +539,70 @@ its last day is past the retention, so storage rows live up to a month longer.
 
 Reading a history took 0.1 to 0.6 s for `24h` to `90d` of activity, and about
 1.1 s for the growth page with a full year of 600 relations, whatever the range.
+
+## 8. Limits per role
+
+**[OBSERVED]** (2026-12-23, `packages/diagnostics/src/role-limits.ts`)
+`GET /targets/{id}/role-limits` (action `pg_role.list`), `exponetdb diagnose
+role-limits`, page `…/performance/roles`. One application that opens too many
+connections can keep every other one out of the server; a limit per role
+prevents that. The read shows, for each role that can log in (at most 500):
+
+- its connection limit, and its connections now over all databases of the
+  server and to this one;
+- the most connections one sample of the last 28 days saw (§7.1), and when;
+- the five time limits as they are stored for the role, the database or all
+  roles, and where. The observer sets its own time limits when it connects, so
+  a value of the server configuration is not visible to it and is not claimed.
+  No other setting of a role is read, because it could hold a secret.
+
+**What becomes a proposal.** Every role carries a verdict; without a proposal
+it says why.
+
+| Verdict | Meaning |
+|---|---|
+| `set_limit` | no limit yet; proposed is twice the most seen, at least five more, rounded up to a multiple of five |
+| `raise_limit` | 80 percent of the limit or more is used; this needs no history |
+| `limit_nearly_used` | the same, but the server has no room for twice the use |
+| `limit_fits` | less than 80 percent of the limit was seen, with the history the next rows ask for |
+| `not_enough_samples` | the role was first seen less than 7 days ago, or the last 7 days have fewer than 1,008 samples (half) |
+| `applications_truncated` | a sample did not list every application, so the most seen could be too low |
+| `used_elsewhere` | the role is also connected to another database: PostgreSQL counts all of them, the samples only this one. Only this moment is looked at: a job that uses another database at night is not seen, and the page says so |
+| `never_seen` | not connected in any sample |
+| `close_to_server_limit` | the proposal would not be below what the server allows in all |
+| `superuser`, `own_role`, `replication`, `login_blocked` | no limit is proposed: it does not apply, belongs to ExponetDB, could stop a standby, or is 0 on purpose |
+
+A limit of five minutes for `idle_in_transaction_session_timeout` is proposed
+when at least two samples saw the role idle in a transaction that was open for
+five minutes or more, and nothing is stored that decides it. A sample keeps the
+age of the longest transaction and not whose it was, so a sample counts only
+where nobody else can be meant: no statement was running, and every session idle
+in a transaction was the role's. On a database that is never quiet such
+transactions are therefore missed; the page Connections shows them live.
+
+**A sample sees one instant every five minutes.** A short peak between two
+samples is not in the numbers. That is why the proposal leaves twice the room.
+
+**What it costs.** Above its limit PostgreSQL refuses new connections of the
+role; open ones stay. The limit does not hold for superusers. A session over the
+time limit is ended and its transaction undone; the setting holds for new
+sessions, in every database. A value stored for the role in one database wins
+over it there; the page then offers no change of it.
+
+**The way to a change.** Nothing here changes a role.
+
+- With a node agent, a proposal becomes a plan of the kind
+  `postgres.roles.apply` (`alter_role`, `set_role_setting`,
+  `reset_role_setting`), from the page or with `exponetdb node postgres
+  role-limits <node> --cluster … --role … --connection-limit …
+  --idle-in-transaction …`. The plan is bound to an inspection of the roles that
+  is at most ten minutes old, so both read the roles first. Policy and approval
+  are those of every role change.
+- Without one, ExponetDB cannot change roles
+  ([`registry.md` §4](../02-control-plane/registry.md#45-adopting-an-external-cluster-by-the-node-agent)): the answer carries the SQL and
+  the SQL that takes it back, for an administrator.
+- The way back is another change: the old limit, or removing the stored value.
+
+**What it costs to look.** Two short catalog reads on the target when somebody
+opens the page, and none by themselves. The whole answer took 0.2 s with 28 days
+of samples (measured on 2026-12-23 on a PostgreSQL 17 container).

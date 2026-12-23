@@ -15,6 +15,8 @@ import {
   type QueryStats,
   type QueryStatsRequest,
   queryStats,
+  type RoleLimits,
+  roleLimits,
   runAdvisors,
   type StatementAdvice,
   type StatementAdviceRequest,
@@ -182,6 +184,12 @@ export class PerformanceUseCases {
   ): Promise<ActivityHistory> {
     const target = await this.#target('session.list', caller, ref)
     return activityHistory(this.#h.store, target, { range }, this.#h.clock.nowMs())
+  }
+
+  /** Limits per role, next to what the role used: the roles of the cluster, so `pg_role.list`. */
+  async roleLimits(caller: CallerLike, ref: string): Promise<RoleLimits> {
+    const target = await this.#target('pg_role.list', caller, ref)
+    return roleLimits(this.#services().observation, target, this.#h.clock.nowMs())
   }
 
   /** Growth over time: what `table_stats.list` shows, day by day. */

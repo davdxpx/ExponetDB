@@ -26468,6 +26468,339 @@
         ],
         "type": "string"
       },
+      "RoleLimits": {
+        "properties": {
+          "clusterId": {
+            "description": "cls_ id (ULID).",
+            "pattern": "^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "history": {
+            "description": "The activity samples of the last 28 days of this database.",
+            "properties": {
+              "from": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The first sample that counted."
+              },
+              "incompleteSamples": {
+                "description": "Samples with more applications than one sample keeps.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "samples": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sampling": {
+                "$ref": "#/components/schemas/HistorySampling"
+              }
+            },
+            "required": [
+              "from",
+              "samples",
+              "incompleteSamples",
+              "sampling"
+            ],
+            "type": "object"
+          },
+          "managementMode": {
+            "description": "agent: a proposal becomes a postgres.roles.apply plan; external: ExponetDB cannot change roles there, so the SQL is for the administrator.",
+            "enum": [
+              "agent",
+              "external"
+            ],
+            "type": "string"
+          },
+          "observedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "roles": {
+            "description": "Roles that can log in, the most used first.",
+            "items": {
+              "properties": {
+                "connectionLimit": {
+                  "description": "-1: no limit.",
+                  "maximum": 9007199254740991,
+                  "minimum": -1,
+                  "type": "integer"
+                },
+                "connectionLimitProposal": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "rollbackSql": {
+                          "description": "The SQL that takes the change back.",
+                          "maxLength": 512,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "sql": {
+                          "description": "The change as SQL, for a cluster without a node agent; a person runs it.",
+                          "maxLength": 512,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "value": {
+                          "description": "The proposed value.",
+                          "maxLength": 64,
+                          "type": "string",
+                          "x-untrusted": true
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "sql",
+                        "rollbackSql"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "connectionsHereNow": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "connectionsNow": {
+                  "description": "In every database of the server: the limit counts them all.",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "idleTransactionProposal": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "rollbackSql": {
+                          "description": "The SQL that takes the change back.",
+                          "maxLength": 512,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "sql": {
+                          "description": "The change as SQL, for a cluster without a node agent; a person runs it.",
+                          "maxLength": 512,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "value": {
+                          "description": "The proposed value.",
+                          "maxLength": 64,
+                          "type": "string",
+                          "x-untrusted": true
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "sql",
+                        "rollbackSql"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "A value for idle_in_transaction_session_timeout."
+                },
+                "idleTransactions": {
+                  "description": "Samples in which a session of the role sat idle in a transaction open for five minutes or more. Counted only where no other role can be meant.",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "name": {
+                  "description": "Role name.",
+                  "maxLength": 63,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "peak": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "at": {
+                          "description": "RFC 3339, UTC (Z).",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                          "type": "string"
+                        },
+                        "connections": {
+                          "maximum": 9007199254740991,
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "connections",
+                        "at"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The most connections of one sample, in this database only; null: in no sample."
+                },
+                "timeouts": {
+                  "description": "Only values stored for the role or the database; a value of the server's configuration is not visible to this read.",
+                  "items": {
+                    "properties": {
+                      "name": {
+                        "enum": [
+                          "statement_timeout",
+                          "lock_timeout",
+                          "idle_in_transaction_session_timeout",
+                          "idle_session_timeout",
+                          "transaction_timeout"
+                        ],
+                        "type": "string"
+                      },
+                      "setFor": {
+                        "description": "Where the value in force is stored, the strongest place first.",
+                        "enum": [
+                          "role_in_database",
+                          "role",
+                          "database",
+                          "all_roles"
+                        ],
+                        "type": "string"
+                      },
+                      "value": {
+                        "description": "The stored value with its unit; 0 means no limit.",
+                        "maxLength": 64,
+                        "type": "string",
+                        "x-untrusted": true
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "value",
+                      "setFor"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 5,
+                  "type": "array"
+                },
+                "verdict": {
+                  "description": "What the numbers say about the connection limit, or why they say nothing.",
+                  "enum": [
+                    "set_limit",
+                    "raise_limit",
+                    "limit_nearly_used",
+                    "limit_fits",
+                    "superuser",
+                    "own_role",
+                    "replication",
+                    "login_blocked",
+                    "not_enough_samples",
+                    "applications_truncated",
+                    "used_elsewhere",
+                    "never_seen",
+                    "close_to_server_limit"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "connectionLimit",
+                "connectionsNow",
+                "connectionsHereNow",
+                "peak",
+                "timeouts",
+                "verdict",
+                "connectionLimitProposal",
+                "idleTransactions",
+                "idleTransactionProposal"
+              ],
+              "type": "object"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "server": {
+            "properties": {
+              "connectionsNow": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxConnections": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "usableConnections": {
+                "description": "max_connections without the connections reserved for administrators.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "maxConnections",
+              "usableConnections",
+              "connectionsNow"
+            ],
+            "type": "object"
+          },
+          "source": {
+            "description": "live, sampled, cached, agent_reported or inferred.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_.:-]*$",
+            "type": "string",
+            "x-extensible-enum": [
+              "live",
+              "sampled",
+              "cached",
+              "agent_reported",
+              "inferred"
+            ]
+          },
+          "targetId": {
+            "description": "tgt_ id (ULID).",
+            "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "targetId",
+          "clusterId",
+          "managementMode",
+          "server",
+          "history",
+          "roles",
+          "truncated",
+          "source",
+          "observedAt"
+        ],
+        "type": "object"
+      },
       "RoleVerifierSubmission": {
         "additionalProperties": false,
         "description": "A role's SCRAM-SHA-256 verifier, write-only (credentials-and-roles.md §4): ExponetDB never learns a consumer password; the Web App derives the verifier in the browser.",
@@ -55768,6 +56101,119 @@
           "VALIDATION_FAILED"
         ],
         "x-exponetdb-wave": "4"
+      }
+    },
+    "/targets/{target}/role-limits": {
+      "get": {
+        "operationId": "getRoleLimits",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "tgt_ id (ULID).",
+                  "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "<product>/<project>/<environment>",
+                  "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                  "type": "string"
+                }
+              ],
+              "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleLimits"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED, TARGET_NOT_IN_GRANT, TIER_NOT_PERMITTED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: TARGET_NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CAPABILITY_UNAVAILABLE, CLUSTER_IDENTITY_MISMATCH, TARGET_IDENTITY_MISMATCH, TARGET_OBSERVED_ONLY."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED, SAMPLE_STALE, TARGET_CREDENTIAL_INVALID, TARGET_TLS_FAILED, TARGET_UNAVAILABLE."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "diagnostics.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "The connection limit and the time limits of every role that can log in, what it used, and proposals with their evidence.",
+        "tags": [
+          "targets"
+        ],
+        "x-exponetdb-action": "pg_role.list",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CAPABILITY_UNAVAILABLE",
+          "CLUSTER_IDENTITY_MISMATCH",
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "SAMPLE_STALE",
+          "TARGET_CREDENTIAL_INVALID",
+          "TARGET_IDENTITY_MISMATCH",
+          "TARGET_NOT_FOUND",
+          "TARGET_NOT_IN_GRANT",
+          "TARGET_OBSERVED_ONLY",
+          "TARGET_TLS_FAILED",
+          "TARGET_UNAVAILABLE",
+          "TIER_NOT_PERMITTED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M"
       }
     },
     "/targets/{target}/roles": {

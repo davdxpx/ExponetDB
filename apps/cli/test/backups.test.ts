@@ -1314,6 +1314,78 @@ describe('diagnostics', () => {
     expect(sent('GET', `/targets/${TGT}/activity-history`).at(-1)?.query.get('range')).toBe('7d')
   })
 
+  it('shows the limits per role, the proposals and their way back', async () => {
+    const role = {
+      name: 'app\u001b[2J',
+      connectionLimit: -1,
+      connectionsNow: 6,
+      connectionsHereNow: 6,
+      peak: { connections: 12, at: T },
+      timeouts: [{ name: 'statement_timeout', value: '30s', setFor: 'role' }],
+      verdict: 'set_limit',
+      connectionLimitProposal: {
+        value: '25',
+        sql: 'ALTER ROLE "app" CONNECTION LIMIT 25;',
+        rollbackSql: 'ALTER ROLE "app" CONNECTION LIMIT -1;',
+      },
+      idleTransactions: 0,
+      idleTransactionProposal: null,
+    }
+    on(
+      'GET',
+      `/targets/${TGT}/role-limits`,
+      ok('getRoleLimits', {
+        targetId: TGT,
+        clusterId: CLS,
+        managementMode: 'agent',
+        server: { maxConnections: 100, usableConnections: 97, connectionsNow: 14 },
+        history: {
+          from: T,
+          samples: 7900,
+          incompleteSamples: 0,
+          sampling: {
+            state: 'active',
+            intervalSeconds: 300,
+            lastSampleAt: T,
+            lastErrorCode: null,
+          },
+        },
+        roles: [
+          role,
+          {
+            ...role,
+            name: 'reports',
+            connectionLimit: 20,
+            peak: null,
+            timeouts: [],
+            verdict: 'limit_fits',
+            connectionLimitProposal: null,
+          },
+        ],
+        truncated: true,
+        source: 'live',
+        observedAt: T,
+      }),
+    )
+    const out = await cli(['diagnose', 'role-limits', TGT])
+    expect(out.code, out.stderr).toBe(0)
+    for (const text of [
+      '14 of 97 usable connections',
+      'statement_timeout=30s',
+      'none stored',
+      'set_limit',
+      'limit_fits',
+      'ALTER ROLE "app" CONNECTION LIMIT 25;',
+      'Way back:',
+      'ALTER ROLE "app" CONNECTION LIMIT -1;',
+      'More roles can log in.',
+    ]) {
+      expect(out.stdout).toContain(text)
+    }
+    expect(out.stdout).not.toContain('\u001b')
+    expect(out.stdout.match(/Proposal for/g)).toHaveLength(1)
+  })
+
   it('shows growth, unused indexes and one table day by day', async () => {
     const sampling = {
       state: 'active',
@@ -1936,6 +2008,53 @@ describe('node plans create their own basis observation (TC-002)', () => {
       clusterId: CLS,
       args: { expectSettings: [] },
     })
+  })
+
+  it('plans the limits of one role, and only those a flag names', async () => {
+    world()
+    planned('postgres.roles.apply')
+    const command = ['node', 'postgres', 'role-limits', NOD, '--cluster', CLS, '--role', 'reports']
+    const both = ['--connection-limit', 'none', '--idle-in-transaction', '5min']
+    const out = await cli([...command, ...both, '--no-wait'])
+    expect(out.code, out.stderr).toBe(0)
+    expect(sent('POST', `/nodes/${NOD}/plans`).at(-1)?.body).toMatchObject({
+      clusterId: CLS,
+      change: {
+        kind: 'postgres.roles.apply',
+        steps: [
+          {
+            op: 'alter_role',
+            role: 'reports',
+            attributes: { connectionLimit: -1, login: null },
+            setting: null,
+          },
+          {
+            op: 'set_role_setting',
+            role: 'reports',
+            attributes: null,
+            database: null,
+            setting: 'idle_in_transaction_session_timeout',
+            value: '5min',
+          },
+        ],
+      },
+    })
+    await cli([...command, '--idle-in-transaction', 'none', '--no-wait'])
+    expect(sent('POST', `/nodes/${NOD}/plans`).at(-1)?.body).toMatchObject({
+      change: { steps: [{ op: 'reset_role_setting', value: null }] },
+    })
+    const plans = sent('POST', `/nodes/${NOD}/plans`).length
+    for (const wrong of [
+      [],
+      ['--connection-limit', '-1'],
+      ['--connection-limit', '5.5'],
+      ['--connection-limit', '100001'],
+      ['--idle-in-transaction', '5 minutes'],
+      ['--idle-in-transaction', '0'],
+    ]) {
+      expect((await cli([...command, ...wrong, '--no-wait'])).code, wrong.join(' ')).toBe(2)
+    }
+    expect(sent('POST', `/nodes/${NOD}/plans`)).toHaveLength(plans)
   })
 
   it('reuses an observation younger than five minutes where the arguments do not depend on the change', async () => {

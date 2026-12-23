@@ -3713,6 +3713,53 @@ export type RoleBinding = {
 
 export type RoleId = "owner" | "admin" | "operator" | "developer" | "viewer" | "auditor"
 
+export type RoleLimits = {
+  readonly clusterId: string
+  readonly history: {
+    readonly from: string | null
+    readonly incompleteSamples: number
+    readonly samples: number
+    readonly sampling: HistorySampling
+  }
+  readonly managementMode: "agent" | "external"
+  readonly observedAt: string
+  readonly roles: ReadonlyArray<{
+    readonly connectionLimit: number
+    readonly connectionLimitProposal: ({
+      readonly rollbackSql: string
+      readonly sql: string
+      readonly value: string
+    }) | null
+    readonly connectionsHereNow: number
+    readonly connectionsNow: number
+    readonly idleTransactionProposal: ({
+      readonly rollbackSql: string
+      readonly sql: string
+      readonly value: string
+    }) | null
+    readonly idleTransactions: number
+    readonly name: string
+    readonly peak: ({
+      readonly at: string
+      readonly connections: number
+    }) | null
+    readonly timeouts: ReadonlyArray<{
+      readonly name: "statement_timeout" | "lock_timeout" | "idle_in_transaction_session_timeout" | "idle_session_timeout" | "transaction_timeout"
+      readonly setFor: "role_in_database" | "role" | "database" | "all_roles"
+      readonly value: string
+    }>
+    readonly verdict: "set_limit" | "raise_limit" | "limit_nearly_used" | "limit_fits" | "superuser" | "own_role" | "replication" | "login_blocked" | "not_enough_samples" | "applications_truncated" | "used_elsewhere" | "never_seen" | "close_to_server_limit"
+  }>
+  readonly server: {
+    readonly connectionsNow: number
+    readonly maxConnections: number
+    readonly usableConnections: number
+  }
+  readonly source: string
+  readonly targetId: string
+  readonly truncated: boolean
+}
+
 export type RoleVerifierSubmission = {
   readonly role: string
   readonly verifier: string
@@ -4980,6 +5027,12 @@ export interface Operations {
     readonly body: never
     readonly response: Role
   }
+  getRoleLimits: {
+    readonly params: { readonly target: string }
+    readonly query: Record<string, never>
+    readonly body: never
+    readonly response: RoleLimits
+  }
   getSavedQuery: {
     readonly params: { readonly savedQueryId: string }
     readonly query: Record<string, never>
@@ -6153,6 +6206,7 @@ export const OPERATIONS = {
   getRawStatement: { method: "GET", path: "/statements/{digest}/raw", status: 200, wave: "8", action: "statement.raw.get", shape: "object" },
   getRestoreRunbook: { method: "GET", path: "/clusters/{clusterId}/restore-runbook", status: 200, wave: "9", action: "restore.runbook.get", shape: "object" },
   getRole: { method: "GET", path: "/roles/{roleId}", status: 200, wave: "3A", action: "role.get", shape: "object" },
+  getRoleLimits: { method: "GET", path: "/targets/{target}/role-limits", status: 200, wave: "M", action: "pg_role.list", shape: "object" },
   getSavedQuery: { method: "GET", path: "/saved-queries/{savedQueryId}", status: 200, wave: "8", action: "saved_query.get", shape: "object" },
   getSchemaFingerprint: { method: "GET", path: "/targets/{target}/schema/fingerprint", status: 200, wave: "4", action: "schema.fingerprint.get", shape: "object" },
   getSchemaObject: { method: "GET", path: "/targets/{target}/schema/objects/{kind}/{qualifiedName}", status: 200, wave: "4", action: "schema.object.get", shape: "object" },

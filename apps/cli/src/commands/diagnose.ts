@@ -971,6 +971,74 @@ export const diagnoseCommands: readonly CommandSpec[] = [
     ],
   }),
   showCommand({
+    path: ['diagnose', 'role-limits'],
+    summary: 'The connection limit and the time limits of each role, what it used, and proposals.',
+    description:
+      'NOW counts every database of the server, MOST SEEN the samples of this database from the last 28 days. A proposal is never applied by itself: plan it with `node postgres role-limits`, or give the SQL to the administrator of a server without a node agent.',
+    group: 'diagnose',
+    args: [TARGET_ARG],
+    flags: [],
+    action: 'pg_role.list',
+    scopes: DIAG,
+    output: 'RoleLimits',
+    title: 'role limits',
+    operation: 'getRoleLimits',
+    params: (i) => ({ target: arg(i, 'target') }),
+    view: (l, now) => [
+      {
+        kind: 'fields',
+        rows: [
+          ['Cluster', l.clusterId],
+          [
+            'Server',
+            `${l.server.connectionsNow} of ${l.server.usableConnections} usable connections (max_connections ${l.server.maxConnections})`,
+          ],
+          ['Samples', `${l.history.samples} since ${l.history.from ?? 'never'}`],
+          samplingRow(l.history.sampling, now),
+        ],
+      },
+      {
+        kind: 'table',
+        columns: [
+          { title: 'ROLE', flexible: true },
+          { title: 'LIMIT', align: 'right' },
+          { title: 'NOW', align: 'right' },
+          { title: 'MOST SEEN', align: 'right' },
+          { title: 'TIME LIMITS', flexible: true },
+          { title: 'VERDICT' },
+        ],
+        rows: l.roles.map((r) => [
+          r.name,
+          r.connectionLimit === -1 ? 'none' : String(r.connectionLimit),
+          String(r.connectionsNow),
+          known(r.peak?.connections ?? null),
+          r.timeouts.map((x) => `${x.name}=${x.value}`).join(' ') || 'none stored',
+          r.verdict,
+        ]),
+        empty: 'No role can log in.',
+      },
+      ...(l.truncated ? [{ kind: 'text' as const, lines: ['More roles can log in.'] }] : []),
+      ...l.roles.flatMap((r) => {
+        const changes = [r.connectionLimitProposal, r.idleTransactionProposal].filter(
+          (c) => c !== null,
+        )
+        return changes.length === 0
+          ? []
+          : [
+              {
+                kind: 'text' as const,
+                lines: [
+                  `Proposal for ${r.name}:`,
+                  ...changes.map((c) => `  ${c.sql}`),
+                  'Way back:',
+                  ...changes.map((c) => `  ${c.rollbackSql}`),
+                ],
+              },
+            ]
+      }),
+    ],
+  }),
+  showCommand({
     path: ['diagnose', 'storage-history'],
     summary: 'Growth of the database and its tables, vacuum runs, and the indexes nobody used.',
     description:
