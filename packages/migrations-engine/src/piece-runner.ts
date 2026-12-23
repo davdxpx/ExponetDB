@@ -148,6 +148,10 @@ export function pieceProgress(
   }
 }
 
+/** Somebody continued a run that had paused itself: the time without a piece counts from there. */
+const idleBefore = (slice: SliceRun, { idleMs }: PaceState): number =>
+  slice.paused === null && idleMs >= PACE.idleLimitMs ? 0 : idleMs
+
 /**
  * A slice that could not even begin (the target does not answer, another session holds the schema
  * lock): nothing ran, so it is tried again later, and the time counts towards the limit.
@@ -158,7 +162,7 @@ export function laterSlice(
 ): Extract<PieceResult, { result: 'continue' }> {
   const before = paceFrom(slice.progress['pace'])
   const waitMs = 30_000
-  const pace = { ...before, holds: [reason], idleMs: before.idleMs + waitMs }
+  const pace = { ...before, holds: [reason], idleMs: idleBefore(slice, before) + waitMs }
   return {
     result: 'continue',
     afterMs: waitMs,
@@ -416,6 +420,8 @@ export async function runPieces(
   let rowsAbout: number | null
   if (host.slice === undefined) {
     if (!(await input.stillHolds())) return refused('OPERATION_CANCELLED', partialNow, null)
+    // From here on a person can pause or stop it, also while it waits for others to end.
+    await host.note({})
     if (input.resume !== undefined && before !== null) {
       at = await begin({ ...before, count: 0 })
     } else {
@@ -427,6 +433,9 @@ export async function runPieces(
           return refused('MIGRATION_LOCK_TIMEOUT', false, { pieces: 'writers' })
         }
         await sleep(250)
+        if ((await host.asked())?.stopRequested != null) {
+          return refused('OPERATION_CANCELLED', false, { pieces: 'stopped' })
+        }
         const now = new Set(await writersOf(reader, table))
         writers = writers.filter((w) => now.has(w))
       }
@@ -451,7 +460,11 @@ export async function runPieces(
     at = before as PieceMark
     rowsAbout = typeof copied?.['estimate'] === 'number' ? copied['estimate'] : await estimate()
   }
-  let pace = host.slice === undefined ? START : paceFrom(host.slice.progress['pace'])
+  let pace = START
+  if (host.slice !== undefined) {
+    const kept = paceFrom(host.slice.progress['pace'])
+    pace = { ...kept, idleMs: idleBefore(host.slice, kept) }
+  }
   const progress = () => pieceProgress(at, rowsAbout, pace)
   await host.note(progress())
   const smallest = smallestPiece(rowsAbout)
