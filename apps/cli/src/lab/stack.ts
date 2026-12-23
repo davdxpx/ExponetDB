@@ -419,6 +419,15 @@ async function migrateStore(env: LabEnv, lab: LabRecord): Promise<string> {
   return installation
 }
 
+/**
+ * A lab holds only disposable data, so backup runs on nonprod clusters and drills into scratch are
+ * switched on; an installation leaves both off until its operator decides (adoption.md §5).
+ */
+const LAB_BACKUP_EXECUTION = [
+  'EXPONETDB_BACKUP_EXECUTION=nonprod',
+  'EXPONETDB_RESTORE_EXECUTION=scratch',
+]
+
 async function writeProcessEnv(env: LabEnv, lab: LabRecord, installationId: string): Promise<void> {
   const credentials = await readSecret(env.paths, 'credentials')
   const keyring = JSON.stringify(JSON.parse(await readSecret(env.paths, 'keyring.json')))
@@ -436,10 +445,15 @@ async function writeProcessEnv(env: LabEnv, lab: LabRecord, installationId: stri
       ...common('exdb_serve'),
       `EXPONETDB_PUBLIC_URL=http://localhost:${lab.port}`,
       'EXPONETDB_OAUTH_CLIENT_REGISTRATION=open',
+      ...LAB_BACKUP_EXECUTION,
       '',
     ].join('\n'),
   )
-  await writeSecret(env.paths, 'worker.env', [...common('exdb_worker'), ''].join('\n'))
+  await writeSecret(
+    env.paths,
+    'worker.env',
+    [...common('exdb_worker'), ...LAB_BACKUP_EXECUTION, ''].join('\n'),
+  )
   // node-pki init reads only the worker login and the keyring (its reader refuses anything else).
   await writeSecret(
     env.paths,
@@ -1007,6 +1021,30 @@ export async function exportLab(
 /** Removes every Docker object of the lab (checked) and, unless kept, its state directory. */
 export async function removeLab(env: LabEnv, lab: LabRecord, keepState: boolean): Promise<void> {
   const all = await ownedAll(env, lab)
+  // Docker keeps a network that a container still uses. Say so before anything is deleted: a
+  // person may have attached one (first-backup.md does).
+  // `ps --all` also names the stopped ones; a network that is gone gives an empty list.
+  const attached = await env.docker.run([
+    'ps',
+    '--all',
+    '--no-trunc',
+    '--filter',
+    `network=${lab.network.id}`,
+    '--format',
+    '{{.ID}} {{.Names}}',
+  ])
+  if (attached.code !== 0) throw dockerFailure('docker ps', attached)
+  const own = new Set([...all.values()].map((c) => c.Id))
+  const others = attached.stdout
+    .split('\n')
+    .map((line) => line.trim().split(' '))
+    .flatMap(([id, name]) => (id && name && !own.has(id) ? [name] : []))
+  if (others.length > 0) {
+    throw new CliError(
+      'lab_foreign',
+      `Other containers use the network of lab ${env.labId}: ${others.join(', ')}. Nothing was removed. For each, either detach it (docker network disconnect ${lab.network.name} <container>) or, if you no longer need it, remove it (docker rm -f <container>).`,
+    )
+  }
   for (const role of [...PROCESS_ROLES, ...DATABASE_ROLES]) {
     const c = all.get(role)
     if (c !== undefined) {
