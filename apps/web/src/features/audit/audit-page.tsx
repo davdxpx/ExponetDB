@@ -19,6 +19,7 @@ import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsAt } from '../../lib/session/holds-at.ts'
 import { holds } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
 import { NoMatch } from '../access/no-match.tsx'
@@ -33,15 +34,20 @@ import { type AuditSearch, auditHref, hasFilters } from './search.ts'
  * `/audit` (information-architecture.md §2.1): the chain verification
  * indicator, the search over `GET /audit-events` with its filters in the
  * address, the details of one event, and the export for owners and admins.
- * Reading needs `audit.read` (or a target binding for that target's events);
+ * Reading needs `audit.read`; somebody who holds it for some databases only
+ * reads the events of those, and the page says so;
  * the export needs `policy.manage`. A failed read is never an empty log.
  */
 export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNode {
   const { client } = useApi()
   const navigate = useNavigate()
   const me = useMe()
-  const canExport = holds(me, 'policy.manage')
-  const chain = useQuery(auditChainQuery(client))
+  const canExport = holdsAt(me, 'policy.manage', {})
+  const canRead = holds(me, 'audit.read')
+  // Some databases only: the server lists their events and checks the chain for nobody but
+  // those who may read all of it.
+  const partly = canRead && !holdsAt(me, 'audit.read', {})
+  const chain = useQuery({ ...auditChainQuery(client), enabled: !partly })
   const events = useInfiniteQuery(auditEventsQuery(client, search))
   const [selected, setSelected] = useState<string | undefined>()
   // Below the width where the details sit beside the table, they are brought into view.
@@ -54,7 +60,6 @@ export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNo
       }
     })
   }
-  const canRead = holds(me, 'audit.read')
   const pages = events.data?.pages
   const readable = toReadable({
     data:
@@ -75,18 +80,26 @@ export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNo
         <PageHeaderMeta>
           <PageHeaderSummary>
             <PageHeaderTitle>{t('audit.title')}</PageHeaderTitle>
-            <PageHeaderDescription>{t('audit.description')}</PageHeaderDescription>
+            <PageHeaderDescription>
+              {t(partly ? 'audit.description.partly' : 'audit.description')}
+            </PageHeaderDescription>
           </PageHeaderSummary>
         </PageHeaderMeta>
       </PageHeader>
       <PageContainer>
         <div className="flex flex-col gap-6 pt-6">
-          <ChainPanel
-            read={toReadable(chain)}
-            error={chain.error}
-            onRecheck={() => void chain.refetch()}
-            busy={chain.isFetching}
-          />
+          {partly ? (
+            <p id="audit-partly" className="m-0 text-sm text-foreground-light">
+              {t('audit.partly')}
+            </p>
+          ) : (
+            <ChainPanel
+              read={toReadable(chain)}
+              error={chain.error}
+              onRecheck={() => void chain.refetch()}
+              busy={chain.isFetching}
+            />
+          )}
           {/* Filters only for someone who can read the events; the refusal below says why
               (UXT-3 round 2 F-15). */}
           {canRead ? <FilterForm key={auditHref(search)} search={search} /> : null}
@@ -104,7 +117,7 @@ export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNo
               !hasFilters(search) && value.items.length === 0 && value.nextCursor === null
             }
             emptyTitle={t('audit.events.empty.title')}
-            emptyDescription={t('audit.events.empty.body')}
+            emptyDescription={t(partly ? 'audit.events.empty.partly' : 'audit.events.empty.body')}
             onRetry={() => void events.refetch()}
             busy={events.isFetching && !events.isFetchingNextPage}
           >
@@ -135,7 +148,9 @@ export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNo
                     <p className="text-sm text-foreground-light">
                       {value.nextCursor === null
                         ? t('audit.events.all', { count: value.items.length })
-                        : t('audit.events.some', { count: value.items.length })}
+                        : t(partly ? 'audit.events.someSoFar' : 'audit.events.some', {
+                            count: value.items.length,
+                          })}
                     </p>
                     {value.nextCursor === null ? null : (
                       <div>

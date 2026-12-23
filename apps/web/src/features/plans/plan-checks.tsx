@@ -292,7 +292,8 @@ function approvalsCheck(
 
 function evidenceCheck(plan: PlanSource, production: boolean): PlanCheck | undefined {
   // The staging evidence is a condition of production migrations only (C-15).
-  const evidence = production ? evidenceOf(plan) : undefined
+  // Giving a stopped migration up runs nothing of it, so there is nothing to prove on staging.
+  const evidence = production && plan.kind !== 'migration.give_up' ? evidenceOf(plan) : undefined
   if (evidence === undefined) return undefined
   const children =
     evidence.breakGlass === null &&

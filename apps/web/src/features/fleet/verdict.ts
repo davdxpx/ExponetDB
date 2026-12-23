@@ -456,6 +456,15 @@ function exponetdb(health: VerdictReads['controlPlane']): Check {
       count: 1,
     })),
   ]
+  // Not a fault of a part, but nobody answers for what these accounts do.
+  const leftBehind = health.value.accountsLeftBehind
+  if (leftBehind === undefined) {
+    lines.push({ level: 'unknown', text: t('verdict.exponetdb.accountsUnknown'), href, count: 1 })
+  } else {
+    lines.push(
+      ...counted('attention', 'verdict.exponetdb.accountsLeftBehind', leftBehind, '/access/review'),
+    )
+  }
   // The server's own overall word is never better than what the page says.
   if (state !== 'operational' && lines.every((line) => line.level === 'unknown')) {
     lines.push({

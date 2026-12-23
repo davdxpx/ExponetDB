@@ -201,6 +201,46 @@ function titleOf(kind: string): string {
   return isActionId(kind) ? actionDefinition(kind).title : 'A change'
 }
 
+/** What ends, what stays and what is dropped when a stopped migration is given up. */
+function giveUpSummary(
+  content: JsonObject,
+  subject: JsonObject,
+  fact: (name: string, label: string, value: string, untrusted?: boolean) => Fact,
+): Summary {
+  const item = isJsonArray(content['migrations']) ? content['migrations'][0] : undefined
+  const migration = isJsonObject(item)
+    ? (text(item['name']) ?? text(item['migrationId']))
+    : undefined
+  const giveUp = isJsonObject(content['giveUp']) ? content['giveUp'] : {}
+  const cleanup = isJsonObject(giveUp['cleanup']) ? giveUp['cleanup'] : undefined
+  const stopped = isJsonObject(giveUp['stopped']) ? giveUp['stopped'] : undefined
+  const kept = isJsonObject(stopped?.['invalidIndex']) ? stopped['invalidIndex'] : undefined
+  const finished = giveUp['finishedCount']
+  const index =
+    cleanup === undefined ? undefined : `${text(cleanup['schema'])}.${text(cleanup['name'])}`
+  return {
+    sentence: `Give up the stopped migration {migration} on {target}: it stays not applied, and what finished ({finished} statements) stays${index === undefined ? '' : '; the invalid index {index} is dropped'}.`,
+    facts: [
+      fact('migration', 'Migration', migration ?? 'not named'),
+      fact('target', 'Target', text(subject['targetPath']) ?? 'not named'),
+      fact('finished', 'Finished statements that stay', String(finished ?? 'unknown'), false),
+      ...(index === undefined ? [] : [fact('index', 'Index to drop', index)]),
+      ...(kept === undefined
+        ? []
+        : [
+            fact(
+              'kept',
+              'Invalid index that stays',
+              `${text(kept['schema'])}.${text(kept['name'])}`,
+            ),
+          ]),
+      ...(stopped?.['nothingElseLeft'] === false
+        ? [fact('unproven', 'Not provable', 'whether the stopped statement left something', false)]
+        : []),
+    ],
+  }
+}
+
 /** The plan's change in one sentence with placeholders and its key facts. */
 export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summary> {
   const content = isJsonObject(plan.body['content']) ? plan.body['content'] : {}
@@ -292,6 +332,7 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
       }
     }
   }
+  if (plan.kind === 'migration.give_up') return giveUpSummary(content, subject, fact)
   if (plan.kind.startsWith('migration.')) {
     // The migrations a plan runs (maturation round 2, UXT-5 N3): by name, so two waiting
     // production changes differ on the queue without opening them. Names are bundle data.
@@ -319,7 +360,7 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
   }
   // Every other kind: the catalog's title, its subject and the content's own members.
   const label = await subjectLabel(q, plan)
-  const facts = await genericFacts(q, content)
+  const facts = [...eventTriggerFacts(plan), ...(await genericFacts(q, content))]
   return {
     sentence:
       label.kind === 'installation'
@@ -332,6 +373,26 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
       ...facts,
     ].slice(0, MAX_FACTS),
   }
+}
+
+/**
+ * An extension change runs without the database's event triggers: whoever decides sees which,
+ * because one that sets up new objects (grants, row security) has to be made up for by hand.
+ */
+function eventTriggerFacts(plan: PlanRecord): Fact[] {
+  const analysis = plan.body['analysis']
+  const unrun = isJsonObject(analysis) ? analysis['eventTriggersNotRun'] : undefined
+  const names = isJsonArray(unrun) ? unrun.filter((n): n is string => typeof n === 'string') : []
+  if (names.length === 0) return []
+  const more = names.length > 5 ? ` and ${names.length - 5} more` : ''
+  return [
+    {
+      name: 'eventTriggers',
+      label: 'Event triggers that do not run',
+      value: cut(`${names.slice(0, 5).join(', ')}${more}`),
+      data: true,
+    },
+  ]
 }
 
 const SUBJECT_LABELS: Readonly<Record<Subject['kind'], string>> = {

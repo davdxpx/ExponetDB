@@ -77,6 +77,9 @@ export const fleetAnswerMessages = {
   'verdict.findings.warning': '{count, plural, one {# warning is} other {# warnings are}} open.',
   'verdict.exponetdb.ok': 'Every part works.',
   'verdict.exponetdb.part': '{part}: {reason}',
+  'verdict.exponetdb.accountsLeftBehind': 'Service accounts somebody left behind: {count}',
+  'verdict.exponetdb.accountsUnknown':
+    'Whether somebody left service accounts behind was not reported.',
   'verdict.exponetdb.down': 'It is down.',
   'verdict.exponetdb.degraded': 'It works with limits.',
   'verdict.exponetdb.unobserved': 'It was not measured.',

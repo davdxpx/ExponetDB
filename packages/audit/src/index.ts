@@ -30,6 +30,7 @@ export {
   type ExportedCheckpoint,
   type ExportRun,
   exportPendingCheckpoints,
+  inAcceptedGap,
 } from './checkpoints.ts'
 export { checkpointBytes, checkpointKey } from './export/document.ts'
 export { CheckpointExportError } from './export/error.ts'
@@ -64,6 +65,15 @@ export {
   pruneAuditPartitions,
   readAuditRetention,
 } from './retention.ts'
+export {
+  type FoundBreak,
+  firstCheckpointMismatch,
+  recordBreak,
+  type StandingBreak,
+  settleChainBreaks,
+  settleCopiesBreaks,
+  standingBreaks,
+} from './standing.ts'
 export {
   type BoundedVerification,
   CHAIN_VERIFY_LIMIT,

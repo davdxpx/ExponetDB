@@ -145,6 +145,55 @@ describe('PlanAnalysisBlock', () => {
     expect(section.querySelector('code')?.textContent).toBe(MIGRATION.checksum)
   })
 
+  it('shows the work on existing rows, who waits, and the measured time', async () => {
+    renderPlan(
+      <PlanAnalysisBlock
+        overall={null}
+        migrations={[
+          {
+            ...MIGRATION,
+            rowWork: {
+              items: [
+                {
+                  statement: 1,
+                  relation: `public.orders${ZWSP}`,
+                  work: 'rewrite',
+                  bytes: 1_610_612_736,
+                  rows: 1_200_000,
+                  extraBytes: 2_147_483_648,
+                  blocks: 'everything',
+                },
+                {
+                  statement: 2,
+                  relation: 'public.items',
+                  work: 'index',
+                  bytes: null,
+                  rows: null,
+                  extraBytes: null,
+                  blocks: 'writes',
+                },
+              ],
+              more: 3,
+            },
+            evidenceRun: { appliedAt: '2026-12-22T10:00:00.000Z', durationMs: 3240, bytes: 1024 },
+          },
+        ]}
+      />,
+    )
+    const [first, second] = [...document.querySelectorAll('[data-row-work]')]
+    expect(first).toHaveTextContent(
+      'Statement 1 rewrites all of public.orders⟨U+200B⟩ hidden character U+200B, zero width space 1.5 GiB, about 1,200,000 rows; needs about 2.0 GiB more space until COMMIT (estimate); reads and writes of the table wait meanwhile',
+    )
+    expect(second).toHaveTextContent(
+      'Size not known; the size of the new index is not known; writes to the table wait meanwhile, reads go on',
+    )
+    const section = document.querySelector('section[data-migration]') as HTMLElement
+    expect(section).toHaveTextContent('and 3 more')
+    expect(section).toHaveTextContent('3.2 s (its tables there: 1.0 KiB today)')
+    expect(section).not.toHaveTextContent('Table rewrites (estimate)')
+    expect(await axeViolations()).toEqual([])
+  })
+
   it('says "not known" for every value the analysis does not have', async () => {
     renderPlan(
       <PlanAnalysisBlock

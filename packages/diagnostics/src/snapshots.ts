@@ -233,6 +233,21 @@ export async function getSnapshot(
   return row === undefined ? undefined : snapshotFrom(row)
 }
 
+/** Whether a snapshot of the target's current generation shows this schema. */
+export async function hasSnapshot(
+  q: Queryable,
+  target: Pick<TargetRecord, 'targetId' | 'generation'>,
+  fingerprint: string,
+): Promise<boolean> {
+  const { rows } = await q.query(
+    'observation.snapshots.has',
+    `SELECT EXISTS (SELECT FROM observation.schema_snapshots s
+       WHERE s.target_id = $1 AND s.generation = $2 AND s.fingerprint = $3) AS found`,
+    [target.targetId, target.generation, fingerprint],
+  )
+  return rows[0]?.bool('found') ?? false
+}
+
 /** The newest snapshot of a target's current generation, optionally no older than `maxAgeMs`. */
 export async function latestSnapshot(
   q: Queryable,

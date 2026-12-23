@@ -919,10 +919,12 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M96G9ST4PVC4CPVXT2PFJSH8',
         // Maturation round 2, UXT-5 N2 (2026-12-06): a rejection keeps its reason.
         '01M969TV2ZSQF76DTK1NA6PF2X',
+        // A service account is given to another responsible person (identity.md §5).
+        '01MAHH14GFKN25CZVQTGTQ7Q20',
         // The history of activity and growth.
-        '01MAGQGQJSWR2F9KKC4CTSXXH2',
+        '01MAJ5FAQJM8GBDVYMZYF86400',
         // The daily aggregates of statements leave after their retention.
-        '01MAH97Q0TYRRB0WDXVN3MH714',
+        '01MAJ5H5AJDVJ7SKDFHSZ7TD8E',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

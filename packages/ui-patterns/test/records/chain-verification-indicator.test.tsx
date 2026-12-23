@@ -53,6 +53,20 @@ describe('ChainVerificationIndicator', () => {
     expect(alert.querySelector('svg[data-status="destructive"]')).not.toBeNull()
   })
 
+  it('announces a break whose sequence is not kept, with when it was last confirmed', () => {
+    render(
+      <ChainVerificationIndicator
+        verification={ready({ status: 'broken', checkedAt: '2026-10-13T14:03:00Z' })}
+        now={NOW}
+      />,
+    )
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('An earlier check found a break in the audit log or its copies')
+    expect(alert).toHaveTextContent(', last confirmed 4 min ago')
+    expect(alert).not.toHaveTextContent('sequence')
+  })
+
   it('says a broken chain without a check time', () => {
     render(
       <ChainVerificationIndicator
