@@ -197,11 +197,12 @@ const UNVERIFIED = `l.reverted_at IS NULL AND NOT EXISTS (
  * a node to a cluster: of these two kinds any counts.
  */
 const SCHEMA_OPERATIONS = `
-  SELECT o.operation_id, t.started, t.done, t.ended
+  SELECT o.operation_id, t.started, t.worked, t.done, t.ended
     FROM operations.plans p
     JOIN operations.operations o ON o.plan_id = p.plan_id
     JOIN LATERAL (
-      SELECT min(e.at) FILTER (WHERE e.to_state = 'running') AS started, max(e.at) AS ended,
+      SELECT min(e.at) FILTER (WHERE e.to_state = 'running') AS started,
+             min(e.at) FILTER (WHERE e.from_state = 'running') AS worked, max(e.at) AS ended,
              o.state IN ('succeeded', 'verification_failed', 'failed', 'canceled') AS done
         FROM operations.operation_events e WHERE e.operation_id = o.operation_id) t ON true
    WHERE t.started IS NOT NULL
@@ -246,9 +247,10 @@ async function causeOf(
 ): Promise<Pick<ChangeOrigin, 'cause' | 'operationId'>> {
   const { rows } = await q.query(
     'observation.origin.operations',
-    // One that ended before the first schema was stored last did not lead away from it for good.
+    // One that had done its work before the first schema was stored last did not lead away from it
+    // for good. A later attempt to verify it again adds events, so the first end counts.
     `SELECT o.operation_id,
-            COALESCE(o.done AND o.ended >= $7::timestamptz AND m.before = $5 AND m.after = $6 AND m.unverified, false) AS explains
+            COALESCE(o.done AND o.worked >= $7::timestamptz AND m.before = $5 AND m.after = $6 AND m.unverified, false) AS explains
        FROM (${SCHEMA_OPERATIONS}) o
        LEFT JOIN LATERAL (
          SELECT (array_agg(l.fingerprint_before ORDER BY l.applied_seq))[1] AS before,

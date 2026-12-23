@@ -429,6 +429,8 @@ not as that one left it any more, or none of its migrations is unverified.
 - Left by an **operation**: only that one ran, its ledger rows lead from the one
   schema to the other, a migration of it did not pass its verification, and the
   object is still as it left it.
+  A table and its columns are objects of their own here: a table made again by
+  hand with other columns can keep the operation, while its columns do not.
   `explainedByOperationId` names it. Verify it again, roll it back, or accept it.
 - **Unclear**: anything else, for example an operation that has not ended, that
   ended within two minutes before (a snapshot is stored a little after its
