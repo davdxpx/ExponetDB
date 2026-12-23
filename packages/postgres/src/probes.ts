@@ -160,6 +160,27 @@ export interface ActivitySummary {
 }
 
 /**
+ * The common table expressions `marked` and `notes` over sessions `a`: which conditions a session
+ * meets, and its rank among the sessions that meet the same ones. PostgreSQL reports no wait event
+ * while a session does not wait, and a comparison with it is NULL. A partition would keep NULL
+ * apart from false and list up to 50 sessions of each, so every flag ends in `IS TRUE`. Exported
+ * for tests, which hand it sessions no server can be made to show at a given moment.
+ */
+export const ACTIVITY_NOTES = sql`marked AS (
+  SELECT a.*,
+         ${stalledSession(sql`a`)} IS TRUE AS is_stalled,
+         (a.state IN ('idle in transaction', 'idle in transaction (aborted)') AND a.state_age >= 10) IS TRUE AS is_idle_tx,
+         (a.state = 'active' AND a.wait_event IS DISTINCT FROM 'ClientRead' AND a.query_age >= 30) IS TRUE AS is_long,
+         (a.wait_event_type = 'Lock' AND a.state_age >= 10) IS TRUE AS is_lock_wait
+    FROM a
+), notes AS (
+  SELECT m.*, row_number() OVER (PARTITION BY m.is_stalled, m.is_idle_tx, m.is_long, m.is_lock_wait
+                                 ORDER BY m.query_start NULLS LAST, m.pid) AS rank
+    FROM marked m
+   WHERE m.is_stalled OR m.is_idle_tx OR m.is_long OR m.is_lock_wait
+)`
+
+/**
  * One parameter-free read of `pg_stat_activity` (client backends only),
  * `pg_stat_ssl` and `pg_database` (the observer has `pg_monitor`). The
  * rules here are the condition rules of health.md §3; "stalled" is the
@@ -175,19 +196,7 @@ const ACTIVITY = sql`WITH a AS (
          (SELECT l.ssl FROM pg_catalog.pg_stat_ssl l WHERE l.pid = s.pid) AS ssl
     FROM pg_catalog.pg_stat_activity s
    WHERE s.backend_type = 'client backend' AND s.pid <> pg_catalog.pg_backend_pid()
-), marked AS (
-  SELECT a.*,
-         ${stalledSession(sql`a`)} AS is_stalled,
-         (a.state IN ('idle in transaction', 'idle in transaction (aborted)') AND a.state_age >= 10) AS is_idle_tx,
-         (a.state = 'active' AND a.wait_event IS DISTINCT FROM 'ClientRead' AND a.query_age >= 30) AS is_long,
-         (a.wait_event_type = 'Lock' AND a.state_age >= 10) AS is_lock_wait
-    FROM a
-), notes AS (
-  SELECT m.*, row_number() OVER (PARTITION BY m.is_stalled, m.is_idle_tx, m.is_long, m.is_lock_wait
-                                 ORDER BY m.query_start NULLS LAST, m.pid) AS rank
-    FROM marked m
-   WHERE m.is_stalled OR m.is_idle_tx OR m.is_long OR m.is_lock_wait
-)
+), ${ACTIVITY_NOTES}
 SELECT
   (SELECT count(*) FROM a) AS client_backends,
   (SELECT count(*) FROM a WHERE a.state = 'active') AS active,

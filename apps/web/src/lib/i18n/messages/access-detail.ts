@@ -10,7 +10,7 @@ export const accessDetailMessages = {
   'access.service.page.title': 'Service account',
   'access.service.page.what': 'Service account',
   'access.service.page.description':
-    'A service account acts as itself with a client, a machine grant or API keys. It can never hold more than the person responsible for it.',
+    'A service account acts as itself with a client, a machine grant or API keys. One person is responsible for it. It keeps its own roles when that person’s roles change.',
 
   // ----- the service accounts list -----
   'access.services.column.name': 'Name',
@@ -22,6 +22,63 @@ export const accessDetailMessages = {
   'access.services.sheet.title': 'New service account',
   'access.services.sheet.description':
     'It starts active with no role and no credential. You are the person responsible for it.',
+
+  'access.service.responsible.gone':
+    'This person is no longer active, and the account still works. Name another person or disable the account.',
+  'access.service.undecided':
+    'These people are no longer active, but a key or grant they set up still works here. Decide about it on their page.',
+  'access.service.enable.nobody':
+    'The person responsible for this account is no longer active. Change the responsible person first. Nothing was changed.',
+  'access.service.responsible.change': 'Change responsible person',
+  'access.service.responsible.change.body':
+    'Another active person answers for this account. They must hold every permission of its roles in the same place. Its roles, keys and grants stay as they are.',
+  'access.service.responsible.change.action': 'Change person',
+  'access.service.responsible.choose': 'Choose the new responsible person.',
+  'access.service.responsible.notActive':
+    'The chosen person is not active. Choose somebody else. Nothing was changed.',
+  'access.service.responsible.samePerson':
+    'The chosen person is the one who gives the account up. Choose somebody else. Nothing was changed.',
+  'access.service.responsible.missingPermissions':
+    'The chosen person does not hold everything the account may do. Missing: {permissions}. Nothing was changed.',
+  'access.service.responsible.changed': 'The responsible person was changed.',
+
+  // ----- what a person leaves behind -----
+  'people.answersFor': 'Responsible for these service accounts',
+  'people.leaving.loading': 'Reading what this person is responsible for…',
+  'people.leaving.failed':
+    'What this person is responsible for could not be read: {reason} You can still end everything in one step.',
+  'people.leaving.intro':
+    'Service accounts and keys go on working without this person. Decide about each one.',
+  'people.leaving.all': 'Stolen account: end everything at once',
+  'people.leaving.all.body':
+    'Ends every service account this person is responsible for and every API key, client key and grant they set up. Whatever uses them stops at once.',
+  'people.leaving.accounts': 'Service accounts they are responsible for',
+  'people.leaving.credentials': 'Keys and grants they set up. They may have a copy of the secret.',
+  'people.leaving.choose': 'Choose…',
+  'people.leaving.account.uses': 'Active API keys: {keys}. Active grants: {grants}.',
+  'people.leaving.account.end': 'End the account with its keys and grants',
+  'people.leaving.account.give': 'Give it to {name}',
+  'people.leaving.key': 'API key {name}',
+  'people.leaving.grant': 'Machine grant',
+  'people.leaving.clientKeys': 'Public keys of the client',
+  'people.leaving.credential.of': 'Of the service account {account}.',
+  'people.leaving.credential.end': 'End it',
+  'people.leaving.credential.keep': 'Keep it (recorded in the audit)',
+  'people.leaving.missing': 'Decide about everything in the list first. Still open: {count}.',
+  'people.leaving.erase.disableFirst':
+    'This person is responsible for service accounts or set up keys that still work. Disable the person first and decide about each one there; then plan the erasure.',
+  'people.leaving.erase.decideFirst':
+    'This person left service accounts or keys behind that still work. Decide about each one under “Decide what they left behind”; then plan the erasure.',
+  'people.leaving.unread': 'What this person is responsible for could not be read: {reason}',
+  'people.leaving.people.failed':
+    'The people an account can be given to could not be read: {reason}',
+  'people.leaving.people.loading': 'Reading the people an account can be given to…',
+  'people.leaving.people.cut': 'There are too many people to list: some are missing here.',
+  'people.leaving.decide': 'Decide what they left behind',
+  'people.leaving.decide.body':
+    'This person can no longer sign in, but service accounts or keys they left behind still work.',
+  'people.leaving.decide.action': 'Save decisions',
+  'people.leaving.decide.done': 'What this person left behind is decided.',
 
   // ----- the person page -----
   'people.page.title': 'Person',

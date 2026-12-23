@@ -23,7 +23,7 @@ import {
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
-import { type ChangeEvent, type ReactNode, useId, useState } from 'react'
+import { type ChangeEvent, Fragment, type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { pagerText } from '../../lib/ui/pager-text.ts'
@@ -53,6 +53,7 @@ import {
 } from './history-model.ts'
 import { EvidenceNote, PlanBundlesAction } from './plan-bundles.tsx'
 import {
+  GiveUpAction,
   LedgerRowActions,
   ReconcileAction,
   ResumeAction,
@@ -225,7 +226,10 @@ function LedgerBody({
           actions={
             <div className="flex flex-wrap gap-3">
               {status.incompleteNontransactional.map((id) => (
-                <ResumeAction key={id} migrationId={id} targetPath={context.path} />
+                <Fragment key={id}>
+                  <ResumeAction migrationId={id} targetPath={context.path} />
+                  <GiveUpAction migrationId={id} targetPath={context.path} />
+                </Fragment>
               ))}
             </div>
           }
@@ -755,6 +759,13 @@ function PendingBlock({
                           label={t('migrations.ledger.column.migration')}
                         />
                       </div>
+                      {bundle.givenUp === undefined ? null : (
+                        <p className="m-0 text-xs text-foreground-light" data-given-up="">
+                          {t('migrations.pending.givenUp')}{' '}
+                          <ObservedTime observedAt={bundle.givenUp.at} withDate />.{' '}
+                          {t('migrations.pending.givenUpNext')}
+                        </p>
+                      )}
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       <UntrustedName

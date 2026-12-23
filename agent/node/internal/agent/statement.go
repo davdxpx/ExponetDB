@@ -25,7 +25,7 @@ import (
 // A job is therefore never terminal without its statement, a statement is
 // never removed before its delivery is journaled, and the bytes the buffer
 // holds are the only ones ever sent for the job. A crash or a failed write
-// stops the sequence where it is; the next start (recover) continues it from
+// stops the sequence where it is; mend or the next start (recover) continues it from
 // what is on disk and never signs a second statement for a job that has one.
 
 // interruptedExcerpt is the excerpt of the statement of a job a crash or a
@@ -54,9 +54,10 @@ const (
 // commit makes data the job's one statement: it stores it durably (never over
 // an existing one), journals its digest (stated) and only then the terminal
 // record that close writes. A failed step stops there, is logged and noted,
-// and leaves the job open: the next start settles it from what was written.
+// and leaves the job open: mend or the next start settles it from what was written.
 func (a *Agent) commit(capability, jobID string, data []byte, outcome string, close func() error) committed {
 	if err := a.buffer.Put(jobID, data); err != nil {
+		a.leaveUnsettled(err)
 		a.log.Error("job statement not stored; the job stays open", "jobId", jobID, "error", err.Error())
 		a.note(fmt.Errorf("statement of %s not stored: %v", jobID, err))
 		if a.buffer.Holds(jobID) {
@@ -78,6 +79,7 @@ func (a *Agent) commit(capability, jobID string, data []byte, outcome string, cl
 // stateAndClose journals a stored statement, then the job's terminal record.
 func (a *Agent) stateAndClose(capability, jobID, digest, outcome string, close func() error) bool {
 	if err := a.journal.Stated(jobID, digest, outcome); err != nil {
+		a.leaveUnsettled(err)
 		a.log.Error("job statement stored but not journaled; the job stays open", "jobId", jobID, "error", err.Error())
 		a.note(fmt.Errorf("statement of %s stored, not journaled: %v", jobID, err))
 		return false
@@ -89,6 +91,7 @@ func (a *Agent) stateAndClose(capability, jobID, digest, outcome string, close f
 // closeStated writes the terminal record of a job whose statement is stated.
 func (a *Agent) closeStated(capability, jobID string, close func() error) bool {
 	if err := close(); err != nil {
+		a.leaveUnsettled(err)
 		a.log.Error("job statement journaled, job not closed", "jobId", jobID, "error", err.Error())
 		a.note(fmt.Errorf("job %s stated, not closed: %v", jobID, err))
 		return false
@@ -209,6 +212,14 @@ func bareRejection(jobID string, data []byte) bool {
 // stated statement that is gone is reported, never signed again. The caller
 // holds the state directory lock.
 func (a *Agent) recover() {
+	// A statement whose write failed at its last step is in place, perhaps
+	// not on the disk: it is made durable before the journal names it.
+	if err := a.buffer.Sync(); err != nil {
+		a.log.Error("the result buffer cannot be made durable; open jobs wait", "error", err.Error())
+		a.note(err)
+		a.leaveUnsettled(err)
+		return
+	}
 	for _, p := range a.journal.Unsettled() {
 		if err := a.settle(p); err != nil {
 			if errors.Is(err, errIntegrity) {
@@ -219,7 +230,7 @@ func (a *Agent) recover() {
 			a.note(err)
 		}
 		if a.journal.Err() != nil {
-			return // the journal cannot be written: the rest waits for the next start
+			return // the journal cannot be written: the rest waits for mend or the next start
 		}
 	}
 	a.adoptOrphans()
@@ -266,6 +277,7 @@ func (a *Agent) settle(p journal.Position) error {
 
 func (a *Agent) parked(jobID string) error {
 	if err := a.journal.Parked(jobID); err != nil {
+		a.leaveUnsettled(err)
 		return fmt.Errorf("statement of %s parked, not journaled: %v", jobID, err)
 	}
 	return nil
@@ -445,10 +457,11 @@ func (a *Agent) deliver(ctx context.Context, jobID string) {
 			return
 		case send:
 			if err := a.journal.Delivered(jobID); err != nil {
-				// Kept: the next start sends the same bytes again and the
+				// Kept: mend or the next start sends the same bytes again and the
 				// gateway answers duplicate.
 				a.note(fmt.Errorf("delivery of %s acknowledged, not journaled: %v", jobID, err))
 				a.markAcked(jobID)
+				a.leaveUnsettled(err)
 				return
 			}
 			a.boundary(p.Capability, "delivered")
@@ -459,12 +472,14 @@ func (a *Agent) deliver(ctx context.Context, jobID string) {
 	case err == nil, errors.As(err, &pe) && !pe.Retryable, errors.Is(err, transport.ErrRequestInvalid):
 		a.log.Error("completion refused by the gateway; parked for the local operator", "jobId", jobID)
 		if err := a.buffer.Park(jobID); err != nil {
+			a.leaveUnsettled(err)
 			a.note(err)
 			return
 		}
 		if mode == send {
 			if err := a.journal.Parked(jobID); err != nil {
-				// The next start journals it from the parked statement.
+				// mend or the next start journals it from the parked statement.
+				a.leaveUnsettled(err)
 				a.note(fmt.Errorf("statement of %s parked, not journaled: %v", jobID, err))
 			}
 		}

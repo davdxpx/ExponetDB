@@ -147,7 +147,8 @@ Roles (`/access/roles`, the catalog and who holds each role where),
 `GET /access-review`: the live bindings that reach production, who, role,
 where, granted by, since, until, covered production targets, flags with
 "No end" first, last use shown as "Not recorded"; a switch lists every live
-binding; the audit event details show an "Access change" row with who got
+binding; above them, only while there are any, the service accounts
+somebody left behind, each with a link to decide; the audit event details show an "Access change" row with who got
 which role where, until when, which key, label and scopes, and that the
 worker executed it for the actor (F-3); the policies page shows an
 "Approvals" section with who may approve, self-approval, the changes that
@@ -164,7 +165,8 @@ completion, 2026-10-20) the page names the mode this installation runs from
 says so instead of claiming a mode. **Audit** (`/audit`): the
 chain indicator over `GET /audit-events/chain` (verified through sequence N
 at time T, broken with sequence and reason, "not verified yet" with the
-reason, a failed read never shown as intact), the search with its filters as
+reason, a failed read never shown as intact; somebody who may read the audit
+of some databases only sees one sentence in its place that says so), the search with its filters as
 validated URL parameters, event details with links to plan, operation and
 migrations ledger only through the return-path allowlist, and the NDJSON
 export for `policy.manage` (re-authentication, a `Blob` download, the next
@@ -263,6 +265,12 @@ signed-in session, so a first visit is not told that a session ended. When
 production target with a compact mark, named for a reader, instead of the full
 chip (REV-WEB1 R2-4).
 
+**[OBSERVED]** An open page belongs to the person it was opened for. When
+somebody else signs in in the same browser (another tab), it notices with its
+next request or when it comes back into view or gets the focus, sends nothing more, disappears
+and opens the start page for the person who is signed in
+([ADR-0032](../01-architecture/adr/0032-web-app-browser-transport.md) item 4).
+
 **[DECIDED]** (owner, 2026-10-21) The account pages are laid out as Studio's:
 the pages are listed in the account's column (§2), not as tabs on the page;
 each section is a title above a card, each setting a row of the card with its
@@ -281,6 +289,7 @@ immutable, so URLs are stable; ids are used for API calls).
 | Section | Route suffix | Content |
 |---|---|---|
 | **Overview** | `` | health in incident order (path, answers, stuck; [`../10-observability/health.md`](../10-observability/health.md)), version, size, placement, migration head vs other environments, recent operations, open findings |
+| **Data** | `/data` | the rows of a table or materialized view, read-only: the list of tables, the first 100 rows of the chosen one, filters, sort, cancel (§2.4 "Data") |
 | **Schema** | `/schema/...` | schemas, tables, views, materialized views, functions, triggers, types, sequences, extensions, indexes, policies, privileges, visualizer; fingerprint and drift status |
 | **Migrations** | `/migrations` | ledger (applied, verified, by whom, checksum), pending bundles, plans, evidence from the evidence environment, drift findings, legacy import status |
 | **SQL** | `/sql` | read-only query workspace and migration drafting (§4) |
@@ -293,7 +302,7 @@ immutable, so URLs are stable; ids are used for API calls).
 | **Activity** | `/activity` | audit and operations filtered to this target |
 
 **[DECIDED]** (owner, 2026-10-21) The target's rail groups its sections as
-Studio groups a project's: the work on the data (Overview, Schema, SQL), the
+Studio groups a project's: the work on the data (Overview, Data, Schema, SQL), the
 changes (Migrations, Compare, Drift), the running database (Connections,
 Locks, Performance, Activity, Findings, Advisors) and the target's settings
 (Backups, Configuration). The tabs above the target's pages are gone; the rail
@@ -382,7 +391,8 @@ else on this page still holds.
   placeholders; ExponetDB never holds application passwords.
 - **Schema.** Object lists by kind without a filter (an optional name filter,
   "N of total", a partial snapshot named), policies grouped by table; a
-  read-only row browser for tables, views and materialized views
+  read-only row browser for tables and materialized views (not for plain
+  views: the server refuses to read them, [`sql-execution-security.md` §2.1](../03-database-model/sql-execution-security.md))
   ([OD-42](../00-product/open-decisions.md#od-42-how-the-read-only-table-browser-reads-rows)):
   one `SELECT` per press through `POST /targets/{id}/queries` (admitted,
   masked, capped and audited by the server), identifiers from the schema read
@@ -394,11 +404,35 @@ else on this page still holds.
   because its value is often a value of a row and an address stays in the
   browser's history and in copied links: filters live in the page only, an
   older link loses its `filter` on opening, and "Open in SQL editor" hands
-  its text (with the filter values as literals) over in memory; copy name and link; key tokens and a foreign-key jump; "Query
+  its text (with the filter values as literals) over in memory, where it becomes a tab like any other; copy name and link; key tokens and a foreign-key jump; "Query
   this table", "Open definition in SQL editor" and "Draft a change" (opened,
   never run); a searchable schema selector; the visualizer finds a table with
   its neighbors and downloads an SVG built from the read (no
   `foreignObject`, remote font, script or style) or copies Markdown.
+- **Data.** **[DECIDED]** (2026-12-23) The rows of a table have a page of
+  their own beside Schema, because looking at rows is a task and not a detail
+  of a structure. It is the row browser of the schema pages with the same
+  statement, gate, limits and audit event (`data.read`); there is no second
+  read path. Choosing a table in the list is a press and reads its first page;
+  a link, a reload and the back button are none and read nothing. "Filter by
+  this value" makes a filter of the active cell (not of a masked, cut, JSON,
+  array or binary one; NULL becomes "is null"). A running read can be
+  canceled on the database; a cancel that is pressed before the read has
+  reached the server is held until it has, and a read that a new filter or sort replaces is
+  canceled by itself, as is one that is left behind for another table or page.
+  A person with `audit.read` gets a link to the reads of
+  this database in the audit. A schema change shows in the list after at most
+  30 seconds (the reuse of a schema read).
+- **What a read costs.** **[DECIDED]** (2026-12-23) "What does this read
+  cost?" on the row browser sends the same statement with the same values to
+  `/explain` (a plain `EXPLAIN`, never `ANALYZE`, so no row is read; an audited
+  `data.read` like the others) and says the plan in words: how each table is
+  read, whether the rows are sorted, about how many match, and whether the read
+  is light, noticeable (total cost from 1,000) or heavy (from 100,000). It is
+  called an estimate and never a time. When the read is not light, walks
+  through the table and no index starts with a filtered column, it names that
+  column. The Explain result of the SQL page opens with the same words
+  (`apps/web/src/features/sql/plan-words.ts`).
 - **Migrations and changes.** "Plan on <environment>" plans bundles that are
   already in the bundle store by their ids on another environment (the
   promotion of a migration verified on staging), after showing each bundle's
@@ -450,6 +484,8 @@ else on this page still holds.
     48 hours, one that waited to start or was checked for over half an hour, a backup no restore has proven, a degraded part, and a
     suspended database (the system suspends one by itself when its identity does
     not match). A running change and an info finding are not.
+  - A service account somebody left behind is "worth a look" too: it, or a key
+    of a person who left, goes on working and nobody decided about it.
   - The server counts the changes (`GET /fleet`,
     [`health.md` §10](../10-observability/health.md#10-fleet-overview-and-findings-across-targets)):
     one that a recovery closed is not counted, nor are the regular backup list
@@ -603,7 +639,8 @@ else on this page still holds.
   State kept in browser storage beyond the page is also keyed by the signed-in
   person: the SQL tabs live under `exdb.sql.tabs.<identityId>.<targetId>`, and
   sign-out or an ended session removes every `exdb.sql.tabs.*` key, so unsent
-  SQL text never waits for the next person on the same browser.
+  SQL text never waits for the next person on the same browser. A sign-out the
+  server did not confirm removes the keys of its own person only.
 - Route metadata declares requirements (`requires: ['target.reachable']`,
   `requires: ['capability:backup.list']`); the shell renders a named state
   (unreachable, suspended, node offline, not supported on this version) instead
@@ -670,6 +707,51 @@ yet"; a permission the person lacks; target unreachable or "cannot tell"; node
 offline, absent or "cannot tell". Target, health and environments are read
 every 30 seconds; the target outlet is keyed by the target id.
 
+### 3.1 Search over everything
+
+**[OBSERVED]** (`apps/web/src/features/search/`) `Mod+K`, or the search field in
+the header, searches the installation and not only the commands. Results stand
+above the commands in the same list, so arrow keys and Enter work alike.
+
+| Found | By | From | Needs |
+|---|---|---|---|
+| databases, projects | product, project, environment | 2 characters | `targets.read` |
+| servers, clusters | name | 2 characters | `nodes.read` for the installation |
+| people, service accounts | name, address | 2 characters | `access.read` for the installation |
+| open findings (the newest 200) | summary, object, code, database | 2 characters | `diagnostics.read` |
+| tables and every other object with a page | name, or `schema.name` | a word of 3 characters | `schema.read` on the database |
+| an operation, plan, server, cluster, node or client | its pasted id | the whole id | nothing is read; the page answers |
+
+- Every word must occur. The exact name comes first, then names that begin with
+  it. For tables, the last word is the name (in `public.orders`, what follows the
+  dot); each other word may also be in the schema's name, or be the product, the
+  project or the environment of the database (`staging orders`, `archive
+  orders`). Databases named so are read first. Where several words find no table,
+  the search says which one it took for the name.
+- Nothing is read before a person types. Tables are read through `GET
+  /targets/{target}/schema/objects` once the typing rests for a quarter of a
+  second, in at most eight databases that are not suspended: those named in the
+  search first, then the one the person is on, then the ones opened lately. Each
+  is asked for the first three letters of the name, and the page picks
+  from that answer: going on typing asks nothing new, except where an answer was
+  cut (more than 200 names), which is asked again with the whole word. An answer
+  serves for a minute. The server reads the snapshot of the last 30 seconds,
+  else it takes a new one.
+- **The search says what it did not look at**: what still loads, what failed
+  (with "Try again"), what was read only in part (a list longer than one answer,
+  a schema that could not be read in full), how many databases were left out or
+  are suspended, and that a word is too short. "Nothing matches your search."
+  appears only when every part answered in full; a person who may not read
+  everything sees "Nothing matches in what you may read."; otherwise it says
+  "Nothing found so far." Schemas outside the managed scope of a database are
+  not part of its snapshot and are never found.
+- Names come from databases and people: they are shown as text with hidden
+  characters marked, and travel to a page only as an encoded query value or a
+  validated id.
+- Commands match by whole words or parts of them; letters scattered over a name
+  no longer match. An entry a person sees selected stays selected when more
+  results arrive.
+
 ## 4. SQL
 
 **[DECIDED]** The SQL section has two modes and no third.
@@ -715,7 +797,8 @@ text (never a result) is kept in this browser's `localStorage` per person and
 target id (`exdb.sql.tabs.<identityId>.<targetId>`; a key of the older
 by-target shape is never read and is removed when seen); sign-out (the account
 menu) and an ended session (the client's `onSessionGone`, `leaveForSignIn` in
-`apps/web/src/lib/session/session.ts`) remove every `exdb.sql.tabs.*` key, and
+`apps/web/src/lib/session/session.ts`) remove every `exdb.sql.tabs.*` key (a
+sign-out the server did not confirm only those of its own person), and
 every storage access tolerates a storage that throws.
 Query mode sends one statement (the selection, if any) to
 `POST /targets/{t}/queries` or `/explain` with a `qry_` id the page chooses;
