@@ -1,12 +1,12 @@
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { configure, render, screen, within } from '@testing-library/react'
 import type userEvent from '@testing-library/user-event'
 import { expect, vi } from 'vitest'
 import { AppProviders } from '../../src/app/providers.tsx'
+import { createAppRouter } from '../../src/app/router.ts'
 import { createReauthBridge } from '../../src/features/reauth/reauth.tsx'
 import { ApiClient, type ResponseOf } from '../../src/lib/api/client.ts'
 import { createQueryClient } from '../../src/lib/query/client.ts'
-import { routeTree } from '../../src/routeTree.gen.ts'
 
 /**
  * A fake server for the access, audit and settings pages and a way to mount
@@ -205,10 +205,7 @@ export function mountApp(initialPath: string, world: World) {
     cookies: () => '__Host-exdb_csrf=t',
     onSessionGone: vi.fn(),
   })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [initialPath] }),
-  })
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }))
   const queryClient = createQueryClient()
   const view = render(
     <AppProviders

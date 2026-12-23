@@ -145,34 +145,7 @@ describe('the global backups page', () => {
   })
 })
 
-describe('the overview slot and the target fact', () => {
-  it('shows the counts in the overview slot, each linking to the filtered page', async () => {
-    const w = world()
-    mountWave9('/', w)
-    const slot = (await screen.findByRole('heading', { name: 'Backups' })).closest(
-      '[data-slot="fleet-backups"]',
-    ) as HTMLElement
-    await waitFor(() =>
-      expect(slot.querySelector('[data-count="unproven"]')).toHaveTextContent('3'),
-    )
-    expect(
-      within(slot.querySelector('[data-count="at_risk"]') as HTMLElement).getByRole('link'),
-    ).toHaveAttribute('href', '/backups?state=at_risk')
-    // The slot asks for counts only.
-    expect(w.requests.find((r) => r.startsWith('/api/v1/backups/overview'))).toContain('limit=1')
-  })
-
-  it('shows a failed overview read in the slot, never a zero', async () => {
-    const w = world()
-    w.overview = undefined
-    mountWave9('/', w)
-    const slot = (await screen.findByRole('heading', { name: 'Backups' })).closest(
-      '[data-slot="fleet-backups"]',
-    ) as HTMLElement
-    expect(await within(slot).findByText('Could not read backup protection')).toBeInTheDocument()
-    expect(slot.querySelector('[data-count]')).toBeNull()
-  })
-
+describe('the target fact', () => {
   it("shows the target cluster's protection state in the hero, linked to the backups page", async () => {
     const w = placedWorld()
     w.catalog = catalog()

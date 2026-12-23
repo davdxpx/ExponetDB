@@ -214,7 +214,7 @@ function graphRefusal(failure: GraphFailure | PendingFailure): MigrationError {
   }
 }
 
-/** Incomplete non-transactional migrations: started, never recorded, never cleaned up (failure-and-recovery.md §2). */
+/** Which of the roles may create a schema in this database. */
 const DATABASE_CREATE = sql`SELECT r.role, pg_catalog.has_database_privilege(r.role, pg_catalog.current_database(), 'CREATE') AS can_create
   FROM pg_catalog.jsonb_array_elements_text($1::jsonb) AS r(role)
  WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_roles x WHERE x.rolname = r.role)`
