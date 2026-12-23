@@ -60,6 +60,8 @@ describe('the approvals queue', () => {
             { name: 'migrations', label: 'Migrations', value: `add-order-note${BIDI}`, data: true },
             { name: 'target', label: 'Target', value: 'shop/platform/production', data: true },
           ],
+          risks: [{ severity: 'danger', sentence: 'Deletes for good.', facts: [] }],
+          wayBack: { possible: 'no', sentence: 'There is no prepared way back.', facts: [] },
         },
         targetPath: 'shop/platform/production',
         requester: {
@@ -81,6 +83,15 @@ describe('the approvals queue', () => {
       /^Apply migrations: add-order-note.* on shop\/platform\/production\.$/,
     )
     expect(sentence?.textContent).not.toContain(BIDI)
+    // The sentence is the card's name; the risks and the way back come before its kind and class.
+    expect(within(card).getByRole('heading', { level: 2 })).toContainElement(
+      sentence as HTMLElement,
+    )
+    expect(card.querySelector('[data-risk="danger"]')?.textContent).toContain('Deletes for good.')
+    const back = card.querySelector('[data-way-back="no"]') as HTMLElement
+    expect(back.textContent).toContain('Cannot be undone.')
+    const kind = within(card).getByText('migration.apply')
+    expect(back.compareDocumentPosition(kind) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
     // No display name served: the pseudonym, never an email.
     expect(within(card).getByText('Requested by').nextElementSibling?.textContent).toBe('human #7')
     const through = within(card).getByText('Through').nextElementSibling as HTMLElement

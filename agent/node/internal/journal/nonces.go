@@ -2,9 +2,7 @@ package journal
 
 import (
 	"errors"
-	"fmt"
 	"path/filepath"
-	"sort"
 	"sync"
 	"time"
 
@@ -22,7 +20,6 @@ const kindNonce = "nonce"
 type Nonces struct {
 	mu    sync.Mutex
 	chain *chain
-	seen  map[string]canon.Object
 	at    map[string]time.Time
 	now   func() time.Time
 }
@@ -30,7 +27,7 @@ type Nonces struct {
 // OpenNonces opens the nonce cache in dir; a missing cache is ErrMissing
 // (Init creates it).
 func OpenNonces(dir string, now func() time.Time) (*Nonces, error) {
-	n := &Nonces{seen: map[string]canon.Object{}, at: map[string]time.Time{}, now: now}
+	n := &Nonces{at: map[string]time.Time{}, now: now}
 	c, err := openChain(filepath.Join(dir, noncesFile), n.replay, existing)
 	if err != nil {
 		return nil, err
@@ -45,15 +42,36 @@ func (n *Nonces) replay(r canon.Object) error {
 	if member(r, "kind") != kindNonce || err != nil || nonce == "" || member(r, "jobId") == "" {
 		return errors.New("not a nonce record")
 	}
-	if _, dup := n.seen[nonce]; dup {
+	if _, dup := n.at[nonce]; dup {
 		return errors.New("nonce recorded twice")
 	}
-	n.seen[nonce], n.at[nonce] = r, at
+	n.at[nonce] = at
 	return nil
 }
 
 // Err reports a broken cache (journal_corrupt).
-func (n *Nonces) Err() error { return n.chain.err() }
+func (n *Nonces) Err() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.chain.err()
+}
+
+// Reopen takes the cache back into use after a failed write (see
+// Journal.Reopen).
+func (n *Nonces) Reopen() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.chain.err() == nil {
+		return nil
+	}
+	fresh := &Nonces{at: map[string]time.Time{}, now: n.now}
+	c, err := n.chain.reopen(fresh.replay)
+	if err != nil {
+		return err
+	}
+	n.chain, n.at = c, fresh.at
+	return nil
+}
 
 // Seen reports whether the nonce is remembered. A nonce is forgotten only by
 // compaction, never by reading the host clock.
@@ -68,11 +86,11 @@ func (n *Nonces) Seen(nonce string) bool {
 func (n *Nonces) Record(nonce, jobID string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if _, dup := n.seen[nonce]; dup {
+	if _, dup := n.at[nonce]; dup {
 		return errors.New("journal: nonce already recorded")
 	}
 	at := n.now().UTC()
-	written, err := n.chain.append(canon.Object{
+	_, err := n.chain.append(canon.Object{
 		{Name: "kind", Value: canon.String(kindNonce)},
 		{Name: "nonce", Value: canon.String(nonce)},
 		{Name: "jobId", Value: canon.String(jobID)},
@@ -81,7 +99,7 @@ func (n *Nonces) Record(nonce, jobID string) error {
 	if err != nil {
 		return err
 	}
-	n.seen[nonce], n.at[nonce] = written, at
+	n.at[nonce] = at
 	return nil
 }
 
@@ -89,7 +107,7 @@ func (n *Nonces) Record(nonce, jobID string) error {
 func (n *Nonces) Len() int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return len(n.seen)
+	return len(n.at)
 }
 
 // Bytes is the cache file's size.
@@ -105,34 +123,19 @@ func (n *Nonces) Compact(highestIssuedAt time.Time) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	cutoff := Cutoff(n.now(), highestIssuedAt, NonceWindow)
-	var keep []canon.Object
-	nonces := make([]string, 0, len(n.seen))
-	for nonce, at := range n.at {
-		if !at.Before(cutoff) {
-			nonces = append(nonces, nonce)
-		}
-	}
-	sort.Slice(nonces, func(a, b int) bool { return n.at[nonces[a]].Before(n.at[nonces[b]]) })
-	for _, nonce := range nonces {
-		keep = append(keep, n.seen[nonce])
-	}
+	keep := func(r canon.Object) bool { return !n.at[member(r, "nonce")].Before(cutoff) }
 	if err := n.chain.rewrite(keep, n.now().UTC().Format(time.RFC3339Nano)); err != nil {
 		return err
 	}
 	// Replay the rewritten file; if it cannot be read back the cache is
 	// broken (every job is refused) and keeps what it knew.
-	path := n.chain.path
-	if err := n.chain.close(); err != nil {
-		n.chain = &chain{path: path, broken: fmt.Errorf("%w: close after compaction: %v", ErrCorrupt, err)}
-		return n.chain.broken
-	}
-	fresh := &Nonces{seen: map[string]canon.Object{}, at: map[string]time.Time{}, now: n.now}
-	c, err := openChain(path, fresh.replay, existing)
+	fresh := &Nonces{at: map[string]time.Time{}, now: n.now}
+	c, err := openChain(n.chain.path, fresh.replay, existing)
 	if err != nil {
-		n.chain = &chain{path: path, broken: fmt.Errorf("%w: reopen after compaction: %v", ErrCorrupt, err)}
-		return n.chain.broken
+		return n.chain.failedReadBack(err)
 	}
-	n.chain, n.seen, n.at = c, fresh.seen, fresh.at
+	_ = n.chain.close()
+	n.chain, n.at = c, fresh.at
 	return nil
 }
 

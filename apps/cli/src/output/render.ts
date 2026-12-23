@@ -156,6 +156,7 @@ const NAMED_DETAILS: readonly (readonly [key: string, joiner: string])[] = [
   ['reason', ', '],
   ['capability', ', '],
   ['extension', ', '],
+  ['eventTriggers', ', '],
   ['missing', ', '],
   ['unrecorded', ', '],
   ['checksumDiffers', ', '],
@@ -205,6 +206,20 @@ function namedLines(details: unknown): string[] {
   })
 }
 
+/** The times a recovery can reach, when the requested one is outside them. */
+function windowLines(details: unknown): string[] {
+  if (typeof details !== 'object' || details === null || !('window' in details)) return []
+  const window = details.window
+  if (window === null) return ['times that can be reached: none proven']
+  return typeof window === 'object' &&
+    'from' in window &&
+    'to' in window &&
+    typeof window.from === 'string' &&
+    typeof window.to === 'string'
+    ? [`times that can be reached: ${window.from} to ${window.to}`]
+    : []
+}
+
 /** At most five `path: message` lines of an error's field details (`details.errors`). */
 function detailLines(details: unknown): string[] {
   const errors =
@@ -223,6 +238,7 @@ function detailLines(details: unknown): string[] {
   return [
     ...(errors.length > 5 ? [...lines, `… ${errors.length - 5} more`] : lines),
     ...namedLines(details),
+    ...windowLines(details),
   ]
 }
 

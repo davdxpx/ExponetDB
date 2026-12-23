@@ -1,6 +1,12 @@
 import type { PlanRead, PlanSummary, PlanView } from '@exponetdb/sdk/operations'
 import { Button, Checkbox, Label, Textarea } from '@exponetdb/ui'
-import { type ApprovalBinding, ConfirmationRequirementsList } from '@exponetdb/ui-data'
+import {
+  type ApprovalBinding,
+  ApprovalWords,
+  ConfirmationRequirementsList,
+  PlanOtherFacts,
+  PlanSentence,
+} from '@exponetdb/ui-data'
 import { ConfirmDialog, formatUtc, PlanConfirmDialog } from '@exponetdb/ui-patterns'
 import { useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useId, useState } from 'react'
@@ -10,7 +16,6 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { actionError } from './failure.ts'
 import { approvalKeys, operationKeys, planKeys } from './keys.ts'
 import { confirmFactsOf } from './plan-model.ts'
-import { SummarySentence } from './summary-sentence.tsx'
 
 /**
  * The actions of the plan review page. Every one goes through a dialog of
@@ -167,12 +172,7 @@ export function DecisionActions({
           plan={facts}
           onConfirm={(shown) => approve(shown.planHash)}
         >
-          {summary === undefined ? null : (
-            <div className="flex flex-col gap-1" data-approve-summary="">
-              <p className="m-0 text-xs text-foreground-lighter">{t('plans.approve.whatItDoes')}</p>
-              <SummarySentence summary={summary} />
-            </div>
-          )}
+          {summary === undefined ? null : <PlanInWords summary={summary} />}
         </PlanConfirmDialog>
         <ConfirmDialog
           trigger={
@@ -225,6 +225,22 @@ export function DecisionActions({
           <ApplyAction plan={plan} planHash={binding.planHash} onMessage={onMessage} />
         </div>
       )}
+    </div>
+  )
+}
+
+/** What the plan does, what can go wrong and how it is undone, before anything else in a dialog. */
+function PlanInWords({ summary }: { readonly summary: PlanSummary }): ReactNode {
+  return (
+    <div className="flex min-w-0 flex-col gap-3" data-approve-summary="">
+      <div className="flex flex-col gap-1">
+        <p className="m-0 text-xs text-foreground-lighter">{t('plans.approve.whatItDoes')}</p>
+        <p className="m-0 text-sm font-medium break-words">
+          <PlanSentence sentence={summary.sentence} facts={summary.facts} />
+        </p>
+      </div>
+      <ApprovalWords risks={summary.risks} wayBack={summary.wayBack} headingLevel={3} />
+      <PlanOtherFacts sentence={summary.sentence} facts={summary.facts} />
     </div>
   )
 }
@@ -308,7 +324,12 @@ export function ApplyAction({
       onConfirm={apply}
     >
       {confirmation === undefined ? null : (
-        <ConfirmationRequirementsList confirmation={confirmation} />
+        <>
+          {confirmation.summary === undefined ? null : (
+            <PlanInWords summary={confirmation.summary} />
+          )}
+          <ConfirmationRequirementsList confirmation={confirmation} />
+        </>
       )}
       {oneStep ? (
         <div className="flex items-start gap-2 text-sm">

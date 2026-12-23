@@ -1224,3 +1224,33 @@ func TestPglabMajorTrialAndGivingUp(t *testing.T) {
 		t.Fatalf("the copy's directory took data along: %s %v", v, err)
 	}
 }
+
+// No program of the change runs an event trigger of a database: here each of
+// them ends the session or the statement that would run it.
+func TestPglabMajorRunsNoEventTrigger(t *testing.T) {
+	l, ctx := labMajor(t)
+	for _, sql := range []string{
+		`CREATE FUNCTION public.refuse() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'an event trigger ran for %', current_setting('application_name'); END $$`,
+		`CREATE EVENT TRIGGER at_login ON login EXECUTE FUNCTION public.refuse()`,
+		`CREATE EVENT TRIGGER at_start ON ddl_command_start EXECUTE FUNCTION public.refuse()`,
+		`ALTER EVENT TRIGGER at_login ENABLE ALWAYS`, `ALTER EVENT TRIGGER at_start ENABLE ALWAYS`,
+	} {
+		if err := l.old.exec(ctx, sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	// They are live: a program without the setting is refused.
+	if out, err := l.old.run(ctx, "vacuumdb", "-h", l.old.dir, "-p", strconv.Itoa(l.old.port), "-U", "postgres", "-d", "postgres", "--analyze-only"); err == nil {
+		t.Fatalf("the event trigger did not run: %s", out)
+	}
+	u, err := l.promoted(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Convert(ctx, l.epoch, ConvertOptions{Jobs: 2, CountRows: true, Mark: markNew}); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.Trial(ctx, l.epoch); err != nil {
+		t.Fatal(err)
+	}
+}

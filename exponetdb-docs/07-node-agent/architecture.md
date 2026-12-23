@@ -361,8 +361,20 @@ completed, and the capability's reconciliation decides (§ protocol).
   Only a job whose signature verified is recorded. `journal/nonces.log` is
   the separate nonce cache (7 days). A final line without its newline is a
   write a crash interrupted before the sync (nothing was acknowledged for it)
-  and is cut off; any other damage, or a failed write, refuses every job with
-  `journal_corrupt` until a local operator repairs it. Compaction keeps 90
+  and is cut off; any other damage refuses every job with `journal_corrupt`
+  until a local operator repairs it.
+  **[DECIDED]** (2026-12-23) A **failed write** (a full disk) refuses every
+  job the same way, but only until writing works again; no restart is
+  needed. A compaction that finds no room for its new file changes nothing
+  and refuses nothing. While a record or a statement could not be stored, no job runs.
+  Between two jobs, at most once a minute, the agent then does what a start
+  does: it proves that the state directory takes 2 MiB durably, opens the
+  journal and the nonce cache again (a torn last record is cut off, a file
+  whose sync failed is first replaced by a synced copy, and the file must
+  still hold the last acknowledged record), and settles the jobs left open
+  (protocol.md §4.4) without running one. A file that lost or changed a
+  record is damage and is not healed. The helper opens its effect ledger
+  again by the same rule before it refuses an effect. Compaction keeps 90
   days of terminal jobs whose capability may change the host, 7 days of
   terminal reads and plans (a capability without an effect step, or a job
   rejected before it was accepted), and every open job, behind a checkpoint
@@ -391,8 +403,8 @@ completed, and the capability's reconciliation decides (§ protocol).
   `abandoned` from a stored rejection: its start record reached the disk
   although the write failed, so it never ran (correction review, round 2).
   A job the journal holds never gets a statement that was not stored: when
-  its statement cannot be stored, nothing is sent and the next start
-  settles it. Residual (correction review, round 3): a job left accepted is
+  its statement cannot be stored, nothing is sent; it is settled once
+  writing works again, or at the next start. Residual (correction review, round 3): a job left accepted is
   settled with the reason `start_unacknowledged` even when the gateway had
   acknowledged its start and only the start record failed; the verdict
   (never ran, not applied) is right, the reason is the nearest the journal
@@ -440,6 +452,13 @@ completed, and the capability's reconciliation decides (§ protocol).
   more. Wave 5 sent jobs on demand only. A full journal refuses a new job
   without breaking (`journal_corrupt`, a delivery rejection, and the reason
   in heartbeats) until compaction frees space.
+  **[DECIDED]** (2026-12-23) The agent never holds a replay file in memory:
+  it opens and compacts one record at a time and keeps only what it needs to
+  refuse a repeated job and to settle an open one. Before, a compaction that
+  kept every job of a full journal took about 660 MiB, above the 512 MiB of
+  the service, so systemd would have ended the agent at every start. Now it
+  takes about 60 MiB. A compaction reads the old file again and checks its
+  chain, so damage since the last start is found there and refuses every job.
   **[OBSERVED]** (2026-12-17) The periodic backup catalog refresh (every
   5 minutes, OD-73; one read of the archive status and one list per
   repository) fills a journal of this size in about seven weeks with two
@@ -478,9 +497,9 @@ completed, and the capability's reconciliation decides (§ protocol).
   buffer holds makes its job known to the verification pipeline even
   before the journal has a record of it, so such a job never runs. A
   statement is removed only after its `delivered` record; one the gateway
-  acknowledged while that record could not be written stays, is not sent
-  again by the same process, and is sent again (the gateway answers
-  `duplicate`) by the next start.
+  acknowledged while that record could not be written stays, and is sent
+  again (the gateway answers `duplicate`) once writing works again or by the
+  next start.
 - **Argument validation** (`schema`): the agent embeds the generated node
   protocol JSON Schema and validates every job's arguments with it and with
   the contract's refinements before executing anything; the validator
@@ -515,6 +534,17 @@ over all of it (`agent/node/packaging/build.sh`;
 published release carries them as one archive per architecture with a bill of
 materials, checksums and an attestation of their origin
 ([versioning.md §8](../12-operations/versioning.md#8-images-and-deployment)).
+
+**[DECIDED]** (2026-12-23) A new server is set up by one command of the root
+helper's program, `setup` (`agent/node/internal/hostsetup`;
+[node-runbook.md §2.1](../12-operations/node-runbook.md#21-a-new-server-in-one-go)).
+A person runs it as root; no job, socket or unit reaches it, so ExponetDB still
+never installs its own agent remotely. It writes down each thing it adds
+right before it adds it (`/var/lib/exponetdb-node-setup/record.json`, root
+only, read strictly). Neither the agent nor an update reads or writes this
+record, so it is no format of ADR-0042 §6. The root helper gets the job keys
+only when they are the ones the person's token named, as with `trust
+--expect-key`.
 
 **[PLANNED]** (after Wave 5; no release PKI yet, a residual in the
 [G5 record](../14-roadmap/gates/5.md#9-open-for-the-owner))

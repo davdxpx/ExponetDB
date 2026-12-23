@@ -2,6 +2,7 @@ import type { Operation, PlanView } from '@exponetdb/sdk'
 import { dash, toneOf } from './format.ts'
 import type { Block } from './model.ts'
 import { nodeChangeBlocks } from './node-plans.ts'
+import { planWords } from './plan-words.ts'
 import { storedPreviewBlocks } from './restore-preview.ts'
 
 /**
@@ -191,6 +192,8 @@ function migrationFacts(p: PlanView): [string, string][] {
 
 export function planBlocks(p: PlanView): Block[] {
   const blocks: Block[] = []
+  const words = planWords(p)
+  if (words.length > 0) blocks.push({ kind: 'text', lines: words })
   blocks.push({
     kind: 'fields',
     rows: [

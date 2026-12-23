@@ -223,7 +223,7 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason: 'a key returned by a helper whose literal keys the analysis reaches (reasonKey)',
   },
   'src/features/wave9/restore-preview.tsx': {
-    calls: 1,
-    reason: 'a key looked up in a literal key map of this module (keyOf)',
+    calls: 2,
+    reason: 'keys of literal maps and lists of this module (keyOf, STEP_KEYS)',
   },
 }

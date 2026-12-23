@@ -40,7 +40,7 @@ const NODE_FAILURE_GUIDANCE = {
   journal_corrupt: {
     resolution: ADMIN,
     remediation:
-      'The node agent refuses every job because its journal is full or damaged. Run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent to the current release makes room by itself (node runbook, section 8.1). Otherwise follow section 8 there. Never edit or delete the journal by hand. Then start the operation again.',
+      'The node agent refuses every job because it cannot write its journal, or the journal is full or damaged. If the disk of its state directory is full, make room there; the agent goes on by itself (node runbook, section 8.2; an agent up to 0.9.0 needs a restart). Otherwise run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent to the current release makes room by itself (node runbook, section 8.1). Otherwise follow section 8 there. Never edit or delete the journal by hand. Then start the operation again.',
   },
   signature_invalid: {
     resolution: ADMIN,
@@ -109,7 +109,7 @@ const NODE_FAILURE_GUIDANCE = {
   capability_unsupported: {
     resolution: ADMIN,
     remediation:
-      'The installed node agent does not have this capability. Update the node agent, then start the operation again.',
+      'Nothing is broken and nothing was changed: the node agent on the database host does not offer this capability in the version ExponetDB needs. If the node page shows an older agent, install the current node agent on that host and restart both of its services (docs: node-runbook.md, section 11), then start again. If the agent is current, its operator turned the capability off (disabledCapabilities in the node configuration); turning it on again is their decision.',
   },
   capability_disabled: {
     resolution: ADMIN,
@@ -218,7 +218,7 @@ const ENROLL_AGAIN =
 const UNSETTLED_GUIDANCE = {
   journal_corrupt: {
     resolution: ADMIN,
-    remediation: `The node agent refuses every job because its journal is full or damaged, so it cannot say what ran either. Run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent makes room by itself (node runbook, section 8.1); otherwise follow section 8 there. ${UNSETTLED} ${ENROLL_AGAIN}`,
+    remediation: `The node agent refuses every job because it cannot write its journal, or the journal is full or damaged, so it cannot say what ran either. If the disk of its state directory is full, make room there; the agent goes on by itself (node runbook, section 8.2; an agent up to 0.9.0 needs a restart). Otherwise run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent makes room by itself (node runbook, section 8.1); otherwise follow section 8 there. ${UNSETTLED} ${ENROLL_AGAIN}`,
   },
   signature_invalid: {
     resolution: ADMIN,
@@ -819,7 +819,16 @@ export const ERROR_GUIDANCE = {
     remediation:
       'An administrator must resolve the suspension (identity check, registry state) before writes resume; reads keep working.',
   },
-  TARGET_OBSERVED_ONLY: { resolution: 'none' },
+  TARGET_OBSERVED_ONLY: {
+    resolution: 'none',
+    byReason: {
+      recovery: {
+        resolution: HUMAN,
+        remediation:
+          'ExponetDB plans no recovery for a database it only observes. Do not register it as managed for this: that changes nothing about its backups. A copy can still be possible: backups_list for this target shows the backups ExponetDB knows of its cluster. If a repository is listed, a person restores from it with the offline script into a new directory (exponetdb restore runbook <cluster> --repository <id> --out recover.sh; run it with RESTORE_TYPE=time and RESTORE_TARGET set to a time just before the damage, because without them it brings the damage along). If none is listed, that proves nothing: whoever runs the backups of that server knows whether there are others. Tell your human the database, the table and the time just before the damage.',
+      },
+    },
+  },
   TARGET_UNAVAILABLE: {
     resolution: 'retry',
     pollAfterSeconds: 30,
@@ -850,6 +859,11 @@ export const ERROR_GUIDANCE = {
         remediation:
           "The ledger owner role may not create the exponetdb schema in this database: the cluster's bootstrap SQL grants that per registered database. Run the cluster's bootstrap SQL again as the cluster administrator (cluster page, Bootstrap SQL; it lists every registered database), then plan the registration again. Nothing was written to the database.",
       },
+      event_trigger_function_owner: {
+        resolution: ADMIN,
+        remediation:
+          'An enabled event trigger of this database calls a function that a role other than a superuser owns. ExponetDB creates its ledger only where such functions belong to a superuser: as a superuser, change the owner of the function (ALTER FUNCTION <name>() OWNER TO <superuser>) or disable the event trigger (its owner can do that too), then plan the registration again. Nothing was written to the database.',
+      },
       stamp_failed: {
         resolution: 'fix_input',
         remediation:
@@ -862,6 +876,16 @@ export const ERROR_GUIDANCE = {
     remediation:
       'Read the current registry state and choose another name, path or address, or change the object state first.',
     byReason: {
+      archive_time_unknown: {
+        resolution: 'fix_input',
+        remediation:
+          'The backup is there, but the time of the newest WAL is not known, so no time can be proven. Refresh the backup list (exponetdb backup refresh, or the button in the Web App), then plan again.',
+      },
+      point_in_time_outside_window: {
+        resolution: 'fix_input',
+        remediation:
+          'No copy can be proven to reach this time. The first and last time that can be reached in this repository stand beside this refusal (window; empty: none is proven). Choose a time inside them. The latest point is no way around it when something was damaged: it holds the damage too. The end is the last WAL copy the node reported: for a later time, a person refreshes the backup list first (exponetdb backup refresh).',
+      },
       // UXT-2 round 2 F-N8: the adoption's own reasons, not the naming advice.
       node_not_served: {
         resolution: ADMIN,
@@ -902,6 +926,11 @@ export const ERROR_GUIDANCE = {
     byReason: {
       capability_unsupported: NODE_FAILURE_GUIDANCE.capability_unsupported,
       capability_disabled: NODE_FAILURE_GUIDANCE.capability_disabled,
+      capability_replaced: {
+        resolution: 'replan',
+        remediation:
+          'Nothing is broken and nothing was read: this inspection was accepted before the server was updated and asks for a version that is no longer used. Start the inspection again. An exponetdb CLI from before the update needs an update first.',
+      },
     },
   },
   JOB_EXPIRED: {
@@ -928,6 +957,7 @@ export const ERROR_GUIDANCE = {
     byReason: NODE_FAILURE_GUIDANCE,
   },
   HBA_WOULD_LOCK_OUT: { resolution: 'fix_input' },
+  EVENT_TRIGGERS_ENABLED: { resolution: ADMIN },
   NODE_OBSERVATION_STALE: { resolution: 'replan' },
   // ----- Backup and restore -----
   BACKUP_FAILED: {
