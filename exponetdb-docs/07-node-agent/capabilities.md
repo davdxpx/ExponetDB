@@ -109,6 +109,7 @@ the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3)
 | `backup.timers@1` | read | helper (`systemctl list-timers`, fixed argv) | — | timers that name pgbackrest, restic or backup: discovered, never changed (adopt mode, ADR-0036 §3) |
 | `backup.run@1` | apply | helper (starts a supervised engine run, ADR-0037) | observable (the run record and the unit say whether it started; the engine catalog shows the label) | kinds: full, differential, incremental, logical dump; pgBackRest always with `--no-expire-auto`; the host's repository mode must allow runs (`adopted_runs`: incremental only; `owned`: all) |
 | `backup.verify@1` | apply (read on repository; starts a run) | helper (engine `verify` with fixed argv; restic `check --read-data-subset`) | idempotent | a backup named by its label counts as verified only when the repository lists it and pgBackRest states it, and every backup it lists with it, as `valid`: it passes over a backup without its manifest with exit 0 |
+| `backup.verify@2` | apply (read on repository; starts a run) | helper (`restic dump` and `pg_restore` with fixed argv) | idempotent | one restic snapshot, whole; see the rules below |
 | `backup.expire@1` | apply (starts a run) | helper (engine retention command) | idempotent | runs only as part of an approved retention policy, only on `owned` repositories, never removing a backup named in `keepLabels`; ad-hoc deletion of backups is a separate planned operation |
 | `run.status@1` | read | helper (the run record and the unit) | — | the state, progress and redacted output of a run, bound to the start job's id and `argsHash`; states the terminal outcome node-signed (ADR-0037 §1) |
 | `run.status@2` | read | helper (as `@1`) | — | as `@1`, and for a restore started with `restore.execute@2` the `census`: the next transaction id (which dates the restored state), the number of roles and, for each restored database (at most 256), its tables, empty tables, rows, grants and row-security policies. `null` when the count did not finish; the check then says why. `@1` stays for a Control Plane or an agent of an earlier release |
@@ -154,8 +155,15 @@ capabilities:
   run for a person to reconcile; the race is narrowed, not closed; restic expiry needs `logicalDays`
   and is refused with a non-empty `keepLabels` (restic snapshots cannot be
   named there yet: a `keepSnapshots` field is **[PLANNED]**).
-  `backup.verify@1` with a `snapshot` checks the whole restic repository
-  (restic 0.16 `check` cannot limit itself to one snapshot).
+- **Restic snapshots** are verified by `backup.verify@2` only: `restic ls`
+  lists its files, `restic dump` hands them to the helper (restic compares each
+  stored block with its hash) and each must arrive with its size, `pg_restore` unpacks every dump to its last row into
+  nothing, and `globals.sql` must end with the line `pg_dumpall` writes last.
+  `verifyErrors` counts the damaged, incomplete and missing files; it is null
+  when the snapshot was not read to its end. Nothing is written to disk and no
+  SQL runs, so a pass says "every file is whole", not "it restores". An agent
+  without `@2` cannot verify a snapshot (`CAPABILITY_UNAVAILABLE`):
+  `backup.verify@1` read a tenth of the repository, whatever its snapshot.
 - **Scratch restores run no restored code** (security review C-2, B-4): the
   restored `postgresql.auto.conf` is kept aside as evidence and replaced by
   the recovery target lines; the postmaster's command line disables

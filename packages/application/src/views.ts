@@ -1101,6 +1101,13 @@ export function resolutionOfOperation(o: {
             'A backup repository was not read, or not completely; nothing on the host changed. failure.reason names why and failure.remediation the next step. Report both to your human.',
         }
       }
+      if (o.kind === 'backup.verify') {
+        return {
+          kind: 'ask_human',
+          reason:
+            'The backup did not pass its verification; nothing on the host changed. failure.reason names why and failure.remediation the next step. Report both to your human.',
+        }
+      }
       return o.applyOutcome === 'partially_applied' || o.errorCode === 'MIGRATION_INCOMPLETE'
         ? {
             kind: 'replan',
@@ -1165,7 +1172,7 @@ const SATISFY: Record<
   backup: () => ({
     satisfiedBy: 'admin',
     howToSatisfy:
-      'A verified backup newer than the required age must exist (an administrator runs and verifies it), then plan again.',
+      'A verified backup newer than the required age must exist (an administrator runs and verifies it; a logical backup does not count), then plan again.',
   }),
   maintenance_window: () => ({
     satisfiedBy: 'agent',

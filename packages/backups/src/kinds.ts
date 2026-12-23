@@ -39,7 +39,7 @@ import {
 import { censusChecks, type ExpectedDatabase } from './census.ts'
 import { BackupError } from './errors.ts'
 import { readListing } from './listing.ts'
-import { PGBACKREST_LABEL, RUN_CAPABILITIES } from './plans.ts'
+import { PGBACKREST_LABEL, RUN_CAPABILITIES, SNAPSHOT_VERIFY_CAPABILITIES } from './plans.ts'
 import { latestArchive, REPOSITORY_STATES, reconcileCatalog } from './reconcile.ts'
 import { getRepository, segmentLsn } from './records.ts'
 import { closeReleasedRuns, RUN_OPEN } from './released.ts'
@@ -533,7 +533,7 @@ abstract class RunKind implements OperationKind {
         if (mapping[key] !== e.text(key))
           changed.push({ binding: key, expected: e.text(key), actual: mapping[key] })
       }
-      requireCapabilities(node, RUN_CAPABILITIES[this.kind] ?? [])
+      requireCapabilities(node, this.needed(c))
       return [...changed, ...(await this.more(plan, c, e))]
     } catch (error) {
       if (error instanceof NodeError) return [{ binding: 'node', actual: error.code.toLowerCase() }]
@@ -566,6 +566,11 @@ abstract class RunKind implements OperationKind {
       ctx.leaseOwner,
       apply ? ctx.readmit : undefined,
     )
+  }
+
+  /** What the node must accept for this plan (checked again at acceptance). */
+  protected needed(_c: Body): readonly NodeCapabilityKey[] {
+    return RUN_CAPABILITIES[this.kind] ?? []
   }
 
   /** The start job's arguments; `prepared` is what `prepare` found for this one operation. */
@@ -945,8 +950,15 @@ export class BackupVerifyKind extends RunKind {
   readonly kind = 'backup.verify'
   readonly actionClass = 'low'
 
-  protected start() {
-    return { capability: 'backup.verify@1' as const, purpose: 'verify' }
+  protected start(c: Body) {
+    return {
+      capability: isSnapshot(c) ? ('backup.verify@2' as const) : ('backup.verify@1' as const),
+      purpose: 'verify',
+    }
+  }
+
+  protected override needed(c: Body): readonly NodeCapabilityKey[] {
+    return isSnapshot(c) ? SNAPSHOT_VERIFY_CAPABILITIES : super.needed(c)
   }
 
   protected activated(_c: Body, plan: PlanRecord): void {
@@ -973,19 +985,18 @@ export class BackupVerifyKind extends RunKind {
       cluster: this.cluster(c),
       repository: repositoryArg(c),
       runId: c.text('runId'),
-      label: c.textOrNull('label'),
-      snapshot: c.textOrNull('snapshot'),
+      ...(isSnapshot(c)
+        ? { snapshot: c.text('snapshot') }
+        : { label: c.textOrNull('label'), snapshot: null }),
     }
   }
 
-  async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
+  async verify(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
     const status = await this.observe(ctx, c)
     if (status === 'aborted') return 'error'
-    const passed =
-      status !== 'gone' &&
-      status['state'] === 'succeeded' &&
-      obj(status['outcome'])['verifyErrors'] === 0
+    const errors = status === 'gone' ? null : obj(status['outcome'])['verifyErrors']
+    const passed = status !== 'gone' && status['state'] === 'succeeded' && errors === 0
     const finished =
       status !== 'gone' && (status['state'] === 'succeeded' || status['state'] === 'failed')
     if (finished) {
@@ -1010,8 +1021,17 @@ export class BackupVerifyKind extends RunKind {
         )
       })
     }
-    return passed ? 'passed' : 'failed'
+    if (passed) return 'passed'
+    const found = typeof errors === 'number' && errors > 0
+    // pgBackRest's count holds more than damaged files: gaps of the archive, an unlisted archive.
+    const damaged = isSnapshot(c) ? 'backup_damaged' : 'backup_check_failed'
+    return { outcome: 'failed', reason: found ? damaged : 'backup_not_read' }
   }
+}
+
+/** Whether a verification reads a restic snapshot; the plan then names no pgBackRest label. */
+function isSnapshot(c: Body): boolean {
+  return c.textOrNull('snapshot') !== null
 }
 
 /** A run the node proves was never started: not applied, and why. */

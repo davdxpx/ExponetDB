@@ -285,6 +285,16 @@ type CapBackupVerifyArgs struct {
 	Snapshot *string `json:"snapshot"`
 }
 
+// CapBackupVerifyArgs2 is part of an exponetdb.node/v1 message.
+type CapBackupVerifyArgs2 struct {
+	Cluster    ClusterRef          `json:"cluster"`
+	Repository BackupRepositoryRef `json:"repository"`
+	// Pattern: ^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+	RunID string `json:"runId"`
+	// Pattern: ^[0-9a-f]{8,64}$
+	Snapshot string `json:"snapshot"`
+}
+
 // CapConfigApplyArgs2 is part of an exponetdb.node/v1 message.
 type CapConfigApplyArgs2 struct {
 	// The parameters the plan changes, in order; every other line of the managed
@@ -2047,6 +2057,7 @@ var CapabilityKeys = []string{
 	"backup.run@1",
 	"backup.timers@1",
 	"backup.verify@1",
+	"backup.verify@2",
 	"config.update@1",
 	"cpu.stats@1",
 	"disk.stats@1",
@@ -2104,6 +2115,8 @@ func NewCapabilityArgs(key string) (any, bool) {
 		return &CapBackupTimersArgs{}, true
 	case "backup.verify@1":
 		return &CapBackupVerifyArgs{}, true
+	case "backup.verify@2":
+		return &CapBackupVerifyArgs2{}, true
 	case "config.update@1":
 		return &CapConfigUpdateArgs{}, true
 	case "cpu.stats@1":
@@ -2199,6 +2212,8 @@ func NewCapabilityResult(key string) (any, bool) {
 	case "backup.timers@1":
 		return &CapBackupTimersResult{}, true
 	case "backup.verify@1":
+		return &CapRunStartedResult{}, true
+	case "backup.verify@2":
 		return &CapRunStartedResult{}, true
 	case "config.update@1":
 		return &CapConfigUpdateResult{}, true

@@ -1,0 +1,14 @@
+{
+  "cluster": {
+    "localName": "17/main",
+    "systemIdentifier": "7291234567890123456"
+  },
+  "repository": {
+    "repositoryId": "bkr_01M60000000000000000000001",
+    "engine": "restic",
+    "stanza": null,
+    "repoIndex": null
+  },
+  "runId": "run_01M60000000000000000000002",
+  "snapshot": "4bba301e4bba301e4bba301e4bba301e4bba301e4bba301e4bba301e4bba301e"
+}

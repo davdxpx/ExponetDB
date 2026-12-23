@@ -238,6 +238,25 @@ const IDENTITY_MISMATCH = {
   },
 } as const satisfies Record<string, ReasonGuidance>
 
+/** The next step per reason a backup was not proven (`backup.verify`). */
+const BACKUP_VERIFY_GUIDANCE = {
+  backup_check_failed: {
+    resolution: ADMIN,
+    remediation:
+      'The verification of the backup ended with a problem: a damaged or missing file, a gap in the WAL archive after it, or an archive that could not be listed. Do not rely on it until it is settled: check that the host reaches the repository and that WAL archiving works, then verify again. If it fails again, make a new full backup and verify that one.',
+  },
+  backup_damaged: {
+    resolution: ADMIN,
+    remediation:
+      'The verification read the backup and found files that are damaged, incomplete or missing. Do not rely on it: make a new backup now, verify that one, and look at the storage of the repository. An older backup may still be whole; verify it before it is needed.',
+  },
+  backup_not_read: {
+    resolution: ADMIN,
+    remediation:
+      'The verification did not read the backup to its end, so nothing is proven about it. Check that the host reaches the repository, that its credentials are valid and that the host has the memory and the PostgreSQL programs for it, then verify again. If that fails too, make a new backup and verify that one.',
+  },
+} as const satisfies Record<string, ReasonGuidance>
+
 const READ_AGAIN = {
   read_again_since: {
     resolution: HUMAN,
@@ -551,6 +570,7 @@ export const ERROR_GUIDANCE = {
       ...CATALOG_READ_GUIDANCE,
       ...IDENTITY_MISMATCH,
       ...READ_AGAIN,
+      ...BACKUP_VERIFY_GUIDANCE,
     },
   },
   VERIFICATION_ERROR: {
@@ -618,7 +638,7 @@ export const ERROR_GUIDANCE = {
   BACKUP_REQUIRED: {
     resolution: ADMIN,
     remediation:
-      'A verified backup newer than the required age must exist first; ask an administrator to run and verify one, then plan again.',
+      'A verified backup newer than the required age must exist first; ask an administrator to run and verify one (a logical backup does not count), then plan again.',
   },
   BACKUP_NOT_VERIFIED: {
     resolution: ADMIN,
