@@ -31,6 +31,8 @@ export const wave9Keys = {
     ['wave9', 'query-stats', path, window, order, limit] as const,
   statementHistory: (path: string, queryId: string, range: HistoryRange, role?: string) =>
     ['wave9', 'statement-history', path, queryId, range, role ?? null] as const,
+  statementAdvice: (path: string, queryId: string, role?: string) =>
+    ['wave9', 'statement-advice', path, queryId, role ?? null] as const,
   tableStats: (path: string, schema: string | undefined) =>
     ['wave9', 'table-stats', path, schema ?? null] as const,
   advisorFindings: (path: string) => ['wave9', 'advisor-findings', path] as const,
@@ -51,6 +53,8 @@ export const wave9Keys = {
 
 /** How often an open page reads the Control Store's mirror again. */
 export const BACKUP_POLL_MS = 30_000
+/** The same while a check of a listed backup waits or runs. */
+export const CHECK_POLL_MS = 5_000
 /** How often the sampled statements and the live table statistics are read again. */
 export const STATS_POLL_MS = 60_000
 /** One page of a backup list. */
@@ -110,6 +114,26 @@ export function statementHistoryQuery(
   })
 }
 
+/** Read once per visit: it reads the target live, and an answer changes slowly. */
+export function statementAdviceQuery(
+  client: ApiClient,
+  path: string,
+  queryId: string,
+  role: string | undefined,
+) {
+  return queryOptions({
+    queryKey: wave9Keys.statementAdvice(path, queryId, role),
+    queryFn: ({ signal }) =>
+      client.operation('getStatementAdvice', {
+        params: { target: path, pgQueryId: queryId },
+        query: role === undefined ? {} : { role },
+        signal,
+      }),
+    enabled: isTargetPath(path) && isPgQueryId(queryId),
+    staleTime: 5 * STATS_POLL_MS,
+  })
+}
+
 export function tableStatsQuery(client: ApiClient, path: string, schema: string | undefined) {
   return queryOptions({
     queryKey: wave9Keys.tableStats(path, schema),
@@ -162,7 +186,14 @@ export function catalogQuery(client: ApiClient, clusterId: string) {
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: isClusterId(clusterId),
-    refetchInterval: poll(BACKUP_POLL_MS),
+    refetchInterval: (query) => {
+      const checked = query.state.data?.pages.some((page) =>
+        page.backups.some(
+          (b) => b.latestCheck?.state === 'waiting' || b.latestCheck?.state === 'running',
+        ),
+      )
+      return poll(checked === true ? CHECK_POLL_MS : BACKUP_POLL_MS)(query)
+    },
   })
 }
 

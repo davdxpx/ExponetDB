@@ -170,12 +170,14 @@ async function step(
   name: string,
   phase: 'step_started' | 'step_finished',
   outcome?: string,
+  reason?: string,
 ): Promise<void> {
   await store.query(
     'operations.event.step',
     `INSERT INTO operations.operation_events (operation_id, kind, detail)
-     VALUES ($1, $2, jsonb_strip_nulls(jsonb_build_object('step', $3::text, 'outcome', $4::text)))`,
-    [operationId, phase, name, outcome ?? null],
+     VALUES ($1, $2, jsonb_strip_nulls(jsonb_build_object('step', $3::text, 'outcome', $4::text,
+       'errorCode', CASE WHEN $5::text IS NOT NULL THEN 'OUTCOME_UNKNOWN' END, 'reason', $5::text)))`,
+    [operationId, phase, name, outcome ?? null, reason ?? null],
   )
 }
 
@@ -546,7 +548,10 @@ async function drive(
     const outcome = typeof found === 'object' ? found.outcome : found
     const refusal = typeof found === 'object' && found.outcome === 'not_applied' ? found : undefined
     if (outcome === 'unknown') {
-      await step(store, id, 'reconcile', 'step_finished', outcome)
+      // The state stays, but why it is unknown may have changed: the view shows the latest reason.
+      const reason =
+        typeof found === 'object' && found.outcome === 'unknown' ? found.reason : undefined
+      await step(store, id, 'reconcile', 'step_finished', outcome, reason)
       await store.query(
         'operations.lease.drop_attention',
         `UPDATE operations.operations SET lease_owner = NULL, lease_expires_at = NULL

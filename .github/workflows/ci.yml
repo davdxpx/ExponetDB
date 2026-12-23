@@ -279,7 +279,7 @@ jobs:
   postgres:
     needs: changes
     if: needs.changes.outputs.heavy == 'true'
-    # `bun run test:integration` in three parts, each with its own servers: the suites of one part
+    # `bun run test:integration` in parts, each with its own servers: the suites of one part
     # never disturb those of another (a health sample reads the sessions of the whole server), and
     # together they are every package's suites (`tooling/test/workflows.test.ts` checks it).
     name: PostgreSQL integration (${{ matrix.part }}; Control Store on 17, targets on 16, 17, 18)
@@ -290,12 +290,16 @@ jobs:
       matrix:
         include:
           - part: server
-            cli: true
             filter: --filter=@exponetdb/server
-          - part: migrations-engine
-            filter: --filter=@exponetdb/migrations-engine
-          # By exclusion, so a new package is tested without a change here.
+          # Its suites run one after the other (vitest.integration.config.ts), so on two runners.
+          - part: migrations-engine 1 of 2
+            filter: --filter=@exponetdb/migrations-engine -- --shard=1/2
+          - part: migrations-engine 2 of 2
+            filter: --filter=@exponetdb/migrations-engine -- --shard=2/2
+          # By exclusion, so a new package is tested without a change here. The packed CLI runs in
+          # the shortest part.
           - part: every other package
+            cli: true
             filter: --filter=!@exponetdb/server --filter=!@exponetdb/migrations-engine
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -333,7 +337,7 @@ jobs:
           # max_connections: the parallel test installations share this server; its roles get a
           # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
           docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:55432:5432 \
+            -p 127.0.0.1:15432:5432 \
             postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
             -c max_connections=400
           # Wait for the final server: during initialization the image runs a
@@ -345,7 +349,7 @@ jobs:
             sleep 1
           done
           docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT version()'
-          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:55432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
+          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:15432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
 
       # versitygw (Apache-2.0) as the S3-compatible endpoint of the audit
       # checkpoint export contract, with a root key generated for this run
@@ -356,15 +360,15 @@ jobs:
           secret="$(openssl rand -hex 24)"
           echo "::add-mask::$secret"
           docker run -d --name exdb-s3 -e ROOT_ACCESS_KEY=exdbtest -e ROOT_SECRET_KEY="$secret" \
-            --tmpfs /data -p 127.0.0.1:57070:7070 \
+            --tmpfs /data -p 127.0.0.1:17070:7070 \
             versity/versitygw:v1.8.0@sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499 \
             --port :7070 posix /data
           for _ in $(seq 1 30); do
-            curl -s -o /dev/null http://127.0.0.1:57070/ && break
+            curl -s -o /dev/null http://127.0.0.1:17070/ && break
             sleep 1
           done
           {
-            echo "EXDB_TEST_S3_ENDPOINT=http://127.0.0.1:57070"
+            echo "EXDB_TEST_S3_ENDPOINT=http://127.0.0.1:17070"
             echo "EXDB_TEST_S3_ACCESS_KEY=exdbtest"
             echo "EXDB_TEST_S3_SECRET_KEY=$secret"
           } >> "$GITHUB_ENV"
@@ -442,7 +446,7 @@ jobs:
           # max_connections: the parallel test installations share this server; its roles get a
           # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
           docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:55432:5432 \
+            -p 127.0.0.1:15432:5432 \
             postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
             -c max_connections=400
           # Wait for the final server: during initialization the image runs a
@@ -453,7 +457,7 @@ jobs:
             docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
             sleep 1
           done
-          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:55432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
+          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:15432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
 
       # Wave 7: the approval round from MCP runs against real managed targets
       # (the same pinned servers as the integration job).
@@ -529,9 +533,12 @@ jobs:
           persist-credentials: false
 
       # Base images are pinned by digest in the Dockerfile; the commit is the
-      # only build input that varies.
+      # only build input that varies. This image is never deployed, so its build
+      # does not wait for an agent release that is being published.
       - name: Build the image
-        run: docker build --build-arg EXPONETDB_BUILD_COMMIT="${GITHUB_SHA}" -t exponetdb:ci .
+        run: |
+          docker build --build-arg EXPONETDB_BUILD_COMMIT="${GITHUB_SHA}" \
+            --build-arg EXPONETDB_AGENT_PACKAGE_WAIT=no -t exponetdb:ci .
 
       - name: Image runs as a non-root user
         run: test "$(docker image inspect exponetdb:ci --format '{{.Config.User}}')" = node
@@ -824,33 +831,31 @@ jobs:
   node-host-scenarios:
     needs: changes
     if: needs.changes.outputs.heavy == 'true'
-    # The same host, one scenario per runner (G6 record, Part A §9): each
-    # recreates its PostgreSQL 17 cluster and Control Store database, so one
-    # scenario's failure never hides another's evidence. Every run writes its
-    # record (running, then passed, failed or lab_unavailable) under
+    # The same host, a few scenarios per runner, one after the other (G6
+    # record, Part A §9): each recreates its PostgreSQL 17 cluster and Control
+    # Store database, and a failed one never stops the next, so one scenario's
+    # failure never hides another's evidence. Every run writes its record
+    # (running, then passed, failed or lab_unavailable) under
     # EXDB_LAB_RUN_DIR, printed at the end of the job. `capabilities` is the
     # whole flow in one test (control-plane.md §9: REST plans, the gateway and
-    # worker roles, the e2e-built agent and helper, a restart through systemd).
-    # The two scenarios of about ten minutes are first, so they start first.
-    name: Host scenario ${{ matrix.scenario }} (systemd)
+    # worker roles, the e2e-built agent and helper, a restart through systemd);
+    # it is first in its group, because it uses the cluster of the step below as it is.
+    # `update` installs an agent at the places of a real host and refuses a machine that has one: it is alone.
+    # The groups take about the same time. A runner per scenario costs more than it
+    # saves: preparing one takes longer than most scenarios, and pull requests wait for runners.
+    name: Host scenarios ${{ matrix.scenarios }} (systemd)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        scenario:
-          - capabilities
-          - crash-points
-          - config
-          - enrollment
-          - hba
-          - roles-tls-credentials
-          - job-keys
-          - partition
-          - journal
-          - identity
-          - production
-          - secrets
+        scenarios:
+          - crash-points hba
+          - helper-crash-points config
+          - partition journal
+          - capabilities enrollment
+          - roles-tls-credentials secrets job-keys identity production
+          - update
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
@@ -889,14 +894,14 @@ jobs:
           # max_connections: the parallel test installations share this server; its roles get a
           # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
           docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:55432:5432 \
+            -p 127.0.0.1:15432:5432 \
             postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
             -c max_connections=400
           for _ in $(seq 1 90); do
             docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
             sleep 1
           done
-          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:55432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
+          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:15432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
 
       # Download cache only; --frozen-lockfile verifies every package (see the header).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -908,22 +913,28 @@ jobs:
       - name: Install (lockfile must be current)
         run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
 
-      - name: Scenario
+      - name: Scenarios
         working-directory: apps/server
         env:
-          SCENARIO: ${{ matrix.scenario }}
+          GROUP: ${{ matrix.scenarios }}
         run: |
           eval "$(cat "$RUNNER_TEMP/clusters.env")"
           test -d /run/systemd/system
-          file="test/host/$SCENARIO.host.test.ts"
-          if [ "$SCENARIO" = capabilities ]; then file=test/agent-capabilities.host.test.ts; fi
-          sudo -E env "PATH=$PATH" "EXDB_TEST_PG_URL=$EXDB_TEST_PG_URL" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
-            EXDB_NODE_E2E_AGENT_USER=exdbagent "EXDB_LAB_RUN_DIR=$RUNNER_TEMP/lab-runs" \
-            bun run test:host "$file"
+          failed=""
+          read -ra scenarios <<<"$GROUP"
+          for scenario in "${scenarios[@]}"; do
+            file="test/host/$scenario.host.test.ts"
+            if [ "$scenario" = capabilities ]; then file=test/agent-capabilities.host.test.ts; fi
+            sudo -E env "PATH=$PATH" "EXDB_TEST_PG_URL=$EXDB_TEST_PG_URL" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
+              EXDB_NODE_E2E_AGENT_USER=exdbagent "EXDB_LAB_RUN_DIR=$RUNNER_TEMP/lab-runs" \
+              bun run test:host "$file" || failed="$failed $scenario"
+          done
+          if [ -n "$failed" ]; then echo "::error::failed:$failed"; exit 1; fi
 
       - name: Run record
         if: always()
-        run: sudo cat "$RUNNER_TEMP"/lab-runs/*.json || echo "no run record written"
+        # The directory is root's (mode 0700), so root's shell expands the names.
+        run: sudo sh -c 'cat "$1"/*.json' _ "$RUNNER_TEMP/lab-runs" || echo "no run record written"
 
   ci-ok:
     # The single required check (see the header). `if: always()` so that a

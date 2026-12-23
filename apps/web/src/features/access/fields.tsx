@@ -18,7 +18,13 @@ export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(fun
   ref,
 ) {
   return (
-    <select ref={ref} {...props} className={cn(inputVariants({ size: 'small' }), className)}>
+    // The browser centers the text of a select and gives it a line of its own height: with the
+    // padding of an input there is no room for it, and the letters are cut at the bottom.
+    <select
+      ref={ref}
+      {...props}
+      className={cn(inputVariants({ size: 'small' }), 'py-0', className)}
+    >
       {options.map((option) => (
         <option key={option.value} value={option.value}>
           {option.label}

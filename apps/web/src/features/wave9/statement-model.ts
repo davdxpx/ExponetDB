@@ -3,6 +3,8 @@ import type { ResponseOf } from '../../lib/api/client.ts'
 
 /** Pure helpers of the statement page: its address, and the server's points as chart points. */
 export type StatementHistory = ResponseOf<'getStatementHistory'>
+export type StatementAdvice = ResponseOf<'getStatementAdvice'>
+export type Proposal = StatementAdvice['proposals'][number]
 export type HistoryPoint = StatementHistory['points'][number]
 
 export const HISTORY_RANGES = ['24h', '7d', '30d', '1y'] as const
@@ -35,6 +37,17 @@ export function statementSearch(raw: Record<string, unknown>): StatementSearch {
 export function statementHref(performanceHref: string, queryId: string, role?: string): string {
   const query = role === undefined ? '' : `?${new URLSearchParams({ role }).toString()}`
   return `${performanceHref}/${queryId}${query}`
+}
+
+/**
+ * A proposal as the text of a new draft: its SQL, with the way back as a
+ * comment above it. A name with a line break would end the comment, so the
+ * way back is left out then (the page shows it all the same).
+ */
+export function draftText(proposal: Pick<Proposal, 'sql' | 'rollbackSql'>): string {
+  const sql = proposal.sql ?? ''
+  const back = proposal.rollbackSql
+  return back === null || /[\r\n]/.test(back) ? sql : `-- The way back (down.sql): ${back}\n${sql}`
 }
 
 /** One metric as chart points: an interval without a value is a gap with its reason, never zero. */

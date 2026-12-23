@@ -188,6 +188,17 @@ export async function readClient(
   clientId: OAuthClientId,
   options: { readonly forUpdate?: boolean } = {},
 ): Promise<OAuthClientRecord | undefined> {
+  if (options.forUpdate === true) {
+    // The identity of a service client first: an ended account locks its identity and then ends its
+    // grants and its client. A client never changes its identity.
+    await q.query(
+      'oauth.client.hold_identity',
+      `SELECT 1 FROM auth.identities
+        WHERE identity_id = (SELECT c.service_identity_id FROM oauth.clients c WHERE c.client_id = $1)
+          FOR KEY SHARE`,
+      [clientId],
+    )
+  }
   const { rows } = await q.query(
     'oauth.client.read',
     `SELECT ${CLIENT_COLUMNS} FROM oauth.clients c WHERE c.client_id = $1${options.forUpdate === true ? ' FOR UPDATE' : ''}`,

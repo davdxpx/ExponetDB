@@ -228,6 +228,7 @@ describe('node trust actions (Wave 5, ADR-0024 §6)', () => {
       'node.enroll',
       'node.revoke',
       'node.decommission',
+      'node.agent.update',
       'node.config.update',
     ] as const) {
       const a = def(id)

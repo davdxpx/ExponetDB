@@ -372,7 +372,7 @@ const NOT_A_RESULT = /^(no_checkpoint|checkpoint_stale|export_\w+|\w+_verificati
  * sends the reasons of both checks in one list, so this holds only where every failed check has
  * such a reason and no other reason is there: one that may be a finding keeps the word "failed".
  */
-function honestReasons(reasons: readonly string[]): readonly string[] {
+export function honestReasons(reasons: readonly string[]): readonly string[] {
   const failed = reasons.filter((reason) => reason.endsWith('_verification_failed'))
   const rest = reasons.filter(
     (reason) => !reason.endsWith('_verification_failed') && !NOT_A_RESULT.test(reason),
@@ -456,6 +456,15 @@ function exponetdb(health: VerdictReads['controlPlane']): Check {
       count: 1,
     })),
   ]
+  // Not a fault of a part, but nobody answers for what these accounts do.
+  const leftBehind = health.value.accountsLeftBehind
+  if (leftBehind === undefined) {
+    lines.push({ level: 'unknown', text: t('verdict.exponetdb.accountsUnknown'), href, count: 1 })
+  } else {
+    lines.push(
+      ...counted('attention', 'verdict.exponetdb.accountsLeftBehind', leftBehind, '/access/review'),
+    )
+  }
   // The server's own overall word is never better than what the page says.
   if (state !== 'operational' && lines.every((line) => line.level === 'unknown')) {
     lines.push({

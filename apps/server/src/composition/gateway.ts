@@ -1,6 +1,7 @@
 import { agentApi } from '@exponetdb/application'
 import {
   AgentGateway,
+  type AgentPackage,
   certificatePem,
   type GatewayPki,
   gatewayIdentityDue,
@@ -10,6 +11,7 @@ import {
 import type { HealthCheck } from '@exponetdb/observability'
 import type { GatewayConfig } from '../config/env.ts'
 import { type AgentListener, listenAgentApi } from '../interfaces/gateway/agent-listener.ts'
+import { imageAgentPackage } from './agent-release.ts'
 import type { RoleServices } from './role.ts'
 import type { Runtime } from './runtime.ts'
 
@@ -45,12 +47,25 @@ export function composeGateway(
   let timer: NodeJS.Timeout | undefined
   let stopped = false
 
+  // Without a readable release the gateway serves everything else.
+  const offered = async (): Promise<AgentPackage | undefined> => {
+    try {
+      const found = await imageAgentPackage()
+      log.info('gateway.agent_package', { version: found?.version ?? 'none' })
+      return found
+    } catch (error) {
+      log.error('gateway.agent_package.unreadable', { err: error })
+      return undefined
+    }
+  }
+
   const open = async (pki: GatewayPki, endpoint: { host: string; port: number }) => {
     const gateway = new AgentGateway({
       store: services.store,
       pki,
       clock: runtime.clock,
       installationId: config.installationId,
+      agentPackage: await offered(),
     })
     let identity = mintGatewayIdentity(pki, runtime.clock)
     listener = await listenAgentApi({

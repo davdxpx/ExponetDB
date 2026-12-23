@@ -24,7 +24,10 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
       const session = await open(server, db, 'observer')
       try {
         const proven = await provenNotNullColumns(session)
-        expect([...proven].sort()).toEqual(['public.leads.Title', 'public.leads.note'])
+        expect([...proven]).toEqual([
+          ['public.leads.Title', ['leads_title_nn']],
+          ['public.leads.note', ['leads_note_nn']],
+        ])
       } finally {
         await session.close()
       }

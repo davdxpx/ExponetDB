@@ -16,6 +16,7 @@ import { wave9Keys } from './keys.ts'
 import {
   type BackupEntry,
   isBackupId,
+  isCheckOpen,
   isNodeId,
   isObserved,
   LAYER_KEYS,
@@ -65,9 +66,9 @@ export function useReason(refusals: Refusals) {
   }
 }
 
-function useInvalidateCluster(clusterId: string): () => void {
+function useInvalidateCluster(clusterId: string): () => Promise<void> {
   const queryClient = useQueryClient()
-  return () => void queryClient.invalidateQueries({ queryKey: wave9Keys.cluster(clusterId) })
+  return () => queryClient.invalidateQueries({ queryKey: wave9Keys.cluster(clusterId) })
 }
 
 // ----- refresh the catalog -----
@@ -105,7 +106,7 @@ export function RefreshCatalog(props: {
               }),
             )
             props.onStarted(operation)
-            invalidate()
+            void invalidate()
           } catch (error) {
             props.refusals.record('refresh', error)
             throw error
@@ -123,7 +124,6 @@ export function VerifyBackup(props: {
   readonly backup: BackupEntry
   readonly tier: 'prod' | 'nonprod'
   readonly refusals: Refusals
-  readonly onStarted: (operation: Operation) => void
 }): ReactNode {
   const { client } = useApi()
   const start = useInlineOperation()
@@ -138,7 +138,9 @@ export function VerifyBackup(props: {
         ? t('wave9.verify.missing')
         : !isBackupId(backup.id)
           ? t('wave9.verify.badId')
-          : undefined
+          : isCheckOpen(backup.latestCheck)
+            ? t('wave9.verify.open')
+            : undefined
   return (
     <>
       <ActionButton
@@ -156,14 +158,14 @@ export function VerifyBackup(props: {
         tier={props.tier}
         onConfirm={async () => {
           try {
-            const operation = await start(() =>
+            await start(() =>
               client.operation('verifyBackup', {
                 params: { clusterId: props.clusterId, backupId: backup.id },
                 body: {},
               }),
             )
-            props.onStarted(operation)
-            invalidate()
+            // The dialog closes once the row was read again and tells the check.
+            await invalidate()
           } catch (error) {
             props.refusals.record('verify', error)
             throw error

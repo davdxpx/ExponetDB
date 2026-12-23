@@ -50,7 +50,8 @@ const (
 	EndpointRenew     = "/agent/v1/renew"
 )
 
-// JobEndpoint returns /agent/v1/jobs/{jobId}/{action} for start, progress or complete.
+// JobEndpoint returns /agent/v1/jobs/{jobId}/{action} for start, progress,
+// complete or package.
 func JobEndpoint(jobID, action string) string {
 	return "/agent/v1/jobs/" + jobID + "/" + action
 }

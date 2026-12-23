@@ -2045,6 +2045,96 @@ export const StatementHistorySchema = z
   })
   .meta({ id: 'StatementHistory' })
 
+/** The proposals for one statement (performance.md §2.2). REST only. */
+export const STATEMENT_ADVICE_RULES = [
+  'missing_index',
+  'expression_index',
+  'stale_statistics',
+  'dead_rows',
+  'function_on_column',
+  'pattern_search',
+  'large_offset',
+  'many_rows',
+  'many_calls',
+] as const
+export const STATEMENT_ADVICE_NOTES = [
+  'little_time',
+  'not_run_recently',
+  'text_unavailable',
+  'statement_unsupported',
+  'table_unresolved',
+  'small_table',
+  'reads_little',
+  'reads_most_rows',
+  'index_exists',
+  'partial_index',
+  'value_converted',
+  'no_usable_condition',
+  'or_condition',
+  'row_security',
+  'too_much',
+] as const
+
+export const StatementAdviceSchema = z
+  .object({
+    targetId: TargetIdSchema,
+    queryId: z.string().regex(/^-?[0-9]{1,20}$/),
+    digest: Sha256DigestSchema,
+    measured: z
+      .object({
+        from: TimestampSchema,
+        to: TimestampSchema,
+        calls: z.int().min(1),
+        totalTimeMs: z.number().min(0),
+        meanTimeMs: z.number().min(0),
+        rowsPerCall: z.number().min(0),
+        pagesPerCall: z.number().min(0),
+      })
+      .nullable()
+      .meta({
+        description:
+          'What the statement cost in the last 7 days (sampled); the proposals rest on it. null: no sample of it, so nothing is proposed.',
+      }),
+    proposals: z
+      .array(
+        z.object({
+          rule: z.enum(STATEMENT_ADVICE_RULES),
+          confidence: z.enum(['likely', 'possible']).meta({
+            description:
+              'likely: the numbers and the text agree; possible: something the rules cannot see decides. Neither was tried out.',
+          }),
+          object: name(512, 'The table or column, quoted for display.').nullable(),
+          message: name(1024, 'What was found; may quote catalog names.'),
+          remediation: name(1024, 'What to do; may quote catalog names.'),
+          evidence: z.record(
+            z.string().max(64),
+            z.union([z.string().max(512), z.number(), z.boolean(), z.null()]),
+          ),
+          price: z.array(name(512, 'What it costs.')).max(5),
+          sql: name(2048, 'The change as SQL for a migration draft; never executed as it is.')
+            .nullable()
+            .meta({
+              description:
+                'The change as SQL for a migration draft, or null when it is not one SQL change. It goes through plan, approval, apply and verify like every migration.',
+            }),
+          rollbackSql: name(1024, 'The SQL that takes the change back.').nullable(),
+        }),
+      )
+      .max(8),
+    notes: z
+      .array(
+        z.object({
+          code: z.enum(STATEMENT_ADVICE_NOTES),
+          object: name(512, 'The table or column, quoted for display.').nullable(),
+          message: name(1024, 'Why nothing is proposed, or what limits a proposal.'),
+        }),
+      )
+      .max(40),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'StatementAdvice' })
+
 export const TableStatsSchema = z
   .object({
     targetId: TargetIdSchema,
@@ -2625,6 +2715,10 @@ export const InstallationHealthSchema = z
     observedAt: TimestampSchema.optional().meta({
       description: 'Wave 8, additive: when the server read these signals.',
     }),
+    accountsLeftBehind: z.int().min(0).optional().meta({
+      description:
+        'Active service accounts whose responsible person is no longer active, or with a live key or grant of a person who left that nobody decided to keep (additive). They keep working until a person decides; the state above does not include them.',
+    }),
   })
   .meta({
     id: 'InstallationHealth',
@@ -2816,10 +2910,32 @@ export const AuditChainSchema = z
       runsIn: z.literal('worker'),
       resultPersisted: z.literal(false).meta({
         description:
-          'A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below.',
+          'A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below and the breaks that stand.',
       }),
       incremental: AuditChainRunSchema.nullable(),
       full: AuditChainRunSchema.nullable(),
+      standingBreaks: z
+        .array(
+          z.object({
+            scope: openEnum(['chain', 'copies'], 'The stored chain, or its exported copies.'),
+            foundBy: openEnum(['incremental', 'full'], 'The worker check that found it.'),
+            reason: ReasonCodeSchema,
+            seq: z.int().nonnegative().nullable().meta({
+              description:
+                'The sequence of the event or the exported copy; null when it is not known.',
+            }),
+            foundAt: TimestampSchema,
+            confirmedAt: TimestampSchema.meta({
+              description: 'The last check that found it again.',
+            }),
+          }),
+        )
+        .max(16)
+        .optional()
+        .meta({
+          description:
+            'Breaks a worker check found, oldest first, kept until a full check has looked at the place and found it whole. A later run that fails for another reason, or passes without covering the place, does not remove it.',
+        }),
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,

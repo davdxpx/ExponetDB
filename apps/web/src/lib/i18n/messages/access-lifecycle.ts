@@ -56,6 +56,14 @@ export const accessLifecycleMessages = {
   'access.review.flag.global_scope': 'Everything',
   'access.review.flag.owner_role': 'Owner',
   'access.review.flag.service_account': 'Service account',
+  'access.review.flag.no_responsible_person': 'Nobody responsible',
+  'access.review.without.title': 'Service accounts somebody left behind',
+  'access.review.without.body':
+    'These accounts still work, but the person responsible for them is no longer active, or a key or grant of somebody who left still works. Open each one and decide.',
+  'access.review.without.loading': 'Looking for service accounts somebody left behind.',
+  'access.review.without.failed':
+    'Service accounts somebody left behind could not be read: {reason}',
+  'access.review.without.more': 'Only the first {count} are listed.',
   'access.review.observed': 'Read at {time}.',
   'access.review.more': 'Bindings after the first {count}',
   'access.review.loadMore': 'Load more bindings',

@@ -168,8 +168,21 @@ export const wave9Messages = {
   'wave9.verify.body':
     'The files of the backup are read and checked. Only a restore drill proves that it can be restored.',
   'wave9.verify.action': 'Start verification',
-  'wave9.verify.started':
-    'Verification started. The files count as checked only after the run passed.',
+  'wave9.verify.open': 'A check of this backup is already on its way.',
+  'wave9.check.waiting': 'Waits to be checked, since',
+  'wave9.check.waiting.why': 'Only one backup, check or restore of a cluster runs at a time.',
+  'wave9.check.running': 'Files are being checked, since',
+  'wave9.check.needsAttention':
+    'Whether the check still runs is not known. A person has to look at it. Started',
+  'wave9.check.notFinished':
+    'The last check ended without an answer. It says nothing about the backup. Ended',
+  'wave9.check.reason.damaged': 'Files are damaged, incomplete or missing. Found',
+  'wave9.check.reason.problem':
+    'The check found a problem in the backup or in the WAL archive after it. Found',
+  'wave9.check.reason.notRead':
+    'The check could not read the backup to its end, so nothing is proven about it. Ended',
+  'wave9.check.follow': 'Follow the check',
+  'wave9.check.why': 'See why and what to do',
   'wave9.verify.notFinished': 'Only a finished backup can be verified.',
   'wave9.verify.missing': 'The engine no longer lists this backup.',
   'wave9.verify.badId': 'The backup id is not one the page can send.',

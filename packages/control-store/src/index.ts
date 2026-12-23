@@ -52,6 +52,7 @@ export {
   schemaState,
 } from './ledger.ts'
 export {
+  ACCOUNTABILITY_LOCK,
   AUDIT_CHAIN_LOCK,
   BOOTSTRAP_OWNER_LOCK,
   EXDB_HASHED_LOCK_NAMESPACE,
@@ -64,10 +65,15 @@ export {
   checkTaskName,
   claimDueTask,
   finishTask,
+  type Mark,
+  makeTaskDue,
   overdueTasks,
+  readMarks,
   registerTasks,
   releaseTasks,
   renewTask,
+  setMark,
+  settleMarks,
   type TaskOutcome,
   type TaskState,
   taskStates,
