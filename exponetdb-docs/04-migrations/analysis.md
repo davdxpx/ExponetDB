@@ -503,14 +503,17 @@ planning (`packages/postgres/src/piece-table.ts`), and an offline lint says that
   cascading foreign key) are judged like stored code (§2): not proven quiet is refused. So are the defaults of
   columns set to `DEFAULT`.
 - **What it reads.** The statement, and quiet code, are refused too when they read a table that the change itself
-  changes: its own table, one a foreign key carries it on to, or one its triggers add rows to. Functions
+  changes: its own table, one a foreign key carries it on to, or one its triggers add rows to. A trigger that runs after the
+  change may read what triggers like it add: it sees the same however the table is cut. Functions
   and views are followed however far they lead. Which expression sets off a cast, an operator or
   the check of a domain is not followed: one of them that reads such a table is enough.
+- **Row security** that holds for the execution role is refused: PostgreSQL would refuse every piece.
 - **Not refused, only told:** the current time (`now()`), which moves on from piece to piece. **Not noticed:** a trigger that gives
-  a row another key. The test in the statement still keeps such a row from being changed twice.
+  a row another key (the test in the statement still keeps such a row from being changed twice), or that changes a column a
+  foreign key points at, which the statement does not set.
 - **The smallest key.** A row with the smallest value of the key's type is looked for at the start of the run only. The plan
   reads as the observer, which has no right to read rows.
 - **Time.** The plan counts the fewest pieces from the table statistics and says how long they take with a
   second each and a rest as long. Load, locks and smaller pieces make it longer. It is an estimate, not a measurement (§3).
 
-[OBSERVED] `pieces-plan.int.test.ts` plans more than 40 changes on PostgreSQL 17, at least one for each reason about the table.
+[OBSERVED] `pieces-plan.int.test.ts` plans more than 50 changes on PostgreSQL 17, at least one for each reason about the table.

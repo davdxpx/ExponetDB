@@ -14,7 +14,7 @@ import {
   parseWith,
   walk,
 } from './parse.ts'
-import { type PieceForm, type PieceTable, pieceForm, piecesOf } from './pieces.ts'
+import { type PieceForm, type PieceTable, pieceForm, piecesOf, readsClock } from './pieces.ts'
 import { isQuietBuiltin } from './quiet-functions.ts'
 import {
   type AddedKind,
@@ -22,6 +22,7 @@ import {
   relationsRead,
   StoredCode,
   type StoredCodeCatalog,
+  type StoredItem,
 } from './stored-code.ts'
 
 /**
@@ -3868,6 +3869,8 @@ export interface PieceCode {
   }[]
   /** The tables its functions and views read. */
   readonly reads: readonly string[]
+  /** A default it sets uses the current time. */
+  readonly usesTime: boolean
 }
 
 /**
@@ -3888,7 +3891,7 @@ export function pieceCode(
   } catch (error) {
     if (!(error instanceof RangeError)) throw error
     const what = 'an expression nested too deep to look through'
-    return { against: [{ what, why: 'unproven', table: null }], reads: [] }
+    return { against: [{ what, why: 'unproven', table: null }], reads: [], usesTime: false }
   }
 }
 
@@ -3906,28 +3909,40 @@ function codeOfPieces(
   const written = parsed.ok ? parsed.statements.find((s) => piecesOf(s) !== undefined) : undefined
   const form = written === undefined ? undefined : pieceForm(written)
   if (code === undefined || written === undefined || form === undefined) {
-    return { against, reads: [] }
+    return { against, reads: [], usesTime: false }
   }
   const unproven = (what: string) => against.push({ what, why: 'unproven', table: null })
   for (const what of code.values) unproven(what)
   const { relation: _, ...parts } = piecesOf(written)?.node ?? {}
   const statement = 'a function or a view in the statement'
 
-  const items = [
+  const items: (StoredItem & { readonly before?: boolean })[] = [
     ...table.changes.flatMap((c) => (c.command === 'update' ? code.rowItems(c, c.defaults) : [])),
     ...table.triggers,
   ]
   // Partitions and the tables above them hold the same rows.
   const changed = new Map<string, string>()
   for (const t of [...table.changes, ...table.above]) changed.set(nameOf(t), nameOf(t))
-  const quiet: { readonly what: string; readonly reads: readonly string[] }[] = []
+  // What runs before a row is changed sees nothing yet of the rows that this statement adds at its
+  // end, but those of earlier pieces. What runs at the end sees both, however it is cut; only what
+  // others add before the change is all there by then in one statement.
+  const quiet: {
+    readonly what: string
+    readonly reads: readonly string[]
+    readonly early: boolean
+  }[] = []
   const added = new Map<string, string>()
+  const addedEarly = new Set<string>()
   for (const item of items) {
     const what = `${item.kind} ${item.name} of ${item.schema}.${item.relation}`.slice(0, 200)
     const reach = code.itemLoud(item) ? null : code.reach({ items: [item] })
     if (reach === null) unproven(what)
     else {
-      quiet.push({ what, reads: reach.reads.map(nameOf) })
+      {
+        const early = item.before !== false
+        if (early) for (const t of reach.adds) addedEarly.add(nameOf(t))
+        quiet.push({ what, reads: reach.reads.map(nameOf), early })
+      }
       for (const t of reach.adds) added.set(nameOf(t), what)
     }
   }
@@ -3935,11 +3950,11 @@ function codeOfPieces(
     const what = 'a cast, an operator or a domain of the database'
     const reach = code.reach({ values: true })
     if (reach === null) unproven(what)
-    else quiet.push({ what, reads: [...reach.reads, ...reach.adds].map(nameOf) })
+    else quiet.push({ what, reads: [...reach.reads, ...reach.adds].map(nameOf), early: true })
   }
   // Rows of its own table that a trigger adds would be changed by a later piece.
-  for (const { what, reads } of quiet) {
-    const hit = reads.find((t) => changed.has(t))
+  for (const { what, reads, early } of quiet) {
+    const hit = reads.find((t) => changed.has(t) || (early ? added : addedEarly).has(t))
     if (hit !== undefined) against.push({ what, why: 'reads', table: hit })
   }
   for (const [t, what] of added) {
@@ -3958,7 +3973,14 @@ function codeOfPieces(
     }
   }
   const once = new Map(against.map((a) => [JSON.stringify([a.what, a.why]), a]))
-  return { against: [...once.values()], reads }
+  const expression = (sql: string) => {
+    const made = parseWith(major, `SELECT ${sql}`)
+    return made.ok ? made.statements[0]?.node : undefined
+  }
+  const usesTime = items.some(
+    (i) => i.kind === 'default' && i.text !== null && readsClock(expression(i.text)),
+  )
+  return { against: [...once.values()], reads, usesTime }
 }
 
 /** The most severe compatibility class of a list (`unknown` wins for gating, C-30). */

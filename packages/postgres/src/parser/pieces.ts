@@ -70,7 +70,10 @@ export interface PieceTable {
   /** Rules for the command, of the table and of the tables a foreign key carries it on to. */
   readonly rules: readonly string[]
   /** Triggers the command sets off, enabled ones only. */
-  readonly triggers: readonly (StoredItem & { readonly perRow: boolean })[]
+  readonly triggers: readonly (StoredItem & {
+    readonly perRow: boolean
+    readonly before: boolean
+  })[]
   /** The key is computed from other columns. */
   readonly generatedKey: boolean
   /** The changes that reach tables: this one first, then those that foreign keys carry on. */
@@ -78,13 +81,15 @@ export interface PieceTable {
     readonly schema: string
     readonly name: string
     readonly command: 'update' | 'delete'
-    /** The columns set; of a DELETE none. */
+    /** The columns set, and those computed from others; of a DELETE none. */
     readonly columns: readonly string[]
     /** Those of them that are set to their default. */
     readonly defaults: readonly string[]
   }[]
   /** The tables it is a partition of, however far up. */
   readonly above: readonly { readonly schema: string; readonly name: string }[]
+  /** Row security holds for the execution role, so it could miss rows. */
+  readonly rowSecurity: boolean
   /** What the execution role lacks on the table; null when there is no such role. */
   readonly missingRights: readonly string[] | null
   /** A foreign key from the table to itself. */
@@ -151,7 +156,7 @@ function isConstant(tree: unknown): boolean {
 
 const CLOCKS = /^(?:now|statement_timestamp|transaction_timestamp|clock_timestamp|timeofday|age)$/
 
-function readsClock(tree: unknown): boolean {
+export function readsClock(tree: unknown): boolean {
   let found = false
   walk(tree, (type, node) => {
     const text = type === 'A_Const' ? (node['sval'] as JsonNode | undefined)?.['sval'] : undefined
@@ -331,8 +336,11 @@ export function pieceForm(statement: ParsedStatement): PieceForm | undefined {
   if (verb === 'delete') {
     let conditional = false
     walk(rest, (type, n) => {
-      // The key alone says nothing about which rows go: it is never null.
-      if (type === 'ColumnRef' && names(n['fields'])?.at(-1) !== key) conditional = true
+      // The key alone says nothing about which rows go: it is never null. Compared with another
+      // table it does.
+      if (type === 'SubLink' || (type === 'ColumnRef' && column({ [type]: n }) !== key)) {
+        conditional = true
+      }
       return undefined
     })
     if (!conditional) problems.add('no_condition')

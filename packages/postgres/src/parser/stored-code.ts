@@ -124,7 +124,7 @@ const RUNS_ADDED: Readonly<
 const QUIET_EXTENSIONS = new Set(
   (
     'btree_gin btree_gist citext cube dict_int dict_xsyn earthdistance fuzzystrmatch hstore ' +
-    'intarray isn ltree pg_trgm pgcrypto seg tcn tsm_system_rows tsm_system_time unaccent ' +
+    'intarray isn ltree moddatetime pg_trgm pgcrypto seg tcn tsm_system_rows tsm_system_time unaccent ' +
     'uuid-ossp vector'
   ).split(' '),
 )
@@ -237,6 +237,26 @@ function assignment(source: string): readonly [string, string] | null {
     }
   }
   return null
+}
+
+/**
+ * The `search_path` a function sets for itself; null when it has none, or one that depends on who
+ * calls it.
+ */
+function fixedPath(created: JsonNode): readonly string[] | null {
+  const options = Array.isArray(created['options']) ? created['options'] : []
+  let path: readonly string[] | null = null
+  for (const o of options) {
+    const set = nodeType(nodeType(o)?.body['arg'])
+    if (set?.type !== 'VariableSetStmt' || set.body['name'] !== 'search_path') continue
+    const args = Array.isArray(set.body['args']) ? set.body['args'] : []
+    const names = args.map((a) => {
+      const text = (nodeType(a)?.body['sval'] as JsonNode | undefined)?.['sval']
+      return typeof text === 'string' ? text : ''
+    })
+    path = names.length === 0 || names.includes('$user') ? null : names
+  }
+  return path
 }
 
 /**
@@ -720,14 +740,14 @@ export class StoredCode {
     const adds = new Map<string, Named>()
     const seen = new Set<string>()
     let opaque = false
-    const text = (sql: string): void => {
+    const text = (sql: string, path: readonly string[] | null = null): void => {
       if (sql.trim() === '') return
       const parsed = parseWith(this.#major, sql)
       if (!parsed.ok) opaque = true
       else {
         const tree = parsed.statements.map((s) => ({ [s.type]: s.node }))
         calls(tree)
-        for (const ref of relationsRead(tree)) read(ref, null)
+        for (const ref of relationsRead(tree)) read(ref, path)
       }
     }
     const run = (ref: Ref): void => {
@@ -741,13 +761,14 @@ export class StoredCode {
           opaque = true
           continue
         }
+        const path = fixedPath(node)
         calls([node['parameters'], node['sql_body']])
         for (const r of relationsRead([node['parameters'], node['sql_body']])) read(r, null)
         if (f.language === 'sql') {
-          if (node['sql_body'] === undefined) text(f.source)
+          if (node['sql_body'] === undefined) text(f.source, path)
           continue
         }
-        for (const v of declaredValues(f.source)) text(`SELECT ${v}`)
+        for (const v of declaredValues(f.source)) text(`SELECT ${v}`, path)
         const tree = parsePlpgsql(f.definition)
         if (tree === undefined) opaque = true
         walk(tree, (type, expr) => {
@@ -755,9 +776,9 @@ export class StoredCode {
           const query = expr['query']
           const mode = Number(expr['parseMode'] ?? 0)
           if (typeof query !== 'string') opaque = true
-          else if (mode === 0) text(query)
-          else if (mode <= 2) text(`SELECT ${query}`)
-          else for (const p of assignment(query) ?? [query]) text(`SELECT ${p}`)
+          else if (mode === 0) text(query, path)
+          else if (mode <= 2) text(`SELECT ${query}`, path)
+          else for (const p of assignment(query) ?? [query]) text(`SELECT ${p}`, path)
           return undefined
         })
       }
