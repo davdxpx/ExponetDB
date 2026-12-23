@@ -8,6 +8,9 @@ imports it (`bun run boundaries` refuses it).
   `hostssl` + `scram-sha-256`, a CA generated for the run) and one
   PostgreSQL 17 without TLS. `EXDB_TEST_TARGETS` names the description
   file; without it the suites fail, they are never skipped.
+- `rotationServer()`, `setRolePassword(login, password)`: one more PostgreSQL
+  17 (TLS), the only one on which a test gives a shared login role another
+  password. On the other servers that refuses every other suite's logins.
 - Fixtures: hostile metadata, a REOSA-shaped synthetic schema (shapes only,
   neutral `acme_*` names, no data), the 2,000-table plan-guard catalog and
   the consumer-sized catalog of the fingerprint budget (400 tables, 380

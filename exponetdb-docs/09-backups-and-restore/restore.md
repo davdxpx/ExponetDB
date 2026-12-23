@@ -222,6 +222,14 @@ A drill that leaves a scratch cluster behind is not `passed` until
 | Agent or host lost mid-restore | operation `needs_attention`; scratch state is inspected by `restore.prepare` on re-plan |
 | Engine cannot read the backup (version) | caught at planning by `engineCanRead` |
 
+**[DECIDED]** (2026-12-23) After a failed drill or restore the operation names the
+next step itself: read its checks, correct the cause, discard the copy if it is
+still there, plan again. When the checks did not finish, a person first ends the
+operation (force-release); the copy can be discarded a few minutes later, once the
+worker has closed its record. The databases and the backup are unchanged. No migration is
+involved, so it never advises a resume or a forward fix
+([`operations-engine.md`](../02-control-plane/operations-engine.md)).
+
 ## 8. MCP and agents
 
 **[OBSERVED]** (2026-10-13, Wave 7; `packages/contracts/src/mcp/tools.ts`,

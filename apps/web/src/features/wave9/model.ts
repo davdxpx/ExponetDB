@@ -229,6 +229,11 @@ const REASON_KEYS: Readonly<Record<string, MessageKey>> = {
   drill_never: 'wave9.reason.drillNever',
   drill_not_counted: 'wave9.reason.drillNotCounted',
   drill_overdue: 'wave9.reason.drillOverdue',
+  checked_not_off_host: 'wave9.reason.checkedNotOffHost',
+  checked_logical_only: 'wave9.reason.checkedLogicalOnly',
+  checked_not_listed: 'wave9.reason.checkedNotListed',
+  checked_catalog_stale: 'wave9.reason.checkedCatalogStale',
+  drill_cadence_missing: 'wave9.reason.drillCadenceMissing',
   drill_failed: 'wave9.reason.drillFailed',
   lock_not_proven: 'wave9.reason.lockNotProven',
   offline_key_unconfirmed: 'wave9.reason.offlineKeyUnconfirmed',
@@ -253,11 +258,18 @@ export const RPO_BASIS_KEYS: Readonly<Record<Protection['rpo']['basis'], Message
   none: 'wave9.protection.rpo.basis.none',
 }
 
-export const DRILL_STATE_KEYS: Readonly<Record<Protection['drill']['state'], MessageKey>> = {
+const DRILL_STATE_KEYS: Readonly<Record<Protection['drill']['state'], MessageKey>> = {
   passed_in_cadence: 'wave9.protection.drill.passed',
   overdue: 'wave9.protection.drill.overdue',
   failed: 'wave9.protection.drill.failed',
   never: 'wave9.protection.drill.never',
+}
+
+/** The drill state in words. Nothing is overdue where no policy says when a drill is due. */
+export function drillStateKey(drill: Protection['drill']): MessageKey {
+  return drill.state === 'overdue' && drill.cadenceDays === null
+    ? 'wave9.protection.drill.cadenceMissing'
+    : DRILL_STATE_KEYS[drill.state]
 }
 
 // ----- repositories -----
