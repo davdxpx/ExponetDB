@@ -228,7 +228,7 @@
           {
             "properties": {
               "agent": {
-                "description": "Not a person through the Web App or the CLI (the policy fact agent).",
+                "description": "Not a person in the Web App or the CLI.",
                 "type": "boolean"
               },
               "identityId": {
@@ -244,7 +244,7 @@
                 "type": "string"
               },
               "via": {
-                "description": "The client the identity acted through (ci: a service account).",
+                "description": "Client kind (ci: a service account).",
                 "enum": [
                   "web",
                   "rest",
@@ -273,7 +273,7 @@
               },
               "via": {
                 "const": "system",
-                "description": "ExponetDB itself (a worker), no identity.",
+                "description": "ExponetDB itself.",
                 "type": "string"
               }
             },
@@ -5378,7 +5378,7 @@
           "covers": {
             "description": "ADR-0040, additive: stream bundles whose effect the imported history already holds. Each becomes a ledger row of the baseline (origin legacy_import) that planning counts as applied. Closed under dependsOn; on production each needs staging evidence; each verify.sql must hold on the target.",
             "items": {
-              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             },
@@ -6965,7 +6965,7 @@
         "type": "object"
       },
       "BreakGlassGrantState": {
-        "description": "Derived from the stored grant and the database clock: revoked, else expired, else used_up, else active.",
+        "description": "By the database clock: revoked, else expired, else used_up, else active.",
         "enum": [
           "active",
           "expired",
@@ -8589,7 +8589,7 @@
             "type": "string"
           },
           "status": {
-            "description": "incomplete: the snapshot had a visibility gap, so nothing was compared (an incomplete fingerprint is never authoritative); not_comparable: the baseline and the current schema differ in canonicalizer or PostgreSQL major; failed: the read failed (errorCode), never shown as clean. None of these changes a finding.",
+            "description": "incomplete: a part was unreadable, nothing compared, currentFingerprint not authoritative; not_comparable: canonicalizer or PostgreSQL major differs; failed: the read failed (errorCode). None is clean or changes a finding.",
             "pattern": "^[a-z][a-z0-9_]{0,63}$",
             "type": "string",
             "x-extensible-enum": [
@@ -8722,7 +8722,7 @@
             "type": "string"
           },
           "requestedBy": {
-            "description": "Who asked: the worker’s schedule, or the identity that ran the check on demand (a person or a service account; a delegated client acts as the identity that delegated). The client the call came through is not recorded with the check, and a drift check is not an audit event today (OD-34).",
+            "description": "The schedule, or the identity that ran the check (for a delegated client, the delegating one; the client is not recorded). No audit event.",
             "oneOf": [
               {
                 "properties": {
@@ -8763,7 +8763,7 @@
             "type": "string"
           },
           "status": {
-            "description": "incomplete: the snapshot had a visibility gap, so nothing was compared (an incomplete fingerprint is never authoritative); not_comparable: the baseline and the current schema differ in canonicalizer or PostgreSQL major; failed: the read failed (errorCode), never shown as clean. None of these changes a finding.",
+            "description": "incomplete: a part was unreadable, nothing compared, currentFingerprint not authoritative; not_comparable: canonicalizer or PostgreSQL major differs; failed: the read failed (errorCode). None is clean or changes a finding.",
             "pattern": "^[a-z][a-z0-9_]{0,63}$",
             "type": "string",
             "x-extensible-enum": [
@@ -12651,7 +12651,7 @@
           "migrationId": {
             "anyOf": [
               {
-                "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "Migration ULID.",
                 "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -13206,7 +13206,7 @@
             "items": {
               "anyOf": [
                 {
-                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "Migration ULID.",
                   "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                   "type": "string"
                 },
@@ -13221,7 +13221,7 @@
             "type": "array"
           },
           "migrationId": {
-            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "Migration ULID.",
             "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
@@ -13304,7 +13304,7 @@
             "type": "string"
           },
           "migrationId": {
-            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "Migration ULID.",
             "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
@@ -13351,7 +13351,7 @@
             "type": "string"
           },
           "migrationId": {
-            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "Migration ULID.",
             "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
@@ -13440,7 +13440,7 @@
                   "type": "string"
                 },
                 "migrationId": {
-                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "Migration ULID.",
                   "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                   "type": "string"
                 },
@@ -13644,7 +13644,7 @@
             "items": {
               "anyOf": [
                 {
-                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "Migration ULID.",
                   "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                   "type": "string"
                 },
@@ -13666,7 +13666,7 @@
             "type": "string"
           },
           "migrationId": {
-            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "Migration ULID.",
             "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
@@ -13819,7 +13819,7 @@
           "migrationId": {
             "anyOf": [
               {
-                "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "Migration ULID.",
                 "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -13922,7 +13922,7 @@
             "type": "integer"
           },
           "first": {
-            "description": "The first failing assertion, described by object names from the migration and the catalog.",
+            "description": "The first failing assertion (names from the migration and the catalog).",
             "maxLength": 200,
             "type": "string",
             "x-untrusted": true
@@ -14049,7 +14049,7 @@
                 "migrationId": {
                   "anyOf": [
                     {
-                      "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "Migration ULID.",
                       "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                       "type": "string"
                     },
@@ -14201,7 +14201,7 @@
           "forwardFixFor": {
             "description": "The plan is a forward fix for these migrations (failure-and-recovery.md E2): each was applied on this target, its latest verification failed, and a planned migration names it directly in dependsOn; otherwise VALIDATION_FAILED. On production, rule migration.dependencies-verified then passes for exactly these dependencies and shows them; every other requirement (approval, evidence) stays. The failed verification stays until migration.verify passes again.",
             "items": {
-              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             },
@@ -14232,7 +14232,7 @@
           },
           "migrationIds": {
             "items": {
-              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             },
@@ -14278,7 +14278,7 @@
             ]
           },
           "failureKind": {
-            "description": "Kind of the SQLSTATE (failure-and-recovery.md §1.1); nextSteps follows it.",
+            "description": "Kind of the SQLSTATE; nextSteps follows it.",
             "enum": [
               "transient",
               "environment",
@@ -14290,10 +14290,10 @@
           },
           "gate": {
             "$ref": "#/components/schemas/MigrationGate",
-            "description": "What the pre-commit gate (L0) found when it rolled the migration back."
+            "description": "What the pre-commit gate found when it rolled back."
           },
           "migrationId": {
-            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "Migration ULID.",
             "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
@@ -14482,7 +14482,7 @@
                   "type": "string"
                 },
                 "migrationId": {
-                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "Migration ULID.",
                   "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                   "type": "string"
                 },
@@ -14512,7 +14512,7 @@
           "incompleteNontransactional": {
             "description": "Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.",
             "items": {
-              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             },
@@ -14562,7 +14562,7 @@
                   "type": "string"
                 },
                 "migrationId": {
-                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "Migration ULID.",
                   "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                   "type": "string"
                 },
@@ -14650,7 +14650,7 @@
                   "items": {
                     "anyOf": [
                       {
-                        "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                        "description": "Migration ULID.",
                         "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                         "type": "string"
                       },
@@ -14666,7 +14666,7 @@
                   "type": "array"
                 },
                 "migrationId": {
-                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "Migration ULID.",
                   "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                   "type": "string"
                 },
@@ -14926,7 +14926,7 @@
           "heads": {
             "description": "Bundles no other bundle depends on (at most 1000, by id); empty when the graph is not valid (then `bundles` are ordered by id).",
             "items": {
-              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             },
@@ -15194,7 +15194,7 @@
                 "description": "Part A follow-up 4, additive: a baseline's engine layer accepted the live schema as the verified state of the last of this many migrations applied after the baseline, a chain that starts at the reviewed schema.",
                 "properties": {
                   "last": {
-                    "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "Migration ULID.",
                     "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                     "type": "string"
                   },
@@ -15304,7 +15304,7 @@
           "migrationId": {
             "anyOf": [
               {
-                "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "Migration ULID.",
                 "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -15328,7 +15328,7 @@
                 "description": "Part A follow-up 4, additive: a baseline's engine layer accepted the live schema as the verified state of the last of this many migrations applied after the baseline, a chain that starts at the reviewed schema.",
                 "properties": {
                   "last": {
-                    "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "Migration ULID.",
                     "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                     "type": "string"
                   },
@@ -15445,7 +15445,7 @@
                 "description": "Part A follow-up 4, additive: a baseline's engine layer accepted the live schema as the verified state of the last of this many migrations applied after the baseline, a chain that starts at the reviewed schema.",
                 "properties": {
                   "last": {
-                    "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "Migration ULID.",
                     "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                     "type": "string"
                   },
@@ -16271,7 +16271,7 @@
         "type": "object"
       },
       "NodeHealthState": {
-        "description": "pending_enrollment: enrolled, not yet bound by the worker; binding_failed: its bind proof did not hold (refused for good); offline: no heartbeat within 60 s (control-plane.md §2).",
+        "description": "pending_enrollment: enrolled, not yet bound; binding_failed: its bind proof did not hold (refused for good); offline: no heartbeat within 60 s.",
         "enum": [
           "active",
           "degraded",
@@ -18204,12 +18204,12 @@
             "type": "string"
           },
           "lastEventId": {
-            "description": "The newest event id; unchanged means nothing happened.",
+            "description": "Unchanged: nothing happened.",
             "pattern": "^(0|[1-9][0-9]{0,18})$",
             "type": "string"
           },
           "migrations": {
-            "description": "Per-migration outcomes, in plan order.",
+            "description": "In plan order.",
             "items": {
               "$ref": "#/components/schemas/MigrationProgress"
             },
@@ -18219,7 +18219,7 @@
             "$ref": "#/components/schemas/OperationNextAction"
           },
           "observedAt": {
-            "description": "When the server read this state.",
+            "description": "When this state was read.",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
@@ -18324,7 +18324,7 @@
                       "description": "Part A follow-up 4, additive: a baseline's engine layer accepted the live schema as the verified state of the last of this many migrations applied after the baseline, a chain that starts at the reviewed schema.",
                       "properties": {
                         "last": {
-                          "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "Migration ULID.",
                           "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                           "type": "string"
                         },
@@ -18434,7 +18434,7 @@
                 "migrationId": {
                   "anyOf": [
                     {
-                      "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "Migration ULID.",
                       "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                       "type": "string"
                     },
@@ -18458,7 +18458,7 @@
                       "description": "Part A follow-up 4, additive: a baseline's engine layer accepted the live schema as the verified state of the last of this many migrations applied after the baseline, a chain that starts at the reviewed schema.",
                       "properties": {
                         "last": {
-                          "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "Migration ULID.",
                           "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                           "type": "string"
                         },
@@ -18575,7 +18575,7 @@
                       "description": "Part A follow-up 4, additive: a baseline's engine layer accepted the live schema as the verified state of the last of this many migrations applied after the baseline, a chain that starts at the reviewed schema.",
                       "properties": {
                         "last": {
-                          "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "Migration ULID.",
                           "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                           "type": "string"
                         },
@@ -18891,7 +18891,7 @@
             "type": "string"
           },
           "reason": {
-            "description": "Maturation DBX, additive: the reason code the operation kind reported with the code (e.g. node_pki_not_initialized with PRECONDITION_FAILED, error-model.md §4.2); remediation is then the fix for that reason.",
+            "description": "The reason code behind the code; remediation is then the fix for it.",
             "pattern": "^[a-z][a-z0-9_]{0,63}$",
             "type": "string"
           },
@@ -18907,7 +18907,7 @@
         "type": "object"
       },
       "OperationNextAction": {
-        "description": "What a person does next. wait: the server works; approve: a person approves; inspect: a person decides; resume: stopped part-way, plan a resume; forward_fix: applied, verification failed; replan: plan again (nothing applied, or the approval was rejected or expired); none: done.",
+        "description": "wait: the server works; approve, inspect: a person approves or decides; resume: stopped part-way, plan a resume; forward_fix: applied, verification failed; replan: nothing applied, plan again; none: done.",
         "enum": [
           "none",
           "wait",
@@ -19285,12 +19285,12 @@
             "type": "string"
           },
           "lastEventId": {
-            "description": "The newest event id; unchanged means nothing happened.",
+            "description": "Unchanged: nothing happened.",
             "pattern": "^(0|[1-9][0-9]{0,18})$",
             "type": "string"
           },
           "migrations": {
-            "description": "Per-migration outcomes, in plan order.",
+            "description": "In plan order.",
             "items": {
               "$ref": "#/components/schemas/MigrationProgress"
             },
@@ -19300,7 +19300,7 @@
             "$ref": "#/components/schemas/OperationNextAction"
           },
           "observedAt": {
-            "description": "When the server read this state.",
+            "description": "When this state was read.",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
@@ -19409,7 +19409,7 @@
                       "description": "Part A follow-up 4, additive: a baseline's engine layer accepted the live schema as the verified state of the last of this many migrations applied after the baseline, a chain that starts at the reviewed schema.",
                       "properties": {
                         "last": {
-                          "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "Migration ULID.",
                           "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                           "type": "string"
                         },
@@ -19519,7 +19519,7 @@
                 "migrationId": {
                   "anyOf": [
                     {
-                      "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "Migration ULID.",
                       "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                       "type": "string"
                     },
@@ -19543,7 +19543,7 @@
                       "description": "Part A follow-up 4, additive: a baseline's engine layer accepted the live schema as the verified state of the last of this many migrations applied after the baseline, a chain that starts at the reviewed schema.",
                       "properties": {
                         "last": {
-                          "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "Migration ULID.",
                           "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                           "type": "string"
                         },
@@ -19660,7 +19660,7 @@
                       "description": "Part A follow-up 4, additive: a baseline's engine layer accepted the live schema as the verified state of the last of this many migrations applied after the baseline, a chain that starts at the reviewed schema.",
                       "properties": {
                         "last": {
-                          "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "Migration ULID.",
                           "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                           "type": "string"
                         },
@@ -20130,7 +20130,7 @@
       "PlanBreakGlass": {
         "properties": {
           "approvable": {
-            "description": "Whether an approval can still be given: false once the grant was revoked or expired, and also while the grant is still active when its holder is no longer an active owner (the dispatch admission would refuse it). A used-up grant still holds: the plan counted its use when it was applied.",
+            "description": "Whether an approval can still be given: false once the grant is revoked or expired, or its holder is no longer an active owner. A used-up grant still holds.",
             "type": "boolean"
           },
           "expiresAt": {
@@ -20186,10 +20186,10 @@
           },
           "breakGlass": {
             "$ref": "#/components/schemas/PlanBreakGlass",
-            "description": "The break-glass grant the plan was made under, with its state and end."
+            "description": "The break-glass grant the plan was made under."
           },
           "change": {
-            "description": "The exact change and its analysis; migration content names bundles by digest, never SQL.",
+            "description": "The exact change and its analysis; bundles by digest, never SQL.",
             "properties": {
               "analysis": {
                 "$ref": "#/components/schemas/JsonValue"
@@ -20592,7 +20592,7 @@
             "type": "string"
           },
           "policyRules": {
-            "description": "The rules that did not pass (fail, unknown, warn), with remediation.",
+            "description": "The rules that did not pass, with remediation.",
             "items": {
               "$ref": "#/components/schemas/PolicyRuleResult"
             },
@@ -21785,10 +21785,10 @@
           },
           "breakGlass": {
             "$ref": "#/components/schemas/PlanBreakGlass",
-            "description": "The break-glass grant the plan was made under, with its state and end."
+            "description": "The break-glass grant the plan was made under."
           },
           "change": {
-            "description": "The exact change and its analysis; migration content names bundles by digest, never SQL.",
+            "description": "The exact change and its analysis; bundles by digest, never SQL.",
             "properties": {
               "analysis": {
                 "$ref": "#/components/schemas/JsonValue"
@@ -22174,7 +22174,7 @@
             "type": "string"
           },
           "policyRules": {
-            "description": "The rules that did not pass (fail, unknown, warn), with remediation.",
+            "description": "The rules that did not pass, with remediation.",
             "items": {
               "$ref": "#/components/schemas/PolicyRuleResult"
             },
@@ -25029,7 +25029,7 @@
             "type": "string"
           },
           "migrationId": {
-            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "Migration ULID.",
             "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
@@ -26286,7 +26286,7 @@
       "SchemaObjectRef": {
         "properties": {
           "key": {
-            "description": "The canonical fp1 key of the object (schema-fingerprints.md §3).",
+            "description": "Canonical fp1 key of the object.",
             "items": {
               "description": "Canonical key element.",
               "maxLength": 2048,
@@ -26326,7 +26326,7 @@
           "parent": {
             "anyOf": [
               {
-                "description": "Owning table, view or type of a column, constraint, index, trigger, policy or rule.",
+                "description": "The table, view or type it belongs to.",
                 "maxLength": 63,
                 "type": "string",
                 "x-untrusted": true
@@ -44014,7 +44014,7 @@
             "name": "migrationId",
             "required": true,
             "schema": {
-              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             }
@@ -44113,7 +44113,7 @@
             "name": "migrationId",
             "required": true,
             "schema": {
-              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             }
@@ -44228,7 +44228,7 @@
             "name": "migrationId",
             "required": true,
             "schema": {
-              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             }
@@ -50929,7 +50929,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "Migration ULID.",
                   "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                   "type": "string"
                 },
@@ -51060,7 +51060,7 @@
             "name": "migrationId",
             "required": true,
             "schema": {
-              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             }
@@ -51209,7 +51209,7 @@
             "name": "migrationId",
             "required": true,
             "schema": {
-              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             }
@@ -51363,7 +51363,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "Migration ULID.",
                   "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                   "type": "string"
                 },

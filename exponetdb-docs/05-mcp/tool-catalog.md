@@ -220,6 +220,12 @@ and the CLI). Their `toolVersion` was raised (`migration_plan`,
 4). The budget of the Wave 7 tool list was raised from 150 000 to 175 000
 characters (the baseline stood at 148 023), and the whole served list is
 now bounded at 220 000 (`packages/contracts/test/mcp-tools.test.ts`).
+**[OBSERVED]** (2026-12-23) The served list had grown to 219 986 of its
+220 000 characters. Descriptions of shared result fields were shortened
+(references to our own documents and wave names, repetitions), which brings
+it to about 215 000; no input, output shape, limit or safety statement
+changed. A tool that adds fields saves characters elsewhere or uses this
+room; the bound stays.
 Verification retry (`POST /operations/{id}/retry-verification`) stays REST
 and CLI only: it is not a plan but a direct action, and on production it
 would read production data through `verify.sql` without the approval
