@@ -685,7 +685,8 @@ above the commands in the same list, so arrow keys and Enter work alike.
   it. For tables, the last word is the name (in `public.orders`, what follows the
   dot); each other word may also be in the schema's name, or be the product, the
   project or the environment of the database (`staging orders`, `archive
-  orders`). Databases named so are read first.
+  orders`). Databases named so are read first. Where several words find no table,
+  the search says which one it took for the name.
 - Nothing is read before a person types. Tables are read through `GET
   /targets/{target}/schema/objects` once the typing rests for a quarter of a
   second, in at most eight databases that are not suspended: those named in the

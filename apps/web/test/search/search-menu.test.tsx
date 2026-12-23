@@ -255,6 +255,16 @@ describe('what the search did not look at', () => {
     }
   })
 
+  it('says which of several words it took for the name when no table was found', async () => {
+    const world = fleet()
+    world.globalFindings = () => page([])
+    const { dialog } = await open(world, 'orders public')
+    expect(
+      await within(dialog).findByText(/Tables were searched for the name “public”/),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText('Nothing matches your search.')).toBeNull()
+  })
+
   it('says when part of a schema is missing from the answer', async () => {
     const world = fleet()
     world.answers.set(STAGING, () => objects([], { complete: false }))

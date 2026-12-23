@@ -52,7 +52,8 @@ export function SearchMenu(): ReactNode {
   const complete =
     result.loading.length + result.failed.length + result.cut.length === 0 &&
     result.skipped + result.suspended === 0 &&
-    !result.short
+    !result.short &&
+    result.guessed === undefined
   return (
     <>
       <CommandHeader>
@@ -280,6 +281,9 @@ function Notes({ result }: { readonly result: SearchResult }): ReactNode {
   if (result.suspended > 0) notes.push(t('search.suspended', { count: result.suspended }))
   if (result.more) notes.push(t('search.more'))
   if (result.short) notes.push(t(result.searching ? 'search.short' : 'search.short.all'))
+  if (result.guessed !== undefined) {
+    notes.push(t('search.guessed', { name: result.guessed }))
+  }
   if (notes.length === 0 && result.failed.length === 0) return null
   return (
     <div className="flex shrink-0 flex-col gap-1 border-t border-default px-4 py-2 text-xs text-foreground-light">

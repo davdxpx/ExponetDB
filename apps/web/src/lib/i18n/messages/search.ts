@@ -49,6 +49,8 @@ export const searchMessages = {
     '{count, plural, one {Tables of # database were} other {Tables of # databases were}} not searched, because {count, plural, one {it is} other {they are}} suspended.',
   'search.short': 'Type a longer word to search tables too.',
   'search.short.all': 'Type one more letter to search everything.',
+  'search.guessed':
+    'Tables were searched for the name “{name}”. If another word is the name, put it last.',
   'search.none': 'Nothing matches your search.',
   'search.none.unsure': 'Nothing found so far.',
   'search.none.limited': 'Nothing matches in what you may read.',

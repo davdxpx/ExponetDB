@@ -89,6 +89,11 @@ export interface SearchResult {
   readonly suspended: number
   /** Something was not searched because what was typed is too short for it. */
   readonly short: boolean
+  /**
+   * Of several words, the one that was looked for as the name, when no object was found by it:
+   * another of the words may be the name.
+   */
+  readonly guessed: string | undefined
   /** The person may not read everything that could be searched. */
   readonly limited: boolean
   readonly retry: () => void
@@ -318,6 +323,13 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
     suspended: main === undefined ? 0 : plan.suspended,
     short:
       id === undefined && term !== '' && (!lists || (main === undefined && readable.length > 0)),
+    guessed:
+      main !== undefined &&
+      searched.length > 0 &&
+      ranked.objects.shown.length === 0 &&
+      (plan.words?.all.length ?? 0) > 1
+        ? main
+        : undefined,
     limited: id === undefined && limited,
     retry: () => {
       for (const read of [targets, servers, clusters, people, findings, ...starts, ...wholes]) {
