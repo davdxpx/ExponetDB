@@ -9,7 +9,7 @@ export const schemaMessages = {
   'schema.none': 'None',
 
   // Fingerprint, drift and the way to a change.
-  'schema.status.title': 'Fingerprint and drift',
+  'schema.status.title': 'Drift and fingerprint',
   'schema.fingerprint.what': 'Schema fingerprint',
   'schema.fingerprint.show': 'Fingerprint and details',
   'schema.fingerprint.label': 'Fingerprint',

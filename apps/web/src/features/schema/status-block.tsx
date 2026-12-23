@@ -58,6 +58,7 @@ export function SchemaStatus(props: { readonly target: TargetRoute }): ReactNode
           {t('schema.draft.link')}
         </Link>
       </p>
+      <p className="text-sm text-foreground-light">{t('schema.draft.hint')}</p>
       <FingerprintView read={fingerprint} />
     </section>
   )
@@ -127,7 +128,6 @@ function FingerprintBody({ value }: { readonly value: FingerprintRead }): ReactN
               },
             ]}
           />
-          <p className="text-sm text-foreground-light">{t('schema.draft.hint')}</p>
         </CollapsibleContent>
       </Collapsible>
       {value.complete ? null : (

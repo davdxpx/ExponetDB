@@ -223,6 +223,7 @@ describe('the schema page: fingerprint, drift and the way to a change', () => {
     })
     mountApp(SCHEMA, world)
     expect(await screen.findByText(/Snapshot store down\./)).toBeInTheDocument()
+    expect(screen.getByText(/A change starts as a draft/)).toBeInTheDocument()
     expect(document.body.textContent).not.toContain('sha256:fp1:')
     cleanup()
     const partial = readyWorld()
@@ -235,6 +236,11 @@ describe('the schema page: fingerprint, drift and the way to a change', () => {
     expect(
       await screen.findByText(/3 attributes and 1 schemas were not visible/),
     ).toBeInTheDocument()
+    // The gaps are said while the facts are still folded away.
+    expect(screen.getByRole('button', { name: 'Fingerprint and details' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
   })
 
   it('says Production on a production target', async () => {
