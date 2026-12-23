@@ -1212,7 +1212,9 @@ export function resolutionOfOperation(o: {
         return {
           kind: 'replan',
           reason:
-            'Nobody decided within the approval window: nothing ran and the plan is consumed. Make a new plan and give the new approval link to your human.',
+            o.approval !== undefined && o.approval.given >= o.approval.required
+              ? 'It was approved, but did not start within a day, so the approval no longer holds: nothing ran and the plan is consumed. Make a new plan and give the new approval link to your human.'
+              : 'Nobody decided within the approval window: nothing ran and the plan is consumed. Make a new plan and give the new approval link to your human.',
         }
       }
       return {
