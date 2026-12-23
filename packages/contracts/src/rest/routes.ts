@@ -294,6 +294,8 @@ import {
   SessionListSchema,
   SqlClassificationRequestSchema,
   SqlClassificationSchema,
+  STATEMENT_HISTORY_RANGES,
+  StatementHistorySchema,
   TableStatsSchema,
   TargetHealthHistoryQuerySchema,
   TargetHealthHistorySchema,
@@ -1029,6 +1031,24 @@ export const ROUTES = [
     }),
     response: { status: 200, schema: QueryStatsSchema },
     errors: [...LIVE_TARGET_ERRORS, 'CAPABILITY_UNAVAILABLE'],
+  },
+  {
+    operationId: 'getStatementHistory',
+    method: 'get',
+    path: '/targets/{target}/query-stats/{pgQueryId}/history',
+    summary:
+      'One statement over time: calls, time and rows per interval, with the migrations and resets of the same time (sampled, nothing is read from the target).',
+    action: 'query_stats.list',
+    pathParams: z.strictObject({
+      target: TargetRefSchema,
+      pgQueryId: z.string().regex(/^-?[0-9]{1,20}$/),
+    }),
+    query: z.strictObject({
+      range: z.enum(STATEMENT_HISTORY_RANGES).optional(),
+      role: z.string().min(1).max(63).optional(),
+    }),
+    response: { status: 200, schema: StatementHistorySchema },
+    errors: ['TARGET_NOT_FOUND', 'NOT_FOUND'],
   },
   {
     operationId: 'getRawStatement',

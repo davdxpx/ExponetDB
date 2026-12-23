@@ -77,7 +77,7 @@ func TestFormats(t *testing.T) {
 	want := map[string][2]int64{ // highest version read, version written (0: none)
 		"job-journal": {2, 2}, "nonce-cache": {1, 1}, "result-buffer": {1, 1}, "effect-ledger": {1, 1},
 		"node-state": {1, 1}, "node-identity": {1, 1}, "helper-trust": {1, 1}, "effect-ledger-record": {1, 1},
-		"helper-digest-key": {1, 1}, "node-config": {1, 0}, "tls-install": {1, 1}, "engine-run": {1, 1}, "engine-outcome": {1, 1},
+		"helper-digest-key": {1, 1}, "node-config": {1, 0}, "tls-install": {1, 1}, "update-record": {1, 1}, "engine-run": {1, 1}, "engine-outcome": {1, 1},
 	}
 	if len(table) != len(want) {
 		t.Fatalf("%d formats, want %d", len(table), len(want))

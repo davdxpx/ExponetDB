@@ -4014,6 +4014,59 @@ export type SqlReadRefusal = {
   readonly reason: string
 }
 
+export type StatementHistory = {
+  readonly bucketSeconds: number
+  readonly database: string | null
+  readonly digest: string
+  readonly migrations: (ReadonlyArray<{
+    readonly appliedAt: string
+    readonly migrationId: string
+    readonly name: string
+  }>) | null
+  readonly migrationsState: "listed" | "ledger_unknown" | "not_permitted"
+  readonly migrationsTruncated: boolean
+  readonly normalizedText: string
+  readonly observedAt: string
+  readonly points: ReadonlyArray<{
+    readonly calls: number | null
+    readonly from: string
+    readonly meanTimeMs: number | null
+    readonly rows: number | null
+    readonly sharedBlocksHit: number | null
+    readonly sharedBlocksRead: number | null
+    readonly state: "measured" | "not_recorded" | "no_sample"
+    readonly to: string
+    readonly totalTimeMs: number | null
+  }>
+  readonly queryId: string
+  readonly range: "24h" | "7d" | "30d" | "1y"
+  readonly regression: StatementRegression
+  readonly resets: ReadonlyArray<{
+    readonly at: string
+    readonly kind: "stats_reset" | "server_restart"
+  }>
+  readonly resetsTruncated: boolean
+  readonly roles: readonly string[]
+  readonly rolesTruncated: boolean
+  readonly sampling: {
+    readonly lastErrorCode: string | null
+    readonly lastSampleAt: string | null
+    readonly state: "active" | "extension_missing" | "not_sampled_yet" | "failing" | "not_permitted"
+  }
+  readonly source: string
+  readonly targetId: string
+  readonly textRedacted: boolean
+  readonly total: {
+    readonly calls: number | null
+    readonly meanTimeMs: number | null
+    readonly totalTimeMs: number | null
+  }
+  readonly window: {
+    readonly from: string
+    readonly to: string
+  }
+}
+
 export type StatementRegression = {
   readonly factor: number | null
   readonly meanTimeMs24h: number | null
@@ -4753,6 +4806,12 @@ export interface Operations {
     readonly query: Record<string, never>
     readonly body: never
     readonly response: ServiceAccount
+  }
+  getStatementHistory: {
+    readonly params: { readonly pgQueryId: string; readonly target: string }
+    readonly query: { readonly range?: "24h" | "7d" | "30d" | "1y"; readonly role?: string }
+    readonly body: never
+    readonly response: StatementHistory
   }
   getStepUp: {
     readonly params: { readonly stepUpId: string }
@@ -5886,6 +5945,7 @@ export const OPERATIONS = {
   getServer: { method: "GET", path: "/servers/{serverId}", status: 200, wave: "4", action: "server.get", shape: "object" },
   getServerRetirement: { method: "GET", path: "/servers/{serverId}/retirement", status: 200, wave: "9", action: "registry.server.retirement.get", shape: "object" },
   getServiceAccount: { method: "GET", path: "/service-accounts/{identityId}", status: 200, wave: "3B", action: "service_account.get", shape: "object" },
+  getStatementHistory: { method: "GET", path: "/targets/{target}/query-stats/{pgQueryId}/history", status: 200, wave: "9", action: "query_stats.list", shape: "object" },
   getStepUp: { method: "GET", path: "/step-ups/{stepUpId}", status: 200, wave: "6", action: "step_up.get", shape: "object" },
   getTableStats: { method: "GET", path: "/targets/{target}/table-stats", status: 200, wave: "9", action: "table_stats.list", shape: "object" },
   getTarget: { method: "GET", path: "/targets/{target}", status: 200, wave: "4", action: "target.get", shape: "object" },
