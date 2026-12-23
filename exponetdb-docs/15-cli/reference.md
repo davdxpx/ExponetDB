@@ -75,6 +75,7 @@ exit codes are in [`README.md`](./README.md).
 | [`cluster database retire`](#cluster-database-retire) | remote | plan | Plan retiring a registered database record that is no current placement (decommission its target first); the database itself is not touched. |
 | [`cluster retire`](#cluster-retire) | remote | plan | Plan retiring a cluster record with its endpoint and credential records (registry.md §4.4): only when no database is registered on it; nothing changes on the PostgreSQL cluster. |
 | [`cluster declare-tier`](#cluster-declare-tier) | remote | plan | Plan declaring the tier a cluster is meant for (OD-22): prod makes every database registered on it need production authority; nonprod leaves it to the environment. |
+| [`cluster adopt-agent`](#cluster-adopt-agent) | remote | plan | Plan handing an external cluster to the node agent of its server (one way). |
 | [`cluster declare-memory-limit`](#cluster-declare-memory-limit) | remote | plan | Plan declaring whether a cluster’s PostgreSQL runs under a memory limit (OD-68): without cgroup or overcommit, agents read no rows of its targets and people are warned. |
 | [`cluster database register`](#cluster-database-register) | remote | plan | Plan registering a database of a cluster. |
 | [`cluster credential submit`](#cluster-credential-submit) | remote | read | Open the Web App’s write-only form for a role’s password, then wait until the worker verified it. |
@@ -153,6 +154,7 @@ exit codes are in [`README.md`](./README.md).
 | [`schema diff`](#schema-diff) | remote | read | Compare two targets (or a target and a fingerprint) object by object. |
 | [`drift check`](#drift-check) | remote | plan | Run a drift check of a target now (expected vs. live schema). |
 | [`diagnose query-stats`](#diagnose-query-stats) | remote | read | Normalized statements of a target with calls, time, rows and I/O over a window (pg_stat_statements). |
+| [`diagnose query-history`](#diagnose-query-history) | remote | read | One statement over time: calls and mean time per interval, and the migrations of the same time. |
 | [`diagnose table-stats`](#diagnose-table-stats) | remote | read | Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target. |
 | [`diagnose advisors`](#diagnose-advisors) | remote | read | Run the live advisors of a target (read-only): security, performance, operations, change safety. |
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
@@ -935,9 +937,10 @@ Runs: against the server; effect: plan; action: `target.register.plan`; scopes: 
 
 | Argument or flag | Meaning |
 |---|---|
-| `--project <prj_…>` | The project. Required unless --file is given. |
-| `--environment <env_…>` | The environment. Required unless --file is given. |
-| `--database <dbs_…>` | The registered database. Required unless --file is given. |
+| `--project <project>` | A project id (prj_…) or path (product/project). Required unless --file is given. |
+| `--environment <env>` | An environment of the project's product (id or slug). Required unless --file is given. |
+| `--database <database>` | The registered database: its id (dbs_…), or its name with --cluster. Required unless --file is given. |
+| `--cluster <cls_…>` | The cluster of a --database given by name. |
 | `--mode <managed\|observed>` | observed: needs the observer credential only, writes nothing to the database and never activates (ADR-0039). Default managed. |
 | `--file <path>` | The request as a JSON or YAML file (checked against the contract). |
 | `--apply` | Apply the plan at once and wait until applied and verified. |
@@ -1162,8 +1165,8 @@ Runs: against the server; effect: read; action: `cluster.bootstrap_sql.get`; sco
 | `cluster` (required) | A cluster id. |
 | `--file <path>` | A new file to write (0600). |
 | `--database <names>` | Databases of the cluster not registered yet. |
-| `--project <prj_…>` | A project whose targets will be placed here: its execution roles too (needs migrations.read on it). |
-| `--environment <env_…>` | Only this environment of --project. |
+| `--project <project>` | A project (id or product/project) whose targets will be placed here: its execution roles too (needs migrations.read on it). |
+| `--environment <env>` | Only this environment (id or slug) of --project. |
 | `--ledger <supabase,drizzle,applied_migrations>` | Legacy ledgers the observer may read during an import. |
 | `--roles <all\|observer>` | observer: only the observer role, for an observed target on a hosted provider whose administrator is not a superuser (ADR-0039). |
 
@@ -1307,6 +1310,28 @@ Runs: against the server; effect: plan; action: `registry.cluster.declare_tier.p
 |---|---|
 | `cluster` (required) | A cluster id. |
 | `--tier <prod\|nonprod>` | The declared tier. (required) |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
+### cluster adopt-agent
+
+Plan handing an external cluster to the node agent of its server (one way).
+
+Backups, configuration changes and other host work need an agent-managed cluster. The node must be enrolled and connected and report the confirmed system identifier exactly once. The cluster keeps its id, endpoints, credentials and databases; it never becomes external again, which --one-way acknowledges. Applying it needs a fresh re-authentication, and a second person’s approval unless the cluster is declared nonprod.
+
+```text
+exponetdb cluster adopt-agent <cluster> [flags]
+```
+
+Runs: against the server; effect: plan; action: `registry.cluster.adopt_agent.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `cluster` (required) | A cluster id. |
+| `--node <nod_…>` | The node to adopt with (needed when more than one reports the cluster). |
+| `--one-way` | Acknowledge that the cluster never becomes external again. (required) |
 | `--apply` | Apply the plan at once and wait until applied and verified. |
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
 | `--no-wait` | With --apply: return once the server accepted the operation. |
@@ -2765,6 +2790,25 @@ Runs: against the server; effect: read; action: `query_stats.list`; scopes: `dia
 | `--to <time>` | Window end (RFC 3339). |
 | `--order <total_time\|mean_time\|calls\|io>` | Order of the statements. |
 | `--limit <number>` | Statements to show (1 to 500). |
+
+### diagnose query-history
+
+One statement over time: calls and mean time per interval, and the migrations of the same time.
+
+The query id is the QUERY ID column of `diagnose query-stats`. Put `--` before an id that starts with a minus sign. An interval without a value says why (no sample, or no value of this statement recorded); it is never a zero. Migrations in the same time are a coincidence, never a proven cause.
+
+```text
+exponetdb diagnose query-history <target> <query-id> [flags]
+```
+
+Runs: against the server; effect: read; action: `query_stats.list`; scopes: `diagnostics.read`; output: `StatementHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `query-id` (required) | The query id of pg_stat_statements. |
+| `--range <24h\|7d\|30d\|1y>` | How far back (default 7d). |
+| `--role <name>` | Only the calls of this database role. |
 
 ### diagnose table-stats
 

@@ -95,7 +95,7 @@ export async function createNewPrivateFile(
     if ((info.mode & 0o022) !== 0 && (info.mode & 0o1000) === 0) {
       throw new CliError(
         'file_refused',
-        `The directory ${dir} is writable by others; choose a private one.`,
+        `The directory ${dir} is writable by others; choose a private one (mkdir -m 700 <directory>).`,
       )
     }
   }
@@ -144,7 +144,7 @@ export async function checkNewPrivateFile(path: string): Promise<void> {
     if ((info.mode & 0o022) !== 0 && (info.mode & 0o1000) === 0) {
       throw new CliError(
         'file_refused',
-        `The directory ${dir} is writable by others; choose a private one.`,
+        `The directory ${dir} is writable by others; choose a private one (mkdir -m 700 <directory>).`,
       )
     }
   }

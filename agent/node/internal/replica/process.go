@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/procfs"
 )
 
 const pidFile = "postmaster.pid"
@@ -75,7 +76,7 @@ func serverProcess(parent *fsafe.Dir, name string) (pid int, ours bool, err erro
 	if !errors.Is(err, os.ErrPermission) {
 		return 0, false, fmt.Errorf("%w: %w", errUnclear, err)
 	}
-	argv, err := os.ReadFile(proc + "/cmdline")
+	argv, err := procfs.CommandLine(proc)
 	if gone, err := goneOrHidden(pid, err); gone || err != nil {
 		return 0, false, err
 	}

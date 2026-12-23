@@ -1,7 +1,8 @@
 /**
- * Messages of the Wave 9 pages (`src/features/wave9/`): performance, advisors,
- * backups of a target, the global backups page, the overview's backup slot,
- * the target overview's backup fact and the session actions of Connections.
+ * Messages of the Wave 9 pages (`src/features/wave9/`): advisors, backups of a
+ * target, the global backups page, the overview's backup slot, the target
+ * overview's backup fact and the session actions of Connections. The
+ * Performance pages have theirs in `performance.ts`.
  * Words for states never claim more than the server said: unknown and
  * unproven are said as such, an attestation is called one.
  */
@@ -14,124 +15,6 @@ export const wave9Messages = {
   'wave9.list.loadMore': 'Load more',
   'wave9.list.started': 'Started',
   'wave9.list.finished': 'Finished',
-
-  // ----- performance -----
-  'wave9.performance.description':
-    'Statement statistics over a sampled window and the health of tables and indexes.',
-  'wave9.performance.tab.statements': 'Statements',
-  'wave9.performance.tab.tables': 'Tables and indexes',
-  'wave9.statements.title': 'Statements',
-  'wave9.statements.description':
-    'Normalized statements from pg_stat_statements, as the sampler recorded them in the window.',
-  'wave9.statements.what': 'Statement statistics',
-  'wave9.statements.controls': 'Statement window and order',
-  'wave9.statements.window': 'Window',
-  'wave9.statements.window.1h': 'Last hour',
-  'wave9.statements.window.24h': 'Last 24 hours',
-  'wave9.statements.window.7d': 'Last 7 days',
-  'wave9.statements.order': 'Order by',
-  'wave9.statements.order.total': 'Total time',
-  'wave9.statements.order.mean': 'Mean time',
-  'wave9.statements.order.calls': 'Calls',
-  'wave9.statements.order.io': 'Blocks read',
-  'wave9.statements.limit': 'Show up to',
-  'wave9.statements.limitValue': '{count} statements',
-  'wave9.statements.truncated': 'Only the top {limit} statements of the window are shown',
-  'wave9.statements.empty': 'No statement ran in this window.',
-  'wave9.statements.windowRange': 'Window',
-  'wave9.statements.caption': 'Statements of the window',
-  'wave9.statements.column.statement': 'Statement',
-  'wave9.statements.column.calls': 'Calls',
-  'wave9.statements.column.total': 'Total',
-  'wave9.statements.column.mean': 'Mean',
-  'wave9.statements.column.rows': 'Rows',
-  'wave9.statements.column.blocks': 'Blocks',
-  'wave9.statements.hit': '{count} hit',
-  'wave9.statements.read': '{count} read',
-  'wave9.statements.database': 'Database',
-  'wave9.statements.role': 'Role',
-  'wave9.statements.redacted': 'Redacted',
-  'wave9.statements.redacted.note': 'The text was replaced because it could carry a secret.',
-  'wave9.statements.sampling.active': 'Sampled every {seconds} s.',
-  'wave9.statements.sampling.last': 'Last sample',
-  'wave9.statements.sampling.unreported':
-    'The server did not report the sampler state for this window.',
-  'wave9.statements.sampling.lastError': 'Last error: {code}.',
-  'wave9.statements.sampling.missing.title': 'The pg_stat_statements extension is not available',
-  'wave9.statements.sampling.missing.body':
-    'The extension is not installed or not preloaded on this target, so no statement statistics are recorded. This does not mean no statements ran.',
-  'wave9.statements.sampling.notPermitted.title': 'Statements of other roles cannot be read',
-  'wave9.statements.sampling.notPermitted.body':
-    'The observer role lacks pg_read_all_stats, so the statistics of other roles are missing. The list is incomplete.',
-  'wave9.statements.sampling.failing.title': 'Sampling is failing',
-  'wave9.statements.sampling.failing.body':
-    'The last samples failed, so the window has holes. The numbers below cover only what was sampled.',
-  'wave9.statements.sampling.notYet.title': 'Not sampled yet',
-  'wave9.statements.sampling.notYet.body':
-    'The sampler has not recorded this target yet. Statistics appear after the first samples.',
-  'wave9.statements.reset.stats': 'Statistics were reset at',
-  'wave9.statements.reset.restart': 'The server restarted at',
-  'wave9.statements.reset.deallocated': 'Statement entries were deallocated at',
-  'wave9.statements.reset.note': 'No value is counted across it.',
-  'wave9.statements.gap': 'No sample',
-  'wave9.regression.badge': 'Slower {factor}',
-  'wave9.regression.badgeUnknown': 'Slower',
-  'wave9.regression.means':
-    'Mean {recent} in the last 24 hours against {baseline} over 7 days (threshold {threshold}).',
-  'wave9.regression.coincidence':
-    'Time coincidence with {count} migrations applied in between, not a proven cause.',
-  'wave9.regression.noMigrations': 'No migration was applied in between.',
-  'wave9.regression.migrationsUnknown': 'Whether migrations ran in between is not known.',
-  'wave9.regression.insufficient': 'Not enough calls to compare (at least {calls} in each period).',
-  'wave9.tables.title': 'Tables and indexes',
-  'wave9.tables.description':
-    'A live read of the target: sizes, scans, vacuum state, transaction ID age and index markers.',
-  'wave9.tables.what': 'Table statistics',
-  'wave9.tables.schema': 'Schema',
-  'wave9.tables.schema.all': 'All schemas',
-  'wave9.tables.schema.apply': 'Apply',
-  'wave9.tables.schema.invalid': 'Enter a schema name without spaces, at most 63 characters.',
-  'wave9.tables.truncated': 'More tables or indexes exist than one read returns',
-  'wave9.tables.empty': 'The read succeeded and found no tables or indexes.',
-  'wave9.tables.emptySchema': 'The read succeeded and found no tables or indexes in {schema}.',
-  'wave9.tables.statsSince': 'Statistics count since',
-  'wave9.tables.statsSince.unknown':
-    'Since when the statistics count is not known, so an unused index cannot be dated.',
-  'wave9.tables.tables': 'Tables',
-  'wave9.tables.indexes': 'Indexes',
-  'wave9.tables.column.table': 'Table',
-  'wave9.tables.column.index': 'Index',
-  'wave9.tables.column.size': 'Size',
-  'wave9.tables.column.scans': 'Scans',
-  'wave9.tables.column.indexScans': 'Scans',
-  'wave9.tables.column.tuples': 'Rows',
-  'wave9.tables.column.maintenance': 'Maintenance',
-  'wave9.tables.column.bloat': 'Bloat',
-  'wave9.tables.column.xid': 'XID age',
-  'wave9.tables.column.markers': 'Markers',
-  'wave9.tables.indexSize': 'Indexes {size}',
-  'wave9.tables.seq': '{count} sequential',
-  'wave9.tables.idx': '{count} index',
-  'wave9.tables.live': '{count} live',
-  'wave9.tables.dead': '{count} dead',
-  'wave9.tables.vacuum': 'Vacuum',
-  'wave9.tables.analyze': 'Analyze',
-  'wave9.tables.never': 'Never',
-  'wave9.tables.bloat.none': 'Not estimated',
-  'wave9.tables.bloat.value': '~{size}',
-  'wave9.tables.bloat.estimate': 'Estimate',
-  'wave9.tables.bloat.method':
-    'Bloat is a heuristic estimate from page counts, never a measurement.',
-  'wave9.tables.marker.invalid': 'Invalid',
-  'wave9.tables.marker.duplicate': 'Duplicate of',
-  'wave9.tables.marker.unused': 'Unused',
-  'wave9.tables.marker.unusedSince': 'Since',
-  'wave9.tables.marker.unusedUndated': 'Since an unknown time',
-  'wave9.tables.marker.primary': 'Primary key',
-  'wave9.tables.marker.unique': 'Unique',
-  'wave9.tables.marker.none': 'None',
-  'wave9.tables.advisorsHint': 'Advisors check these for remediations.',
-  'wave9.tables.advisorsLink': 'Run advisors',
 
   // ----- advisors -----
   'wave9.advisors.description':
@@ -696,9 +579,6 @@ export const wave9Messages = {
   'wave9.global.column.cluster': 'Cluster',
   'wave9.global.column.protection': 'Protection',
   'wave9.global.repositories': '{count} repositories',
-  'wave9.fleet.what': 'Backup protection',
-  'wave9.fleet.none': 'No cluster is visible to you.',
-  'wave9.fleet.open': 'Open backups',
   'wave9.fact.noPlacement': 'No cluster recorded',
   'wave9.fact.reading': 'Reading',
   'wave9.fact.failed': 'Could not read ({code})',
