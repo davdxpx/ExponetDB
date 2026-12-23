@@ -504,6 +504,52 @@ describe('backup reads', () => {
     expect(drills.stdout).toContain('15m 0s')
     expect((await cli(['restore', 'list', CLS])).stdout).toContain('No restores.')
   })
+
+  it('says which checks of a restore failed and why', async () => {
+    on(
+      'GET',
+      `/clusters/${CLS}/restores`,
+      ok('listRestores', {
+        clusterId: CLS,
+        restores: [
+          {
+            id: id('rst', 11),
+            clusterId: CLS,
+            targetId: null,
+            purpose: 'drill',
+            state: 'discarded',
+            source: {
+              repositoryId: BKR,
+              backupId: null,
+              pointInTime: null,
+              timeline: null,
+              walFrom: null,
+              walTo: null,
+            },
+            destination: { kind: 'scratch', nodeId: id('nod', 12), runId: null, port: null },
+            phases: [],
+            checks: [
+              { check: 'recovery_target_reached', outcome: 'passed', detail: null },
+              { check: 'amcheck', outcome: 'not_run', detail: 'amcheck is missing' },
+              { check: 'census', outcome: 'failed', detail: 'the restored cluster holds no table' },
+            ],
+            planId: id('pln', 13),
+            operationId: null,
+            createdAt: T,
+            finishedAt: T,
+          },
+        ],
+        nextCursor: null,
+        source: 'control_store',
+        observedAt: T,
+      }),
+    )
+    const out = (await cli(['restore', 'list', CLS])).stdout.replace(/\s+/g, ' ')
+    expect(out).toContain(
+      '1/2 passed, 1 not run; failed: census (census: the restored cluster holds no table)',
+    )
+    expect(out).not.toContain('amcheck is missing')
+  })
 })
 
 describe('backup plans', () => {

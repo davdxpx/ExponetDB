@@ -6,7 +6,7 @@ never be violated. Implementation follows these documents; when code and
 documents disagree, that is a bug in one of them and is fixed in the same pull
 request.
 
-- Try it: [`getting-started.md`](./getting-started.md), a first database in 20 minutes
+- Try it: [`getting-started.md`](./getting-started.md), a first database in 20 minutes, then [`first-backup.md`](./first-backup.md), a first backup restored and counted
 - Building or changing ExponetDB, start here: [`00-product/constitution.md`](./00-product/constitution.md)
 - Then: [`01-architecture/overview.md`](./01-architecture/overview.md)
 - Decisions: [`01-architecture/adr/README.md`](./01-architecture/adr/README.md)
