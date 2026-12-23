@@ -172,6 +172,7 @@ export {
   lockPiece,
   type PieceKeyType,
   type PieceLocks,
+  probePiece,
   readTargetLoad,
   setsUnique,
   smallestKey,

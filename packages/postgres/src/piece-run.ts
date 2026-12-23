@@ -1,3 +1,4 @@
+import { TargetError } from './errors.ts'
 import type { PieceConstant, PieceForm } from './parser/pieces.ts'
 import type { CatalogReader, TargetSession } from './session.ts'
 import { ident, join, literal, qualified, sql, type TrustedSql } from './sql.ts'
@@ -170,6 +171,62 @@ export function executePiece(
     sql`EXECUTE exponetdb_pieces(${bound(t, lower)}, ${bound(t, upper)})`,
     timeoutMs,
   )
+}
+
+/**
+ * The rows of the range whose present version this transaction wrote, counted by the (sub)transaction
+ * that wrote it. A trigger with an exception block writes in one of its own, so the number of ours is
+ * not enough: a row that is visible although its writer is still in progress can only be ours. An
+ * older writer than this transaction is somebody else's without a look.
+ */
+async function writtenHere(
+  reader: CatalogReader,
+  t: CutTable,
+  lower: string,
+  upper: string,
+): Promise<ReadonlyMap<string, string>> {
+  const rows = await reader.query(
+    sql`SELECT w.writer::pg_catalog.text AS writer, w.rows::pg_catalog.text AS rows
+  FROM (SELECT xmin AS writer, pg_catalog.count(*) AS rows FROM ONLY ${table(t)}
+         WHERE ${range(t, lower, upper)} AND pg_catalog.age(xmin) <= 0 GROUP BY xmin) w
+ WHERE pg_catalog.pg_xact_status((pg_catalog.pg_current_xact_id()::pg_catalog.text::pg_catalog.int8
+         - pg_catalog.age(w.writer))::pg_catalog.text::pg_catalog.xid8) = 'in progress'`,
+  )
+  return new Map(rows.map((r) => [r.text('writer'), r.text('rows')]))
+}
+
+/**
+ * Runs the prepared change a second time and takes that back: `changes_again` when it changed a row
+ * that this piece had already written. Rows that somebody else committed in between are none of those,
+ * and they stay as they were written, like every row that arrives behind a finished bound. `locked`
+ * when somebody else holds such a row: the piece as a whole can be tried again.
+ */
+export async function probePiece(
+  session: TargetSession,
+  t: CutTable,
+  lower: string,
+  upper: string,
+  timeoutMs: number,
+): Promise<'done' | 'changes_again' | 'locked'> {
+  const reader = session.reader()
+  await session.query(sql`SAVEPOINT exponetdb_probe`)
+  let after: ReadonlyMap<string, string> | null = null
+  try {
+    if ((await executePiece(session, t, lower, upper, timeoutMs)) > 0) {
+      after = await writtenHere(reader, t, lower, upper)
+    }
+  } catch (error) {
+    if (error instanceof TargetError && error.sqlstate === '55P03') return 'locked'
+    throw error
+  }
+  await session.query(sql`ROLLBACK TO SAVEPOINT exponetdb_probe`)
+  await session.query(sql`RELEASE SAVEPOINT exponetdb_probe`)
+  if (after === null) return 'done'
+  // A row that was written again has another writer now, so its first one has fewer.
+  for (const [writer, rows] of await writtenHere(reader, t, lower, upper)) {
+    if (after.get(writer) !== rows) return 'changes_again'
+  }
+  return 'done'
 }
 
 /**

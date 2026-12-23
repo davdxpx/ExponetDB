@@ -246,7 +246,7 @@ function effects(
   )
   if (form.verb === 'update') {
     tell(
-      `Rows that are added or changed from the start on are the application's: every insert and every update has to keep ${list(form.sets.map(quoted))} right by itself.`,
+      `Rows that are added or changed from the start on are the application's: every insert and every update has to keep ${list(form.sets.map(quoted))} right by itself. What it writes in the old form where the run has already been stays so, and verify.sql finds it at the end.`,
       'Let the application, a trigger or a generated column write the new form before this migration runs.',
     )
   } else {
@@ -267,7 +267,7 @@ function effects(
     tell(
       `Each piece reads ${list(reads)} as it is at that moment, so what is written can differ from piece to piece.${
         form.verb === 'update'
-          ? ' When a row comes to meet the condition because of a change there while its piece runs, the run stops, although nothing is wrong.'
+          ? ' A row that comes to meet the condition because of a change there after its piece ran stays as it is.'
           : ''
       }`,
       'Leave these tables alone while it runs.',

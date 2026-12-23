@@ -19,6 +19,7 @@ import {
   type PieceLocks,
   pieceTable,
   pinSearchPath,
+  probePiece,
   readEngineGuards,
   readLedgerGuard,
   readMigrationEvents,
@@ -545,11 +546,12 @@ export async function runPieces(
       const upper = await upperBound(reader, table, lower, end, size)
       await lockPiece(session, table, lower, upper, locks)
       started = true
-      const execute = () =>
-        executePiece(session, table, lower, upper, PACE.statementTimeoutMs + 5000)
-      const rows = await execute()
-      if (form.verb === 'update' && (await execute()) > 0) {
-        return broken({ pieces: 'changed_again' })
+      const timeoutMs = PACE.statementTimeoutMs + 5000
+      const rows = await executePiece(session, table, lower, upper, timeoutMs)
+      if (form.verb === 'update') {
+        const probe = await probePiece(session, table, lower, upper, timeoutMs)
+        if (probe === 'locked') return probe
+        if (probe === 'changes_again') return broken({ pieces: 'changed_again' })
       }
       const drained = await drainDeferredTriggers(session, reader)
       if (drained !== null) {
