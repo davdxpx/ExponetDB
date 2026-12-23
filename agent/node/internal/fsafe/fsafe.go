@@ -10,6 +10,7 @@
 package fsafe
 
 import (
+	"bytes"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -27,6 +28,9 @@ const PreviousSuffix = ".exponetdb-previous"
 
 // ErrNotExist: the file does not exist.
 var ErrNotExist = errors.New("fsafe: no such file")
+
+// ErrChanged: somebody else changed the file since it was read.
+var ErrChanged = errors.New("somebody else changed it meanwhile")
 
 // Dir is an open directory reached without following a symlink.
 type Dir struct {
@@ -286,6 +290,28 @@ func (d *Dir) Install(name string, content []byte, o Owner) error {
 		return err
 	}
 	if err := d.rename(tmp, name); err != nil {
+		_ = syscall.Unlinkat(d.fd, tmp)
+		return err
+	}
+	return d.syncFor(name)
+}
+
+// InstallOver is Install for a file others edit too: it writes nothing when
+// name does not hold before any more. It looks last, right before the rename;
+// a change in the moment between the two is still lost.
+func (d *Dir) InstallOver(name string, before, content []byte, o Owner) error {
+	tmp, err := d.writeTemp(name, content, o)
+	if err != nil {
+		return err
+	}
+	now, _, err := d.ReadFile(name, maxPrevious)
+	if err == nil && !bytes.Equal(now, before) {
+		err = ErrChanged
+	}
+	if err == nil {
+		err = d.rename(tmp, name)
+	}
+	if err != nil {
 		_ = syscall.Unlinkat(d.fd, tmp)
 		return err
 	}

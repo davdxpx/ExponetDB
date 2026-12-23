@@ -39,7 +39,9 @@ import { creationOptionsView, toRegistrationResponse } from './webauthn-json.ts'
  * the 5-minute re-authentication window of consequential changes, the
  * restrictions of a recovery session) is decided by the central engine
  * before these run; each one re-locks the session and fails with
- * `SESSION_EXPIRED` if it ended meanwhile.
+ * `SESSION_EXPIRED` if it ended meanwhile. The refusal leaves the cookies
+ * alone: it may arrive after the person signed in again in the same browser,
+ * and the cookies are then those of the new session.
  *
  * - Removing a passkey, changing the password and replacing the TOTP
  *   authenticator end every other session of the person.
@@ -66,7 +68,7 @@ function withSession<T>(
     const identity =
       live === undefined ? undefined : await readIdentity(tx, live.identityId, { forUpdate: true })
     if (live === undefined || identity === undefined) {
-      return refusal('SESSION_EXPIRED', { session: 'clear' })
+      return refusal('SESSION_EXPIRED')
     }
     const result = await fn(tx, live, identity)
     if (result instanceof AuthError) {

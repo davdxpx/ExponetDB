@@ -5,10 +5,16 @@ import { createRuntime, type Runtime } from '../composition/runtime.ts'
 import { BUILD } from '../config/build-info.ts'
 import type { RoleConfig } from '../config/env.ts'
 import { createInternalApp, createPublicApp, httpMetrics } from '../interfaces/http/app.ts'
-import { type Listener, listen, shutdown, shutdownSignal } from './lifecycle.ts'
-
-/** After the drain: marking the heartbeat stopped and closing the pool and the internal listener. */
-const SERVICES_STOP_MS = 5000
+import {
+  DEFAULT_STOP_GRACE_MS,
+  type Listener,
+  listen,
+  SERVICES_STOP_MS,
+  shutdown,
+  shutdownSignal,
+  stopWindowMs,
+  TRACING_STOP_MS,
+} from './lifecycle.ts'
 
 /**
  * Runs one process role until a shutdown signal (or `until`, in tests):
@@ -104,6 +110,15 @@ export async function runRole(run: RoleRun): Promise<number> {
     state: services.readiness.latest().status,
   })
 
+  const stopWindow = stopWindowMs(config.shutdownTimeoutMs)
+  if (stopWindow >= DEFAULT_STOP_GRACE_MS) {
+    // The process cannot see how long its container waits before it kills it.
+    log.warn('process.stop_window_long', {
+      durationMs: stopWindow,
+      remedy: 'set_the_stop_grace_period_of_the_container_above_it',
+    })
+  }
+
   await (run.until ?? shutdownSignal(log))
 
   const finished = await shutdown(
@@ -116,7 +131,7 @@ export async function runRole(run: RoleRun): Promise<number> {
     },
     { drainMs: config.shutdownTimeoutMs, afterMs: SERVICES_STOP_MS },
   )
-  await runtime.tracing.shutdown(2000)
+  await runtime.tracing.shutdown(TRACING_STOP_MS)
   log.info('process.stopped', { ok: finished })
   return finished ? 0 : 1
 }
