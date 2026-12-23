@@ -1,4 +1,4 @@
-import type { ControlStore, Queryable } from '@exponetdb/control-store'
+import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
 import type { TargetSession } from '@exponetdb/postgres'
 import type { TargetRecord } from '@exponetdb/registry'
 import type { ActivityHistory } from '../contract-types.ts'
@@ -51,6 +51,22 @@ export async function attempt<T>(
   } catch (error) {
     return { outcome: 'failed', errorCode: failureCodeOf(error), durationMs: took() }
   }
+}
+
+/**
+ * The reads of a history run in one transaction, so its parts agree, and without JIT: over a
+ * quarter of daily partitions PostgreSQL compiled a thousand small functions for one answer
+ * (measured 2026-12-23: 6 s with it, under 1 s without).
+ */
+export function historyRead<T>(
+  store: ControlStore,
+  name: string,
+  read: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  return store.transaction(name, async (tx) => {
+    await tx.query('observation.history.no_jit', "SELECT set_config('jit', 'off', true)")
+    return read(tx)
+  })
 }
 
 type Sampling = ActivityHistory['sampling']

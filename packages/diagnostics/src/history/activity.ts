@@ -1,10 +1,10 @@
-import type { Queryable, Row } from '@exponetdb/control-store'
+import type { ControlStore, Queryable, Row } from '@exponetdb/control-store'
 import { newId } from '@exponetdb/kernel'
 import { sql, TargetError, type TargetSession, type TrustedSql } from '@exponetdb/postgres'
 import { brand, type TargetRecord } from '@exponetdb/registry'
 import type { ActivityHistory } from '../contract-types.ts'
 import { clip } from '../findings.ts'
-import { type Attempt, attempt, type HistoryDeps, samplingOf } from './sampling.ts'
+import { type Attempt, attempt, type HistoryDeps, historyRead, samplingOf } from './sampling.ts'
 
 /**
  * Connections and locks over time ([performance.md §7.1](../../../../exponetdb-docs/10-observability/performance.md#71-connections-and-locks)).
@@ -177,11 +177,22 @@ const numOrNull = (r: Row, column: string): number | null =>
  * Deadlocks are the difference between two samples that follow each other with the same start of
  * the statistics; without such a pair they are unknown.
  */
-export async function activityHistory(
-  q: Queryable,
+export function activityHistory(
+  store: ControlStore,
   target: TargetRecord,
   request: { readonly range?: ActivityRange | undefined },
   nowMs: number = Date.now(),
+): Promise<ActivityHistory> {
+  return historyRead(store, 'observation.activity_history', (tx) =>
+    readActivityHistory(tx, target, request, nowMs),
+  )
+}
+
+async function readActivityHistory(
+  q: Queryable,
+  target: TargetRecord,
+  request: { readonly range?: ActivityRange | undefined },
+  nowMs: number,
 ): Promise<ActivityHistory> {
   const range = request.range ?? '24h'
   const { days, bucketSeconds } = ACTIVITY_RANGES[range]
@@ -199,7 +210,9 @@ export async function activityHistory(
   const { rows } = await q.query(
     'observation.activity_history.points',
     `WITH s AS (
-       SELECT *, lag(deadlocks) OVER w AS before, lag(stats_since) OVER w AS since_before,
+       SELECT sampled_at, connections, active, idle_in_transaction, lock_waits, longest_lock_wait_ms,
+              longest_transaction_ms, server_connections, max_connections, deadlocks, stats_since,
+              applications_truncated, lag(deadlocks) OVER w AS before, lag(stats_since) OVER w AS since_before,
               lag(sampled_at) OVER w AS sampled_before
          FROM observation.activity_samples
         WHERE target_id = $1 AND generation = $2 AND outcome = 'ok'
@@ -231,25 +244,28 @@ export async function activityHistory(
   )
   const byApplication = await q.query(
     'observation.activity_history.applications',
-    `WITH e AS MATERIALIZED (
-       SELECT ${BUCKET} AS bucket, x.application, x.role, x.connections, x."idleInTransaction" AS idle, x."lockWaits" AS waits
+    // Ranked over the intervals' sums, not by a join back to the samples: the planner cannot
+    // know how many entries a list holds, and a join took seconds for 30 days.
+    `WITH b AS (
+       SELECT ${BUCKET} AS bucket, x.application, x.role, max(x.connections) AS connections,
+              sum(x.connections) AS total, max(x."idleInTransaction") AS idle, max(x."lockWaits") AS waits
          FROM observation.activity_samples s
         CROSS JOIN LATERAL jsonb_to_recordset(s.applications)
               AS x(application text, role text, connections int, "idleInTransaction" int, "lockWaits" int)
         WHERE s.target_id = $1 AND s.generation = $2 AND s.outcome = 'ok'
           AND s.sampled_at >= $3::timestamptz AND s.sampled_at <= $4::timestamptz
-     ), top AS (
-       SELECT application, role, max(connections) AS connections_max, max(idle) AS idle_max,
-              max(waits) AS waits_max,
-              row_number() OVER (ORDER BY sum(connections) DESC, application, role) AS place
-         FROM e GROUP BY application, role
-        ORDER BY place LIMIT ${APPLICATION_CURVES_MAX + 1}
+        GROUP BY 1, 2, 3
+     ), a AS (
+       SELECT b.*, sum(total) OVER w AS of_all, max(connections) OVER w AS connections_max,
+              max(idle) OVER w AS idle_max, max(waits) OVER w AS waits_max
+         FROM b WINDOW w AS (PARTITION BY application, role)
+     ), ranked AS (
+       SELECT a.*, dense_rank() OVER (ORDER BY of_all DESC, application, role) AS place FROM a
      )
-     SELECT t.place::text AS place, t.application, t.role, t.connections_max::text AS connections_max,
-            t.idle_max::text AS idle_max, t.waits_max::text AS waits_max,
-            e.bucket::text AS bucket, max(e.connections)::text AS connections
-       FROM top t JOIN e ON e.application = t.application AND e.role = t.role
-      GROUP BY t.place, t.application, t.role, t.connections_max, t.idle_max, t.waits_max, e.bucket`,
+     SELECT place::text AS place, application, role, connections_max::text AS connections_max,
+            idle_max::text AS idle_max, waits_max::text AS waits_max, bucket::text AS bucket,
+            connections::text AS connections
+       FROM ranked WHERE place <= ${APPLICATION_CURVES_MAX + 1}`,
     params,
   )
 

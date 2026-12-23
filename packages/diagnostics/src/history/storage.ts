@@ -1,4 +1,4 @@
-import type { Queryable, Row, Tx } from '@exponetdb/control-store'
+import type { ControlStore, Queryable, Row, Tx } from '@exponetdb/control-store'
 import { newId } from '@exponetdb/kernel'
 import {
   ALWAYS_EXCLUDED_SCHEMAS,
@@ -11,7 +11,7 @@ import { brand, type TargetRecord } from '@exponetdb/registry'
 import type { StorageHistory, TableHistory } from '../contract-types.ts'
 import { DiagnosticsError } from '../errors.ts'
 import { arrayParam, isoOf, usText } from '../live.ts'
-import { type Attempt, attempt, type HistoryDeps, samplingOf } from './sampling.ts'
+import { type Attempt, attempt, type HistoryDeps, historyRead, samplingOf } from './sampling.ts'
 
 /**
  * Growth over time ([performance.md §7.2](../../../../exponetdb-docs/10-observability/performance.md#72-growth-of-tables-and-indexes)).
@@ -262,11 +262,22 @@ const before = (columns: readonly string[]) =>
  * `GET /targets/{id}/storage-history`: the size of the database per day, the tables that changed
  * most, and the indexes by how long nobody used them. Nothing is read from the target.
  */
-export async function storageHistory(
-  q: Queryable,
+export function storageHistory(
+  store: ControlStore,
   target: TargetRecord,
   request: { readonly range?: StorageRange | undefined },
   nowMs: number = Date.now(),
+): Promise<StorageHistory> {
+  return historyRead(store, 'observation.storage_history', (tx) =>
+    readStorageHistory(tx, target, request, nowMs),
+  )
+}
+
+async function readStorageHistory(
+  q: Queryable,
+  target: TargetRecord,
+  request: { readonly range?: StorageRange | undefined },
+  nowMs: number,
 ): Promise<StorageHistory> {
   const range = request.range ?? '30d'
   const days = daysOf(range, nowMs)
@@ -398,8 +409,8 @@ export async function storageHistory(
 }
 
 /** `GET /targets/{id}/storage-history/table`: one table and its indexes, day by day. */
-export async function tableHistory(
-  q: Queryable,
+export function tableHistory(
+  store: ControlStore,
   target: TargetRecord,
   request: {
     readonly schema: string
@@ -407,6 +418,21 @@ export async function tableHistory(
     readonly range?: StorageRange | undefined
   },
   nowMs: number = Date.now(),
+): Promise<TableHistory> {
+  return historyRead(store, 'observation.table_history', (tx) =>
+    readTableHistory(tx, target, request, nowMs),
+  )
+}
+
+async function readTableHistory(
+  q: Queryable,
+  target: TargetRecord,
+  request: {
+    readonly schema: string
+    readonly table: string
+    readonly range?: StorageRange | undefined
+  },
+  nowMs: number,
 ): Promise<TableHistory> {
   const range = request.range ?? '30d'
   const days = daysOf(range, nowMs)
