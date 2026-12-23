@@ -39,6 +39,10 @@ export type Requirement =
   | 'node.online'
   | 'od21'
   | 'permission:access.read'
+  | 'permission:targets.read'
+  | 'permission:diagnostics.read'
+  | 'permission:migrations.read'
+  | 'permission:backups.read'
   | 'permission:audit.read'
   | 'permission:registry.manage'
   | 'permission:plans.approve'
@@ -181,9 +185,27 @@ export const GLOBAL_NAV: readonly NavItem[] = [
   // What needs a person across the fleet (`GET /findings`). It belongs to the overview, whose
   // purpose is the same, and not to Databases: a section menu there would sit beside every
   // target page.
-  { id: 'findings', label: 'Findings', path: '/findings', section: 'overview', requires: [] },
-  { id: 'project-list', label: 'Projects', path: '/projects', section: 'projects', requires: [] },
-  { id: 'targets', label: 'Databases', path: '/targets', section: 'targets', requires: [] },
+  {
+    id: 'findings',
+    label: 'Findings',
+    path: '/findings',
+    section: 'overview',
+    requires: ['permission:diagnostics.read'],
+  },
+  {
+    id: 'project-list',
+    label: 'Projects',
+    path: '/projects',
+    section: 'projects',
+    requires: ['permission:targets.read'],
+  },
+  {
+    id: 'targets',
+    label: 'Databases',
+    path: '/targets',
+    section: 'targets',
+    requires: ['permission:targets.read'],
+  },
   { id: 'changes', label: 'All changes', path: '/changes', section: 'changes', requires: [] },
   {
     id: 'plans',
@@ -206,9 +228,15 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     label: 'Promotion',
     path: '/changes/promotion',
     section: 'changes',
-    requires: [],
+    requires: ['permission:migrations.read'],
   },
-  { id: 'approvals', label: 'Approvals', path: '/approvals', section: 'changes', requires: [] },
+  {
+    id: 'approvals',
+    label: 'Approvals',
+    path: '/approvals',
+    section: 'changes',
+    requires: ['permission:plans.approve'],
+  },
   {
     id: 'servers',
     label: 'Servers',
@@ -242,7 +270,7 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     label: 'Backups',
     path: '/backups',
     section: 'backups',
-    requires: [],
+    requires: ['permission:backups.read'],
   },
   {
     id: 'people',
@@ -284,7 +312,8 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     label: 'Connected apps',
     path: '/access/connected-apps',
     section: 'access',
-    requires: [],
+    // The clients of everybody. One's own are on the account page.
+    requires: ['permission:access.read'],
   },
   // How to connect an MCP client to this installation (order §8); API keys live on the
   // service accounts page, so they have no page of their own.
@@ -301,7 +330,7 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     label: 'Products',
     path: '/settings/products',
     section: 'settings',
-    requires: [],
+    requires: ['permission:targets.read'],
   },
   // The page itself is built by another change; this is its entry in the section menu.
   {
@@ -309,14 +338,14 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     label: 'Projects',
     path: '/settings/projects',
     section: 'settings',
-    requires: [],
+    requires: ['permission:targets.read'],
   },
   {
     id: 'environments',
     label: 'Environments',
     path: '/settings/environments',
     section: 'settings',
-    requires: [],
+    requires: ['permission:targets.read'],
   },
   {
     id: 'policies',
