@@ -1094,7 +1094,8 @@ export async function planMigrationApply(
       })
     }
     for (const s of bundle.statements) {
-      const runs = s.details.runsExisting ?? []
+      // In quotes: a name of the database can hold a line break, or words that read like ours.
+      const runs = (s.details.runsExisting ?? []).map((name) => JSON.stringify(name))
       if (runs.length === 0) continue
       extra.push({
         rule: 'runs_existing_code',

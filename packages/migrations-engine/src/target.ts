@@ -8,13 +8,16 @@ import {
   markerWithin,
   provenNotNullColumns,
   type RelationSize,
+  RowShapeError,
   readLedgerMeta,
   readLedgerRows,
   relationSizes,
   snapshotWithin,
   sql,
-  type TargetError,
+  TargetError,
 } from '@exponetdb/postgres'
+import type { StoredCodeCatalog } from '@exponetdb/postgres/parser'
+import { RegistryError } from '@exponetdb/registry'
 import { MigrationError } from './errors.ts'
 
 /**
@@ -250,4 +253,26 @@ export async function incompleteStarts(
   tx: Parameters<typeof readLedgerRows>[0],
 ): Promise<string[]> {
   return (await tx.query(INCOMPLETE_NONTX)).map((r) => r.text('migration_id'))
+}
+
+/**
+ * The code the target keeps, where a failed read must not stand in the way: a rollback or a resume
+ * nobody can plan would be worse than one whose effect counts as unknown.
+ */
+export async function codeOrNull(
+  read: () => Promise<StoredCodeCatalog>,
+): Promise<StoredCodeCatalog | null> {
+  try {
+    return await read()
+  } catch (error) {
+    if (
+      error instanceof TargetError ||
+      error instanceof RegistryError ||
+      error instanceof MigrationError ||
+      error instanceof RowShapeError
+    ) {
+      return null
+    }
+    throw error
+  }
 }

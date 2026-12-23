@@ -18,7 +18,6 @@ import {
   insertVerification,
   LockUnavailable,
   markReverted,
-  RowShapeError,
   readLedgerMeta,
   readLedgerRows,
   readStoredCode,
@@ -70,7 +69,13 @@ import {
   writeVerificationMirror,
 } from './records.ts'
 import { readRevision, revisionsOf } from './store.ts'
-import { assertWritable, incompleteStarts, ledgerHashOf, readTargetState } from './target.ts'
+import {
+  assertWritable,
+  codeOrNull,
+  incompleteStarts,
+  ledgerHashOf,
+  readTargetState,
+} from './target.ts'
 import { verifyMigration } from './verification.ts'
 
 /**
@@ -918,7 +923,7 @@ async function rollbackStoredCode(
   ctx: MigrationPlanContext,
   target: TargetRecord,
 ): Promise<StoredCodeCatalog | null> {
-  try {
+  return codeOrNull(async () => {
     const opened = await ctx.connector.forTarget(
       target,
       'observer',
@@ -931,17 +936,7 @@ async function rollbackStoredCode(
     } finally {
       await opened.session.close()
     }
-  } catch (error) {
-    if (
-      error instanceof TargetError ||
-      error instanceof RegistryError ||
-      error instanceof MigrationError ||
-      error instanceof RowShapeError
-    ) {
-      return null
-    }
-    throw error
-  }
+  })
 }
 
 /** The target's relation sizes for a rollback's rewrite estimate, or why they are unknown. */

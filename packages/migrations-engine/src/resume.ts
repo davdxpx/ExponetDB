@@ -61,7 +61,7 @@ import { DUPLICATE_RELATION } from './executor.ts'
 import { type MigrationPlanContext, planGrant } from './planner.ts'
 import { lastAttemptOf, stuckOperationOf } from './recovery.ts'
 import { readRevision, type StoredRevision } from './store.ts'
-import { readTargetState, type TargetState } from './target.ts'
+import { codeOrNull, readTargetState, type TargetState } from './target.ts'
 
 /**
  * `migration.resume` ([failure-and-recovery.md §2](../../../exponetdb-docs/04-migrations/failure-and-recovery.md#2-non-transactional-migrations),
@@ -379,6 +379,8 @@ export interface StoppedRun {
   /** The reviewed statements of `up.sql`; null when this version does not accept the text. */
   readonly statements: readonly StatementFacts[] | null
   readonly back: StoppedAt
+  /** Whether the code the target keeps could be read; without it nothing is proven harmless. */
+  readonly codeRead: boolean
 }
 
 /**
@@ -446,11 +448,11 @@ export async function readStoppedRun(
   ) {
     throw new MigrationError('PLAN_STALE')
   }
-  const stored = await session.readOnly((rtx) => readStoredCode(rtx), {
-    statementTimeoutMs: 60_000,
-  })
+  const stored = await codeOrNull(() =>
+    session.readOnly((rtx) => readStoredCode(rtx), { statementTimeoutMs: 60_000 }),
+  )
   const statements = statementsOfRevision(major, revision, project.trustedExtensions, {
-    code: planCode(major, stored),
+    ...(stored === null ? {} : { code: planCode(major, stored) }),
     searchPath: item.searchPath,
   })
   const back =
@@ -467,7 +469,17 @@ export async function readStoppedRun(
             ),
           { statementTimeoutMs: 60_000 },
         )
-  return { state: read.state, log, continues, before, item, revision, statements, back }
+  return {
+    state: read.state,
+    log,
+    continues,
+    before,
+    item,
+    revision,
+    statements,
+    back,
+    codeRead: stored !== null,
+  }
 }
 
 function statementsOfRevision(
@@ -566,7 +578,7 @@ export async function planMigrationResume(
   }
   const opened = await ctx.connector.forTarget(target, 'observer', `resume-plan/${target.targetId}`)
   try {
-    const { state, log, continues, item, before, revision, statements, back } =
+    const { state, log, continues, item, before, revision, statements, back, codeRead } =
       await readStoppedRun(tx, ctx, target, project, migrationId, opened.session)
     if (statements === null) throw new MigrationError('MIGRATION_STATEMENT_FORBIDDEN')
     const wantsCleanup = request.cleanup === true && back.state === 'invalid_index'
@@ -609,6 +621,7 @@ export async function planMigrationResume(
       ),
     )
     const flags: CompatibilityClass[] = remaining.flatMap((s) => [...s.compatibility])
+    if (!codeRead && remaining.length > 0) flags.push('unknown')
     const facts: MigrationFacts = {
       // Dropping an INVALID index loses no data; the remaining statements decide.
       compatibility:

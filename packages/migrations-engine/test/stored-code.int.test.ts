@@ -1,8 +1,20 @@
 import type { PlanRecord } from '@exponetdb/operations'
 import { runAsSuperuser, serverFor } from '@exponetdb/testkit'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { planMigrationRollback } from '../src/index.ts'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { planMigrationResume, planMigrationRollback } from '../src/index.ts'
 import { migrationWorld, type Target, type World } from './world.ts'
+
+const reading = vi.hoisted(() => ({ fails: false }))
+vi.mock('@exponetdb/postgres', async (original) => {
+  const real = await original<typeof import('@exponetdb/postgres')>()
+  return {
+    ...real,
+    readStoredCode: (tx: Parameters<typeof real.readStoredCode>[0]) =>
+      reading.fails
+        ? tx.query(real.sql`SELECT 1 FROM public.not_there`).then(() => real.readStoredCode(tx))
+        : real.readStoredCode(tx),
+  }
+})
 
 /** A plan reads the code the target keeps, and says which of it a statement sets off. */
 describe('the class of a plan with the code of the target', () => {
@@ -64,7 +76,7 @@ CREATE TRIGGER restock BEFORE INSERT ON public.returns FOR EACH ROW EXECUTE FUNC
       findings: [
         {
           blocking: false,
-          message: expect.stringContaining('trigger restock of public.returns'),
+          message: expect.stringContaining('"trigger restock of public.returns"'),
         },
       ],
     })
@@ -103,5 +115,41 @@ CREATE TRIGGER restock BEFORE INSERT ON public.returns FOR EACH ROW EXECUTE FUNC
     expect(judged(await planOf('INSERT INTO returns (id) VALUES (1);\n')).compatibility).toBe(
       'unknown',
     )
+  })
+
+  it('plans a resume as unknown when that code cannot be read, and does not refuse it', async () => {
+    await runAsSuperuser(pg, t.database, ['INSERT INTO public.stock (id) VALUES (1), (1)'])
+    const id = w.ulid()
+    const op = await w.apply(
+      await w.plan(t, {
+        bundles: [
+          w.bundle({
+            id,
+            name: 'stops',
+            transactional: false,
+            up: 'CREATE UNIQUE INDEX CONCURRENTLY stock_id ON public.stock (id);\n',
+            declared: 'potentially_breaking',
+            dependsOn: [baseId],
+          }),
+        ],
+      }),
+    )
+    expect(op.state).not.toBe('succeeded')
+    await runAsSuperuser(pg, t.database, [
+      'DELETE FROM public.stock a USING public.stock b WHERE a.ctid < b.ctid AND a.id = b.id',
+    ])
+    const resume = async () => {
+      const p = await w.h.serve.transaction('test.resume.plan', (tx) =>
+        planMigrationResume(tx, w.ctx, w.a, t.record.targetId, id, { cleanup: true }),
+      )
+      return (p.body['content'] as { facts: { compatibility: string } }).facts.compatibility
+    }
+    expect(await resume()).not.toBe('unknown')
+    reading.fails = true
+    try {
+      expect(await resume()).toBe('unknown')
+    } finally {
+      reading.fails = false
+    }
   })
 })

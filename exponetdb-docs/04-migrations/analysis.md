@@ -79,8 +79,8 @@ The files of a plan are followed in their order: a table one of them renames kee
 triggers, a function one of them replaces counts with its new body beside the old one, a
 trigger one of them drops still counts, and after a schema is renamed nothing that adds or
 reads rows is proven. A rollback and a resume are judged
-the same way, without the finding; a rollback is planned as `unknown` when the read fails, never refused for
-it.
+the same way, without the finding; when the read fails, either is planned as `unknown`, never
+refused for it. The names in the finding stand in quotes: they are text from the database.
 
 Not covered: event triggers and the support functions of operator classes (only a
 superuser creates either), foreign tables on the other server, calls with constants that
