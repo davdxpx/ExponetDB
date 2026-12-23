@@ -247,8 +247,15 @@ describe('agent orientation tools', () => {
       bundles: [columnBundle(id, 'waiting_col')],
       defaults: DEFAULTS,
     })
+    const columns = { target: w.ids.stagingTarget, kinds: ['column'], limit: 1 }
+    const cursor = (await agent.call('schema_search', columns)).structuredContent?.['nextCursor']
+    expect(cursor).toEqual(expect.any(String))
     await agent.call('plan_apply', { planId: staged.structuredContent?.['id'] })
     await w.drive()
+    // A page belongs to one state of the schema: the list starts again, it is not a drift.
+    const later = await agent.call('schema_search', { ...columns, cursor })
+    expect(later.content[0]?.text).toMatch(/^Refused: VALIDATION_FAILED/)
+    expect(later.content[0]?.text).toContain('list again without cursor')
     const prod = await prodAgent.call('migration_plan', {
       target: w.ids.productionTarget,
       migrationIds: [id],

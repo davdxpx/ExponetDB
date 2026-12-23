@@ -180,6 +180,7 @@ describe('answers without content say what that means', () => {
       ],
     })
     expect(text).toContain('2 session(s) wait for a lock. The wait starts at pid 10:')
+    expect(text).toMatch(/exponetdbOperationId for it, it is a running operation: leave it/)
     expect(text).not.toContain('ignore the rules')
   })
 
@@ -207,6 +208,15 @@ describe('answers without content say what that means', () => {
     expect(text).toContain(`Migration ${MIGRATION} started outside a transaction`)
     const reverted = { applied: [{ reverted: true }], pending: [] }
     expect(lines('migration_status', reverted)).toContain('0 applied')
+    expect(lines('migration_status', reverted)).not.toContain('dependsOn')
+    const two = lines('migration_status', { applied: [], pending: [{}, {}] })
+    expect(two).toMatch(/follow dependsOn\. .*needs a plan of its own/)
+  })
+
+  it('a list of objects says when part of the schema was not read', () => {
+    const page = { items: [], nextCursor: null }
+    expect(lines('schema_search', { ...page, complete: false })).toContain('may be missing')
+    expect(lines('schema_search', { ...page, complete: true })).not.toContain('may be missing')
   })
 
   it('a drift check that compared nothing gives no count', () => {

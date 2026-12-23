@@ -297,9 +297,12 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
     expect(
       text('MIGRATION_BUNDLE_INVALID', { reason: 'rollback_file_mismatch', file: 'down.sql' }),
     ).toMatch(/script: down\.sql.*safety/)
+    expect(
+      text('MIGRATION_BUNDLE_INVALID', { reason: 'verify_file_mismatch', file: 'verify.sql' }),
+    ).toMatch(/runtimeChecks: none/)
     const finding = (rule: string) => ({ findings: [{ rule, level: 'error', message: 'x' }] })
     expect(text('MIGRATION_LINT_BLOCKED', finding('nontransactional_not_alone'))).toMatch(
-      /^The bundles are fine/,
+      /^The plan holds too many bundles/,
     )
     expect(text('MIGRATION_LINT_BLOCKED', finding('another_rule'))).toMatch(/^Run migration_lint/)
   })

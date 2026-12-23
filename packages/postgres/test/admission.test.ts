@@ -159,7 +159,15 @@ describe.each(SUPPORTED_MAJORS.map((m) => [m]))(
       if (a.ok) return
       expect(a.reason).toBe('relation_unqualified')
       expect(a.construct).toBe(
-        'pg_stat_activity: write the schema, e.g. pg_catalog.pg_stat_activity',
+        'pg_stat_activity: write the schema, e.g. pg_catalog.pg_stat_activity, or that of its extension',
+      )
+      const advice = (name: string) => {
+        const r = admitReadSync(major, `SELECT count(*) FROM ${name}`)
+        return r.ok ? undefined : r.construct
+      }
+      expect(advice('orders')).toBe('orders: write the schema, e.g. public.orders')
+      expect(advice('pg_stat_statements')).toBe(
+        'pg_stat_statements: write the schema its extension is in, or use query_stats',
       )
       // A qualified name, also one that bears a system view's name, is admitted.
       expect(admitReadSync(major, 'SELECT 1 FROM pg_catalog.pg_stat_activity').ok).toBe(true)

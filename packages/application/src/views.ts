@@ -837,8 +837,9 @@ const NAMED_BY_PLAN: ReadonlySet<string> = new Set([
 ])
 
 /**
- * What an operation that has not started will run, from its plan: without it, two operations that
- * wait for a person cannot be told apart. The engine writes its own rows once it starts.
+ * The migrations of an operation that never started, or has not yet, from its plan: without them
+ * two operations that wait for a person cannot be told apart. The outcomes are the ones the
+ * engine's own rows begin with; it writes those once it starts.
  */
 async function plannedMigrations(
   q: Queryable,
@@ -864,7 +865,7 @@ async function plannedMigrations(
         migrationId: migrationId as never,
         name,
         applyOutcome: 'not_started' as const,
-        verificationOutcome: 'pending' as const,
+        verificationOutcome: 'not_applicable' as const,
         statementIndex: null,
         sqlstate: null,
         errorCode: null,

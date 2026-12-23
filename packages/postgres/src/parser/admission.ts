@@ -175,8 +175,11 @@ export const SECRET_CATALOG_RELATIONS: ReadonlyMap<string, ReadonlySet<string>> 
  * The text is capped at 128 characters, which holds for a name of up to 40.
  */
 function unqualifiedAdvice(name: string): string {
-  // Names that begin with pg_ are PostgreSQL's own; any other lives in a schema of the application.
-  return `${name}: write the schema, e.g. ${name.startsWith('pg_') ? 'pg_catalog' : 'public'}.${name}`
+  // This one is a view of an extension, in the schema that was chosen when it was installed.
+  if (name === 'pg_stat_statements' || name === 'pg_stat_statements_info')
+    return `${name}: write the schema its extension is in, or use query_stats`
+  if (!name.startsWith('pg_')) return `${name}: write the schema, e.g. public.${name}`
+  return `${name}: write the schema, e.g. pg_catalog.${name}, or that of its extension`
 }
 
 function isSecretRelation(schema: string | null, name: string): boolean {

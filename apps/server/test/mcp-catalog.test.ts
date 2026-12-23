@@ -102,23 +102,23 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:ab45f55f946034c7fe78c7d2a971efdba5ba01497f161603ad2226b3de16bfd4',
+    digest: 'sha256:7a7534fe79c8aa9a045d1e7b70a544b6889653acac7e33b507931fc730dab518',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:f35ed697b560d7b2423e66a7167b779c7d926a30bdf522a966744e8bd7442efb',
+    digest: 'sha256:e747fa9e361c5f9a1051dce3ad2f0fabb538a7b73aed7651eb7b44e4b96af9bf',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:4d66424ed37c7abb65099bcf525b04b01be869f40dc6b794e558bb0524eff4aa',
+    digest: 'sha256:ed4fa607af7c7b5b4db2b490c9b05db5abc289e4c0f0a3221699041344c97aab',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:7c3608a929d7635c03fc30682a9011674f97069f147fde6cb68dde5b8de9715b',
+    digest: 'sha256:1bc908e79d6cf9f45758cac2d926a1e6ac51dfb84c8422aab334325d64b6dd11',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:1e57c1c99425e619e3f56cc584bbcdb384d185831854d037068c670d8112dabc',
+    digest: 'sha256:441f478307c43a83ab77bfe3c69bb49083cb5d0686dbd93d1f0ec8d260b77eab',
   },
 }
 

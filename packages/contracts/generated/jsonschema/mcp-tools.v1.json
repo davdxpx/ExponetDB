@@ -1819,6 +1819,10 @@
       "outputSchema": {
         "additionalProperties": false,
         "properties": {
+          "complete": {
+            "description": "Without q: false when part of the schema could not be read.",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "additionalProperties": false,

@@ -440,7 +440,11 @@ export const MCP_TOOLS = [
       limit: limit(200, 50),
       cursor,
     }),
-    output: pageSchema(SchemaObjectRefSchema),
+    output: pageSchema(SchemaObjectRefSchema).extend({
+      complete: z.boolean().optional().meta({
+        description: 'Without q: false when part of the schema could not be read.',
+      }),
+    }),
     limits: { maxItems: 200, defaultItems: 50 },
     wave: '7',
     status: 'served',

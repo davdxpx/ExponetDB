@@ -168,6 +168,35 @@ export function withNamedMigrations<P extends { readonly change?: unknown }>(pag
   }
 }
 
+/** The objects of a target without a search term, and whether the snapshot holds all of them. */
+async function listedObjects(
+  app: Application,
+  caller: Caller,
+  target: string,
+  kinds: readonly string[] | undefined,
+  request: ReturnType<typeof page>,
+) {
+  try {
+    const list = await app.registry.listSchemaObjects(caller, target, { kinds }, request)
+    return { items: list.items, nextCursor: list.nextCursor, complete: list.complete }
+  } catch (error) {
+    // A page belongs to one state of the schema. The general advice of this code is for plans.
+    if ((error as { code?: unknown }).code !== 'SCHEMA_FINGERPRINT_MISMATCH') throw error
+    throw Object.assign(new Error('cursor'), {
+      code: 'VALIDATION_FAILED' as const,
+      details: {
+        errors: [
+          {
+            path: '/cursor',
+            code: 'schema_changed',
+            message: 'The schema changed since the first page: list again without cursor.',
+          },
+        ],
+      },
+    })
+  }
+}
+
 /**
  * The bindings: tool arguments to the same use case call the REST handler
  * of the tool's `restOperationId` makes. The parity suite runs each tool and
@@ -216,9 +245,7 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
   },
   schema_search: (app, caller, a) =>
     a.q === undefined
-      ? app.registry
-          .listSchemaObjects(caller, a.target, { kinds: a.kinds }, page(a))
-          .then(({ items, nextCursor }) => ({ items, nextCursor }))
+      ? listedObjects(app, caller, a.target, a.kinds, page(a))
       : app.registry.searchSchema(caller, a.target, { q: a.q, kinds: a.kinds }, page(a)),
   // UXT-5 F13: a bare target string is the side {target}.
   schema_diff: (app, caller, a) =>

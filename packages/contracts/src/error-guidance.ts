@@ -520,7 +520,7 @@ export const ERROR_GUIDANCE = {
       verify_file_mismatch: {
         resolution: 'fix_input',
         remediation:
-          'verify.sql and the manifest disagree. With a verify.sql, migration.yaml needs "verification:" with "runtimeChecks: verify.sql" under it; without one, it must not name it. Correct it and send the bundle again.',
+          'verify.sql and the manifest disagree. With a verify.sql, migration.yaml needs "verification:" with "runtimeChecks: verify.sql" under it; without one, "runtimeChecks: none". Correct it and send the bundle again.',
       },
     },
   },
@@ -533,7 +533,7 @@ export const ERROR_GUIDANCE = {
       nontransactional_not_alone: {
         resolution: 'fix_input',
         remediation:
-          'The bundles are fine, only the plan holds too many: each one with execution.transactional: false needs a plan of its own. Follow dependsOn: plan and apply what comes before it, then it alone, then the rest. bundles_list shows dependsOn and transactional.',
+          'The plan holds too many bundles; what is in them was not checked yet. Each one with execution.transactional: false needs a plan of its own. Follow dependsOn: plan and apply what comes before it, then it alone, then the rest. Both are in migration.yaml, and in bundles_list for stored bundles.',
       },
     },
   },

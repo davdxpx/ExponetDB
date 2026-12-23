@@ -214,7 +214,7 @@ const EMPTY: Readonly<Record<string, string>> = {
   audit_search:
     'No event matches. Audit holds changes, data reads and high-risk refusals made through ExponetDB; a change made directly in the database is not in it (drift_check finds those of the schema).',
   schema_search:
-    'No object name matches. The search reads names of objects, not column values; without q it lists every object of the given kinds.',
+    'No object matches. q is a part of the name of an object, not of a value in a row; without q every object of the given kinds is listed.',
 }
 
 function listLines(
@@ -227,6 +227,11 @@ function listLines(
   const lines = [
     `${tool.title}: ${items.length} item(s)${more ? '; more with the cursor in nextCursor' : ''}.`,
   ]
+  if (tool.name === 'schema_search' && value['complete'] === false) {
+    lines.push(
+      'Part of the schema could not be read, so objects may be missing: schema_inspect without an object says what.',
+    )
+  }
   if (items.length > 0 || more) return lines
   if (tool.name === 'targets_list') {
     // Says nothing about what exists: the same line for "none registered" and "none visible".
@@ -303,7 +308,7 @@ function locksLines(value: Json): string[] {
       ? 'waits[] names who waits for whom.'
       : `The wait starts at pid ${some(roots.map(String))}: sessions_list shows what it runs and since when, if it is a client of this database.`
   return [
-    `${cut ? 'At least ' : ''}${waits.length} session(s) wait for a lock. ${start} No tool here ends a session of the database: tell your human the pid. The owner of that session commits or closes it; otherwise a database administrator ends it (pg_terminate_backend).`,
+    `${cut ? 'At least ' : ''}${waits.length} session(s) wait for a lock. ${start} No tool here ends a session of the database: tell your human the pid. The owner of that session commits or closes it; otherwise a database administrator ends it (pg_terminate_backend). If sessions_list shows an exponetdbOperationId for it, it is a running operation: leave it and read operation_get.`,
   ]
 }
 
