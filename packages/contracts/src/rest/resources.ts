@@ -3188,6 +3188,22 @@ export const FleetOperationsSchema = z
       running: z.int().min(0),
       needs_attention: z.int().min(0),
       awaiting_approval: z.int().min(0),
+      needs_reconciliation: z.int().min(0).meta({
+        description:
+          'Operations whose outcome is not known yet. Like the three counts below, without the backup list reads the system starts by itself.',
+      }),
+      slow: z.int().min(0).meta({
+        description:
+          'Operations that have been queued, or verifying, for more than 30 minutes without a break.',
+      }),
+      failed_recently: z.int().min(0).meta({
+        description:
+          'Operations that ended `failed` in the last 48 hours and were not closed by a recovery. One made more than 30 days before is not counted.',
+      }),
+      verification_failed_recently: z.int().min(0).meta({
+        description:
+          'Operations that ended `verification_failed` in the last 48 hours and were not closed by a recovery. One made more than 30 days before is not counted.',
+      }),
       ...fleetCountMeta,
     }),
     fleetUnavailable,
