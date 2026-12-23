@@ -6,6 +6,10 @@
 | Needs | Node.js 24, npm, Docker on this machine, a browser that can create a passkey that verifies you (Windows Hello, a phone, a security key or a password manager). The first owner sets a passkey, a password and an authenticator app: all three are required ([`bootstrap.md` §3](../12-operations/bootstrap.md#3-first-owner)). On WSL, open the links in the desktop browser: a Linux browser inside WSL has no platform authenticator |
 | Related | [`install.md`](./install.md), [`lab.md`](./lab.md), [`README.md`](./README.md) (output and exit codes), [`reference.md`](./reference.md) |
 
+New to ExponetDB? Start with [Getting started](../getting-started.md): one
+database, staging only, in about 20 minutes. This document goes further, to a
+production target and a verified production migration.
+
 This is the path an owner walks on a disposable installation: the local
 lab. On a real installation the same commands apply from step 3 on, with
 the real server's origin and real database servers. Values in angle
@@ -14,9 +18,15 @@ id to copy.
 
 ## 1. Install the CLI
 
+No release carries the tarball yet: build it from a checkout, which also needs
+Bun 1.4.4 ([`install.md` §4](./install.md#4-build-and-check)).
+
 ```sh
-sha256sum -c exponetdb-cli-0.6.0.tgz.sha256
-npm install --global --offline exponetdb-cli-0.6.0.tgz
+bun install --frozen-lockfile && bun run --cwd apps/cli pack
+cd apps/cli/dist/artifacts
+sha256sum -c exponetdb-cli-*.tgz.sha256
+npm install --global --offline ./exponetdb-cli-*.tgz
+cd -
 exponetdb --version
 exponetdb --help
 ```
@@ -44,7 +54,8 @@ exponetdb dev owner --lab demo --email you@example.test --open
 The browser opens the single-use setup link: register a passkey, set a
 password, confirm an authenticator app, store the recovery codes. Then sign
 the CLI in; the consent page lists each scope, and administrative and
-production scopes are opt-in (tick them, tick production, confirm):
+production scopes are opt-in (tick them, tick **Production targets** and the
+confirmation that appears below it):
 
 ```sh
 exponetdb login --preset admin --scope migrations.apply:prod
@@ -111,8 +122,11 @@ exponetdb cluster list
 ```
 
 Registering a cluster needs a fresh proof of presence: the CLI prints a
-step-up link and a code; open the link, compare the code, confirm with
-your passkey. The CLI continues by itself.
+step-up link and a code; open the link, type the code, confirm with
+your passkey. The CLI continues by itself. In this section `cluster confirm`,
+`cluster declare-memory-limit` and `cluster database register` ask for one
+too, because a cluster without a declared tier counts as production: a command
+that seems to hang is waiting for you.
 
 Create ExponetDB's roles from the server's script, choose each role's
 password, and set it on the cluster as a SCRAM verifier (the password never

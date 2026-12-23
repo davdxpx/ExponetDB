@@ -38,6 +38,8 @@ import {
 } from '@exponetdb/operations'
 import { planBreakGlass, planGrantStatus } from '@exponetdb/registry'
 
+import { isMigrationKind, verificationAdvice } from './operation-advice.ts'
+
 /**
  * Read projections of plans and operations for the REST contract
  * (resources.md "Plans", "Operations"). Fixed shapes; nothing secret is in a
@@ -549,6 +551,7 @@ export async function operationView(
       applyOutcome,
       verificationOutcome,
       errorCode,
+      kind,
       approval?.outcome,
     ),
     clientId: isId('cli', row.textOrNull('client_id'))
@@ -562,6 +565,7 @@ export async function operationView(
       row.textOrNull('error_reason') ??
         cancelReason(errorCode, approval?.outcome, canceledByRequester),
       {
+        kind,
         approvalOutcome: approval?.outcome,
         applyOutcome,
         canceledByRequester,
@@ -653,12 +657,13 @@ async function operationProgress(
   return { steps, waitingFor, lastEventId, observedAt }
 }
 
-/** What a person does next (OperationNextAction), from the state and the outcomes only. */
+/** What a person does next (OperationNextAction), from the kind, the state and the outcomes only. */
 export function nextActionOf(
   state: OperationView['state'],
   apply: OperationView['applyOutcome'],
   verification: OperationView['verificationOutcome'],
   errorCode: string | null,
+  kind: string,
   approvalOutcome?: NonNullable<OperationView['approval']>['outcome'],
 ): NonNullable<OperationView['nextAction']> {
   switch (state) {
@@ -682,11 +687,14 @@ export function nextActionOf(
         ? 'replan'
         : 'none'
     case 'verification_failed':
+      // Only a migration has a resume plan or a forward fix.
+      if (!isMigrationKind(kind)) return 'inspect'
       return errorCode === 'MIGRATION_INCOMPLETE' || apply === 'partially_applied'
         ? 'resume'
         : 'forward_fix'
     case 'failed':
       if (apply === 'not_applied' || apply === 'not_started') return 'replan'
+      if (!isMigrationKind(kind)) return 'inspect'
       if (apply === 'partially_applied') return 'resume'
       return verification === 'failed' ? 'forward_fix' : 'inspect'
   }
@@ -1108,6 +1116,13 @@ export function resolutionOfOperation(o: {
             'The backup did not pass its verification; nothing on the host changed. failure.reason names why and failure.remediation the next step. Report both to your human.',
         }
       }
+      if (!isMigrationKind(o.kind)) {
+        return {
+          kind: 'ask_human',
+          reason:
+            'It ran, but the check afterwards did not pass; nothing is rolled back and nothing runs again by itself. failure.remediation names the next step. Report it to your human.',
+        }
+      }
       return o.applyOutcome === 'partially_applied' || o.errorCode === 'MIGRATION_INCOMPLETE'
         ? {
             kind: 'replan',
@@ -1136,7 +1151,7 @@ export function resolutionOfOperation(o: {
             : 'Nothing was applied and the plan is consumed. Fix the cause (errorCode) and plan again.',
         }
       }
-      if (o.applyOutcome === 'partially_applied') {
+      if (o.applyOutcome === 'partially_applied' && isMigrationKind(o.kind)) {
         return {
           kind: 'replan',
           reason:
@@ -1343,6 +1358,7 @@ function blockingFindings(
 function cancelRemediation(
   state: OperationView['state'],
   context: {
+    readonly kind?: string
     readonly approvalOutcome?: NonNullable<OperationView['approval']>['outcome'] | undefined
     readonly applyOutcome?: OperationView['applyOutcome'] | undefined
     readonly canceledByRequester?: boolean
@@ -1355,13 +1371,18 @@ function cancelRemediation(
       : undefined
   }
   const lost = 'The worker lost its hold on the operation while it ran.'
+  const other = context.kind !== undefined && !isMigrationKind(context.kind)
   switch (context.applyOutcome) {
     case 'not_started':
     case 'not_applied':
       return `${lost} Nothing was applied and the plan is consumed. Plan again if the change is still wanted.`
     case 'partially_applied':
+      if (other)
+        return `${lost} Part of it was done and nothing was rolled back. Ask your human to look at what changed before anyone plans it again.`
       return `${lost} Part of the change was applied and nothing was rolled back. Do not plan it again from the start: resume it (migration_resume_plan) or ask your human to reconcile it.`
     case 'applied':
+      if (other)
+        return `${lost} It ran, but the check afterwards did not finish, so the result is not confirmed. Ask your human to look at what changed before anyone plans it again.`
       return `${lost} The change was applied; its verification did not finish. Check it with migration_verify, or fix forward; do not apply it again.`
     default:
       return `${lost} Whether the change was applied is unknown. Do not plan it again; ask your human to inspect and reconcile the target.`
@@ -1374,6 +1395,7 @@ export function failureOf(
   changed: unknown,
   reported: string | null = null,
   context: {
+    readonly kind?: string
     readonly approvalOutcome?: NonNullable<OperationView['approval']>['outcome'] | undefined
     readonly applyOutcome?: OperationView['applyOutcome'] | undefined
     readonly canceledByRequester?: boolean
@@ -1391,10 +1413,18 @@ export function failureOf(
   // for a known setup step or a reason the guidance names (byReason) its own fix instead of the
   // code's general remediation.
   const reason = reported !== null && /^[a-z][a-z0-9_]{0,63}$/.test(reported) ? reported : undefined
+  const general = remediationOf(errorCode, undefined)
+  const named = reason === undefined ? general : remediationOf(errorCode, { reason })
   const remediation =
     (errorCode === 'PRECONDITION_FAILED' ? preconditionRemediation(reason) : undefined) ??
     (errorCode === 'OPERATION_CANCELLED' ? cancelRemediation(state, context) : undefined) ??
-    remediationOf(errorCode, reason === undefined ? undefined : { reason })
+    // A reason with its own fix comes first; the general text of the code is written for migrations.
+    // Once a person ended the operation, the fix of an unfinished check (retry it) is over too.
+    ((named === general || (errorCode === 'VERIFICATION_ERROR' && state !== 'needs_attention')) &&
+    context.kind !== undefined
+      ? verificationAdvice(context.kind, errorCode, state)
+      : undefined) ??
+    named
   const bindings = Array.isArray(changed)
     ? changed
         .filter((b): b is string => typeof b === 'string' && /^[a-zA-Z][a-zA-Z0-9.]{0,63}$/.test(b))
