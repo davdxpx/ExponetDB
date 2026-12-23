@@ -27,6 +27,7 @@ import {
 } from '@exponetdb/operations'
 import {
   controlStoreSigns,
+  eventTriggerFunctionsForeign,
   ledgerOwnerCanCreate,
   readMarker,
   sql,
@@ -1287,6 +1288,9 @@ async function inspectForRegistration(
     // UXT-2 round 2 F-N1: without the per-database grant the stamp cannot create the ledger.
     if (!(await ledgerOwnerCanCreate(opened.session))) {
       throw registrationRefused('ledger_owner_cannot_create')
+    }
+    if (await eventTriggerFunctionsForeign(opened.session)) {
+      throw registrationRefused('event_trigger_function_owner')
     }
     return { markerBefore: 'absent', oid }
   } finally {

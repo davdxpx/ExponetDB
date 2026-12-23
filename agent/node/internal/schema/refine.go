@@ -126,7 +126,7 @@ func Refine(key string, args canon.Object) error {
 				return fail("/expectSettings/"+strconv.Itoa(i)+"/name", "a parameter ExponetDB never writes")
 			}
 		}
-	case "postgres.extensions.apply@1":
+	case "postgres.extensions.apply@1", "postgres.extensions.apply@2":
 		for i, item := range array(args, "steps") {
 			step, _ := item.(canon.Object)
 			if (str(step, "op") == "create") != present(step, "schema") {
