@@ -444,6 +444,46 @@ describe('sessions', () => {
     expect((await second.call('GET', '/api/v1/me')).status).toBe(401)
   })
 
+  it('a late refusal of an ended session leaves the cookies of a new sign-in alone', async () => {
+    const browser = await signIn(owner.authenticator)
+    const { rows } = await db.asSuperuser((c) =>
+      c.query('SELECT session_id FROM auth.web_sessions ORDER BY created_at DESC LIMIT 1'),
+    )
+    const ended = String(rows[0]?.session_id)
+    let late: ReturnType<Browser['call']> | undefined
+    await db.asSuperuser(async (holder) => {
+      // The request below was admitted with the first session and waits for its row.
+      await holder.query('BEGIN')
+      await holder.query('SELECT 1 FROM auth.web_sessions WHERE session_id = $1 FOR UPDATE', [
+        ended,
+      ])
+      late = browser.call('POST', '/auth/reauth/passkey/options', {})
+      await expect
+        .poll(
+          async () => {
+            const waiting = await holder.query(
+              `SELECT count(*)::int AS n FROM pg_stat_activity
+                WHERE datname = current_database() AND pg_backend_pid() = ANY (pg_blocking_pids(pid))`,
+            )
+            return waiting.rows[0]?.n
+          },
+          { timeout: 10_000 },
+        )
+        .toBe(1)
+      // Meanwhile that session ends elsewhere and the person signs in again in this browser.
+      await holder.query(
+        `UPDATE auth.web_sessions SET revoked_at = clock_timestamp(), revoke_reason = 'logout'
+          WHERE session_id = $1`,
+        [ended],
+      )
+      await signIn(owner.authenticator, browser)
+      await holder.query('COMMIT')
+    })
+    const refused = await late
+    expect([refused?.status, refused?.body.code]).toEqual([401, 'SESSION_EXPIRED'])
+    expect((await browser.call('GET', '/api/v1/me')).status).toBe(200)
+  })
+
   it('an idle session expires after 30 minutes on the database clock', async () => {
     const browser = await signIn(owner.authenticator)
     const me = await browser.call('GET', '/api/v1/me')

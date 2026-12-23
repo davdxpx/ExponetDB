@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Accepted for development** (2026-12-23, decided under the owner's delegation); nothing here is built |
+| Status | **Accepted for development** (2026-12-23, decided under the owner's delegation); built is piece 1 of [the work](#pieces-of-work): the form, the refusals and the plan |
 | Date | 2026-12-23 |
 | Builds on | [ADR-0007](./0007-migration-bundles.md) (bundles), [ADR-0009](./0009-checksum-semantics.md) (checksum `c1`), [ADR-0011](./0011-plan-apply-operations-engine.md) (operations), [ADR-0013](./0013-in-target-ledger.md) (ledger in the target) |
 | Related | [`failure-and-recovery.md` §2](../../04-migrations/failure-and-recovery.md#2-non-transactional-migrations), E30, [OD-83](../../00-product/open-decisions.md#od-83-worker-concurrency-lanes) |
@@ -105,7 +105,7 @@ Refused at planning, each with its reason and the way that works:
 | The table has no single-column primary key, or its type is not `smallint`, `integer`, `bigint` or `uuid` | nothing to cut by; the bounds are written to the event log and shown, so a key that can hold customer data (text, a date of birth) is not allowed |
 | The two comparisons with the bounds are missing, use another column, stand under `OR`, or are not `> $1` and `<= $2` | a piece could touch rows of another piece |
 | The statement is not one `UPDATE` or `DELETE` of that table, has another data change in a `WITH`, or uses a bound elsewhere | what it does could not be tied to its range |
-| It changes the key, or a row has the smallest value of the key's type | a row could move behind the bound; nothing is below the smallest value, so `> $1` would leave it out (looked at again at the start) |
+| It changes the key, or a row has the smallest value of the key's type | a row could move behind the bound; nothing is below the smallest value, so `> $1` would leave it out (the smallest value is looked for at the start: a plan may not read rows) |
 | No test in `WHERE` in one of the two forms (`UPDATE`), no condition beside the bounds (`DELETE`) | a row could be changed twice; every row would go |
 | It reads other rows of the same table (a subquery on it, `UPDATE … FROM` itself), or a function in the statement or a row trigger of the table writes to it or reads it | an earlier piece has already changed them; the result would depend on the cutting. What a function does is judged like code in a plan; not known counts as "does". The internal triggers of foreign keys are judged by their action: only a cascade that leads back to the table is refused |
 | A partitioned table, or one with inheritance children | a child can have keys that repeat or are null, and triggers of its own. Each partition can be changed by itself |

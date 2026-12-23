@@ -124,7 +124,7 @@ const RUNS_ADDED: Readonly<
 const QUIET_EXTENSIONS = new Set(
   (
     'btree_gin btree_gist citext cube dict_int dict_xsyn earthdistance fuzzystrmatch hstore ' +
-    'intarray isn ltree pg_trgm pgcrypto seg tcn tsm_system_rows tsm_system_time unaccent ' +
+    'intarray isn ltree moddatetime pg_trgm pgcrypto seg tcn tsm_system_rows tsm_system_time unaccent ' +
     'uuid-ossp vector'
   ).split(' '),
 )
@@ -240,6 +240,26 @@ function assignment(source: string): readonly [string, string] | null {
 }
 
 /**
+ * The `search_path` a function sets for itself; null when it has none, or one that depends on who
+ * calls it.
+ */
+function fixedPath(created: JsonNode): readonly string[] | null {
+  const options = Array.isArray(created['options']) ? created['options'] : []
+  let path: readonly string[] | null = null
+  for (const o of options) {
+    const set = nodeType(nodeType(o)?.body['arg'])
+    if (set?.type !== 'VariableSetStmt' || set.body['name'] !== 'search_path') continue
+    const args = Array.isArray(set.body['args']) ? set.body['args'] : []
+    const names = args.map((a) => {
+      const text = (nodeType(a)?.body['sval'] as JsonNode | undefined)?.['sval']
+      return typeof text === 'string' ? text : ''
+    })
+    path = names.length === 0 || names.includes('$user') ? null : names
+  }
+  return path
+}
+
+/**
  * The expressions a PL/pgSQL body gives its variables where it declares them. The tree leaves out
  * those of records.
  */
@@ -265,6 +285,12 @@ function declaredValues(source: string): string[] {
   // Cut off: what it is stays open.
   if (from >= 0) out.push(source.slice(tokens[from]?.start ?? 0))
   return out
+}
+
+/** The tables that code reads, and those it adds rows to. */
+export interface CodeReach {
+  readonly reads: readonly Named[]
+  readonly adds: readonly Named[]
 }
 
 export class StoredCode {
@@ -421,6 +447,10 @@ export class StoredCode {
   /** Whether the expressions and queries in a tree do. */
   treeLoud(tree: unknown): boolean {
     return this.#treeLoud(tree)
+  }
+
+  itemLoud(item: StoredItem): boolean {
+    return this.#itemLoud(item)
   }
 
   /** The same for an index by its own name, which goes with its table to another schema. */
@@ -688,6 +718,151 @@ export class StoredCode {
       if (error instanceof RangeError) return true
       throw error
     }
+  }
+
+  // ----- which tables code that is quiet reads and adds rows to -----
+
+  /**
+   * What code that is not loud reads and where it adds rows, however far away: in functions, in
+   * views, and in what runs with each row it adds. With `null` where something cannot be read.
+   * Tables are named as they are, never by a view; one that is read counts with those above it.
+   */
+  reach(from: {
+    /** Expressions; relations in them are left to `relations`. */
+    readonly expressions?: unknown
+    readonly relations?: readonly Ref[]
+    readonly searchPath?: readonly string[]
+    readonly items?: readonly StoredItem[]
+    /** Every cast, operator and domain: which expression sets one off is not followed. */
+    readonly values?: boolean
+  }): CodeReach | null {
+    const reads = new Map<string, Named>()
+    const adds = new Map<string, Named>()
+    const seen = new Set<string>()
+    let opaque = false
+    const text = (sql: string, path: readonly string[] | null = null): void => {
+      if (sql.trim() === '') return
+      const parsed = parseWith(this.#major, sql)
+      if (!parsed.ok) opaque = true
+      else {
+        const tree = parsed.statements.map((s) => ({ [s.type]: s.node }))
+        calls(tree, path)
+        for (const ref of relationsRead(tree)) read(ref, path)
+      }
+    }
+    const run = (ref: Ref): void => {
+      for (const f of this.#functions.get(ref.name) ?? []) {
+        if (ref.schema !== null && f.schema !== ref.schema && f.schema !== '') continue
+        if (f.definition === null || seen.has(f.definition)) continue
+        seen.add(f.definition)
+        const created = parseWith(this.#major, f.definition)
+        const node = created.ok ? created.statements[0]?.node : undefined
+        if (node === undefined) {
+          opaque = true
+          continue
+        }
+        const path = fixedPath(node)
+        calls([node['parameters'], node['sql_body']])
+        for (const r of relationsRead([node['parameters'], node['sql_body']])) read(r, null)
+        if (f.language === 'sql') {
+          if (node['sql_body'] === undefined) text(f.source, path)
+          continue
+        }
+        for (const v of declaredValues(f.source)) text(`SELECT ${v}`, path)
+        const tree = parsePlpgsql(f.definition)
+        if (tree === undefined) opaque = true
+        walk(tree, (type, expr) => {
+          if (type !== 'PLpgSQL_expr') return undefined
+          const query = expr['query']
+          const mode = Number(expr['parseMode'] ?? 0)
+          if (typeof query !== 'string') opaque = true
+          else if (mode === 0) text(query, path)
+          else if (mode <= 2) text(`SELECT ${query}`, path)
+          else for (const p of assignment(query) ?? [query]) text(`SELECT ${p}`, path)
+          return undefined
+        })
+      }
+    }
+    const item = (i: StoredItem): void => {
+      if (i.function !== null) run(i.function)
+      if (i.text === null) return
+      if (i.kind !== 'trigger') text(`SELECT ${i.text}`)
+      else {
+        const trigger = parseWith(this.#major, i.text)
+        if (!trigger.ok) opaque = true
+        else calls(trigger.statements[0]?.node['whenClause'])
+      }
+    }
+    const read = (ref: Ref, searchPath: readonly string[] | null): void => {
+      for (const r of this.#resolve(ref, searchPath)) {
+        if (seen.has(`read ${key(r)}`)) continue
+        seen.add(`read ${key(r)}`)
+        if (r.query !== null) text(r.query)
+        else reads.set(key(r), { schema: r.schema, name: r.name })
+        for (const i of this.#items.get(key(r)) ?? []) if (i.kind === 'policy') item(i)
+        // Whoever reads a table reads the partitions and heirs below it.
+        for (const c of r.children) read(c, null)
+      }
+    }
+    const add = (ref: Ref, path: readonly string[] | null): void => {
+      for (const r of this.#resolve(ref, path)) {
+        if (seen.has(`add ${key(r)}`)) continue
+        seen.add(`add ${key(r)}`)
+        if (r.query !== null) for (const below of this.#readBy(r.query)) add(below, null)
+        else adds.set(key(r), { schema: r.schema, name: r.name })
+        for (const i of this.#items.get(key(r)) ?? []) item(i)
+        for (const c of r.children) add(c, null)
+      }
+    }
+    const calls = (tree: unknown, path: readonly string[] | null = null): void =>
+      walk(tree, (type, node) => {
+        if (type === 'FuncCall') {
+          const called = nameOf(node['funcname'])
+          if (called === null) opaque = true
+          else run(called)
+        } else if (type === 'InsertStmt') {
+          const into = refOf(node['relation'])
+          if (into === null) opaque = true
+          else add(into, path)
+        } else if (type === 'ColumnRef' || type === 'A_Indirection') {
+          // `t.f` can be the call f(t).
+          const parts = node[type === 'ColumnRef' ? 'fields' : 'indirection']
+          for (const p of Array.isArray(parts) ? parts : []) {
+            const name = nodeType(p)?.body['sval']
+            if (typeof name !== 'string') continue
+            if ((this.#functions.get(name) ?? []).some((f) => f.takesRow)) {
+              run({ schema: null, name })
+            }
+          }
+        }
+        return undefined
+      })
+    try {
+      calls(from.expressions)
+      for (const ref of from.relations ?? []) read(ref, from.searchPath ?? null)
+      for (const i of from.items ?? []) item(i)
+      for (const v of from.values === true ? this.#catalog.values : []) {
+        if (v.function !== null) run(v.function)
+        if (v.text !== null) text(`SELECT ${v.text}`)
+      }
+    } catch (error) {
+      if (error instanceof RangeError) return null
+      throw error
+    }
+    return opaque ? null : { reads: [...reads.values()], adds: [...adds.values()] }
+  }
+
+  /**
+   * What runs by itself for each changed row of `table`: checks, generated columns, indexes, and
+   * the defaults of the columns in `defaults`.
+   */
+  rowItems(table: Named, defaults: readonly string[]): readonly StoredItem[] {
+    return (this.#items.get(key(table)) ?? []).filter(
+      (i) =>
+        RUNS.check.has(i.kind) ||
+        i.kind === 'index' ||
+        (i.kind === 'default' && defaults.includes(i.name)),
+    )
   }
 
   #relationLoud(ref: Ref, use: RelationUse): boolean {

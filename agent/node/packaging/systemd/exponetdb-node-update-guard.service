@@ -1,0 +1,44 @@
+# Carries an update of the node agent to its end (ADR-0042 §1): it switches to
+# the new version, watches it and returns to the old one when ExponetDB does
+# not confirm it. It runs the last confirmed version, never the new one. It
+# ends by itself when nothing is open and is started again after any other end.
+[Unit]
+Description=ExponetDB node agent update: guard
+Documentation=file:///usr/share/doc/exponetdb-node/node-runbook.md
+RequiresMountsFor=/usr/lib/exponetdb-node /var/lib/exponetdb-node-update
+After=exponetdb-node-update-settle.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/exponetdb-node/guard/exponetdb-node-helper update-guard
+Restart=always
+RestartPreventExitStatus=0
+RestartSec=5s
+TimeoutStopSec=30s
+LimitCORE=0
+MemoryMax=256M
+TasksMax=64
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/usr/lib/exponetdb-node /var/lib/exponetdb-node-update
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
