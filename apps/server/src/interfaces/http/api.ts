@@ -147,6 +147,7 @@ import {
   RegistrationCredentialSchema,
   RestoreIdSchema,
   RestorePlanRequestSchema,
+  RestorePreviewQuerySchema,
   RevokeRequestSchema,
   ROUTE_LIST,
   RoleBindingIdSchema,
@@ -1949,6 +1950,26 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         idempotency(call),
       ),
     ),
+  previewRestore: async (app, call) => {
+    const query = RestorePreviewQuerySchema.parse(call.query)
+    if (query.backup !== undefined && query.at !== undefined) {
+      throw new HttpRefusal('VALIDATION_FAILED', {
+        errors: [{ path: '/at', code: 'invalid', message: 'Give a backup or a time, not both.' }],
+      })
+    }
+    return value(
+      await app.backups.previewRecovery(
+        caller(call),
+        target(call),
+        query.repository,
+        query.backup !== undefined
+          ? { backupId: query.backup }
+          : query.at !== undefined
+            ? { pointInTime: query.at }
+            : { latest: true },
+      ),
+    )
+  },
   planRestore: async (app, call) =>
     value(
       await app.backups.planRecovery(

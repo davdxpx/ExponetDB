@@ -21,6 +21,9 @@ import {
  * they came; none carries a secret (a runbook is not cached: it is read when
  * the person downloads it).
  */
+/** What a recovery starts from: a backup, a time, or neither (the latest recoverable point). */
+export type PreviewSource = { readonly backup?: string; readonly at?: string }
+
 export const wave9Keys = {
   all: ['wave9'] as const,
   queryStats: (path: string, window: StatsWindow, order: StatsOrder, limit: StatementLimit) =>
@@ -36,6 +39,8 @@ export const wave9Keys = {
   runs: (clusterId: string) => ['wave9', 'cluster', clusterId, 'runs'] as const,
   drills: (clusterId: string) => ['wave9', 'cluster', clusterId, 'drills'] as const,
   restores: (clusterId: string) => ['wave9', 'cluster', clusterId, 'restores'] as const,
+  restorePreview: (clusterId: string, repositoryId: string, source: PreviewSource) =>
+    ['wave9', 'cluster', clusterId, 'restore-preview', repositoryId, source] as const,
   clusterFindings: (clusterId: string) => ['wave9', 'cluster', clusterId, 'findings'] as const,
   overview: (state: ProtectionState | undefined) => ['wave9', 'overview', state ?? null] as const,
   overviewCounts: () => ['wave9', 'overview-counts'] as const,
@@ -217,6 +222,28 @@ export function restoresQuery(client: ApiClient, clusterId: string) {
     getNextPageParam: (last) => last.nextCursor,
     enabled: isClusterId(clusterId),
     refetchInterval: poll(BACKUP_POLL_MS),
+  })
+}
+
+/** What a recovery of the target would leave out (nothing is planned by reading it). */
+export function restorePreviewQuery(
+  client: ApiClient,
+  request: {
+    readonly targetPath: string
+    readonly clusterId: string
+    readonly repositoryId: string
+    readonly source: PreviewSource
+  },
+) {
+  return queryOptions({
+    queryKey: wave9Keys.restorePreview(request.clusterId, request.repositoryId, request.source),
+    queryFn: ({ signal }) =>
+      client.operation('previewRestore', {
+        params: { target: request.targetPath },
+        query: { repository: request.repositoryId, ...request.source },
+        signal,
+      }),
+    enabled: isTargetPath(request.targetPath),
   })
 }
 

@@ -329,7 +329,11 @@ export interface KeyringStatus {
   readonly missing: readonly string[]
   /** In this keyring under a registered id, but not the registered key. */
   readonly mismatched: readonly string[]
-  /** `decrypt_only` keys nothing references any more: safe to remove from the keyring. */
+  /**
+   * `decrypt_only` keys that were in use and that nothing references any more: safe to remove
+   * once no role seals with them and no role verifier waits (sealed elsewhere, secrets.md §4).
+   * A key that was never active is new, waiting for its activation (secrets.md §3.1).
+   */
   readonly removable: readonly string[]
 }
 
@@ -354,8 +358,9 @@ export async function keyringStatus(q: Queryable, keyring: Keyring): Promise<Key
     .filter((r) => keyring.checkValue(r.text('key_id')) !== r.text('check_value'))
     .map((r) => r.text('key_id'))
     .sort()
+  const used = new Set(registered.rows.map((r) => r.text('key_id')))
   const removable = keyring.keys
-    .filter((k) => k.status === 'decrypt_only' && (references.get(k.keyId) ?? 0) === 0)
+    .filter((k) => k.status === 'decrypt_only' && used.has(k.keyId) && !references.has(k.keyId))
     .map((k) => k.keyId)
     .sort()
   return { references, missing, mismatched, removable }

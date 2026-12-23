@@ -17,13 +17,15 @@ evidence.
 |---|---|---|---|
 | **Drill** | scratch cluster on a node (temporary, localhost-only, non-default port), discarded afterwards | `standard` (scratch only, no target is touched) | human or scheduler; agents may *plan* |
 | **Clone** | a new nonprod target (for example "staging refreshed from production") | `high`; `critical` if the source is prod-tier and the destination is not masked | human |
-| **Recovery** | a new cluster or scratch directory, then a **placement move** of the affected target onto it | `critical`, human-only, re-auth, approval | human |
+| **Recovery** | a new cluster directory: a checked, **stopped** copy next to the running cluster. **[PLANNED]** A placement move of the affected target onto it | `critical`, human-only, re-auth, approval | human |
 
 **[DECIDED]** There is no in-place restore over the data directory of a running,
 registered cluster in V1 (`restore.execute@1` refuses). Recovery always builds a
-new copy next to the old one; switching the target to it is a separate,
-explicit placement move. The old cluster stays (stopped or read-only) until the
-operator discards it in a later operation.
+new copy next to the old one and touches nothing that runs. The node starts
+the copy only for the checks, on a Unix socket without a network listener, and
+stops it again. **[PLANNED]** Switching the target to the copy (a placement
+move) is not built: until it is, a person works with the copy on the host
+([RB-08 §3.1](../12-operations/backup-runbooks.md)).
 
 ## 2. Restore plan
 
@@ -94,6 +96,31 @@ Rules:
   not counted: an incident never waits for a scan of every table or for an update of the agent,
   and an unrelated database never fails it.
 
+### 2.1 What a recovery would leave out
+
+**[DECIDED]** (2026-12-23) Before a recovery is planned, and stored in its plan
+for the approver, ExponetDB says what the copy would not hold
+(`GET /targets/{target}/restore-preview`, `exponetdb restore preview`, the
+recovery form and the plan page). It reads the Control Store only and plans
+nothing. It chooses the source like the plan and refuses a time outside the
+proven window; it does not check the node or the policy, which the plan does. The window's end
+is a copy time as well: a recovery to a point near it can still fail.
+
+| Said | From |
+|---|---|
+| the point the copy reaches. `exact`: the requested time; PostgreSQL ends a recovery that cannot reach it with an error. `last_known`, for the latest point or a named backup: when the last WAL file the node reported was **copied** (`last_archived_time`). It bounds nothing: after an archive backlog its data is older, and the repository can hold later WAL (a listing works while PostgreSQL is down, its archiver's report does not). `at_least`: the end of the backup, when WAL is missing after it, could not be listed or has no measured time | the catalog mirror and the WAL coverage |
+| the span missing since then, with the clock difference the node last reported | the same, and the heartbeat |
+| when the last copy the node reported was made, when the archive was listed, and whether archiving was failing | the WAL coverage and `wal.archive_status` |
+| migrations applied or reverted, and roles, passwords and extensions changed by ExponetDB: after the requested time, otherwise since the end of the backup, the last point surely in the copy (then marked as possibly in it) | the ledger mirror with the time it was read, and the operations with the time their run ended |
+| how many other registered databases go back to the same point (a physical backup restores the whole cluster), the migrations recorded in them and how many ledgers were never read | the registry and the ledger mirror |
+| how long the last passed, counted drill took | the drill record |
+
+Never estimated, always named as not known: which rows changed, anything done
+without ExponetDB (tables, extensions, roles, databases), and an archive
+backlog. Registering or retiring a database changes the registry only and is
+not listed. Names of other targets are not shown, only their number: the
+caller may not be allowed to read them.
+
 ## 3. Execution phases
 
 ```mermaid
@@ -106,7 +133,7 @@ stateDiagram-v2
   verifying --> failed: any check fails
   restoring --> failed
   recovering --> failed
-  ready --> promoted: placement move (separate critical operation)
+  ready --> promoted: placement move (planned, not built)
   ready --> discarded: restore.discard
   failed --> discarded: restore.discard
   promoted --> [*]
@@ -161,15 +188,15 @@ work with broader scopes ([`../08-auth-and-security/ai-agent-safety.md` §3](../
 ## 5. Recovery runbook (production)
 
 1. Incident declared ([`../12-operations/incident-model.md`](../12-operations/incident-model.md)).
-2. Plan recovery: choose point in time; plan shows data loss window
-   (`now − recovery target`), space, duration estimate from the last drill.
+2. Plan recovery: choose point in time; the preview shows what would be
+   missing (§2.1) and how long the last counted drill took.
 3. Approve (second human if available, [OD-9](../00-product/open-decisions.md#od-9-approval-model-for-a-one-person-organization)),
    re-auth, typed confirmation.
 4. Restore into a new cluster directory on the database host (or a new host).
 5. Verify (§3). Consumer-specific probes (for REOSA: the HB4 acceptance probes
    as machine checks).
-6. Writers frozen on the consumer side (REOSA: workers and cron stopped); the
-   placement move switches the target to the new cluster, bumps the target
+6. **[PLANNED]** Writers frozen on the consumer side (REOSA: workers and cron
+   stopped); the placement move switches the target to the new cluster, bumps the target
    generation and stamps the identity marker.
 7. Consumers reconnect; health and migration status green; old cluster kept
    stopped until discarded explicitly.

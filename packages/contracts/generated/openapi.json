@@ -1200,6 +1200,7 @@
               "backup.policy.get",
               "backup.run.list",
               "restore.list",
+              "restore.preview",
               "restore.runbook.get",
               "cluster.finding.list",
               "finding.summary",
@@ -18317,6 +18318,7 @@
               "backup.policy.get",
               "backup.run.list",
               "restore.list",
+              "restore.preview",
               "restore.runbook.get",
               "cluster.finding.list",
               "finding.summary",
@@ -19398,6 +19400,7 @@
               "backup.policy.get",
               "backup.run.list",
               "restore.list",
+              "restore.preview",
               "restore.runbook.get",
               "cluster.finding.list",
               "finding.summary",
@@ -20676,6 +20679,7 @@
               "backup.policy.get",
               "backup.run.list",
               "restore.list",
+              "restore.preview",
               "restore.runbook.get",
               "cluster.finding.list",
               "finding.summary",
@@ -21210,6 +21214,7 @@
                     "backup.policy.get",
                     "backup.run.list",
                     "restore.list",
+                    "restore.preview",
                     "restore.runbook.get",
                     "cluster.finding.list",
                     "finding.summary",
@@ -21691,6 +21696,7 @@
               "backup.policy.get",
               "backup.run.list",
               "restore.list",
+              "restore.preview",
               "restore.runbook.get",
               "cluster.finding.list",
               "finding.summary",
@@ -22271,6 +22277,7 @@
               "backup.policy.get",
               "backup.run.list",
               "restore.list",
+              "restore.preview",
               "restore.runbook.get",
               "cluster.finding.list",
               "finding.summary",
@@ -24747,7 +24754,7 @@
       },
       "RestorePlanRequest": {
         "additionalProperties": false,
-        "description": "Plan a recovery of a target into a new cluster directory on a node (never in place, ADR-0038 §3). The switch of the target is a separate critical placement plan. Agents may plan; the plan is denied for them (restore.human-only) and keeps the analysis.",
+        "description": "Plan a recovery of a target into a new cluster directory on a node (never in place, ADR-0038 §3). The target keeps its running cluster: the plan leaves a checked, stopped copy on the node, and switching to it is not built. Agents may plan; the plan is denied for them (restore.human-only) and keeps the analysis.",
         "properties": {
           "destination": {
             "additionalProperties": false,
@@ -24793,6 +24800,463 @@
           "source",
           "destination",
           "reason"
+        ],
+        "type": "object"
+      },
+      "RestorePreview": {
+        "description": "What a recovery would leave out, from measured and recorded facts only (C-30). Reading it changes nothing and plans nothing.",
+        "properties": {
+          "archive": {
+            "properties": {
+              "checkedAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "continuous": {
+                "description": "Whether no WAL is missing since the backup began, by the last listing; null when that could not be listed.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "failing": {
+                "description": "Whether archiving was failing when the node last looked; null when unknown.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "lastCopyAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "When the last WAL copy the node reported was made; the repository can hold later WAL. Null when no reported copy matches the listing of this repository."
+              },
+              "listedAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "lastCopyAt",
+              "listedAt",
+              "continuous",
+              "failing",
+              "checkedAt"
+            ],
+            "type": "object"
+          },
+          "backup": {
+            "properties": {
+              "finishedAt": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "id": {
+                "description": "bkp_ id (ULID).",
+                "pattern": "^bkp_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              "sizeBytes": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "verification": {
+                "enum": [
+                  "pending",
+                  "passed",
+                  "failed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "finishedAt",
+              "sizeBytes",
+              "verification"
+            ],
+            "type": "object"
+          },
+          "calculatedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "clusterId": {
+            "description": "cls_ id (ULID).",
+            "pattern": "^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "properties": {
+                  "drillAt": {
+                    "anyOf": [
+                      {
+                        "description": "RFC 3339, UTC (Z).",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "seconds": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "seconds",
+                  "drillAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Measured by the last passed, counted drill; null when there is none."
+          },
+          "missing": {
+            "properties": {
+              "seconds": {
+                "description": "From reaches.at to calculatedAt: with last_known the time since that copy and no bound, with at_least the most. It grows for as long as the running database is written to.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "uncertaintySeconds": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The clock difference the node last reported; null when it was never measured."
+              }
+            },
+            "required": [
+              "seconds",
+              "uncertaintySeconds"
+            ],
+            "type": "object"
+          },
+          "notKnown": {
+            "items": {
+              "type": "string",
+              "x-extensible-enum": [
+                "changed_rows",
+                "changes_outside_exponetdb",
+                "archive_backlog",
+                "archive_end_time",
+                "replay_past_gap",
+                "archive_gaps",
+                "other_ledgers"
+              ]
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "otherDatabases": {
+            "description": "Other registered databases of the same cluster: a physical backup restores all of them to the same point.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reaches": {
+            "description": "The point the copy reaches. exact: the requested time (a recovery that cannot reach it fails and leaves no usable copy). last_known: the archive to its end, given as the time of the last WAL copy the node reported; its data can be older and the repository can hold later WAL, so it bounds nothing. at_least: the end of the backup, when nothing measured says how far the archive leads beyond it.",
+            "properties": {
+              "at": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "basis": {
+                "type": "string",
+                "x-extensible-enum": [
+                  "requested_time",
+                  "last_known_copy",
+                  "backup_end"
+                ]
+              },
+              "bound": {
+                "type": "string",
+                "x-extensible-enum": [
+                  "exact",
+                  "last_known",
+                  "at_least"
+                ]
+              }
+            },
+            "required": [
+              "at",
+              "basis",
+              "bound"
+            ],
+            "type": "object"
+          },
+          "recorded": {
+            "description": "What ExponetDB itself changed after `since` (newest first): migrations, roles and passwords, extensions. Unless reaches.bound is exact, the copy may hold some of it.",
+            "properties": {
+              "changes": {
+                "properties": {
+                  "items": {
+                    "items": {
+                      "properties": {
+                        "at": {
+                          "description": "When its run ended, or, while it runs, its last sign (ExponetDB's clock).",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "maxLength": 64,
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "description": "op_ id (ULID).",
+                          "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                          "type": "string"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "x-extensible-enum": [
+                            "applied",
+                            "partially_applied",
+                            "unknown",
+                            "running"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "operationId",
+                        "outcome",
+                        "at"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 50,
+                    "type": "array"
+                  },
+                  "total": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "items",
+                  "total"
+                ],
+                "type": "object"
+              },
+              "migrations": {
+                "properties": {
+                  "items": {
+                    "items": {
+                      "properties": {
+                        "at": {
+                          "description": "RFC 3339, UTC (Z).",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                          "type": "string"
+                        },
+                        "change": {
+                          "enum": [
+                            "applied",
+                            "reverted"
+                          ],
+                          "type": "string"
+                        },
+                        "migrationId": {
+                          "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "Migration name.",
+                          "maxLength": 200,
+                          "type": "string",
+                          "x-untrusted": true
+                        }
+                      },
+                      "required": [
+                        "migrationId",
+                        "name",
+                        "change",
+                        "at"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 50,
+                    "type": "array"
+                  },
+                  "observedAt": {
+                    "anyOf": [
+                      {
+                        "description": "RFC 3339, UTC (Z).",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "When the target's ledger was last read; null when never."
+                  },
+                  "total": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "items",
+                  "total",
+                  "observedAt"
+                ],
+                "type": "object"
+              },
+              "otherMigrations": {
+                "description": "Migrations applied or reverted in the other databases of the cluster.",
+                "properties": {
+                  "total": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "unread": {
+                    "description": "Other registered databases whose ledger was never read.",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "total",
+                  "unread"
+                ],
+                "type": "object"
+              },
+              "since": {
+                "description": "The requested time; otherwise the end of the backup, the last point surely in the copy.",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "since",
+              "migrations",
+              "otherMigrations",
+              "changes"
+            ],
+            "type": "object"
+          },
+          "repositoryId": {
+            "description": "bkr_ id (ULID).",
+            "pattern": "^bkr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "targetId": {
+            "description": "tgt_ id (ULID).",
+            "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "properties": {
+                  "from": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The points in time a plan accepts, going by the last reading. The end is a copy time: a recovery to a point near it can still fail."
+          }
+        },
+        "required": [
+          "targetId",
+          "clusterId",
+          "repositoryId",
+          "backup",
+          "reaches",
+          "missing",
+          "archive",
+          "window",
+          "recorded",
+          "otherDatabases",
+          "duration",
+          "notKnown",
+          "calculatedAt"
         ],
         "type": "object"
       },
@@ -52297,6 +52761,143 @@
           "REGISTRY_CONFLICT",
           "RESTORE_SOURCE_INVALID",
           "RESTORE_TARGET_MISMATCH",
+          "TARGET_OBSERVED_ONLY",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "9"
+      }
+    },
+    "/targets/{target}/restore-preview": {
+      "get": {
+        "operationId": "previewRestore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "tgt_ id (ULID).",
+                  "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "<product>/<project>/<environment>",
+                  "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                  "type": "string"
+                }
+              ],
+              "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+            }
+          },
+          {
+            "in": "query",
+            "name": "repository",
+            "required": true,
+            "schema": {
+              "description": "bkr_ id (ULID).",
+              "pattern": "^bkr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "backup",
+            "required": false,
+            "schema": {
+              "description": "Restore this backup.",
+              "pattern": "^bkp_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "at",
+            "required": false,
+            "schema": {
+              "description": "Restore to this point in time. Neither backup nor at: the latest point.",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestorePreview"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CAPABILITY_UNAVAILABLE, REGISTRY_CONFLICT, TARGET_OBSERVED_ONLY."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "restore.plan"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "What a recovery would leave out: the point the copy reaches, the span missing since then, what ExponetDB recorded in it and what cannot be known. Changes and plans nothing.",
+        "tags": [
+          "targets"
+        ],
+        "x-exponetdb-action": "restore.preview",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CAPABILITY_UNAVAILABLE",
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "REGISTRY_CONFLICT",
           "TARGET_OBSERVED_ONLY",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
