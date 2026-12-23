@@ -834,7 +834,7 @@ export const ERROR_GUIDANCE = {
       backup_before_timeline_change: {
         resolution: HUMAN,
         remediation:
-          "The backup is older than a change of timeline in the archive (a server was promoted, or somebody switched to a restored copy). Restored to the end, it can bring back rows that were given up and lack newer ones, without an error. Choose a verified backup taken after the change; if there is none, take a new full backup and verify it first. For a point before the change, name the time. If the running server is lost and no newer backup exists, a person uses the repository's offline script, which asks which history is meant.",
+          "The backup is of another timeline than the one the server writes to: a server was promoted, or somebody switched to a restored copy, after it was taken. Restored to the end, it can bring back rows that were given up and lack newer ones, without an error. Choose a verified backup taken after the change; if there is none, take a new full backup and verify it first. If the server never changed, somebody opened a copy with archiving on: refresh the backup list while the server runs, so that its own report settles it. For a point before the change, or when the running server is lost and no newer backup exists, a person uses the repository's offline script, which asks which history is meant.",
       },
     },
   },

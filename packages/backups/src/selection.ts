@@ -82,35 +82,48 @@ export function coverageFor(
 }
 
 const segmentTimeline = (segment: string | null) =>
-  segment === null ? 0 : Number.parseInt(segment.slice(0, 8), 16)
+  segment !== null && /^[0-9A-F]{24}$/.test(segment) ? Number.parseInt(segment.slice(0, 8), 16) : 0
+
+/** The archiver's report counts beside a listing when it is not older than this. */
+const ARCHIVER_FRESH_MS = 15 * 60_000
 
 /**
- * The newest timeline the repository's archive shows, of its current archive id (the highest
- * database id; an older major's timelines say nothing about today's); null when nothing is listed.
+ * The timeline the registered server writes to, in the repository's current archive id (the highest
+ * database id; an older major's timelines say nothing about today's). It is the highest one listed,
+ * unless the archiver of that server reports a lower one at the time of the listing: then the higher
+ * one is a stray, for example of a copy somebody opened with archiving on. An older report proves
+ * nothing, since a switch may lie between. Null when nothing is listed.
  */
-export function newestTimeline(
+export function timelineOfToday(
   repositoryId: string,
   coverage: readonly CoverageRecord[],
-): number | null {
+): { readonly today: number; readonly highest: number } | null {
   const own = coverage.filter((c) => c.repositoryId === repositoryId)
   const databaseId = (c: CoverageRecord) => Number(c.archiveId.slice(c.archiveId.indexOf('-') + 1))
   const current = Math.max(...own.map(databaseId))
-  return own
-    .filter((c) => databaseId(c) === current)
-    .reduce<number | null>(
-      (newest, c) => Math.max(newest ?? 0, c.timeline, segmentTimeline(c.maxSegment)),
-      null,
-    )
+  const rows = own.filter((c) => databaseId(c) === current)
+  if (rows.length === 0) return null
+  const highest = Math.max(...rows.flatMap((c) => [c.timeline, segmentTimeline(c.maxSegment)]))
+  const listedAt = Math.max(...rows.map((c) => c.observedAt.getTime()))
+  const archiver = rows[0]?.archiver
+  const reported =
+    archiver != null && archiver.observedAt.getTime() >= listedAt - ARCHIVER_FRESH_MS
+      ? segmentTimeline(archiver.wal)
+      : 0
+  return { today: reported > 0 && reported < highest ? reported : highest, highest }
 }
 
 /**
- * The backup is older than a change of timeline (a promotion, a switch to a restored copy). To the
- * end of the archive it gives the end of its own timeline or, following the newest one, a mixture
- * when the archive lacks WAL of the change: in both cases without an error (ADR-0047 §6, rule 4).
+ * The backup is not of the timeline the server writes to: older than a change (a promotion, a switch
+ * to a restored copy), or of a stray one. To the end of the archive it gives the end of another
+ * history or, following the newest timeline, a mixture when the archive lacks WAL of the change: in
+ * both cases without an error (ADR-0047 §6, rule 4).
  */
-function beforeTimelineChange(b: SelectableBackup, coverage: readonly CoverageRecord[]): boolean {
-  const newest = newestTimeline(b.view.repositoryId, coverage)
-  return newest !== null && newest > 1 && (b.view.timeline ?? 0) < newest
+function ofAnotherHistory(b: SelectableBackup, coverage: readonly CoverageRecord[]): boolean {
+  const known = timelineOfToday(b.view.repositoryId, coverage)
+  if (known === null || known.highest === 1) return false
+  const timeline = b.view.timeline ?? 0
+  return timeline < known.today || (timeline > known.today && timeline <= known.highest)
 }
 
 /** The WAL from the base's start to the coverage's end is continuous: no gap ends after the base starts. */
@@ -153,13 +166,13 @@ export function selectSource(
 ): Selection {
   const bases = basesOf(backups)
   const verified = bases.filter((b) => b.view.verification.state === 'passed')
-  // Only a backup of the newest timeline leads to the end of today's history. A point in time may
+  // Only a backup of today's timeline leads to the end of today's history. A point in time may
   // still lie on an older one: the plan names the backup's own timeline, so it stays there.
-  const today = verified.filter((b) => !beforeTimelineChange(b, coverage))
+  const today = verified.filter((b) => !ofAnotherHistory(b, coverage))
   const refused = { ok: false, reason: 'backup_before_timeline_change' } as const
   switch (request.kind) {
     case 'latest': {
-      const b = today[0] ?? bases.find((x) => !beforeTimelineChange(x, coverage))
+      const b = today[0] ?? bases.find((x) => !ofAnotherHistory(x, coverage))
       if (b === undefined && bases.length > 0) return refused
       return b === undefined
         ? { ok: false, reason: 'no_backup_selectable' }
@@ -177,7 +190,7 @@ export function selectSource(
       // (review finding C-7). An entry missing in the engine is not offered by name either.
       const b = bases.find((x) => x.view.id === request.backupId)
       if (b === undefined) return { ok: false, reason: 'backup_not_found' }
-      if (beforeTimelineChange(b, coverage)) return refused
+      if (ofAnotherHistory(b, coverage)) return refused
       return { ok: true, source: resolved(b, coverageFor(b, coverage), null) }
     }
     case 'pitr': {
@@ -186,7 +199,7 @@ export function selectSource(
       const c = coverageFor(b, coverage)
       // Behind the last known copy of its own timeline the point may lie after the change.
       if (
-        beforeTimelineChange(b, coverage) &&
+        ofAnotherHistory(b, coverage) &&
         (c?.maxArchivedAt == null || c.maxArchivedAt.getTime() < request.atMs)
       ) {
         return refused

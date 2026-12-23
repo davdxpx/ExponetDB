@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { CoverageRecord } from '../src/records.ts'
 import {
-  newestTimeline,
   PITR_MARGIN_MS,
   type SelectableBackup,
   type Selection,
   selectSource,
+  timelineOfToday,
 } from '../src/selection.ts'
 
 /**
@@ -250,12 +250,39 @@ describe('after a change of timeline (ADR-0047 §6)', () => {
     expect(got.ok && got.source).toMatchObject({ backupId: NEWEST.view.id, timeline: 1 })
   })
 
-  it('reads the newest timeline from the current archive id only', () => {
+  it('takes the timeline the server itself reports, when that is as new as the listing', () => {
+    const wal = '000000010000000100000050'
+    const reported = (minutes: number, last: string | null = wal) =>
+      coverage({
+        maxSegment: '000000030000000100000044',
+        archiver: { wal: last, observedAt: new Date(NOW - minutes * 60_000) },
+      })
+    // A copy somebody opened with archiving on: the server never left timeline 1.
+    expect(timelineOfToday(REPO, [reported(1)])).toEqual({ today: 1, highest: 3 })
+    expect(idOf(selectSource([...THREE, AFTER], [reported(1)], { kind: 'latest' }))).toBe(
+      NEWEST.view.id,
+    )
+    expect(
+      idOf(
+        selectSource([...THREE, AFTER], [reported(1)], {
+          kind: 'backup',
+          backupId: AFTER.view.id,
+        }),
+      ),
+    ).toBe(refusal)
+    // An old report, or none, proves nothing: a switch may lie between.
+    for (const c of [reported(16), reported(1, null), reported(1, '00000003.history')]) {
+      expect(timelineOfToday(REPO, [c])?.today).toBe(3)
+      expect(idOf(selectSource(THREE, [c], { kind: 'latest' }))).toBe(refusal)
+    }
+  })
+
+  it('reads the timeline from the current archive id only', () => {
     const older = coverage({ archiveId: '16-1', maxSegment: '000000090000000100000044' })
     const now = coverage({ archiveId: '17-2' })
-    expect(newestTimeline(REPO, [older, now])).toBe(1)
-    expect(newestTimeline(REPO, [changed])).toBe(3)
-    expect(newestTimeline(REPO, [])).toBeNull()
+    expect(timelineOfToday(REPO, [older, now])?.today).toBe(1)
+    expect(timelineOfToday(REPO, [changed])?.today).toBe(3)
+    expect(timelineOfToday(REPO, [])).toBeNull()
     expect(idOf(selectSource(THREE, [older, now], { kind: 'latest' }))).toBe(NEWEST.view.id)
   })
 })

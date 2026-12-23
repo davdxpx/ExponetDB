@@ -11,7 +11,8 @@ import { generateRunbook } from '../src/runbook.ts'
  *
  * - `byHand`: somebody recovered a copy to a point without archiving, as a restore of ExponetDB
  *   does, and opened it. The archive has no history file and lacks the first WAL of the change.
- * - `promoted`: an ordinary promotion with archiving on. The archive holds the whole change.
+ * - `promoted`: two ordinary promotions with archiving on, both in one WAL segment. The archive holds
+ *   the whole change.
  *
  * Needs root, pgBackRest and PostgreSQL 17 or 16 (`vitest.lab.config.ts`).
  */
@@ -47,9 +48,10 @@ class World {
   readonly dir: string
   readonly port: number
   readonly script: string
-  /** The label of the backup before the change, and of the one after it. */
+  /** The label of the backup before the change. */
   before = ''
-  after = ''
+  /** A point in the new history. */
+  point = ''
   #n = 0
 
   constructor(name: string, port: number) {
@@ -94,13 +96,14 @@ class World {
     return ok(`${PG}/psql`, ['-h', socket, '-p', String(port), '-d', 'postgres', '-Atc', text])
   }
 
-  server(data: string, action: 'start' | 'stop', settings = '') {
+  server(data: string, action: 'start' | 'stop', settings = '', mode = 'fast') {
     ok(`${PG}/pg_ctl`, [
       '-D',
       join(this.dir, data),
       '-l',
       join(this.dir, `${data}.log`),
       '-w',
+      ...(action === 'stop' ? ['-m', mode] : []),
       ...(settings === '' ? [] : ['-o', settings]),
       action,
     ])
@@ -167,7 +170,7 @@ class World {
 
   /** Runs the offline script; the rows it brought back, or its refusal. */
   restore(env: Record<string, string> = {}): string {
-    const target = join(this.dir, `restored${++this.#n}`)
+    const target = env['TARGET_DIR'] ?? join(this.dir, `restored${++this.#n}`)
     const port = this.port + 1
     const r = run('sh', [this.script], {
       TARGET_DIR: target,
@@ -230,7 +233,17 @@ beforeAll(() => {
   promoted.settings('copy')
   promoted.server('copy', 'start')
   promoted.recovered()
+  promoted.row('between')
+  // Again before the first segment is full: timeline 2 never archives it whole.
+  promoted.server('copy', 'stop', '', 'immediate')
+  writeFileSync(join(promoted.dir, 'copy', 'recovery.signal'), '')
+  promoted.server('copy', 'start', '-c restore_command=false')
+  promoted.recovered()
   promoted.row('new')
+  execFileSync('sleep', ['0.2'])
+  promoted.point = promoted.sql('SELECT clock_timestamp()')
+  execFileSync('sleep', ['0.2'])
+  promoted.row('after point')
   promoted.archived()
 }, 120_000)
 
@@ -261,44 +274,57 @@ describe('the offline script and a change of timeline (lab)', () => {
     ok(`${PG}/pg_ctl`, ['-D', target, '-m', 'immediate', '-w', 'stop'])
   }, 60_000)
 
-  it('refuses a backup older than the change and says what to do', () => {
-    const refusal = byHand.restore()
-    expect(refusal).toContain(`${byHand.before} 00000001`)
-    expect(refusal).toContain('the backup is of timeline 1, and the archive went on to timeline 2')
-    expect(refusal).toContain('Prefer a backup of timeline 2 (BACKUP_SET)')
-    expect(byHand.restore({ TIMELINE: '7' })).toContain('TIMELINE must be 1 or 2 for this backup')
-    expect(byHand.restore({ TIMELINE: '01' })).toContain('TIMELINE must be a number')
-    expect(byHand.restore({ BACKUP_SET: 'nothing' })).toContain('no backup named by BACKUP_SET')
-  }, 60_000)
-
-  it('gives the old history when a person names it, and never a mixture for the new one', () => {
-    expect(byHand.restore({ TIMELINE: '1' })).toBe('in backup, before point, given up')
-    expect(byHand.restore({ TIMELINE: '2' })).toContain(
+  it('asks which history is meant, and takes the answer in the same directory', () => {
+    const TARGET_DIR = join(byHand.dir, 'asked')
+    const question = byHand.restore({ TARGET_DIR })
+    expect(question).toContain(`${byHand.before} 00000001 1`)
+    expect(question).toContain('of timeline 1, and the archive also holds timeline 2')
+    expect(question).toContain('say which history you mean with TIMELINE or BACKUP_SET')
+    expect(byHand.restore({ TARGET_DIR, TIMELINE: '7' })).toContain('TIMELINE must be from 1')
+    expect(byHand.restore({ TARGET_DIR, TIMELINE: '01' })).toContain('TIMELINE must be a number')
+    expect(byHand.restore({ TARGET_DIR, BACKUP_SET: 'no' })).toContain('named by BACKUP_SET')
+    expect(byHand.restore({ TARGET_DIR, TIMELINE: '2' })).toContain(
       'the archive has no history file of timeline 2',
     )
-    // The history file alone is not enough: the first WAL of the new timeline is missing.
-    const wal = join(byHand.dir, 'copy', 'pg_wal', '00000002.history')
-    byHand.engine('copy', 'archive-push', wal)
-    expect(byHand.restore({ TIMELINE: '2' })).toMatch(
-      /the archive lacks 00000002[0-9A-F]{16}, the first WAL of timeline 2/,
-    )
+    expect(byHand.restore({ TARGET_DIR, TIMELINE: '1' })).toBe('in backup, before point, given up')
   }, 60_000)
 
-  it('reaches the new history from an old backup when the archive holds the whole change', () => {
-    expect(promoted.restore()).toContain('the archive went on to timeline 2')
-    expect(promoted.restore({ TIMELINE: '2' })).toBe('in backup, before point, given up, new')
+  it('starts nothing when the archive lacks the WAL of the change', () => {
+    byHand.engine('copy', 'archive-push', join(byHand.dir, 'copy', 'pg_wal', '00000002.history'))
+    // An exported variable of the caller changes nothing.
+    const refusal = byHand.restore({ TIMELINE: '2', STEPS: '9:0/100000' })
+    expect(refusal).toMatch(/the archive lacks 00000002[0-9A-F]{16}, the WAL of the change/)
+    expect(refusal).toContain('or TIMELINE=1 for the end of the history before the change')
+  }, 60_000)
+
+  it('reaches the new history from an old backup, also over two changes in one segment', () => {
+    expect(promoted.restore()).toContain('the archive also holds timeline 3')
+    expect(promoted.restore({ TIMELINE: '3' })).toBe(
+      'in backup, before point, given up, between, new, after point',
+    )
     expect(promoted.restore({ TIMELINE: '1' })).toBe('in backup, before point, given up')
+    // Timeline 2 ended inside its first segment, which was never archived whole.
+    expect(promoted.restore({ TIMELINE: '2' })).toContain('the archive lacks 00000002')
+    // A point in time in the new history, from the old backup.
+    const time = { RESTORE_TYPE: 'time', RESTORE_TARGET: promoted.point }
+    expect(promoted.restore(time)).toContain('the archive also holds timeline 3')
+    expect(promoted.restore({ ...time, TIMELINE: '3' })).toBe(
+      'in backup, before point, given up, between, new',
+    )
   }, 60_000)
 
   it('asks nothing for a backup taken after the change', () => {
     byHand.engine('copy', '--type=full', '--start-fast', 'backup')
-    byHand.after = byHand.label()
     byHand.row('newest')
     byHand.archived()
-    expect(byHand.restore()).toBe('in backup, before point, new, newer, newest')
-    expect(byHand.restore({ BACKUP_SET: byHand.before })).toContain('Prefer a backup of timeline 2')
-    // A time with backups of several timelines: the engine would choose one by itself.
+    expect(byHand.restore({ BACKUP_SET: 'latest' })).toBe(
+      'in backup, before point, new, newer, newest',
+    )
+    // With a time the engine would choose among backups of several timelines by itself.
     const time = { RESTORE_TYPE: 'time', RESTORE_TARGET: '2026-01-01 00:00:00+00' }
     expect(byHand.restore(time)).toContain('the backups are of several timelines')
+    expect(byHand.restore({ BACKUP_SET: byHand.before, RESTORE_TYPE: 'immediate' })).toBe(
+      'in backup',
+    )
   }, 60_000)
 })

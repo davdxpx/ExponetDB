@@ -129,9 +129,9 @@ CONF
 # script set up is gone while it still needs it.
 waited=0
 until [ "$("$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SELECT pg_is_in_recovery()' 2>/dev/null)" = f ]; do
-  waited=$((waited + 5))
+  waited=$((waited + 1))
   [ "$waited" -le "$RECOVERY_WAIT_SECONDS" ] || fail "recovery has not ended after $RECOVERY_WAIT_SECONDS seconds; the cluster still runs, see $CONF_DIR/restore.log"
-  sleep 5
+  sleep 1
 done
 "$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc "SELECT 'recovery ended; replayed to ' || coalesce(pg_last_wal_replay_lsn()::text, 'no WAL') || ' on timeline ' || (SELECT timeline_id FROM pg_control_checkpoint())"
 
@@ -181,12 +181,12 @@ function pgbackrest(r: RunbookRepository): {
     {
       name: 'BACKUP_SET',
       meaning:
-        'Optional: a backup label to restore instead of the newest. Required with time or lsn when the backups are of several timelines.',
+        'Optional: a backup label to restore instead of the newest. Required with time or lsn when the backups are of several timelines or database versions.',
     },
     {
       name: 'TIMELINE',
       meaning:
-        "Only for a backup older than a change of timeline (a promotion, a switch to a restored copy): the backup's own timeline for the history before the change, or the newest one for today's.",
+        "Only for a backup older than a change of timeline (a promotion, a switch to a restored copy): the history to restore, from the backup's own timeline (before the change) to the highest in the archive.",
     },
   ]
   let lines = `${TARGET_CHECKS}`
@@ -199,6 +199,8 @@ command -v pgbackrest >/dev/null 2>&1 || fail "pgbackrest is not installed"
 `
   }
   lines += `CONF="$CONF_DIR/pgbackrest.conf"
+# Until the restore begins, whatever stops the script leaves nothing behind: answer and run it again.
+trap 'rm -f "$CONF"; rmdir "$CONF_DIR" 2>/dev/null || :' EXIT
 {
   printf '[global]\\n'
 `
@@ -279,75 +281,100 @@ JSON="$(pgbackrest --config="$CONF" --stanza=${stanza} --repo=${repo} --output=j
 SETS="$(printf '%s\\n' "$JSON" | tr ',{}[]' '\\n\\n\\n\\n\\n' | awk -F'"' '
   $2 == "start" && length($4) == 24 { tl = substr($4, 1, 8) }
   $2 == "id" && $4 == "" { db = substr($3, 2) }
-  $2 == "label" { print $4, tl, db; tl = "" }')"
+  $2 == "label" { print $4, (tl == "" ? "unknown" : tl), db; tl = "" }')"
 [ -n "$SETS" ] || fail "the repository lists no backup"
-if [ -n "\${BACKUP_SET:-}" ]; then
+if [ "\${BACKUP_SET:-latest}" = latest ]; then BACKUP_SET=''; fi
+if [ -n "$BACKUP_SET" ]; then
   CHOSEN="$(printf '%s\\n' "$SETS" | awk -v l="$BACKUP_SET" '$1 == l')"
   [ -n "$CHOSEN" ] || fail "the repository lists no backup named by BACKUP_SET"
 else
   CHOSEN="$(printf '%s\\n' "$SETS" | tail -n 1)"
 fi
-DB_ID="\${CHOSEN##* }"
-SET_TL="\${CHOSEN#* }"; SET_TL="\${SET_TL%% *}"
-ARCHIVE_ID="$(printf '%s\\n' "$JSON" | tr ',{}[]' '\\n\\n\\n\\n\\n' | awk -F'"' -v e="-$DB_ID" '
-  $2 == "id" && length($4) > length(e) && substr($4, length($4) - length(e) + 1) == e { print $4; exit }')"
-{ [ -n "$SET_TL" ] && [ -n "$ARCHIVE_ID" ]; } || fail "the timeline of the backup cannot be read"
-NAMES="$(pgbackrest --config="$CONF" --stanza=${stanza} --repo=${repo} repo-ls "archive/${stanza}/$ARCHIVE_ID")"
-NEW_TL="$( { printf '%s\\n' "$SETS" | awk -v d="$DB_ID" '$3 == d { print $2 }'
-  printf '%s\\n' "$NAMES" | awk '/^[0-9A-F]+$/ && length($0) == 16 || /^[0-9A-F]+\\.history$/ && length($0) == 16 { print substr($0, 1, 8) }'
-} | sort | tail -n 1)"
-SET_NO=$((0x$SET_TL)); NEW_NO=$((0x$NEW_TL))
-OLDER="$(printf '%s\\n' "$SETS" | awk -v d="$DB_ID" -v n="$NEW_TL" '$3 == d && $2 != n' | wc -l)"
-if [ "$RESTORE_TYPE" = time ] || [ "$RESTORE_TYPE" = lsn ]; then
-  [ "$OLDER" -eq 0 ] || [ -n "\${BACKUP_SET:-}" ] || fail "the backups are of several timelines: name the one to start from with BACKUP_SET"
-fi
 CHECK_BRANCH=no
 if [ "$RESTORE_TYPE" = immediate ]; then
   [ -z "\${TIMELINE:-}" ] || fail "TIMELINE does not go with RESTORE_TYPE=immediate: it stops at the end of the backup"
-elif [ "$SET_NO" -lt "$NEW_NO" ]; then
-  if [ -z "\${TIMELINE:-}" ]; then
-    printf 'runbook: backups by timeline (label, timeline in hexadecimal):\\n' >&2
-    printf '%s\\n' "$SETS" | awk -v d="$DB_ID" '$3 == d { print "  " $1, $2 }' >&2
-    fail "the backup is of timeline $SET_NO, and the archive went on to timeline $NEW_NO after it (a server was promoted, or somebody switched to a restored copy). Prefer a backup of timeline $NEW_NO (BACKUP_SET). Without one, set TIMELINE=$SET_NO for the history before the change, or TIMELINE=$NEW_NO for today's; the script then checks that the archive holds the change"
+else
+  DB_ID="\${CHOSEN##* }"
+  SET_TL="\${CHOSEN#* }"; SET_TL="\${SET_TL%% *}"
+  ARCHIVE_ID="$(printf '%s\\n' "$JSON" | tr ',{}[]' '\\n\\n\\n\\n\\n' | awk -F'"' -v e="-$DB_ID" '
+    $2 == "id" && length($4) > length(e) && substr($4, length($4) - length(e) + 1) == e { print $4; exit }')"
+  { [ "$SET_TL" != unknown ] && [ -n "$ARCHIVE_ID" ]; } || fail "the timeline of the backup cannot be read; RESTORE_TYPE=immediate restores the backup alone"
+  NAMES="$(pgbackrest --config="$CONF" --stanza=${stanza} --repo=${repo} repo-ls "archive/${stanza}/$ARCHIVE_ID")"
+  TOP_TL="$( { printf '%s\\n' "$SETS" | awk -v d="$DB_ID" '$3 == d && $2 != "unknown" { print $2 }'
+    printf '%s\\n' "$NAMES" | awk '/^[0-9A-F]+$/ && length($0) == 16 || /^[0-9A-F]+\\.history$/ && length($0) == 16 { print substr($0, 1, 8) }'
+  } | sort | tail -n 1)"
+  SET_NO=$((0x$SET_TL)); TOP_NO=$((0x$TOP_TL))
+  list_sets() {
+    printf 'runbook: backups (label, timeline in hexadecimal, database id):\\n' >&2
+    printf '%s\\n' "$SETS" | sed 's/^/  /' >&2
+  }
+  if [ "$RESTORE_TYPE" != default ] && [ -z "$BACKUP_SET" ] && [ "$(printf '%s\\n' "$SETS" | awk '{ print $2, $3 }' | sort -u | wc -l)" -gt 1 ]; then
+    list_sets
+    fail "the backups are of several timelines or database versions: name the one to start from with BACKUP_SET, the last one before the point you want"
   fi
-  if [ "$TIMELINE" -eq "$NEW_NO" ]; then CHECK_BRANCH=yes
-  elif [ "$TIMELINE" -ne "$SET_NO" ]; then fail "TIMELINE must be $SET_NO or $NEW_NO for this backup"; fi
-elif [ -n "\${TIMELINE:-}" ] && [ "$TIMELINE" -ne "$SET_NO" ]; then
-  fail "TIMELINE must be $SET_NO for this backup"
+  if [ -z "\${TIMELINE:-}" ] && [ "$SET_NO" -lt "$TOP_NO" ]; then
+    list_sets
+    printf '%s\\n' \\
+      "runbook: the backup is of timeline $SET_NO, and the archive also holds timeline $TOP_NO, which began after it." \\
+      "  A server was promoted, or somebody switched to a restored copy: use a backup of the timeline the" \\
+      "    server went on with (BACKUP_SET). Without one, or for a point before that backup, set" \\
+      "    TIMELINE=$TOP_NO (or one between); the script then checks that the archive holds the change." \\
+      "  You want what was there before the change, or the server never left timeline $SET_NO and somebody" \\
+      "    only opened a copy that archived too: set TIMELINE=$SET_NO." >&2
+    fail "say which history you mean with TIMELINE or BACKUP_SET, then run it again"
+  fi
+  TIMELINE="\${TIMELINE:-$SET_NO}"
+  if [ "$TIMELINE" -lt "$SET_NO" ] || [ "$TIMELINE" -gt "$TOP_NO" ]; then
+    fail "TIMELINE must be from $SET_NO, the timeline of the backup, to $TOP_NO, the highest in the archive"
+  fi
+  # What can be known before hours of restoring.
+  if [ "$TIMELINE" -gt "$SET_NO" ]; then
+    CHECK_BRANCH=yes
+    WANT_TL="$(printf '%08X' "$TIMELINE")"
+    OWN="or TIMELINE=$SET_NO for the end of the history before the change"
+    [ -x "$PG_BIN/pg_controldata" ] || fail "PG_BIN does not contain pg_controldata"
+    printf '%s\\n' "$NAMES" | grep -qxF "$WANT_TL.history" || fail "the archive has no history file of timeline $TIMELINE, so it cannot be reached from this backup. Use a backup of timeline $TIMELINE, $OWN"
+  fi
 fi
+trap - EXIT
 mkdir -p "$TARGET_DIR"
 set -- --config="$CONF" --stanza=${stanza} --repo=${repo} --pg1-path="$TARGET_DIR"
 case "$RESTORE_TYPE" in
   immediate) set -- "$@" --type=immediate --target-action=promote ;;
-  time|lsn) set -- "$@" --type="$RESTORE_TYPE" --target="$RESTORE_TARGET" --target-action=promote --target-timeline="\${TIMELINE:-$SET_NO}" ;;
-  *) set -- "$@" --type=default --target-timeline="\${TIMELINE:-$SET_NO}" ;;
+  time|lsn) set -- "$@" --type="$RESTORE_TYPE" --target="$RESTORE_TARGET" --target-action=promote --target-timeline="$TIMELINE" ;;
+  *) set -- "$@" --type=default --target-timeline="$TIMELINE" ;;
 esac
-if [ -n "\${BACKUP_SET:-}" ]; then set -- "$@" --set="$BACKUP_SET"; fi
+if [ -n "$BACKUP_SET" ]; then set -- "$@" --set="$BACKUP_SET"; fi
 pgbackrest "$@" restore
 
-# Following a newer timeline: PostgreSQL branches off only where the archive holds the first segment
-# of the new one. Without it, it goes on with the old history and says nothing.
+# Following a newer timeline: PostgreSQL branches off only where the archive holds the segment of the
+# change on the new timeline. Without it, it goes on with the old history and says nothing.
 wal() { pgbackrest --config="$CONF" --stanza=${stanza} --repo=${repo} --pg1-path="$TARGET_DIR" archive-get "$1" "$CONF_DIR/branch" >/dev/null; }
 if [ "$CHECK_BRANCH" = yes ]; then
-  [ -x "$PG_BIN/pg_controldata" ] || fail "PG_BIN does not contain pg_controldata"
+  END="Nothing was started. With a new TARGET_DIR, use a backup of timeline $TIMELINE, $OWN"
   SEGMENT_BYTES="$(LC_ALL=C "$PG_BIN/pg_controldata" "$TARGET_DIR" | sed -n 's/^Bytes per WAL segment: *//p')"
-  case "$SEGMENT_BYTES" in ''|*[!0-9]*) fail "the WAL segment size cannot be read" ;; esac
-  wal "$NEW_TL.history" || fail "the archive has no history file of timeline $NEW_NO, so today's history cannot be reached from this backup. Nothing was started. Use a backup of timeline $NEW_NO"
+  case "$SEGMENT_BYTES" in ''|*[!0-9]*) fail "the WAL segment size cannot be read. $END" ;; esac
+  wal "$WANT_TL.history" || fail "the history file of timeline $TIMELINE cannot be read. $END"
   mv "$CONF_DIR/branch" "$CONF_DIR/history"
-  FROM=''; FROM_LSN=''; FOUND=no
-  # Each line names a timeline and where it was left; the next line, or the newest, goes on there.
+  # Each line names a timeline and where it was left; the next line, or the wanted one, goes on
+  # there. Of several changes in one segment only the last timeline archives it whole, and
+  # PostgreSQL reads that one, so a later step replaces an earlier one of the same segment.
+  STEPS=''; LEFT=''; FOUND=no; HELD=''; HELD_SEGMENT=''
+  step() {
+    SEGMENT="$(printf '%08X%08X' "$((0x\${2%/*}))" "$((0x\${2#*/} / SEGMENT_BYTES))")"
+    if [ -n "$HELD" ] && [ "$SEGMENT" != "$HELD_SEGMENT" ]; then STEPS="$STEPS $HELD"; fi
+    HELD_SEGMENT="$SEGMENT"; HELD="$(printf '%08X' "$1")$SEGMENT"
+  }
   while read -r PARENT LSN REST || [ -n "$PARENT" ]; do
     case "$PARENT" in ''|*[!0-9]*) continue ;; esac
-    if [ -n "$FROM_LSN" ]; then STEPS="\${STEPS:-} $PARENT:$FROM_LSN"; fi
-    FROM_LSN=''
+    if [ -n "$LEFT" ]; then step "$PARENT" "$LEFT"; fi
     if [ "$PARENT" -eq "$SET_NO" ]; then FOUND=yes; fi
-    if [ "$FOUND" = yes ]; then FROM_LSN="$LSN"; fi
+    if [ "$FOUND" = yes ]; then LEFT="$LSN"; fi
   done < "$CONF_DIR/history"
-  [ "$FOUND" = yes ] && [ -n "$FROM_LSN" ] || fail "timeline $NEW_NO does not come from timeline $SET_NO. Nothing was started. Use a backup of timeline $NEW_NO"
-  for STEP in \${STEPS:-} "$NEW_NO:$FROM_LSN"; do
-    LSN="\${STEP#*:}"
-    SEGMENT="$(printf '%08X%08X%08X' "\${STEP%%:*}" "$((0x\${LSN%/*}))" "$((0x\${LSN#*/} / SEGMENT_BYTES))")"
-    wal "$SEGMENT" || fail "the archive lacks $SEGMENT, the first WAL of timeline \${STEP%%:*}: the restore would go on with the old history without an error. Nothing was started. Use a backup of timeline $NEW_NO"
+  [ -n "$LEFT" ] || fail "timeline $TIMELINE does not come from timeline $SET_NO. $END"
+  step "$TIMELINE" "$LEFT"
+  for NAME in $STEPS "$HELD"; do
+    wal "$NAME" || fail "the archive lacks $NAME, the WAL of the change to another timeline: the restore would go on with the old history without an error. $END"
     rm -f "$CONF_DIR/branch"
   done
 fi

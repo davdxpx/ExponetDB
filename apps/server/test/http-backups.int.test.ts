@@ -1900,6 +1900,20 @@ describe('backups through REST, the worker and a simulated node', () => {
         ),
       )
     await timeline(3)
+    // The server's own archiver still reports timeline 1: a stray copy archived, nothing changed.
+    const still = await owner.browser.call('POST', `/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId,
+      selection: { kind: 'latest' },
+    })
+    expect(still.status, JSON.stringify(still.body)).toBe(201)
+    await db.asSuperuser(async (c) => {
+      await c.query(`SET session_replication_role = replica`)
+      await c.query(
+        `UPDATE nodes.observations SET result = result || '{"lastArchivedWal": null}'::jsonb
+          WHERE cluster_id = $1 AND capability = 'wal.archive_status@1'`,
+        [w.clusterId],
+      )
+    })
     const changed = await owner.browser.call('POST', `/api/v1/plans/${planned}/apply`, {})
     expect([changed.status, changed.body?.code]).toEqual([409, 'PLAN_STALE'])
     expect(JSON.stringify(changed.body.details)).toContain('"timeline"')
