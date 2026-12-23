@@ -2213,6 +2213,116 @@ export const ActivityHistorySchema = z
   })
   .meta({ id: 'ActivityHistory' })
 
+/** The time limits a role can carry (performance.md §8). */
+export const ROLE_TIMEOUTS = [
+  'statement_timeout',
+  'lock_timeout',
+  'idle_in_transaction_session_timeout',
+  'idle_session_timeout',
+  'transaction_timeout',
+] as const
+
+export const ROLE_LIMIT_VERDICTS = [
+  'set_limit',
+  'raise_limit',
+  'limit_nearly_used',
+  'limit_fits',
+  'superuser',
+  'own_role',
+  'replication',
+  'login_blocked',
+  'not_enough_samples',
+  'applications_truncated',
+  'used_elsewhere',
+  'never_seen',
+  'close_to_server_limit',
+] as const
+
+const ROLE_LIMIT_CHANGE = z.object({
+  value: name(64, 'The proposed value.'),
+  sql: name(512, 'The change as SQL, for a cluster without a node agent; a person runs it.'),
+  rollbackSql: name(512, 'The SQL that takes the change back.'),
+})
+
+/** Who may open how many connections, what was used, and what is proposed (performance.md §8). REST only. */
+export const RoleLimitsSchema = z
+  .object({
+    targetId: TargetIdSchema,
+    clusterId: ClusterIdSchema,
+    managementMode: z.enum(['agent', 'external']).meta({
+      description:
+        'agent: a proposal becomes a postgres.roles.apply plan; external: ExponetDB cannot change roles there, so the SQL is for the administrator.',
+    }),
+    server: z.object({
+      maxConnections: z.int().min(1),
+      usableConnections: z.int().min(0).meta({
+        description: 'max_connections without the connections reserved for administrators.',
+      }),
+      connectionsNow: z.int().min(0),
+    }),
+    history: z
+      .object({
+        from: TimestampSchema.nullable().meta({ description: 'The first sample that counted.' }),
+        samples: z.int().min(0),
+        incompleteSamples: z.int().min(0).meta({
+          description: 'Samples with more applications than one sample keeps.',
+        }),
+        sampling: HistorySamplingSchema,
+      })
+      .meta({ description: 'The activity samples of the last 28 days of this database.' }),
+    roles: z
+      .array(
+        z.object({
+          name: name(63, 'Role name.'),
+          connectionLimit: z.int().min(-1).meta({ description: '-1: no limit.' }),
+          connectionsNow: z.int().min(0).meta({
+            description: 'In every database of the server: the limit counts them all.',
+          }),
+          connectionsHereNow: z.int().min(0),
+          peak: z
+            .object({ connections: z.int().min(1), at: TimestampSchema })
+            .nullable()
+            .meta({
+              description:
+                'The most connections of one sample, in this database only; null: in no sample.',
+            }),
+          timeouts: z
+            .array(
+              z.object({
+                name: z.enum(ROLE_TIMEOUTS),
+                value: name(64, 'The stored value with its unit; 0 means no limit.'),
+                setFor: z.enum(['role_in_database', 'role', 'database', 'all_roles']).meta({
+                  description: 'Where the value in force is stored, the strongest place first.',
+                }),
+              }),
+            )
+            .max(ROLE_TIMEOUTS.length)
+            .meta({
+              description:
+                "Only values stored for the role or the database; a value of the server's configuration is not visible to this read.",
+            }),
+          verdict: z.enum(ROLE_LIMIT_VERDICTS).meta({
+            description:
+              'What the numbers say about the connection limit, or why they say nothing.',
+          }),
+          connectionLimitProposal: ROLE_LIMIT_CHANGE.nullable(),
+          idleTransactions: z.int().min(0).meta({
+            description:
+              'Samples in which a session of the role sat idle in a transaction open for five minutes or more. Counted only where no other role can be meant.',
+          }),
+          idleTransactionProposal: ROLE_LIMIT_CHANGE.nullable().meta({
+            description: 'A value for idle_in_transaction_session_timeout.',
+          }),
+        }),
+      )
+      .max(500)
+      .meta({ description: 'Roles that can log in, the most used first.' }),
+    truncated: z.boolean(),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'RoleLimits' })
+
 export const STORAGE_HISTORY_RANGES = ['30d', '90d', '1y'] as const
 const COUNTED = HISTORY_COUNT.meta({
   description:

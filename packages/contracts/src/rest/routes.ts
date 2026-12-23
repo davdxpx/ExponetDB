@@ -273,6 +273,7 @@ import {
   QueryStatsSchema,
   RawStatementQuerySchema,
   RawStatementSchema,
+  RoleLimitsSchema,
   SavedQueryCreateRequestSchema,
   SavedQueryDeletedSchema,
   SavedQueryListQuerySchema,
@@ -1112,6 +1113,17 @@ export const ROUTES = [
     query: z.strictObject({ range: z.enum(ACTIVITY_HISTORY_RANGES).optional() }),
     response: { status: 200, schema: ActivityHistorySchema },
     errors: ['TARGET_NOT_FOUND'],
+  },
+  {
+    operationId: 'getRoleLimits',
+    method: 'get',
+    path: '/targets/{target}/role-limits',
+    summary:
+      'The connection limit and the time limits of every role that can log in, what it used, and proposals with their evidence.',
+    action: 'pg_role.list',
+    pathParams: targetParams,
+    response: { status: 200, schema: RoleLimitsSchema },
+    errors: [...LIVE_TARGET_ERRORS, 'CAPABILITY_UNAVAILABLE'],
   },
   {
     operationId: 'getStorageHistory',

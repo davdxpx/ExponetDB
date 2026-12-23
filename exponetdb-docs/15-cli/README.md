@@ -407,7 +407,9 @@ fake server only, not yet against a running installation.)
   nothing is applied), `diagnose table-stats` (bloat labeled an
   estimate), `diagnose activity-history`, `diagnose storage-history` and
   `diagnose table-history` (connections, locks and growth over time; a time
-  without a measurement is said, never shown as zero), `diagnose advisors --category …` (rules that did not run are
+  without a measurement is said, never shown as zero), `diagnose role-limits`
+  (the limits of each role, what it used, proposals with their way back;
+  `node postgres role-limits` plans one), `diagnose advisors --category …` (rules that did not run are
   listed with their reason, never a pass), `finding summary`, and
   `finding list`, which now reads the findings across the targets you may
   read (`finding.list`) with `--target`, `--kind drift|health|advisor|statements`

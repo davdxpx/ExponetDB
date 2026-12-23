@@ -60,6 +60,7 @@ export type {
   ConnectionTerminateRequest,
   FindingSummary,
   QueryStats,
+  RoleLimits,
   StatementAdvice,
   StatementHistory,
   StorageHistory,
@@ -286,6 +287,7 @@ export {
   type Thresholds,
 } from './reducer.ts'
 export { RegistrationSnapshotStore } from './registration.ts'
+export { roleLimits } from './role-limits.ts'
 export {
   type CurrentSchema,
   currentSchema,
