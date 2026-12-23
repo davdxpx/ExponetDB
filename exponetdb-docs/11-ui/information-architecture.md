@@ -456,8 +456,11 @@ else on this page still holds.
   is a table or a materialized view, so their link narrows the list to the name
   instead of choosing an object. Statistics and proposals can name a table the
   schema snapshot leaves out (one of an extension, or in a schema the project does
-  not manage); the data page then says why it is not listed. Where the rows may not be read, the page still
-  leads to the structure of the table a link named.
+  not manage); the data page then says why a table can be missing. Where the
+  rows may not be read, the page still leads to the structure of the table a
+  link named. The links follow the permission only: the data-read setting of a
+  database is not readable for everyone, so where it switches reads off, a link
+  still opens the data page, which says so and leads to the structure.
 - **What a read costs.** **[DECIDED]** (2026-12-23) "What does this read
   cost?" on the row browser sends the same statement with the same values to
   `/explain` (a plain `EXPLAIN`, never `ANALYZE`, so no row is read; an audited

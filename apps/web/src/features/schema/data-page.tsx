@@ -209,9 +209,10 @@ function TableList(props: {
         ready={(value, meta) =>
           value.items.length === 0 ? (
             // Only an incomplete read gets here: a complete empty one is the empty content above.
-            <p className="text-sm" data-slot="list-none-read">
-              {t('schema.list.noneRead')}
-            </p>
+            <div className="flex flex-col gap-2 text-sm" data-slot="list-none-read">
+              <p>{t('schema.list.noneRead')}</p>
+              <p className="text-foreground-light">{t('schema.data.outside')}</p>
+            </div>
           ) : (
             <div className="flex flex-col gap-2">
               <p
