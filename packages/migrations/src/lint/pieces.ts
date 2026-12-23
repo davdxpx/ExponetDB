@@ -169,7 +169,7 @@ function refusals(
   )
   if (once.length > 0) {
     refuse(
-      `A trigger of ${quoted(name)} runs once for each statement, so here once for each piece: ${list(once.map((t) => quoted(t.name)))}.`,
+      `A trigger of ${quoted(name)} runs once for each statement or sees all its rows at once, so here only those of a piece: ${list(once.map((t) => quoted(t.name)))}.`,
       'Change the rows in one transaction, or make it a trigger for each row.',
     )
   }

@@ -14,7 +14,14 @@ import {
   parseWith,
   walk,
 } from './parse.ts'
-import { type PieceForm, type PieceTable, pieceForm, piecesOf, readsClock } from './pieces.ts'
+import {
+  type PieceForm,
+  type PieceTable,
+  type PieceTrigger,
+  pieceForm,
+  piecesOf,
+  readsClock,
+} from './pieces.ts'
 import { isQuietBuiltin } from './quiet-functions.ts'
 import {
   type AddedKind,
@@ -3909,49 +3916,36 @@ function codeOfPieces(
   const { relation: _, ...parts } = piecesOf(written)?.node ?? {}
   const statement = 'a function or a view in the statement'
 
-  const items: (StoredItem & { readonly before?: boolean })[] = [
-    ...table.changes.flatMap((c) => (c.command === 'update' ? code.rowItems(c, c.defaults) : [])),
-    ...table.triggers,
-  ]
   // Partitions and the tables above them hold the same rows.
-  const changed = new Map<string, string>()
-  for (const t of [...table.changes, ...table.above]) changed.set(nameOf(t), nameOf(t))
-  // What runs before a row is changed sees nothing yet of the rows that this statement adds at its
-  // end, but those of earlier pieces. What runs at the end sees both, however it is cut; only what
-  // others add before the change is all there by then in one statement.
+  const changed = new Set<string>()
+  for (const t of [...table.changes, ...table.above]) changed.add(nameOf(t))
   const quiet: {
     readonly what: string
     readonly reads: readonly string[]
-    readonly early: boolean
+    /** Null: it sees nothing of what its statement adds, only what earlier pieces added. */
+    readonly phase: PieceTrigger['phase'] | null
   }[] = []
-  const added = new Map<string, string>()
-  const addedEarly = new Set<string>()
-  for (const item of items) {
+  const added: { readonly table: string; readonly what: string; readonly phase: string }[] = []
+  const items = table.changes.flatMap((c) =>
+    c.command === 'update' ? code.rowItems(c, c.defaults) : [],
+  )
+  const look = (item: StoredItem, phase: PieceTrigger['phase'], frozen: boolean) => {
     const what = `${item.kind} ${item.name} of ${item.schema}.${item.relation}`.slice(0, 200)
     const reach = code.itemLoud(item) ? null : code.reach({ items: [item] })
-    if (reach === null) unproven(what)
-    else {
-      {
-        const early = item.before !== false
-        if (early) for (const t of reach.adds) addedEarly.add(nameOf(t))
-        quiet.push({ what, reads: reach.reads.map(nameOf), early })
-      }
-      for (const t of reach.adds) added.set(nameOf(t), what)
+    if (reach === null) {
+      unproven(what)
+      return
     }
+    quiet.push({ what, reads: reach.reads.map(nameOf), phase: frozen ? null : phase })
+    for (const t of reach.adds) added.push({ table: nameOf(t), what, phase })
   }
+  for (const item of items) look(item, 'row', true)
+  for (const trigger of table.triggers) look(trigger, trigger.phase, trigger.frozen)
   if (code.values.length === 0) {
     const what = 'a cast, an operator or a domain of the database'
     const reach = code.reach({ values: true })
     if (reach === null) unproven(what)
-    else quiet.push({ what, reads: [...reach.reads, ...reach.adds].map(nameOf), early: true })
-  }
-  // Rows of its own table that a trigger adds would be changed by a later piece.
-  for (const { what, reads, early } of quiet) {
-    const hit = reads.find((t) => changed.has(t) || (early ? added : addedEarly).has(t))
-    if (hit !== undefined) against.push({ what, why: 'reads', table: hit })
-  }
-  for (const [t, what] of added) {
-    if (changed.has(t)) against.push({ what, why: 'reads', table: t })
+    else quiet.push({ what, reads: [...reach.reads, ...reach.adds].map(nameOf), phase: null })
   }
   const expressions = Object.values(parts)
   const reach = code.treeLoud(expressions)
@@ -3959,8 +3953,25 @@ function codeOfPieces(
     : code.reach({ expressions, relations: form.reads, searchPath })
   if (reach === null) unproven('a function in the statement')
   const reads = (reach?.reads ?? []).map(nameOf)
-  for (const t of [...reads, ...(reach?.adds ?? []).map(nameOf)]) {
-    if (changed.has(t) || added.has(t)) {
+  for (const t of reach?.adds ?? []) {
+    added.push({ table: nameOf(t), what: statement, phase: 'row' })
+  }
+
+  // Rows that are added while the same things run for each row are seen alike, however the table is
+  // cut. Those that one statement adds before or after that are all there or none; in pieces
+  // some are.
+  for (const { what, reads: read, phase } of quiet) {
+    const hit = read.find(
+      (t) => changed.has(t) || added.some((a) => a.table === t && a.phase !== phase),
+    )
+    if (hit !== undefined) against.push({ what, why: 'reads', table: hit })
+  }
+  // Rows of its own table that a trigger adds would be changed by a later piece.
+  for (const { table: t, what } of added) {
+    if (changed.has(t)) against.push({ what, why: 'reads', table: t })
+  }
+  for (const t of reads) {
+    if (changed.has(t) || added.some((a) => a.table === t)) {
       const named = form.reads.some((f) => t.endsWith(`.${f.name}`))
       against.push({ what: named ? 'the statement' : statement, why: 'reads', table: t })
     }

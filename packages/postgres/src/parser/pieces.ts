@@ -54,6 +54,18 @@ export interface PieceForm {
   readonly problems: readonly PieceProblem[]
 }
 
+export interface PieceTrigger extends StoredItem {
+  /** False for one that runs once for a statement or sees all its rows at once (transition table). */
+  readonly perRow: boolean
+  /**
+   * When it runs in one statement: with each row as it is changed, at the end of the statement, or
+   * at the end of the transaction. What a foreign key sets off belongs to the end.
+   */
+  readonly phase: 'row' | 'end' | 'deferred'
+  /** Its function is not VOLATILE: it sees nothing that the statement did. */
+  readonly frozen: boolean
+}
+
 /**
  * What the live catalog says about the table a change in pieces is to run on
  * ([ADR-0049 §2](../../../../exponetdb-docs/01-architecture/adr/0049-long-data-changes-in-pieces.md)).
@@ -70,10 +82,7 @@ export interface PieceTable {
   /** Rules for the command, of the table and of the tables a foreign key carries it on to. */
   readonly rules: readonly string[]
   /** Triggers the command sets off, enabled ones only. */
-  readonly triggers: readonly (StoredItem & {
-    readonly perRow: boolean
-    readonly before: boolean
-  })[]
+  readonly triggers: readonly PieceTrigger[]
   /** The key is computed from other columns. */
   readonly generatedKey: boolean
   /** The changes that reach tables: this one first, then those that foreign keys carry on. */
@@ -338,7 +347,10 @@ export function pieceForm(statement: ParsedStatement): PieceForm | undefined {
     walk(rest, (type, n) => {
       // The key alone says nothing about which rows go: it is never null. Compared with another
       // table it does.
-      if (type === 'SubLink' || (type === 'ColumnRef' && column({ [type]: n }) !== key)) {
+      if (
+        (type === 'SubLink' && tablesRead({ [type]: n }).length > 0) ||
+        (type === 'ColumnRef' && column({ [type]: n }) !== key)
+      ) {
         conditional = true
       }
       return undefined

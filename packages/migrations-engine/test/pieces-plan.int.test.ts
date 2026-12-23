@@ -87,7 +87,21 @@ CREATE TRIGGER adds AFTER UPDATE ON late FOR EACH ROW EXECUTE FUNCTION hist_adds
 CREATE TABLE mixed (LIKE plain); ALTER TABLE mixed ADD PRIMARY KEY (id);
 CREATE TRIGGER first BEFORE UPDATE ON mixed FOR EACH ROW EXECUTE FUNCTION hist_adds_first();
 CREATE TRIGGER adds AFTER UPDATE ON mixed FOR EACH ROW EXECUTE FUNCTION hist_adds();
-CREATE FUNCTION fixed() RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$ BEGIN NEW.state := (SELECT count(*) FROM plain); RETURN NEW; END $$;
+CREATE TABLE versions (id bigint, n bigint);
+CREATE FUNCTION keeps() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.versions SELECT OLD.id, coalesce(max(n), 0) + 1 FROM public.versions WHERE id = OLD.id; RETURN NEW; END $$;
+CREATE TABLE kept (LIKE plain); ALTER TABLE kept ADD PRIMARY KEY (id);
+CREATE TRIGGER keep BEFORE UPDATE ON kept FOR EACH ROW EXECUTE FUNCTION keeps();
+CREATE TABLE later (LIKE plain); ALTER TABLE later ADD PRIMARY KEY (id);
+CREATE TRIGGER adds AFTER UPDATE ON later FOR EACH ROW EXECUTE FUNCTION hist_adds();
+CREATE CONSTRAINT TRIGGER ends AFTER UPDATE ON later DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION hist_counts();
+CREATE TABLE seeing (LIKE plain); ALTER TABLE seeing ADD PRIMARY KEY (id);
+CREATE TRIGGER sees AFTER UPDATE ON seeing REFERENCING NEW TABLE AS rows FOR EACH ROW EXECUTE FUNCTION logs();
+CREATE FUNCTION frozen() RETURNS trigger LANGUAGE plpgsql STABLE AS $$ BEGIN PERFORM count(*) FROM public.hist; RETURN NULL; END $$;
+CREATE TABLE old (LIKE plain); ALTER TABLE old ADD PRIMARY KEY (id);
+CREATE TRIGGER adds AFTER UPDATE ON old FOR EACH ROW EXECUTE FUNCTION hist_adds();
+CREATE TRIGGER frozen AFTER UPDATE ON old FOR EACH ROW EXECUTE FUNCTION frozen();
+CREATE FUNCTION numbers() RETURNS bigint LANGUAGE sql AS 'INSERT INTO public.hist VALUES (1) RETURNING what';
+CREATE FUNCTION fixed() RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$ BEGIN NEW.state := (SELECT count(*) FROM plain); INSERT INTO plain VALUES (0); RETURN NEW; END $$;
 ALTER TABLE arch.plain ADD PRIMARY KEY (id);
 CREATE TRIGGER fixed BEFORE UPDATE ON arch.plain FOR EACH ROW EXECUTE FUNCTION fixed(); ALTER TABLE arch.plain OWNER TO ${OWNER};
 CREATE TABLE walled (LIKE plain); ALTER TABLE walled ADD PRIMARY KEY (id), ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
@@ -204,6 +218,7 @@ describe('the plan of a data change in pieces', () => {
       'PREPARE exponetdb_pieces (bigint, bigint) AS DELETE FROM plain USING trash t WHERE plain.id > $1 AND plain.id <= $2 AND t.id = plain.id',
     ],
     ['a trigger at the end that reads what it adds', update('late')],
+    ['a trigger that numbers the versions of a row', update('kept')],
     ['a trigger whose fixed search path means another table', update('arch.plain')],
     ['row security that leaves the owner alone', update('fenced')],
     ['the trigger moddatetime', update('timed')],
@@ -313,6 +328,22 @@ describe('the plan of a data change in pieces', () => {
       'a trigger at the end that reads what one before the change adds',
       update('mixed'),
       /"trigger adds of public.mixed", which reads "public.hist"/,
+    ],
+    [
+      'a trigger at the end of the transaction that reads what one before it adds',
+      update('later'),
+      /"trigger ends of public.later", which reads "public.hist"/,
+    ],
+    ['a trigger that sees all rows of a statement', update('seeing'), /sees all its rows at once/],
+    [
+      'a trigger that does not see what the statement did',
+      update('old'),
+      /"trigger frozen of public.old", which reads "public.hist"/,
+    ],
+    [
+      'a function that adds to what the statement reads',
+      update('plain', 'bigint', 'cents = public.numbers() + (SELECT count(*) FROM hist)'),
+      /statement reads "public.hist", which the change itself changes/,
     ],
     ['row security that holds for the owner', update('walled'), /Row security of "public.walled"/],
     ['a schema the role may not use', update('closed.t'), /lacks USAGE on the whole/],

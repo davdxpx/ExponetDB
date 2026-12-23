@@ -746,7 +746,7 @@ export class StoredCode {
       if (!parsed.ok) opaque = true
       else {
         const tree = parsed.statements.map((s) => ({ [s.type]: s.node }))
-        calls(tree)
+        calls(tree, path)
         for (const ref of relationsRead(tree)) read(ref, path)
       }
     }
@@ -804,17 +804,17 @@ export class StoredCode {
         for (const c of r.children) read(c, null)
       }
     }
-    const add = (ref: Ref): void => {
-      for (const r of this.#resolve(ref, null)) {
+    const add = (ref: Ref, path: readonly string[] | null): void => {
+      for (const r of this.#resolve(ref, path)) {
         if (seen.has(`add ${key(r)}`)) continue
         seen.add(`add ${key(r)}`)
-        if (r.query !== null) for (const below of this.#readBy(r.query)) add(below)
+        if (r.query !== null) for (const below of this.#readBy(r.query)) add(below, null)
         else adds.set(key(r), { schema: r.schema, name: r.name })
         for (const i of this.#items.get(key(r)) ?? []) item(i)
-        for (const c of r.children) add(c)
+        for (const c of r.children) add(c, null)
       }
     }
-    const calls = (tree: unknown): void =>
+    const calls = (tree: unknown, path: readonly string[] | null = null): void =>
       walk(tree, (type, node) => {
         if (type === 'FuncCall') {
           const called = nameOf(node['funcname'])
@@ -823,7 +823,7 @@ export class StoredCode {
         } else if (type === 'InsertStmt') {
           const into = refOf(node['relation'])
           if (into === null) opaque = true
-          else add(into)
+          else add(into, path)
         } else if (type === 'ColumnRef' || type === 'A_Indirection') {
           // `t.f` can be the call f(t).
           const parts = node[type === 'ColumnRef' ? 'fields' : 'indirection']
