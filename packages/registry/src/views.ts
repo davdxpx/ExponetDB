@@ -95,7 +95,7 @@ export function postgresVersion(versionNum: number | null): string | null {
   return `${Math.floor(versionNum / 10_000)}.${versionNum % 10_000}`
 }
 
-export function clusterView(c: ClusterRecord, health: HealthSummary | null = null): Cluster {
+export function clusterView(c: ClusterRecord, health: HealthSummary | null): Cluster {
   return {
     id: brand('cls', c.clusterId),
     displayName: c.displayName,

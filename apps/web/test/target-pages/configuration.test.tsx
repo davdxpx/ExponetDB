@@ -134,6 +134,32 @@ describe('the data-read policy model', () => {
     })
   })
 
+  it('takes each parameter from the narrowest setting that names it, as the server does', () => {
+    const installation = setting('installation', 'installation', 3, {
+      mode: 'disabled',
+      sensitiveColumns: ['public.c.secret'],
+    })
+    // A target that names only its mode keeps the masked columns of the installation.
+    const mode = policy([installation, setting('target', TARGET_ID, 1, { mode: 'humans_only' })])
+    expect(dataReadOf(mode as never, ids)).toEqual({
+      from: 'target',
+      revision: 1,
+      mode: 'humans_only',
+      sensitiveColumns: ['public.c.secret'],
+    })
+    // One that names only its masked columns keeps the mode: reads stay disabled.
+    const columns = policy([
+      installation,
+      setting('target', TARGET_ID, 1, { sensitiveColumns: ['public.c.other'] }),
+    ])
+    expect(dataReadOf(columns as never, ids)).toEqual({
+      from: 'installation',
+      revision: 3,
+      mode: 'disabled',
+      sensitiveColumns: ['public.c.other'],
+    })
+  })
+
   it('reads a setting that does not parse as unreadable, never as a mode', () => {
     expect(
       dataReadOf(policy([setting('target', TARGET_ID, 1, { mode: 'everyone' })]) as never, ids),
