@@ -109,13 +109,13 @@ const LOADING: ServerAnswer = { level: 'loading', text: 'infra.server.answer.loa
 
 /**
  * The answer from two reads: the list that names the server's node (`GET /nodes`) and that node's
- * status (`GET /nodes/{id}`), which is only looked at once the list named one. `expected` are the
- * clusters the agent should reach, as far as they could be read.
+ * status (`GET /nodes/{id}`), which is only looked at once the list named one. The third read, the
+ * registered clusters, names those the agent should reach.
  */
 export function serverAnswer(
   nodes: Readable<{ readonly items: readonly Node[] }>,
   node: Readable<NodeStatus>,
-  expected: readonly string[],
+  clusters: Readable<{ readonly items: readonly Cluster[] }>,
   serverId: string,
   nowMs: number,
 ): ServerAnswer {
@@ -140,8 +140,22 @@ export function serverAnswer(
       if (node.state === 'stale' && node.error !== undefined) {
         return unknown('infra.server.answer.failed')
       }
-      return answerOfNode(node.value, node.state === 'ready', expected, nowMs)
+      return withClusters(
+        answerOfNode(
+          node.value,
+          node.state === 'ready',
+          expectedClusters(readableValue(clusters)?.items ?? [], serverId),
+          nowMs,
+        ),
+        clusters.state,
+      )
   }
+}
+
+/** A good answer needs the registered clusters too: without them, nobody looked for a missing one. */
+function withClusters(answer: ServerAnswer, clusters: Readable<unknown>['state']): ServerAnswer {
+  if (answer.level !== 'ok' || clusters === 'ready') return answer
+  return clusters === 'loading' ? LOADING : unknown('infra.server.answer.clustersUnread')
 }
 
 function answerOfNode(

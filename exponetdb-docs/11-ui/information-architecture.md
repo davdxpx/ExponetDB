@@ -323,8 +323,8 @@ last ones, without a color. A server without an agent, a read that failed or
 does not hold every node, and a value that was not reported (the node read
 answers 0) are said as such, never as fine. The good sentence speaks
 of the agent and the disks it watches only: whether PostgreSQL runs is not in
-the report, and the page says so. A registered cluster that did not answer when
-the agent last connected, a limited agent, a clock off by more than
+the report, and the page says so. A registered cluster managed through the agent
+that did not answer when it last connected, a limited agent, a clock off by more than
 30 s and a certificate that missed its renewal ask for a look. Then come the
 clusters and nodes on the server, its facts, enrollment and removal.
 

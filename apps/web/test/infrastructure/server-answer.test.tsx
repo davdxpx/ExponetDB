@@ -36,7 +36,8 @@ function ready<T>(value: T): Readable<T> {
 const FAILED = { state: 'failed', error: { code: 'X', message: 'Down.' } } as const
 
 function judged(over: Partial<NodeStatus> = {}, expected: string[] = []) {
-  return serverAnswer(ready({ items: [node()] }), ready(nodeStatus(over)), expected, SERVER, NOW)
+  const clusters = ready({ items: expected.map((id) => cluster({ id })) })
+  return serverAnswer(ready({ items: [node()] }), ready(nodeStatus(over)), clusters, SERVER, NOW)
 }
 const host = (diskUsedPercent: number, memoryUsedBytes = 1024) => ({
   loadAverage1m: 0,
@@ -139,7 +140,7 @@ describe('the answer about a server', () => {
     }
     const loading = { state: 'loading' } as const
     const text = (...reads: [Parameters<typeof serverAnswer>[0], Readable<NodeStatus>]) =>
-      serverAnswer(...reads, [], SERVER, NOW).text
+      serverAnswer(...reads, ready({ items: [] }), SERVER, NOW).text
     expect(text(FAILED, loading)).toBe('infra.server.answer.failed')
     expect(text(partial, loading)).toBe('infra.server.answer.failed')
     expect(text(ready({ items: [] }), loading)).toBe('infra.server.answer.noAgent')
@@ -151,6 +152,18 @@ describe('the answer about a server', () => {
     const silent = { ...old, value: nodeStatus({ state: 'offline' }) }
     expect(text(list, silent)).toBe('infra.server.answer.offline')
     expect(text(list, { ...silent, error: FAILED.error })).toBe('infra.server.answer.failed')
+  })
+
+  it('is not good before the registered clusters were read in full', () => {
+    const answer = (clusters: Parameters<typeof serverAnswer>[2], over: Partial<NodeStatus> = {}) =>
+      serverAnswer(ready({ items: [node()] }), ready(nodeStatus(over)), clusters, SERVER, NOW)
+    expect(answer({ state: 'loading' }).level).toBe('loading')
+    expect(answer(FAILED)).toMatchObject({
+      level: 'unknown',
+      text: 'infra.server.answer.clustersUnread',
+    })
+    // What is known to be wrong is said all the same.
+    expect(answer(FAILED, { host: host(95) }).level).toBe('problem')
   })
 
   it('asks the live node of the server, not a revoked one or one still being bound', () => {
@@ -175,7 +188,7 @@ describe('the top of the server page', () => {
     const root = await block()
     expect(await within(root).findByText(/^The agent reports, and the disks/)).toBeInTheDocument()
     // What the good answer does not cover is said with it.
-    expect(within(root).getByText(/^Whether the databases run is not part/)).toBeInTheDocument()
+    expect(within(root).getByText(/does not say whether the databases run/)).toBeInTheDocument()
     expect(tile(root, 'load')).toHaveTextContent('0.42(8 CPUs)')
     expect(tile(root, 'memory')).toHaveTextContent('4.0 GiB(of 32.0 GiB)')
     expect(tile(root, 'disk')).toHaveTextContent('37 % full')
@@ -197,6 +210,15 @@ describe('the top of the server page', () => {
     expect(await within(root).findByText('This server needs help now.')).toBeInTheDocument()
     expect(within(root).getByText(/^A disk is almost full/)).toBeInTheDocument()
     expect(tile(root, 'disk')).toHaveAttribute('data-level', 'problem')
+  })
+
+  it('names a registered cluster the agent did not reach', async () => {
+    const world = new World()
+    world.status = nodeStatus({ clusters: [] })
+    mountApp(PAGE, world)
+    const root = await block()
+    expect(await within(root).findByText(/needs a look/)).toBeInTheDocument()
+    expect(within(root).getByText(/did not answer the agent/)).toBeInTheDocument()
   })
 
   it('never shows a disk at a limit it has not reached', async () => {

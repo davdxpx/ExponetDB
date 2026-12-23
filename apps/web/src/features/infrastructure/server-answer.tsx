@@ -18,7 +18,6 @@ import { clustersQuery, nodeQuery, nodesQuery } from './keys.ts'
 import { nodePath } from './model.ts'
 import {
   diskLevel,
-  expectedClusters,
   hostValues,
   nodeOfServer,
   type ServerAnswer,
@@ -60,9 +59,10 @@ function NodeAnswer(props: {
   const { server, nodeId } = props
   // Disabled by the query itself while no node is known: an empty id is outside its grammar.
   const node = toReadable(useSettled(useQuery(nodeQuery(client, nodeId ?? ''))))
-  const clusters = useQuery(clustersQuery(client))
-  const expected = expectedClusters(clusters.data?.items ?? [], server.id)
-  const answer = serverAnswer(props.nodes, node, expected, server.id, now)
+  const clusters = toReadable(useSettled(useQuery(clustersQuery(client))), {
+    missing: (v) => (v.nextCursor === null ? undefined : [t('infra.clusters.what')]),
+  })
+  const answer = serverAnswer(props.nodes, node, clusters, server.id, now)
   const status = nodeId === undefined ? undefined : readableValue(node)
   const current =
     node.state === 'ready' && (status?.state === 'active' || status?.state === 'degraded')
