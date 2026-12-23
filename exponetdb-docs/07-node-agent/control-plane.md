@@ -16,7 +16,7 @@ results. The agent side is in [`architecture.md`](./architecture.md).
 |---|---|---|
 | Agent root CA private key | the owner, offline (written once by `exponetdb node-pki init`, then not kept) | every process |
 | Issuing CA and gateway server CA keys | the `gateway` secrets consumer (`se1`) | worker, serve |
-| The gateway's TLS key | the running gateway process, in memory only: it mints its own 72-hour certificate from the server CA at start and daily (§3) | every other process; never stored |
+| The gateway's TLS key | the running gateway process, in memory only: it mints its own 72-hour certificate from the server CA at start and daily, and within a minute when the current one is not valid yet because the clock was ahead when it was minted (§3) | every other process; never stored |
 | Job-signing private keys | the `worker` secrets consumer | gateway, serve |
 | A token's bind key `k_bind` | the `worker` secrets consumer; the secrets store is append-only (G2), so it is not deleted: once its token is used and the node bound, or the token expired, the worker never reads it again *(refinement of ADR-0024 §2, which said deleted; its exposure could only re-prove a binding for that token, whose redeem is spent)* | gateway |
 | A token's redeem key | nobody: the gateway keeps `sha256(k_redeem)` | — |
@@ -77,7 +77,11 @@ worker's Control Store login:
 **[DECIDED]** (Phase 3) The gateway's TLS identity is not part of the
 ceremony: the gateway generates a key in memory at start and issues itself a
 72-hour certificate from the server CA for the configured server name, and
-mints a new one daily. Nothing about it is stored, so it needs no rotation
+mints a new one daily. **[DECIDED]** (2026-12-23) It checks every minute
+against its clock and also replaces an identity that is not valid yet, which
+happens when it was minted while the clock was ahead. While the clock of the
+gateway itself runs ahead, new connections of agents can fail; they work
+again within a minute after it was put right. Nothing about it is stored, so it needs no rotation
 ceremony; the server CA key it uses is a gateway-consumer secret anyway.
 Rotation of the issuing CA or the server CA uses the offline root again (a
 later ceremony; documented with the runbooks).
@@ -236,12 +240,16 @@ whether it runs, the system identifier), each refined by the heartbeat's entry o
 the same local name (service state, pending restart, server certificate expiry), and
 `clusterId` is the live registry cluster whose `system_identifier` the node
 reported (`null` when the registry does not know it). The view read only the
-heartbeat's list, and the agent sends an empty list by construction, so it was
-always empty and `clusterId` was hard-coded `null`. **Open limit:** the agent does
-not yet send clusters in its heartbeat, so for every cluster `pendingRestart` reads
-`false` and the certificate expiry `null` because they are not reported (the REST
-shape has no "unknown"; a nullable `pendingRestart` and an agent that reports
-state in the heartbeat are a later, additive protocol and contract change).
+heartbeat's list, and the agent sent an empty list by construction, so it was
+always empty and `clusterId` was hard-coded `null`. Agents after 0.9.0 report the
+state of every configured instance and whether a restart is pending with each
+heartbeat ([`protocol.md` §3](./protocol.md#3-heartbeat)). **Open limit:** the
+REST shape has no "unknown", so with an older agent `running` keeps the state of
+the hello and `pendingRestart` reads `false`, and an instance whose state the
+agent could not tell reads as not running, and `pendingRestart` also reads
+`false` when the agent could not read it; the certificate expiry is not
+reported yet and reads `null` (a nullable shape is a later, additive contract
+change).
 Revocation and decommissioning cancel waiting
 jobs; running ones are left to their lease and reconciled (§6), never assumed
 undone.

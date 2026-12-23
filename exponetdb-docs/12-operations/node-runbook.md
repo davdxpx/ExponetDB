@@ -385,6 +385,8 @@ replaces the copies; then §2.3 works.
   registered one, or the instance is missing from `config.json`.
 - On the host: `systemctl status exponetdb-node exponetdb-node-helper.socket`,
   `exponetdb-node status` (node, gateway, certificate expiry, journal).
+- With `log_connections` on, PostgreSQL logs the agent's short session of every
+  heartbeat (application name `exponetdb-node`, every 15 s).
 
 ## 5. Rotating the job-signing key
 

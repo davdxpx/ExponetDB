@@ -427,7 +427,10 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
       caller,
       a.target,
       a.migrationId,
-      { ...(a.cleanup === undefined ? {} : { cleanup: a.cleanup }) },
+      {
+        ...(a.cleanup === undefined ? {} : { cleanup: a.cleanup }),
+        ...(a.giveUp === undefined ? {} : { giveUp: a.giveUp }),
+      },
       idempotency('migration_resume_plan', a),
     ),
   findings_list: (app, caller, a) =>

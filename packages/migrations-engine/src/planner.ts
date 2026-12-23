@@ -19,6 +19,7 @@ import {
   type ExecutionRoleFacts,
   executionRoleFacts,
   type LedgerRecord,
+  readStoredCode,
   readVerifications,
   resolveVerifyCatalog,
   sql,
@@ -31,10 +32,12 @@ import {
   analyzeVerifyFile,
   COMPATIBILITY_ORDER,
   type CompatibilityClass,
+  cutLockName,
   type LockSeverity,
   mergeProceduralReasons,
   proceduralReasons,
   SEVERITY_ORDER,
+  type StoredCodeCatalog,
   worstSeverity,
 } from '@exponetdb/postgres/parser'
 import {
@@ -259,6 +262,7 @@ interface Live {
     { checks: ReturnType<typeof checksOf>; resolution: VerifyResolution | null }
   >
   readonly untrustedExtensions: readonly string[]
+  readonly storedCode: StoredCodeCatalog
   readonly incomplete: readonly string[]
 }
 
@@ -358,13 +362,13 @@ function lockBehind(
     const path = searchPathOf(r)
     for (const s of statements) {
       for (const l of s.locks) {
-        if (r.transactional && onNewTable(statements, path, s.index, l.on)) continue
+        if (r.transactional && onNewTable(statements, path, s.index, l)) continue
         if (l.severity !== severity) continue
         return {
           migrationId: r.migrationId,
           statement: s.index + 1,
           mode: l.mode,
-          on: l.on.slice(0, 130),
+          on: cutLockName(l.on, 130),
           duration: l.duration,
         }
       }
@@ -399,8 +403,8 @@ function strongestLockOf(order: readonly StoredRevision[], report: LintReport) {
           statement: s.index + 1,
           mode: l.mode.slice(0, 40),
           severity: l.severity,
-          on: l.on.slice(0, 130),
-          onNewTable: r.transactional && onNewTable(statements, path, s.index, l.on),
+          on: cutLockName(l.on, 130),
+          onNewTable: r.transactional && onNewTable(statements, path, s.index, l),
         }
       }
     }
@@ -703,6 +707,7 @@ async function readLive(
       }
     }
   }
+  const storedCode = await readStoredCode(rtx)
   const incomplete = observed === null ? await incompleteStarts(rtx) : []
   return {
     state,
@@ -715,6 +720,7 @@ async function readLive(
     roleChecks,
     verify,
     untrustedExtensions,
+    storedCode,
     incomplete,
   }
 }
@@ -988,14 +994,20 @@ export async function planMigrationApply(
   const major = Math.floor(state.serverVersionNum / 10000) as 16 | 17 | 18
   const nontransactional = order.some((r) => !r.transactional)
   if (nontransactional && order.length > 1) {
+    const nameOf = (r: StoredRevision) => `${r.migrationId} (${r.name})`
     throw new MigrationError('MIGRATION_LINT_BLOCKED', {
-      findings: [
-        {
-          rule: 'nontransactional_not_alone',
-          level: 'error',
-          message: 'A non-transactional bundle is planned alone; plan its dependencies first.',
-        },
-      ],
+      findings: order
+        .filter((r) => !r.transactional)
+        .slice(0, 32)
+        .map((r) => {
+          const others = order.filter((o) => o !== r)
+          const more = others.length > 5 ? ` and ${others.length - 5} more` : ''
+          return {
+            rule: 'nontransactional_not_alone',
+            level: 'error',
+            message: `${nameOf(r)} is not transactional and is planned alone. This plan also has ${others.slice(0, 5).map(nameOf).join(', ')}${more}: plan and apply what it depends on first, the rest after it.`,
+          }
+        }),
     })
   }
 
@@ -1031,6 +1043,8 @@ export async function planMigrationApply(
         ]),
       ),
       provenNotNull: state.provenNotNull,
+      storedCode: live.storedCode,
+      ...(state.links === null ? {} : { links: state.links }),
     },
   })
   const requirementsUnmet = new Set<'postgres' | 'extensions' | 'execution_role'>()
@@ -1085,6 +1099,21 @@ export async function planMigrationApply(
         statementIndex: null,
         line: null,
         remediation: 'Install the extension with a node operation (postgres.extensions.apply).',
+      })
+    }
+    for (const s of bundle.statements) {
+      // In quotes: a name of the database can hold a line break, or words that read like ours.
+      const runs = (s.details.runsExisting ?? []).map((name) => JSON.stringify(name))
+      if (runs.length === 0) continue
+      extra.push({
+        rule: 'runs_existing_code',
+        level: 'info' as const,
+        blocking: false,
+        message: `${s.kind} runs code the database already has: ${runs.join(', ')}. Nothing proves that it only reads and adds rows, so the statement counts as one whose effect is unknown.`,
+        file: 'up.sql' as const,
+        statementIndex: s.index,
+        line: s.line,
+        remediation: 'Read that code before approving: it can change or delete other rows.',
       })
     }
     return migrationAnalysis(
@@ -1202,6 +1231,7 @@ export async function planMigrationApply(
           lineageDifference: {
             missingHere: [...evidence.lineageDifference.missingHere],
             onlyHere: [...evidence.lineageDifference.onlyHere],
+            openDrift: evidence.lineageDifference.openDrift,
           },
         }),
     dependenciesVerified: dependenciesVerified(
@@ -1241,6 +1271,7 @@ export async function planMigrationApply(
     expectedState: {
       schemaFingerprint: state.fingerprint,
       ledgerStateHash: state.ledgerStateHash,
+      ...(state.givenUpSeq === null ? {} : { givenUpSeq: state.givenUpSeq }),
       extensions: { ...state.extensions },
       executionRoles,
       ...(exceptionsUsed.length === 0 ? {} : { executionRoleExceptions }),

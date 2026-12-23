@@ -56,6 +56,9 @@ type Options struct {
 	// Inventory reports the local PostgreSQL instances for hello (Phase 5);
 	// nil reports none.
 	Inventory func() []protocol.LocalCluster
+	// Services reports the state of the mapped PostgreSQL instances for every
+	// heartbeat; nil reports none.
+	Services func(ctx context.Context) []protocol.HeartbeatRequestCluster
 	// Test settings; zero values are the protocol's.
 	ClaimWait         int
 	HeartbeatInterval time.Duration
@@ -95,6 +98,11 @@ type Agent struct {
 	// triedMend is when mend last tried, or saw the failure first (only the
 	// session's loop uses it).
 	triedMend time.Time
+	// renewedAt and renewWait space the renewals (only the session's loop
+	// uses them): how long after the last try the next one is allowed.
+	renewedAt   time.Time
+	renewFailed bool
+	renewWait   time.Duration
 
 	mu     sync.Mutex
 	st     *state.State
@@ -547,6 +555,24 @@ func (a *Agent) observeServerTime(s string) {
 	}
 }
 
+const (
+	// renewedRest follows a renewal: a new certificate that is due at once
+	// means a wrong clock on one side, and renewing again would not help.
+	renewedRest = time.Hour
+	// renewRetryFirst and renewRetryMax space the tries after a failure.
+	renewRetryFirst = time.Minute
+	renewRetryMax   = 10 * time.Minute
+)
+
+// renewalRest is renewedRest, or less when the new certificate has little time
+// left: one issued by a gateway whose clock was behind must be replaced in time.
+func renewalRest(left time.Duration) time.Duration {
+	return max(renewRetryFirst, min(renewedRest, left/3))
+}
+
+// maybeRenew renews the certificate when it is due or the gateway asks.
+// Every renewal is a write and an audit event on the control plane, so a
+// host whose clock runs days ahead must not renew at every turn.
 func (a *Agent) maybeRenew(ctx context.Context) error {
 	a.mu.Lock()
 	id, st, asked := a.id, a.st, a.renew
@@ -555,18 +581,40 @@ func (a *Agent) maybeRenew(ctx context.Context) error {
 	if err != nil || (!due && !asked) {
 		return err
 	}
+	// The host's monotonic time, never its clock.
+	if !a.renewedAt.IsZero() && time.Since(a.renewedAt) < a.renewWait {
+		if !a.renewFailed {
+			// Asked before the gateway saw the new certificate; it asks again.
+			a.mu.Lock()
+			a.renew = false
+			a.mu.Unlock()
+		}
+		return nil
+	}
+	// A failure until everything is done, so no way out of here goes unspaced.
+	if a.renewFailed {
+		a.renewWait = min(a.renewWait*2, renewRetryMax)
+	} else {
+		a.renewFailed, a.renewWait = true, renewRetryFirst
+	}
+	a.renewedAt = time.Now()
 	next, err := enroll.Renew(ctx, a.conn(), st, id, a.now(), nil)
 	if err != nil {
 		a.note(err)
-		return nil // retried at the next turn; the node turns degraded on the control plane if it keeps failing
-	}
-	if err := a.o.Store.SaveIdentity(next); err != nil {
-		return err
+		return nil // retried after renewWait; the node turns degraded on the control plane if it keeps failing
 	}
 	cert, err := enroll.TLSCertificate(next)
 	if err != nil {
-		return err
+		a.note(err)
+		return nil
 	}
+	// Not stored, not used: the gateway accepts the replaced certificate until
+	// the new one is presented, so the session and its jobs go on with it.
+	if err := a.o.Store.SaveIdentity(next); err != nil {
+		a.note(err)
+		return nil
+	}
+	a.renewFailed, a.renewWait = false, renewalRest(cert.Leaf.NotAfter.Sub(a.now()))
 	a.mu.Lock()
 	a.id, a.renew = next, false
 	a.mu.Unlock()
@@ -592,6 +640,10 @@ func (a *Agent) heartbeats(ctx context.Context) {
 
 func (a *Agent) heartbeat(ctx context.Context) error {
 	st := a.currentState()
+	clusters := []protocol.HeartbeatRequestCluster{}
+	if a.o.Services != nil {
+		clusters = a.o.Services(ctx)
+	}
 	mounts := []string{"/", a.o.Config.StateDirectory}
 	for _, in := range a.o.Config.Instances {
 		mounts = append(mounts, in.DataDirectory)
@@ -612,7 +664,7 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 	errs := a.lastErrors()
 	var resp protocol.HeartbeatResponse
 	if err := a.conn().Post(ctx, transport.EndpointHeartbeat, "HeartbeatRequest", protocol.HeartbeatRequest{
-		NodeID: st.NodeID, SentAt: stamp(a.now()), Host: host, Clusters: []protocol.HeartbeatRequestCluster{},
+		NodeID: st.NodeID, SentAt: stamp(a.now()), Host: host, Clusters: clusters,
 		NodeCertificateExpiresAt: expires, ClockSkewMs: skew, InFlightJobs: inFlight,
 		Agent: protocol.HeartbeatRequestAgent{QueueSize: 0, BufferedResults: int64(a.buffer.Len()), LastErrors: errs},
 	}, "HeartbeatResponse", &resp, transport.MaxHeartbeatBytes); err != nil {

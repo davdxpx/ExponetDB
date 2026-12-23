@@ -1,7 +1,8 @@
+import { buildProblem } from '@exponetdb/contracts'
 import type { PlanRecord } from '@exponetdb/operations'
 import { serverFor, superuserClient } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { discardBundle, discardedIds, ledgerSummaryOf } from '../src/index.ts'
+import { discardBundle, discardedIds, ledgerSummaryOf, type MigrationError } from '../src/index.ts'
 import { DEFAULTS, migrationWorld, type Target, type World } from './world.ts'
 
 /**
@@ -154,6 +155,41 @@ describe('lock severity and lineage on production (F-12)', () => {
     })
     const r = ruleOf(p, 'migration.fingerprint-lineage')
     expect(r?.message).toContain(`not on production: ${onlyStagingId}`)
+  })
+})
+
+describe('a bundle that needs a plan of its own', () => {
+  it('is named, with what else the plan holds', async () => {
+    const t = await w.registerTarget('au-alone', 'nonprod')
+    const base = w.ulid()
+    const index = w.ulid()
+    const refused = w.plan(t, {
+      bundles: [
+        w.bundle({ id: base, name: 'logs', up: 'CREATE TABLE public.logs (id int);\n' }),
+        w.bundle({
+          id: index,
+          name: 'logs-index',
+          up: 'CREATE INDEX CONCURRENTLY logs_id ON public.logs (id);\n',
+          transactional: false,
+          dependsOn: [base],
+        }),
+      ],
+    })
+    const error = await refused.catch((e: unknown) => e)
+    // As REST and MCP build the answer: details outside the contract would end as INTERNAL.
+    const problem = buildProblem('MIGRATION_LINT_BLOCKED', {
+      requestId: 'req_01KA0000000000000000000000' as never,
+      details: (error as MigrationError).details as never,
+    })
+    expect(problem.ok && problem.value.details).toEqual({
+      findings: [
+        {
+          rule: 'nontransactional_not_alone',
+          level: 'error',
+          message: `${index} (logs-index) is not transactional and is planned alone. This plan also has ${base} (logs): plan and apply what it depends on first, the rest after it.`,
+        },
+      ],
+    })
   })
 })
 

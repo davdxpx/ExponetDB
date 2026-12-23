@@ -5,12 +5,17 @@ import {
   COMPATIBILITY_ORDER,
   type CompatibilityClass,
   countTokens,
+  type LockFact,
   type LockSeverity,
   loadParser,
+  lockedRelation,
   MAX_REQUEST_PARSE_TOKENS,
   mostSevere,
   type ObjectRef,
+  planCode,
+  type RelationLinks,
   type StatementFacts,
+  type StoredCodeCatalog,
   type SupportedMajor,
   type VerifyRefusalCode,
   verifyDirectives,
@@ -23,6 +28,7 @@ import {
   validateBundle,
 } from '../format/index.ts'
 import { buildGraph, type MigrationGraph } from '../graph/index.ts'
+import { LinkedLocks } from './linked-locks.ts'
 import { LINT_RULES, type LintLevel, type LintRule, type LintRuleId } from './rules.ts'
 
 /**
@@ -49,6 +55,10 @@ export interface CatalogFacts {
   readonly extensionObjects?: ReadonlyMap<string, string>
   /** `schema.table.column` with a validated `CHECK (column IS NOT NULL)`. */
   readonly provenNotNull?: ReadonlySet<string>
+  /** The code the database runs by itself with a statement: triggers, defaults, views, … */
+  readonly storedCode?: StoredCodeCatalog
+  /** Foreign keys, partitions and views: what a statement locks beside what it names. */
+  readonly links?: RelationLinks
 }
 
 export interface AppliedRecord {
@@ -457,6 +467,10 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
   const createdInRequest = new Set<string>()
   const requestBudget = ctx.parseTokenBudget ?? MAX_REQUEST_PARSE_TOKENS
   let parsedTokens = 0
+  // Shared by the bundles in their order; every down.sql stands for itself.
+  const storedCode = ctx.catalog?.storedCode
+  const code = storedCode === undefined ? undefined : planCode(ctx.major, storedCode)
+  const linked = new LinkedLocks(ctx.catalog?.relations ?? new Map(), ctx.catalog?.links)
   const forbiddenSchemas = new Set(ctx.project?.lint?.forbiddenSchemas ?? [])
   const forbiddenFunctions = new Set(ctx.project?.lint?.forbiddenFunctions ?? [])
 
@@ -513,7 +527,11 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
     if (!overBudget) parsedTokens += tokens
     const analysis = overBudget
       ? undefined
-      : analyzeMigrationSql(ctx.major, upText, { trustedExtensions: trusted })
+      : analyzeMigrationSql(ctx.major, upText, {
+          trustedExtensions: trusted,
+          searchPath,
+          ...(code === undefined ? {} : { code }),
+        })
     let statements: readonly StatementFacts[] = []
     if (analysis === undefined) {
       emit(
@@ -532,7 +550,7 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
         { file: 'up.sql', line: analysis.line, column: analysis.column },
       )
     } else {
-      statements = analysis.statements
+      statements = linked.apply(analysis.statements, searchPath)
     }
     let rollbackStatements: readonly StatementFacts[] = []
     const downBytes = input.files.get('down.sql')
@@ -545,7 +563,11 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       if (!downOver) parsedTokens += downTokens
       const downAnalysis = downOver
         ? undefined
-        : analyzeMigrationSql(ctx.major, downText, { trustedExtensions: trusted })
+        : analyzeMigrationSql(ctx.major, downText, {
+            trustedExtensions: trusted,
+            searchPath,
+            ...(storedCode === undefined ? {} : { code: planCode(ctx.major, storedCode) }),
+          })
       if (downAnalysis === undefined) {
         emit(
           'parse_error',
@@ -649,7 +671,9 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
         }
         for (const l of s.locks) {
           if (l.mode !== 'ACCESS EXCLUSIVE' && l.mode !== 'SHARE ROW EXCLUSIVE') continue
-          const held = l.on.includes('.') ? l.on : key(searchPath[0] ?? null, l.on)
+          const on = lockedRelation(l.on)
+          if (on === null) continue
+          const held = key(on.schema ?? searchPath[0] ?? null, on.name)
           if (!heldLocks.has(held)) heldLocks.set(held, s.index)
         }
       }
@@ -1067,7 +1091,7 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       lockSeverity: worstSeverity(
         statements.flatMap((s) =>
           s.locks
-            .filter((l) => !(transactional && onNewTable(statements, searchPath, s.index, l.on)))
+            .filter((l) => !(transactional && onNewTable(statements, searchPath, s.index, l)))
             .map((l) => l.severity),
         ),
       ),
@@ -1235,6 +1259,11 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
   }
 }
 
+const newTablesOf = new WeakMap<
+  readonly StatementFacts[],
+  { index: number; schema: string | undefined; names: ReadonlySet<string> }
+>()
+
 /**
  * Whether a lock of statement `index` is on a table an unconditional CREATE TABLE of the same
  * bundle created at or before it (maturation F-12; IF NOT EXISTS never counts, REV-MIG P1-1). Only meaningful for a transactional bundle: there the new table is
@@ -1244,10 +1273,25 @@ export function onNewTable(
   statements: readonly StatementFacts[],
   searchPath: readonly string[],
   index: number,
-  on: string,
+  lock: Pick<LockFact, 'on' | 'of'>,
 ): boolean {
-  const [a, b] = on.includes('.') ? (on.split('.', 2) as [string, string]) : [null, on]
-  return newTablesAt(statements, searchPath, index).has(key(a ?? searchPath[0] ?? null, b))
+  const relation = lockedRelation(lock.of ?? lock.on)
+  if (relation === null) return false
+  // Asked once per lock: the walk is kept for the statement asked about last.
+  let last = newTablesOf.get(statements)
+  if (last === undefined || last.index !== index || last.schema !== searchPath[0]) {
+    last = { index, schema: searchPath[0], names: newTablesAt(statements, searchPath, index) }
+    newTablesOf.set(statements, last)
+  }
+  const { names } = last
+  const isNew = (r: { schema: string | null; name: string } | null) =>
+    r !== null && names.has(key(r.schema ?? searchPath[0] ?? null, r.name))
+  if (!isNew(relation)) return false
+  // What depends on a new table is new, unless an older one was tied to it since: that took a lock.
+  return (
+    lock.of === undefined ||
+    statements.every((s) => s.index >= index || s.locks.every((l) => isNew(lockedRelation(l.on))))
+  )
 }
 
 /**
