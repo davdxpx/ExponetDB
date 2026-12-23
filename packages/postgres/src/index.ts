@@ -86,6 +86,7 @@ export {
 } from './introspection/snapshot.ts'
 export {
   controlStoreSigns,
+  eventTriggerFunctionsForeign,
   type IdentityMarker,
   isEmptyLedger,
   LEDGER_SCHEMA,
