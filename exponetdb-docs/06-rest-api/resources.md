@@ -252,6 +252,7 @@ path; repository locations are withheld without `registry.manage`.
 | `GET /clusters/{id}/backup-runs?limit&cursor` | engine runs (backups, verifies, expiry, restores, discards) with state and progress | `backups.read` |
 | `POST /clusters/{id}/backups/{backupId}/verify` | verify one backup with the engine (inline, low) | `backups.run` |
 | `GET /clusters/{id}/findings?state&limit&cursor` | findings of the cluster (backup catalog divergence, archive failing, drill overdue, engine advisory) | `backups.read` |
+| `GET /targets/{id}/restore-preview?repository&backup&at` | what a recovery would leave out, from measured and recorded facts, and what cannot be known ([`restore.md` §2.1](../09-backups-and-restore/restore.md#21-what-a-recovery-would-leave-out)); neither `backup` nor `at`: the latest point; plans nothing | `restore.plan` (REST only) |
 | `POST /targets/{id}/restore-plans` | plan a **recovery** into a new cluster directory (never in place; `critical`; agents' plans are denied by `restore.human-only` and keep the analysis) | `restore.plan` (plan); apply `restore.execute`, human |
 | `POST /clusters/{id}/drills` | plan a drill into scratch (`latest`, `older`, `pitr_random`, a named backup or time) | `restore.plan` (plan); apply `restore.execute`, human |
 | `GET /clusters/{id}/drills?limit&cursor` | drills with outcome, counted tables, rows and roles, and measured duration | `backups.read` |

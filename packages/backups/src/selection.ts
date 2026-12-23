@@ -64,7 +64,7 @@ function basesOf(backups: readonly SelectableBackup[]): SelectableBackup[] {
     .sort((a, b) => Date.parse(b.view.finishedAt ?? '') - Date.parse(a.view.finishedAt ?? ''))
 }
 
-function coverageFor(
+export function coverageFor(
   b: SelectableBackup,
   coverage: readonly CoverageRecord[],
 ): CoverageRecord | undefined {
@@ -81,7 +81,7 @@ function coverageFor(
 }
 
 /** The WAL from the base's start to the coverage's end is continuous: no gap ends after the base starts. */
-function continuousFrom(b: SelectableBackup, c: CoverageRecord | undefined): boolean {
+export function continuousFrom(b: SelectableBackup, c: CoverageRecord | undefined): boolean {
   if (c === undefined || b.walStart === null) return false
   return c.gapEnds.every((end) => end <= (b.walStart as string))
 }

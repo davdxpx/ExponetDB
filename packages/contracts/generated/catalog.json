@@ -8805,6 +8805,38 @@
       "wave": "9"
     },
     {
+      "basis": "restore.md §2; C-30",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "ci"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "restore.preview",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "restore.plan"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "restore.plan"
+      },
+      "subject": "target",
+      "tierSemantics": "none",
+      "title": "What a recovery of a target would leave out (no plan is stored)",
+      "verification": "none",
+      "wave": "9"
+    },
+    {
       "basis": "C-35; ADR-0038 §6: generated without secrets, audited when downloaded",
       "class": {
         "class": "read",

@@ -9,8 +9,9 @@ import { UsageError } from '../cli/usage.ts'
 import { inlineResult, WAIT_FLAGS } from '../cli/watch.ts'
 import { CliError } from '../errors.ts'
 import { checkNewPrivateFile, createNewPrivateFile } from '../files.ts'
-import { ago, dash, header, toneOf } from '../output/format.ts'
+import { ago, dash, header, seconds, toneOf } from '../output/format.ts'
 import { type Block, result, type Tone } from '../output/model.ts'
+import { restorePreviewBlocks } from '../output/restore-preview.ts'
 import { clean } from '../output/text.ts'
 
 /**
@@ -38,17 +39,52 @@ const REPOSITORY_FLAG: FlagSpec = {
   description: 'A backup repository id (bkr_…).',
   required: true,
 }
+const SOURCE_FLAGS: FlagSpec[] = [
+  {
+    name: 'at',
+    type: 'string',
+    placeholder: 'time',
+    description: 'Restore to this point in time (ISO 8601 with a time zone).',
+  },
+  {
+    name: 'backup',
+    type: 'string',
+    placeholder: 'bkp_…',
+    description: 'Restore this backup, replayed to the end of the archive.',
+  },
+]
+
+/** The source of a recovery: a time, a backup, or the latest recoverable point. */
+function sourceOf(
+  input: CommandInput,
+): { pointInTime: string } | { backupId: string } | { latest: true } {
+  const at = flag(input, 'at')
+  const backup = flag(input, 'backup')
+  if (at !== undefined && backup !== undefined)
+    throw new UsageError('Give --at or --backup, not both.')
+  if (backup !== undefined) return { backupId: backup }
+  if (at === undefined) return { latest: true }
+  // Strict: Date.parse alone takes a time without a zone as this machine's, and 30 February as 2 March.
+  const day =
+    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.exec(
+      at,
+    )?.[1]
+  const midnight = new Date(`${day}T00:00:00Z`)
+  const ms = Date.parse(at)
+  if (
+    day === undefined ||
+    Number.isNaN(ms) ||
+    Number.isNaN(midnight.getTime()) ||
+    midnight.toISOString().slice(0, 10) !== day
+  )
+    throw new UsageError(
+      `--at needs a time with its zone, like 2026-11-04T21:15:00Z, not ${JSON.stringify(at)}.`,
+    )
+  return { pointInTime: new Date(ms).toISOString() }
+}
+
 const KINDS = ['full', 'differential', 'incremental', 'logical']
 const PROTECTION_STATES = ['protected', 'at_risk', 'unprotected', 'unproven', 'unknown']
-
-/** A duration in seconds as a person reads it (`-` when unknown). */
-export function seconds(s: number | null | undefined): string {
-  if (s === null || s === undefined) return '-'
-  if (s < 60) return `${s}s`
-  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
-  if (s < 86_400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
-  return `${Math.floor(s / 86_400)}d ${Math.floor((s % 86_400) / 3600)}h`
-}
 
 /** A size in bytes (binary units; `-` when unknown). */
 export function bytes(n: number | null | undefined): string {
@@ -125,7 +161,7 @@ export function protectionBlocks(p: BackupProtection, now: number): Block[] {
         [
           'RTO (measured)',
           p.rto.measuredSeconds === null
-            ? 'not measured (no passed drill)'
+            ? 'not measured (no counted drill passed)'
             : `${seconds(p.rto.measuredSeconds)} (drill ${dash(p.rto.drillId)}, ${ago(p.rto.drillAt, now)})`,
         ],
         [
@@ -780,21 +816,75 @@ export const backupCommands: readonly CommandSpec[] = [
   },
 
   // ----- restores -----
+  showCommand({
+    path: ['restore', 'preview'],
+    summary:
+      'Show what a recovery of a target would leave out: the point the copy reaches, the span missing since then, and what cannot be known. Changes and plans nothing.',
+    description:
+      'Without --at or --backup it reads the latest recoverable point. Every value is measured by the node or recorded by ExponetDB; what neither knows is listed as not known, never estimated.',
+    group: 'backup',
+    args: [{ name: 'target', description: 'A target id or path.', required: true }],
+    flags: [REPOSITORY_FLAG, ...SOURCE_FLAGS],
+    action: 'restore.preview',
+    scopes: RESTORE_PLAN,
+    output: 'RestorePreview',
+    operation: 'previewRestore',
+    params: (i) => ({ target: arg(i, 'target') }),
+    query: (i) => {
+      const source = sourceOf(i)
+      return {
+        repository: flag(i, 'repository') as string,
+        ...('pointInTime' in source ? { at: source.pointInTime } : {}),
+        ...('backupId' in source ? { backup: source.backupId } : {}),
+      }
+    },
+    title: 'restore preview',
+    view: (p) => restorePreviewBlocks(p),
+    examples: [
+      'exponetdb restore preview demo/platform/staging --repository bkr_01J…',
+      'exponetdb restore preview demo/platform/staging --repository bkr_01J… --at 2026-11-04T21:15:00Z',
+    ],
+  }),
   planCommand({
     path: ['restore', 'plan'],
     summary:
       'Plan a recovery of a target into a new cluster directory on a node (never in place); a person applies it with `plan apply`.',
     description:
-      'The file names purpose recovery, the repository, the source (backupId, pointInTime or latest: true), the destination (kind new_cluster, nodeId) and the reason (an incident reference). The plan is shown, never run here: a person reviews it and applies it with `exponetdb plan apply <plan>`, which asks for a fresh re-authentication in the browser (restore.execute, human only). Switching the target to the restored cluster is a separate placement plan.',
+      'Without --at or --backup it plans the latest recoverable point. The plan shows what the recovery would leave out and is never run here: a person reviews it and applies it with `exponetdb plan apply <plan>`, which asks for a fresh re-authentication in the browser (restore.execute, human only). The running cluster is not touched: a checked, stopped copy stays on the node, and switching the target to it is not built (backup-runbooks.md, RB-08). With --file the file names purpose recovery, the repository, the source (backupId, pointInTime or latest: true), the destination (kind new_cluster, nodeId) and the reason.',
     group: 'backup',
     args: [{ name: 'target', description: 'A target id or path.', required: true }],
     action: 'restore.plan',
     scopes: RESTORE_PLAN,
     operation: 'planRestore',
     params: (i) => ({ target: arg(i, 'target') }),
-    body: fileOnly('recovery request'),
+    flags: [
+      REPOSITORY_FLAG,
+      ...SOURCE_FLAGS,
+      {
+        name: 'node',
+        type: 'string',
+        placeholder: 'nod_…',
+        description: 'The node that receives the new cluster directory (nod_…).',
+        required: true,
+      },
+      {
+        name: 'reason',
+        type: 'string',
+        placeholder: 'text',
+        description: 'Why the recovery is needed (an incident reference).',
+        required: true,
+      },
+    ],
+    body: (i) => ({
+      purpose: 'recovery',
+      repositoryId: flag(i, 'repository'),
+      source: sourceOf(i),
+      destination: { kind: 'new_cluster', nodeId: flag(i, 'node') },
+      reason: flag(i, 'reason'),
+    }),
     apply: false,
     examples: [
+      'exponetdb restore plan demo/platform/staging --repository bkr_01J… --at 2026-11-04T21:15:00Z --node nod_01J… --reason "INC-42"',
       'exponetdb restore plan demo/platform/staging --file recovery.yaml',
       'exponetdb plan apply pln_01J…',
     ],
