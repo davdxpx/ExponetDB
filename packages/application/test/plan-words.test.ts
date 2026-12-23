@@ -306,11 +306,11 @@ describe('the approval words of a migration', () => {
     [{ kind: 'UPDATE', lock: null }, 'change rows of a table (UPDATE)'],
     [
       { kind: 'ALTER TABLE TRIGGER OFF', lock: { objects: ['a.b'] } },
-      'change the structure of a.b and switch triggers off (ALTER TABLE TRIGGER OFF)',
+      'make changes to a.b and switch triggers off (ALTER TABLE TRIGGER OFF)',
     ],
     [
       { kind: 'ALTER TABLE CASCADE ROW SECURITY OFF OWNER AND MORE', lock: { objects: ['a.b'] } },
-      'change who controls or sees a.b and more (ALTER TABLE CASCADE ROW SECURITY OFF OWNER AND MORE)',
+      'change who controls or sees a.b and do more than that (ALTER TABLE CASCADE ROW SECURITY OFF OWNER AND MORE)',
     ],
   ])('a statement speaks of its own table only: %j', (statement, expected) => {
     expect(statementsText({ perMigration: [{ statements: [statement] }] })).toBe(expected)
@@ -320,6 +320,8 @@ describe('the approval words of a migration', () => {
     ['ALTER TABLE TRIGGER OFF', 'danger', 'Switches triggers or rules off: {off}.'],
     ['ALTER TABLE RULE OFF', 'danger', 'Switches triggers or rules off: {off}.'],
     ['ALTER TABLE TRIGGER ON', 'warning', 'Switches triggers or rules on: {on}.'],
+    ['CREATE OR REPLACE TRIGGER', 'warning', 'Writes over a trigger or function'],
+    ['CREATE OR REPLACE FUNCTION SECURITY DEFINER', 'warning', 'Writes over a trigger or function'],
     ['ALTER TABLE OWNER AND MORE', 'danger', 'Does more than this short name says: {more}.'],
   ])('says it of %s', async (kind, severity, sentence) => {
     const summary = await migration({
@@ -331,6 +333,8 @@ describe('the approval words of a migration', () => {
     expect(found).toMatchObject([
       { severity, facts: [{ value: `${kind} on public.orders`, data: true }] },
     ])
+    // What the name leaves out can delete data too.
+    if (kind.endsWith('AND MORE')) expect(summary.wayBack?.possible).toBe('partly')
   })
 
   it('counts the points that do not fit instead of cutting them unseen', async () => {

@@ -383,7 +383,7 @@ export interface StatementDetails {
    * writes, also when they run for replicated ones from now on.
    */
   readonly switches?: readonly { readonly what: 'trigger' | 'rule'; readonly on: boolean }[]
-  /** A view's `security_invoker` or `security_barrier` is set or reset. */
+  /** A view's `security_invoker`, `security_barrier` or `check_option` is set or reset. */
   readonly viewSecurity?: boolean
   readonly securityDefiner?: boolean
   readonly searchPathSet?: boolean
@@ -1069,10 +1069,10 @@ function settingsCall(node: unknown): string | null {
   return found
 }
 
-/** Whether the options of a view (`security_invoker`, `security_barrier`) decide who reads through it. */
+/** Whether the options of a view decide who reads through it, or which rows may be written through it. */
 function setsViewSecurity(options: unknown): boolean {
   return list(options).some((o) =>
-    /^security_(invoker|barrier)$/.test(str(nodeType(o)?.body['defname']) ?? ''),
+    /^(security_(invoker|barrier)|check_option)$/.test(str(nodeType(o)?.body['defname']) ?? ''),
   )
 }
 

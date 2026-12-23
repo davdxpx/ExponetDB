@@ -65,30 +65,33 @@ const MORE = ' AND MORE'
  * kind then ends in `AND MORE`.
  */
 export function statementKind(s: StatementFacts): string {
-  const security = s.expectations.flatMap((e) => {
-    if (e.kind !== 'row_security') return []
-    if (e.enabled !== undefined) return [`ROW SECURITY ${e.enabled ? 'ON' : 'OFF'}`]
-    return e.forced === undefined ? [] : [`${e.forced ? '' : 'NO '}FORCE ROW SECURITY`]
-  })
+  const security = (on: boolean) =>
+    s.expectations.flatMap((e) => {
+      if (e.kind !== 'row_security') return []
+      if (e.enabled === on) return [`ROW SECURITY ${on ? 'ON' : 'OFF'}`]
+      return e.forced === on ? [`${on ? '' : 'NO '}FORCE ROW SECURITY`] : []
+    })
   const switched = (what: 'trigger' | 'rule', on: boolean) =>
     s.details.switches?.some((x) => x.what === what && x.on === on) === true
       ? [`${what.toUpperCase()} ${on ? 'ON' : 'OFF'}`]
       : []
-  const words = [
+  const words = new Set([
     ...(s.cascade ? ['CASCADE'] : []),
     ...(s.details.alsoChanges === 'delete' ? ['WITH DELETE'] : []),
     ...(s.details.detachesPartition === true ? ['DETACH PARTITION'] : []),
-    ...security,
     ...switched('trigger', false),
     ...switched('rule', false),
+    ...security(false),
     ...(s.details.ownerChange === true ? ['OWNER'] : []),
     ...(s.details.securityDefiner === true ? ['SECURITY DEFINER'] : []),
     ...(s.details.viewSecurity === true ? ['VIEW SECURITY'] : []),
     ...(s.details.alsoChanges === 'update' ? ['WITH UPDATE'] : []),
     ...(s.details.callsFunctions === true ? ['WITH FUNCTION CALL'] : []),
+    // What only adds protection or work comes last.
+    ...security(true),
     ...switched('trigger', true),
     ...switched('rule', true),
-  ]
+  ])
   const whole = [s.kind, ...words].join(' ')
   if (whole.length <= KIND_LENGTH) return whole
   // The most important words come first; one that does not fit is left out, never cut in half.
