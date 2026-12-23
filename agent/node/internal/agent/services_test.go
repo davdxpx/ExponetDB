@@ -2,8 +2,12 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,5 +53,71 @@ func TestEveryHeartbeatCarriesTheStateOfTheInstances(t *testing.T) {
 	}
 	if n := len(e.gw.Hellos()); n != 1 {
 		t.Fatalf("%d sessions, want one", n)
+	}
+}
+
+// A node that is enrolled and not bound yet may not claim, and the refusal ends
+// its session. The first heartbeat still arrives: without it the node would be
+// bound and read offline until the agent's next session. It does not wait for a
+// PostgreSQL that hangs, and says "unknown" of it.
+func TestARefusedClaimDoesNotCutTheFirstHeartbeatOff(t *testing.T) {
+	e := enrolled(t)
+	e.gw.RefuseClaims(true)
+	a, err := New(Options{
+		Config: e.cfg, Store: e.store, Version: "1.0.0", Clock: e.clk, Host: fakeHost{}, Schema: e.v,
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ClaimWait: 1, HeartbeatInterval: time.Minute, Dial: e.gw.URL(),
+		Services: func(ctx context.Context) []protocol.HeartbeatRequestCluster {
+			<-ctx.Done()
+			return []protocol.HeartbeatRequestCluster{{LocalName: "17/main", ServiceState: "unknown"}}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = a.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	waitFor(t, "a second session", func() bool { return len(e.gw.Hellos()) > 1 })
+	if n := e.gw.Heartbeats(); n == 0 {
+		t.Fatal("the first session ended without a heartbeat")
+	}
+	if c := e.gw.LastHeartbeat().Clusters; len(c) != 1 || c[0].ServiceState != "unknown" {
+		t.Fatalf("%+v", c)
+	}
+	e.gw.RefuseClaims(false)
+	e.gw.Enqueue(e.job(job1, nonce(1), "agent.diagnostics", noArgs()))
+	if c := e.gw.WaitCompletion(t, job1, 10*time.Second); c.Request.Outcome != "succeeded" {
+		t.Fatalf("%+v", c.Request)
+	}
+}
+
+// Two heartbeats right after each other: the share of the CPU stays the one of
+// the last full second, not the noise of a few ticks.
+func TestTheCPUShareNeedsASecondOfTicks(t *testing.T) {
+	l := &Linux{Root: t.TempDir()}
+	if err := os.MkdirAll(filepath.Join(l.Root, "proc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	second := 100 * runtime.NumCPU()
+	for _, step := range []struct {
+		busy, idle int
+		want       float64
+	}{
+		{second, second, 0},
+		{second + second/4, second + 3*second/4, 25},
+		{second + second/4 + 1, second + 3*second/4, 25}, // one tick later
+		{second + second/4 + second, second + 3*second/4, 100},
+	} {
+		stat := fmt.Sprintf("cpu  %d 0 0 %d 0 0 0 0 0 0\n", step.busy, step.idle)
+		if err := os.WriteFile(filepath.Join(l.Root, "proc", "stat"), []byte(stat), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h, err := l.Metrics(nil)
+		if err != nil || h.CPUPercent != step.want {
+			t.Fatalf("%+v: %v, %v", step, h.CPUPercent, err)
+		}
 	}
 }

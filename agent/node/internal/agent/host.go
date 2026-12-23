@@ -27,6 +27,8 @@ type Host interface {
 type Linux struct {
 	Root string
 	prev cpuSample
+	// lastCPU is the share between the last two samples a second apart.
+	lastCPU float64
 }
 
 type cpuSample struct{ busy, total uint64 }
@@ -162,10 +164,15 @@ func (l *Linux) Metrics(mounts []string) (protocol.HeartbeatRequestHost, error) 
 		h.MemoryUsedBytes = int64(mem["MemTotal"] - min(mem["MemAvailable"], mem["MemTotal"]))
 	}
 	if s, err := l.cpu(); err == nil {
-		if dt := s.total - l.prev.total; l.prev.total != 0 && dt > 0 {
-			h.CPUPercent = min(100, float64(s.busy-l.prev.busy)*100/float64(dt))
+		// The kernel counts 100 ticks per second and CPU. The first two heartbeats
+		// of a session can be milliseconds apart, and so few ticks say nothing.
+		if dt := s.total - l.prev.total; l.prev.total == 0 {
+			l.prev = s
+		} else if dt >= 100*uint64(runtime.NumCPU()) {
+			l.lastCPU = min(100, float64(s.busy-l.prev.busy)*100/float64(dt))
+			l.prev = s
 		}
-		l.prev = s
+		h.CPUPercent = l.lastCPU
 	}
 	h.Mounts = []protocol.HeartbeatRequestHostMount{}
 	seen := map[string]bool{}
