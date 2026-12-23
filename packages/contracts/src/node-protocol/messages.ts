@@ -271,6 +271,13 @@ export const HeartbeatRequestSchema = z
         .array(z.string().max(512))
         .max(16)
         .meta({ description: 'Redacted on the host.' }),
+      journal: z
+        .strictObject({ usedBytes: z.int().min(0), limitBytes: z.int().min(1) })
+        .optional()
+        .meta({
+          description:
+            'How full the job journal is; a full one accepts no job. Absent from an older agent, in the first heartbeat of a session and when the journal or its nonce cache is unusable.',
+        }),
     }),
   })
   .meta({

@@ -132,7 +132,6 @@ import {
   type PlanExplanation,
   type PlanSetImpact,
   type PlanView,
-  PlanViewSchema,
   type PolicySettingsView,
   type ProtectedResourceMetadata,
   type PublicJwk,
@@ -243,6 +242,7 @@ import { ProfileUseCases, profileView, readProfiles } from './profiles.ts'
 import { QueryUseCases, type ReadParties } from './queries.ts'
 import { RawStatementUseCases } from './raw-statements.ts'
 import {
+  type OpenOperation,
   type RegistryHost,
   type RegistryServices,
   RegistryUseCases,
@@ -666,6 +666,19 @@ function json(value: unknown): JsonValue {
     throw new AuthError('INTERNAL')
   }
   return checked.value
+}
+
+/** Well below what the key's row takes (65,536 bytes of jsonb text, which writes more spaces). */
+const REMEMBERED_BYTES = 32_768
+
+/**
+ * What an idempotency key keeps of a plan. Only the id is read, the answer is built from the plan; a
+ * plan can be megabytes. A small one is kept whole all the same, because the build before this one
+ * answers a repeat with what is stored: after a rollback only repeats of large plans fail there.
+ */
+export function rememberedPlan(view: PlanView): JsonValue {
+  const whole = json(view)
+  return Buffer.byteLength(JSON.stringify(whole)) <= REMEMBERED_BYTES ? whole : { id: view.id }
 }
 
 export class Application {
@@ -3387,7 +3400,7 @@ export class Application {
           requestHash: idempotency.requestHash,
         })
         if (started.status === 'replay') {
-          return PlanViewSchema.parse(started.response)
+          return this.#planAgain(tx, started.response)
         }
       }
       const view = await planView(tx, await create(tx, actor))
@@ -3403,7 +3416,7 @@ export class Application {
           await completeIdempotent(tx, {
             principal: idempotencyPrincipal(caller),
             key: idempotency.key,
-            response: json(view),
+            response: rememberedPlan(view),
           })
         }
       }
@@ -3412,17 +3425,32 @@ export class Application {
   }
 
   /**
+   * The answer to a repeated request for a plan: that plan as it is now, applied or withdrawn too.
+   * It names the operation that applied it, so a caller who lost both answers finds it.
+   */
+  async #planAgain(tx: Tx, response: JsonValue): Promise<PlanView> {
+    const id = isJsonObject(response) ? response['id'] : undefined
+    const plan = typeof id === 'string' && isId('pln', id) ? await readPlan(tx, id) : undefined
+    if (plan === undefined) throw new OperationError('PLAN_NOT_FOUND')
+    const view = await planView(tx, plan)
+    const operationId = (await operationsOfPlans(tx, [plan.planId])).get(plan.planId)
+    return operationId === undefined ? view : planRead(view, operationId)
+  }
+
+  /**
    * A low-class inline plan (operations-engine.md §1): authorized, planned
    * and accepted in one transaction, executed by the worker. A refusal at
    * acceptance commits nothing but the plan and, when it is stale, its
    * invalidation; a plan refused because the target could not be read expires.
+   * `create` may name an open operation that already does the same: nothing new
+   * is planned then, and that operation is the answer.
    */
   async #inline(
     caller: Caller,
     action: string,
     idempotency: { readonly key: string; readonly requestHash: string } | undefined,
     subject: (tx: Tx) => Promise<SubjectRef>,
-    create: (tx: Tx, actor: RegistryActor) => Promise<PlanRecord>,
+    create: (tx: Tx, actor: RegistryActor) => Promise<PlanRecord | OpenOperation>,
   ): Promise<OperationView> {
     const registry = this.#d.registry
     if (registry === undefined) {
@@ -3441,20 +3469,36 @@ export class Application {
         }
       }
       const actor = actorFor(caller, action)
-      const plan = await create(tx, actor)
-      const result = await applyRegistryPlan(tx, registry.accept, actor, plan.planId)
-      if (result.status === 'refused') {
-        if (idempotency !== undefined) {
-          await releaseIdempotent(tx, {
-            principal: idempotencyPrincipal(caller),
-            key: idempotency.key,
-          })
+      const made = await create(tx, actor)
+      let operationId: string
+      if ('openOperationId' in made) {
+        operationId = made.openOperationId
+        const plan = await readPlan(tx, made.openPlanId)
+        if (
+          plan === undefined ||
+          !(await this.#mayRead(tx, caller, 'operation.get', plan.kind, {
+            kind: 'plan',
+            subject: subjectOf(plan),
+          }))
+        ) {
+          throw new RegistryError('OPERATION_CONFLICT', { blockingOperationId: operationId })
         }
-        // The plan an inline refusal invalidated: `PLAN_STALE` names it in its details.
-        Object.defineProperty(result.error, 'planId', { value: plan.planId, enumerable: false })
-        return { error: result.error }
+      } else {
+        const result = await applyRegistryPlan(tx, registry.accept, actor, made.planId)
+        if (result.status === 'refused') {
+          if (idempotency !== undefined) {
+            await releaseIdempotent(tx, {
+              principal: idempotencyPrincipal(caller),
+              key: idempotency.key,
+            })
+          }
+          // The plan an inline refusal invalidated: `PLAN_STALE` names it in its details.
+          Object.defineProperty(result.error, 'planId', { value: made.planId, enumerable: false })
+          return { error: result.error }
+        }
+        operationId = result.operation.operationId
       }
-      const view = await this.#operationFor(tx, caller, result.operation.operationId)
+      const view = await this.#operationFor(tx, caller, operationId)
       if (idempotency !== undefined) {
         await completeIdempotent(tx, {
           principal: idempotencyPrincipal(caller),

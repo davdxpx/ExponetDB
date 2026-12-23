@@ -13,5 +13,9 @@
 .exdb-walkthrough
 exponetdb-docs
 agent
+# The node agent release the image carries, and the keys that sign it.
+!agent/node/VERSION
+!agent/node/internal/agentrelease/release-keys.json
+agent-package
 Dockerfile
 .dockerignore

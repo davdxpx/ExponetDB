@@ -3,8 +3,10 @@ import type { EvidenceFact, LineageFact } from '@exponetdb/policy'
 import {
   type LedgerRecord,
   markerWithin,
+  type RelationSize,
   readLedgerRows,
   readVerifications,
+  relationSizes,
   TargetError,
   type VerificationRecord,
 } from '@exponetdb/postgres'
@@ -115,6 +117,8 @@ export interface EvidenceRead {
   readonly ledger: readonly LedgerRecord[]
   readonly verifications: readonly VerificationRecord[]
   readonly generation: number
+  /** The sizes of its tables, when they were asked for. */
+  readonly sizes?: ReadonlyMap<string, RelationSize>
 }
 
 /** Reads the evidence target's ledger and verifications as its observer (its marker checked first). */
@@ -123,6 +127,7 @@ export async function readEvidenceTarget(
   installationId: string,
   evidence: TargetRecord,
   purpose: string,
+  options: { readonly sizes?: boolean } = {},
 ): Promise<EvidenceRead> {
   const opened = await connector.forTarget(evidence, 'observer', purpose)
   try {
@@ -140,6 +145,7 @@ export async function readEvidenceTarget(
         ledger: await readLedgerRows(tx),
         verifications: await readVerifications(tx),
         generation: marker.marker.generation,
+        ...(options.sizes === true ? { sizes: await relationSizes(tx) } : {}),
       }
     })
   } finally {

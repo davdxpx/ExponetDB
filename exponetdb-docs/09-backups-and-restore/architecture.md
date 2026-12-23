@@ -217,6 +217,20 @@ Verification (`backup.verify@1`, for logical backups `@2`) is separate and sched
 `pg_verifybackup` where applicable, and the restore drills in
 [`restore.md`](./restore.md). "Backed up" and "verified" are separate fields.
 
+**[DECIDED]** (2026-12-23) A check is told where it was asked for. Beside what the
+last finished check found (`verification`), the backup list carries the newest
+check asked for in the last 30 days, or still open (`latestCheck`): it waits, runs since a time, needs a
+person, passed, found a problem, or ended without an answer (`not_finished`,
+which says nothing about the backup). A run that ended by itself without
+reading the backup is such a check, and still sets `verification` to `failed`
+until a later one passes: what cannot be read does not count as checked. A check
+that never started, or whose run was canceled or lost, leaves `verification` as
+it was. It comes from the operation, so it is there
+after a reload and for a check somebody else started. While a check of a backup
+is open, another request for the same backup starts nothing: the open operation
+is the answer, decided in the server under a lock per backup. MCP leaves
+`latestCheck` out, because its tool list is close to the size limit.
+
 **[DECIDED]** (2026-12-22) A logical backup is verified by reading its whole
 snapshot (`backup.verify@2`): every file the engine lists arrives, every stored
 block matches its hash, every dump unpacks to its last row, the roles file is

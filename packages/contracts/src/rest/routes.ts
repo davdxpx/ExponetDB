@@ -293,6 +293,7 @@ import {
   SqlClassificationRequestSchema,
   SqlClassificationSchema,
   STATEMENT_HISTORY_RANGES,
+  StatementAdviceSchema,
   StatementHistorySchema,
   TableStatsSchema,
   TargetHealthHistoryQuerySchema,
@@ -1047,6 +1048,21 @@ export const ROUTES = [
     }),
     response: { status: 200, schema: StatementHistorySchema },
     errors: ['TARGET_NOT_FOUND', 'NOT_FOUND'],
+  },
+  {
+    operationId: 'getStatementAdvice',
+    method: 'get',
+    path: '/targets/{target}/query-stats/{pgQueryId}/advice',
+    summary:
+      'Proposals for one statement, each with its evidence, its price and the way back, or the reason why there is none. Reads the catalog and statistics of its tables live; executes nothing of the statement and changes nothing.',
+    action: 'query_stats.list',
+    pathParams: z.strictObject({
+      target: TargetRefSchema,
+      pgQueryId: z.string().regex(/^-?[0-9]{1,20}$/),
+    }),
+    query: z.strictObject({ role: z.string().min(1).max(63).optional() }),
+    response: { status: 200, schema: StatementAdviceSchema },
+    errors: ['TARGET_NOT_FOUND', 'NOT_FOUND', 'TARGET_UNAVAILABLE'],
   },
   {
     operationId: 'getRawStatement',
@@ -2535,6 +2551,28 @@ export const NODE_ROUTES = [
     ],
   },
   {
+    operationId: 'planNodeAgentUpdate',
+    method: 'post',
+    path: '/nodes/{nodeId}/agent-updates',
+    summary:
+      'Plan an update of a node agent (node.agent.update) to the signed release this Control Plane carries; the host checks it, and returns to its installed version by itself when the new one does not prove that it works.',
+    action: 'node.agent.update.plan',
+    pathParams: nodeParams,
+    body: z.strictObject({}),
+    response: planned,
+    errors: [
+      'CSRF_FAILED',
+      'IDEMPOTENCY_KEY_REUSED',
+      'NOT_FOUND',
+      'CONFLICT',
+      'NODE_OFFLINE',
+      'NODE_REVOKED',
+      'CAPABILITY_UNAVAILABLE',
+      'REGISTRY_CONFLICT',
+      'POLICY_DENIED',
+    ],
+  },
+  {
     operationId: 'planNodeDecommissioning',
     method: 'post',
     path: '/nodes/{nodeId}/decommission',
@@ -3319,12 +3357,16 @@ const BACKUP_ROUTES: readonly RouteContract[] = [
     method: 'post',
     path: '/clusters/{clusterId}/backups/{backupId}/verify',
     summary:
-      "Verify one backup with the engine's verify command (inline plan, low); the backup is not counted as verified before the run passed.",
+      "Verify one backup with the engine's verify command (inline plan, low); the backup is not counted as verified before the run passed. While a check of this backup is open, nothing new starts and that operation is the answer, also when somebody else asked for it.",
     action: 'backup.verify',
     pathParams: z.strictObject({ clusterId: ClusterIdSchema, backupId: BackupIdSchema }),
     body: z.strictObject({}),
     response: { status: 202, schema: OperationSchema },
-    errors: [...BACKUP_RUN_ERRORS.filter((c) => c !== 'REGISTRY_CONFLICT'), 'CSRF_FAILED'],
+    errors: [
+      ...BACKUP_RUN_ERRORS.filter((c) => c !== 'REGISTRY_CONFLICT'),
+      'OPERATION_CONFLICT',
+      'CSRF_FAILED',
+    ],
   },
   {
     operationId: 'listClusterFindings',
