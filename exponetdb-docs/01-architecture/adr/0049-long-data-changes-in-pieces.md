@@ -260,17 +260,18 @@ smallest size it grows as long as the next piece should take less than 2 s; only
 Only when a piece takes more than 2 s does it go below the 50, down to one row: the next one could otherwise reach
 the time limit. After each piece the
 run rests at least as long as the piece took. A piece has a lock timeout of 1 s
-for each wait and a statement timeout of 5 s for each of its statements; the timeouts of the bundle do not
+for each wait (200 ms in the second execution) and a statement timeout of 5 s for each of its statements; the timeouts of the bundle do not
 count for it. What happens
 when a piece does not go through depends on how far it came:
 
 - **The locks were refused.** Nothing of the reviewed statement has run. The run waits 1, 2, 4 … up to 60
   seconds, looks at the measurements again and asks for the locks of a smaller range. That is waiting for a start.
-- **The second execution did not get a lock**, or met a deadlock, because somebody else holds a row that was added after
-  the piece took its locks. It waits at most 200 ms for a lock, because the piece holds its rows meanwhile. The
+- **The second execution did not get a lock**, or met a deadlock, because somebody else holds a row that was added
+  or changed after the piece took its locks, or one that a trigger or a foreign key needs for it. It waits at most 200 ms for a lock, because the piece holds its rows meanwhile. The
   reviewed statement has not failed; the engine's own check could not be finished. The piece is rolled back and tried
   again like one whose locks were refused.
-- **The statement itself failed** in its first execution, after it had its locks, whatever the reason: a timeout, a deadlock, a serialization conflict (each
+- **The statement itself failed** after it had its locks, whatever the reason, or the second
+  execution failed for another reason than a lock or a deadlock: a timeout, a deadlock, a serialization conflict (each
   is possible through a foreign key, a unique index or a trigger), or an error of its own. PostgreSQL has
   rolled the piece back. **The run ends at the last bound as `partially_applied`** and says why. Nothing is
   executed again by itself, and "continue" is not offered: going on is a new, planned operation with its own

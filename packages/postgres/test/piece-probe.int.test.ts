@@ -5,6 +5,7 @@ import {
   executePiece,
   probePiece,
   sql,
+  TargetError,
   type TargetSession,
   type TrustedSql,
 } from '../src/index.ts'
@@ -94,6 +95,24 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         await app.query(sql`BEGIN`)
         await app.query(sql`UPDATE public.t SET total = NULL WHERE id = 21`)
         expect(await probe(piece)).toBe('locked')
+      })
+    })
+
+    it('takes a deadlock like a refused lock, and no other error', async () => {
+      await inPiece('deadlock', FILL, async (piece) => {
+        const failing = (sqlstate: string) =>
+          new Proxy(piece, {
+            get(real, name) {
+              if (name === 'affected') {
+                return () =>
+                  Promise.reject(new TargetError('TARGET_SQL_ERROR', 'server_error', { sqlstate }))
+              }
+              const value = Reflect.get(real, name, real)
+              return typeof value === 'function' ? value.bind(real) : value
+            },
+          })
+        expect(await probe(failing('40P01'))).toBe('locked')
+        await expect(probe(failing('57014'))).rejects.toMatchObject({ sqlstate: '57014' })
       })
     })
   },
