@@ -1,5 +1,6 @@
 import {
   type DriftResult,
+  driftCheckView,
   insertBaseline,
   MigrationBaselineStore,
   observeSchema,
@@ -442,6 +443,193 @@ describe('a corrected migration that somebody undid by hand', () => {
   })
 })
 
+describe('where a deviation comes from', () => {
+  const origins = (r: DriftResult) =>
+    Object.fromEntries(
+      r.items.map(({ item, origin }) => [item.entry.key.slice(1).join('.'), origin]),
+    )
+
+  it('is dated between two stored schemas, and stays so while migrations follow', async () => {
+    const t = await w.registerTarget('org-a', 'nonprod')
+    await apply(t, 'oa_one')
+    expect((await check(t)).check.status).toBe('clean')
+    const before = new Date().toISOString()
+    await byHand(t, 'ALTER TABLE public.oa_one SET (fillfactor = 80)')
+    const r = await check(t)
+    const origin = origins(r)['oa_one']
+    expect(origin).toMatchObject({ cause: 'outside', operationId: null })
+    expect((origin?.after ?? '~') < before && before < (origin?.by ?? '')).toBe(true)
+    const [finding] = await openFindings(w.h.worker, t.record.targetId, 'drift')
+    expect(finding?.summary).toMatch(
+      /^table public\.oa_one changed: \w+\. (Made|Began) outside ExponetDB, between .* UTC\. /,
+    )
+    await apply(t, 'oa_two')
+    expect(origins(await check(t))['oa_one']).toEqual({ ...origin, operationsSince: true })
+    // A finding from before origins were kept is dated by the stored schemas, too.
+    await w.h.db.asSuperuser((c) =>
+      c.query(
+        `UPDATE observation.findings SET details = details - 'origin', occurrences = occurrences + 1 WHERE target_id = '${t.record.targetId}'`,
+      ),
+    )
+    expect(origins(await check(t))['oa_one']).toMatchObject({
+      cause: 'outside',
+      after: origin?.after,
+    })
+  })
+
+  it('does not say to undo what an operation made or changed after the change by hand', async () => {
+    const t = await w.registerTarget('org-g', 'nonprod')
+    await apply(t, 'og_one')
+    await byHand(
+      t,
+      'CREATE TABLE public.og_two (id int)',
+      'CREATE TABLE public.og_three (id int)',
+      `ALTER TABLE public.og_three OWNER TO ${OWNER}`,
+    )
+    expect(origins(await check(t))['og_two']?.cause).toBe('outside')
+    // Removed as the finding says, and made again by a migration that does not pass.
+    await byHand(t, 'DROP TABLE public.og_two')
+    await apply(t, 'og_two', { verified: false, up: 'CREATE TABLE public.og_two (id int);\n' })
+    // And a verified migration that builds on what was made by hand.
+    await apply(t, 'og_three', { up: 'ALTER TABLE public.og_three ADD COLUMN note text;\n' })
+    const r = await check(t)
+    for (const name of ['og_two', 'og_three']) {
+      const origin = origins(r)[name]
+      expect(origin?.cause !== 'outside' || origin.operationsSince).toBe(true)
+    }
+    for (const f of await openFindings(w.h.worker, t.record.targetId, 'drift')) {
+      expect(f.summary).not.toMatch(/Made outside/)
+    }
+  })
+
+  it('is told from what a migration did before the first check saw it', async () => {
+    const t = await w.registerTarget('org-b', 'nonprod')
+    await apply(t, 'ob_one')
+    await byHand(t, 'ALTER TABLE public.ob_one SET (fillfactor = 80)')
+    const plan = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          name: 'ob-two',
+          up: 'GRANT SELECT ON public.ob_one TO pg_monitor;\n',
+          verify: checks('ob_one', true),
+        }),
+      ],
+    })
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+    // The migration changed the table last, and is verified: what deviates was there before.
+    expect(origins(await check(t))['ob_one']).toMatchObject({ cause: 'outside' })
+  })
+
+  it('is never called made outside when a migration made the object or was at work', async () => {
+    const t = await w.registerTarget('org-d', 'nonprod')
+    await apply(t, 'od_one')
+    await apply(t, 'od_two', { verified: false })
+    expect(origins(await check(t))['od_two']?.cause).toBe('operation')
+    // Changed by hand on top of what the migration made: not the migration's alone, nor made outside.
+    await byHand(t, 'GRANT SELECT ON public.od_two TO PUBLIC')
+    expect(origins(await check(t))['od_two']?.cause).toBe('unclear')
+    // The same without a check in between.
+    await apply(t, 'od_three', { verified: false })
+    await byHand(t, 'GRANT SELECT ON public.od_three TO PUBLIC')
+    expect(origins(await check(t))['od_three']?.cause).toBe('unclear')
+    // Removed by hand, seen so, and made again by hand just as it was.
+    await byHand(t, 'DROP TABLE public.od_two, public.od_three')
+    await check(t)
+    await byHand(
+      t,
+      'CREATE TABLE public.od_three (id int)',
+      `ALTER TABLE public.od_three OWNER TO ${OWNER}`,
+    )
+    expect(origins(await check(t))['od_three']?.cause).not.toBe('operation')
+
+    // Changed by hand before a migration that touches it and does not pass.
+    const u = await w.registerTarget('org-f', 'nonprod')
+    await apply(u, 'of_one')
+    await byHand(u, 'ALTER TABLE public.of_one SET (fillfactor = 80)')
+    const grant = 'GRANT SELECT ON public.of_one TO pg_monitor;\n'
+    await apply(u, 'of_two', { verified: false, up: `${table('of_two')}${grant}` })
+    expect(origins(await check(u))['of_one']?.cause).not.toBe('operation')
+
+    // An operation that has not ended writes no event while it works.
+    const s = await w.registerTarget('org-e', 'nonprod')
+    await apply(s, 'oe_one')
+    const holder = await superuserClient(pg17, s.database)
+    try {
+      await holder.query('BEGIN')
+      await holder.query('LOCK TABLE public.oe_one IN SHARE UPDATE EXCLUSIVE MODE')
+      const plan = await w.plan(s, {
+        bundles: [
+          w.bundle({
+            name: 'oe-two',
+            up: 'ALTER TABLE public.oe_one SET (fillfactor = 70);\n',
+            verify: checks('oe_one', true),
+          }),
+        ],
+      })
+      const applied = w.apply(plan)
+      for (let i = 0, waits = false; i < 100 && !waits; i++) {
+        await new Promise((r) => setTimeout(r, 50))
+        const q = await holder.query(
+          `SELECT FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE c.relname = 'oe_one' AND NOT l.granted`,
+        )
+        waits = q.rowCount === 1
+      }
+      await holder.query('CREATE TABLE public.oe_hand (id int)')
+      await holder.query('COMMIT')
+      const during = await check(s)
+      await applied
+      expect(origins(during)['oe_hand']?.cause).toBe('unclear')
+    } finally {
+      await holder.end()
+    }
+  })
+
+  it('names the operation whose migration did not pass its verification', async () => {
+    const t = await w.registerTarget('org-c', 'nonprod')
+    await apply(t, 'oc_one')
+    const id = await apply(t, 'oc_two', { verified: false })
+    await byHand(t, 'CREATE TABLE public.oc_hand (id int)')
+    const r = await check(t)
+    const { rows } = await w.h.worker.query(
+      'test.origin.operation',
+      `SELECT operation_id FROM migrations.ledger_mirror WHERE target_id = $1 ORDER BY applied_seq DESC LIMIT 1`,
+      [t.record.targetId],
+    )
+    const operation = rows[0]?.text('operation_id')
+    expect(origins(r)['oc_two']).toMatchObject({ cause: 'operation', operationId: operation })
+    expect(origins(r)['oc_hand']).toMatchObject({ operationId: null })
+    const explained = driftCheckView(r).findings.filter((f) => f.explainedByOperationId !== null)
+    expect(new Set(explained.map((f) => f.explainedByOperationId))).toEqual(new Set([operation]))
+    expect(explained.map((f) => f.object).filter((o) => !o?.includes('oc_two'))).toEqual([])
+    // Verified again, and changed by hand before the next check: not that operation any more.
+    await byHand(t, 'DROP TABLE public.oc_hand')
+    await correct(t, id, 'oc_two')
+    await byHand(t, 'GRANT SELECT ON public.oc_two TO PUBLIC')
+    expect(origins(await check(t))['oc_two']).toMatchObject({ operationId: null })
+  })
+
+  it('counts an operation on extensions, whose plan names a cluster', async () => {
+    // Last here: from now on it counts for the other targets of this file, too.
+    const t = await w.registerTarget('org-h', 'nonprod')
+    await apply(t, 'oh_one')
+    expect((await check(t)).check.status).toBe('clean')
+    const other = await w.registerTarget('org-i', 'nonprod')
+    await apply(other, 'oi_one')
+    // Stands for the node's operation: only its kind and its other target matter here,
+    // and a kind cannot be changed otherwise.
+    await w.h.db.asSuperuser((c) =>
+      c.query(`SET session_replication_role = replica;
+         UPDATE operations.operations o SET kind = 'postgres.extensions.apply' FROM operations.plans p
+        WHERE p.plan_id = o.plan_id AND p.target_id = '${other.record.targetId}'`),
+    )
+    await byHand(t, 'CREATE TABLE public.oh_hand (id int)')
+    expect(origins(await check(t))['oh_hand']).toMatchObject({
+      cause: 'unclear',
+      operationId: null,
+    })
+  })
+})
+
 describe('a verified migration that somebody undid by hand', () => {
   it('stays expected when it is verified again and fails', async () => {
     const t = await w.registerTarget('exp-aa', 'nonprod')
@@ -634,6 +822,46 @@ describe('a migration that was resumed twice', () => {
         planMigrationResume(tx, w.ctx, w.a, t.record.targetId, id, cleanup ? { cleanup } : {}),
       ),
     )
+
+  it.each([
+    ['exp-ra', 'ra', 0, 'clean'],
+    ['exp-rb', 'rb', 0, 'drifted'],
+    // With a statement before it: the later resumes write no start of their own.
+    ['exp-rc', 'rc', 1, 'clean'],
+    ['exp-rd', 'rd', 1, 'drifted'],
+  ])(
+    'is expected only when nothing was changed between its attempts (%s, %s, after %i statements)',
+    async (slug, x, before, status) => {
+      const t = await w.registerTarget(slug, 'nonprod')
+      await apply(t, `${x}_one`)
+      const id = w.ulid()
+      await byHand(t, `INSERT INTO public.${x}_one VALUES (1), (1)`)
+      const plan = await w.plan(t, {
+        bundles: [
+          w.bundle({
+            id,
+            name: 'unique',
+            transactional: false,
+            declared: 'potentially_breaking',
+            verify: checks(`${x}_one`, true),
+            up: `${before === 0 ? '' : `CREATE TABLE public.${x}_side (id int);\n`}CREATE UNIQUE INDEX CONCURRENTLY ${x}_key ON public.${x}_one (id);\n`,
+          }),
+        ],
+      })
+      expect(await w.apply(plan)).toMatchObject({ applyOutcome: 'partially_applied' })
+      expect(await resumeAt(t, id, true)).toMatchObject({ applyOutcome: 'partially_applied' })
+      if (status === 'drifted') await byHand(t, `CREATE TABLE public.${x}_hand (id int)`)
+      expect(await resumeAt(t, id, true)).toMatchObject({ applyOutcome: 'partially_applied' })
+      await byHand(
+        t,
+        `DELETE FROM public.${x}_one a USING public.${x}_one b WHERE a.id = b.id AND a.ctid > b.ctid`,
+      )
+      expect(await resumeAt(t, id, true)).toMatchObject({ state: 'succeeded' })
+      const r = await check(t)
+      expect(r.check.status).toBe(status)
+      if (status === 'drifted') expect(drifted(r)).toContain(`public.${x}_hand`)
+    },
+  )
 
   it.each([
     ['exp-n', 'n', 'partially_applied'],

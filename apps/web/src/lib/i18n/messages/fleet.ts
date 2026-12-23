@@ -9,6 +9,30 @@ export const fleetMessages = {
   'fleet.refresh': 'Refresh',
   'fleet.projects': 'Projects',
   'fleet.counted': 'Counted by the server from {source} data',
+  'fleet.first.title': 'Connect your first database',
+  'fleet.first.body':
+    'Four steps. Every change is a plan you review and apply; ExponetDB itself writes to your database only in the last one.',
+  'fleet.first.done': 'Done',
+  'fleet.first.failed': 'Could not be read, press Refresh',
+  'fleet.first.project.title': 'Say where it belongs',
+  'fleet.first.project.body':
+    'Create a product, an environment such as staging, and a project. Together they name the database: shop/platform/staging.',
+  'fleet.first.project.action': 'Open products',
+  'fleet.first.server.title': 'Register the PostgreSQL server',
+  'fleet.first.server.body':
+    'Its address, port and CA certificate. PostgreSQL 16, 17 or 18 with TLS.',
+  'fleet.first.server.action': 'Register server',
+  'fleet.first.confirm.title': 'Let ExponetDB sign in',
+  'fleet.first.confirm.body':
+    'On the page of the cluster: run the SQL it shows on your server, enter the passwords of the new roles, then confirm the cluster.',
+  'fleet.first.confirm.action': 'Open cluster',
+  'fleet.first.database.title': 'Register the database',
+  'fleet.first.database.body':
+    'First name the database on the page of its cluster, then choose it here with its project and environment. Its health and tables show here afterwards.',
+  'fleet.first.database.action': 'Register database',
+  'fleet.first.none.title': 'No database is visible to you',
+  'fleet.first.none.body':
+    'You see a database here once it is connected and you have a role on it. Ask an administrator of this installation.',
   'fleet.kpi.label': 'Key numbers',
   'fleet.kpi.targets': 'Databases',
   'fleet.kpi.targets.sub': '{prod} production · {nonprod} non-production',
