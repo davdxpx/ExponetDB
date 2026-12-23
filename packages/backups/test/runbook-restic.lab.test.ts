@@ -203,6 +203,8 @@ describe('the generated restic runbook restores a logical snapshot with its role
   it('creates the roles first: the dump with a role grant restores, ok', () => {
     const run = restore('restored-ok', 55482, { SNAPSHOT: withGlobals })
     expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+    // A dump has no WAL and no timeline to compare.
+    expect(run.stdout).not.toMatch(/timeline|archived WAL/)
     const q = (sql: string) =>
       asPostgres(`${PG}/psql`, [
         '-h',
