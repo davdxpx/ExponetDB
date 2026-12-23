@@ -244,3 +244,7 @@ The keys did not change; only the files that hold them did.
 - 20 mixed-case variants, among them `/ACCESS/roles`, `/Settings/Projects`, `/Infrastructure/Clusters` and `/T/…/SQL`-style paths.
 
 It compared every word of the visible text and of `aria-label`, `title` and `placeholder` with the catalog keys. **No raw key was found.**
+
+## Addendum 2026-12-23: the overview's own text chunk
+
+The history of a database and the new overview brought `catalog-data` close to its ceiling of 23 kB. The parts `targetOverview` and `timeline` now form `catalog-overview` (5.8 kB, ceiling 7 kB). It loads for the first page of a database, its Activity page and the pages that share the overview's page module (`features/target/section-page.tsx`): the schema browser, the data and the SQL editor. The other pages of a database, the project pages, `/changes` and `/backups` no longer load these words. `catalog-data` falls to 16.8 kB; its ceiling is unchanged.
