@@ -1,5 +1,8 @@
-import { findTarget } from '@exponetdb/registry'
-import { expectedChain, expectedState } from './expected-schema.ts'
+import { diffDocuments, type Snapshot } from '@exponetdb/postgres'
+import { findTarget, type TargetRecord } from '@exponetdb/registry'
+import { documentHead } from './documents.ts'
+import { DocumentCorrupt } from './errors.ts'
+import { expectedChain, expectedDocument, expectedState } from './expected-schema.ts'
 import {
   insertBaseline,
   observeSchema,
@@ -61,17 +64,28 @@ export class MigrationBaselineStore {
     const snapshot = await observeSchema(this.#deps, target, 'migration', scope)
     if (!snapshot.complete) return 'incomplete'
     if (snapshot.fingerprint !== input.fingerprint) return 'differs'
+    // A document that does not check out decides against it; the snapshot is stored all the same.
+    const past = await this.#matchesPastGaps(target, snapshot).catch((error: unknown) => {
+      if (error instanceof DocumentCorrupt) return false
+      throw error
+    })
     return this.#deps.store.transaction('observation.migration_baseline', async (tx) => {
       // Kept either way: a later drift check compares with this schema once the chain reaches it.
       const stored = await persistSnapshot(tx, target, snapshot, 'migration', input.operationId)
       const chain = await expectedChain(tx, target)
       const expected = chain === undefined ? undefined : expectedState(chain).fingerprint
       // Either the chain already leads here (its own migrations are in the ledger) or the
-      // operation started at its end (a rollback).
+      // operation started at its end (a rollback). Behind a gap neither says anything about the
+      // migrations after it: the schema must be the one all of them led to, which it is once the
+      // change made outside was undone.
       const follows =
-        expected === undefined ||
-        expected === input.fingerprint ||
-        (input.resumed !== true && expected === input.preFingerprint)
+        chain !== undefined && chain.behind.length > 0
+          ? past
+          : expected === undefined ||
+            // What a resumed migration without proof left is expected, but not known.
+            (chain?.unknown !== true &&
+              (expected === input.fingerprint ||
+                (input.resumed !== true && expected === input.preFingerprint)))
       // The re-verification of a legacy import names no start: it checked the ledger's chain
       // itself, which cannot show what was changed while a migration stood still.
       const adoptable = follows || (input.preFingerprint === undefined && chain?.unproven !== true)
@@ -81,9 +95,24 @@ export class MigrationBaselineStore {
     })
   }
 
+  /** Whether a schema is exactly what the baseline and all verified migrations after it led to. */
+  async #matchesPastGaps(target: TargetRecord, snapshot: Snapshot): Promise<boolean> {
+    const chain = await expectedChain(this.#deps.store, target)
+    if (chain === undefined || chain.behind.length === 0) return false
+    const { document, whole, conflicts } = await expectedDocument(this.#deps.store, chain, snapshot)
+    const diff = diffDocuments(document, snapshot.document)
+    return (
+      whole &&
+      conflicts.length === 0 &&
+      diff.comparable &&
+      diff.added.length + diff.removed.length + diff.changed.length === 0
+    )
+  }
+
   /**
-   * Stores the schema an operation left without a passed verification (complete, and equal to
-   * what the ledger recorded, when it recorded one). It is a snapshot, never a baseline.
+   * Stores the schema an operation started from or left without a passed verification (complete,
+   * and equal to the fingerprint it names, when it names one; a document already stored is
+   * enough then). It is a snapshot, never a baseline.
    */
   async observe(input: {
     readonly targetId: string
@@ -93,6 +122,12 @@ export class MigrationBaselineStore {
   }): Promise<'stored' | 'stale' | 'incomplete' | 'differs'> {
     const target = await findTarget(this.#deps.store, input.targetId)
     if (target === undefined || target.generation !== input.generation) return 'stale'
+    if (
+      input.fingerprint !== undefined &&
+      (await documentHead(this.#deps.store, input.fingerprint)) !== undefined
+    ) {
+      return 'stored'
+    }
     const scope = await projectScope(this.#deps.store, target)
     const snapshot = await observeSchema(this.#deps, target, 'migration', scope)
     if (!snapshot.complete) return 'incomplete'
@@ -100,7 +135,16 @@ export class MigrationBaselineStore {
       return 'differs'
     }
     await this.#deps.store.transaction('observation.migration_observed', (tx) =>
-      persistSnapshot(tx, target, snapshot, 'migration', input.operationId),
+      persistSnapshot(
+        tx,
+        target,
+        snapshot,
+        'migration',
+        // The snapshot of an interruption is the evidence its resume is judged by, found by the
+        // operation. Any other is only a document: the schema the operation started from would
+        // otherwise vouch for one that somebody put back by hand.
+        input.fingerprint === undefined ? input.operationId : null,
+      ),
     )
     return 'stored'
   }
