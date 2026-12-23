@@ -1,5 +1,10 @@
 export { listSessions, lockGraph, type SessionFilter } from './activity.ts'
 export {
+  ADVICE_WINDOW_DAYS,
+  type StatementAdviceRequest,
+  statementAdvice,
+} from './advice/advice.ts'
+export {
   ADVISOR_CATALOG_VERSION,
   ADVISOR_RULES,
   type AdvisorCategory,
@@ -55,6 +60,7 @@ export type {
   ConnectionTerminateRequest,
   FindingSummary,
   QueryStats,
+  StatementAdvice,
   StatementHistory,
   TableStats,
 } from './contract-types.ts'
