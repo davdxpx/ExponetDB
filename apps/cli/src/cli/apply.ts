@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { PlanView } from '@exponetdb/sdk'
 import { header } from '../output/format.ts'
 import { type CommandResult, result } from '../output/model.ts'
+import { planWords } from '../output/plan-words.ts'
 import { planBlocks, planNext, planTitle } from '../output/views.ts'
 import { EXIT } from './exit.ts'
 import { must } from './remote.ts'
@@ -80,7 +81,23 @@ interface ConfirmationLike {
  * D-12), whatever this prompt or `--yes` did.
  */
 async function confirmProduction(ctx: RunContext, p: PlanView): Promise<void> {
-  if (p.subject.tier !== 'prod' || ctx.global.yes) return
+  if (p.subject.tier !== 'prod' || ctx.global.yes) {
+    const production = (p as { confirmation?: { subject?: { production?: string } } }).confirmation
+      ?.subject?.production
+    const words = planWords(p)
+    if (p.subject.tier === 'prod' || p.subject.tier === 'nonprod' || production === 'no') {
+      for (const line of words) ctx.hint(line)
+    } else if (words.length > 0) {
+      // Production, or not known and treated as production: said also with --quiet.
+      ctx.io.stderr(
+        production === 'yes'
+          ? 'This affects production.\n'
+          : 'It is not known whether this is production. Treat it as production.\n',
+      )
+      for (const line of words) ctx.io.stderr(`${line}\n`)
+    }
+    return
+  }
   const where =
     p.subject.targetPath ??
     p.subject.targetId ??
@@ -93,6 +110,14 @@ async function confirmProduction(ctx: RunContext, p: PlanView): Promise<void> {
       `exponetdb plan apply ${p.id} --yes`,
     )
   }
+  // Before the question, also with --quiet: nobody confirms what they have not been told.
+  const words = planWords(p)
+  if (words.length === 0) {
+    ctx.io.stderr(
+      `The server does not say what can go wrong or how to undo it. Read the plan first: exponetdb plan show ${p.id}\n`,
+    )
+  }
+  for (const line of words) ctx.io.stderr(`${line}\n`)
   const ok = await ctx.io.confirm(`Apply plan ${p.id} (${p.kind}) to ${where} on production?`)
   if (!ok) throw new UsageError('Not applied.')
 }
