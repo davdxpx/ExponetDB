@@ -2,6 +2,7 @@ import { RoleAccessSchema } from '@exponetdb/contracts'
 import { newId } from '@exponetdb/kernel'
 import type { TargetRow } from '@exponetdb/postgres'
 import { describe, expect, it } from 'vitest'
+import { accessComparisonView } from '../src/access/compare.ts'
 import {
   ACCESS_CAPS,
   type AccessFacts,
@@ -10,6 +11,7 @@ import {
   type RoleFact,
   readAccessFacts,
 } from '../src/access/facts.ts'
+import { groupsOf } from '../src/access/policy-texts.ts'
 import { ANSWER_CHARACTERS, jsonLength } from '../src/access/size.ts'
 import { Turns } from '../src/access/turns.ts'
 import { databaseAccessView, relationAccessView, roleAccessView } from '../src/access/views.ts'
@@ -196,6 +198,9 @@ function policies(): AccessFacts {
       name: `${'p'.repeat(50)}${i}`,
       command: 'all' as const,
       permissive: true,
+      oid: String(i),
+      textLength: 10,
+      textDigest: String(i),
       roles: ['0', ...Array.from({ length: 9 }, (_, r) => id(r))],
     })),
   })
@@ -228,12 +233,39 @@ function crowdedFunction(): AccessFacts {
   const facts = catalog(2000, false)
   facts.relations.set('t0', relation('t0', 'table', id(0)))
   const acl = new Map([...crowd(100_000, 'EXECUTE'), [id(1999), new Set(['EXECUTE'])]])
-  const fn = { schemaOid: '1', schema: 's', name: 'f', args: '', trigger: false, owner: id(0), acl }
+  const fn = {
+    schemaOid: '1',
+    schema: 's',
+    name: 'f',
+    args: '',
+    signature: '',
+    trigger: false,
+    owner: id(0),
+    acl,
+  }
   const membership = { member: id(0), admin: false, inherit: false, set: true }
   return {
     ...facts,
     functions: [fn],
     memberships: Array.from({ length: 1999 }, (_, i) => ({ ...membership, role: id(i + 1) })),
+  }
+}
+
+/** Every role gets something on what each of two roles creates, in schema after schema. */
+function manyDefaults(): AccessFacts {
+  const facts = catalog(2000, false)
+  facts.relations.set('t0', relation('t0', 'table', id(0)))
+  const acl = new Map([['0', new Set(['SELECT', 'INSERT'])]])
+  const schemas = Array.from({ length: 2000 }, (_, i) => {
+    const oid = String(i + 1)
+    return [oid, { oid, name: `s${i}`, owner: id(0), acl: new Map() }] as const
+  })
+  return {
+    ...facts,
+    schemas: new Map(schemas),
+    defaults: [0, 1].flatMap((creator) =>
+      schemas.map(([, { name }]) => ({ creator: id(creator), schema: name, acl })),
+    ),
   }
 }
 
@@ -244,6 +276,38 @@ function crowdedColumns(): AccessFacts {
   const columns = new Map(Array.from({ length: 1600 }, (_, i) => [`c${i}`, acl]))
   facts.relations.set('t0', { ...relation('t0', 'table', id(0), id(0)), columns })
   return facts
+}
+
+/** The same tables without a grant. */
+const plainTables = () =>
+  new Map(
+    Array.from({ length: 5000 }, (_, i) => {
+      const rel = { ...relation(`t${i}`, 'table', '1'), acl: new Map() }
+      return [rel.oid, rel] as const
+    }),
+  )
+
+/** 200 roles to take on, one group of them all, and a column of its own granted on every table. */
+function columns(): AccessFacts {
+  const facts = catalog(202, false)
+  const to = (member: number, role: number, set: boolean) => ({
+    member: id(member),
+    role: id(role),
+    admin: false,
+    inherit: !set,
+    set,
+  })
+  const memberships = Array.from({ length: 200 }, (_, i) => [
+    to(0, i + 1, true),
+    to(i + 1, 201, false),
+  ])
+  for (let i = 0; i < 5000; i++) {
+    const rel = relation(`t${i}`, 'table', id(201), id(201))
+    const column = `c${i}`.padEnd(63, 'x')
+    const grants = new Map([[column, new Map([[id(201), new Set(['SELECT'])]])]])
+    facts.relations.set(rel.oid, { ...rel, owner: '1', acl: new Map(), columns: grants })
+  }
+  return { ...facts, memberships: memberships.flat() }
 }
 
 /** The outcome, and the longest time nothing else could run. */
@@ -276,13 +340,16 @@ describe('a catalog made to blow the calculation up', () => {
     ['a long list of a schema', closedSchema],
     ['a long list of a function', crowdedFunction],
     ['long lists of columns', crowdedColumns],
+    ['default privileges in every schema', manyDefaults],
   ])('ends and lets other work go on: %s', { timeout: 90_000 }, async (_, make) => {
-    const read = { facts: make(), observedAt: '2026-01-01T00:00:00.000Z' }
+    const read = { facts: make(), own: new Set<string>(), observedAt: '2026-01-01T00:00:00.000Z' }
     const before = process.memoryUsage().heapUsed
     for (const run of [
       () => databaseAccessView(TARGET, read, budget()),
       () => roleAccessView(TARGET, read, 'r0', budget()),
       () => relationAccessView(TARGET, read, 's.t0', budget()),
+      () => accessComparisonView([TARGET, TARGET], [read, read], [], budget()),
+      () => accessComparisonView([TARGET, TARGET], [read, bare(read)], [], budget()),
     ]) {
       const { outcome, longest } = await measured(run)
       expect(['answered', 'CATALOG_TOO_LARGE']).toContain(outcome)
@@ -290,6 +357,27 @@ describe('a catalog made to blow the calculation up', () => {
       expect(longest).toBeLessThan(1000)
     }
     expect(process.memoryUsage().heapUsed - before).toBeLessThan(1_000_000_000)
+  })
+
+  it('holds no names of what differs in memory', { timeout: 60_000 }, async () => {
+    const read = (facts: AccessFacts) => ({
+      facts,
+      own: new Set<string>(),
+      observedAt: '2026-01-01T00:00:00.000Z',
+    })
+    const reads = [read(columns()), read({ ...columns(), relations: plainTables() })] as const
+    const before = process.memoryUsage().heapUsed
+    let most = 0
+    const timer = setInterval(() => {
+      most = Math.max(most, process.memoryUsage().heapUsed - before)
+    }, 20)
+    const { outcome } = await measured(() =>
+      accessComparisonView([TARGET, TARGET], reads, [], new Work(8000)),
+    )
+    clearInterval(timer)
+    expect(['answered', 'CATALOG_TOO_LARGE']).toContain(outcome)
+    // 1.4 GB once, when what differs was told apart by its text.
+    expect(most).toBeLessThan(500_000_000)
   })
 })
 
@@ -332,6 +420,29 @@ describe('Turns', () => {
     expect(await turns.take('slow', async () => 'free')).toBe('free')
   })
 
+  it('gives an answer about two targets both places at once, so two never block each other', async () => {
+    const turns = new Turns(limits)
+    const single = held()
+    const pair = held()
+    const first = turns.take('a', single.run)
+    const order: string[] = []
+    // One place is free, but it takes none until both are.
+    const two = turns.take(['b', 'a'], async () => {
+      order.push('b and a')
+      await pair.run()
+    })
+    expect(await turns.take('b', async () => 'free')).toBe('free')
+    single.end()
+    await first
+    const reverse = turns.take(['a', 'b'], async () => order.push('a and b'))
+    const waits = turns.take('c', async () => order.push('c'))
+    expect(order).toEqual(['b and a'])
+    pair.end()
+    await Promise.all([two, reverse, waits])
+    expect(order).toEqual(['b and a', 'a and b', 'c'])
+    expect(await turns.take(['a', 'a'], async () => 'once')).toBe('once')
+  })
+
   it('refuses one that waited too long and never runs it', async () => {
     const turns = new Turns({ ...limits, waitMs: 5 })
     const slow = held()
@@ -348,6 +459,22 @@ describe('Turns', () => {
   })
 })
 
+/** The same roles and relations with nothing granted: everything there is differs. */
+const bare = (read: { facts: AccessFacts; own: ReadonlySet<string>; observedAt: string }) => ({
+  ...read,
+  facts: {
+    ...read.facts,
+    memberships: [],
+    defaults: [],
+    relations: new Map(
+      [...read.facts.relations].map(([oid, rel]) => [
+        oid,
+        { ...rel, acl: new Map(), columns: new Map(), policies: [] },
+      ]),
+    ),
+  },
+})
+
 describe('the size of an answer', () => {
   it.each([
     ['many names for each role', hub, plain],
@@ -356,11 +483,16 @@ describe('the size of an answer', () => {
     ['long ways through views', longWays, plain],
     ['long and costly ways through views', longWays, costly],
   ])('is bounded whatever fills it: %s', { timeout: 60_000 }, async (_, make, nameOf) => {
-    const read = { facts: make(nameOf), observedAt: '2026-01-01T00:00:00.000Z' }
+    const read = {
+      facts: make(nameOf),
+      own: new Set<string>(),
+      observedAt: '2026-01-01T00:00:00.000Z',
+    }
     for (const run of [
       () => databaseAccessView(TARGET, read),
       () => roleAccessView(TARGET, read, nameOf(0)),
       () => relationAccessView(TARGET, read, 's.t0'),
+      () => accessComparisonView([TARGET, TARGET], [read, bare(read)], []),
     ]) {
       const answer = await run().catch((e: { code?: string }) => e.code ?? String(e))
       if (typeof answer === 'string') expect(answer).toBe('CATALOG_TOO_LARGE')
@@ -381,7 +513,11 @@ describe('the size of an answer', () => {
     'is bounded when 2000 tables repeat the same %i ways',
     { timeout: 60_000 },
     async (grantees) => {
-      const read = { facts: shared(grantees), observedAt: '2026-01-01T00:00:00.000Z' }
+      const read = {
+        facts: shared(grantees),
+        own: new Set<string>(),
+        observedAt: '2026-01-01T00:00:00.000Z',
+      }
       const answer = await roleAccessView(TARGET, read, 'r0')
       expect(answer.relations.total).toBe(2000)
       expect(answer.relations.items.length).toBeGreaterThan(0)
@@ -407,9 +543,30 @@ describe('the size of an answer', () => {
     for (let i = 0; i < 2000; i++) {
       facts.relations.set(`t${i}`, relation(`t${i}`, 'table', id(0), id(i % 20)))
     }
-    const read = { facts, observedAt: '2026-01-01T00:00:00.000Z' }
+    const read = { facts, own: new Set<string>(), observedAt: '2026-01-01T00:00:00.000Z' }
     const { relations } = await roleAccessView(TARGET, read, 'r0')
     expect([relations.total, relations.items.length]).toEqual([2000, 2000])
+  })
+})
+
+describe('the conditions of policies', () => {
+  it('are read in groups that name few tables, and one that is too long is not read', () => {
+    const policy = (textLength: number) => ({
+      oid: '1',
+      name: 'p',
+      command: 'all' as const,
+      permissive: true,
+      textLength,
+      textDigest: null,
+      roles: [],
+    })
+    const sizes = (...lengths: number[]) =>
+      groupsOf(lengths.map(policy)).map((g) => g.map((p) => p.textLength))
+    expect(sizes()).toEqual([])
+    expect(sizes(150_000, 60_000, 200_001, 140_000, 1)).toEqual([[150_000], [60_000, 140_000], [1]])
+    expect(groupsOf(Array.from({ length: 401 }, () => policy(0))).map((g) => g.length)).toEqual([
+      200, 200, 1,
+    ])
   })
 })
 

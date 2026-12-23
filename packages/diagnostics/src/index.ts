@@ -1,3 +1,4 @@
+export { accessComparisonView } from './access/compare.ts'
 export { accessTurns } from './access/turns.ts'
 export {
   type AccessRead,

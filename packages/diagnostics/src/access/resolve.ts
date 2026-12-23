@@ -249,6 +249,13 @@ export class AccessResolver {
     )
   }
 
+  /** What `role`, as itself, holds on every table there is and will be, through a predefined role. */
+  onEveryTable(role: RoleFact): readonly RelationPrivilege[] {
+    return Object.entries(PREDEFINED).flatMap(([name, held]) =>
+      this.#predefined(this.uses(role), name) === undefined ? [] : held,
+    )
+  }
+
   schemaUsage(role: RoleFact, schemaOid: string): boolean {
     const schema = this.facts.schemas.get(schemaOid)
     return (
@@ -507,7 +514,12 @@ export class AccessResolver {
    * hand out a superuser.
    */
   canGrantItself(role: RoleFact): RoleFact[] {
-    return this.#administered(role, this.everything(role))
+    return this.#notYet(role, this.canGrant(role))
+  }
+
+  /** The same with the roles it takes on already: it may hand out those to others too. */
+  canGrant(role: RoleFact): RoleFact[] {
+    return this.#administered(this.everything(role))
   }
 
   /**
@@ -516,21 +528,42 @@ export class AccessResolver {
    * whatever their INHERIT and SET options, and never works on a superuser.
    */
   canSetPasswordOf(role: RoleFact): RoleFact[] {
-    const creators = this.acting(role).filter((r) => r.createRole)
-    return this.#administered(role, this.#reached(this.#member, creators)).filter(
+    return this.#notYet(role, this.setsPasswordOf(role))
+  }
+
+  /** The same with the roles it takes on already. */
+  setsPasswordOf(role: RoleFact): RoleFact[] {
+    return this.#administered(this.#reached(this.#member, this.#creators(role))).filter(
       (r) => !r.predefined,
     )
   }
 
-  /** The roles over which one of `holders` has the ADMIN option and which `role` cannot take on. */
-  #administered(role: RoleFact, holders: Reached): RoleFact[] {
-    const acting = this.acting(role)
-    // By itself or by switching a superuser: nothing is left to gain.
-    if (acting.some((r) => r.superuser)) return []
-    const have = new Set(acting.map((r) => r.oid))
+  #creators(role: RoleFact): RoleFact[] {
+    return this.acting(role).filter((r) => r.createRole)
+  }
+
+  /** Whether `role`, as itself or after switching, may create roles. */
+  createsRoles(role: RoleFact): boolean {
+    return this.isSuperuser(role) || this.#creators(role).length > 0
+  }
+
+  /** Whether `role` is a superuser, by itself or by switching. */
+  isSuperuser(role: RoleFact): boolean {
+    return this.acting(role).some((r) => r.superuser)
+  }
+
+  /** Those of `roles` that `role` cannot take on; for a superuser nothing is left to gain. */
+  #notYet(role: RoleFact, roles: readonly RoleFact[]): RoleFact[] {
+    if (this.isSuperuser(role)) return []
+    const have = new Set(this.acting(role).map((r) => r.oid))
+    return roles.filter((r) => !have.has(r.oid))
+  }
+
+  /** The roles over which one of `holders` has the ADMIN option. */
+  #administered(holders: Reached): RoleFact[] {
     const found = new Set<RoleFact>()
     for (const m of this.facts.memberships) {
-      if (!m.admin || have.has(m.role) || !holders.has(m.member)) continue
+      if (!m.admin || !holders.has(m.member)) continue
       const other = this.facts.roles.get(m.role)
       if (other !== undefined && !other.superuser) found.add(other)
     }
@@ -549,8 +582,11 @@ function granted(acl: Acl, privilege: string, to: Reached): boolean {
 export const rank = (kind: StandoutKind): number => DB_ACCESS_STANDOUTS.indexOf(kind)
 
 /** A table whose row level security is on (with or without a policy). */
-export const hasPolicies = (r: RelationFact): boolean =>
-  r.rowSecurity && (r.kind === 'table' || r.kind === 'partitioned_table')
+export const hasPolicies = (r: RelationFact): boolean => r.rowSecurity && isTable(r)
+
+/** The kinds that can have row level security. */
+export const isTable = (r: RelationFact): boolean =>
+  r.kind === 'table' || r.kind === 'partitioned_table'
 
 /** Whether one of `wanted` is held on the relation or on a column of it. */
 export const holdsOne = (reach: Held, wanted: readonly RelationPrivilege[]): boolean =>

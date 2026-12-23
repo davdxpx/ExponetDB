@@ -52,11 +52,12 @@ export class Bounded<T> {
   readonly #items: T[] = []
   readonly #most: number
   #total = 0
-  #room = LIST_CHARACTERS
+  #room: number
   #open = true
 
-  constructor(most: number) {
+  constructor(most: number, room = LIST_CHARACTERS) {
     this.#most = most
+    this.#room = room
   }
 
   /** Counts one more; whether it is still worth working out. */

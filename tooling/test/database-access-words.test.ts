@@ -8,20 +8,24 @@ import { describe, expect, it } from 'vitest'
  */
 const source = (path: string): string =>
   readFileSync(new URL(`../../apps/${path}`, import.meta.url), 'utf8')
-const cli = source('cli/src/commands/database-access.ts')
+const words = source('cli/src/commands/database-access-words.ts')
+const comparison = source('cli/src/commands/database-access-compare.ts')
+const cli = `${source('cli/src/commands/database-access.ts')}\n${words}`
 
 /** The messages of the page, which start with a capital letter; the command writes them in lines. */
 const messages = Object.fromEntries(
-  [
-    ...source('web/src/lib/i18n/messages/database-access.ts').matchAll(
-      /'(dbAccess\.[\w.]+)':\s*'([^'\n]+)'/g,
-    ),
-  ].map((m) => [m[1] ?? '', `${(m[2] ?? '').charAt(0).toLowerCase()}${(m[2] ?? '').slice(1)}`]),
+  ['database-access', 'access-comparison']
+    .flatMap((file) => [
+      ...source(`web/src/lib/i18n/messages/${file}.ts`).matchAll(
+        /'((?:dbAccess|accessCompare)\.[\w.]+)':\s*'([^'\n]+)'/g,
+      ),
+    ])
+    .map((m) => [m[1] ?? '', `${(m[2] ?? '').charAt(0).toLowerCase()}${(m[2] ?? '').slice(1)}`]),
 )
 
 /** The entries of `const <name> … = { … }` in the source of the command. */
-function table(name: string): Record<string, string> {
-  const body = new RegExp(`const ${name}\\b[^=]*= \\{\\n(.*?)\\n\\}`, 's').exec(cli)?.[1] ?? ''
+function table(name: string, from = cli): Record<string, string> {
+  const body = new RegExp(`const ${name}\\b[^=]*= \\{\\n(.*?)\\n\\}`, 's').exec(from)?.[1] ?? ''
   return Object.fromEntries(
     [...body.matchAll(/(\w+):\s*'([^'\n]+)'/g)].map((m) => [m[1] ?? '', m[2] ?? '']),
   )
@@ -42,6 +46,7 @@ const PAGE_ONLY = new Set([
   'after',
   'through',
   'noLogin',
+  'own',
   'oneStep',
 ])
 const shared = (all: Record<string, string>) =>
@@ -82,5 +87,27 @@ describe('the words of the page "Database access" are those of the command', () 
   ])('%s is a sentence of the command', (key) => {
     expect(messages[key]).toBeDefined()
     expect(cli.toLowerCase()).toContain(messages[key]?.toLowerCase())
+  })
+
+  it.each([
+    ['PAST', 'accessCompare.past.', 4],
+    ['POLICY_DIFFERENCE', 'accessCompare.policy.', 4],
+    ['COMPARISON_LIMIT', 'accessCompare.limits.', 5],
+  ])('says the same about two databases: %s', (name, prefix, entries) => {
+    const command = table(name, comparison)
+    expect(Object.keys(command)).toHaveLength(entries)
+    expect(
+      Object.fromEntries(
+        Object.entries(page(prefix)).map(([key, text]) => [key, text.toLowerCase()]),
+      ),
+    ).toEqual(
+      Object.fromEntries(Object.entries(command).map(([key, text]) => [key, text.toLowerCase()])),
+    )
+  })
+
+  it('names the parts of a table that differ the same way', () => {
+    const command = table('RELATION_DIFFERENCE', comparison)
+    expect(Object.keys(command)).toHaveLength(7)
+    expect(page('accessCompare.relations.')).toMatchObject(command)
   })
 })

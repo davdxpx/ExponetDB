@@ -58,7 +58,7 @@ export const shownRelation = (r: RelationName): string =>
   /[."]/.test(r.schema + r.name) ? quotedRelation(r.schema, r.name) : `${r.schema}.${r.name}`
 
 /** Two names of 63 characters with every quote doubled fit: what tells two tables apart is never cut. */
-const WHOLE_NAME = 300
+export const WHOLE_NAME = 300
 
 /** One table or view, whatever its names hold: for React keys. */
 export const relationKey = (r: RelationName): string => quotedRelation(r.schema, r.name)
@@ -88,12 +88,16 @@ const LISTED_STEP = 100
  */
 export function Listed({
   as = 'words',
+  first = LISTED,
   children,
 }: {
-  readonly as?: 'words' | 'lines'
+  /** `blocks`: parts that bring their own room, such as paragraphs. */
+  readonly as?: 'words' | 'lines' | 'blocks'
+  /** How many are drawn at first. */
+  readonly first?: number
   readonly children: readonly ReactNode[]
 }): ReactNode {
-  const [limit, setLimit] = useState(LISTED)
+  const [limit, setLimit] = useState(first)
   // A button for one or two names would take more room than the names.
   const shown = children.length <= limit + 2 ? children.length : limit
   const left = children.length - shown
@@ -106,7 +110,7 @@ export function Listed({
           // The lists are fixed parts of one answer: they never change their order.
           // biome-ignore lint/suspicious/noArrayIndexKey: see above
           <Fragment key={index}>
-            {index === 0 ? null : ', '}
+            {index === 0 || as === 'blocks' ? null : ', '}
             {child}
           </Fragment>
         ))
@@ -172,7 +176,14 @@ export const STANDOUT_KEYS: Readonly<Record<DbAccessStandout['kind'], MessageKey
   reads_query_texts: 'dbAccess.standouts.reads_query_texts',
 }
 
-export function StandoutLine({ standout: s }: { readonly standout: DbAccessStandout }): ReactNode {
+export function StandoutLine({
+  standout: s,
+  role = (name) => <RoleLink name={name} />,
+}: {
+  readonly standout: DbAccessStandout
+  /** How a role is named: by default a link to it in this environment. */
+  readonly role?: (name: string) => ReactNode
+}): ReactNode {
   return (
     <>
       {t(STANDOUT_KEYS[s.kind])}
@@ -181,7 +192,7 @@ export function StandoutLine({ standout: s }: { readonly standout: DbAccessStand
         <>
           {', '}
           {withNodes(inside(t('dbAccess.standouts.after')), {
-            role: <RoleLink name={s.bySwitchingTo} />,
+            role: role(s.bySwitchingTo),
           })}
         </>
       )}
@@ -324,7 +335,7 @@ function WhichRows({ reach }: { readonly reach: DbAccessReach }): ReactNode {
   }
 }
 
-const LIMIT_KEYS: Readonly<Record<DbAccessLimit, MessageKey>> = {
+export const LIMIT_KEYS: Readonly<Record<DbAccessLimit, MessageKey>> = {
   policy_text_not_judged: 'dbAccess.limits.policy_text_not_judged',
   code_not_read: 'dbAccess.limits.code_not_read',
   connection_rules_not_read: 'dbAccess.limits.connection_rules_not_read',
@@ -504,7 +515,7 @@ export const acting = (r: {
 ]
 
 /** How many of them one table or one role draws at first: each can hold twenty. */
-const ACTING = 3
+export const ACTING = 3
 
 /** The first ones of `acting`, and the button that draws the rest of them. */
 export function useActing(r: {

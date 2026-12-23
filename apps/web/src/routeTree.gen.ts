@@ -87,6 +87,7 @@ import { Route as AppTProductProjectEnvironmentLocksRouteImport } from './routes
 import { Route as AppTProductProjectEnvironmentMigrationsRouteImport } from './routes/_app/t/$product/$project/$environment/migrations'
 import { Route as AppTProductProjectEnvironmentPerformanceRouteImport } from './routes/_app/t/$product/$project/$environment/performance'
 import { Route as AppTProductProjectEnvironmentSqlRouteImport } from './routes/_app/t/$product/$project/$environment/sql'
+import { Route as AppTProductProjectEnvironmentAccessCompareRouteImport } from './routes/_app/t/$product/$project/$environment/access_/compare'
 import { Route as AppTProductProjectEnvironmentPerformanceQueryIdRouteImport } from './routes/_app/t/$product/$project/$environment/performance_.$queryId'
 import { Route as AppTProductProjectEnvironmentPerformanceActivityRouteImport } from './routes/_app/t/$product/$project/$environment/performance_.activity'
 import { Route as AppTProductProjectEnvironmentPerformanceGrowthRouteImport } from './routes/_app/t/$product/$project/$environment/performance_.growth'
@@ -517,6 +518,12 @@ const AppTProductProjectEnvironmentSqlRoute =
     path: '/sql',
     getParentRoute: () => AppTProductProjectEnvironmentRoute,
   } as any)
+const AppTProductProjectEnvironmentAccessCompareRoute =
+  AppTProductProjectEnvironmentAccessCompareRouteImport.update({
+    id: '/access_/compare',
+    path: '/access/compare',
+    getParentRoute: () => AppTProductProjectEnvironmentRoute,
+  } as any)
 const AppTProductProjectEnvironmentPerformanceQueryIdRoute =
   AppTProductProjectEnvironmentPerformanceQueryIdRouteImport.update({
     id: '/performance_/$queryId',
@@ -637,6 +644,7 @@ export interface FileRoutesByFullPath {
   '/t/$product/$project/$environment/performance': typeof AppTProductProjectEnvironmentPerformanceRoute
   '/t/$product/$project/$environment/sql': typeof AppTProductProjectEnvironmentSqlRoute
   '/t/$product/$project/$environment/': typeof AppTProductProjectEnvironmentIndexRoute
+  '/t/$product/$project/$environment/access/compare': typeof AppTProductProjectEnvironmentAccessCompareRoute
   '/t/$product/$project/$environment/performance/$queryId': typeof AppTProductProjectEnvironmentPerformanceQueryIdRoute
   '/t/$product/$project/$environment/performance/activity': typeof AppTProductProjectEnvironmentPerformanceActivityRoute
   '/t/$product/$project/$environment/performance/growth': typeof AppTProductProjectEnvironmentPerformanceGrowthRoute
@@ -720,6 +728,7 @@ export interface FileRoutesByTo {
   '/t/$product/$project/$environment/performance': typeof AppTProductProjectEnvironmentPerformanceRoute
   '/t/$product/$project/$environment/sql': typeof AppTProductProjectEnvironmentSqlRoute
   '/t/$product/$project/$environment': typeof AppTProductProjectEnvironmentIndexRoute
+  '/t/$product/$project/$environment/access/compare': typeof AppTProductProjectEnvironmentAccessCompareRoute
   '/t/$product/$project/$environment/performance/$queryId': typeof AppTProductProjectEnvironmentPerformanceQueryIdRoute
   '/t/$product/$project/$environment/performance/activity': typeof AppTProductProjectEnvironmentPerformanceActivityRoute
   '/t/$product/$project/$environment/performance/growth': typeof AppTProductProjectEnvironmentPerformanceGrowthRoute
@@ -808,6 +817,7 @@ export interface FileRoutesById {
   '/_app/t/$product/$project/$environment/performance': typeof AppTProductProjectEnvironmentPerformanceRoute
   '/_app/t/$product/$project/$environment/sql': typeof AppTProductProjectEnvironmentSqlRoute
   '/_app/t/$product/$project/$environment/': typeof AppTProductProjectEnvironmentIndexRoute
+  '/_app/t/$product/$project/$environment/access_/compare': typeof AppTProductProjectEnvironmentAccessCompareRoute
   '/_app/t/$product/$project/$environment/performance_/$queryId': typeof AppTProductProjectEnvironmentPerformanceQueryIdRoute
   '/_app/t/$product/$project/$environment/performance_/activity': typeof AppTProductProjectEnvironmentPerformanceActivityRoute
   '/_app/t/$product/$project/$environment/performance_/growth': typeof AppTProductProjectEnvironmentPerformanceGrowthRoute
@@ -895,6 +905,7 @@ export interface FileRouteTypes {
     | '/t/$product/$project/$environment/performance'
     | '/t/$product/$project/$environment/sql'
     | '/t/$product/$project/$environment/'
+    | '/t/$product/$project/$environment/access/compare'
     | '/t/$product/$project/$environment/performance/$queryId'
     | '/t/$product/$project/$environment/performance/activity'
     | '/t/$product/$project/$environment/performance/growth'
@@ -978,6 +989,7 @@ export interface FileRouteTypes {
     | '/t/$product/$project/$environment/performance'
     | '/t/$product/$project/$environment/sql'
     | '/t/$product/$project/$environment'
+    | '/t/$product/$project/$environment/access/compare'
     | '/t/$product/$project/$environment/performance/$queryId'
     | '/t/$product/$project/$environment/performance/activity'
     | '/t/$product/$project/$environment/performance/growth'
@@ -1065,6 +1077,7 @@ export interface FileRouteTypes {
     | '/_app/t/$product/$project/$environment/performance'
     | '/_app/t/$product/$project/$environment/sql'
     | '/_app/t/$product/$project/$environment/'
+    | '/_app/t/$product/$project/$environment/access_/compare'
     | '/_app/t/$product/$project/$environment/performance_/$queryId'
     | '/_app/t/$product/$project/$environment/performance_/activity'
     | '/_app/t/$product/$project/$environment/performance_/growth'
@@ -1632,6 +1645,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTProductProjectEnvironmentSqlRouteImport
       parentRoute: typeof AppTProductProjectEnvironmentRoute
     }
+    '/_app/t/$product/$project/$environment/access_/compare': {
+      id: '/_app/t/$product/$project/$environment/access_/compare'
+      path: '/access/compare'
+      fullPath: '/t/$product/$project/$environment/access/compare'
+      preLoaderRoute: typeof AppTProductProjectEnvironmentAccessCompareRouteImport
+      parentRoute: typeof AppTProductProjectEnvironmentRoute
+    }
     '/_app/t/$product/$project/$environment/performance_/$queryId': {
       id: '/_app/t/$product/$project/$environment/performance_/$queryId'
       path: '/performance/$queryId'
@@ -1720,6 +1740,7 @@ interface AppTProductProjectEnvironmentRouteChildren {
   AppTProductProjectEnvironmentPerformanceRoute: typeof AppTProductProjectEnvironmentPerformanceRoute
   AppTProductProjectEnvironmentSqlRoute: typeof AppTProductProjectEnvironmentSqlRoute
   AppTProductProjectEnvironmentIndexRoute: typeof AppTProductProjectEnvironmentIndexRoute
+  AppTProductProjectEnvironmentAccessCompareRoute: typeof AppTProductProjectEnvironmentAccessCompareRoute
   AppTProductProjectEnvironmentPerformanceQueryIdRoute: typeof AppTProductProjectEnvironmentPerformanceQueryIdRoute
   AppTProductProjectEnvironmentPerformanceActivityRoute: typeof AppTProductProjectEnvironmentPerformanceActivityRoute
   AppTProductProjectEnvironmentPerformanceGrowthRoute: typeof AppTProductProjectEnvironmentPerformanceGrowthRoute
@@ -1761,6 +1782,8 @@ const AppTProductProjectEnvironmentRouteChildren: AppTProductProjectEnvironmentR
       AppTProductProjectEnvironmentSqlRoute,
     AppTProductProjectEnvironmentIndexRoute:
       AppTProductProjectEnvironmentIndexRoute,
+    AppTProductProjectEnvironmentAccessCompareRoute:
+      AppTProductProjectEnvironmentAccessCompareRoute,
     AppTProductProjectEnvironmentPerformanceQueryIdRoute:
       AppTProductProjectEnvironmentPerformanceQueryIdRoute,
     AppTProductProjectEnvironmentPerformanceActivityRoute:

@@ -9060,6 +9060,1931 @@
         ],
         "type": "object"
       },
+      "DatabaseAccessComparison": {
+        "properties": {
+          "compared": {
+            "description": "Roles and relations that both sides have.",
+            "properties": {
+              "relations": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "roles": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "roles",
+              "relations"
+            ],
+            "type": "object"
+          },
+          "functions": {
+            "description": "SECURITY DEFINER functions that one side does not have (null: there is none of this name and these argument types that runs with the rights of its owner), or that run with the rights of another role or may be run by others, at most 200.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "arguments": {
+                      "description": "Argument types.",
+                      "maxLength": 1024,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "left": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "callers": {
+                              "description": "Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.",
+                              "properties": {
+                                "names": {
+                                  "items": {
+                                    "description": "Role.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  },
+                                  "type": "array"
+                                },
+                                "total": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "names"
+                              ],
+                              "type": "object"
+                            },
+                            "everyRole": {
+                              "type": "boolean"
+                            },
+                            "owner": {
+                              "description": "The role whose rights it runs with.",
+                              "maxLength": 63,
+                              "type": "string",
+                              "x-untrusted": true
+                            },
+                            "trigger": {
+                              "type": "boolean"
+                            },
+                            "withoutUsage": {
+                              "description": "Those of the callers without USAGE on the schema: they cannot call it by name.",
+                              "properties": {
+                                "names": {
+                                  "items": {
+                                    "description": "Role.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  },
+                                  "type": "array"
+                                },
+                                "total": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "names"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "owner",
+                            "trigger",
+                            "everyRole",
+                            "callers",
+                            "withoutUsage"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "name": {
+                      "description": "Name.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "right": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "callers": {
+                              "description": "Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.",
+                              "properties": {
+                                "names": {
+                                  "items": {
+                                    "description": "Role.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  },
+                                  "type": "array"
+                                },
+                                "total": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "names"
+                              ],
+                              "type": "object"
+                            },
+                            "everyRole": {
+                              "type": "boolean"
+                            },
+                            "owner": {
+                              "description": "The role whose rights it runs with.",
+                              "maxLength": 63,
+                              "type": "string",
+                              "x-untrusted": true
+                            },
+                            "trigger": {
+                              "type": "boolean"
+                            },
+                            "withoutUsage": {
+                              "description": "Those of the callers without USAGE on the schema: they cannot call it by name.",
+                              "properties": {
+                                "names": {
+                                  "items": {
+                                    "description": "Role.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  },
+                                  "type": "array"
+                                },
+                                "total": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "names"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "owner",
+                            "trigger",
+                            "everyRole",
+                            "callers",
+                            "withoutUsage"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "schema": {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "name",
+                    "arguments",
+                    "left",
+                    "right"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "left": {
+            "properties": {
+              "complete": {
+                "description": "false: the catalog holds more than was read, so what is shown as missing or different here can be only unread.",
+                "type": "boolean"
+              },
+              "database": {
+                "description": "Database.",
+                "maxLength": 63,
+                "type": "string",
+                "x-untrusted": true
+              },
+              "notCompared": {
+                "description": "Schemas, relations and functions found here only and in no list, because the other side does not cover their schema or was not read to the end.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "observedAt": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "pgMajor": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "schemasNotCovered": {
+                "items": {
+                  "description": "Schema.",
+                  "maxLength": 63,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "type": "array"
+              },
+              "tablesWithRowSecurity": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "targetId": {
+                "description": "tgt_ id (ULID).",
+                "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "targetId",
+              "database",
+              "pgMajor",
+              "complete",
+              "schemasNotCovered",
+              "notCompared",
+              "tablesWithRowSecurity",
+              "observedAt"
+            ],
+            "type": "object"
+          },
+          "limits": {
+            "description": "The limits of the two answers (DbAccessLimit), and those of the comparison. matched_by_name: a role, table or function with another name on the other side shows as missing there; ways_not_compared: what a role may do is compared, not through which grant or membership it got there, and for USAGE on a schema and EXECUTE on a function not whether it takes SET ROLE; text_not_compared: whether a view or a function of the same name has the same query, code and settings is not checked, the schema comparison does that; policy_texts_not_read: the condition of a policy that both sides have could not be read, for example because somebody else held a lock on a table it names or because it is very long, so whether it is the same is not known; versions_differ: the PostgreSQL versions differ, so MAINTAIN is left out where one side does not know it, and the text of a policy can differ only in how PostgreSQL writes it.",
+            "items": {
+              "enum": [
+                "policy_text_not_judged",
+                "code_not_read",
+                "connection_rules_not_read",
+                "indirect_changes_not_followed",
+                "indirect_reads_not_named",
+                "system_catalogs_not_covered",
+                "creating_not_covered",
+                "other_rights_not_covered",
+                "content_of_copies_not_known",
+                "schemas_not_covered",
+                "list_incomplete",
+                "matched_by_name",
+                "ways_not_compared",
+                "text_not_compared",
+                "policy_texts_not_read",
+                "versions_differ"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "relations": {
+            "description": "Relations whose own protection differs, at most 500.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "differs": {
+                      "items": {
+                        "enum": [
+                          "row_security",
+                          "forced",
+                          "policies",
+                          "security_invoker",
+                          "owner",
+                          "schema_owner",
+                          "kind",
+                          "parents"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "left": {
+                      "properties": {
+                        "forced": {
+                          "type": "boolean"
+                        },
+                        "kind": {
+                          "enum": [
+                            "table",
+                            "partitioned_table",
+                            "foreign_table",
+                            "view",
+                            "materialized_view"
+                          ],
+                          "type": "string"
+                        },
+                        "owner": {
+                          "description": "Owner.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "parents": {
+                          "description": "Tables it is a partition or an inheritance child of, at most 100: whoever may read one of them reads these rows too. One in a schema that the other side does not cover is left out.",
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "properties": {
+                                  "name": {
+                                    "description": "Name.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  },
+                                  "schema": {
+                                    "description": "Schema.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  }
+                                },
+                                "required": [
+                                  "schema",
+                                  "name"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "items"
+                          ],
+                          "type": "object"
+                        },
+                        "rowSecurity": {
+                          "type": "boolean"
+                        },
+                        "schemaOwner": {
+                          "description": "The owner of the schema.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "securityInvoker": {
+                          "description": "A view that reads with the rights of the role that queries it.",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "owner",
+                        "schemaOwner",
+                        "rowSecurity",
+                        "forced",
+                        "securityInvoker",
+                        "parents"
+                      ],
+                      "type": "object"
+                    },
+                    "name": {
+                      "description": "Name.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "policies": {
+                      "properties": {
+                        "changed": {
+                          "items": {
+                            "properties": {
+                              "differs": {
+                                "items": {
+                                  "enum": [
+                                    "command",
+                                    "permissive",
+                                    "roles",
+                                    "text"
+                                  ],
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "name": {
+                                "description": "Policy.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "differs"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "onlyLeft": {
+                          "items": {
+                            "description": "Policy.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        },
+                        "onlyRight": {
+                          "items": {
+                            "description": "Policy.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "onlyLeft",
+                        "onlyRight",
+                        "changed"
+                      ],
+                      "type": "object"
+                    },
+                    "right": {
+                      "properties": {
+                        "forced": {
+                          "type": "boolean"
+                        },
+                        "kind": {
+                          "enum": [
+                            "table",
+                            "partitioned_table",
+                            "foreign_table",
+                            "view",
+                            "materialized_view"
+                          ],
+                          "type": "string"
+                        },
+                        "owner": {
+                          "description": "Owner.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "parents": {
+                          "description": "Tables it is a partition or an inheritance child of, at most 100: whoever may read one of them reads these rows too. One in a schema that the other side does not cover is left out.",
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "properties": {
+                                  "name": {
+                                    "description": "Name.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  },
+                                  "schema": {
+                                    "description": "Schema.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  }
+                                },
+                                "required": [
+                                  "schema",
+                                  "name"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "items"
+                          ],
+                          "type": "object"
+                        },
+                        "rowSecurity": {
+                          "type": "boolean"
+                        },
+                        "schemaOwner": {
+                          "description": "The owner of the schema.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "securityInvoker": {
+                          "description": "A view that reads with the rights of the role that queries it.",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "owner",
+                        "schemaOwner",
+                        "rowSecurity",
+                        "forced",
+                        "securityInvoker",
+                        "parents"
+                      ],
+                      "type": "object"
+                    },
+                    "schema": {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "name",
+                    "differs",
+                    "left",
+                    "right",
+                    "policies"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "relationsOnOneSide": {
+            "description": "Relations without a counterpart, at most 200 on each side; one in a schema that the other side does not cover, or whose catalog was cut there, is left out.",
+            "properties": {
+              "left": {
+                "properties": {
+                  "items": {
+                    "items": {
+                      "properties": {
+                        "name": {
+                          "description": "Name.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "schema": {
+                          "description": "Schema.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        }
+                      },
+                      "required": [
+                        "schema",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "total": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "total",
+                  "items"
+                ],
+                "type": "object"
+              },
+              "right": {
+                "properties": {
+                  "items": {
+                    "items": {
+                      "properties": {
+                        "name": {
+                          "description": "Name.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "schema": {
+                          "description": "Schema.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        }
+                      },
+                      "required": [
+                        "schema",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "total": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "total",
+                  "items"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "left",
+              "right"
+            ],
+            "type": "object"
+          },
+          "right": {
+            "properties": {
+              "complete": {
+                "description": "false: the catalog holds more than was read, so what is shown as missing or different here can be only unread.",
+                "type": "boolean"
+              },
+              "database": {
+                "description": "Database.",
+                "maxLength": 63,
+                "type": "string",
+                "x-untrusted": true
+              },
+              "notCompared": {
+                "description": "Schemas, relations and functions found here only and in no list, because the other side does not cover their schema or was not read to the end.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "observedAt": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "pgMajor": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "schemasNotCovered": {
+                "items": {
+                  "description": "Schema.",
+                  "maxLength": 63,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "type": "array"
+              },
+              "tablesWithRowSecurity": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "targetId": {
+                "description": "tgt_ id (ULID).",
+                "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "targetId",
+              "database",
+              "pgMajor",
+              "complete",
+              "schemasNotCovered",
+              "notCompared",
+              "tablesWithRowSecurity",
+              "observedAt"
+            ],
+            "type": "object"
+          },
+          "rights": {
+            "description": "What a role may do on relations that both sides have, one entry for each kind of difference with all roles and relations that show it, so that one grant to PUBLIC is one entry; at most 500. A role that is a superuser on both sides is left out.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "left": {
+                      "$ref": "#/components/schemas/DbAccessSide"
+                    },
+                    "onlyPolicies": {
+                      "description": "The rights are the same on both sides; only the names of the policies that apply to the role differ.",
+                      "type": "boolean"
+                    },
+                    "relations": {
+                      "description": "At most 100.",
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "properties": {
+                              "name": {
+                                "description": "Name.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "schema": {
+                                "description": "Schema.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              }
+                            },
+                            "required": [
+                              "schema",
+                              "name"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "items"
+                      ],
+                      "type": "object"
+                    },
+                    "right": {
+                      "$ref": "#/components/schemas/DbAccessSide"
+                    },
+                    "roles": {
+                      "description": "Every role that differs like this, at most 100 of them.",
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "properties": {
+                              "left": {
+                                "description": "Role on the left.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "right": {
+                                "description": "Role on the right.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              }
+                            },
+                            "required": [
+                              "left",
+                              "right"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "items"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "roles",
+                    "left",
+                    "right",
+                    "onlyPolicies",
+                    "relations"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "roles": {
+            "description": "Roles that differ, whatever they hold on single tables; those that read past policies on one side first, at most 200.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "canGrant": {
+                      "description": "Roles it may make itself or another role a member of.",
+                      "properties": {
+                        "onlyLeft": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        },
+                        "onlyRight": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "onlyLeft",
+                        "onlyRight"
+                      ],
+                      "type": "object"
+                    },
+                    "canSetPasswordOf": {
+                      "properties": {
+                        "onlyLeft": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        },
+                        "onlyRight": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "onlyLeft",
+                        "onlyRight"
+                      ],
+                      "type": "object"
+                    },
+                    "canSwitchTo": {
+                      "description": "Roles it may take on. This and the lists below are empty where the role is a superuser on one side: it can do all of it, which its standouts say.",
+                      "properties": {
+                        "onlyLeft": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        },
+                        "onlyRight": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "onlyLeft",
+                        "onlyRight"
+                      ],
+                      "type": "object"
+                    },
+                    "differs": {
+                      "items": {
+                        "enum": [
+                          "past_policies",
+                          "standouts",
+                          "login",
+                          "connect",
+                          "creates_roles",
+                          "can_switch_to",
+                          "uses_rights_of",
+                          "uses_rights_after_switching",
+                          "can_grant",
+                          "can_set_password_of",
+                          "new_tables"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "left": {
+                      "properties": {
+                        "connect": {
+                          "type": "boolean"
+                        },
+                        "createsRoles": {
+                          "description": "Has CREATEROLE, or takes on a role that has it.",
+                          "type": "boolean"
+                        },
+                        "login": {
+                          "type": "boolean"
+                        },
+                        "standouts": {
+                          "items": {
+                            "$ref": "#/components/schemas/DbAccessStandout"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "login",
+                        "connect",
+                        "createsRoles",
+                        "standouts"
+                      ],
+                      "type": "object"
+                    },
+                    "newTables": {
+                      "description": "What default privileges give it on tables that a role of both sides creates from now on, in schemas of both sides, beyond what it holds on every table there; at most 100 on each side.",
+                      "properties": {
+                        "onlyLeft": {
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "properties": {
+                                  "createdBy": {
+                                    "description": "The role that creates the table.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  },
+                                  "except": {
+                                    "description": "For every schema: the names of schemas where it is not so.",
+                                    "properties": {
+                                      "names": {
+                                        "items": {
+                                          "description": "Role.",
+                                          "maxLength": 63,
+                                          "type": "string",
+                                          "x-untrusted": true
+                                        },
+                                        "type": "array"
+                                      },
+                                      "total": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "total",
+                                      "names"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "privileges": {
+                                    "description": "The privileges it gets on this side only.",
+                                    "items": {
+                                      "$ref": "#/components/schemas/RelationPrivilege"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "schema": {
+                                    "anyOf": [
+                                      {
+                                        "description": "Schema.",
+                                        "maxLength": 63,
+                                        "type": "string",
+                                        "x-untrusted": true
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "null: in every schema except those of `except`."
+                                  }
+                                },
+                                "required": [
+                                  "createdBy",
+                                  "schema",
+                                  "except",
+                                  "privileges"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "items"
+                          ],
+                          "type": "object"
+                        },
+                        "onlyRight": {
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "properties": {
+                                  "createdBy": {
+                                    "description": "The role that creates the table.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  },
+                                  "except": {
+                                    "description": "For every schema: the names of schemas where it is not so.",
+                                    "properties": {
+                                      "names": {
+                                        "items": {
+                                          "description": "Role.",
+                                          "maxLength": 63,
+                                          "type": "string",
+                                          "x-untrusted": true
+                                        },
+                                        "type": "array"
+                                      },
+                                      "total": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "total",
+                                      "names"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "privileges": {
+                                    "description": "The privileges it gets on this side only.",
+                                    "items": {
+                                      "$ref": "#/components/schemas/RelationPrivilege"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "schema": {
+                                    "anyOf": [
+                                      {
+                                        "description": "Schema.",
+                                        "maxLength": 63,
+                                        "type": "string",
+                                        "x-untrusted": true
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "null: in every schema except those of `except`."
+                                  }
+                                },
+                                "required": [
+                                  "createdBy",
+                                  "schema",
+                                  "except",
+                                  "privileges"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "items"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "onlyLeft",
+                        "onlyRight"
+                      ],
+                      "type": "object"
+                    },
+                    "pastPolicies": {
+                      "description": "Tables with row level security on both sides whose rows the role reads past the policies on one side only, at most 100.",
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "properties": {
+                              "left": {
+                                "$ref": "#/components/schemas/DbAccessPastState"
+                              },
+                              "name": {
+                                "description": "Name.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "right": {
+                                "$ref": "#/components/schemas/DbAccessPastState"
+                              },
+                              "schema": {
+                                "description": "Schema.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              }
+                            },
+                            "required": [
+                              "schema",
+                              "name",
+                              "left",
+                              "right"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "items"
+                      ],
+                      "type": "object"
+                    },
+                    "right": {
+                      "properties": {
+                        "connect": {
+                          "type": "boolean"
+                        },
+                        "createsRoles": {
+                          "description": "Has CREATEROLE, or takes on a role that has it.",
+                          "type": "boolean"
+                        },
+                        "login": {
+                          "type": "boolean"
+                        },
+                        "standouts": {
+                          "items": {
+                            "$ref": "#/components/schemas/DbAccessStandout"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "login",
+                        "connect",
+                        "createsRoles",
+                        "standouts"
+                      ],
+                      "type": "object"
+                    },
+                    "role": {
+                      "properties": {
+                        "left": {
+                          "description": "Role on the left.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "right": {
+                          "description": "Role on the right.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        }
+                      },
+                      "required": [
+                        "left",
+                        "right"
+                      ],
+                      "type": "object"
+                    },
+                    "usesRightsAfterSwitching": {
+                      "description": "Roles whose rights it can use on one side only and there only after SET ROLE to a role between them.",
+                      "properties": {
+                        "onlyLeft": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        },
+                        "onlyRight": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "onlyLeft",
+                        "onlyRight"
+                      ],
+                      "type": "object"
+                    },
+                    "usesRightsOf": {
+                      "description": "Roles whose rights it uses as itself on one side only, without SET ROLE, apart from those of canSwitchTo.",
+                      "properties": {
+                        "onlyLeft": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        },
+                        "onlyRight": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "onlyLeft",
+                        "onlyRight"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "differs",
+                    "left",
+                    "right",
+                    "pastPolicies",
+                    "canSwitchTo",
+                    "usesRightsOf",
+                    "usesRightsAfterSwitching",
+                    "canGrant",
+                    "canSetPasswordOf",
+                    "newTables"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "rolesOnOneSide": {
+            "description": "Roles without a counterpart, those that stand out first, at most 200 on each side; left out where the catalog of the other side was cut, because the counterpart can be in the rest.",
+            "properties": {
+              "left": {
+                "properties": {
+                  "items": {
+                    "items": {
+                      "$ref": "#/components/schemas/DbAccessRole"
+                    },
+                    "type": "array"
+                  },
+                  "total": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "total",
+                  "items"
+                ],
+                "type": "object"
+              },
+              "right": {
+                "properties": {
+                  "items": {
+                    "items": {
+                      "$ref": "#/components/schemas/DbAccessRole"
+                    },
+                    "type": "array"
+                  },
+                  "total": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "total",
+                  "items"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "left",
+              "right"
+            ],
+            "type": "object"
+          },
+          "same": {
+            "description": "No difference in what was compared. The limits say what was not; false when a list was cut before it was compared, when notCompared counts anything, or with policy_texts_not_read.",
+            "type": "boolean"
+          },
+          "schemas": {
+            "description": "Schemas of both sides that differ in their owner or in who holds USAGE, also those without a relation, at most 200.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "differs": {
+                      "items": {
+                        "enum": [
+                          "owner",
+                          "usage"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "left": {
+                      "properties": {
+                        "owner": {
+                          "description": "Owner.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        }
+                      },
+                      "required": [
+                        "owner"
+                      ],
+                      "type": "object"
+                    },
+                    "name": {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "right": {
+                      "properties": {
+                        "owner": {
+                          "description": "Owner.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        }
+                      },
+                      "required": [
+                        "owner"
+                      ],
+                      "type": "object"
+                    },
+                    "usage": {
+                      "description": "Roles of both sides that hold USAGE on one side only, switching included.",
+                      "properties": {
+                        "onlyLeft": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        },
+                        "onlyRight": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "onlyLeft",
+                        "onlyRight"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "differs",
+                    "left",
+                    "right",
+                    "usage"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "schemasOnOneSide": {
+            "description": "Schemas without a counterpart, at most 100 on each side, under the same rules as relationsOnOneSide. Default privileges for one of them are not compared.",
+            "properties": {
+              "left": {
+                "description": "Role names, at most 100 of them; total counts all.",
+                "properties": {
+                  "names": {
+                    "items": {
+                      "description": "Role.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "type": "array"
+                  },
+                  "total": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "total",
+                  "names"
+                ],
+                "type": "object"
+              },
+              "right": {
+                "description": "Role names, at most 100 of them; total counts all.",
+                "properties": {
+                  "names": {
+                    "items": {
+                      "description": "Role.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "type": "array"
+                  },
+                  "total": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "total",
+                  "names"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "left",
+              "right"
+            ],
+            "type": "object"
+          },
+          "source": {
+            "description": "live, sampled, cached, agent_reported or inferred.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_.:-]*$",
+            "type": "string",
+            "x-extensible-enum": [
+              "live",
+              "sampled",
+              "cached",
+              "agent_reported",
+              "inferred"
+            ]
+          },
+          "weaker": {
+            "description": "What weighs most: what one side does not protect and the other does. Zero says nothing about a table without a counterpart.",
+            "properties": {
+              "left": {
+                "properties": {
+                  "pastPolicies": {
+                    "description": "Roles of both sides that read past the policies of a table here and not there, counted over tables with row level security on both sides.",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "pastPoliciesAlone": {
+                    "description": "Roles without a counterpart that read past the policies of a table here.",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "withoutRowSecurity": {
+                    "description": "Tables of both sides with row level security off here and on there: here whoever may read one reads every row.",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "withoutRowSecurity",
+                  "pastPolicies",
+                  "pastPoliciesAlone"
+                ],
+                "type": "object"
+              },
+              "right": {
+                "properties": {
+                  "pastPolicies": {
+                    "description": "Roles of both sides that read past the policies of a table here and not there, counted over tables with row level security on both sides.",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "pastPoliciesAlone": {
+                    "description": "Roles without a counterpart that read past the policies of a table here.",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "withoutRowSecurity": {
+                    "description": "Tables of both sides with row level security off here and on there: here whoever may read one reads every row.",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "withoutRowSecurity",
+                  "pastPolicies",
+                  "pastPoliciesAlone"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "left",
+              "right"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "left",
+          "right",
+          "limits",
+          "same",
+          "compared",
+          "weaker",
+          "rolesOnOneSide",
+          "schemasOnOneSide",
+          "relationsOnOneSide",
+          "roles",
+          "schemas",
+          "rights",
+          "relations",
+          "functions",
+          "source"
+        ],
+        "type": "object"
+      },
+      "DatabaseAccessComparisonRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "left": {
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "anyOf": [
+                  {
+                    "description": "tgt_ id (ULID).",
+                    "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  {
+                    "description": "<product>/<project>/<environment>",
+                    "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "type": "object"
+          },
+          "right": {
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "anyOf": [
+                  {
+                    "description": "tgt_ id (ULID).",
+                    "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  {
+                    "description": "<product>/<project>/<environment>",
+                    "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "type": "object"
+          },
+          "rolePairs": {
+            "description": "Roles that belong together although their names differ, for example app_staging and app_production. Each role stands in one pair at most; every other role belongs to the one of the same name.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "left": {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "right": {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "left",
+                "right"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
+        },
+        "required": [
+          "left",
+          "right"
+        ],
+        "type": "object"
+      },
       "DatabaseRegisterRequest": {
         "additionalProperties": false,
         "properties": {
@@ -9229,6 +11154,87 @@
         ],
         "type": "object"
       },
+      "DbAccessHeld": {
+        "properties": {
+          "columnPrivileges": {
+            "description": "Held on some columns only.",
+            "items": {
+              "properties": {
+                "names": {
+                  "items": {
+                    "description": "Column.",
+                    "maxLength": 63,
+                    "type": "string",
+                    "x-untrusted": true
+                  },
+                  "type": "array"
+                },
+                "privilege": {
+                  "$ref": "#/components/schemas/RelationPrivilege"
+                }
+              },
+              "required": [
+                "privilege",
+                "names"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "owner": {
+            "type": "boolean"
+          },
+          "privileges": {
+            "items": {
+              "$ref": "#/components/schemas/RelationPrivilege"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "properties": {
+              "noRows": {
+                "description": "Commands held for which no permissive policy applies.",
+                "items": {
+                  "enum": [
+                    "SELECT",
+                    "INSERT",
+                    "UPDATE",
+                    "DELETE"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "state": {
+                "description": "not_applicable: not a table; off: row level security is not enabled, so a privilege covers every row; bypassed: it is enabled and does not hold this role; policies: the policies below decide.",
+                "enum": [
+                  "not_applicable",
+                  "off",
+                  "bypassed",
+                  "policies"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "noRows"
+            ],
+            "type": "object"
+          },
+          "schemaUsage": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "schemaUsage",
+          "owner",
+          "privileges",
+          "columnPrivileges",
+          "rows"
+        ],
+        "type": "object"
+      },
       "DbAccessLimit": {
         "description": "policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a change through a view, a parent table, a partition or a table that shares a child, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table, and its row policies may not apply; indirect_reads_not_named: a read of a table through a view, a copy, a parent table or a partition counts for the relation that is named, and the table behind it is named only when it has row level security and none of its policies applies: ask about the table to see every way to it; system_catalogs_not_covered: grants on the tables of PostgreSQL itself (pg_catalog, information_schema) are not part of the answer; creating_not_covered: whether a role may create schemas, tables or databases is not part of the answer; other_rights_not_covered: rights on functions that run with the rights of the caller (those of PostgreSQL itself included), on sequences, large objects, types, foreign servers and server settings, default privileges on anything but tables, whether a role may pass a right on (GRANT OPTION), and what is set on the role itself (ALTER ROLE) are not part of the answer; content_of_copies_not_known: which rows a materialized view still holds, also of tables its query no longer names, is not known; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.",
         "enum": [
@@ -9243,6 +11249,16 @@
           "content_of_copies_not_known",
           "schemas_not_covered",
           "list_incomplete"
+        ],
+        "type": "string"
+      },
+      "DbAccessPastState": {
+        "description": "What the policies of a table are to a role that reads. directly: it reads the table and no policy holds it; elsewhere: a view, a copy, a parent table, a partition or a table that shares a child shows it rows that no policy of the table holds back; held_by_policies: it reads the table, and the policies decide; not_read: it does not read it.",
+        "enum": [
+          "directly",
+          "elsewhere",
+          "held_by_policies",
+          "not_read"
         ],
         "type": "string"
       },
@@ -9449,11 +11465,16 @@
               "$ref": "#/components/schemas/DbAccessStandout"
             },
             "type": "array"
+          },
+          "usedByExponetdb": {
+            "description": "ExponetDB itself logs in with this role: it holds an active credential for it on this cluster. false says only that it does not; another installation may.",
+            "type": "boolean"
           }
         },
         "required": [
           "name",
           "login",
+          "usedByExponetdb",
           "connect",
           "standouts",
           "canSwitchTo",
@@ -9544,6 +11565,66 @@
           "because",
           "commands",
           "notHeldBack"
+        ],
+        "type": "object"
+      },
+      "DbAccessSide": {
+        "properties": {
+          "asItself": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DbAccessHeld"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: nothing as itself."
+          },
+          "bySwitching": {
+            "description": "What it may do in addition after SET ROLE; at most 20 roles, all of them are compared.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "held": {
+                      "$ref": "#/components/schemas/DbAccessHeld"
+                    },
+                    "role": {
+                      "description": "The role taken on.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "held"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "usableByName": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "usableByName",
+          "asItself",
+          "bySwitching"
         ],
         "type": "object"
       },
@@ -34862,6 +36943,113 @@
   "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
   "openapi": "3.1.1",
   "paths": {
+    "/access-comparisons": {
+      "post": {
+        "operationId": "createDatabaseAccessComparison",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabaseAccessComparisonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseAccessComparison"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED, TARGET_NOT_IN_GRANT, TIER_NOT_PERMITTED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND, TARGET_NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CLUSTER_IDENTITY_MISMATCH, TARGET_IDENTITY_MISMATCH, TARGET_OBSERVED_ONLY."
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CATALOG_TOO_LARGE."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED, SAMPLE_STALE, TARGET_CREDENTIAL_INVALID, TARGET_TLS_FAILED, TARGET_UNAVAILABLE."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "diagnostics.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Compare who may do what in two databases (read-only, nothing is stored): roles, rights, row security and policies that differ. Needs diagnostics.read and schema.read on both.",
+        "tags": [
+          "access-comparisons"
+        ],
+        "x-exponetdb-action": "database_access.get",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CATALOG_TOO_LARGE",
+          "CLUSTER_IDENTITY_MISMATCH",
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "SAMPLE_STALE",
+          "TARGET_CREDENTIAL_INVALID",
+          "TARGET_IDENTITY_MISMATCH",
+          "TARGET_NOT_FOUND",
+          "TARGET_NOT_IN_GRANT",
+          "TARGET_OBSERVED_ONLY",
+          "TARGET_TLS_FAILED",
+          "TARGET_UNAVAILABLE",
+          "TIER_NOT_PERMITTED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M"
+      }
+    },
     "/access-review": {
       "get": {
         "operationId": "listAccessReview",

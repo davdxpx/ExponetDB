@@ -3,7 +3,19 @@ import { arg, showCommand } from '../cli/reads.ts'
 import type { CommandSpec } from '../cli/types.ts'
 import { ago, dash } from '../output/format.ts'
 import type { Block } from '../output/model.ts'
-import { cleanLine } from '../output/text.ts'
+import { compareAccess } from './database-access-compare.ts'
+import {
+  facts,
+  LIMIT,
+  OWN,
+  relation,
+  SCOPES,
+  STANDOUT,
+  shown,
+  some,
+  standout,
+  text,
+} from './database-access-words.ts'
 
 /**
  * Who may do what in a target's database
@@ -15,65 +27,11 @@ type Database = Operations['getDatabaseAccess']['response']
 type OneRole = Operations['getRoleAccess']['response']
 type Relation = Operations['getRelationAccess']['response']
 type Role = Database['roles'][number]
-type Standout = Role['standouts'][number]
 type Reaches = Pick<Relation['roles']['items'][number], 'usableByName' | 'asItself' | 'bySwitching'>
 type Reach = NonNullable<Reaches['asItself']>
 type Way = Reach['ways'][number]
 
-const SCOPES = ['diagnostics.read', 'schema.read']
 const TARGET = { name: 'target', description: 'A target id or path.', required: true } as const
-
-const STANDOUT: Readonly<Record<Standout['kind'], string>> = {
-  superuser: 'superuser, no check applies',
-  runs_server_programs: 'runs programs on the server',
-  writes_server_files: 'writes files on the server',
-  reads_server_files: 'reads files on the server',
-  replication: 'can copy the whole cluster',
-  bypass_rls: 'ignores every row policy',
-  owns_tables_with_policies: 'owns tables whose policies do not hold the owner',
-  writes_all_data: 'may write every table, unless a row policy holds it back',
-  reads_all_data: 'may read every table, unless a row policy holds it back',
-  reads_query_texts: 'sees the statements of every role',
-}
-
-const LIMIT: Readonly<Record<Database['limits'][number], string>> = {
-  policy_text_not_judged: 'whether a policy lets through the right rows',
-  code_not_read: 'what functions, triggers and rules do with the rights of their owner',
-  connection_rules_not_read: 'whether the server lets a role connect (pg_hba.conf)',
-  indirect_changes_not_followed:
-    'changes through a view, a parent, a partition, a table that shares a child or a foreign key, which the policies of the table may not hold, or by dropping it as owner of its schema or database',
-  indirect_reads_not_named:
-    'which tables a view, a copy, a parent or a partition shows, unless it leads past their policies; ask about the table',
-  system_catalogs_not_covered: 'grants on the tables of PostgreSQL itself (pg_catalog)',
-  creating_not_covered: 'whether a role may create schemas, tables or databases',
-  other_rights_not_covered:
-    'rights on functions that run with the rights of the caller, on sequences, large objects, types, foreign servers and server settings; default privileges on anything but tables; whether a right may be passed on (GRANT OPTION); what is set on the role itself',
-  content_of_copies_not_known:
-    'which rows a materialized view still holds, also of tables its query no longer names',
-  schemas_not_covered: 'anything in the schemas outside the managed ones',
-  list_incomplete: 'the rest of a catalog too large to read: a role or a way can be missing',
-}
-
-/** Names are catalog text: a line break in one must not look like a line of the answer. */
-const text = (lines: readonly string[]): Block => ({ kind: 'text', lines: lines.map(cleanLine) })
-
-const facts = (rows: readonly (readonly [string, string])[]): Block => ({
-  kind: 'fields',
-  rows: rows.map(([label, value]) => [label, cleanLine(value)]),
-})
-
-const standout = (s: Standout): string =>
-  [
-    s.tables === null ? STANDOUT[s.kind] : `${STANDOUT[s.kind]} (${s.tables})`,
-    ...(s.bySwitchingTo === null ? [] : [`after SET ROLE ${s.bySwitchingTo}`]),
-    ...(s.through.length === 0 ? [] : [`through ${s.through.join(', ')}`]),
-  ].join(', ')
-
-/** Quoted when a dot or a quote in a name would make two tables look alike. */
-const relation = ({ schema, name }: { readonly schema: string; readonly name: string }): string =>
-  /[."]/.test(schema + name)
-    ? [schema, name].map((part) => `"${part.replaceAll('"', '""')}"`).join('.')
-    : `${schema}.${name}`
 
 const held = (reach: Reach): string =>
   [
@@ -199,7 +157,10 @@ const moreSwitches = (who: string, { bySwitching: s }: Reaches): string[] =>
     : []
 
 const standingOut = (roles: readonly Role[]): Block => {
-  const lines = roles.flatMap((r) => r.standouts.map((s) => `- ${r.name}: ${standout(s)}`))
+  // The person's own roles first: those of ExponetDB are there in every database it manages.
+  const ordered = [...roles].sort((a, b) => Number(a.usedByExponetdb) - Number(b.usedByExponetdb))
+  const named = (r: Role) => (r.usedByExponetdb ? `${r.name} (${OWN})` : r.name)
+  const lines = ordered.flatMap((r) => r.standouts.map((s) => `- ${named(r)}: ${standout(s)}`))
   const near = roles.flatMap((r) =>
     r.oneStepFromStandingOut.total === 0 ? [] : [`- ${r.name}: ${some(r.oneStepFromStandingOut)}`],
   )
@@ -213,16 +174,6 @@ const standingOut = (roles: readonly Role[]): Block => {
   ])
 }
 
-const some = (list: { readonly total: number; readonly names: readonly string[] }): string =>
-  list.total === 0
-    ? '-'
-    : list.total > list.names.length
-      ? `${list.names.join(', ')} and ${list.total - list.names.length} more`
-      : list.names.join(', ')
-
-const shown = (what: string, total: number, items: number): Block[] =>
-  total > items ? [text([`Showing ${items} of ${total} ${what}.`])] : []
-
 const notKnown = (a: Pick<Database, 'limits' | 'schemasNotCovered'>): Block =>
   text([
     'Not known from here:',
@@ -233,8 +184,8 @@ const notKnown = (a: Pick<Database, 'limits' | 'schemasNotCovered'>): Block =>
     ),
   ])
 
-const roleFacts = (r: Role): [string, string][] => [
-  ['Logs in', r.login ? 'yes' : 'no'],
+const roleFacts = (r: Role): [string, string | null][] => [
+  ['Logs in', r.login ? (r.usedByExponetdb ? `yes, ${OWN}` : 'yes') : 'no'],
   ['May connect', r.connect ? 'yes' : 'no'],
   ['Can take on', some(r.canSwitchTo)],
   ['Can grant itself', some(r.canGrantItself)],
@@ -327,6 +278,7 @@ function relatives(title: string, what: string, list: Relation['parents']): Bloc
 }
 
 export const databaseAccessCommands: readonly CommandSpec[] = [
+  compareAccess,
   showCommand({
     path: ['schema', 'access'],
     summary: 'Who may do what in a target’s database: every role, the ones that stand out first.',

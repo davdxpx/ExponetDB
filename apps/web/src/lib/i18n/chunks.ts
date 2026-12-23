@@ -22,6 +22,7 @@ export const CHUNK_NAMES = [
   'performance',
   'backups',
   'database-access',
+  'access-comparison',
 ] as const
 export type ChunkName = (typeof CHUNK_NAMES)[number]
 
@@ -91,6 +92,8 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
   backups: ['targetBackups', 'repositoryLifecycle'],
   // Who may do what in a database: its own page only.
   'database-access': ['databaseAccess'],
+  // The same of two environments side by side: the page below it.
+  'access-comparison': ['accessComparison'],
 }
 
 type ChunkModule = { readonly messages: Readonly<Record<string, string>> }
@@ -108,6 +111,7 @@ export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule
   performance: () => import('./chunks/catalog-performance.ts'),
   backups: () => import('./chunks/catalog-backups.ts'),
   'database-access': () => import('./chunks/catalog-database-access.ts'),
+  'access-comparison': () => import('./chunks/catalog-access-comparison.ts'),
 }
 
 /** The pages that work without a session: no shell, only the sign-in and enrollment words. */
@@ -170,7 +174,9 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   }
   if (PERFORMANCE.test(path)) chunks.add('performance')
   if (BACKUPS.test(path)) chunks.add('backups')
-  if (/^\/t\/[^/]+\/[^/]+\/[^/]+\/access$/.test(path)) chunks.add('database-access')
+  const access = /^\/t\/[^/]+\/[^/]+\/[^/]+\/access(\/compare)?$/.exec(path)
+  if (access !== null) chunks.add('database-access')
+  if (access?.[1] !== undefined) chunks.add('access-comparison')
   return [...chunks]
 }
 

@@ -87,9 +87,14 @@ export interface RelationFact {
 }
 
 export interface PolicyFact {
+  readonly oid: string
   readonly name: string
   readonly command: 'all' | 'select' | 'insert' | 'update' | 'delete'
   readonly permissive: boolean
+  /** How long its two expressions are as PostgreSQL stores them. */
+  readonly textLength: number
+  /** A digest of its two expressions; `null` until a comparison reads it (`policy-texts.ts`). */
+  readonly textDigest: string | null
   readonly roles: readonly string[]
 }
 
@@ -97,7 +102,10 @@ export interface FunctionFact {
   readonly schemaOid: string
   readonly schema: string
   readonly name: string
+  /** The types of its arguments, cut when they are long. */
   readonly args: string
+  /** A digest of all of them; a name of an argument does not tell two functions apart. */
+  readonly signature: string
   /** Cannot be called, only attached to a table. */
   readonly trigger: boolean
   readonly owner: string
@@ -192,8 +200,10 @@ const COLUMN_GRANTS = sql`SELECT a.attrelid::text AS rel, a.attname::text AS nam
    AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND c.relnamespace = ANY($1::oid[])
  ORDER BY a.attrelid, a.attnum LIMIT $2`
 
-const POLICIES = sql`SELECT p.polrelid::text AS rel, p.polname::text AS name, p.polcmd::text AS cmd,
+const POLICIES = sql`SELECT p.oid::text AS oid, p.polrelid::text AS rel, p.polname::text AS name, p.polcmd::text AS cmd,
        p.polpermissive AS permissive, p.named > $2::bigint AS too_many,
+       COALESCE(pg_catalog.length(p.polqual::text), 0)
+         + COALESCE(pg_catalog.length(p.polwithcheck::text), 0) AS length,
        CASE WHEN p.named <= $2::bigint THEN pg_catalog.array_to_json(p.polroles::text[]) END AS roles
   FROM (SELECT o.*, pg_catalog.sum(pg_catalog.cardinality(o.polroles))
                       OVER (ORDER BY o.polrelid, o.polname COLLATE "C") AS named
@@ -219,10 +229,13 @@ const PARENTS = sql`SELECT i.inhrelid::text AS child, i.inhparent::text AS paren
 
 /**
  * A trigger function is part of it: a role that holds EXECUTE can attach it to a table of its own.
- * An event trigger takes a superuser. The arguments are NULL for a function dropped meanwhile.
+ * An event trigger takes a superuser.
  */
 const DEFINER_FUNCTIONS = sql`SELECT p.pronamespace::text AS schema, p.proname::text AS name,
-       pg_catalog.pg_get_function_identity_arguments(p.oid) AS args, p.proowner::text AS owner,
+       pg_catalog.left(pg_catalog.oidvectortypes(p.proargtypes), 1025) AS args,
+       pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+         pg_catalog.oidvectortypes(p.proargtypes), 'UTF8')), 'hex') AS signature,
+       p.proowner::text AS owner,
        p.prorettype = 'pg_catalog.trigger'::regtype AS trigger,
        ${aclJson(sql`COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))`)} AS acl
   FROM pg_catalog.pg_proc p
@@ -341,9 +354,12 @@ export async function readAccessFacts(
     (r): PolicyFact => {
       if (r.bool('too_many')) throw new DiagnosticsError('CATALOG_TOO_LARGE')
       return {
+        oid: r.text('oid'),
         name: r.text('name'),
         command: COMMANDS[r.text('cmd')] ?? broken(),
         permissive: r.bool('permissive'),
+        textLength: Number(r.text('length')),
+        textDigest: null,
         roles: strings(r.jsonArray('roles')),
       }
     },
@@ -427,24 +443,16 @@ export async function readAccessFacts(
     ),
     viewReads,
     parents,
-    functions: (
-      await each(functions, (r): FunctionFact[] => {
-        const args = r.textOrNull('args')
-        return args === null
-          ? []
-          : [
-              {
-                schemaOid: r.text('schema'),
-                schema: schemaName(r.text('schema')),
-                name: r.text('name'),
-                args,
-                trigger: r.bool('trigger'),
-                owner: r.text('owner'),
-                acl: aclOf(r),
-              },
-            ]
-      })
-    ).flat(),
+    functions: await each(functions, (r) => ({
+      schemaOid: r.text('schema'),
+      schema: schemaName(r.text('schema')),
+      name: r.text('name'),
+      args: r.text('args'),
+      signature: r.text('signature'),
+      trigger: r.bool('trigger'),
+      owner: r.text('owner'),
+      acl: aclOf(r),
+    })),
     defaults: await each(defaults, (r) => {
       const schema = r.textOrNull('schema')
       return {
