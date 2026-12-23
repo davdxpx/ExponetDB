@@ -11,7 +11,7 @@ import {
 } from '@exponetdb/contracts'
 import type { Queryable, Row } from '@exponetdb/control-store'
 import { type IdentityId, isId } from '@exponetdb/kernel'
-import { readPolicySettings } from '@exponetdb/operations'
+import { readRecordedSettings } from '@exponetdb/operations'
 import { type Rule, type RuleRegistry, resolveParams, type SettingRow } from '@exponetdb/policy'
 import { bindingScope, type Grant, liveBinding, loadGrants } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
@@ -236,18 +236,11 @@ export async function policySettingsView(
   ruleIds: readonly string[],
   caller?: { readonly identityId: IdentityId | null },
 ): Promise<PolicySettingsView> {
-  const settings = await readPolicySettings(q, {})
+  const settings = await readRecordedSettings(q)
   const approvals =
     caller === undefined
       ? undefined
       : await approvalRules(q, registry, ruleIds, settings, caller.identityId)
-  const { rows } = await q.query(
-    'auth.policy_settings.rows',
-    `SELECT rule_id, revision, operation_id,
-            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
-       FROM policy.rule_settings WHERE scope_kind = 'installation'`,
-  )
-  const meta = new Map(rows.map((r) => [`${r.text('rule_id')}#${r.int('revision')}`, r] as const))
   return {
     rules: ruleIds.flatMap((id) => {
       const rule = registry.get(id)
@@ -264,18 +257,14 @@ export async function policySettingsView(
           defaults: rule.defaults,
           settings: settings
             .filter((s) => s.ruleId === rule.id)
-            .map((s) => {
-              const row = meta.get(`${s.ruleId}#${s.revision}`)
-              const operationId = row?.textOrNull('operation_id') ?? null
-              return {
-                scopeKind: s.scopeKind,
-                scopeId: s.scopeId,
-                revision: s.revision,
-                params: s.params,
-                createdAt: row?.text('created_at') ?? '',
-                operationId: isId('op', operationId) ? operationId : null,
-              }
-            }),
+            .map((s) => ({
+              scopeKind: s.scopeKind,
+              scopeId: s.scopeId,
+              revision: s.revision,
+              params: s.params,
+              createdAt: s.createdAt,
+              operationId: isId('op', s.operationId) ? s.operationId : null,
+            })),
         },
       ]
     }),
