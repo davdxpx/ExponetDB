@@ -17,7 +17,7 @@ evidence.
 |---|---|---|---|
 | **Drill** | scratch cluster on a node (temporary, localhost-only, non-default port), discarded afterwards | `standard` (scratch only, no target is touched) | human or scheduler; agents may *plan* |
 | **Clone** | a new nonprod target (for example "staging refreshed from production") | `high`; `critical` if the source is prod-tier and the destination is not masked | human |
-| **Recovery** | a new cluster directory: a checked, **stopped** copy next to the running cluster. **[PLANNED]** A placement move of the affected target onto it | `critical`, human-only, re-auth, approval | human |
+| **Recovery** | a new cluster directory: a checked, **stopped** copy next to the running cluster. **[PLANNED]** The copy takes the place of the old data ([ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md)) | `critical`, human-only, re-auth, approval | human |
 
 **[DECIDED]** There is no in-place restore over the data directory of a running,
 registered cluster in V1 (`restore.execute@1` refuses). Recovery always builds a
@@ -133,7 +133,7 @@ stateDiagram-v2
   verifying --> failed: any check fails
   restoring --> failed
   recovering --> failed
-  ready --> promoted: placement move (planned, not built)
+  ready --> promoted: switch to the copy (ADR-0047, planned)
   ready --> discarded: restore.discard
   failed --> discarded: restore.discard
   promoted --> [*]
@@ -195,10 +195,14 @@ work with broader scopes ([`../08-auth-and-security/ai-agent-safety.md` §3](../
 5. Verify (§3). Consumer-specific probes (for REOSA: the HB4 acceptance probes
    as machine checks).
 6. **[PLANNED]** Writers frozen on the consumer side (REOSA: workers and cron
-   stopped); the placement move switches the target to the new cluster, bumps the target
-   generation and stamps the identity marker.
-7. Consumers reconnect; health and migration status green; old cluster kept
-   stopped until discarded explicitly.
+   stopped); the copy takes the place of the old data. The cluster stays the
+   same one, and every target on it gets a new generation and identity marker.
+   How, and which backups are valid afterwards, is decided in
+   [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md). Until
+   it is built a person switches on the host and takes a new full backup at
+   once ([RB-08](../12-operations/backup-runbooks.md#3-rb-08-recovery-from-backup)).
+7. Consumers reconnect; health and migration status green; the old data is kept
+   until a person removes it.
 
 The same steps, minus 6 and 7, are what a drill does.
 
@@ -245,7 +249,7 @@ A drill that leaves a scratch cluster behind is not `passed` until
 |---|---|
 | Space insufficient during restore | job fails, scratch removed by `restore.discard` (automatic for drills, planned for recovery) |
 | WAL gap discovered during recovery | restore stops at the last consistent point; outcome `failed` with the reached LSN; never silently "good enough" |
-| Verification fails | outcome `failed`; for recovery the target stays on the old placement (or `suspended` if the old cluster is gone); never auto-promoted |
+| Verification fails | outcome `failed`; for recovery nothing is switched; never auto-promoted |
 | Agent or host lost mid-restore | operation `needs_attention`; scratch state is inspected by `restore.prepare` on re-plan |
 | Engine cannot read the backup (version) | caught at planning by `engineCanRead` |
 

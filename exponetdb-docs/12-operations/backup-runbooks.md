@@ -123,8 +123,8 @@ gone.
 
 **[DECIDED]** The recovery path is the one of
 [`restore.md` §5](../09-backups-and-restore/restore.md#5-recovery-runbook-production):
-always into a **new cluster**, never in place; the old cluster stays
-(stopped) until a person discards it. A recovery restore is planned and
+always into a **new directory**, never in place; the running cluster and its
+data stay as they are until a person changes them. A recovery restore is planned and
 applied by a person only (`restore.human-only`), needs a human approval and
 a fresh re-authentication on every tier (`restore.recovery-approval`), and
 starts only from a verified backup with a continuous WAL range
@@ -189,12 +189,22 @@ without ExponetDB (§3.2) is the recovery path.
    so, a function or view stored in the copy runs when it is called. A person
    can bring lost rows back into the running database this way, without
    replacing it.
-7. Switch the applications to the copy: **[PLANNED]**, ExponetDB has no
-   operation for it (a placement move with a new target generation and
-   identity marker, and the old cluster kept from writing). Until it exists, a
-   full replacement follows the path without ExponetDB (§3.2).
-8. Discard the copy when nobody needs it any more
-   (`exponetdb restore discard`), after the incident review.
+7. Switch, only when single tables are not enough: it takes **every** database
+   of the cluster back. **[PLANNED]** ExponetDB has no operation for it. The
+   copy has the identifier of its source and cannot be registered beside it;
+   [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md) decides
+   how it takes the place of the old data. Until that is built, a person
+   switches on the host, with this copy or with one from the offline script
+   (§3.2):
+   - stop the old server first and make sure that it cannot start again;
+   - keep its data directory until the incident review;
+   - **take a new full backup at once**, and restore any later point only from
+     a backup taken after the switch. From an older one PostgreSQL can bring
+     back the old data or a mixture without an error, also when the restore
+     names the new timeline.
+8. Discard the copy (`exponetdb restore discard`) when nobody needs it any
+   more, after the incident review. Never discard a copy that a server runs
+   from: the command removes its directory.
 
 ### 3.2 Without ExponetDB (C-35)
 
@@ -234,11 +244,11 @@ runs this script with the Control Plane stopped and is recorded afterwards
 with `exponetdb drill record-offline` (an attestation by a person; ExponetDB
 cannot check it).
 
-**Verification.** The consumer's probes pass against the new cluster; the
-target's health is green after the switch; the migration ledger head of the
-restored database matches the Control Store mirror up to the recovery
-point (a newer mirror entry means a migration is lost with the recovery and
-must be re-planned; never re-run automatically).
+**Verification.** The consumer's probes pass against the copy; the migration
+ledger head of the restored database matches the Control Store mirror up to
+the recovery point (a newer mirror entry means a migration is lost with the recovery and
+must be re-planned; never re-run automatically). After a switch the target's
+health is green and a backup taken after it is verified.
 
 **Follow-up.** A drill from the same repository within the next cadence;
 the incident note with the data-loss window.

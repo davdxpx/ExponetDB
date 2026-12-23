@@ -45,7 +45,8 @@ type node struct {
 	name     string
 	bin, dir string
 	port     int
-	conf     string // the server's postgresql.conf
+	conf     string   // the server's postgresql.conf
+	options  []string // of the service, with a configuration outside the data directory
 	cred     *syscall.Credential
 	link     *link // how the other node reaches this one
 	member   *Member
@@ -82,13 +83,13 @@ func (n *node) start(ctx context.Context) error {
 	if n.running() {
 		return nil
 	}
-	out, err := n.run(ctx, "pg_ctl", "start", "-W", "-s", "-D", n.dir+"/data", "-l", n.dir+"/server.log")
+	out, err := n.run(ctx, "pg_ctl", "start", "-W", "-s", "-D", n.dir+"/data", "-l", n.dir+"/server.log", "-o", strings.Join(n.options, " "))
 	// A server that is just being started has not written its process id yet.
 	for i := 0; i < 50 && err != nil && !n.running() && strings.Contains(out, "is empty"); i++ {
 		if err := pause(ctx); err != nil {
 			return err
 		}
-		out, err = n.run(ctx, "pg_ctl", "start", "-W", "-s", "-D", n.dir+"/data", "-l", n.dir+"/server.log")
+		out, err = n.run(ctx, "pg_ctl", "start", "-W", "-s", "-D", n.dir+"/data", "-l", n.dir+"/server.log", "-o", strings.Join(n.options, " "))
 	}
 	if err != nil && !n.running() {
 		return fmt.Errorf("start %s: %w: %s", n.name, err, out)
@@ -119,7 +120,7 @@ func (n *node) Stop(ctx context.Context) error {
 }
 
 func (n *node) Setting(ctx context.Context, name string) (string, error) {
-	cmd := exec.CommandContext(ctx, n.bin+"/postgres", "-C", name, "-D", n.dir+"/data")
+	cmd := exec.CommandContext(ctx, n.bin+"/postgres", append([]string{"-C", name, "-D", n.dir + "/data"}, n.options...)...)
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: n.cred}
