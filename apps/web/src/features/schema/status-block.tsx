@@ -1,4 +1,6 @@
+import { ChevronRight } from '@exponetdb/icons'
 import type { Finding } from '@exponetdb/sdk/operations'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@exponetdb/ui'
 import {
   KeyValueList,
   MarkedCode,
@@ -25,9 +27,10 @@ import {
 const HEADING = 3
 
 /**
- * The top of the schema browser: the `fp1` fingerprint of the schema, what the
- * Control Plane knows about drift, and the one way to change anything: a link
- * to the SQL page in draft mode. Nothing here changes a database.
+ * The top of the schema browser, kept short so that the objects come first: what
+ * the Control Plane knows about drift, and the one way to change anything, a link
+ * to the SQL page in draft mode. The `fp1` fingerprint opens below it; what it
+ * could not cover is always said. Nothing here changes a database.
  */
 export function SchemaStatus(props: { readonly target: TargetRoute }): ReactNode {
   const Link = useLinkComponent()
@@ -40,13 +43,12 @@ export function SchemaStatus(props: { readonly target: TargetRoute }): ReactNode
   return (
     <section
       aria-labelledby="schema-status-title"
-      className="flex flex-col gap-4 rounded-md border border-default p-4"
+      className="flex flex-col gap-2 rounded-md border border-default bg-surface-100 px-4 py-3"
       data-block="schema-status"
     >
-      <h2 id="schema-status-title" className="text-lg font-medium">
+      <h2 id="schema-status-title" className="sr-only">
         {t('schema.status.title')}
       </h2>
-      <FingerprintView read={fingerprint} />
       <DriftView read={drift} />
       <p className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
         <Link href={targetHref(props.target, '/drift')} className="text-foreground underline">
@@ -57,6 +59,7 @@ export function SchemaStatus(props: { readonly target: TargetRoute }): ReactNode
         </Link>
       </p>
       <p className="text-sm text-foreground-light">{t('schema.draft.hint')}</p>
+      <FingerprintView read={fingerprint} />
     </section>
   )
 }
@@ -80,42 +83,53 @@ function FingerprintBody({ value }: { readonly value: FingerprintRead }): ReactN
   const known = readSourceOf(value.source)
   return (
     <div className="flex flex-col gap-2" data-slot="fingerprint">
-      <KeyValueList
-        items={[
-          {
-            id: 'fingerprint',
-            label: t('schema.fingerprint.label'),
-            // A fingerprint from the server is shown exactly, marked: a look-alike character is visible.
-            value: <MarkedCode text={value.fingerprint} />,
-            copyText: value.fingerprint,
-          },
-          {
-            id: 'canonicalizer',
-            label: t('schema.fingerprint.canonicalizer'),
-            value: <MarkedCode text={value.canonicalizer} />,
-          },
-          {
-            id: 'entries',
-            label: t('schema.fingerprint.entries'),
-            value: String(value.entries),
-          },
-          {
-            id: 'pg',
-            label: t('schema.fingerprint.pgMajor'),
-            value: String(value.pgMajor),
-          },
-          {
-            id: 'observed',
-            label: t('schema.fingerprint.observed'),
-            value: (
-              <span className="inline-flex flex-wrap items-center gap-2">
-                {known === undefined ? null : <SourceLabel source={known} />}
-                <ObservedTime observedAt={value.observedAt} withDate />
-              </span>
-            ),
-          },
-        ]}
-      />
+      <Collapsible>
+        <CollapsibleTrigger className="group flex items-center gap-1 rounded-sm text-sm text-foreground-light hover:text-foreground">
+          <ChevronRight
+            aria-hidden="true"
+            className="size-4 transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none"
+          />
+          {t('schema.fingerprint.show')}
+        </CollapsibleTrigger>
+        <CollapsibleContent className="flex flex-col gap-3 pt-3">
+          <KeyValueList
+            items={[
+              {
+                id: 'fingerprint',
+                label: t('schema.fingerprint.label'),
+                // A fingerprint from the server is shown exactly, marked: a look-alike character is visible.
+                value: <MarkedCode text={value.fingerprint} />,
+                copyText: value.fingerprint,
+              },
+              {
+                id: 'canonicalizer',
+                label: t('schema.fingerprint.canonicalizer'),
+                value: <MarkedCode text={value.canonicalizer} />,
+              },
+              {
+                id: 'entries',
+                label: t('schema.fingerprint.entries'),
+                value: String(value.entries),
+              },
+              {
+                id: 'pg',
+                label: t('schema.fingerprint.pgMajor'),
+                value: String(value.pgMajor),
+              },
+              {
+                id: 'observed',
+                label: t('schema.fingerprint.observed'),
+                value: (
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    {known === undefined ? null : <SourceLabel source={known} />}
+                    <ObservedTime observedAt={value.observedAt} withDate />
+                  </span>
+                ),
+              },
+            ]}
+          />
+        </CollapsibleContent>
+      </Collapsible>
       {value.complete ? null : (
         <p role="note" className="text-sm">
           {t('schema.fingerprint.incomplete')}
