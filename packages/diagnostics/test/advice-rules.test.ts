@@ -406,8 +406,8 @@ describe('the proposed index', () => {
       ],
       [
         'WITH n AS (SELECT * FROM t ORDER BY b LIMIT $1) SELECT * FROM t ORDER BY b DESC LIMIT $2',
-        // Backward is the other way round only where no nulls sort elsewhere; `b` has none.
-        ['t: b'],
+        // One index gives both orders: `b` has no nulls, so backward is the exact opposite.
+        ['t: b DESC'],
       ],
     ] as const) {
       expect(keysOf(await adviceFor(sql)), sql).toEqual(keys)
