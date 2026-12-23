@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
+import { relationSuffix } from '../../src/features/database-access/search.ts'
 import { objectHref, type SchemaSearch } from '../../src/features/schema/search.ts'
 import { parseSqlLink } from '../../src/features/sql/sql-model.ts'
 import {
@@ -390,6 +391,11 @@ describe('Open in SQL, Query this table and Draft a change', () => {
     )
     mountBrowse(link(['public', 'v'], 'view'), w)
     let panel = await detail()
+    // A view is a way to the rows of its tables: who can use it is one step away.
+    expect(within(panel).getByRole('link', { name: 'Database access' })).toHaveAttribute(
+      'href',
+      `/t/shop/platform/staging${relationSuffix({ schema: 'public', name: 'v' })}`,
+    )
     const viewHref =
       within(panel)
         .getByRole('link', { name: 'Open definition in SQL editor' })

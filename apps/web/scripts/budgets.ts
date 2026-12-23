@@ -79,6 +79,8 @@ export const BUDGETS: Budgets = {
     // The first page of a database and its history. Part of `catalog-data` until 2026-12-23, when
     // the history and the new overview took that chunk to its ceiling: 5.8 kB, plus 15 percent.
     'catalog-overview': 7_000,
+    // Who may do what in a database, its own page only: 3.3 kB on 2026-12-23.
+    'catalog-database-access': 4_000,
   },
 }
 
