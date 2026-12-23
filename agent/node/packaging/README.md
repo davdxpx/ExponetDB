@@ -74,5 +74,5 @@ The host installation and enrollment are in the runbook
 which the release carries as `doc/node-runbook.md` (installed to
 `/usr/share/doc/exponetdb-node/`, where the units' `Documentation=` points). The
 release files carry checksums, GitHub's attestation of their origin and, once the
-owner created the release keys, a signature over the manifest that is meant for
-the host itself; no program on a host checks it yet (ADR-0042).
+owner created the release keys, a signature over the manifest that the host
+itself checks before an update (ADR-0042).
