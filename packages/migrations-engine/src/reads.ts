@@ -16,6 +16,7 @@ import { ledgerDivergence } from './divergence.ts'
 import { MigrationError } from './errors.ts'
 import { projectAliases } from './execution-roles.ts'
 import { supersededImportedRows } from './legacy.ts'
+import { namesNoStatement } from './records.ts'
 import { resumeLog } from './resume.ts'
 import { fileDigest, revisionsOf, storedStream, submissionInput } from './store.ts'
 import { givenUpStarts, incompleteStarts, operationIdOrNull, readTargetState } from './target.ts'
@@ -390,7 +391,9 @@ export async function migrationDetail(deps: ReadDeps, target: TargetRecord, migr
             event: e.event,
             operationId: /^op_/.test(e.operationId) ? e.operationId : null,
             statementIndex:
-              typeof e.detail['statementIndex'] === 'number' ? e.detail['statementIndex'] : null,
+              typeof e.detail['statementIndex'] === 'number' && !namesNoStatement(e.detail['gate'])
+                ? e.detail['statementIndex']
+                : null,
             sqlstate:
               typeof e.detail['sqlstate'] === 'string' && /^[0-9A-Z]{5}$/.test(e.detail['sqlstate'])
                 ? e.detail['sqlstate']

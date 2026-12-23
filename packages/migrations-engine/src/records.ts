@@ -69,6 +69,16 @@ export interface Progress {
   readonly gate: JsonObject | null
 }
 
+/**
+ * Whether the gate that stopped a migration means that no statement failed: the check after the last
+ * one (L0, recorded one past the end), or the removal of an index before a resume runs its first.
+ * One rule for an operation's progress and for the event log of the target.
+ */
+export function namesNoStatement(gate: unknown): boolean {
+  if (typeof gate !== 'object' || gate === null) return false
+  return 'cleanup' in gate || ('layer' in gate && gate.layer === 'L0')
+}
+
 export async function writeProgress(tx: Tx, operationId: string, p: Progress): Promise<void> {
   await tx.query(
     'migrations.progress.upsert',

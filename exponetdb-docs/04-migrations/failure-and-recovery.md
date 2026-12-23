@@ -54,7 +54,11 @@ P1-2, [D-MIG-4](../14-roadmap/maturation/decisions.md)) The per-migration
 progress of the operation (`migrations[]` on the operation view, REST and
 MCP) explains a statement that failed with `MIGRATION_EXECUTION_FAILED` or
 `MIGRATION_LOCK_TIMEOUT` by **value-free facts only**, besides
-`statementIndex` (counted from 0) and `sqlstate`:
+`statementIndex` (counted from 0) and `sqlstate`. `statementIndex` is null
+in two cases where no statement failed: the check after the last one, and
+removing an index before a resume runs its first. The event list of a migration (`migration.get`)
+follows the same rule (`namesNoStatement`); the target's own log keeps the
+position, because a resume continues from it.
 
 - `condition`: PostgreSQL's condition name for the SQLSTATE (for example
   `undefined_table` for `42P01`), or of its class; on every tier, also for
