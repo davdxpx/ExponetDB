@@ -258,6 +258,13 @@ export const LINT_RULES = {
     'ADD COLUMN with a volatile default rewrites the table under ACCESS EXCLUSIVE.',
     'Add the column without a default (or a constant one), then backfill in bounded batches.',
   ),
+  unique_needs_distinct_rows: rule(
+    'unique_needs_distinct_rows',
+    'info',
+    'never',
+    'A unique index or key on a table that has rows: it fails when two of them have the same values.',
+    'Look for duplicates first: SELECT the columns, count(*) … GROUP BY the columns HAVING count(*) > 1.',
+  ),
   lock_held_across_slow_statement: rule(
     'lock_held_across_slow_statement',
     'warn',

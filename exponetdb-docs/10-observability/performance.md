@@ -198,6 +198,54 @@ statement in the Web App show one statement over time. No MCP tool.
   `queryid`); with 200 statements in every sample and 400 days of aggregates
   that took about 60 ms for one role and up to 1.6 s for 200 roles.
 
+### 2.2 Proposals for one statement
+
+**[OBSERVED]** (2026-12-23, `packages/diagnostics/src/advice/`)
+`GET /targets/{id}/query-stats/{pgQueryId}/advice` (action `query_stats.list`),
+`exponetdb diagnose query-advice` and "What could make it faster" on the
+statement's page answer with proposals or with the reason why there is none.
+No MCP tool.
+
+- **From numbers to a plan.** Each proposal carries its evidence, its price
+  (disk, writes, the application), and the way back. Where the change is one
+  SQL statement, the page opens it as a draft of the SQL page; from there it is
+  a migration like any other: lint, plan, approval, apply, verify. Nothing runs
+  by itself, and there is no path that applies a proposal directly.
+- **What it reads.** The normalized text is parsed in the Control Plane with the
+  parser of the target's major version. The statement is never sent to the
+  target, not even to `EXPLAIN`. For at most 12 tables the observer reads
+  catalog and statistics views (row and page counts, columns, indexes) with the
+  limits of §6. No row is read and no size is measured on disk.
+- **The rules.**
+
+| Rule | Proposed when | Change |
+|---|---|---|
+| `missing_index` | no valid, full btree index starts with the compared columns (equality first, then the sort of a `LIMIT` query or one range; a join column where the join arrives from a table that is narrowed) | `CREATE INDEX CONCURRENTLY` |
+| `expression_index` | the condition compares `lower(column)` or `upper(column)` | the same on the expression, behind the columns compared with one value |
+| `function_on_column` | another function or cast wraps the column | change in the application |
+| `stale_statistics` | more than 20 % of the rows changed since the last analyze | an analyze scale factor of 0.02 for the table; no SQL when autovacuum is off, the table has its own value or the value is as low already |
+| `dead_rows` | more than 20 % dead rows | the same for vacuum |
+| `pattern_search`, `large_offset`, `many_rows`, `many_calls` | `LIKE`; `OFFSET`; 5,000 rows a call; 100,000 fast calls a day | advice without SQL |
+
+- **When it stays silent.** Under a minute in seven days (`little_time`), under
+  100 pages a call (`reads_little`), a table under 1 MB (`small_table`), more
+  than a tenth of the rows returned (`reads_most_rows`), an index that fits
+  already (`index_exists`) or fits but covers only some rows (`partial_index`), a value
+  cast to another type or collation than the column's (`value_converted`).
+  Every silence is a note with its reason. Under a minute the target is not
+  asked at all.
+- **The way back goes by name.** An index name carries a hash of its table and
+  key (`orders_status_created_at_desc_3f2a91bc_idx`), so two different proposals
+  never share a name and the way back of one never drops the index of another.
+- **What it cannot know, and says.** The observer reads no column statistics, so
+  how many different values a column has is unknown; a proposal is `possible`
+  instead of `likely` when a join, another index, row security, an aggregate,
+  a condition the rules cannot read, a part of a larger statement or a `LIMIT`
+  without a fitting sort decides, and its text names the gap. Row
+  security adds conditions the text does not show (`row_security`). An
+  unqualified table name counts only when one schema has it. Whether it helped
+  shows the history of the statement (§2.1), not the proposal.
+
 ## 3. EXPLAIN
 
 `EXPLAIN` and `EXPLAIN ANALYZE` follow
