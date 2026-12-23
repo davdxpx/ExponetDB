@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   isSessionlessPath,
+  leaveForOtherPerson,
   leaveForSignIn,
   SESSIONLESS_PATHS,
 } from '../../src/lib/session/session.ts'
@@ -83,5 +84,25 @@ describe('leaving for the sign-in page', () => {
     ]) {
       expect(isSessionlessPath(pathname), pathname).toBe(false)
     }
+  })
+})
+
+describe('leaving when another person is signed in now', () => {
+  it('empties the page first, forgets only the earlier person and opens the start page', () => {
+    window.localStorage.setItem('exdb.sql.tabs.idn_a.tgt_1', 'a')
+    window.localStorage.setItem('exdb.sql.tabs.idn_b.tgt_1', 'b')
+    window.localStorage.setItem('exdb.recent.targets.idn_a', '[]')
+    window.localStorage.setItem('exdb.recent.targets.idn_b', '[]')
+    const order: string[] = []
+    leaveForOtherPerson('idn_a', {
+      location: { replace: (url) => order.push(`open ${url}`) },
+      clearPage: () => order.push('clear'),
+    })
+    expect(order).toEqual(['clear', 'open /'])
+    expect(Object.keys(window.localStorage).sort()).toEqual([
+      'exdb.recent.targets.idn_b',
+      'exdb.sql.tabs.idn_b.tgt_1',
+    ])
+    window.localStorage.clear()
   })
 })

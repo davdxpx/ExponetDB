@@ -2204,6 +2204,19 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       }),
     )
   },
+  getStatementHistory: async (app, call) => {
+    const range = field(call.query, 'range')
+    return value(
+      await app.performance.statementHistory(caller(call), target(call), {
+        queryId: String(field(call.params, 'pgQueryId')),
+        range:
+          range === '24h' || range === '7d' || range === '30d' || range === '1y'
+            ? range
+            : undefined,
+        role: optionalText(call.query, 'role'),
+      }),
+    )
+  },
   getTableStats: async (app, call) => {
     const limit = field(call.query, 'limit')
     return value(
