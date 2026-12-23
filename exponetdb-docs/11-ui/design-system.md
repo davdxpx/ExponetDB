@@ -160,7 +160,7 @@ component with a demo page and states.
 | Performance visualizations | ui-patterns (charts) | time series with explicit gaps (cause shown), stacked breakdowns, top-N tables with sparklines |
 | Migrations timeline | ui-data | per project: bundles as nodes in DAG order, columns per environment, applied/verified/drifted markers, evidence links |
 | Server/node state | ui-patterns | node card (agent version, heartbeat age, capabilities, skew), cluster card (version, role, placements) |
-| Badges and status | ui-patterns | tier chip, state badge (with source and age on hover), classification badges (destructive, rewrite, non-transactional, security) |
+| Badges and status | ui-patterns | tier chip, state badge (with source and age on hover; what works is a quiet tint, what is broken a solid mark), classification badges (destructive, rewrite, non-transactional, security) |
 | Audit and event surfaces | ui-patterns | event row (actor with client, action, subject, outcome, time), chain verification indicator, links to plan/operation/ledger |
 | Tables and data grids | ui + ui-data | simple table (ui) for small lists; data grid (ui-data) for large or interactive data |
 | Command patterns | ui-patterns | command menu with registry from route metadata and capabilities; shortcut ids; `G` + key navigation; `E` + key environment switch. **[OBSERVED]** (Wave 8, `src/command-menu/`, `src/shortcuts/`): commands carry an app path (navigated through the seam) or an action and an `enabled` flag the app computes (the menu decides no permission); the app may put its own results above the commands (`CommandMenuList` `found`), and a command matches when every typed word occurs in it; `Mod+K` opens it, `?` opens the shortcut help that lists the shortcuts active on the page; sequences start with `G` or `E` and time out after one second; a chord is `Mod` plus a letter or `Mod+Enter` (the SQL editor's run, Phase 11); letter shortcuts are ignored in text fields, in a code editor (a host marked `data-exdb-editor`, and whatever has the focus inside an open shadow root: the SQL editor's keys reach the document with its host as target; UXT-1 F-05, maturation WEB-1) and in open dialogs and can be switched off in the help dialog (WCAG 2.1.4); a binding used twice is an error at definition |
@@ -253,7 +253,16 @@ component with a demo page and states.
   UTC)"); a time that lies ahead (an expiry, a deadline, an end) as how long
   until it (`DeadlineTime`, `formatUntil`: "in 29 min (2026-12-06 20:45 UTC)"),
   never "dated in the future", which stays only for an observation stamped
-  ahead of the clock.
+  ahead of the clock. A line breaks between the
+  age and the UTC time, never inside one of them.
+- **Empty lists** **[OBSERVED]** (`features/target-ops/empty-list.tsx`): a list
+  that was read and holds nothing says what there is none of, and below it that
+  the last successful read found none; its mark is neutral, because an empty list is a fact, not
+  a good state. When filters left nothing it offers to reset them. A failed read
+  never reaches it.
+- **Distance** **[OBSERVED]**: two titled parts of a page (`PageSection`) stand 48 px
+  apart. A page whose container has a gap of its own takes that gap off the
+  section's space.
 - **Verification failures** **[DECIDED, UXT-1 round 2 N-01]**: the operation
   page counts each verification layer on its own line (schema expectations,
   the checks of `verify.sql`, engine checks), so a failed `verify.sql` check

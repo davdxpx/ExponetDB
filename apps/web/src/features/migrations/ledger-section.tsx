@@ -32,6 +32,7 @@ import { readSourceOf } from '../target/gate.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import type { Target } from '../target/queries.ts'
 import { useTargetScope } from '../target/scope.tsx'
+import { EmptyList } from '../target-ops/empty-list.tsx'
 import { operationPath } from '../target-ops/ids.ts'
 import { ledgerQuery, streamQuery } from '../target-ops/keys.ts'
 import { ReadSection } from '../target-ops/read-section.tsx'
@@ -236,7 +237,7 @@ function LedgerBody({
         />
       )}
       {status.applied.length === 0 ? (
-        <p className="m-0 text-sm text-foreground-light">{t('migrations.ledger.empty')}</p>
+        <EmptyList title={t('migrations.ledger.empty')} />
       ) : (
         <History entries={status.applied} context={context} search={search} change={change} />
       )}
@@ -709,7 +710,7 @@ function PendingBlock({
         {discarded}
       </p>
       {pending.length === 0 ? (
-        <p className="m-0 text-sm text-foreground-light">{t('migrations.pending.empty')}</p>
+        <EmptyList title={t('migrations.pending.empty')} />
       ) : (
         <>
           <Table>
