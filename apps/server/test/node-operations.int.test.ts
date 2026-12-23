@@ -1175,6 +1175,8 @@ describe('the operational metrics (VC-037)', () => {
     const left = counts.nodeCertificateNotAfter - Date.now() / 1000
     expect(left).toBeGreaterThan(86_400)
     expect(left).toBeLessThan(4 * 86_400)
+    // The fullest journal among the nodes; one whose agent does not report it counts for nothing.
+    expect(counts.nodeJournalFillRatio).toBe(0.25)
     // The worker's gauges carry the same numbers.
     const registry = new MetricsRegistry()
     operationalGauges(registry)(counts)
@@ -1182,6 +1184,7 @@ describe('the operational metrics (VC-037)', () => {
     expect(text).toContain('exdb_operations{state="queued"}')
     expect(text).toContain('exdb_node_certificate_not_after_timestamp_seconds ')
     expect(text).toContain('exdb_metrics_refreshed_timestamp_seconds ')
+    expect(text).toContain('exdb_node_journal_fill_ratio 0.25')
     expect(text).toMatch(/exdb_operation_leases_expired\{state="queued"\} [1-9]/)
     expect(text).toContain('exdb_operation_oldest_seconds{state="running"} 0')
     expect(text).toContain('exdb_backup_catalog_refresh_failed_24h ')
