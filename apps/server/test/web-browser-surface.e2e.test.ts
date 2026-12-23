@@ -47,6 +47,20 @@ const foreign: string[] = []
 const dialogs: string[] = []
 const pageErrors: string[] = []
 const cspViolations: string[] = []
+/** While set, the server's answers wait for it; the requests are recorded and handled as always. */
+let answersHeld: Promise<void> | undefined
+
+/** Holds every answer back from the page until the returned function is called. */
+function holdAnswers(): () => void {
+  let release = (): void => undefined
+  answersHeld = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return () => {
+    answersHeld = undefined
+    release()
+  }
+}
 
 async function route(ctx: BrowserContext): Promise<void> {
   await ctx.route('**/*', async (r) => {
@@ -78,10 +92,12 @@ async function route(ctx: BrowserContext): Promise<void> {
     })
     const cookies = served.headers.getSetCookie()
     if (cookies.length > 0) out['set-cookie'] = cookies.join('\n')
+    const answer = Buffer.from(await served.arrayBuffer())
+    await answersHeld
     await r.fulfill({
       status: served.status,
       headers: out,
-      body: Buffer.from(await served.arrayBuffer()),
+      body: answer,
     })
   })
 }
@@ -522,6 +538,13 @@ describe('secrets shown once: node enrollment', () => {
   })
 })
 
+/**
+ * The page asks who is signed in as soon as a poll of its own is due or an answer it still waits
+ * for arrives (opening the account menu alone reads the installation), and leaves by itself when
+ * it learns of another person. `networkidle` does not wait for either: it is reached once per
+ * document. So each test holds the answers from before the other person signs in until it has done
+ * its own step: the page may have asked by then, but it does not know yet.
+ */
 describe('an open page belongs to one person', () => {
   /** The other person signs in in another tab: the browser now holds the cookies of their session. */
   async function otherPersonSignsIn(): Promise<void> {
@@ -538,20 +561,34 @@ describe('an open page belongs to one person', () => {
     )
   }
 
+  const sentSince = (from: number): string[] =>
+    sent.slice(from).map((r) => `${r.method} ${r.url.slice(ORIGIN.length)}`)
+
   /** What the open page sent before the start page was loaded. */
   function sentByThePage(from: number): string[] {
-    const requests = sent.slice(from).map((r) => `${r.method} ${r.url.slice(ORIGIN.length)}`)
+    const requests = sentSince(from)
     const loaded = requests.indexOf('GET /')
     expect(loaded).toBeGreaterThan(-1)
     return requests.slice(0, loaded)
   }
 
+  /** The page comes back into view and has asked who is signed in; no answer reached it yet. */
+  async function comesIntoView(from: number): Promise<void> {
+    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    await expect.poll(() => sentSince(from)).toContain('GET /api/v1/me')
+  }
+
   it('that comes back into view after another person signed in opens the start page for them', async () => {
     await signIn()
-    expect(await page.textContent('#me-email')).toBe('owner@example.test')
-    await otherPersonSignsIn()
+    await expect.poll(() => page.textContent('#me-email')).toBe('owner@example.test')
+    const release = holdAnswers()
     const from = sent.length
-    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    try {
+      await otherPersonSignsIn()
+      await comesIntoView(from)
+    } finally {
+      release()
+    }
     await page.waitForURL(`${ORIGIN}/`)
     await page.locator('main').waitFor()
     // It asked who is signed in and sent nothing else.
@@ -560,17 +597,23 @@ describe('an open page belongs to one person', () => {
     await expect.poll(() => page.textContent('#me-email')).toBe('second@example.test')
   })
 
-  it('sends none of its own requests after another person signed in', async () => {
+  /** Presses "Sign out" on the first person's page once the other person is signed in. */
+  async function signOutIsNotSent(before: (from: number) => Promise<void>): Promise<void> {
     await signIn()
-    // The menu is open already, so that the press is the page's first request afterwards.
+    // The menu is open already, so that nothing but the press is left to do afterwards.
     await page.click('#account-menu')
     const signOut = page.getByRole('menuitem', { name: 'Sign out' })
     await signOut.waitFor()
-    await page.waitForLoadState('networkidle')
-    await otherPersonSignsIn()
     await page.evaluate(`localStorage.setItem('exdb.sql.tabs.${other.identityId}.tgt_1', '{}')`)
+    const release = holdAnswers()
     const from = sent.length
-    await signOut.click()
+    try {
+      await otherPersonSignsIn()
+      await before(from)
+      await signOut.click()
+    } finally {
+      release()
+    }
     await page.waitForURL(`${ORIGIN}/`)
     await expect
       .poll(() => sent.slice(from).some((r) => r.url === `${ORIGIN}/api/v1/me`))
@@ -582,6 +625,14 @@ describe('an open page belongs to one person', () => {
       await page.evaluate(`localStorage.getItem('exdb.sql.tabs.${other.identityId}.tgt_1')`),
     ).toBe('{}')
     expect((await other.browser.call('GET', '/api/v1/me')).status).toBe(200)
+  }
+
+  it('sends none of its own requests after another person signed in', async () => {
+    await signOutIsNotSent(async () => undefined)
+  })
+
+  it('sends none of its own requests either while it is asking who is signed in', async () => {
+    await signOutIsNotSent(comesIntoView)
   })
 })
 
