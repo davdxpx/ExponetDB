@@ -136,6 +136,8 @@ exit codes are in [`README.md`](./README.md).
 | [`plan export`](#plan-export) | remote | read | Write a plan as JSON (to stdout, or to a new private file with --file). |
 | [`plan apply`](#plan-apply) | remote | mutation | Apply a stored plan and wait until it is applied and verified. |
 | [`plan authorize`](#plan-authorize) | remote | mutation | Authorize the apply of several of your own active plans with one browser confirmation (at most 25 plans, 15 minutes). |
+| [`plan authorizations`](#plan-authorizations) | remote | read | Your authorization windows: the active ones and those that ended in the last day. |
+| [`plan revoke-authorization`](#plan-revoke-authorization) | remote | mutation | End one of your authorization windows now. |
 | [`plan withdraw`](#plan-withdraw) | remote | mutation | Withdraw your own active plan (it can no longer be applied). |
 | [`operation list`](#operation-list) | remote | read | List operations you may read, newest first. |
 | [`operation show`](#operation-show) | remote | read | Show an operation: state, apply and verification outcomes, steps and migrations. |
@@ -205,6 +207,18 @@ exit codes are in [`README.md`](./README.md).
 | [`access roles`](#access-roles) | remote | read | The built-in roles and their permissions. |
 | [`access bindings`](#access-bindings) | remote | read | Role bindings (who holds which role where). |
 | [`access oauth-clients`](#access-oauth-clients) | remote | read | Registered OAuth clients (names are untrusted text). |
+| [`access identity`](#access-identity) | remote | read | One person or service account: state, sign-in factors, dates. |
+| [`access review`](#access-review) | remote | read | Access review: every live role binding that reaches production, those without an end first. |
+| [`access grants`](#access-grants) | remote | read | What programs may do for a person or a service account, newest first. |
+| [`access service-accounts`](#access-service-accounts) | remote | read | Service accounts (identities for programs), newest first. |
+| [`access service-account`](#access-service-account) | remote | read | One service account with its client, machine grants and API keys. |
+| [`access api-keys`](#access-api-keys) | remote | read | API keys of service accounts, newest first (never the key itself). |
+| [`access oauth-client`](#access-oauth-client) | remote | read | One OAuth client: where it may send people, its metadata and its approval. |
+| [`policy list`](#policy-list) | remote | read | The rules for changes: what each refuses, requires or warns about, and who approves. |
+| [`policy show`](#policy-show) | remote | read | One rule: its defaults, what is in effect and which targets have their own setting. |
+| [`notification list`](#notification-list) | remote | read | Your notifications inside ExponetDB about break-glass, by default the open ones. |
+| [`notification acknowledge`](#notification-acknowledge) | remote | mutation | Acknowledge one of your notifications: its banner ends for you. |
+| [`notification channels`](#notification-channels) | remote | read | The channels outside ExponetDB that tell the owners about break-glass. |
 | [`dev up`](#dev-up) | local | local | Create or start a local lab: Control Store, staging and production targets, serve, worker and gateway. |
 | [`dev status`](#dev-status) | local | read | The lab’s roles and readiness, its image against the source, the active and the last run (exit 0 only when ready). |
 | [`dev owner`](#dev-owner) | local | local | Issue the first-owner setup link of the lab into a new private file (or open it in the browser). |
@@ -2487,6 +2501,32 @@ Runs: against the server; effect: mutation; action: `authorization_window.create
 exponetdb plan authorize pln_01… pln_01…
 ```
 
+### plan authorizations
+
+Your authorization windows: the active ones and those that ended in the last day.
+
+```text
+exponetdb plan authorizations
+```
+
+Runs: against the server; effect: read; action: `authorization_window.list`; output: `AuthorizationWindowList`.
+
+### plan revoke-authorization
+
+End one of your authorization windows now.
+
+Applying its remaining plans asks for a confirmation of your identity again. Nothing else changes: the plans stay, and what was applied stays applied.
+
+```text
+exponetdb plan revoke-authorization <window>
+```
+
+Runs: against the server; effect: mutation; action: `authorization_window.revoke`; output: `AuthorizationWindow`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `window` (required) | The authorization window id (awn_…). |
+
 ### plan withdraw
 
 Withdraw your own active plan (it can no longer be applied).
@@ -3792,6 +3832,184 @@ Aliases: `access clients`.
 | `--limit <number>` | Items to show (1 to 10000). (default 50) |
 | `--all` | Every page (at most 10000 items). |
 | `--cursor <cursor>` | Continue after a previous page. |
+
+### access identity
+
+One person or service account: state, sign-in factors, dates.
+
+```text
+exponetdb access identity <identity>
+```
+
+Runs: against the server; effect: read; action: `identity.get`; scopes: `access.read`; output: `Identity`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `identity` (required) | The identity id (idn_…). |
+
+### access review
+
+Access review: every live role binding that reaches production, those without an end first.
+
+```text
+exponetdb access review [flags]
+```
+
+Runs: against the server; effect: read; action: `access_review.list`; scopes: `access.read`; output: `AccessReview`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `--reach <production\|all>` | production (the default), or all for every live binding. |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
+
+### access grants
+
+What programs may do for a person or a service account, newest first.
+
+```text
+exponetdb access grants [flags]
+```
+
+Runs: against the server; effect: read; action: `oauth.grant.list`; scopes: `access.read`; output: `GrantList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `--identity <idn_…>` | Only this person or service account. |
+| `--state <active\|revoked\|expired>` | Only this state. |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
+
+### access service-accounts
+
+Service accounts (identities for programs), newest first.
+
+```text
+exponetdb access service-accounts [flags]
+```
+
+Runs: against the server; effect: read; action: `service_account.list`; scopes: `access.read`; output: `ServiceAccountList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
+
+### access service-account
+
+One service account with its client, machine grants and API keys.
+
+```text
+exponetdb access service-account <account>
+```
+
+Runs: against the server; effect: read; action: `service_account.get`; scopes: `access.read`; output: `ServiceAccount`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `account` (required) | The service account id (idn_…). |
+
+### access api-keys
+
+API keys of service accounts, newest first (never the key itself).
+
+```text
+exponetdb access api-keys [flags]
+```
+
+Runs: against the server; effect: read; action: `api_key.list`; scopes: `access.read`; output: `ApiKeyList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `--service-account <idn_…>` | Only keys of this service account. |
+| `--state <active\|revoked\|expired>` | Only this state. |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
+
+### access oauth-client
+
+One OAuth client: where it may send people, its metadata and its approval.
+
+```text
+exponetdb access oauth-client <client>
+```
+
+Runs: against the server; effect: read; action: `oauth.client.get`; scopes: `access.read`; output: `OAuthClient`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `client` (required) | The client id (cli_…). |
+
+### policy list
+
+The rules for changes: what each refuses, requires or warns about, and who approves.
+
+```text
+exponetdb policy list
+```
+
+Runs: against the server; effect: read; action: `policy_settings.get`; scopes: `access.read`; output: `PolicySettings`.
+
+### policy show
+
+One rule: its defaults, what is in effect and which targets have their own setting.
+
+```text
+exponetdb policy show <rule>
+```
+
+Runs: against the server; effect: read; action: `policy_settings.get`; scopes: `access.read`; output: `PolicyRule`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `rule` (required) | The rule id, e.g. data.read. |
+
+### notification list
+
+Your notifications inside ExponetDB about break-glass, by default the open ones.
+
+```text
+exponetdb notification list [flags]
+```
+
+Runs: against the server; effect: read; action: `me.notifications.list`; scopes: `policy.manage`; output: `NotificationList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `--state <unacknowledged\|all>` | unacknowledged (the default), or all. |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
+
+### notification acknowledge
+
+Acknowledge one of your notifications: its banner ends for you.
+
+For a break-glass activation of another person it also stops the escalation to every owner and admin.
+
+```text
+exponetdb notification acknowledge <notification>
+```
+
+Runs: against the server; effect: mutation; action: `me.notifications.acknowledge`; scopes: `policy.manage`; output: `Notification`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `notification` (required) | The notification id. |
+
+### notification channels
+
+The channels outside ExponetDB that tell the owners about break-glass.
+
+```text
+exponetdb notification channels
+```
+
+Runs: against the server; effect: read; action: `notify.channel.list`; scopes: `policy.manage`; output: `NotificationChannelList`.
 
 ## Local test lab
 

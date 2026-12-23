@@ -127,3 +127,16 @@ export function seconds(s: number | null | undefined): string {
   if (s < 86_400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
   return `${Math.floor(s / 86_400)}d ${Math.floor((s % 86_400) / 3600)}h`
 }
+
+/**
+ * Facts that must be read whole: `fields` rows are cut at the width of the terminal, these lines
+ * are not. A fact without a value (null) is left out.
+ */
+export function wholeFacts(rows: readonly (readonly [string, string | null])[]): Block {
+  const shown = rows.flatMap(([label, value]) => (value === null ? [] : [[label, value] as const]))
+  const width = Math.max(0, ...shown.map(([label]) => label.length))
+  return {
+    kind: 'text',
+    lines: shown.map(([label, value]) => `  ${`${label}:`.padEnd(width + 2)}${value}`),
+  }
+}

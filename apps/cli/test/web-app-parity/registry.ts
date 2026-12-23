@@ -59,13 +59,6 @@ export const WEB_APP_ONLY: Readonly<Record<string, Difference>> = {
   ),
 
   // Access.
-  getIdentity: NOT_BUILT,
-  listAccessReview: NOT_BUILT,
-  listGrants: NOT_BUILT,
-  listServiceAccounts: NOT_BUILT,
-  getServiceAccount: NOT_BUILT,
-  listApiKeys: NOT_BUILT,
-  getOAuthClient: NOT_BUILT,
   planRoleBinding: NOT_BUILT,
   planRoleBindingRemoval: NOT_BUILT,
   planIdentityEnable: NOT_BUILT,
@@ -87,15 +80,9 @@ export const WEB_APP_ONLY: Readonly<Record<string, Difference>> = {
   revokeApiKey: FRESH_PROOF,
 
   // Settings, notifications, authorizations.
-  getPolicySettings: NOT_BUILT,
   planPolicySettings: NOT_BUILT,
-  listMyNotifications: NOT_BUILT,
-  acknowledgeMyNotification: NOT_BUILT,
-  listNotificationChannels: NOT_BUILT,
   planNotificationChannel: NOT_BUILT,
   planNotificationChannelChange: NOT_BUILT,
-  listAuthorizationWindows: NOT_BUILT,
-  revokeAuthorizationWindow: NOT_BUILT,
 }
 
 /** Operations the CLI uses and the Web App does not. */
@@ -132,8 +119,8 @@ export const PAGES: Readonly<Record<string, readonly string[] | Difference>> = {
   '/backups Backups': ['backup overview'],
   '/access/people People': ['access identities'],
   '/access/roles Roles': ['access roles', 'access bindings'],
-  '/access/review Access review': NOT_BUILT,
-  '/access/service-accounts Service accounts': NOT_BUILT,
+  '/access/review Access review': ['access review'],
+  '/access/service-accounts Service accounts': ['access service-accounts', 'access api-keys'],
   '/access/oauth-clients OAuth clients': ['access oauth-clients'],
   '/access/connected-apps Connected apps': intended(
     'The server shows and ends your own consents only in the browser (`clientKinds`).',
@@ -143,8 +130,8 @@ export const PAGES: Readonly<Record<string, readonly string[] | Difference>> = {
   '/settings/products Products': ['product list'],
   '/settings/projects Projects': ['project list'],
   '/settings/environments Environments': ['environment list'],
-  '/settings/policies Policies': NOT_BUILT,
-  '/settings/notifications Notifications': NOT_BUILT,
+  '/settings/policies Policies': ['policy list'],
+  '/settings/notifications Notifications': ['notification list', 'notification channels'],
   '/settings/installation Installation': ['whoami', 'installation health'],
   '/settings/break-glass Break-glass': ['break-glass list'],
 }

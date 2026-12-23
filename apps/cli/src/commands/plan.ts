@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import type { Operation } from '@exponetdb/sdk'
+import type { AuthorizationWindow, Operation } from '@exponetdb/sdk'
 import { applyPlan, planResult } from '../cli/apply.ts'
 import { EXIT } from '../cli/exit.ts'
 import { collect, LIST_FLAGS, listingFailure, nextPage } from '../cli/lists.ts'
@@ -15,8 +15,8 @@ import {
   watchOperation,
 } from '../cli/watch.ts'
 import { createNewPrivateFile } from '../files.ts'
-import { ago, countLine, header } from '../output/format.ts'
-import { result } from '../output/model.ts'
+import { ago, countLine, header, until, wholeFacts } from '../output/format.ts'
+import { type Block, result } from '../output/model.ts'
 import { planBlocks } from '../output/views.ts'
 
 /**
@@ -25,6 +25,32 @@ import { planBlocks } from '../output/views.ts'
  * the plan's, never the current defaults. Approvals happen in the Web App
  * (ADR-0026 §6): the CLI opens the bound approval page and watches.
  */
+const WINDOWS_MAX = 50
+
+function windowBlocks(w: AuthorizationWindow, now: number): Block[] {
+  return [
+    {
+      kind: 'status',
+      word: w.state,
+      tone: w.state === 'active' ? 'ok' : 'muted',
+      text: `${w.id}, ${w.uses} of ${w.maxUses} plans applied`,
+    },
+    wholeFacts([
+      ['Ends', `${w.expiresAt} (${until(w.expiresAt, now, 'passed')})`],
+      ['Revoked', w.revokedAt],
+      ['Made in', w.client === 'web' ? 'the Web App' : 'the CLI'],
+      ['Covers', `up to class ${w.maxClass}, tiers ${w.tiers.join(', ')}`],
+      ...w.plans.map(
+        (p) =>
+          [
+            'Plan',
+            `${p.planId}, ${p.usedAt === null ? 'not applied' : `applied ${p.usedAt}`}`,
+          ] as const,
+      ),
+    ]),
+  ]
+}
+
 const operationRows = (items: readonly Operation[], now: number) =>
   items.map((o) => [
     o.id,
@@ -299,6 +325,70 @@ export const planCommands: readonly CommandSpec[] = [
         next: plans.map((p) => `exponetdb plan apply ${p.planId}`),
         blocks: [
           header(`Authorized ${window.maxUses} plans until ${window.expiresAt}`, remote.context),
+        ],
+      })
+    },
+  },
+  {
+    path: ['plan', 'authorizations'],
+    summary: 'Your authorization windows: the active ones and those that ended in the last day.',
+    group: 'plan',
+    locality: 'remote',
+    effect: 'read',
+    action: 'authorization_window.list',
+    output: 'AuthorizationWindowList',
+    async run(ctx) {
+      const remote = await ctx.remote()
+      const { items } = must(await remote.sdk.call('listAuthorizationWindows', {}))
+      const now = ctx.io.now()
+      const active = items.find((w) => w.state === 'active')
+      return result({
+        command: 'plan authorizations',
+        items,
+        blocks: [
+          header('authorization windows', remote.context),
+          ...items.flatMap((w) => windowBlocks(w, now)),
+          countLine(items.length, 'authorization window', false),
+          // The route has no pages: it sends the newest 50 and does not say that there are more.
+          ...(items.length < WINDOWS_MAX
+            ? []
+            : [
+                {
+                  kind: 'text',
+                  tone: 'warn',
+                  lines: [`Only the newest ${WINDOWS_MAX} are shown; there may be more.`],
+                } as const,
+              ]),
+        ],
+        next: active === undefined ? [] : [`exponetdb plan revoke-authorization ${active.id}`],
+      })
+    },
+  },
+  {
+    path: ['plan', 'revoke-authorization'],
+    summary: 'End one of your authorization windows now.',
+    description:
+      'Applying its remaining plans asks for a confirmation of your identity again. Nothing else changes: the plans stay, and what was applied stays applied.',
+    group: 'plan',
+    args: [{ name: 'window', description: 'The authorization window id (awn_…).', required: true }],
+    locality: 'remote',
+    effect: 'mutation',
+    action: 'authorization_window.revoke',
+    output: 'AuthorizationWindow',
+    async run(ctx, input) {
+      const remote = await ctx.remote()
+      const window = must(
+        await remote.sdk.call('revokeAuthorizationWindow', {
+          params: { windowId: String(input.args['window']) },
+          body: {},
+        }),
+      )
+      return result({
+        command: 'plan revoke-authorization',
+        data: window,
+        blocks: [
+          header('authorization window', remote.context),
+          ...windowBlocks(window, ctx.io.now()),
         ],
       })
     },
