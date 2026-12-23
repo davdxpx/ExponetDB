@@ -518,10 +518,10 @@ function LedgerTable({
         <TableHeader>
           <TableRow>
             <TableHead scope="col">{t('migrations.ledger.column.migration')}</TableHead>
-            <TableHead scope="col">{t('migrations.ledger.column.checksum')}</TableHead>
-            <TableHead scope="col">{t('migrations.ledger.column.origin')}</TableHead>
-            <TableHead scope="col">{t('migrations.ledger.column.applied')}</TableHead>
             <TableHead scope="col">{t('migrations.ledger.column.verification')}</TableHead>
+            <TableHead scope="col">{t('migrations.ledger.column.applied')}</TableHead>
+            <TableHead scope="col">{t('migrations.ledger.column.origin')}</TableHead>
+            <TableHead scope="col">{t('migrations.ledger.column.checksum')}</TableHead>
             <TableHead scope="col">
               <span className="sr-only">{t('migrations.ledger.column.sql')}</span>
             </TableHead>
@@ -553,16 +553,8 @@ function LedgerTable({
                     </div>
                   ) : null}
                 </TableCell>
-                <TableCell className="font-mono text-xs">
-                  <UntrustedName
-                    name={entry.checksum}
-                    mono
-                    maxCodePoints={40}
-                    label={t('migrations.ledger.column.checksum')}
-                  />
-                </TableCell>
                 <TableCell>
-                  <UntrustedName name={entry.origin} label={t('migrations.ledger.column.origin')} />
+                  <Verification entry={entry} />
                 </TableCell>
                 <TableCell>
                   <ObservedTime observedAt={entry.appliedAt} withDate />
@@ -575,7 +567,15 @@ function LedgerTable({
                   )}
                 </TableCell>
                 <TableCell>
-                  <Verification entry={entry} />
+                  <UntrustedName name={entry.origin} label={t('migrations.ledger.column.origin')} />
+                </TableCell>
+                <TableCell className="font-mono text-xs">
+                  <UntrustedName
+                    name={entry.checksum}
+                    mono
+                    maxCodePoints={40}
+                    label={t('migrations.ledger.column.checksum')}
+                  />
                 </TableCell>
                 <TableCell>
                   <div className="flex flex-wrap items-center justify-end gap-2">
