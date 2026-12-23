@@ -1759,7 +1759,7 @@ Runs: against the server; effect: plan; action: `node.decommission.plan`; scopes
 
 Enroll a node for a server: plan, apply, reveal the token once into a new private file.
 
-Plans node.enroll for the server, applies it (a fresh confirmation in the browser through a step-up), waits until the token exists, reveals it once and writes it to --token-file (a new 0600 file; nothing is overwritten). The token is never printed. Then follow the instructions on the host.
+Plans node.enroll for the server, applies it (a fresh confirmation in the browser through a step-up), waits until the token exists, reveals it once and writes it to --token-file (a new 0600 file; nothing is overwritten). The token is never printed. Then it shows the line to paste on the new server; the setup there asks for the token.
 
 ```text
 exponetdb node enrollment create <server> [flags]

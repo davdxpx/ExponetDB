@@ -232,6 +232,16 @@ export const infrastructureMessages = {
   'infra.enroll.commands.title': 'On the host',
   'infra.enroll.commands.body':
     'Put the token into a file of mode 0600, never onto a command line, enroll as the agent user, then remove the file.',
+  'infra.enroll.setup.title': 'Paste this line on the new server',
+  'infra.enroll.setup.body':
+    'It installs node agent {version}. It asks for the token above, lists what it will change, and goes on only when you type yes. The server needs systemd and a running PostgreSQL.',
+  'infra.enroll.setup.copy': 'Copy line',
+  'infra.enroll.setup.copied': 'Line copied',
+  'infra.enroll.setup.copyFailed': 'Could not copy the line. Select it and copy it by hand.',
+  'infra.enroll.setup.none':
+    'This ExponetDB carries no signed agent release that sets a server up with one line. Install the agent by hand first (node runbook, section 2.2).',
+  'infra.enroll.setup.unread':
+    'Could not read whether there is one line for this. Install the agent by hand first (node runbook, section 2.2), or reload the list.',
 
   // Clusters.
   'infra.clusters.title': 'Clusters',

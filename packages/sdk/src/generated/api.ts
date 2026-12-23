@@ -74,6 +74,12 @@ export type AdvisorRunRequest = {
   readonly categories?: readonly AdvisorCategory[]
 }
 
+export type AgentSetup = {
+  readonly command: string | null
+  readonly state: "available" | "no_release" | "too_old" | "unreadable"
+  readonly version: string | null
+}
+
 export type ApiKey = {
   readonly createdAt: string
   readonly createdBy: string
@@ -1447,6 +1453,7 @@ export type EnrollmentTokenStatus = {
 }
 
 export type EnrollmentTokenStatusList = {
+  readonly agentSetup?: AgentSetup
   readonly items: readonly EnrollmentTokenStatus[]
   readonly observedAt: string
   readonly source: string
