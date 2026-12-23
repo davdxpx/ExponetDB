@@ -362,6 +362,10 @@ export const PolicyRuleViewSchema = z
         operationId: OperationIdSchema.nullable(),
       }),
     ),
+    takesTargetSettings: z.boolean().optional().meta({
+      description:
+        'Whether a setting of one target can change what this rule decides. When false, a plan for such a setting is refused and an existing one has no effect.',
+    }),
   })
   .meta({ id: 'PolicyRule' })
 
@@ -396,7 +400,8 @@ export const ApprovalRulesViewSchema = z
         }),
         source: z.enum(['default', 'setting']),
         targetOverrides: z.int().min(0).meta({
-          description: 'Targets with their own setting of this rule (may require more or fewer).',
+          description:
+            'Targets with their own setting of this rule (may require more or fewer); 0 for a rule that takes none.',
         }),
       }),
     ),

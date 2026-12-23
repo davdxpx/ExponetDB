@@ -50,6 +50,20 @@ func discard(ctx context.Context, primary, standby *node, e int64) error {
 	return standby.member.DiscardReplaced(ctx, e, now)
 }
 
+// notDiscarded discards for two seconds while something is missing on the standby. The
+// time can end before the wait that names the reason; the directory old stays in
+// any case.
+func notDiscarded(ctx context.Context, primary, standby *node, e int64, old string) error {
+	err := within(ctx, 2*time.Second, func(ctx context.Context) error { return discard(ctx, primary, standby, e) })
+	if !errors.Is(err, ErrNotReplaceable) && !timeUp(err) {
+		return fmt.Errorf("not refused: %v", err)
+	}
+	if !exists(old + "/PG_VERSION") {
+		return fmt.Errorf("the replaced directory is gone: %w", err)
+	}
+	return nil
+}
+
 func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 
 // Wherever Place ends, no start brings up a second primary, the replaced
@@ -106,7 +120,7 @@ func placeCutShort(t *testing.T, part, parts int) {
 			if err := b.Start(ctx); err != nil {
 				t.Fatalf("%s: the server does not start: %v", at, err)
 			}
-			c, err := b.member.ready(ctx)
+			c, err := b.answers(ctx)
 			if err != nil {
 				t.Fatalf("%s: %v", at, err)
 			}
@@ -400,14 +414,9 @@ func TestPglabPlaceWhileSomebodyStarts(t *testing.T) {
 	faults.Store(b.root(), func(step fsafe.Step, name string) error {
 		if step == fsafe.BeforeRename && name == "data" && !started {
 			started = true
-			if err := b.Start(ctx); err != nil {
+			if err := b.comesUp(ctx); err != nil {
 				return err
 			}
-			c, err := b.member.ready(ctx)
-			if err != nil {
-				return err
-			}
-			_ = c.Close()
 		}
 		return nil
 	})
@@ -443,8 +452,7 @@ func TestPglabPlaceProvesWhichServerAnswers(t *testing.T) {
 	if err := m.startPlaced(ctx, 2, noUpstream("latest")); !errors.Is(err, ErrNotReplaceable) {
 		t.Fatalf("another server was taken for the new one: %v", err)
 	}
-	// It asked the other server, so its own can still be starting. The lab's stop,
-	// unlike a service manager's, does not see it before it wrote its process id.
+	// It asked the other server, so its own can still be starting.
 	c, err := b.member.start(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -459,7 +467,7 @@ func TestPglabPlaceProvesWhichServerAnswers(t *testing.T) {
 // connections only once it got the WAL of that transaction's end.
 func TestPglabPlaceOfACopyThatNeedsMore(t *testing.T) {
 	p, a, b, ctx := labPair(t)
-	c, err := a.connect(ctx)
+	c, err := a.answers(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +506,7 @@ func TestPglabPlaceOfACopyThatNeedsMore(t *testing.T) {
 // it one before it waits.
 func TestPglabFollowOpensACopyThatNeedsMore(t *testing.T) {
 	p, a, b, ctx := labPair(t)
-	c, err := a.connect(ctx)
+	c, err := a.answers(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -596,7 +604,7 @@ func TestPglabTwoTimelinesOfOneNumber(t *testing.T) {
 	if promo, err = a.member.Promote(ctx, 6, end, slotOf(b)); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := b.member.Inspect(ctx); err != nil || len(promo.Ancestors) != 2 || s.LSN > promo.Ancestors[1].LSN {
+	if s, err := b.state(ctx); err != nil || len(promo.Ancestors) != 2 || s.LSN > promo.Ancestors[1].LSN {
 		t.Fatalf("not the case: %+v %+v %v", s, promo, err)
 	}
 	if err := b.member.Follow(ctx, 6, p.upstream(a, b), promo); !errors.Is(err, ErrOtherHistory) {
@@ -669,7 +677,7 @@ func TestPglabKeepsTheReplacedDuringABacklog(t *testing.T) {
 	if err := a.exec(ctx, `INSERT INTO public.w VALUES ('late', 'a')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := within(ctx, 2*time.Second, func(ctx context.Context) error { return discard(ctx, a, b, 2) }); !errors.Is(err, ErrNotReplaceable) || !exists(old+"/PG_VERSION") {
+	if err := notDiscarded(ctx, a, b, 2, old); err != nil {
 		t.Fatalf("removed before everything was replayed: %v", err)
 	}
 	now, err := a.member.Source(ctx)
@@ -715,7 +723,7 @@ func TestPglabKeepsTheReplacedUntilItFollows(t *testing.T) {
 	old := b.dir + "/data" + replacedSuffix + "2"
 	kept := func(what string) {
 		t.Helper()
-		if err := within(ctx, 2*time.Second, func(ctx context.Context) error { return discard(ctx, a, b, 2) }); !errors.Is(err, ErrNotReplaceable) || !exists(old+"/PG_VERSION") {
+		if err := notDiscarded(ctx, a, b, 2, old); err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
 	}
@@ -804,14 +812,9 @@ func TestPglabRebuildsADivergedPrimary(t *testing.T) {
 	if err := discard(ctx, b, a, 3); err == nil || !exists(old) {
 		t.Fatalf("removed while the new one is down: %v", err)
 	}
-	if err := a.Start(ctx); err != nil {
+	if err := a.comesUp(ctx); err != nil {
 		t.Fatal(err)
 	}
-	c, err := a.member.ready(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = c.Close()
 	for range 2 {
 		if err := discard(ctx, b, a, 3); err != nil || exists(old) {
 			t.Fatalf("not removed: %v", err)

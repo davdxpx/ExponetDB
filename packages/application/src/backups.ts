@@ -259,7 +259,10 @@ export class BackupUseCases {
           : {}),
       })),
       protection,
-      walCoverage: coverage.map(coverageView),
+      // Without both ends nothing is known to be covered: no range, not one from the beginning of time.
+      walCoverage: coverage
+        .filter((c) => c.minSegment !== null && c.maxSegment !== null)
+        .map(coverageView),
       nextCursor: page.more && last !== undefined ? encodeCursor(last.view.id) : null,
     }
   }

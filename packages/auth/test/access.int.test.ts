@@ -352,6 +352,48 @@ describe('role bindings through the Operations Engine', () => {
 })
 
 describe('policy settings', () => {
+  it('refuses a setting of one target for a rule that is not decided per target, with the reason', async () => {
+    const session = await signIn(h, owner)
+    let refused: unknown
+    await plan((tx) =>
+      planPolicySettingsUpdate(tx, a.context, session, {
+        scopeKind: 'target',
+        scopeId: newId('tgt', h.clock.nowMs()),
+        ruleId: 'approval.self-approval',
+        params: { allowed: false },
+      }),
+    ).catch((error: unknown) => {
+      refused = error
+    })
+    expect(refused).toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: {
+        errors: [
+          {
+            path: '/scopeKind',
+            code: 'no_effect',
+            message: expect.stringMatching(/^approval\.self-approval is not decided for a single/),
+          },
+        ],
+      },
+    })
+  })
+
+  it('refuses a cooling period the rule would not understand', async () => {
+    const session = await signIn(h, owner)
+    const cooling = (criticalCoolingSeconds: number) =>
+      plan((tx) =>
+        planPolicySettingsUpdate(tx, a.context, session, {
+          scopeKind: 'installation',
+          scopeId: 'installation',
+          ruleId: 'approval.self-approval',
+          params: { criticalCoolingSeconds },
+        }),
+      )
+    await expect(cooling(86_400)).resolves.toBeDefined()
+    await expect(cooling(86_401)).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+  })
+
   it('a non-owner may only tighten; ambiguous or lowering changes need an owner', async () => {
     const adminSession = await signIn(h, admin)
     const raise = await plan((tx) =>

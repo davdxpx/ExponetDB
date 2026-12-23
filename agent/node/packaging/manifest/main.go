@@ -23,18 +23,13 @@ import (
 	"strconv"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/agentrelease"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentupdate"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/helper"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/journal"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/kdigest"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/state"
 )
-
-// layout is the host layout this release is installed in. 1: every file is
-// copied to its place (node-runbook.md). A release that needs another link,
-// user, directory or form of an operator file without a version (the backup
-// repository files) raises it.
-const layout = 1
 
 // protocolMajors are the protocol majors the agent offers in hello.
 var protocolMajors = []int64{1}
@@ -59,6 +54,7 @@ func formats() (map[string]agentrelease.Format, error) {
 		"effect-ledger-record": helper.LedgerRecordSchema,
 		"helper-digest-key":    kdigest.HelperKeySchema,
 		"tls-install":          helper.PairRecordSchema,
+		"update-record":        agentupdate.RecordSchema,
 		// The record and the outcome of a run; its progress, result and
 		// cancel files belong to the record's version.
 		"engine-run":     helper.RecordSchema,
@@ -110,7 +106,7 @@ func build(version, commit, archives, unpacked string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := agentrelease.Manifest{Version: version, Commit: commit, Layout: layout,
+	m := agentrelease.Manifest{Version: version, Commit: commit, Layout: agentupdate.Layout,
 		ProtocolMajors: protocolMajors, Formats: table, Architectures: map[string]agentrelease.Archive{}}
 	for _, arch := range []string{"amd64", "arm64"} {
 		a := agentrelease.Archive{Name: agentrelease.ArchiveName(version, arch)}
