@@ -6,6 +6,9 @@
 | For | an operator who brings an existing PostgreSQL 16, 17 or 18 cluster under ExponetDB without the node agent |
 | Rules | [credentials-and-roles.md §8](../03-database-model/credentials-and-roles.md#8-external-clusters-no-node-agent), [registry.md §2.2](../02-control-plane/registry.md#22-external-cluster-no-agent) |
 
+Never used ExponetDB before? [Getting started](../getting-started.md) does the same
+steps once with a throw-away server.
+
 The cluster stays the operator's: ExponetDB manages no role desired state,
 `pg_hba`, TLS or configuration on it, and it never holds a superuser
 credential. What ExponetDB needs is five login roles it can verify over TLS,
