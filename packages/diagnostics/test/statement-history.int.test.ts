@@ -29,8 +29,9 @@ import {
 import {
   queryStats,
   RegistrationSnapshotStore,
+  statementHistory as readHistory,
+  type StatementHistoryRequest,
   sampleStatements,
-  statementHistory,
 } from '../src/index.ts'
 
 /**
@@ -39,6 +40,11 @@ import {
  * aggregates for the times a test cannot wait for.
  */
 let h: Harness
+const statementHistory = (
+  q: Harness['serve'],
+  t: TargetRecord,
+  request: Omit<StatementHistoryRequest, 'mayReadMigrations'>,
+) => readHistory(q, t, { mayReadMigrations: true, ...request })
 let target: TargetRecord
 const DAY = 86_400_000
 const server = serverFor(17)
@@ -240,7 +246,7 @@ describe('the history of a statement', () => {
     expect(at(month.points, TODAY - DAY)).toMatchObject({ calls: 7, sharedBlocksRead: 3 })
     expect(at(month.points, TODAY - 10 * DAY)).toMatchObject({ state: 'no_sample', calls: null })
     // Never observed ledger: not "no migrations".
-    expect(month.migrations).toBeNull()
+    expect(month).toMatchObject({ migrations: null, migrationsState: 'ledger_unknown' })
   })
 
   it('leaves out the days another generation of the target may have written', async () => {
@@ -361,6 +367,13 @@ describe('the history of a statement', () => {
       { kind: 'stats_reset', at: iso(NOW - 7 * HOUR - 1000) },
     ])
     expect([day.migrationsTruncated, day.resetsTruncated]).toEqual([false, false])
+    // Statistics may be read without migrations: no names then, and the answer says why.
+    const without = await readHistory(h.serve, target, {
+      queryId: '96',
+      range: '24h',
+      mayReadMigrations: false,
+    })
+    expect(without).toMatchObject({ migrations: null, migrationsState: 'not_permitted' })
   })
 
   it('finds a statement that ran only on the day the target was replaced', async () => {

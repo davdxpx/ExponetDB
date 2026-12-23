@@ -991,6 +991,7 @@ describe('diagnostics', () => {
         resets: [{ at: T, kind: 'server_restart' }],
         resetsTruncated: false,
         migrations: null,
+        migrationsState: 'ledger_unknown',
         migrationsTruncated: false,
         sampling: { state: 'active', lastSampleAt: T, lastErrorCode: null },
         source: 'sampled',

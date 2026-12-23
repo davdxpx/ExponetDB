@@ -744,7 +744,14 @@ export const diagnoseCommands: readonly CommandSpec[] = [
             `${h.sampling.state.replaceAll('_', ' ')}, last ${ago(h.sampling.lastSampleAt, now)}`,
           ],
           ...(h.migrations === null
-            ? [['Migrations', 'not known: the ledger was never read'] as [string, string]]
+            ? [
+                [
+                  'Migrations',
+                  h.migrationsState === 'not_permitted'
+                    ? 'not shown: reading migrations is not permitted'
+                    : 'not known: the ledger was never read',
+                ] as [string, string],
+              ]
             : []),
           ...(h.migrationsTruncated
             ? [['Note', 'only the 50 newest migrations are listed'] as [string, string]]

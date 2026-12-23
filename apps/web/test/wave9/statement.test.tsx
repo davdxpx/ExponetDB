@@ -62,12 +62,21 @@ describe('the statement page', () => {
     const w = world()
     w.statementHistory = statementHistory({
       migrations: null,
+      migrationsState: 'ledger_unknown',
       sampling: { state: 'failing', lastSampleAt: null, lastErrorCode: 'TARGET_UNAVAILABLE' },
     })
     mountWave9(PATH, w)
     expect(await screen.findByText(/the ledger of this target was never read/)).toBeInTheDocument()
     expect(screen.queryByText(/No migration, restart or reset/)).toBeNull()
     expect(screen.getByText('Sampling is failing')).toBeInTheDocument()
+  })
+
+  it('says when a person may not read the migrations', async () => {
+    const w = world()
+    w.statementHistory = statementHistory({ migrations: null, migrationsState: 'not_permitted' })
+    mountWave9(PATH, w)
+    expect(await screen.findByText(/but not the migrations of this target/)).toBeInTheDocument()
+    expect(screen.queryByText(/was never read/)).toBeNull()
   })
 
   it('shows hidden characters of the statement by code point', async () => {

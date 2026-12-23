@@ -151,6 +151,7 @@ export function statementHistory(over: Partial<StatementHistory> = {}): Statemen
     migrations: [
       { migrationId: '01M4S9000000000000000000AA', name: 'orders-status', appliedAt: at(1) },
     ],
+    migrationsState: 'listed',
     migrationsTruncated: false,
     sampling: { state: 'active', lastSampleAt: NOW_ISO(), lastErrorCode: null },
     source: 'sampled',

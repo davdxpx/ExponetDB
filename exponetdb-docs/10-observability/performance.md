@@ -190,7 +190,9 @@ statement in the Web App show one statement over time. No MCP tool.
   ran is `NOT_FOUND`.
 - **What else happened.** The migrations of the window (at most the 50 newest)
   from the ledger mirror, server restarts and statistics resets (at most 50). The same time
-  never proves a cause, and an unobserved ledger is said as such.
+  never proves a cause, and an unobserved ledger is said as such. The names
+  need `migrations.read`; without it `migrationsState` is `not_permitted` and
+  only the count of the regression verdict remains.
 - **Cost.** Only the Control Store is read. Finding the statement reads the
   daily aggregates and three days of deltas of the target (there is no index on
   `queryid`); with 200 statements in every sample and 400 days of aggregates

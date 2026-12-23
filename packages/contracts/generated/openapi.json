@@ -27556,7 +27556,16 @@
                 "type": "null"
               }
             ],
-            "description": "Migrations applied to the target in the window, newest first. A time coincidence, never a proven cause; null when the ledger was never observed."
+            "description": "Migrations applied to the target in the window, newest first. A time coincidence, never a proven cause; null unless migrationsState is listed."
+          },
+          "migrationsState": {
+            "description": "ledger_unknown: the ledger was never observed; not_permitted: the caller may read statistics, not migrations (migrations.read), so their names are left out.",
+            "enum": [
+              "listed",
+              "ledger_unknown",
+              "not_permitted"
+            ],
+            "type": "string"
           },
           "migrationsTruncated": {
             "type": "boolean"
@@ -27896,6 +27905,7 @@
           "resets",
           "resetsTruncated",
           "migrations",
+          "migrationsState",
           "migrationsTruncated",
           "sampling",
           "source",

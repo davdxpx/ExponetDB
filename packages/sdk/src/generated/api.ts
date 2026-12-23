@@ -3916,6 +3916,7 @@ export type StatementHistory = {
     readonly migrationId: string
     readonly name: string
   }>) | null
+  readonly migrationsState: "listed" | "ledger_unknown" | "not_permitted"
   readonly migrationsTruncated: boolean
   readonly normalizedText: string
   readonly observedAt: string

@@ -277,7 +277,11 @@ function Events({ history }: { readonly history: StatementHistory }): ReactNode 
       <p className="m-0 text-xs text-foreground-light">{t('wave9.statement.events.note')}</p>
       {history.migrations === null ? (
         <p className="m-0 text-xs text-foreground-light">
-          {t('wave9.statement.events.ledgerUnknown')}
+          {t(
+            history.migrationsState === 'not_permitted'
+              ? 'wave9.statement.events.notPermitted'
+              : 'wave9.statement.events.ledgerUnknown',
+          )}
         </p>
       ) : null}
       {events.length === 0 ? (

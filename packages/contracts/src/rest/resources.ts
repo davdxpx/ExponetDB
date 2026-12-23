@@ -2024,8 +2024,12 @@ export const StatementHistorySchema = z
       .nullable()
       .meta({
         description:
-          'Migrations applied to the target in the window, newest first. A time coincidence, never a proven cause; null when the ledger was never observed.',
+          'Migrations applied to the target in the window, newest first. A time coincidence, never a proven cause; null unless migrationsState is listed.',
       }),
+    migrationsState: z.enum(['listed', 'ledger_unknown', 'not_permitted']).meta({
+      description:
+        'ledger_unknown: the ledger was never observed; not_permitted: the caller may read statistics, not migrations (migrations.read), so their names are left out.',
+    }),
     migrationsTruncated: z.boolean(),
     sampling: StatementSamplingSchema.pick({
       state: true,

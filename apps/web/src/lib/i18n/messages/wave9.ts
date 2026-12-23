@@ -115,6 +115,8 @@ export const wave9Messages = {
   'wave9.statement.events.none': 'No migration, restart or reset in this range.',
   'wave9.statement.events.ledgerUnknown':
     'Whether migrations ran in this range is not known: the ledger of this target was never read.',
+  'wave9.statement.events.notPermitted':
+    'You may read statistics, but not the migrations of this target, so none are named here.',
   'wave9.statement.events.truncated': 'Only the 50 newest migrations are listed.',
   'wave9.statement.events.resetsTruncated': 'Only the 50 newest restarts and resets are listed.',
   'wave9.regression.badge': 'Slower {factor}',

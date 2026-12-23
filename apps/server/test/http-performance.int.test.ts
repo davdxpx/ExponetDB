@@ -101,6 +101,18 @@ describe('statement statistics, table statistics, advisors and findings', () => 
       total: { calls: 12 },
       bucketSeconds: 900,
     })
+    expect(history.body.migrationsState).not.toBe('not_permitted')
+    // Statistics alone do not name the target's migrations.
+    for (const [scopes, named] of [
+      [['targets.read', 'diagnostics.read'], false],
+      [['targets.read', 'diagnostics.read', 'migrations.read'], true],
+    ] as const) {
+      const token = await w.apiToken([...scopes], ['nonprod'])
+      const r = await w.rest(token, 'GET', `${at}/${s.queryId}/history`)
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(r.body.migrationsState !== 'not_permitted').toBe(named)
+      expect(Array.isArray(r.body.migrations)).toBe(history.body.migrations !== null && named)
+    }
     const unknown = await w.owner.browser.call('GET', `${at}/123/history`)
     expect([unknown.status, unknown.body.code]).toEqual([404, 'NOT_FOUND'])
     for (const path of ['abc/history', `${s.queryId}/history?range=2y`]) {

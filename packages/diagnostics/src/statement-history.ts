@@ -49,6 +49,8 @@ export interface StatementHistoryRequest {
   readonly role?: string | undefined
   readonly range?: HistoryRange | undefined
   readonly reader?: 'human' | 'agent' | undefined
+  /** Whether the caller may read the target's migrations; without it their names are left out. */
+  readonly mayReadMigrations: boolean
 }
 
 type Point = StatementHistory['points'][number]
@@ -379,6 +381,12 @@ export async function statementHistory(
     migrationsBetween: await migrationsBetween(q, target, toIso),
   })
 
+  const migrationsState: StatementHistory['migrationsState'] = !request.mayReadMigrations
+    ? 'not_permitted'
+    : ledger.rows[0]?.bool('mirrored') === true
+      ? 'listed'
+      : 'ledger_unknown'
+
   const measured = points.filter((p) => p.state === 'measured')
   const calls = measured.reduce((n, p) => n + (p.calls ?? 0), 0)
   const totalTimeMs = measured.reduce((n, p) => n + (p.totalTimeMs ?? 0), 0)
@@ -415,14 +423,15 @@ export async function statementHistory(
     })),
     resetsTruncated: resets.rows.length > HISTORY_CHANGES_MAX,
     migrations:
-      ledger.rows[0]?.bool('mirrored') === true
+      migrationsState === 'listed'
         ? applied.rows.slice(0, HISTORY_CHANGES_MAX).map((r) => ({
             migrationId: r.text('migration_id'),
             name: r.text('name'),
             appliedAt: isoOf(r.text('applied_at')),
           }))
         : null,
-    migrationsTruncated: applied.rows.length > HISTORY_CHANGES_MAX,
+    migrationsState,
+    migrationsTruncated: migrationsState === 'listed' && applied.rows.length > HISTORY_CHANGES_MAX,
     sampling: {
       state: samplingStateOf(last?.text('outcome')),
       lastSampleAt: lastOk === null ? null : isoOf(lastOk),
