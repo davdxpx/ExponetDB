@@ -232,6 +232,7 @@ export {
   sql,
   type TrustedSql,
 } from './sql.ts'
+export { readStoredCode } from './stored-code.ts'
 export {
   admitChecks,
   type ConsumerCode,

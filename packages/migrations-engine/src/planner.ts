@@ -19,6 +19,7 @@ import {
   type ExecutionRoleFacts,
   executionRoleFacts,
   type LedgerRecord,
+  readStoredCode,
   readVerifications,
   resolveVerifyCatalog,
   sql,
@@ -35,6 +36,7 @@ import {
   mergeProceduralReasons,
   proceduralReasons,
   SEVERITY_ORDER,
+  type StoredCodeCatalog,
   worstSeverity,
 } from '@exponetdb/postgres/parser'
 import {
@@ -259,6 +261,7 @@ interface Live {
     { checks: ReturnType<typeof checksOf>; resolution: VerifyResolution | null }
   >
   readonly untrustedExtensions: readonly string[]
+  readonly storedCode: StoredCodeCatalog
   readonly incomplete: readonly string[]
 }
 
@@ -703,6 +706,7 @@ async function readLive(
       }
     }
   }
+  const storedCode = await readStoredCode(rtx)
   const incomplete = observed === null ? await incompleteStarts(rtx) : []
   return {
     state,
@@ -715,6 +719,7 @@ async function readLive(
     roleChecks,
     verify,
     untrustedExtensions,
+    storedCode,
     incomplete,
   }
 }
@@ -1031,6 +1036,7 @@ export async function planMigrationApply(
         ]),
       ),
       provenNotNull: state.provenNotNull,
+      storedCode: live.storedCode,
     },
   })
   const requirementsUnmet = new Set<'postgres' | 'extensions' | 'execution_role'>()
@@ -1085,6 +1091,20 @@ export async function planMigrationApply(
         statementIndex: null,
         line: null,
         remediation: 'Install the extension with a node operation (postgres.extensions.apply).',
+      })
+    }
+    for (const s of bundle.statements) {
+      const runs = s.details.runsExisting ?? []
+      if (runs.length === 0) continue
+      extra.push({
+        rule: 'runs_existing_code',
+        level: 'info' as const,
+        blocking: false,
+        message: `${s.kind} runs code the database already has: ${runs.join(', ')}. Nothing proves that it only reads and adds rows, so the statement counts as one whose effect is unknown.`,
+        file: 'up.sql' as const,
+        statementIndex: s.index,
+        line: s.line,
+        remediation: 'Read that code before approving: it can change or delete other rows.',
       })
     }
     return migrationAnalysis(

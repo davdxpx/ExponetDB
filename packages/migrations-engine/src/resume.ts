@@ -23,13 +23,16 @@ import {
   readIndexState,
   readLedgerRows,
   readMigrationEvents,
+  readStoredCode,
   type TargetSession,
 } from '@exponetdb/postgres'
 import {
+  type AnalyzeOptions,
   analyzeMigrationSql,
   type CompatibilityClass,
   loadParser,
   mostSevere,
+  planCode,
   proceduralReasons,
   type StatementFacts,
   worstSeverity,
@@ -443,7 +446,13 @@ export async function readStoppedRun(
   ) {
     throw new MigrationError('PLAN_STALE')
   }
-  const statements = statementsOfRevision(major, revision, project.trustedExtensions)
+  const stored = await session.readOnly((rtx) => readStoredCode(rtx), {
+    statementTimeoutMs: 60_000,
+  })
+  const statements = statementsOfRevision(major, revision, project.trustedExtensions, {
+    code: planCode(major, stored),
+    searchPath: item.searchPath,
+  })
   const back =
     statements === null
       ? ({ state: 'unreadable', index: null } as const)
@@ -465,9 +474,12 @@ function statementsOfRevision(
   major: TargetSession['facts']['major'],
   revision: StoredRevision,
   trustedExtensions: readonly string[],
+  live: Pick<AnalyzeOptions, 'code' | 'searchPath'> = {},
 ): readonly StatementFacts[] | null {
   const up = normalizeSqlSource(revision.files['up.sql'])
-  const analysis = up.ok ? analyzeMigrationSql(major, up.value, { trustedExtensions }) : null
+  const analysis = up.ok
+    ? analyzeMigrationSql(major, up.value, { trustedExtensions, ...live })
+    : null
   return analysis?.ok === true ? analysis.statements : null
 }
 
