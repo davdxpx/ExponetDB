@@ -45,7 +45,7 @@ import {
   RegistryError,
   type TargetRecord,
 } from '@exponetdb/registry'
-import { statementAnalysis } from './analysis.ts'
+import { droppedObjects, statementAnalysis } from './analysis.ts'
 import type { PlanContent, PlanItem } from './content.ts'
 import { type MigrationKindDeps, projectRegistry } from './deps.ts'
 import { MigrationError } from './errors.ts'
@@ -810,13 +810,7 @@ function rollbackAnalysis(
 ) {
   const sizes = read.status === 'read' ? read.sizes : new Map<string, never>()
   const lockSeverity = worstSeverity(statements.flatMap((s) => s.locks.map((l) => l.severity)))
-  const destructive = statements
-    .flatMap((s) =>
-      s.objects
-        .filter((o) => o.action === 'drop')
-        .map((o) => `${o.kind} ${o.schema === null ? o.name : `${o.schema}.${o.name}`}`),
-    )
-    .map((d) => d.slice(0, 300))
+  const destructive = droppedObjects(statements)
   let strongest: {
     migrationId: string
     statement: number
