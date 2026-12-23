@@ -59,6 +59,33 @@ describe('the drift page: open findings', () => {
     expect(screen.queryByRole('button', { name: 'Accept drift' })).toBeNull()
   })
 
+  it('tells new partitions apart from the deviations, and calls nothing drifted for them', async () => {
+    const partition = finding(3, {
+      code: 'partition_added',
+      severity: 'info',
+      object: 'table public.events_2027_03',
+    })
+    mountOps(PAGE, world([partition, finding(1)]))
+    const table = await screen.findByRole('table', { name: 'Open drift findings of this target' })
+    expect(within(table).getAllByRole('row')).toHaveLength(2)
+    expect(screen.getByText('1 open')).toBeInTheDocument()
+    const calm = screen.getByRole('region', { name: 'New partitions (1)' })
+    expect(within(calm).getByText('table public.events_2027_03')).toBeInTheDocument()
+    cleanup()
+    mountOps(PAGE, world([partition]))
+    expect(await screen.findByRole('region', { name: 'New partitions (1)' })).toBeInTheDocument()
+    expect(screen.getByText('0 open')).toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: 'Open drift findings of this target' })).toBeNull()
+    // Possible, but nothing asks for it.
+    expect(screen.getByRole('button', { name: 'Accept drift' })).toBeInTheDocument()
+    expect(screen.getByText(/Nothing has to be done/)).toBeInTheDocument()
+    cleanup()
+    const w = world()
+    w.on('GET', FINDINGS, { items: [partition], nextCursor: 'more' })
+    mountOps(PAGE, w)
+    expect(await screen.findByText('0 open in the part read so far')).toBeInTheDocument()
+  })
+
   it('says a longer list is partial', async () => {
     const w = world()
     w.on('GET', FINDINGS, { items: [finding(1)], nextCursor: 'more' })

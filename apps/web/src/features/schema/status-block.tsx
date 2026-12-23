@@ -10,6 +10,7 @@ import {
 import type { ReactNode } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { targetHref } from '../../shell/navigation.ts'
+import { splitPartitions } from '../drift/drift-model.ts'
 import { readSourceOf } from '../target/gate.ts'
 import type { TargetRoute } from '../target/params.ts'
 import { nounPhrase } from '../target/phrases.ts'
@@ -144,7 +145,12 @@ export function DriftView(props: { readonly read: SchemaRead<DriftFindings> }): 
       busy={read.fetching}
       headingLevel={HEADING}
       ready={(value, meta) => (
-        <DriftBody items={value.items} observedAt={meta.observedAt} source={meta.source} />
+        <DriftBody
+          items={value.items}
+          more={value.nextCursor !== null}
+          observedAt={meta.observedAt}
+          source={meta.source}
+        />
       )}
     />
   )
@@ -160,16 +166,17 @@ function newest(items: readonly Finding[]): string | undefined {
 
 function DriftBody(props: {
   readonly items: readonly Finding[]
+  readonly more: boolean
   readonly observedAt: string
   readonly source: Parameters<typeof SourceLabel>[0]['source']
 }): ReactNode {
-  const open = props.items.filter((finding) => finding.state === 'open')
+  const open = splitPartitions(props.items.filter((finding) => finding.state === 'open')).deviations
   const last = newest(open)
   return (
     <div className="flex flex-col gap-1 text-sm" data-slot="drift" data-open={open.length}>
       <p>
         {open.length === 0
-          ? t('schema.drift.none')
+          ? t(props.more ? 'schema.drift.noneSoFar' : 'schema.drift.none')
           : t('schema.drift.open', { count: open.length })}
       </p>
       {last === undefined ? null : (

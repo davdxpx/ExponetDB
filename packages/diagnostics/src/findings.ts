@@ -249,10 +249,12 @@ export function securitySensitive(f: Pick<FindingRecord, 'severity' | 'details'>
   return f.severity === 'critical' || f.details['securityRelevant'] === true
 }
 
+/** The open findings of a target that are a deviation or a problem; a new partition built like its siblings is neither. */
 export async function openFindingCount(q: Queryable, targetId: string): Promise<number> {
   const { rows } = await q.query(
     'observation.findings.open_count',
-    `SELECT ((SELECT count(*) FROM observation.findings WHERE target_id = $1 AND state = 'open')
+    `SELECT ((SELECT count(*) FROM observation.findings
+               WHERE target_id = $1 AND state = 'open' AND code <> 'partition_added')
            + (SELECT count(*) FROM observation.subject_findings WHERE target_id = $1 AND state = 'open'))::int AS n`,
     [targetId],
   )

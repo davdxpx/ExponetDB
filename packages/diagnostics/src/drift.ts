@@ -56,6 +56,7 @@ import {
   originText,
   storeTime,
 } from './origin.ts'
+import { type NewPartition, namesTable, newPartitions, statisticsTable } from './partitions.ts'
 import { observeSchema, persistSnapshot, type SnapshotDeps, scopeOfHeader } from './snapshots.ts'
 
 /**
@@ -118,6 +119,15 @@ export function objectKey(entry: Pick<CanonicalEntry, 'class' | 'key'>): string 
 export function dedupKeyOf(code: DriftCode, entry: Pick<CanonicalEntry, 'class' | 'key'>): string {
   return `C:${code}:${objectKey(entry)}`
 }
+
+/**
+ * A new partition built like its siblings (`partitions.ts`): recorded as one `info`
+ * finding so that it can be seen, counted as nothing drifted.
+ */
+export const PARTITION_ADDED = 'partition_added'
+
+const partitionKey = (partition: NewPartition): string =>
+  `C:${PARTITION_ADDED}:${objectKey(partition.table)}`
 
 const OVERFLOW_KEY = 'C:drift_overflow'
 /** The one finding of a check whose expected schema is not known completely. */
@@ -236,6 +246,11 @@ export interface DriftResult {
     readonly item: DriftItem
     readonly findingId: string
     readonly origin?: ChangeOrigin | undefined
+  }[]
+  /** New partitions that are no deviation, with their findings (at most {@link MAX_DRIFT_FINDINGS}). */
+  readonly partitions: readonly {
+    readonly partition: NewPartition
+    readonly findingId: string
   }[]
   readonly truncated: boolean
 }
@@ -356,6 +371,10 @@ function findingDetails(
     bucket: 'drifted',
     class: item.entry.class,
     key: item.entry.key.slice(0, 8).map((k) => clip(k, 256)),
+    ...(item.entry.class === 'index' ? { table: item.entry.attributes['table'] ?? null } : {}),
+    ...(item.entry.class === 'statistics'
+      ? { table: clip(statisticsTable(item.entry) ?? '', 512) }
+      : {}),
     object: objectLabel(item.entry),
     attributes: keptAttributes(item.attributes),
     securityRelevant: item.securityRelevant,
@@ -387,6 +406,17 @@ function whatOf(item: DriftItem): string {
   }
 }
 
+const tableName = ([schema, name]: readonly [string, string]): string =>
+  objectLabel({ class: 'table', key: [schema, name], attributes: {} }).replace(/^table /, '')
+
+function partitionSummary(partition: NewPartition): string {
+  const own = tableName([partition.table.key[0] ?? '', partition.table.key[1] ?? ''])
+  return clip(
+    `${own} is a new partition of ${tableName(partition.parent)}, built like ${tableName(partition.sibling)}: no deviation`,
+    1024,
+  )
+}
+
 /** A failed or partial check, recorded without touching any finding. */
 async function recordWithoutFindings(
   deps: DriftDeps,
@@ -404,7 +434,7 @@ async function recordWithoutFindings(
     }
     return insertCheck(tx, checkId, target, requestedBy, startedAt, { ...v, snapshotId })
   })
-  return { check, items: [], truncated: false }
+  return { check, items: [], partitions: [], truncated: false }
 }
 
 /**
@@ -527,7 +557,7 @@ export async function runDriftCheck(
     if (!(error instanceof DocumentCorrupt)) throw error
     return failedCheck(expectedState(chain).fingerprint, 'INTERNAL')
   }
-  const { fingerprint: compared, whole, conflicts } = expected
+  const { fingerprint: compared, whole, conflicts, suspects } = expected
   const diff = diffDocuments(expected.document, snapshot.document)
   const matched = diff.matched
   // Not all of the expected schema is known: a deviation could be there that nobody can name.
@@ -551,7 +581,26 @@ export async function runDriftCheck(
       snapshot,
     )
   }
-  const items = driftItems(diff)
+  const partitions = newPartitions(expected.document, snapshot.document, diff, conflicts, suspects)
+  const covered = new Set(partitions.flatMap((p) => [...p.covers]))
+  const calm = new Set(diff.added.filter((e) => covered.has(entryId(e))).map(objectKey))
+  const calmTables = new Set(partitions.map((p) => JSON.stringify(p.table.key)))
+  // Something was added to such a partition, and is gone now that it is proven.
+  const ofCalmTable = ({ class: kind, key, table }: JsonObject): boolean => {
+    if (kind === 'statistics') {
+      return (
+        typeof table === 'string' &&
+        partitions.some((p) => namesTable(table, [p.table.key[0] ?? '', p.table.key[1] ?? '']))
+      )
+    }
+    const owner = kind === 'index' ? table : Array.isArray(key) ? key.slice(0, 2) : undefined
+    return (
+      ['column', 'constraint', 'trigger', 'policy', 'rule', 'index'].includes(String(kind)) &&
+      Array.isArray(owner) &&
+      calmTables.has(JSON.stringify(owner))
+    )
+  }
+  const items = driftItems({ ...diff, added: diff.added.filter((e) => !covered.has(entryId(e))) })
   const named = new Set(items.map((i) => objectKey(i.entry)))
   const unnamed = !whole || conflicts.some((c) => !named.has(objectKey(c)))
   const known = new Map(
@@ -565,18 +614,26 @@ export async function runDriftCheck(
     const stored = await persistSnapshot(tx, target, snapshot, 'drift_check', null)
     const open = await openFindings(tx, target.targetId, 'drift')
     const openByKey = new Map<string, FindingRecord>(open.map((f) => [f.dedupKey, f]))
-    const keys = new Set(items.map((i) => i.dedupKey))
+    const keys = new Set([...items.map((i) => i.dedupKey), ...partitions.map(partitionKey)])
 
     const { recorded, fresh, omitted, omittedCritical, omittedSecurity } = capDriftItems(
       items,
       openByKey,
       deps.maxFindings ?? MAX_DRIFT_FINDINGS,
     )
+    // Under the same bound as the deviations; one that is left out hides nothing that differs.
+    const told = partitions.slice(0, MAX_DRIFT_FINDINGS)
+    const toldBefore = told.filter((p) => openByKey.has(partitionKey(p))).length
     const overflowOpen = openByKey.get(OVERFLOW_KEY)
     // What a change made outside and a migration both did to an object cannot be told apart.
     const inConflict = new Set(conflicts.map(objectKey))
     const recordedObjects = new Set(recorded.map((i) => objectKey(i.entry)))
     const toResolve = open.filter((f) => {
+      // "No deviation" holds only while this check proves it, whatever else is not known.
+      if (f.code === PARTITION_ADDED) return !keys.has(f.dedupKey)
+      // And what is proven to be no deviation is not told as one beside it.
+      if (calm.has(f.dedupKey.split(':').slice(2).join(':'))) return true
+      if (f.code === 'object_added' && !keys.has(f.dedupKey) && ofCalmTable(f.details)) return true
       // Only a comparison with the expected schema itself shows that a deviation has ended.
       if (!whole) return false
       if (f.dedupKey === UNKNOWN_KEY) return !unnamed
@@ -590,11 +647,13 @@ export async function runDriftCheck(
     const unknownOpen = openByKey.has(UNKNOWN_KEY)
     const opened =
       fresh +
+      (told.length - toldBefore) +
       (omitted > 0 && overflowOpen === undefined ? 1 : 0) +
       (unnamed && !unknownOpen ? 1 : 0)
     const updated =
       recorded.length -
       fresh +
+      toldBefore +
       (omitted > 0 && overflowOpen !== undefined ? 1 : 0) +
       (unnamed && unknownOpen ? 1 : 0)
     const resolvedCount =
@@ -626,6 +685,30 @@ export async function runDriftCheck(
         checkId,
       })
       if (out.length < MAX_DRIFT_FINDINGS) out.push({ item, findingId: f.findingId, origin })
+    }
+    const outPartitions: { partition: NewPartition; findingId: string }[] = []
+    for (const partition of told) {
+      const f = await recordFinding(tx, {
+        targetId: target.targetId,
+        kind: 'drift',
+        code: PARTITION_ADDED,
+        severity: 'info',
+        dedupKey: partitionKey(partition),
+        summary: partitionSummary(partition),
+        details: {
+          driftKind: 'C',
+          bucket: 'matched',
+          class: 'table',
+          key: partition.table.key.slice(0, 2).map((k) => clip(k, 256)),
+          object: objectLabel(partition.table),
+          securityRelevant: false,
+          parent: [...partition.parent],
+          sibling: [...partition.sibling],
+          actualHash: partition.table.hash,
+        },
+        checkId,
+      })
+      outPartitions.push({ partition, findingId: f.findingId })
     }
     if (unnamed) {
       await recordFinding(tx, {
@@ -680,7 +763,12 @@ export async function runDriftCheck(
         checkId,
       )
     }
-    return { check, items: out, truncated: items.length > out.length }
+    return {
+      check,
+      items: out,
+      partitions: outPartitions,
+      truncated: items.length > out.length || partitions.length > told.length,
+    }
   })
 }
 
@@ -718,6 +806,17 @@ export function driftCheckView(result: DriftResult): DriftCheck {
         ? null
         : brand('op', origin.operationId),
   }))
+  const partitions: DriftFinding[] = result.partitions.map(({ partition, findingId }) => ({
+    id: brand('fnd', findingId),
+    driftKind: 'C',
+    bucket: 'matched',
+    code: PARTITION_ADDED,
+    severity: 'info',
+    object: objectLabel(partition.table),
+    expected: null,
+    actual: rendered(partition.table.attributes['partitionBound']),
+    explainedByOperationId: null,
+  }))
   return {
     id: brand('smp', c.checkId),
     targetId: brand('tgt', c.targetId),
@@ -734,7 +833,7 @@ export function driftCheckView(result: DriftResult): DriftCheck {
       resolved: c.resolved,
     },
     errorCode: c.errorCode,
-    findings,
+    findings: [...findings, ...partitions],
     truncated: result.truncated,
   }
 }

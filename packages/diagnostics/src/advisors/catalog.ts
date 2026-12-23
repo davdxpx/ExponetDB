@@ -813,7 +813,8 @@ export const driftOpen: AdvisorRule<{ open: number; critical: number }> = {
     const { rows: r } = await env.store.query(
       'observation.advisors.drift_open',
       `SELECT count(*)::int AS open, count(*) FILTER (WHERE severity = 'critical')::int AS critical
-         FROM observation.findings WHERE target_id = $1 AND kind = 'drift' AND state = 'open'`,
+         FROM observation.findings
+        WHERE target_id = $1 AND kind = 'drift' AND state = 'open' AND code <> 'partition_added'`,
       [env.target.targetId],
     )
     const row = r[0]
