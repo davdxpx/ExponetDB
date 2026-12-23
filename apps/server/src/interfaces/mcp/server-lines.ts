@@ -1,4 +1,10 @@
-import { MCP_TOOLS, type Scope } from '@exponetdb/contracts'
+import {
+  MCP_TOOLS,
+  RECOVERY_NOT_ACTIVATED,
+  recoveryNotActivated,
+  type Scope,
+} from '@exponetdb/contracts'
+import { drillLines, missingLine, restoredCopyLine, windowLines } from './restore-lines.ts'
 
 /**
  * The first lines of a tool result (tool-catalog.md §10a): what the call found
@@ -72,11 +78,21 @@ const ENDED: ReadonlySet<string> = new Set([
   'canceled',
 ])
 
+/** The kinds whose `applied` means that a migration was applied (not reverted, not only checked). */
+const COUNTED: ReadonlySet<string> = new Set(['migration.apply', 'migration.resume'])
+
 function operationLines(value: Json, id: string): string[] {
   const state = String(value['state'])
+  // The outcome of the whole is known at its end only; each migration has its own before that.
+  const parts = COUNTED.has(String(value['kind'])) ? records(value['migrations']) : []
+  const done = parts.filter((m) => m['applyOutcome'] === 'applied').length
+  const apply =
+    state === 'running' && value['applyOutcome'] === 'not_started'
+      ? `under way${parts.length === 0 ? '' : ` (${done} of ${parts.length} migrations applied)`}`
+      : String(value['applyOutcome'])
   const path = token(record(value['subject'])['targetPath'], PATH)
   const lines = [
-    `Operation ${id}: state ${state}, apply ${String(value['applyOutcome'])}, verification ${String(value['verificationOutcome'])}.${path === undefined ? '' : ` Target ${path}.`}${ENDED.has(state) ? '' : ' Applied is not verified; observe it with operation_get.'}`,
+    `Operation ${id}: state ${state}, apply ${apply}, verification ${String(value['verificationOutcome'])}.${path === undefined ? '' : ` Target ${path}.`}${ENDED.has(state) ? '' : ' Applied is not verified; observe it with operation_get.'}`,
   ]
   const approval = value['approvalUrl']
   if (state === 'awaiting_approval' && typeof approval === 'string') {
@@ -112,7 +128,31 @@ function operationLines(value: Json, id: string): string[] {
   if (state !== 'succeeded' && resolution['kind'] !== 'none' && typeof next === 'string') {
     lines.push(`Next step: ${next}`)
   }
+  // "apply applied" is about giving up: the migration itself is not applied.
+  if (state === 'succeeded' && value['kind'] === GIVE_UP && typeof next === 'string') {
+    lines.push(next)
+  }
   return lines
+}
+
+const GIVE_UP = 'migration.give_up'
+
+/** What giving a stopped migration up leaves and drops, from the plan's binding (ids and counts). */
+function giveUpLines(value: Json): string[] {
+  const content = record(record(value['change'])['content'])
+  const giveUp = record(content['giveUp'])
+  const [migration] = records(content['migrations']).map((m) => token(m['migrationId'], MIGRATION))
+  const finished = count(giveUp['finishedCount'])
+  if (migration === undefined || finished === undefined) return []
+  const stopped = record(giveUp['stopped'])
+  const statement = count(stopped['statementIndex'])
+  const unproven = giveUp['stopped'] !== null && stopped['nothingElseLeft'] !== true
+  const all = count(giveUp['statements'])
+  const never = all === undefined ? 0 : all - finished - (giveUp['stopped'] === null ? 0 : 1)
+  const kept = isRecord(stopped['invalidIndex'])
+  return [
+    `It ends migration ${migration} without completing it: it stays not applied, ${finished} finished statement(s) stay, ${never > 0 ? `${never} later statement(s) never ran, ` : ''}${isRecord(giveUp['cleanup']) ? 'the INVALID index it left is dropped' : kept ? 'an INVALID index stays and is named in the plan' : 'nothing is dropped'}.${unproven ? ` Whether statement ${statement ?? 'unknown'} (counted from 0) left something cannot be proven: have your human look at the target first.` : ''}`,
+  ]
 }
 
 /** What a migration plan does, from its stored analysis (enum values, counts and rule ids). */
@@ -159,8 +199,9 @@ function planLines(value: Json, id: string): string[] {
   if (decision === 'deny') {
     const blocking = ids('deny')
     const resume = value['kind'] === 'migration.resume'
+    const inactive = recoveryNotActivated(value['kind'], record(value['change'])['analysis'])
     lines.push(
-      `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. ${resume ? findingsText(value) : String(value['kind']).startsWith('restore.') ? 'Only a person can plan this restore again and apply it; ' : 'Resolution fix_input: change the bundle or the order of work and plan again; '}plan_explain ${id} gives each rule's remediation.`,
+      `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. ${resume ? findingsText(value) : String(value['kind']).startsWith('restore.') ? `Only a person can plan this restore again${inactive ? `. ${RECOVERY_NOT_ACTIVATED} ` : ' and apply it; '}` : 'Resolution fix_input: change the bundle or the order of work and plan again; '}plan_explain ${id} gives each rule's remediation.`,
     )
   } else if (decision === 'require') {
     const requirements = unique(records(value['requirements']).map((r) => token(r['kind'], WORD)))
@@ -172,7 +213,37 @@ function planLines(value: Json, id: string): string[] {
       `It requires: ${requirements.join(', ') || 'nothing that can be met'}${ids('require').length === 0 ? '' : ` (rules ${ids('require').join(', ')})`}; plan_explain ${id} says who can satisfy each.${person}`,
     )
   }
-  return [...lines, ...analysisLines(value)]
+  return [
+    ...lines,
+    ...(value['kind'] === GIVE_UP
+      ? giveUpLines(value)
+      : value['kind'] === 'migration.resume' && decision !== 'deny'
+        ? [...resumeLines(value), ...analysisLines(value)]
+        : analysisLines(value)),
+  ]
+}
+
+/** What a resume does, and that nobody looked at the rows. */
+function resumeLines(value: Json): string[] {
+  const content = record(record(value['change'])['content'])
+  const resume = record(content['resume'])
+  const migration = token(records(content['migrations'])[0]?.['migrationId'], MIGRATION)
+  const from = count(resume['fromStatement'])
+  const all = count(resume['statements'])
+  if (migration === undefined || from === undefined || all === undefined) return []
+  if (from >= all) {
+    return [
+      `Every statement of migration ${migration} has finished: it runs none again, records the migration and verifies it.`,
+    ]
+  }
+  const cleanup = !isRecord(resume['cleanup'])
+    ? ''
+    : resume['cleanup']['unproven'] === true
+      ? ' First it drops an INVALID index and then builds it anew. Nothing proves that the stopped statement made that index: have your human look at it first.'
+      : ' First it drops the INVALID index the stopped statement left, and then builds it anew.'
+  return [
+    `It finishes migration ${migration} from statement ${from} (counted from 0) of ${all}.${cleanup} The plan did not check the rows: if they stopped the statement, they stop it again until they are corrected.`,
+  ]
 }
 
 /** The rules of the findings that block a plan: of its bundles, or of a resume. */
@@ -278,9 +349,22 @@ function migrationStatusLines(value: Json): string[] {
       'Pending ones follow dependsOn. One with execution.transactional: false needs a plan of its own, so this can take several plans, each applied before the next is made. bundles_list shows both.',
     )
   }
+  const givenUp = pending.flatMap((m) => {
+    const migration = token(m['migrationId'], MIGRATION)
+    const operation = ident(record(m['givenUp'])['operationId'])
+    const at = token(record(m['givenUp'])['at'], TIME)
+    return migration === undefined || at === undefined
+      ? []
+      : [`${migration} (${at}${operation === undefined ? '' : `, operation ${operation}`})`]
+  })
+  if (givenUp.length > 0) {
+    lines.push(
+      `Given up after it stopped part-way: ${some(givenUp)}. It counts as pending: not applied, and what had finished stays. ${incomplete.length > 0 ? 'Once the unfinished one below is finished or given up, it' : 'It'} can be planned again under the same id, from its first statement; where it is applied on another target its text is fixed, else it can be revised, or a person discards it.`,
+    )
+  }
   if (incomplete.length > 0) {
     lines.push(
-      `Migration ${some(incomplete)} started outside a transaction and is not finished: no other migration can be planned here until it is. operation_list for this target shows its operation. Still running: wait. Ended: operation_get says why; correct that cause, then migration_resume_plan.`,
+      `Migration ${some(incomplete)} started outside a transaction and is not finished: no other migration can be planned here until it is finished or given up. operation_list for this target shows its operation. Still running: wait. Ended: operation_get says why; correct that cause, then migration_resume_plan (giveUp: true ends it without completing it).`,
     )
   }
   return lines
@@ -325,7 +409,7 @@ function backupsLines(value: Json): string[] {
       'No backup repository is registered for this cluster, so ExponetDB knows of no backup of it. Backups made another way are not visible here. Tell your human: a person registers a repository.',
     )
   }
-  return lines
+  return [...lines, ...windowLines(value), ...drillLines(value)]
 }
 
 function restoreLines(value: Json, plan: string): string[] {
@@ -343,15 +427,13 @@ function restoreLines(value: Json, plan: string): string[] {
     `Prepared as plan ${plan}: nothing was restored or changed, and you cannot apply it. Give your human these facts and the id; a person plans the same restore again in the Web App or the CLI, where it needs an approval.`,
     at === undefined || missing === undefined
       ? 'WAL after the backup is missing or could not be listed, so whether the requested time can be reached is not known.'
-      : `${bound === 'last_known' ? `The last known WAL copy is of ${at}, and its data can be older` : `The copy reaches ${bound === 'at_least' ? 'at least ' : ''}${at}`}; ${bound === 'exact' ? `changes of the ${missing} seconds since then would be missing` : bound === 'at_least' ? `changes of at most ${missing} seconds would be missing` : `${missing} seconds have passed since then; that is no upper bound of what would be missing`}.${unknown.length === 0 ? '' : ` Not known: ${some(unknown)}. Say so, do not guess.`}`,
+      : `${bound === 'last_known' ? `The last known WAL copy is of ${at}, and its data can be older` : `The copy reaches ${bound === 'at_least' ? 'at least ' : ''}${at}`}; ${missingLine(bound, missing)}${unknown.length === 0 ? '' : ` Not known: ${some(unknown)}. Say so, do not guess.`}`,
   ]
   if (others.length > 0) lines.push(`It would be refused for a person too: ${some(others)}.`)
   if (value['activated'] === false) {
-    lines.push(
-      'Recoveries are not activated on this installation: a person cannot apply one here yet.',
-    )
+    lines.push(RECOVERY_NOT_ACTIVATED)
   }
-  return lines
+  return at === undefined ? lines : [...lines, restoredCopyLine()]
 }
 
 function healthLines(value: Json): string[] {

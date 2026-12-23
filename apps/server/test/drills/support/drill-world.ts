@@ -58,7 +58,10 @@ export interface DrillWorld {
   readonly w: McpWorld
   readonly target: FaultProxy
   readonly store: TcpProxy
-  startWorker(options?: { readonly clockShiftMs?: number }): Promise<WorkerProcess>
+  startWorker(options?: {
+    readonly clockShiftMs?: number
+    readonly drainMs?: number
+  }): Promise<WorkerProcess>
   /** Ends every worker still running, frozen ones included. */
   stopWorkers(): Promise<void>
   /**
@@ -165,7 +168,7 @@ export async function drillWorld(name: string): Promise<DrillWorld> {
           EXPONETDB_CONTROL_STORE_URL: storeUrl.toString(),
           EXPONETDB_INSTALLATION_ID: w.db.installationId,
           EXPONETDB_KEYRING: w.keyringText,
-          EXPONETDB_SHUTDOWN_TIMEOUT_MS: '20000',
+          EXPONETDB_SHUTDOWN_TIMEOUT_MS: String(options?.drainMs ?? 20_000),
         },
         options,
       )

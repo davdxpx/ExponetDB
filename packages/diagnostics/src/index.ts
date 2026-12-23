@@ -28,6 +28,7 @@ export {
   SETTINGS_CAP,
   WITHHELD_SETTING,
 } from './cluster-config.ts'
+export { clusterHealth, worstHealth } from './cluster-health.ts'
 export {
   CANCEL_KIND,
   CancelKind,

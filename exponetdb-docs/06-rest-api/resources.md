@@ -32,7 +32,7 @@ state directly.
 | `POST /targets/{id}/suspend`, `POST /targets/{id}/resume` | stop / allow writes | `registry.manage` | plan |
 | `POST /targets/{id}/decommission` | retire target | `registry.manage` | plan (`critical`) |
 | `GET /servers`, `POST /servers`, `GET /servers/{id}` | servers | read: `nodes.read`; write: `registry.manage` | write: plan |
-| `GET /clusters`, `GET /clusters/{id}` | clusters (state, observed facts, tier) | `nodes.read` | **[DECIDED]** (Wave 8, OD-22) `declaredTier` (`prod`, `nonprod` or `null` while undeclared) beside `derivedTier`; an additive optional member |
+| `GET /clusters`, `GET /clusters/{id}` | clusters (state, observed facts, tier) | `nodes.read` | **[DECIDED]** (Wave 8, OD-22) `declaredTier` (`prod`, `nonprod` or `null` while undeclared) beside `derivedTier`; an additive optional member. `health` is the worst health of its sampled targets ([`health.md` §1](../10-observability/health.md#1-subjects-and-their-states)) |
 | `POST /clusters/{id}/declared-tier` | declare a cluster's intended tier (`prod` or `nonprod`; registry.md §4.1) | `registry.manage` at the production registry tier, whichever value | **[DECIDED]** (Wave 8, OD-22 extended 2026-10-13) plan `registry.cluster.declare_tier` (`201`, class `high`); re-authentication at apply; a retired cluster or the same value is refused; no MCP tool |
 | `POST /clusters/{id}/confirm` | confirm a cluster (pins `system_identifier`; refuses the Control Store's own cluster) | `registry.manage` | plan; re-authentication |
 | `POST /clusters` | register external cluster (CA bundle, endpoints) | `registry.manage` | plan; re-authentication |

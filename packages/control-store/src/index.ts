@@ -35,6 +35,7 @@ export {
   HEARTBEAT_STALE_SECONDS,
   type LiveProcess,
   liveProcesses,
+  lostPredecessors,
   markStopped,
   type ProcessInfo,
   pruneHeartbeats,

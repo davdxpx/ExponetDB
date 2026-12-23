@@ -1090,6 +1090,13 @@ export const LedgerEntrySchema = LedgerEntryCoreSchema.extend({
   }),
 }).meta({ id: 'LedgerEntry' })
 
+const GivenUpSchema = z
+  .object({ at: TimestampSchema, operationId: OperationIdSchema.nullable() })
+  .meta({
+    description:
+      'It stopped part-way here and was given up: not applied, what had finished stays. It can be planned again (from its first statement); revised or discarded only if no other target has it applied.',
+  })
+
 const MigrationStatusCoreSchema = z.object({
   targetId: TargetIdSchema,
   ledgerStateHash: LedgerStateHashSchema.nullable(),
@@ -1104,12 +1111,13 @@ const MigrationStatusCoreSchema = z.object({
         description:
           'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
       }),
+      givenUp: GivenUpSchema.optional(),
     }),
   ),
   mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
   incompleteNontransactional: z.array(MigrationIdSchema).optional().meta({
     description:
-      'Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.',
+      'Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.',
   }),
   source: ObservationSourceSchema,
   observedAt: TimestampSchema,
@@ -1138,12 +1146,13 @@ export const MigrationStatusSchema = z
           description:
             'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
         }),
+        givenUp: GivenUpSchema.optional(),
       }),
     ),
     mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
     incompleteNontransactional: z.array(MigrationIdSchema).optional().meta({
       description:
-        'Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.',
+        'Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.',
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,
