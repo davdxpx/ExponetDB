@@ -94,6 +94,11 @@ type Agent struct {
 	// triedMend is when mend last tried, or saw the failure first (only the
 	// session's loop uses it).
 	triedMend time.Time
+	// renewedAt and renewWait space the renewals (only the session's loop
+	// uses them): how long after the last try the next one is allowed.
+	renewedAt   time.Time
+	renewFailed bool
+	renewWait   time.Duration
 
 	mu     sync.Mutex
 	st     *state.State
@@ -544,6 +549,18 @@ func (a *Agent) observeServerTime(s string) {
 	}
 }
 
+const (
+	// renewedRest follows a renewal: a new certificate that is due at once
+	// means a wrong clock on one side, and renewing again would not help.
+	renewedRest = time.Hour
+	// renewRetryFirst and renewRetryMax space the tries after a failure.
+	renewRetryFirst = time.Minute
+	renewRetryMax   = 10 * time.Minute
+)
+
+// maybeRenew renews the certificate when it is due or the gateway asks.
+// Every renewal is a write and an audit event on the control plane, so a
+// host whose clock runs days ahead must not renew at every turn.
 func (a *Agent) maybeRenew(ctx context.Context) error {
 	a.mu.Lock()
 	id, st, asked := a.id, a.st, a.renew
@@ -552,10 +569,26 @@ func (a *Agent) maybeRenew(ctx context.Context) error {
 	if err != nil || (!due && !asked) {
 		return err
 	}
+	// The host's monotonic time, never its clock.
+	if !a.renewedAt.IsZero() && time.Since(a.renewedAt) < a.renewWait {
+		if !a.renewFailed {
+			// Asked before the gateway saw the new certificate; it asks again.
+			a.mu.Lock()
+			a.renew = false
+			a.mu.Unlock()
+		}
+		return nil
+	}
+	a.renewedAt = time.Now()
 	next, err := enroll.Renew(ctx, a.conn(), st, id, a.now(), nil)
 	if err != nil {
+		if a.renewFailed {
+			a.renewWait = min(a.renewWait*2, renewRetryMax)
+		} else {
+			a.renewFailed, a.renewWait = true, renewRetryFirst
+		}
 		a.note(err)
-		return nil // retried at the next turn; the node turns degraded on the control plane if it keeps failing
+		return nil // retried after renewWait; the node turns degraded on the control plane if it keeps failing
 	}
 	if err := a.o.Store.SaveIdentity(next); err != nil {
 		return err
@@ -564,6 +597,7 @@ func (a *Agent) maybeRenew(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	a.renewFailed, a.renewWait = false, renewedRest
 	a.mu.Lock()
 	a.id, a.renew = next, false
 	a.mu.Unlock()

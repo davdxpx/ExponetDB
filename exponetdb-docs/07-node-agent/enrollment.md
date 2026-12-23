@@ -163,6 +163,12 @@ the gateway listener, so enrollment can be exercised end to end there.
   certificate before it uses it and then sends every request over a new
   connection, so the renewed certificate is presented at once (an HTTP/2
   connection with a request in flight never becomes idle).
+- **[DECIDED]** (2026-12-23) Renewals are spaced, measured in the host's
+  monotonic time. After a renewal the agent rests one hour, whatever its
+  clock says: with a clock two days ahead every new certificate would count
+  as due again, and each renewal is a write and an audit event. After a
+  failed one it tries again after 1 minute, then after 2, 4, 8 and at most
+  10 minutes.
 - If renewal fails repeatedly, the node becomes `degraded` with
   `certificate_expiring` and a finding; at expiry it is `offline`.
 
