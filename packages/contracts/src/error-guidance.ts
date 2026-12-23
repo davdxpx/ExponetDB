@@ -40,7 +40,7 @@ const NODE_FAILURE_GUIDANCE = {
   journal_corrupt: {
     resolution: ADMIN,
     remediation:
-      'The node agent refuses every job because its journal is full or damaged. Run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent to the current release makes room by itself (node runbook, section 8.1). Otherwise follow section 8 there. Never edit or delete the journal by hand. Then start the operation again.',
+      'The node agent refuses every job because it cannot write its journal, or the journal is full or damaged. If the disk of its state directory is full, make room there; the agent goes on by itself (node runbook, section 8.2; an agent up to 0.9.0 needs a restart). Otherwise run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent to the current release makes room by itself (node runbook, section 8.1). Otherwise follow section 8 there. Never edit or delete the journal by hand. Then start the operation again.',
   },
   signature_invalid: {
     resolution: ADMIN,
@@ -218,7 +218,7 @@ const ENROLL_AGAIN =
 const UNSETTLED_GUIDANCE = {
   journal_corrupt: {
     resolution: ADMIN,
-    remediation: `The node agent refuses every job because its journal is full or damaged, so it cannot say what ran either. Run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent makes room by itself (node runbook, section 8.1); otherwise follow section 8 there. ${UNSETTLED} ${ENROLL_AGAIN}`,
+    remediation: `The node agent refuses every job because it cannot write its journal, or the journal is full or damaged, so it cannot say what ran either. If the disk of its state directory is full, make room there; the agent goes on by itself (node runbook, section 8.2; an agent up to 0.9.0 needs a restart). Otherwise run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent makes room by itself (node runbook, section 8.1); otherwise follow section 8 there. ${UNSETTLED} ${ENROLL_AGAIN}`,
   },
   signature_invalid: {
     resolution: ADMIN,

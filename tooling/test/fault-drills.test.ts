@@ -82,8 +82,11 @@ describe('the fault drills', () => {
     )
     expect(nightly).toContain("-tags pglab -count=1 -timeout 20m -run '^TestDrill'")
     expect(nightly).toContain('go test -count=1 ./internal/agent ./internal/journal')
+    expect(nightly).toContain("-run '^TestAFullDiskHealsTheLedger$' ./internal/helper")
     expect([...listed.keys()].filter((f) => f.startsWith('agent/')).sort()).toEqual([
       'agent/node/internal/agent/agent_test.go',
+      'agent/node/internal/agent/diskfull_test.go',
+      'agent/node/internal/helper/ledger_test.go',
       STORAGE,
       'agent/node/internal/journal/journal_test.go',
     ])

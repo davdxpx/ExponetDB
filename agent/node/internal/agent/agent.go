@@ -23,6 +23,7 @@ import (
 	"github.com/davdxpx/ExponetDB/agent/node/internal/clock"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/enroll"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/fsutil"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/journal"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/nodecrypto"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/protocol"
@@ -59,6 +60,7 @@ type Options struct {
 	HeartbeatInterval time.Duration
 	ProgressInterval  time.Duration
 	StartDeadline     time.Duration
+	MendInterval      time.Duration
 	// RunLimit overrides every capability's run limit (tests only).
 	RunLimit time.Duration
 	// Dial overrides the gateway URL of the state (tests only).
@@ -89,6 +91,9 @@ type Agent struct {
 	// lastCompaction survives sessions, so a forced reconnect does not
 	// compact again (compaction is daily).
 	lastCompaction time.Time
+	// triedMend is when mend last tried, or saw the failure first (only the
+	// session's loop uses it).
+	triedMend time.Time
 
 	mu     sync.Mutex
 	st     *state.State
@@ -107,9 +112,12 @@ type Agent struct {
 	unclassified error
 	// acked are statements this process does not send again: the gateway
 	// acknowledged them but the delivery could not be journaled (kept; the
-	// next start sends the same bytes and the gateway answers duplicate), or
+	// next mend or start sends the same bytes and the gateway answers duplicate), or
 	// they no longer match their journaled digest (never sent).
 	acked map[string]bool
+	// unsettled: a job's statement or its record could not be stored, so the
+	// job waits for mend.
+	unsettled bool
 	// uncertain are jobs whose accepted record's write failed after it
 	// began: the record may be on disk, so the job counts as known and
 	// nothing unstored is ever sent for it (correction review, round 4).
@@ -133,6 +141,9 @@ func New(o Options) (*Agent, error) {
 	}
 	if o.StartDeadline == 0 {
 		o.StartDeadline = 60 * time.Second
+	}
+	if o.MendInterval == 0 {
+		o.MendInterval = time.Minute
 	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
@@ -277,6 +288,82 @@ func (a *Agent) breakJournal(err error) {
 	a.note(err)
 }
 
+// roomToMend is what the state directory must take before the agent accepts
+// jobs again after a failed write: a statement (maxCompletion) and the
+// records of some jobs.
+const roomToMend = 2 * maxCompletion
+
+// leaveUnsettled notes that a job waits because of err: no other job runs
+// until mend settled it. A full journal compacts first.
+func (a *Agent) leaveUnsettled(err error) {
+	a.compactWhenFull(err)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.unsettled = true
+}
+
+// compactWhenFull lets a full journal compact at the next turn, at most
+// hourly, instead of waiting for the daily compaction.
+func (a *Agent) compactWhenFull(err error) {
+	if errors.Is(err, journal.ErrFull) && a.now().Sub(a.lastCompaction) > time.Hour {
+		a.lastCompaction = time.Time{}
+	}
+}
+
+// waitsForMend: a statement or its record could not be stored, and no try to
+// mend that succeeded since; no job runs meanwhile.
+func (a *Agent) waitsForMend() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.unsettled
+}
+
+// mend does between two jobs, at most once per MendInterval, what a restart
+// would do after a failed write (a full disk): it opens the journal and the
+// nonce cache again and settles the jobs that were left open, never running
+// one (recover). It waits until the state directory takes writes again. An
+// integrity failure is never mended here.
+func (a *Agent) mend() {
+	if a.brokenErr() != nil {
+		return
+	}
+	switch {
+	case a.journal.Err() == nil && a.nonces.Err() == nil && !a.waitsForMend():
+		a.triedMend = time.Time{}
+		return
+	case a.triedMend.IsZero():
+		// The first try comes one interval after the failure.
+		a.triedMend = time.Now()
+		return
+	case time.Since(a.triedMend) < a.o.MendInterval:
+		return
+	}
+	a.triedMend = time.Now()
+	if err := fsutil.HasRoom(a.o.Store.Path(state.JournalDir), roomToMend); err != nil {
+		a.log.Warn("the state directory still refuses writes; jobs wait", "error", err.Error())
+		return
+	}
+	for _, reopen := range []func() error{a.journal.Reopen, a.nonces.Reopen} {
+		if err := reopen(); errors.Is(err, journal.ErrCorrupt) {
+			a.breakJournal(err)
+			return
+		} else if err != nil {
+			a.note(err)
+			a.log.Warn("the journal could not be opened again; tried again later", "error", err.Error())
+			return
+		}
+	}
+	a.mu.Lock()
+	// The journal says now what became of these jobs; an acknowledged
+	// statement is sent once more and answered as a duplicate.
+	a.unsettled, a.uncertain, a.acked = false, nil, map[string]bool{}
+	a.mu.Unlock()
+	a.recover()
+	if a.brokenErr() == nil && a.journal.Err() == nil && !a.waitsForMend() {
+		a.log.Info("writing works again; jobs are accepted")
+	}
+}
+
 func (a *Agent) lastErrors() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -342,6 +429,7 @@ func (a *Agent) session(ctx context.Context) error {
 			a.compact()
 			a.lastCompaction = now
 		}
+		a.mend()
 		envelope, err := a.claim(sctx)
 		if err != nil {
 			return err
@@ -692,7 +780,7 @@ func (a *Agent) handle(ctx context.Context, envelope canon.Object) {
 // (rejected with reason) is stored and journaled, then the abandoned record.
 // When that cannot be done the job stays open (never executed) and the next
 // start settles it. The job is journaled, so nothing unstored is ever sent
-// for it: that would be a second statement once the next start gives the
+// for it: that would be a second statement once mend or the next start gives the
 // job its stored one (correction review, round 2).
 func (a *Agent) unstarted(ctx context.Context, job *verify.Job, reason string) {
 	data, _, err := a.build(job.JobID, job.ArgsHash, "rejected", reason, nil, nil, nil)
@@ -707,13 +795,18 @@ func (a *Agent) unstarted(ctx context.Context, job *verify.Job, reason string) {
 }
 
 func (a *Agent) execute(ctx context.Context, job *verify.Job) {
+	if a.waitsForMend() {
+		// A job that ran now could perhaps not state its outcome.
+		a.deliveryRejection(ctx, job.JobID, job.ArgsHash, verify.JournalCorrupt)
+		return
+	}
 	if err := a.journal.Accept(journal.Accepted{
 		JobID: job.JobID, OperationID: job.OperationID, Capability: job.Capability, ArgsHash: job.ArgsHash,
 		Nonce: job.Nonce, IssuedAt: stamp(job.IssuedAt), ExpiresAt: stamp(job.ExpiresAt),
 	}); err != nil {
 		a.note(err)
 		if errors.Is(err, journal.ErrUncertain) {
-			// The accepted record may be on disk: the next start may know the
+			// The accepted record may be on disk: mend or the next start may know the
 			// job and give it its one statement, so nothing is sent now, nor
 			// for a re-delivery (correction review, rounds 3 and 4). It never
 			// ran.
@@ -723,15 +816,13 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 				a.uncertain = map[string]bool{}
 			}
 			a.uncertain[job.JobID] = true
+			a.unsettled = true
 			a.mu.Unlock()
 			return
 		}
 		// Not journaled (a full or already broken journal): this delivery is
-		// answered, never the job. A full journal compacts at the next turn,
-		// at most hourly, instead of waiting for the daily compaction.
-		if errors.Is(err, journal.ErrFull) && a.now().Sub(a.lastCompaction) > time.Hour {
-			a.lastCompaction = time.Time{}
-		}
+		// answered, never the job.
+		a.compactWhenFull(err)
 		a.deliveryRejection(ctx, job.JobID, job.ArgsHash, verify.JournalCorrupt)
 		return
 	}
@@ -755,7 +846,7 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 	if err := a.journal.Start(job.JobID); err != nil {
 		// The journal cannot record the start, so nothing runs. The job is
 		// journaled as accepted: its one statement (a rejection) is stored
-		// before anything is sent, and the next start settles it from those
+		// before anything is sent, and mend or the next start settles it from those
 		// bytes, never signing a second one (correction review of F7).
 		a.note(err)
 		a.unstarted(ctx, job, verify.JournalCorrupt)
@@ -820,7 +911,7 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 	}
 	// The statement is stored and journaled (stated) before the completion
 	// is: a crash or a failed write in between leaves a started job with its
-	// statement, which the next start completes from exactly that statement
+	// statement, which mend or the next start completes from exactly that statement
 	// and delivers (never interrupted, never signed again). Until then the
 	// job stays in flight.
 	data, stated, err := a.build(job.JobID, job.ArgsHash, outcome, "", result, run.Steps(), excerpt)
