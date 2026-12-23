@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url'
 import { agentApi } from '@exponetdb/application'
 import {
   AgentGateway,
@@ -6,13 +5,13 @@ import {
   certificatePem,
   type GatewayPki,
   gatewayIdentityDue,
-  loadAgentPackage,
   loadGatewayPki,
   mintGatewayIdentity,
 } from '@exponetdb/nodes'
 import type { HealthCheck } from '@exponetdb/observability'
 import type { GatewayConfig } from '../config/env.ts'
 import { type AgentListener, listenAgentApi } from '../interfaces/gateway/agent-listener.ts'
+import { imageAgentPackage } from './agent-release.ts'
 import type { RoleServices } from './role.ts'
 import type { Runtime } from './runtime.ts'
 
@@ -24,9 +23,6 @@ import type { Runtime } from './runtime.ts'
  * server CA and replaces daily, or within a minute when it is not valid yet
  * because the clock was ahead. Readiness says whether agents can connect.
  */
-
-/** The agent release of the image, next to the program (`/app/agent-package`; ADR-0042 §3). */
-const AGENT_PACKAGE_DIRECTORY = fileURLToPath(new URL('../agent-package/', import.meta.url))
 
 const PKI_RETRY_MS = 30_000
 /** How often the gateway looks whether its identity is still right for the time it is now. */
@@ -54,7 +50,7 @@ export function composeGateway(
   // Without a readable release the gateway serves everything else.
   const offered = async (): Promise<AgentPackage | undefined> => {
     try {
-      const found = await loadAgentPackage(AGENT_PACKAGE_DIRECTORY)
+      const found = await imageAgentPackage()
       log.info('gateway.agent_package', { version: found?.version ?? 'none' })
       return found
     } catch (error) {

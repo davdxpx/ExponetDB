@@ -2535,6 +2535,28 @@ export const NODE_ROUTES = [
     ],
   },
   {
+    operationId: 'planNodeAgentUpdate',
+    method: 'post',
+    path: '/nodes/{nodeId}/agent-updates',
+    summary:
+      'Plan an update of a node agent (node.agent.update) to the signed release this Control Plane carries; the host checks it, and returns to its installed version by itself when the new one does not prove that it works.',
+    action: 'node.agent.update.plan',
+    pathParams: nodeParams,
+    body: z.strictObject({}),
+    response: planned,
+    errors: [
+      'CSRF_FAILED',
+      'IDEMPOTENCY_KEY_REUSED',
+      'NOT_FOUND',
+      'CONFLICT',
+      'NODE_OFFLINE',
+      'NODE_REVOKED',
+      'CAPABILITY_UNAVAILABLE',
+      'REGISTRY_CONFLICT',
+      'POLICY_DENIED',
+    ],
+  },
+  {
     operationId: 'planNodeDecommissioning',
     method: 'post',
     path: '/nodes/{nodeId}/decommission',

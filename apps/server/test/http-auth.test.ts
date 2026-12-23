@@ -78,6 +78,7 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       'listNodeObservations',
       'listNodes',
       'planCredentialRotation',
+      'planNodeAgentUpdate',
       'planNodeConfigUpdate',
       'planNodeDecommissioning',
       'planNodeEnrollment',

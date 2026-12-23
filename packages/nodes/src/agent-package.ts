@@ -18,10 +18,18 @@ const MANIFEST_BYTES_MAX = 64 * 1024
 const SIGNATURE_BYTES_MAX = 4096
 const HEX_DIGEST = /^[0-9a-f]{64}$/
 
-export interface AgentPackage {
+/** What a plan names of the offered release, and what it checks before a host is asked. */
+export interface AgentRelease {
   readonly version: string
+  /** The commit the release was built from. */
+  readonly commit: string
+  /** The protocol majors its agent speaks. */
+  readonly protocolMajors: readonly number[]
   /** `sha256:<hex>` of the manifest: what an update job names. */
   readonly manifestDigest: string
+}
+
+export interface AgentPackage extends AgentRelease {
   /** One piece of a part, or `undefined` for anything that is not in this release. */
   read(
     request: Pick<JobPackageRequest, 'part' | 'digest' | 'offset'>,
@@ -54,14 +62,21 @@ async function smallFile(path: string, max: number): Promise<Buffer | undefined>
   }
 }
 
-/** The sizes of the files a manifest names, by digest. */
-function filesOf(manifest: JsonValue): { version: string; sizes: ReadonlyMap<string, number> } {
+/** What a manifest says of its release, and the sizes of the files it names, by digest. */
+function contentOf(manifest: JsonValue): Omit<AgentRelease, 'manifestDigest'> & {
+  readonly sizes: ReadonlyMap<string, number>
+} {
   const damaged = () => new Error('agent package: the manifest cannot be read')
   if (!isJsonObject(manifest)) {
     throw damaged()
   }
-  const { version, architectures } = manifest
-  if (typeof version !== 'string' || !isJsonObject(architectures ?? null)) {
+  const { version, commit, protocolMajors, architectures } = manifest
+  if (
+    typeof version !== 'string' ||
+    typeof commit !== 'string' ||
+    !Array.isArray(protocolMajors) ||
+    !isJsonObject(architectures ?? null)
+  ) {
     throw damaged()
   }
   const sizes = new Map<string, number>()
@@ -84,7 +99,12 @@ function filesOf(manifest: JsonValue): { version: string; sizes: ReadonlyMap<str
       sizes.set(sha256, size)
     }
   }
-  return { version, sizes }
+  return {
+    version,
+    commit,
+    protocolMajors: protocolMajors.filter((m): m is number => typeof m === 'number'),
+    sizes,
+  }
 }
 
 function piece(bytes: Buffer, offset: number): JobPackageResponse | undefined {
@@ -112,7 +132,7 @@ export async function loadAgentPackage(directory: string): Promise<AgentPackage 
   if (!parsed.ok) {
     throw new Error('agent package: the manifest is not JSON')
   }
-  const { version, sizes } = filesOf(parsed.value)
+  const { sizes, ...release } = contentOf(parsed.value)
   for (const [hex, size] of sizes) {
     const found = await stat(join(directory, 'files', hex)).catch(() => undefined)
     if (found?.isFile() !== true || found.size !== size) {
@@ -121,7 +141,7 @@ export async function loadAgentPackage(directory: string): Promise<AgentPackage 
   }
   const manifestDigest = `sha256:${createHash('sha256').update(manifest).digest('hex')}`
   return {
-    version,
+    ...release,
     manifestDigest,
     async read({ part, digest, offset }) {
       if (part !== 'file') {

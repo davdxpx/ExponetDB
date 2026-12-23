@@ -129,8 +129,8 @@ the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3)
 | `agent.update.confirm@1` | apply | helper | idempotent | only the helper of the version on trial, for this id and manifest, while the guard watches |
 
 An agent offers the three only when release keys are built into it and the host
-has the layout of ADR-0042 §1. **[PLANNED]** (ADR-0042 §10, piece 4) No
-operation of the Control Plane creates these jobs yet.
+has the layout of ADR-0042 §1. Only `node.agent.update` creates these jobs
+([`control-plane.md` §9.10](./control-plane.md#910-updating-the-agent-nodeagentupdate)).
 
 Promoting a restored scratch cluster to serve a target is a **placement move**
 (registry operation, **[PLANNED]**), not a node capability.
