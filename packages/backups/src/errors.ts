@@ -38,6 +38,7 @@ export type BackupConflictReason =
   | 'point_in_time_outside_window'
   | 'no_backup_selectable'
   | 'archive_time_unknown'
+  | 'backup_before_timeline_change'
   | 'repository_engine_below_floor'
   | 'repository_unencrypted'
 

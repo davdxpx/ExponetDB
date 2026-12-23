@@ -12800,6 +12800,7 @@
               "repository_engine_below_floor",
               "repository_unencrypted",
               "archive_time_unknown",
+              "backup_before_timeline_change",
               "nothing_to_purge",
               "cluster_not_external",
               "node_not_served"
