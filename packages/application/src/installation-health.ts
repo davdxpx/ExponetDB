@@ -1,4 +1,5 @@
-import { chainHead, exportSinks, latestCheckpoints } from '@exponetdb/audit'
+import { chainHead, exportSinks, latestCheckpoints, standingBreaks } from '@exponetdb/audit'
+import { countAccountsLeftBehind } from '@exponetdb/auth'
 import type { InstallationHealth } from '@exponetdb/contracts'
 import {
   HEARTBEAT_STALE_SECONDS,
@@ -293,6 +294,10 @@ async function auditChain(
       if (t.lastReason !== null) reasons.push(t.lastReason)
     }
   }
+  // A break stands beside whatever the next run of the check came to.
+  for (const found of await standingBreaks(q)) {
+    reasons.push(`${found.foundBy}_verification_failed`, found.reason)
+  }
   const unique = [...new Set(reasons)].sort().slice(0, 16)
   return {
     component: 'audit_chain',
@@ -379,5 +384,6 @@ export async function readInstallationHealth(
     components,
     ...(unobserved.length === 0 ? {} : { unobserved }),
     observedAt: iso(nowMs),
+    accountsLeftBehind: await countAccountsLeftBehind(q),
   }
 }

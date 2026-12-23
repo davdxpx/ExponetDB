@@ -120,6 +120,32 @@ func (u *Updater) Record() (*Record, error) {
 	return &r, nil
 }
 
+// ErrOpen: an update is in progress and nothing else changes this host.
+var ErrOpen = errors.New("agent update: an update of the agent is in progress")
+
+// Idle is nil when no update is in progress. A record that cannot be read is
+// not "none".
+func (u *Updater) Idle() error {
+	r, err := u.Record()
+	if err == nil && r != nil && !r.Closed {
+		err = ErrOpen
+	}
+	return err
+}
+
+// Repeatable is nil when a setup may install this version again: no update is
+// in progress, and none has brought a newer version since.
+func (u *Updater) Repeatable(version string) error {
+	if err := u.Idle(); err != nil {
+		return err
+	}
+	installed, err := u.linked(linkCurrent)
+	if err == nil && installed != "" && agentrelease.Older(version, installed) {
+		err = fmt.Errorf("agent update: %s is installed already, a newer version than %s; use the package of %s", installed, version, installed)
+	}
+	return err
+}
+
 // write replaces the record durably; r changes only when that succeeded.
 func (u *Updater) write(r *Record, next Record) error {
 	next.Schema = RecordSchema

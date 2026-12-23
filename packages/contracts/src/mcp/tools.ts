@@ -38,6 +38,7 @@ import {
   AdvisorRunSchema,
   AuditEventSchema,
   BackupCatalogSchema,
+  BackupSchema,
   DriftCheckSchema,
   DriftCheckSummarySchema,
   ExplainResultSchema,
@@ -288,6 +289,11 @@ export const McpVerificationResultsSchema = z
  * agent would only see pseudonyms, and the tool list stays within its bound).
  */
 const McpOperationApprovalSchema = OperationApprovalSchema.omit({ decisions: true })
+
+/** The catalog without the check that waits or runs: the served list is close to its size limit. */
+const McpBackupCatalogSchema = BackupCatalogSchema.extend({
+  backups: z.array(BackupSchema.omit({ latestCheck: true })),
+})
 
 const McpOperationSchema = OperationSchema.omit({ verifications: true })
   .extend({ approval: McpOperationApprovalSchema.optional() })
@@ -911,7 +917,7 @@ export const MCP_TOOLS = [
       }),
       limit: limit(200, 50),
     }),
-    output: BackupCatalogSchema,
+    output: McpBackupCatalogSchema,
     limits: { maxItems: 200, defaultItems: 50 },
     wave: '9',
     status: 'served',

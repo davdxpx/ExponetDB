@@ -138,7 +138,10 @@ func labCommand(args []string, d deps) (int, bool) {
 		switch {
 		case err != nil:
 		case args[0] == "lab-prepare":
-			_, err = u.Prepare("lab", digest, p)
+			var m *agentrelease.Manifest
+			if m, err = agentrelease.Parse(p.Manifest); err == nil {
+				_, err = u.Prepare(agentupdate.Order{ID: "lab", Version: m.Version, ManifestSHA256: digest}, p)
+			}
 		default:
 			err = u.Confirm("lab", digest, version)
 		}

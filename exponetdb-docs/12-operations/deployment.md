@@ -95,7 +95,7 @@ startup; problems name the variable and a reason, never a value.
 | `EXPONETDB_INTERNAL_LISTEN` | serve, worker, gateway | default `127.0.0.1:9464`: `/healthz/detail`, `/metrics`; the container health probe asks it |
 | `EXPONETDB_SHUTDOWN_TIMEOUT_MS` | serve, worker, gateway | default 25000 (1000 to 300000): the drain window on SIGTERM; the role is not ready at once, claims nothing new and lets the running step finish; the heartbeat is marked stopped also when the window runs out. **[DECIDED]** (VC-043, 2026-11-02) the worker runs with 120000 and its container's stop grace period lies above the value (130 s), or a redeploy cuts a running apply ([`upgrades.md` §1.1](./upgrades.md#11-the-upgrade-card)). A whole stop takes up to 4 s more than this value (heartbeat, pool and listener 3 s, traces 1 s): 29 s by default, inside the 30 s a container gets on Coolify when nobody sets more. A role cannot see its container's grace period, so it warns: at the start when its stop can take 30 s or longer (`process.stop_window_long`, with the milliseconds needed), and in the first 10 minutes when an earlier process of the role fell silent within the day before, or since, without a complete stop (`process.predecessor_lost`; besides a short grace period a crash or a memory kill looks the same). With a longer value, look for both after a redeploy: some platforms do not pass a stop timeout from their options on |
 | `EXPONETDB_AUDIT_EXPORT_DIR` or `EXPONETDB_AUDIT_S3_*` | worker | checkpoint export sink: a directory (development; its file system must support hard links) or S3-compatible storage (`ENDPOINT`, `REGION`, `BUCKET`, optional `PREFIX`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, optional `OBJECT_LOCK_MODE` and `OBJECT_LOCK_DAYS`); without one, worker readiness is degraded. The worker also reads the copies back and compares them, so the S3 key needs to list the bucket and read its objects |
-| `EXPONETDB_AUDIT_ACCEPTED_GAPS` | worker (optional) | sequences of audit events lost by a restore of the Control Store, `<first>-<last>`, comma separated, ascending, at most 16; their exported checkpoints no longer count as a mismatch ([`../02-control-plane/audit.md` §4.5](../02-control-plane/audit.md#45-verification)). Set it only from the restore runbook; anything malformed refuses the start |
+| `EXPONETDB_AUDIT_ACCEPTED_GAPS` | worker (optional) | sequences of audit events lost by a restore of the Control Store, `<first>-<last>`, comma separated, ascending, at most 16; their exported checkpoints no longer count as a mismatch ([`../02-control-plane/audit.md` §4.5](../02-control-plane/audit.md#45-verification)). Set it only from the restore runbook, or for a copy that is lost for good and whose cause is known; anything malformed refuses the start |
 | `EXPONETDB_LOG_LEVEL`, `EXPONETDB_OTLP_ENDPOINT` | all (OTLP: roles, migrate, prune) | |
 | `EXPONETDB_GATEWAY_LISTEN` | gateway (optional, Wave 5) | the private agent listener, e.g. `10.30.2.2:7443`: HTTP/2 over TLS 1.3 with client certificates ([`../07-node-agent/control-plane.md` §5](../07-node-agent/control-plane.md#5-gateway)). Unset: no agent listener. Set: the gateway opens it once the agent PKI exists (`exponetdb node-pki init`) and is not ready until then (check `agent_listener`). Never on a public interface |
 
@@ -365,6 +365,19 @@ owner's pgBackRest setup, adopted then owned in Part B of Wave 9 (OD-52).
   checks and the rollback are the card of [`upgrades.md` §1.1](./upgrades.md#11-the-upgrade-card).
 - Agent releases are separate artifacts with their own version and a
   compatibility range with the server ([`upgrades.md`](./upgrades.md)).
+- **Building the image** (`docker build .`) needs the network: for the base
+  images, the packages of the lockfile, and the signed agent release that
+  `agent/node/VERSION` names (`github.com` and `api.github.com`, without a
+  credential). Only the last one is optional: without it the build says
+  "WARNING: this image carries no node agent release" and that image offers no
+  agent update. Right after a release the step may wait up to 15 minutes for
+  the agent's package; `--build-arg EXPONETDB_AGENT_PACKAGE_WAIT=no` turns the
+  wait off, as CI does. A package that still has a wrong signature or digest at
+  the third download stops the build, and the last lines of the output say what
+  to do. Automation that stops after a failed build then rolls out no further
+  release until a person has looked: intended for a forged package.
+  Docker keeps the result of the step: to build the same commit again after the
+  package has come, use `docker build --no-cache`.
 - **[DECIDED]** (owner, 2026-11-02) The release image is also published to a
   **private** package on the GitHub Container Registry,
   `ghcr.io/davdxpx/exponetdb:<commit>`, by the manual workflow
