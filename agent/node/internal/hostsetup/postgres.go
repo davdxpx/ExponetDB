@@ -73,6 +73,9 @@ type facts struct {
 	IdentErrors []string `json:"identErrors"`
 	// ConfigErrors keep PostgreSQL from loading its files again.
 	ConfigErrors []string `json:"configErrors"`
+	// Foreign are files with rules or mappings for the agent's role that no
+	// setup wrote; an access file can include others.
+	Foreign []string `json:"foreign"`
 	// HbaFirst: the agent's two rules are the first ones. IdentMapped: its user is
 	// mapped. Both are read from the files as they are on the disk.
 	HbaFirst    bool `json:"hbaFirst"`
@@ -103,6 +106,16 @@ const factsQuery = `SELECT pg_catalog.json_build_object(
                   FROM pg_catalog.pg_ident_file_mappings WHERE error IS NOT NULL),
   'configErrors', (SELECT coalesce(pg_catalog.json_agg(sourcefile || ':' || sourceline || ': ' || error), '[]')
                    FROM pg_catalog.pg_file_settings WHERE error <> 'setting could not be applied'),
+  'foreign', (SELECT coalesce(pg_catalog.json_agg(DISTINCT file_name), '[]') FROM (
+      SELECT file_name FROM pg_catalog.pg_hba_file_rules
+      WHERE pg_catalog.array_to_string(user_name, ',') LIKE '%exponetdb\_node%'
+        AND NOT (file_name = pg_catalog.current_setting('hba_file') AND database = '{all,replication}' AND user_name = '{exponetdb_node}'
+          AND (type = 'local' AND auth_method = 'peer' AND options = '{map=exponetdb}'
+            OR type = 'host' AND address = 'all' AND auth_method = 'reject'))
+      UNION ALL SELECT file_name FROM pg_catalog.pg_ident_file_mappings
+      WHERE pg_username LIKE '%exponetdb\_node%'
+        AND NOT (file_name = pg_catalog.current_setting('ident_file') AND map_name = 'exponetdb'
+          AND sys_name = 'exponetdb-node' AND pg_username = 'exponetdb_node')) f),
   'hbaFirst', (SELECT count(*) = 2 FROM pg_catalog.pg_hba_file_rules
                WHERE database = '{all,replication}' AND user_name = '{exponetdb_node}'
                  AND (rule_number = 1 AND type = 'local' AND auth_method = 'peer' AND options = '{map=exponetdb}'

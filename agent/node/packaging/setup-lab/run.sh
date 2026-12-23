@@ -17,7 +17,7 @@ steps=(record install files user configuration postgres ident-$pg/main hba-$pg/m
   enroll enrolled trust enable start complete)
 all=(fresh check terminal refusals broken-file early held renamed changed enrolling clusters)
 for step in "${steps[@]}"; do all+=("cut-$step"); done
-all+=(removed remove-refusals remove-kept remove-by-hand remove-enrolling)
+all+=(removed remove-refusals remove-kept remove-by-hand remove-enrolling remove-beside remove-restart)
 for step in stop record postgres "role-$pg/main" "hba-$pg/main" "ident-$pg/main" "reload-$pg/main" units files data user record-gone programs versions; do
   all+=("remove-cut-$step")
 done
@@ -449,6 +449,59 @@ case "$scenario" in
     until_true 30 on sh -c '! pgrep -f "exponetdb-node [e]nroll"' || fail "the enrollment does not end"
     remove --yes || fail "the removal"
     unchanged "an interrupted setup and its removal" ;;
+  remove-beside)
+    # A group of that name was there, and a cluster that lets nobody in without
+    # a password; neither has to do with the agent.
+    on groupadd -r exponetdb-node
+    on pg_createcluster "$pg" two > /dev/null
+    on sh -c "echo 'local all all scram-sha-256' > /etc/postgresql/$pg/two/pg_hba.conf"
+    on pg_ctlcluster "$pg" two start
+    before="$(picture)"
+    on sh -c 'echo "setup install crash" > /run/lab-fault'
+    if with_token --cluster "$pg/main"; then fail "it did not stop"; fi
+    remove --yes || fail "the removal of an interrupted setup"
+    says "exponetdb node enrollment status srv_"
+    unchanged "an interrupted setup and its removal"
+    with_token --cluster "$pg/main" || fail "the setup"
+    remove --yes || fail "the removal"
+    says "PostgreSQL $pg/two as it is"
+    says "the group exponetdb-node, which was there before the setup"
+    unchanged "a setup and its removal"
+    with_token --cluster "$pg/main" || fail "the second setup"
+    # Somebody uses the role through a file of their own, and the other cluster the agent.
+    on sh -c "cd /etc/postgresql/$pg/main && echo 'local all exponetdb_node peer map=other' > extra.conf && chmod 644 extra.conf && echo 'include extra.conf' >> pg_hba.conf"
+    on sh -c "echo \"archive_command = '/usr/bin/exponetdb-node archive %p'\" >> /etc/postgresql/$pg/two/postgresql.conf"
+    if remove --yes; then fail "the other cluster calls the agent"; fi
+    says "PostgreSQL $pg/two still uses a file of the agent"
+    on sed -i '$d' "/etc/postgresql/$pg/two/postgresql.conf"
+    remove --yes || fail "the second removal"
+    says "extra.conf has rules for it that the setup did not write"
+    [ "$(sql "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'exponetdb_node'")" == t ] || fail "the role somebody uses is gone" ;;
+  remove-restart)
+    # Something breaks while the person thinks about it: the agent goes on.
+    with_token || fail "the setup"
+    f="/etc/postgresql/$pg/main/postgresql.conf"
+    on cp -a "$f" /root/kept
+    on sh -c 'echo "remove stop hold" > /run/lab-fault'
+    remove --yes & pid=$!
+    until_true 30 grep -q 'Stopping the agent' "$work/$host.out" || fail "it did not get there"
+    on sh -c "echo 'nonsense = 1' >> $f"; set_up="$(picture | grep -v linux-amd64)"
+    on rm /run/lab-fault
+    if wait "$pid"; then fail "it went on with broken settings"; fi
+    says "have an error, so it would not load them again"
+    [ "$(picture)" == "$set_up" ] || { diff <(echo "$set_up") <(picture) >&2 || true; fail "a late refusal changed something"; }
+    on cp -a /root/kept "$f"
+    works
+    # Killed before its units are gone, a restart of the host brings the agent back.
+    on sh -c 'echo "remove units crash" > /run/lab-fault'
+    if remove --yes; then fail "it did not stop"; fi
+    docker restart "$host" > /dev/null
+    until_true 60 on systemctl is-active exponetdb-node.service || fail "the agent is not back"
+    until_true 60 on runuser -u postgres -- psql -Xqc 'SELECT 1' || fail "PostgreSQL is not back"
+    remove --yes || fail "the second run"
+    # Docker writes these anew at a start.
+    same() { grep -v '/etc/\(hosts\|hostname\|resolv.conf\)'; }
+    [ "$(picture | same)" == "$(same <<< "$before")" ] || { diff <(same <<< "$before") <(picture | same) >&2 || true; fail "something is left"; } ;;
   remove-cut-*)
     with_token || fail "the setup"
     loaded="$(sql 'SELECT pg_conf_load_time()')"

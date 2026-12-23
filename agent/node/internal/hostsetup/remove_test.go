@@ -16,15 +16,17 @@ import (
 	"github.com/davdxpx/ExponetDB/agent/node/internal/state"
 )
 
-type quietUnits struct{ running bool }
+type quietUnits struct{ running, active bool }
 
-func (quietUnits) Look() (agentupdate.Look, error) { return agentupdate.Look{}, nil }
-func (quietUnits) Stop() error                     { return nil }
-func (quietUnits) StopNow() error                  { return nil }
-func (quietUnits) Start() error                    { return nil }
-func (quietUnits) Reload() error                   { return nil }
-func (quietUnits) StartGuard() error               { return nil }
-func (u quietUnits) RunActive() (bool, error)      { return u.running, nil }
+func (u quietUnits) Look() (agentupdate.Look, error) {
+	return agentupdate.Look{AgentActive: u.active}, nil
+}
+func (quietUnits) Stop() error                { return nil }
+func (quietUnits) StopNow() error             { return nil }
+func (quietUnits) Start() error               { return nil }
+func (quietUnits) Reload() error              { return nil }
+func (quietUnits) StartGuard() error          { return nil }
+func (u quietUnits) RunActive() (bool, error) { return u.running, nil }
 
 type wallClock struct{}
 
@@ -87,6 +89,28 @@ func TestJobsWithoutAnEndKeepTheAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused("an interrupted job ExponetDB does not know about")
+	// A removal began and the host was restarted: with its unit still there,
+	// the agent came back and may have taken this job.
+	again := func() error {
+		r := testRecord()
+		r.Removal = &RecordRemoval{}
+		return h.checkIdle(context.Background(), &Removal{Record: r}, RemovalOptions{})
+	}
+	if err := again(); err != nil {
+		t.Errorf("without its unit: %v", err)
+	}
+	write(t, h, agentUnit, "")
+	if err := again(); err == nil || !strings.Contains(err.Error(), id) {
+		t.Errorf("with its unit: %v", err)
+	}
+	if err := os.Remove(h.path(agentUnit)); err != nil {
+		t.Fatal(err)
+	}
+	h.Updater.Units = quietUnits{active: true}
+	if err := again(); err == nil || !strings.Contains(err.Error(), id) {
+		t.Errorf("running: %v", err)
+	}
+	h.Updater.Units = quietUnits{}
 	if p, err := idle(true); err != nil || len(p.Unfinished) != 1 {
 		t.Errorf("given up: %v %v", p.Unfinished, err)
 	}
@@ -139,7 +163,7 @@ func TestWhatHappensToTheRole(t *testing.T) {
 		use                 *roleUse
 		record              *Record
 		recovery, standbys  bool
-		foreign             bool
+		foreign, included   bool
 		drop, lock, rulesGo bool
 	}{
 		"its own":                          {use: &roleUse{Comment: mine, Login: true}, record: r, drop: true, rulesGo: true},
@@ -153,6 +177,7 @@ func TestWhatHappensToTheRole(t *testing.T) {
 		"a standby":                        {use: &roleUse{Comment: roleComment("primary"), Login: true}, record: r, recovery: true},
 		"a standby, locked by its primary": {use: &roleUse{Comment: roleComment("primary")}, record: r, recovery: true},
 		"a rule of somebody else":          {use: &roleUse{Comment: mine, Login: true}, record: r, foreign: true},
+		"a rule in an included file":       {use: &roleUse{Comment: mine, Login: true}, record: r, included: true},
 		"a primary with standbys":          {use: &roleUse{Comment: mine, Login: true}, record: r, standbys: true},
 		"somebody else's without sign-in":  {use: &roleUse{Comment: ""}, record: r, rulesGo: true},
 	} {
@@ -166,6 +191,9 @@ func TestWhatHappensToTheRole(t *testing.T) {
 			cluster := goodCluster()
 			f := cluster.facts
 			f.Recovery, f.Standbys = c.recovery, c.standbys
+			if c.included {
+				f.Foreign = []string{"/etc/postgresql/16/main/extra.conf"}
+			}
 			answers(t, h, f, c.use)
 			a, err := h.assess(context.Background(), &cluster, c.record)
 			if err != nil {
@@ -232,16 +260,16 @@ func TestAClusterThatCannotBeAskedIsNeverPassedOver(t *testing.T) {
 	write(t, h, testHba, hbaLines)
 	write(t, h, testIdent, "")
 	stopped := Cluster{LocalName: "16/main"}
-	if _, err := h.outOfReach(&Removal{}, &stopped); err == nil {
+	if _, err := h.outOfReach(context.Background(), &Removal{}, &stopped); err == nil {
 		t.Error("a stopped cluster with the rules, unknown to the record")
 	}
 	p := &Removal{}
-	if skip, err := h.outOfReach(p, &Cluster{LocalName: "16/main", Online: true, Unfit: "x"}); err != nil || !skip || len(p.Kept) != 1 {
+	if skip, err := h.outOfReach(context.Background(), p, &Cluster{LocalName: "16/main", Online: true, Unfit: "x"}); err != nil || !skip || len(p.Kept) != 1 {
 		t.Errorf("an unsupported one: %v %v %q", skip, err, p.Kept)
 	}
 	write(t, h, testHba, "# exponetdb_node\n")
 	p = &Removal{}
-	if skip, err := h.outOfReach(p, &stopped); err != nil || !skip || len(p.Kept) != 0 {
+	if skip, err := h.outOfReach(context.Background(), p, &stopped); err != nil || !skip || len(p.Kept) != 0 {
 		t.Errorf("one without anything: %v %v %q", skip, err, p.Kept)
 	}
 	p = &Removal{Record: testRecord()}

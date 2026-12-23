@@ -91,18 +91,28 @@ func remove(ctx context.Context, check, yes bool, o hostsetup.RemovalOptions, st
 	if err := host.Remove(ctx, plan, o); err != nil {
 		return fmt.Errorf("%w\n\nRun the same command again to go on", err)
 	}
-	node := plan.NodeID
-	if node == "" {
-		node = "<node>"
-	}
 	fmt.Fprintln(d.stdout, "\nDone. The node agent is off this server.")
 	for _, line := range plan.DescribeKept() {
 		fmt.Fprintln(d.stdout, line)
+	}
+	if plan.NodeID == "" {
+		server := "<server>"
+		if plan.Record != nil {
+			server = plan.Record.Node.ServerID
+		}
+		fmt.Fprintf(d.stdout, `
+Nothing here says whether this server was enrolled. On your computer:
+  exponetdb node enrollment status %s
+If it lists a node that is not decommissioned, this server cannot be set up
+again before you run:
+  exponetdb node decommission <node> --apply
+`, server)
+		return nil
 	}
 	fmt.Fprintf(d.stdout, `
 ExponetDB still lists the node. Next, on your computer:
   exponetdb node decommission %s --apply
 Until then it reads as offline, and this server cannot be set up again.
-`, node)
+`, plan.NodeID)
 	return nil
 }

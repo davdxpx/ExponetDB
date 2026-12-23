@@ -713,6 +713,10 @@ func (h *Host) place(r *Record, file string, data []byte) error {
 func (h *Host) files(ctx context.Context, p *Plan, r *Record) error {
 	// Any run of systemd-sysusers makes the user once its file is there.
 	if _, err := h.LookupUser(agentUser); isUnknownUser(err) {
+		if !r.User {
+			_, err := h.Run(ctx, Command{Path: getent, Args: []string{"group", agentUser}})
+			r.GroupThere = err == nil
+		}
 		r.User, r.UID = true, -1
 		if err := h.saveRecord(r); err != nil {
 			return err

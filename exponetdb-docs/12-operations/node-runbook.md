@@ -284,6 +284,9 @@ the setup with its copies of the two files.
   for, or that standbys get from this server. (A standby that reads only from an
   archive is not seen: its role goes with the one here.)
   While it can sign in, the rules that keep it off the network stay, too;
+- a cluster that has nothing of the setup and does not let its owner sign in
+  without a password. Only its files are read, not its settings in use;
+- a group `exponetdb-node` that was there before the setup;
 - the agent's entries in the system's log.
 
 **It refuses,** and changes nothing, while
@@ -302,8 +305,9 @@ the setup with its copies of the two files.
   directory that would be deleted.
 
 **Afterwards,** on your computer: `exponetdb node decommission <node> --apply`;
-the command prints the node's id. Until then the node reads `offline` and the
-server cannot be enrolled again. A new setup (§2.1) then works on the same host.
+the command prints the node's id, or how to find it when the setup never got
+that far. Until then the node reads `offline` and the server cannot be enrolled
+again. A new setup (§2.1) then works on the same host.
 
 **When it breaks off,** run the same command again. When the installed program
 is gone already, run the one of an unpacked release (§2.1, step 2) with `remove`

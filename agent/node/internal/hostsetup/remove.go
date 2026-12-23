@@ -25,7 +25,10 @@ import (
 // The other programs a removal runs.
 const (
 	userdel  = "/usr/sbin/userdel"
+	usermod  = "/usr/sbin/usermod"
 	groupdel = "/usr/sbin/groupdel"
+
+	agentUnit = "/etc/systemd/system/exponetdb-node.service"
 )
 
 // ownDirectories belong to the agent alone: a setup refuses a host that has
@@ -47,6 +50,8 @@ type Removal struct {
 	Unfinished []string
 
 	does []string
+	// unasked are stopped clusters whose settings could not be read.
+	unasked []string
 }
 
 // RemovalOptions are what a person decided beforehand.
@@ -84,39 +89,48 @@ func (h *Host) LookRemoval(ctx context.Context, o RemovalOptions) (*Removal, err
 			p.NodeID = st.NodeID
 		}
 	}
-	if err := h.checkIdle(ctx, p, o); err != nil {
+	p.do("stop the agent, its root helper and the update guard, and let none of them start again")
+	if err := h.examine(ctx, p, o); err != nil {
 		return nil, err
 	}
-	if err := h.checkMounts(); err != nil {
+	if err := h.assessFiles(ctx, p); err != nil {
 		return nil, err
+	}
+	return p, nil
+}
+
+// examine refuses what a removal must not begin with, and says what it will
+// do in PostgreSQL. Nothing changes.
+func (h *Host) examine(ctx context.Context, p *Removal, o RemovalOptions) error {
+	if err := h.checkIdle(ctx, p, o); err != nil {
+		return err
+	}
+	if err := h.checkMounts(); err != nil {
+		return err
 	}
 	clusters, err := h.clustersIfAny(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := h.checkCallers(ctx, p, clusters); err != nil {
-		return nil, err
+		return err
 	}
-	p.do("stop the agent, its root helper and the update guard, and let none of them start again")
 	for i := range clusters {
 		c := &clusters[i]
-		if skip, err := h.outOfReach(p, c); err != nil {
-			return nil, err
+		if skip, err := h.outOfReach(ctx, p, c); err != nil {
+			return err
 		} else if skip {
 			continue
 		}
 		a, err := h.assess(ctx, c, p.Record)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		p.does = append(p.does, a.does()...)
 		p.Kept = append(p.Kept, a.kept...)
 	}
 	h.lookElsewhere(p, clusters)
-	if err := h.assessFiles(ctx, p); err != nil {
-		return nil, err
-	}
-	return p, nil
+	return nil
 }
 
 // within gives a reader of the agent's own files 20 seconds: the agent's user
@@ -153,12 +167,35 @@ func namesRole(data []byte) bool {
 	return false
 }
 
+// unrelated reports whether nothing points to the agent in a cluster that does
+// not let its owner in: no record, and no line in its access files.
+func (h *Host) unrelated(ctx context.Context, p *Removal, c *Cluster) bool {
+	if p.Record != nil && p.Record.cluster(c.LocalName) != nil {
+		return false
+	}
+	files, err := h.fileSettings(ctx, c, "hba_file", "ident_file")
+	if err != nil {
+		return false
+	}
+	for _, file := range files {
+		if data, _, err := h.readFile(strings.TrimSpace(file)); err != nil || namesRole(data) {
+			return false
+		}
+	}
+	return true
+}
+
 // outOfReach reports a cluster that cannot be asked. One that is stopped and
 // has the agent's rules is refused: its role would stay behind unnoticed. The
 // name does not matter, a cluster may have been renamed since the setup.
-func (h *Host) outOfReach(p *Removal, c *Cluster) (bool, error) {
+func (h *Host) outOfReach(ctx context.Context, p *Removal, c *Cluster) (bool, error) {
 	if c.Online && c.Unfit == "" {
-		return false, nil
+		if _, err := h.asOwner(ctx, c, "SELECT 1"); err == nil || !h.unrelated(ctx, p, c) {
+			return false, nil
+		}
+		p.keep("%s as it is: it does not let its owner %s sign in without a password, so only its files could be read. "+
+			"Its settings and its two access files do not name the agent; whether it has the role %s is not known", c.name(), c.Owner, databaseRole)
+		return true, nil
 	}
 	recorded := p.Record != nil && p.Record.cluster(c.LocalName) != nil
 	var unread error
@@ -227,7 +264,7 @@ func (p *Removal) DescribeKept() []string {
 	out := []string{"This stays:",
 		"  your databases, your backups, and what ExponetDB made inside databases (its other roles, the schema exponetdb)",
 		"  what the agent wrote to the system's log"}
-	for _, k := range p.Kept {
+	for _, k := range append(slices.Clone(p.unasked), p.Kept...) {
 		out = append(out, "  "+k)
 	}
 	return out
@@ -272,12 +309,18 @@ func (h *Host) checkIdle(ctx context.Context, p *Removal, o RemovalOptions) erro
 		return fmt.Errorf("%s holds the copy of a database that a restore made; discard it first (`exponetdb restore discard`), or delete it yourself when nobody needs it",
 			strings.TrimPrefix(filepath.Dir(kept[0]), h.Root))
 	}
-	if p.Record != nil && p.Record.Removal != nil {
-		return nil // looked at when the agent was stopped for good
-	}
-	if look, err := h.Updater.Units.Look(); err != nil {
+	look, err := h.Updater.Units.Look()
+	if err != nil {
 		return err
-	} else if !look.AgentActive {
+	}
+	if p.Record != nil && p.Record.Removal != nil && !look.AgentActive {
+		// Looked at when the agent was stopped, and without its unit it did
+		// not run again. With it, a restart of the host brought it back.
+		if there, err := h.exists(agentUnit); err != nil || !there {
+			return err
+		}
+	}
+	if !look.AgentActive {
 		if busy, err := h.enrolling(); err != nil {
 			return err
 		} else if busy {
@@ -349,6 +392,7 @@ const callersQuery = `SELECT pg_catalog.json_agg(DISTINCT name) FROM (
 // that is about to go: an archive_command that fails keeps every WAL file
 // until the disk is full.
 func (h *Host) checkCallers(ctx context.Context, p *Removal, clusters []Cluster) error {
+	p.unasked = nil
 	for i := range clusters {
 		c := &clusters[i]
 		var names []string
@@ -357,13 +401,19 @@ func (h *Host) checkCallers(ctx context.Context, p *Removal, clusters []Cluster)
 			if err == nil && out != "" {
 				err = json.Unmarshal([]byte(out), &names)
 			}
+			if err != nil && h.unrelated(ctx, p, c) {
+				if waiting, failed := h.waitingCallers(ctx, c); failed == nil {
+					names, err = waiting, nil
+				}
+			}
 			if err != nil {
-				return fmt.Errorf("%s cannot be asked whether it uses files of the agent: %w", c.name(), err)
+				return fmt.Errorf("%s cannot be asked whether it uses files of the agent; let its owner %s sign in over the local socket "+
+					"(a rule `local all %s peer` at the top of its pg_hba.conf, then reload it): %w", c.name(), c.Owner, c.Owner, err)
 			}
 		} else {
 			var err error
-			if names, err = h.stoppedCallers(ctx, c); err != nil {
-				p.keep("PostgreSQL %s is not running and could not be asked whether its settings name a file below %s; look before you start it", c.LocalName, agentupdate.DefaultLib)
+			if names, err = h.waitingCallers(ctx, c); err != nil {
+				p.unasked = append(p.unasked, fmt.Sprintf("PostgreSQL %s is not running and could not be asked whether its settings name a file below %s; look before you start it", c.LocalName, agentupdate.DefaultLib))
 			}
 		}
 		if len(names) > 0 {
@@ -374,8 +424,24 @@ func (h *Host) checkCallers(ctx context.Context, p *Removal, clusters []Cluster)
 	return nil
 }
 
-// stoppedCallers asks the server's program for the settings a start would use.
-func (h *Host) stoppedCallers(ctx context.Context, c *Cluster) ([]string, error) {
+// waitingCallers names the settings in a cluster's files that call the agent.
+func (h *Host) waitingCallers(ctx context.Context, c *Cluster) ([]string, error) {
+	asked := []string{"archive_command", "archive_cleanup_command", "recovery_end_command", "restore_command", "ssl_passphrase_command"}
+	values, err := h.fileSettings(ctx, c, asked...)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for i, value := range values {
+		if strings.Contains(value, "exponetdb-node") {
+			names = append(names, asked[i])
+		}
+	}
+	return names, nil
+}
+
+// fileSettings asks the server's program for the settings a start would use.
+func (h *Host) fileSettings(ctx context.Context, c *Cluster, names ...string) ([]string, error) {
 	owner, err := h.LookupUser(c.Owner)
 	if err != nil {
 		return nil, err
@@ -383,17 +449,15 @@ func (h *Host) stoppedCallers(ctx context.Context, c *Cluster) ([]string, error)
 	if owner.UID == 0 {
 		return nil, errors.New("PostgreSQL belongs to root")
 	}
-	var names []string
-	for _, name := range []string{"archive_command", "archive_cleanup_command", "recovery_end_command", "restore_command", "ssl_passphrase_command"} {
+	var values []string
+	for _, name := range names {
 		out, err := h.Run(ctx, Command{Path: c.program("postgres"), User: &owner, Args: []string{"-D", postgresConfig + "/" + c.LocalName, "-C", name}})
 		if err != nil {
 			return nil, err
 		}
-		if strings.Contains(out, "exponetdb-node") {
-			names = append(names, name)
-		}
+		values = append(values, out)
 	}
-	return names, nil
+	return values, nil
 }
 
 // assessment is what a removal does to one running cluster.
@@ -464,6 +528,12 @@ func (h *Host) assess(ctx context.Context, c *Cluster, r *Record) (*assessment, 
 			keep("the rules that ExponetDB manages in %s, between its two marks", f.name)
 		}
 	}
+	for _, name := range c.facts.Foreign {
+		if !slices.ContainsFunc(files, func(f *accessFile) bool { return f.foreign && f.name == name }) {
+			foreign = name
+			keep("lines in %s that name %s; look at them yourself", printable(name), databaseRole)
+		}
+	}
 	out, err := h.asOwner(ctx, c, roleUseQuery)
 	if err != nil {
 		return nil, err
@@ -485,7 +555,7 @@ func (h *Host) assess(ctx context.Context, c *Cluster, r *Record) (*assessment, 
 			keep("the role %s, which the setup on record did not make. %s", databaseRole, byHand)
 		case foreign != "":
 			locked = !use.Login
-			keep("the role %s, because %s has rules for it that the setup did not write. %s", databaseRole, foreign, byHand)
+			keep("the role %s, because %s has rules for it that the setup did not write. %s", databaseRole, printable(foreign), byHand)
 		case c.facts.Standbys:
 			locked = !use.Login
 			keep("the role %s, because standbys get their roles from here, and an agent on one of them needs it. %s", databaseRole, byHand)
@@ -782,10 +852,15 @@ func (h *Host) assessFiles(ctx context.Context, p *Removal) error {
 	if err != nil {
 		return err
 	}
-	if u.ours {
+	if u.ours && p.Record.GroupThere {
+		p.do("delete the user %s", agentUser)
+	} else if u.ours {
 		p.do("delete the user and the group %s", agentUser)
 	} else if u.there {
 		p.keep("the user %s, which the setup on record did not make; `userdel %s` deletes it", agentUser, agentUser)
+	}
+	if p.Record != nil && p.Record.GroupThere {
+		p.keep("the group %s, which was there before the setup", agentUser)
 	}
 	return nil
 }
@@ -834,14 +909,10 @@ func (h *Host) Remove(ctx context.Context, p *Removal, o RemovalOptions) error {
 // leaves the agent running.
 func (h *Host) stop(ctx context.Context, p *Removal, o RemovalOptions) error {
 	look := func() error {
-		if err := h.checkIdle(ctx, p, o); err != nil {
-			return err
-		}
-		clusters, err := h.clustersIfAny(ctx)
-		if err != nil {
-			return err
-		}
-		return h.checkCallers(ctx, p, clusters)
+		now := &Removal{Record: p.Record}
+		err := h.examine(ctx, now, o)
+		p.Unfinished, p.unasked = now.Unfinished, now.unasked
+		return err
 	}
 	if err := look(); err != nil {
 		return err
@@ -916,7 +987,7 @@ func (h *Host) takeOutAll(ctx context.Context, p *Removal) error {
 	}
 	for i := range clusters {
 		c := &clusters[i]
-		if skip, err := h.outOfReach(p, c); err != nil {
+		if skip, err := h.outOfReach(ctx, p, c); err != nil {
 			return err
 		} else if skip {
 			continue
@@ -1000,6 +1071,9 @@ func (h *Host) removeFiles(ctx context.Context, p *Removal) error {
 		}
 	}
 	h.step("data")
+	if err := h.checkMounts(); err != nil {
+		return err
+	}
 	// In one move: half a list of jobs would look like a damaged one.
 	jobs := h.path(agentState + "/" + state.JournalDir)
 	if err := os.Rename(jobs, jobs+".removed"); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, syscall.EEXIST) {
@@ -1013,11 +1087,17 @@ func (h *Host) removeFiles(ctx context.Context, p *Removal) error {
 	}
 	h.step("user")
 	if u.ours {
+		if p.Record.GroupThere {
+			// userdel deletes the user's own group, unless it is another one.
+			if _, err := h.Run(ctx, Command{Path: usermod, Args: []string{"--gid", "nogroup", agentUser}}); err != nil {
+				return err
+			}
+		}
 		if _, err := h.Run(ctx, Command{Path: userdel, Args: []string{agentUser}}); err != nil {
 			return err
 		}
 	}
-	if p.Record != nil && p.Record.User {
+	if p.Record != nil && p.Record.User && !p.Record.GroupThere {
 		if err := h.removeGroup(ctx, p); err != nil {
 			return err
 		}
@@ -1060,6 +1140,9 @@ func (h *Host) removeIfEmpty(dir string) error {
 
 // removePrograms comes last: until then the command can be repeated.
 func (h *Host) removePrograms() error {
+	if err := h.checkMounts(); err != nil {
+		return err
+	}
 	if err := h.removeLinks(func(path string) bool { return !isUnitLink(path) }); err != nil {
 		return err
 	}

@@ -39,6 +39,8 @@ type Record struct {
 	// User: the operating system user was not there. UID is known once it is.
 	User bool `json:"user"`
 	UID  int  `json:"uid"`
+	// GroupThere: a group of the user's name was there before the user.
+	GroupThere bool `json:"groupThere,omitempty"`
 	// ConfigDirectory: /etc/exponetdb-node was not there.
 	ConfigDirectory bool `json:"configDirectory"`
 	// Files maps every copied or written file to the SHA-256 of each content
