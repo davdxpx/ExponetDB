@@ -1,7 +1,7 @@
 import { FAILURE_KINDS, MigrationProgressSchema } from '@exponetdb/contracts'
 import { failureKindOf, KIND_BY_CLASS } from '@exponetdb/migrations-engine'
 import { describe, expect, it } from 'vitest'
-import { statementFailure } from '../src/views.ts'
+import { noStatement, statementFailure } from '../src/views.ts'
 
 /**
  * Maturation F-09 with review REV-MIG P1-2 and P3-2: a failed migration statement explained on
@@ -150,6 +150,14 @@ describe('statementFailure', () => {
     expect(
       statementFailure('not_applied', 'MIGRATION_LOCK_TIMEOUT', null, false)?.failureKind,
     ).toBe('transient')
+  })
+
+  it('names a statement only where one failed', () => {
+    // The check after the last statement is stored one past the end; a resume's cleanup ran none.
+    expect(noStatement('VERIFICATION_FAILED', { layer: 'L0' })).toBe(true)
+    expect(noStatement('MIGRATION_LOCK_TIMEOUT', { cleanup: 'drop_invalid_index' })).toBe(true)
+    expect(noStatement('MIGRATION_EXECUTION_FAILED', null)).toBe(false)
+    expect(noStatement('MIGRATION_EXECUTION_FAILED', { guard: 'current_user' })).toBe(false)
   })
 
   it('does not call a statement timeout transient; a lock timeout is (review REV-MIG round 6, R6-1)', () => {

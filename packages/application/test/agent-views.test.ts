@@ -711,9 +711,9 @@ describe('advice after an operation that is no migration', () => {
       stopped,
     })
     expect(failure?.message).toMatch(
-      /^It stopped at statement 0 \(counted from 0\).*unique_violation/,
+      /^Statement 1 \(counted from 1\) failed.*unique_violation.*verify\.sql is not the cause/,
     )
-    expect(failure?.remediation).toMatch(/rows .* are corrected.*cleanup: true/)
+    expect(failure?.remediation).toMatch(/^Rows .* a person corrects them.*cleanup: true/)
     expect(failure?.remediation).not.toMatch(/verify\.sql|change is applied/)
     const resolve = (failureKind: 'data' | 'transient') =>
       resolutionOfOperation({

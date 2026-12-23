@@ -487,10 +487,10 @@ export const MCP_TOOLS = [
   {
     name: 'sql_query',
     // 2: OD-68 (b), the result's warnings (target_memory_unlimited).
-    toolVersion: 4,
+    toolVersion: 5,
     title: 'Run read-only SQL',
     description:
-      'Runs exactly one read-only statement on a target in a read-only transaction and returns typed rows (capped, truncation shown). Writes are refused: schema and data changes go through migration_plan. Requires data.read for the target tier; on production targets row reads may be limited to humans.' +
+      'Runs exactly one read-only statement (tables with their schema: public.orders) in a read-only transaction and returns typed rows (capped, truncation shown). Writes are refused: schema and data changes go through migration_plan. Requires data.read for the target tier; on production targets row reads may be limited to humans.' +
       UNTRUSTED_NOTE,
     action: 'query.run',
     restOperationId: 'runQuery',
@@ -540,10 +540,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'sql_cancel',
-    toolVersion: 3,
+    toolVersion: 4,
     title: 'Cancel a running query',
     description:
-      'Cancels one of your own running sql_query or sql_explain calls, named by the queryId you gave it; exactly that query stops. When none of yours with that id is running (it ended, or never started) the answer is finished. Requires data.read for the target tier.',
+      'Cancels one of your own running sql_query or sql_explain calls, named by the queryId you gave it; exactly that query stops. Requires data.read for the target tier.',
     action: 'query.cancel',
     restOperationId: 'cancelQuery',
     annotations: { ...RO, idempotentHint: true },
@@ -686,9 +686,9 @@ export const MCP_TOOLS = [
   },
   {
     name: 'plan_apply',
-    toolVersion: 9,
+    toolVersion: 10,
     title: 'Apply a plan',
-    description: `Applies a plan from migration_plan or migration_rollback_plan and returns the operation at once; it never waits for the outcome. Takes only the plan id: what runs is fixed by the plan. A plan that needs a human approval returns the operation awaiting_approval with an approvalUrl to give to the human (at most 20 own operations wait at once; a critical plan is applied by a person: HUMAN_APPLY_REQUIRED). After a lost answer, plan_apply with the same planId returns the same operation. Observe it with operation_get.${UNTRUSTED_NOTE}`,
+    description: `Applies a plan from migration_plan, migration_rollback_plan or migration_resume_plan and returns the operation at once, without the outcome. Takes only the plan id: the plan fixes what runs. A plan that needs a human approval returns the operation awaiting_approval with an approvalUrl to give to the human (at most 20 own operations wait at once; a critical plan is applied by a person: HUMAN_APPLY_REQUIRED). After a lost answer, plan_apply with the same planId returns the same operation. Observe it with operation_get.${UNTRUSTED_NOTE}`,
     action: 'plan.apply',
     restOperationId: 'applyPlan',
     annotations: {
@@ -831,7 +831,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'query_stats',
-    toolVersion: 3,
+    toolVersion: 4,
     title: 'Statement statistics',
     description:
       'Normalized statements with metrics; CAPABILITY_UNAVAILABLE when pg_stat_statements is absent.' +
@@ -1008,10 +1008,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'audit_search',
-    toolVersion: 6,
+    toolVersion: 7,
     title: 'Search audit',
     description:
-      'Audit events with pseudonymized actors, filtered by time, target, action, actor, result, client and grant; paged, no bulk export. Changes, data reads (sql_query, sql_explain) and refusals of high-risk actions are audited; other reads and refusals are not. Access changes carry `access` (who got what); since v4 their actor is the applier, the worker is access.executor.' +
+      'Audit events with pseudonymized actors, filtered and paged, no bulk export. Changes, data reads (sql_query, sql_explain) and refusals of high-risk actions are audited; other reads and refusals are not. Access changes carry `access` (who got what): the actor applied it, access.executor is the worker.' +
       UNTRUSTED_NOTE,
     action: 'audit.search',
     restOperationId: 'searchAuditEvents',
@@ -1132,7 +1132,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'bundle_ingest',
-    toolVersion: 3,
+    toolVersion: 4,
     title: 'Store migration bundles',
     description:
       'Stores bundles of a project without planning (validated as by REST and the CLI) for migration_plan migrationIds. Changes no database; revisions are permanent and count against a daily quota. Project: <product>/<project> or prj_ id.',

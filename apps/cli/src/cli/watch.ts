@@ -118,7 +118,7 @@ function progressLine(o: Operation, stale: boolean): string {
     ...(running === undefined ? [] : [`step ${running.name}`]),
     ...(migration === undefined || migration.statementIndex === null
       ? []
-      : [`${migration.name} statement ${migration.statementIndex}`]),
+      : [`${migration.name} statement ${migration.statementIndex + 1}`]),
     ...(o.waitingFor === null ? [] : [`waiting for ${o.waitingFor.operationId}`]),
     ...(stale ? ['(stale: the server did not answer)'] : []),
   ]

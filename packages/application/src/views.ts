@@ -845,6 +845,17 @@ function l0Gate(value: unknown) {
   return { layer: 'L0' as const, checks, failed, first: first.slice(0, GATE_FIRST_MAX) }
 }
 
+/**
+ * Whether the stored index names no statement that failed: the check after the last statement (its
+ * index is one past the end), or the removal of an index before a resume's first statement.
+ */
+export function noStatement(errorCode: string | null, gate: unknown): boolean {
+  return (
+    errorCode === 'VERIFICATION_FAILED' ||
+    (typeof gate === 'object' && gate !== null && 'cleanup' in gate)
+  )
+}
+
 /** Kinds whose plan holds the migrations that will run; a baseline or an import holds others. */
 const NAMED_BY_PLAN: ReadonlySet<string> = new Set([
   'migration.apply',
@@ -933,7 +944,9 @@ async function migrationProgress(q: Queryable, operationId: string, production: 
         name: r.text('name'),
         applyOutcome: apply,
         verificationOutcome: verification,
-        statementIndex: r.intOrNull('statement_index'),
+        statementIndex: noStatement(errorCode, r.json('gate'))
+          ? null
+          : r.intOrNull('statement_index'),
         sqlstate: sqlstate !== null && /^[0-9A-Z]{5}$/.test(sqlstate) ? sqlstate : null,
         errorCode:
           errorCode !== null && /^[A-Z][A-Z0-9_]{1,63}$/.test(errorCode) ? errorCode : null,

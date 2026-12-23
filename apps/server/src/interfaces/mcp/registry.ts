@@ -32,7 +32,12 @@ import type { CursorCodec } from './cursor.ts'
 import { preparedRestore } from './prepared-restore.ts'
 import type { RequestStateBinding, RequestStateCodec } from './request-state.ts'
 import { escapeValue, renderError, renderText, toolError } from './results.ts'
-import { blockingFindingRules, deniedPlanLines, serverLines } from './server-lines.ts'
+import {
+  blockingFindingRules,
+  deniedPlanLines,
+  type LastRuns,
+  serverLines,
+} from './server-lines.ts'
 
 /**
  * The tools of `/mcp` (Wave 7 order §19 to §22; ADR-0027 §3). One host lists
@@ -586,6 +591,57 @@ function deniedPlan(
   }
 }
 
+const GIVE_UP = 'migration.give_up'
+const FINISHES_MIGRATION: ReadonlySet<string> = new Set([
+  'migration.apply',
+  'migration.resume',
+  GIVE_UP,
+])
+
+/**
+ * The operations that ran last for the unfinished migrations of a status, for its first lines.
+ * A second read of what this grant may list; without an answer the lines say where to look.
+ */
+export async function lastRunsOf(
+  application: Pick<Application, 'operations'>,
+  caller: Caller,
+  status: Record<string, unknown>,
+): Promise<LastRuns> {
+  const unfinished = status['incompleteNontransactional']
+  const settled = new Set<string>()
+  const runs = new Map<string, { ran?: string; open?: { id: string; state: string } }>()
+  if (!Array.isArray(unfinished) || unfinished.length === 0) return runs
+  const { items } = await application.operations(caller, {
+    target: String(status['targetId']),
+    routine: 'exclude',
+    limit: 50,
+  })
+  // Newest first. One that did nothing says nothing about where the migration stands, and once an
+  // open one has started, an older one is no longer the last.
+  for (const o of items) {
+    if (!FINISHES_MIGRATION.has(o.kind)) continue
+    const open = !FINAL_STATES.has(o.state)
+    const waits = o.state === 'awaiting_approval' || o.state === 'queued'
+    const ran =
+      !open &&
+      o.kind !== GIVE_UP &&
+      o.applyOutcome !== 'not_started' &&
+      o.applyOutcome !== 'not_applied'
+    if (!open && !ran) continue
+    for (const { migrationId } of o.migrations ?? []) {
+      if (!unfinished.includes(migrationId) || settled.has(migrationId)) continue
+      const known = runs.get(migrationId)
+      runs.set(migrationId, {
+        ...(ran ? { ran: o.id } : {}),
+        ...(open ? { open: { id: o.id, state: o.state } } : {}),
+        ...known,
+      })
+      if (!waits) settled.add(migrationId)
+    }
+  }
+  return runs
+}
+
 /** Operation states that never change again (a wait ends at once). */
 const FINAL_STATES: ReadonlySet<string> = new Set([
   'succeeded',
@@ -988,11 +1044,19 @@ export function createToolHost(
         const denied = deniedPlan(ctx, structured, structured['id'])
         if (denied !== undefined) return denied
       }
+      let lastRuns: LastRuns | undefined
+      if (name === 'migration_status') {
+        try {
+          lastRuns = await lastRunsOf(application, ctx.caller, structured)
+        } catch (error) {
+          logger.warn('mcp.last_runs_skipped', { ...describeError(error), tool: name })
+        }
+      }
       return {
         kind: 'result',
         structured,
         text: renderText(
-          serverLines(tool, structured, ctx.principal.delegation.scopes),
+          serverLines(tool, structured, ctx.principal.delegation.scopes, lastRuns),
           structured,
         ),
       }

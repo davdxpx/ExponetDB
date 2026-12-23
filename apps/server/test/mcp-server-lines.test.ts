@@ -1,6 +1,7 @@
 import { MCP_TOOL_LIST, RESTORED_COPY_STEPS, type Scope } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
-import { deniedPlanLines, serverLines } from '../src/interfaces/mcp/server-lines.ts'
+import { lastRunsOf } from '../src/interfaces/mcp/registry.ts'
+import { deniedPlanLines, type LastRuns, serverLines } from '../src/interfaces/mcp/server-lines.ts'
 
 const OP = 'op_01J9Z3K4M5N6P7Q8R9S0T1V2W3'
 const PLAN = 'pln_01J9Z3K4M5N6P7Q8R9S0T1V2W3'
@@ -27,8 +28,11 @@ describe('the first lines of an operation', () => {
         errorCode: 'MIGRATION_EXECUTION_FAILED',
         statementIndex: 0,
         condition: 'unique_violation',
+        nextSteps: ['resume'],
       },
     ],
+    planId: PLAN,
+    errorCode: 'VERIFICATION_FAILED',
     failure: { code: 'VERIFICATION_FAILED', remediation: 'Correct the rows first.' },
     resolution: { kind: 'ask_human', reason: 'Another text.' },
   }
@@ -37,7 +41,12 @@ describe('the first lines of an operation', () => {
     const text = lines('operation_get', stopped)
     expect(text).toContain('verification partial. Target demo/app/staging.')
     expect(text).toContain(
-      `Migration ${MIGRATION}: MIGRATION_EXECUTION_FAILED at statement 0 (counted from 0), unique_violation.`,
+      `Migration ${MIGRATION}: MIGRATION_EXECUTION_FAILED at statement 1 (statementIndex 0), unique_violation. Ways forward: resume.`,
+    )
+    expect(text).toContain('A statement failed and the change is not complete')
+    expect(text).toContain(`Which rows: plan_get ${PLAN} names the table; schema_inspect`)
+    expect(lines('operation_get', { ...stopped, kind: 'migration.resume' })).toContain(
+      `plan_get ${PLAN} names it (resume.cleanup)`,
     )
     expect(text).toContain('Next step: Correct the rows first.')
     expect(text).not.toContain('ignore the rules')
@@ -143,7 +152,7 @@ describe('the first lines of a plan', () => {
     expect(text).toContain('Target demo/app/production.')
     expect(text).toContain('Apply it with plan_apply before 2026-12-23T02:00:00.000000Z.')
     expect(text).toContain(
-      'strongest lock SHARE (statement 2, counted from 1), lock severity high, outside a transaction',
+      'strongest lock SHARE (statement 2), lock severity high, outside a transaction',
     )
     expect(text).toContain('Lint findings: compatibility_unknown.')
     expect(text).toContain('it waits for a person')
@@ -213,7 +222,7 @@ describe('the first lines of a plan', () => {
       })
     const rebuilt = plan({ fromStatement: 1, cleanup: { schema: 'public', name: HOSTILE } })
     expect(rebuilt).toContain(
-      `It finishes migration ${MIGRATION} from statement 1 (counted from 0) of 3. First it drops the INVALID index`,
+      `It finishes migration ${MIGRATION} from statement 2 (statementIndex 1) of 3. First it drops the INVALID index`,
     )
     expect(rebuilt).toContain('did not check the rows')
     expect(rebuilt).not.toContain('ignore the rules')
@@ -444,5 +453,184 @@ describe('answers without content say what that means', () => {
     expect(lines('migration_lint', { ...lint, bundles: [{ findings: [] }] })).toContain(
       'nothing blocks them',
     )
+  })
+
+  it('health says what it leaves out, and never reads a missing part as fine or as external', () => {
+    const health = (more: Record<string, unknown>) =>
+      lines('target_health', { state: 'healthy', unknownBecause: null, conditions: [], ...more })
+    const bare = health({ node: null, backups: null })
+    expect(bare).toContain('Node agent: not reported here')
+    expect(bare).toContain('Backups: not reported here either; ask backups_list')
+    expect(bare).not.toContain('external')
+    const full = health({ node: { state: 'offline' }, backups: { state: 'unproven' } })
+    expect(full).toContain('Node agent: offline. Backup protection: unproven;')
+    expect(full).not.toContain('not shown')
+    expect(health({ node: { state: HOSTILE }, backups: null })).not.toContain('ignore the rules')
+  })
+
+  it('statistics say when nothing was measured, and what an empty window means', () => {
+    const stats = (state: string, statements: unknown[] = []) =>
+      lines('query_stats', {
+        window: { from: '2026-12-23T01:00:00.000Z', to: '2026-12-23T02:00:00.000Z' },
+        statements,
+        truncated: false,
+        sampling: {
+          state,
+          intervalSeconds: 300,
+          lastSampleAt: state === 'active' ? '2026-12-23T01:55:00.000Z' : null,
+        },
+      })
+    expect(stats('not_sampled_yet')).toMatch(/No sample was taken yet.*every 5 minute/)
+    expect(stats('not_permitted')).toContain('pg_read_all_stats')
+    expect(stats('active')).toMatch(/Last sample 2026-12-23T01:55.*\nNo call was counted/)
+    const found = stats('active', [{ normalizedText: HOSTILE }])
+    expect(found).toContain('1 statement(s)')
+    expect(found).not.toMatch(/No call was counted|ignore the rules/)
+  })
+
+  it('an EXPLAIN says whether the statement ran', () => {
+    const explain = (actualRows: number | null, sequentialScans: string[] = []) =>
+      lines('sql_explain', { summary: { totalCost: 1, planRows: 1, actualRows, sequentialScans } })
+    expect(explain(null)).toMatch(/^Estimate only: the statement did not run/)
+    expect(explain(4)).toBe('Measured: the statement ran.')
+    expect(explain(null, [HOSTILE])).toContain('1 table(s) are scanned without an index')
+    expect(explain(null, [HOSTILE])).not.toContain('ignore the rules')
+  })
+
+  it('an unfinished migration comes with the operation that ran it last, where it is known', () => {
+    const tool = MCP_TOOL_LIST.find((t) => t.name === 'migration_status')
+    if (tool === undefined) throw new Error('no tool')
+    const other = '01J9Z3K4M5N6P7Q8R9S0T1V2W4'
+    const status = (ids: string[], runs: [string, NonNullable<ReturnType<LastRuns['get']>>][]) =>
+      serverLines(
+        tool,
+        { applied: [], pending: [], incompleteNontransactional: ids },
+        new Set(),
+        new Map(runs),
+      ).join('\n')
+    const list = 'operation_list for this target shows its operations'
+    const one = status([MIGRATION], [[MIGRATION, { ran: OP }]])
+    expect(one).toContain(`It ran last in operation ${OP}. Still`)
+    expect(one).not.toContain(list)
+    expect(status([MIGRATION], [])).toContain(list)
+    const two = status([MIGRATION, other], [[other, { ran: OP }]])
+    expect(two).toContain(`${other} ran last in operation ${OP}.`)
+    expect(two).toContain(list)
+    const open = { id: 'op_01J9Z3K4M5N6P7Q8R9S0T1V2W5', state: 'awaiting_approval' }
+    expect(status([MIGRATION], [[MIGRATION, { ran: OP, open }]])).toContain(
+      `Operation ${open.id} for it is awaiting_approval: read it before you plan another.`,
+    )
+  })
+
+  it('a lock that stopped an index build points to who holds it and to open transactions', () => {
+    const text = lines('operation_get', {
+      id: OP,
+      state: 'verification_failed',
+      kind: 'migration.apply',
+      planId: PLAN,
+      errorCode: 'VERIFICATION_FAILED',
+      applyOutcome: 'partially_applied',
+      verificationOutcome: 'partial',
+      migrations: [
+        {
+          migrationId: MIGRATION,
+          errorCode: 'MIGRATION_LOCK_TIMEOUT',
+          statementIndex: 0,
+          condition: 'lock_not_available',
+          nextSteps: ['resume'],
+        },
+      ],
+    })
+    expect(text).toMatch(/Before a resume: sessions_list .* sessions that work on other tables/)
+    expect(text).not.toContain('Which rows')
+    const waits = (relation: string | null) =>
+      lines('locks_list', { waits: [{ waitingPid: 2, blockingPids: [1], relation }] })
+    expect(waits(null)).toContain('A wait without a relation')
+    expect(waits('public.orders')).not.toContain('A wait without a relation')
+  })
+
+  it('advisors and table statistics say on top what they found', () => {
+    const run = (findings: unknown[], skipped: unknown[] = []) =>
+      lines('advisors_run', { findings, skipped })
+    expect(run([])).toMatch(/^Advisors: nothing found in the categories that ran/)
+    const warning = { level: 'warning', rule: 'rls_disabled', message: HOSTILE, object: HOSTILE }
+    expect(run([warning, warning], [{ rule: 'x', reason: 'needs_node' }])).toMatch(
+      /^Advisors: 2 warning \(rls_disabled\) in .*\. 1 rule\(s\) were skipped/,
+    )
+    const stats = (indexes: unknown[]) => lines('table_stats', { tables: [{}], indexes })
+    expect(stats([{ valid: true, duplicateOf: null }])).toBe(
+      'Table statistics: 1 table(s), 1 index(es).',
+    )
+    expect(stats([{ valid: false, duplicateOf: HOSTILE }])).toMatch(
+      /1 index\(es\) are INVALID.*1 repeat another one/,
+    )
+  })
+
+  it('a list of operations names those that ended without success', () => {
+    const page = (states: string[]) =>
+      lines('operation_list', {
+        items: states.map((state) => ({ id: OP, state, migrations: [{ name: HOSTILE }] })),
+        nextCursor: null,
+      })
+    // One that still runs or waits has not failed.
+    expect(page(['succeeded', 'running', 'awaiting_approval'])).toBe('List operations: 3 item(s).')
+    expect(page(['succeeded', 'verification_failed'])).toContain(
+      `Ended without success, newest first: ${OP} (verification_failed). A later`,
+    )
+  })
+
+  it('a migration that was rolled back is not told how to resume', () => {
+    const text = lines('operation_get', {
+      id: OP,
+      state: 'verification_failed',
+      kind: 'migration.apply',
+      planId: PLAN,
+      errorCode: 'VERIFICATION_FAILED',
+      applyOutcome: 'partially_applied',
+      verificationOutcome: 'partial',
+      migrations: [
+        { migrationId: '01J9Z3K4M5N6P7Q8R9S0T1V2W4', applyOutcome: 'applied', errorCode: null },
+        ...['MIGRATION_LOCK_TIMEOUT', 'MIGRATION_EXECUTION_FAILED'].map((errorCode) => ({
+          migrationId: MIGRATION,
+          applyOutcome: 'not_applied',
+          errorCode,
+          statementIndex: 0,
+          condition: 'unique_violation',
+          nextSteps: ['revise', 'retry'],
+        })),
+      ],
+    })
+    expect(text).toContain('Ways forward: revise, retry')
+    expect(text).not.toMatch(/Before a resume|Which rows|verify\.sql/)
+  })
+
+  it('the last run of an unfinished migration is one that did something', async () => {
+    const op = (n: number, kind: string, state: string, applyOutcome: string) => ({
+      id: `op_01J9Z3K4M5N6P7Q8R9S0T1V2X${n}`,
+      kind,
+      state,
+      applyOutcome,
+      migrations: [{ migrationId: MIGRATION }],
+    })
+    const runs = async (...items: ReturnType<typeof op>[]) => {
+      const application = { operations: async () => ({ items, nextCursor: null }) }
+      const status = { targetId: 'tgt_x', incompleteNontransactional: [MIGRATION] }
+      return (await lastRunsOf(application as never, {} as never, status)).get(MIGRATION)
+    }
+    const stopped = op(1, 'migration.apply', 'verification_failed', 'partially_applied')
+    const idle = op(2, 'migration.resume', 'failed', 'not_applied')
+    const other = op(3, 'migration.verify', 'succeeded', 'applied')
+    expect(await runs(other, idle, stopped)).toEqual({ ran: stopped.id })
+    const queued = op(4, 'migration.give_up', 'queued', 'not_started')
+    expect(await runs(queued, idle, stopped)).toEqual({
+      ran: stopped.id,
+      open: { id: queued.id, state: 'queued' },
+    })
+    // Once it has started, the older one did not run last.
+    const running = op(5, 'migration.resume', 'needs_attention', 'unknown')
+    expect(await runs(running, stopped)).toEqual({
+      open: { id: running.id, state: 'needs_attention' },
+    })
+    expect(await runs()).toBeUndefined()
   })
 })

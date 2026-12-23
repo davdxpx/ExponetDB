@@ -357,7 +357,11 @@ found and what comes next, before the JSON: the failed statement and its
 condition of an operation, the lock, the lint rules and the end of a plan, the
 session at the start of a lock wait, a migration that stopped part-way, and
 what an empty list means (a snapshot, no repository registered, nothing
-stored). They hold only server facts (ids, states, codes, rule ids, counts,
+stored), whether statistics were sampled at all, and that an EXPLAIN is only an
+estimate. A statement is counted from 1, as in the Web App; where the data
+counts from 0, `statementIndex` stands beside it. For an unfinished migration
+`migration_status` also reads the operations the grant may list, to name the
+one that ran last; without them the line says where to look. They hold only server facts (ids, states, codes, rule ids, counts,
 fixed text), never a name, a message or a value from a bundle, a database or a
 client, and they are not part of the tool definitions: a change needs no new
 `toolVersion`.

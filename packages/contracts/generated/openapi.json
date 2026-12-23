@@ -13490,7 +13490,7 @@
                   "type": "integer"
                 },
                 "status": {
-                  "description": "stored: first ingestion; unchanged: the same bytes again; verify_revision: same apply checksum, new verify, rollback or comment bytes; rewritten_unapplied: a new apply checksum for an id never applied anywhere (the earlier content stays stored for audit).",
+                  "description": "stored: new; unchanged: the same bytes; verify_revision: same apply checksum, other verify, rollback or comment bytes; rewritten_unapplied: new apply checksum of an id never applied anywhere (the earlier content is kept).",
                   "enum": [
                     "stored",
                     "unchanged",
@@ -23678,7 +23678,7 @@
       "QueryCancelResult": {
         "properties": {
           "outcome": {
-            "description": "canceled: the cancel reached the read while it ran (its caller gets QUERY_CANCELED unless it finished in that moment); finished: none of your reads with this id is running (it ended, or never started).",
+            "description": "canceled: it was running (its caller gets QUERY_CANCELED unless it finished in that moment); finished: none of your reads with this id is running (it ended, or never started).",
             "enum": [
               "canceled",
               "finished"
@@ -28471,7 +28471,7 @@
                 ]
               },
               "state": {
-                "description": "extension_missing: pg_stat_statements is not installed or not preloaded (CAPABILITY_UNAVAILABLE for live reads); not_permitted: the observer role cannot read other roles' statements (pg_read_all_stats); failing: the last samples failed.",
+                "description": "extension_missing: pg_stat_statements is not installed or not preloaded; not_permitted: the observer role lacks pg_read_all_stats; failing: the last samples failed.",
                 "enum": [
                   "active",
                   "extension_missing",
@@ -28767,7 +28767,7 @@
             "type": "array"
           },
           "state": {
-            "description": "extension_missing: pg_stat_statements is not installed or not preloaded (CAPABILITY_UNAVAILABLE for live reads); not_permitted: the observer role cannot read other roles' statements (pg_read_all_stats); failing: the last samples failed.",
+            "description": "extension_missing: pg_stat_statements is not installed or not preloaded; not_permitted: the observer role lacks pg_read_all_stats; failing: the last samples failed.",
             "enum": [
               "active",
               "extension_missing",
