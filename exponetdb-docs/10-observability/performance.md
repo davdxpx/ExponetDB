@@ -493,17 +493,20 @@ scan counter did not move, without a break until the last measured day. A run
 ends where counting began again: at a reset of the statistics, a crash of the
 server (PostgreSQL empties the counters and says so only in
 `pg_stat_bgwriter.stats_reset`), or another object id behind the same name (the
-index was dropped and created again, or rebuilt with `REINDEX CONCURRENTLY`).
-Right after that, or after one measured day, the use is `not_known`, never
-"read". A clean restart keeps the counters.
+index was dropped and created again). `REINDEX CONCURRENTLY` keeps the counter
+but gives a new object id as well, which cannot be told apart, so an index
+rebuilt more often than every 28 days never counts as unused. Right after such
+an end, or after one measured day, the use is `not_known`, never "read". A clean
+restart keeps the counters.
 
 `unusedIndexes` counts those nobody read for 28 days, all of them and not only
-the 50 listed; a shorter silence is shown as "not read since" without a warning,
+the 50 listed, the same for every range, and is `null` while no index was counted
+for that long; a shorter silence is shown as "not read since" without a warning,
 because a report may run once a month. A standby counts its own scans. An index
 that enforces a rule is needed without a single scan and is never counted as
-unused. A table or index whose `lastDay` is before the newest measured day was
-dropped or is no longer among the largest: it is shown as last measured then, not
-as unused. Proposals for unused indexes stay with the advisors (§4), which name
+unused. A table or index that the latest sample did not measure (`current` is
+false) was dropped or is no longer among the largest: it is shown as last
+measured on its `lastDay`, not as unused. Proposals for unused indexes stay with the advisors (§4), which name
 the evidence and the way back.
 
 ### 7.3 What it costs

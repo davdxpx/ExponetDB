@@ -2219,6 +2219,11 @@ const COUNTED = HISTORY_COUNT.meta({
     'Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair.',
 })
 
+const STILL_MEASURED = z.boolean().meta({
+  description:
+    'The latest sample measured it; false: it was dropped or is no longer among the largest.',
+})
+
 /** Growth of a database, its tables and its indexes (performance.md §7.2). REST only. */
 export const StorageHistorySchema = z
   .object({
@@ -2239,6 +2244,7 @@ export const StorageHistorySchema = z
         z.object({
           schema: name(63, 'Schema name.'),
           table: name(63, 'Table name.'),
+          current: STILL_MEASURED,
           firstDay: HISTORY_DAY,
           lastDay: HISTORY_DAY,
           firstBytes: z.int().min(0).meta({ description: 'Table and indexes on the first day.' }),
@@ -2268,6 +2274,7 @@ export const StorageHistorySchema = z
             description:
               'The index enforces a rule (primary key, unique, exclusion): it is needed even when no query reads it.',
           }),
+          current: STILL_MEASURED,
           firstDay: HISTORY_DAY,
           lastDay: HISTORY_DAY,
           firstBytes: z.int().min(0),
@@ -2288,10 +2295,10 @@ export const StorageHistorySchema = z
       }),
     indexesTruncated: z.boolean(),
     unusedIndexes: z
-      .object({ afterDays: z.int().min(1), count: z.int().min(0), bytes: z.int().min(0) })
+      .object({ afterDays: z.int().min(1), count: HISTORY_COUNT, bytes: HISTORY_COUNT })
       .meta({
         description:
-          'All indexes that nobody read for `afterDays` days, enforce nothing and were still measured on the last day, also those the list leaves out.',
+          'The indexes of the latest sample that nobody read for `afterDays` days and that enforce nothing, also those the list leaves out, whatever the range; null while no index was counted for that long.',
       }),
     measuredTruncated: z.boolean().meta({
       description: 'The target has more tables or indexes than the 200 and 400 that are measured.',

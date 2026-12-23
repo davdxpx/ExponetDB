@@ -200,6 +200,7 @@ export function storageHistory(over: Partial<StorageHistory> = {}): StorageHisto
       {
         schema: 'public',
         table: 'orders',
+        current: true,
         firstDay: day(2),
         lastDay: day(0),
         firstBytes: 10 * 1024 ** 2,
@@ -223,6 +224,7 @@ export function storageHistory(over: Partial<StorageHistory> = {}): StorageHisto
         table: 'orders',
         index: 'orders_note_idx',
         enforces: false,
+        current: true,
         firstDay: day(2),
         lastDay: day(0),
         firstBytes: 2 * 1024 ** 2,
@@ -235,6 +237,7 @@ export function storageHistory(over: Partial<StorageHistory> = {}): StorageHisto
         table: 'orders',
         index: 'orders_number_key',
         enforces: true,
+        current: true,
         firstDay: day(2),
         lastDay: day(0),
         firstBytes: 1024 ** 2,

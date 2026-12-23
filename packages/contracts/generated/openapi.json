@@ -29548,6 +29548,10 @@
             "description": "Those of `unusedIndexes` first, then by size; those no longer measured last.",
             "items": {
               "properties": {
+                "current": {
+                  "description": "The latest sample measured it; false: it was dropped or is no longer among the largest.",
+                  "type": "boolean"
+                },
                 "enforces": {
                   "description": "The index enforces a rule (primary key, unique, exclusion): it is needed even when no query reads it.",
                   "type": "boolean"
@@ -29618,6 +29622,7 @@
                 "table",
                 "index",
                 "enforces",
+                "current",
                 "firstDay",
                 "lastDay",
                 "firstBytes",
@@ -29736,6 +29741,10 @@
                   ],
                   "description": "Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair."
                 },
+                "current": {
+                  "description": "The latest sample measured it; false: it was dropped or is no longer among the largest.",
+                  "type": "boolean"
+                },
                 "deadRows": {
                   "description": "PostgreSQL's estimate.",
                   "maximum": 9007199254740991,
@@ -29848,6 +29857,7 @@
               "required": [
                 "schema",
                 "table",
+                "current",
                 "firstDay",
                 "lastDay",
                 "firstBytes",
@@ -29877,7 +29887,7 @@
             "type": "string"
           },
           "unusedIndexes": {
-            "description": "All indexes that nobody read for `afterDays` days, enforce nothing and were still measured on the last day, also those the list leaves out.",
+            "description": "The indexes of the latest sample that nobody read for `afterDays` days and that enforce nothing, also those the list leaves out, whatever the range; null while no index was counted for that long.",
             "properties": {
               "afterDays": {
                 "maximum": 9007199254740991,
@@ -29885,14 +29895,28 @@
                 "type": "integer"
               },
               "bytes": {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "count": {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [

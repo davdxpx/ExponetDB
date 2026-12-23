@@ -239,6 +239,8 @@ export const STORAGE_LIST_MAX = 50
 const TABLE_INDEXES_MAX = 30
 /** Days without a scan before an index counts as unused: a report may run once a month. */
 export const UNUSED_AFTER_DAYS = 28
+/** How far back an unread run is followed at least, whatever range is shown. */
+const UNREAD_LOOK_BACK_DAYS = 60
 const DAY_MS = 86_400_000
 
 const num = (r: Row, column: string): number =>
@@ -284,6 +286,17 @@ export function storageHistory(
   )
 }
 
+/** The unused indexes, or null while no index was counted for long enough to tell. */
+function unusedOf(
+  first: Row | undefined,
+  measured: boolean,
+): { readonly count: number | null; readonly bytes: number | null } {
+  if (first === undefined) return measured ? { count: 0, bytes: 0 } : { count: null, bytes: null }
+  return first.bool('any_known')
+    ? { count: num(first, 'unused_count'), bytes: num(first, 'unused_bytes') }
+    : { count: null, bytes: null }
+}
+
 async function readStorageHistory(
   q: Queryable,
   target: TargetRecord,
@@ -298,7 +311,7 @@ async function readStorageHistory(
   const sizes = await q.query(
     'observation.storage_history.database',
     `SELECT DISTINCT ON (1) to_char(s.sampled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
-            s.database_bytes::text AS bytes, s.truncated
+            s.database_bytes::text AS bytes, s.truncated, s.sample_id
        FROM observation.storage_samples s
       WHERE s.target_id = $1 AND s.generation = $2 AND s.outcome = 'ok'
         AND s.sampled_at >= $3::date::timestamp AT TIME ZONE 'UTC'
@@ -306,6 +319,8 @@ async function readStorageHistory(
       ORDER BY 1, s.sampled_at DESC`,
     params,
   )
+  // What the newest sample did not measure was dropped or is no longer among the largest.
+  const newest = sizes.rows.at(-1)?.text('sample_id') ?? ''
   const tables = await q.query(
     'observation.storage_history.tables',
     `WITH ends AS (
@@ -333,6 +348,7 @@ async function readStorageHistory(
      )
      SELECT schema_name, table_name, first_day::text AS first_day, last_day::text AS last_day,
             first_bytes::text AS first_bytes, last_bytes::text AS last_bytes,
+            (array_agg(sample_id ORDER BY day DESC))[1] = $5 AS current,
             (array_agg(size_bytes ORDER BY day DESC))[1]::text AS size_bytes,
             (array_agg(index_bytes ORDER BY day DESC))[1]::text AS index_bytes,
             (array_agg(live_rows ORDER BY day DESC))[1]::text AS live_rows,
@@ -343,7 +359,7 @@ async function readStorageHistory(
             ${counted('sequential_scans')} AS sequential_scans, ${counted('scans')} AS scans
        FROM d GROUP BY schema_name, table_name, first_day, last_day, first_bytes, last_bytes
       ORDER BY abs(d.last_bytes - d.first_bytes) DESC, d.last_bytes DESC, schema_name, table_name`,
-    params,
+    [...params, newest],
   )
   const indexes = await q.query(
     'observation.storage_history.indexes',
@@ -353,31 +369,39 @@ async function readStorageHistory(
         WHERE target_id = $1 AND generation = $2 AND kind = 'index' AND day BETWEEN $3::date AND $4::date
         ORDER BY schema_name, table_name, index_name, day DESC
      ), j AS (
-       SELECT l.schema_name, l.table_name, l.index_name, l.day AS last_day, l.enforces, l.size_bytes,
-              min(r.day) AS first_day, (array_agg(r.size_bytes ORDER BY r.day))[1] AS first_bytes,
+       SELECT l.schema_name, l.table_name, l.index_name, l.day AS last_day, l.enforces, l.size_bytes, l.sample_id,
+              min(r.day) FILTER (WHERE r.day >= $3::date) AS first_day,
+              (array_agg(r.size_bytes ORDER BY r.day) FILTER (WHERE r.day >= $3::date))[1] AS first_bytes,
               array_agg(r.day ORDER BY r.day) AS days,
               -- the last day on which the counter stood elsewhere, counted another index of that
               -- name or began at another time; only what follows it without a break is unread
               max(r.day) FILTER (WHERE r.scans <> l.scans OR r.relation_oid <> l.relation_oid
                                     OR r.stats_since IS DISTINCT FROM l.stats_since) AS differs,
+              max(r.day) FILTER (WHERE r.relation_oid <> l.relation_oid
+                                    OR r.stats_since IS DISTINCT FROM l.stats_since) AS restarted,
               (array_agg(r.relation_oid = l.relation_oid AND r.stats_since IS NOT DISTINCT FROM l.stats_since
                          ORDER BY r.day DESC))[2] AS comparable
          FROM last l JOIN observation.relation_daily r
            ON r.target_id = $1 AND r.generation = $2 AND r.schema_name = l.schema_name AND r.table_name = l.table_name
-          AND r.index_name = l.index_name AND r.day BETWEEN $3::date AND l.day
-        GROUP BY l.schema_name, l.table_name, l.index_name, l.day, l.enforces, l.size_bytes
+          AND r.index_name = l.index_name
+          -- the same span whatever range is shown, so that the count of unused ones is the same too
+          AND r.day BETWEEN least($3::date, $4::date - ${UNREAD_LOOK_BACK_DAYS}) AND l.day
+        GROUP BY l.schema_name, l.table_name, l.index_name, l.day, l.enforces, l.size_bytes, l.sample_id
      ), q AS (
-       SELECT j.*, (SELECT min(d) FROM unnest(days) AS d WHERE differs IS NULL OR d > differs) AS quiet_since
+       SELECT j.*, (SELECT min(d) FROM unnest(days) AS d WHERE differs IS NULL OR d > differs) AS quiet_since,
+              (SELECT min(d) FROM unnest(days) AS d WHERE restarted IS NULL OR d > restarted) AS counted_since
          FROM j
      ), u AS (
-       SELECT q.*, last_day = $5::date AS current,
-              last_day = $5::date AND NOT enforces AND last_day - quiet_since >= $6::int AS unused
+       SELECT q.*, sample_id = $5 AS current,
+              sample_id = $5 AND last_day - counted_since >= $6::int AS known,
+              sample_id = $5 AND NOT enforces AND last_day - quiet_since >= $6::int AS unused
          FROM q
      )
      SELECT schema_name, table_name, index_name, enforces, first_day::text AS first_day, last_day::text AS last_day,
-            first_bytes::text AS first_bytes, size_bytes::text AS size_bytes,
+            first_bytes::text AS first_bytes, size_bytes::text AS size_bytes, current,
             CASE WHEN quiet_since < last_day THEN 'unread' WHEN comparable THEN 'read' ELSE 'not_known' END AS use,
             CASE WHEN quiet_since < last_day THEN quiet_since::text END AS unused_since,
+            bool_or(known) OVER () AS any_known,
             (count(*) FILTER (WHERE unused) OVER ())::text AS unused_count,
             coalesce(sum(size_bytes) FILTER (WHERE unused) OVER (), 0)::text AS unused_bytes
        FROM u
@@ -385,7 +409,7 @@ async function readStorageHistory(
       -- an index that is no longer measured (dropped, most likely) takes no place from those that are
       ORDER BY current DESC, unused DESC, u.size_bytes DESC, schema_name, table_name, index_name
       LIMIT ${STORAGE_LIST_MAX + 1}`,
-    [...params, sizes.rows.at(-1)?.text('day') ?? to, UNUSED_AFTER_DAYS],
+    [...params, newest, UNUSED_AFTER_DAYS],
   )
   const known = new Map(sizes.rows.map((r) => [r.text('day'), num(r, 'bytes')]))
   const sampling = await samplingOf(q, 'storage_samples', target, nowMs)
@@ -400,6 +424,7 @@ async function readStorageHistory(
     tables: tables.rows.slice(0, STORAGE_LIST_MAX).map((r) => ({
       schema: r.text('schema_name'),
       table: r.text('table_name'),
+      current: r.bool('current'),
       firstDay: r.text('first_day'),
       lastDay: r.text('last_day'),
       firstBytes: num(r, 'first_bytes'),
@@ -421,6 +446,7 @@ async function readStorageHistory(
       table: r.text('table_name'),
       index: r.text('index_name'),
       enforces: r.bool('enforces'),
+      current: r.bool('current'),
       firstDay: r.text('first_day'),
       lastDay: r.text('last_day'),
       firstBytes: num(r, 'first_bytes'),
@@ -430,8 +456,7 @@ async function readStorageHistory(
     })),
     unusedIndexes: {
       afterDays: UNUSED_AFTER_DAYS,
-      count: indexes.rows[0] === undefined ? 0 : num(indexes.rows[0], 'unused_count'),
-      bytes: indexes.rows[0] === undefined ? 0 : num(indexes.rows[0], 'unused_bytes'),
+      ...unusedOf(indexes.rows[0], sizes.rows.length > 0),
     },
     indexesTruncated: indexes.rows.length > STORAGE_LIST_MAX,
     // The last measured day says whether tables or indexes are left out of the measurement.
@@ -474,6 +499,9 @@ async function readTableHistory(
   const to = days.at(-1) as string
   const params = [target.targetId, target.generation, from, to, request.schema, request.table]
   const columns = ['vacuums', 'autovacuums', 'autoanalyzes', 'sequential_scans', 'scans'] as const
+  // First, because the partition task takes `storage_samples` before `relation_daily` too: the
+  // other way round the two could wait for each other.
+  const sampling = await samplingOf(q, 'storage_samples', target, nowMs)
   const { rows } = await q.query(
     'observation.table_history.days',
     `WITH d AS (
@@ -527,7 +555,6 @@ async function readTableHistory(
     entry.sizes.set(r.text('day'), num(r, 'size_bytes'))
     indexes.set(name, entry)
   }
-  const sampling = await samplingOf(q, 'storage_samples', target, nowMs)
   return {
     targetId: brand('tgt', target.targetId),
     schema: request.schema,

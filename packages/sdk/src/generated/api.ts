@@ -4181,6 +4181,7 @@ export type StepUpRequest = {
 
 export type StorageHistory = {
   readonly indexes: ReadonlyArray<{
+    readonly current: boolean
     readonly enforces: boolean
     readonly firstBytes: number
     readonly firstDay: string
@@ -4206,6 +4207,7 @@ export type StorageHistory = {
   readonly tables: ReadonlyArray<{
     readonly autoanalyzes: number | null
     readonly autovacuums: number | null
+    readonly current: boolean
     readonly deadRows: number
     readonly firstBytes: number
     readonly firstDay: string
@@ -4225,8 +4227,8 @@ export type StorageHistory = {
   readonly targetId: string
   readonly unusedIndexes: {
     readonly afterDays: number
-    readonly bytes: number
-    readonly count: number
+    readonly bytes: number | null
+    readonly count: number | null
   }
   readonly window: {
     readonly from: string

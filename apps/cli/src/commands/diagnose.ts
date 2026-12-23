@@ -1003,7 +1003,9 @@ export const diagnoseCommands: readonly CommandSpec[] = [
             ],
             [
               'Indexes not read',
-              `${h.unusedIndexes.count} for ${h.unusedIndexes.afterDays} days, ${bytes(h.unusedIndexes.bytes)}`,
+              h.unusedIndexes.count === null
+                ? `not known yet, not counted for ${h.unusedIndexes.afterDays} days`
+                : `${h.unusedIndexes.count} for ${h.unusedIndexes.afterDays} days, ${bytes(h.unusedIndexes.bytes)}`,
             ],
             samplingRow(h.sampling, now),
             ...(h.measuredTruncated
@@ -1034,7 +1036,7 @@ export const diagnoseCommands: readonly CommandSpec[] = [
             `${t.schema}.${t.table}`,
             grown(t.firstBytes, t.lastBytes),
             t.firstDay,
-            t.lastDay === last?.day ? 'now' : t.lastDay,
+            t.current ? 'now' : t.lastDay,
             bytes(t.sizeBytes),
             bytes(t.indexBytes),
             String(t.liveRows),
@@ -1060,12 +1062,12 @@ export const diagnoseCommands: readonly CommandSpec[] = [
             x.index,
             `${x.schema}.${x.table}`,
             bytes(x.sizeBytes),
-            x.lastDay !== last?.day
+            !x.current
               ? `last measured ${x.lastDay}`
               : x.unusedSince !== null
                 ? `none since ${x.unusedSince}`
                 : x.use === 'read'
-                  ? 'on the last measured day'
+                  ? 'since the measurement before'
                   : 'not known yet',
             x.enforces ? 'yes' : 'no',
           ]),

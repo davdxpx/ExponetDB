@@ -182,14 +182,16 @@ function DatabaseView({ history }: { readonly history: StorageHistory }): ReactN
         <Figure
           label={t('wave9.growth.figure.unused', { days: unused.afterDays })}
           note={
-            unused.count === 0
-              ? undefined
-              : t('wave9.growth.figure.unusedSize', {
-                  size: formatBytes(unused.bytes),
-                })
+            unused.count === null
+              ? t('wave9.growth.figure.unusedUnknown')
+              : unused.count === 0 || unused.bytes === null
+                ? undefined
+                : t('wave9.growth.figure.unusedSize', {
+                    size: formatBytes(unused.bytes),
+                  })
           }
         >
-          {formatCount(unused.count)}
+          {unused.count === null ? t('wave9.growth.notKnown') : formatCount(unused.count)}
         </Figure>
       </dl>
       <ChartBlock title={t('wave9.growth.chart.size')}>
@@ -210,8 +212,8 @@ function DatabaseView({ history }: { readonly history: StorageHistory }): ReactN
           formatValue={formatAxisBytes}
         />
       </ChartBlock>
-      <TablesByGrowth history={history} lastDay={last.day} />
-      <IndexesByUse history={history} lastDay={last.day} />
+      <TablesByGrowth history={history} />
+      <IndexesByUse history={history} />
       {history.measuredTruncated ? (
         <p className="m-0 text-xs text-foreground-light">{t('wave9.growth.measuredTruncated')}</p>
       ) : null}
@@ -222,13 +224,7 @@ function DatabaseView({ history }: { readonly history: StorageHistory }): ReactN
 const counted = (value: number | null): ReactNode =>
   value === null ? <Missing>{t('wave9.growth.notKnown')}</Missing> : formatCount(value)
 
-interface ListProps {
-  readonly history: StorageHistory
-  /** The newest measured day; what ends before it was dropped or is no longer among the largest. */
-  readonly lastDay: string
-}
-
-function TablesByGrowth({ history, lastDay }: ListProps): ReactNode {
+function TablesByGrowth({ history }: { readonly history: StorageHistory }): ReactNode {
   const href = useTargetHref()
   const Link = useLinkComponent()
   if (history.tables.length === 0) {
@@ -271,7 +267,7 @@ function TablesByGrowth({ history, lastDay }: ListProps): ReactNode {
                   >
                     <TableName schema={row.schema} table={row.table} />
                   </Link>
-                  {row.lastDay === lastDay ? null : (
+                  {row.current ? null : (
                     <div className="text-xs text-foreground-light">
                       {t('wave9.growth.lastSeen', { day: row.lastDay })}
                     </div>
@@ -315,7 +311,7 @@ function TablesByGrowth({ history, lastDay }: ListProps): ReactNode {
   )
 }
 
-function IndexesByUse({ history, lastDay }: ListProps): ReactNode {
+function IndexesByUse({ history }: { readonly history: StorageHistory }): ReactNode {
   const href = useTargetHref()
   const Link = useLinkComponent()
   if (history.indexes.length === 0) return null
@@ -352,7 +348,7 @@ function IndexesByUse({ history, lastDay }: ListProps): ReactNode {
                   </div>
                 </TableCell>
                 <TableCell className="align-top text-xs whitespace-nowrap">
-                  {row.lastDay !== lastDay ? (
+                  {!row.current ? (
                     t('wave9.growth.lastSeen', { day: row.lastDay })
                   ) : row.unusedSince === null ? (
                     t(row.use === 'read' ? 'wave9.growth.use.read' : 'wave9.growth.use.notKnown')

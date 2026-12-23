@@ -399,7 +399,8 @@ describe('the history of written samples', () => {
       { index: 'orders_pkey', enforces: true },
       { index: 'orders_used', use: 'unread', unusedSince: dayOf(noon(2)), enforces: false },
     ])
-    expect(history.unusedIndexes).toEqual({ afterDays: 28, count: 0, bytes: 0 })
+    // Counted for two days only: not known, which is not none.
+    expect(history.unusedIndexes).toEqual({ afterDays: 28, count: null, bytes: null })
     const table = await tableHistory(
       h.serve,
       target,
@@ -452,6 +453,46 @@ describe('the history of written samples', () => {
     ])
     // Not the one that enforces a rule, not the one that is gone.
     expect(history.unusedIndexes).toEqual({ afterDays: 28, count: 2, bytes: 60 })
+    // The same count whatever range is shown, also when the last sample is some days old.
+    for (const range of ['30d', '1y'] as const) {
+      const other = await storageHistory(h.serve, target, { range }, TODAY + 3 * DAY)
+      expect(other.unusedIndexes, range).toEqual(history.unusedIndexes)
+      expect(other.indexes.find((i) => i.index === 'never')).toMatchObject({ current: true })
+      expect(other.indexes.every((i) => i.firstDay >= other.window.from)).toBe(true)
+    }
+    // Dropped on the same day: the next sample does not hold it, so it no longer counts.
+    await wroteDay(noon(0) + 60_000, [{ table: 'busy', index: 'later', size: 1, scans: 0, since }])
+    const after = await storageHistory(h.serve, target, { range: '90d' }, TODAY + 3600_000)
+    expect(after.indexes.find((i) => i.index === 'never')).toMatchObject({ current: false })
+    expect(after.unusedIndexes).toEqual({ afterDays: 28, count: null, bytes: null })
+  })
+
+  it('takes its tables in the order of the partition task, so the two never wait for each other', async () => {
+    const waitsFor = async () =>
+      (
+        await h.db.asSuperuser((c) =>
+          c.query(
+            `SELECT l.pid FROM pg_locks l WHERE NOT l.granted AND l.relation = 'observation.storage_samples'::regclass
+                AND NOT EXISTS (SELECT 1 FROM pg_locks o WHERE o.pid = l.pid AND o.relation = 'observation.relation_daily'::regclass)`,
+          ),
+        )
+      ).rows.length
+    for (const read of [
+      () => storageHistory(h.serve, target, {}),
+      () => tableHistory(h.serve, target, { schema: 'public', table: 'orders' }),
+    ]) {
+      await h.db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query('LOCK TABLE observation.storage_samples IN ACCESS EXCLUSIVE MODE')
+        const reading = read()
+        try {
+          await expect.poll(waitsFor, { timeout: 4000 }).toBe(1)
+        } finally {
+          await c.query('ROLLBACK')
+          await reading
+        }
+      })
+    }
   })
 
   it('reads one snapshot, and goes on sampling while a reader holds back a drop', async () => {

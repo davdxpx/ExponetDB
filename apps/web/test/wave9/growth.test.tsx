@@ -79,12 +79,14 @@ describe('the growth page', () => {
           { ...first, use: 'not_known', unusedSince: null },
           { ...first, index: 'orders_busy_idx', use: 'read', unusedSince: null },
         ],
+        unusedIndexes: { afterDays: 28, count: null, bytes: null },
       }),
     )
     await screen.findByText('orders_busy_idx')
+    expect(figures()).toHaveTextContent('28 daysNot knownNot counted for that long yet')
     const [began, busy] = indexRows()
-    expect(began).toContain('Counting just began, not known yet')
-    expect(busy).toContain('Read on the last measured day')
+    expect(began).toContain('Not known yet: new')
+    expect(busy).toContain('Read since the measurement before')
   })
 
   it('does not call a dropped index unused', async () => {
@@ -98,8 +100,8 @@ describe('the growth page', () => {
     mountWave9(
       PATH,
       world({
-        tables: [{ ...table, lastDay: firstDay.day }],
-        indexes: [{ ...index, lastDay: firstDay.day }],
+        tables: [{ ...table, lastDay: firstDay.day, current: false }],
+        indexes: [{ ...index, lastDay: firstDay.day, current: false }],
       }),
     )
     expect(await screen.findAllByText(/^Last measured on .*dropped/)).toHaveLength(2)

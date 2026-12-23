@@ -256,6 +256,7 @@ export const performanceMessages = {
   'wave9.growth.figure.size': 'Size of the database',
   'wave9.growth.figure.change': 'Change',
   'wave9.growth.figure.unused': 'Indexes nobody read for {days} days',
+  'wave9.growth.figure.unusedUnknown': 'Not counted for that long yet',
   'wave9.growth.figure.unusedSize': 'They take {size}',
   'wave9.growth.chart.size': 'Size of the database',
   'wave9.growth.tables': 'Tables that changed most',
@@ -272,8 +273,8 @@ export const performanceMessages = {
   'wave9.growth.indexes.note':
     'Counted on this server only: a standby may read an index that nobody reads here. The count starts again after a crash, a reset or when the index is created again.',
   'wave9.growth.indexes.truncated': 'Only 50 indexes are listed, those nobody read for long first.',
-  'wave9.growth.use.read': 'Read on the last measured day',
-  'wave9.growth.use.notKnown': 'Counting just began, not known yet',
+  'wave9.growth.use.read': 'Read since the measurement before',
+  'wave9.growth.use.notKnown': 'Not known yet: new, created again, or counting began again',
   'wave9.growth.use.unread': 'Not read since {day}',
   'wave9.growth.use.unused': 'Nobody read it since {day}',
   'wave9.growth.use.enforces': 'Not read since {day}, but it enforces a rule',
