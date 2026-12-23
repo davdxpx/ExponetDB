@@ -1,0 +1,370 @@
+package hostsetup
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
+)
+
+// minMajor is the oldest PostgreSQL the agent works with (node-runbook.md).
+const minMajor = 16
+
+// maxFile bounds pg_hba.conf, pg_ident.conf and postgresql.conf.
+const maxFile = 4 << 20
+
+// The lines a setup puts at the top of the two access files. The first line
+// tells a reader, and a later removal, where the second one comes from.
+const (
+	lineNote  = "# ExponetDB node agent: this and the next line were added by exponetdb-node-helper setup\n"
+	hbaLine   = "local all " + databaseRole + " peer map=" + identMap + "\n"
+	identLine = identMap + " " + agentUser + " " + databaseRole + "\n"
+)
+
+// Cluster is a local PostgreSQL cluster of the Debian layout.
+type Cluster struct {
+	LocalName string
+	Major     int
+	Port      int
+	Online    bool
+	Owner     string
+	// facts is what the running server says.
+	facts facts
+}
+
+// facts are read from the server itself, never guessed from file names.
+type facts struct {
+	Hba      string `json:"hba"`
+	Ident    string `json:"ident"`
+	Config   string `json:"config"`
+	Data     string `json:"data"`
+	Sockets  string `json:"sockets"`
+	Cert     string `json:"cert"`
+	Key      string `json:"key"`
+	Recovery bool   `json:"recovery"`
+	Role     *struct {
+		Super   bool   `json:"super"`
+		Login   bool   `json:"login"`
+		Comment string `json:"comment"`
+	} `json:"role"`
+	// HbaErrors and IdentErrors name lines of the files PostgreSQL refuses.
+	HbaErrors   []string `json:"hbaErrors"`
+	IdentErrors []string `json:"identErrors"`
+	// HbaFirst: the agent's rule is the first one. IdentMapped: its user is
+	// mapped. Both are read from the files as they are on the disk.
+	HbaFirst    bool `json:"hbaFirst"`
+	IdentMapped bool `json:"identMapped"`
+	// HostRules counts rules that name the agent's role for the network;
+	// OtherMappings are other users in the agent's map.
+	HostRules     int `json:"hostRules"`
+	OtherMappings int `json:"otherMappings"`
+}
+
+const factsQuery = `SELECT pg_catalog.json_build_object(
+  'hba', pg_catalog.current_setting('hba_file'),
+  'ident', pg_catalog.current_setting('ident_file'),
+  'config', pg_catalog.current_setting('config_file'),
+  'data', pg_catalog.current_setting('data_directory'),
+  'sockets', pg_catalog.current_setting('unix_socket_directories'),
+  'cert', pg_catalog.current_setting('ssl_cert_file'),
+  'key', pg_catalog.current_setting('ssl_key_file'),
+  'recovery', pg_catalog.pg_is_in_recovery(),
+  'role', (SELECT pg_catalog.json_build_object('super', rolsuper, 'login', rolcanlogin,
+             'comment', coalesce(pg_catalog.shobj_description(oid, 'pg_authid'), ''))
+           FROM pg_catalog.pg_roles WHERE rolname = 'exponetdb_node'),
+  'hbaErrors', (SELECT coalesce(pg_catalog.json_agg(file_name || ':' || line_number || ': ' || error), '[]')
+                FROM pg_catalog.pg_hba_file_rules WHERE error IS NOT NULL),
+  'identErrors', (SELECT coalesce(pg_catalog.json_agg(file_name || ':' || line_number || ': ' || error), '[]')
+                  FROM pg_catalog.pg_ident_file_mappings WHERE error IS NOT NULL),
+  'hbaFirst', coalesce((SELECT type = 'local' AND database = '{all}' AND user_name = '{exponetdb_node}'
+                 AND auth_method = 'peer' AND options = '{map=exponetdb}'
+               FROM pg_catalog.pg_hba_file_rules WHERE error IS NULL ORDER BY rule_number LIMIT 1), false),
+  'identMapped', EXISTS (SELECT FROM pg_catalog.pg_ident_file_mappings
+                 WHERE map_name = 'exponetdb' AND sys_name = 'exponetdb-node' AND pg_username = 'exponetdb_node'),
+  'hostRules', (SELECT count(*) FROM pg_catalog.pg_hba_file_rules
+                WHERE type LIKE 'host%' AND 'exponetdb_node' = ANY (user_name)),
+  'otherMappings', (SELECT count(*) FROM pg_catalog.pg_ident_file_mappings
+                    WHERE map_name = 'exponetdb' AND (sys_name <> 'exponetdb-node' OR pg_username <> 'exponetdb_node'))
+)`
+
+var clusterNameRE = regexp.MustCompile(`^[a-z0-9_-]{1,63}$`)
+
+// clusters lists what pg_lsclusters knows.
+func (h *Host) clusters(ctx context.Context) ([]Cluster, error) {
+	if there, err := h.exists(lsclusters); err != nil {
+		return nil, err
+	} else if !there {
+		return nil, errors.New("no PostgreSQL in the packaging of Debian or Ubuntu was found on this server (pg_lsclusters is missing)")
+	}
+	out, err := h.Run(ctx, Command{Path: lsclusters, Args: []string{"--no-header"}})
+	if err != nil {
+		return nil, err
+	}
+	var list []Cluster
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		if len(f) < 6 {
+			return nil, fmt.Errorf("pg_lsclusters printed a line that cannot be read: %s", printable(line))
+		}
+		major, err1 := strconv.Atoi(f[0])
+		port, err2 := strconv.Atoi(f[2])
+		if err1 != nil || err2 != nil || !clusterNameRE.MatchString(f[1]) {
+			return nil, fmt.Errorf("the cluster %s/%s has a name or port the agent does not support", printable(f[0]), printable(f[1]))
+		}
+		list = append(list, Cluster{LocalName: f[0] + "/" + f[1], Major: major, Port: port, Owner: f[4],
+			Online: f[3] == "online" || strings.HasPrefix(f[3], "online,")})
+	}
+	return list, nil
+}
+
+// psql runs one statement as an operating system user over the local socket.
+func (h *Host) psql(ctx context.Context, c *Cluster, as User, role, sql string) (string, error) {
+	sockets := "/var/run/postgresql"
+	if c.facts.Sockets != "" {
+		sockets = c.socketDirectory()
+	}
+	out, err := h.Run(ctx, Command{
+		Path: fmt.Sprintf("/usr/lib/postgresql/%d/bin/psql", c.Major), User: &as,
+		Args: []string{"-X", "-q", "-A", "-t", "-w", "-v", "ON_ERROR_STOP=1", "-h", sockets, "-p", strconv.Itoa(c.Port),
+			"-U", role, "-d", "postgres", "-c", sql},
+	})
+	return strings.TrimSpace(out), err
+}
+
+func (c *Cluster) socketDirectory() string {
+	first, _, _ := strings.Cut(c.facts.Sockets, ",")
+	return strings.TrimSpace(first)
+}
+
+// asOwner runs a statement as the cluster's owner, its first superuser.
+func (h *Host) asOwner(ctx context.Context, c *Cluster, sql string) (string, error) {
+	owner, err := h.LookupUser(c.Owner)
+	if err != nil {
+		return "", err
+	}
+	if owner.UID == 0 {
+		return "", errors.New("PostgreSQL belongs to root")
+	}
+	return h.psql(ctx, c, owner, c.Owner, sql)
+}
+
+func (h *Host) readFacts(ctx context.Context, c *Cluster) error {
+	out, err := h.asOwner(ctx, c, factsQuery)
+	if err != nil {
+		return fmt.Errorf("PostgreSQL %s does not let its owner %s read its settings: %w", c.LocalName, c.Owner, err)
+	}
+	var f facts
+	if err := json.Unmarshal([]byte(out), &f); err != nil {
+		return fmt.Errorf("PostgreSQL %s: its settings cannot be read: %w", c.LocalName, err)
+	}
+	c.facts = f
+	return nil
+}
+
+func below(file, dir string) bool {
+	return path.IsAbs(file) && path.Clean(file) == file && strings.HasPrefix(file, dir+"/")
+}
+
+// fits says why a cluster cannot be looked after by the agent.
+func (c *Cluster) fits(r *RecordCluster) error {
+	f := c.facts
+	refuse := func(format string, args ...any) error {
+		return fmt.Errorf("PostgreSQL %s: "+format, append([]any{c.LocalName}, args...)...)
+	}
+	switch {
+	case c.Major < minMajor:
+		return refuse("version %d is too old, ExponetDB needs %d or later", c.Major, minMajor)
+	case !below(f.Hba, postgresConfig) || !below(f.Ident, postgresConfig) || !below(f.Config, postgresConfig):
+		return refuse("its configuration files are not below %s, and the agent may write nowhere else", postgresConfig)
+	case !path.IsAbs(c.socketDirectory()):
+		return refuse("it has no local socket (unix_socket_directories), the only way the agent signs in")
+	case len(f.HbaErrors) > 0:
+		return refuse("pg_hba.conf has an error already, repair it first: %s", printable(f.HbaErrors[0]))
+	case len(f.IdentErrors) > 0:
+		return refuse("pg_ident.conf has an error already, repair it first: %s", printable(f.IdentErrors[0]))
+	case f.HostRules > 0:
+		return refuse("pg_hba.conf lets the role %s in over the network; it is a superuser and may only sign in locally, remove that rule first", databaseRole)
+	case f.OtherMappings > 0:
+		return refuse("pg_ident.conf uses the map %q for other users already, and they would become superusers; rename that map first", identMap)
+	case f.Role != nil && !(f.Role.Super && f.Role.Login):
+		return refuse("the role %s exists, but is no superuser that may sign in; it is not the agent's", databaseRole)
+	case f.Role == nil && f.Recovery:
+		return refuse("it is a standby and cannot be given the role %s; set up its primary first, the role arrives here by itself", databaseRole)
+	case r != nil && (r.HbaFile != f.Hba || r.IdentFile != f.Ident):
+		return refuse("its access files are no longer those of the interrupted setup")
+	}
+	return nil
+}
+
+// instance is the cluster in the operator configuration.
+func (c *Cluster) instance() config.Instance {
+	f := c.facts
+	major, name, _ := strings.Cut(c.LocalName, "/")
+	in := config.Instance{
+		LocalName: c.LocalName, Unit: "postgresql@" + major + "-" + name + ".service", Port: c.Port,
+		SocketDirectory: c.socketDirectory(), DataDirectory: f.Data, ConfigFile: f.Config, HbaFile: f.Hba,
+		ManagedInclude: path.Dir(f.Config) + "/conf.d/90-exponetdb.conf",
+	}
+	// Only files of this cluster alone: a rotation replaces them.
+	if own := path.Dir(f.Config); below(f.Cert, own) && below(f.Key, own) {
+		in.TLSCertificateFile, in.TLSKeyFile = f.Cert, f.Key
+	}
+	return in
+}
+
+var includeRE = regexp.MustCompile(`(?m)^[ \t]*include_dir[ \t]*=?[ \t]*'conf\.d'`)
+
+// readFile reads a file of PostgreSQL without following a link.
+func (h *Host) readFile(file string) ([]byte, fsafe.Stat, error) {
+	dir, err := fsafe.OpenDir(h.path(path.Dir(file)))
+	if err != nil {
+		return nil, fsafe.Stat{}, err
+	}
+	defer dir.Close()
+	return dir.ReadFile(path.Base(file), maxFile)
+}
+
+// addLine puts the agent's line at the top of an access file: the first
+// matching rule decides, and a file that only grows at its start can be
+// brought back byte for byte. The content before is kept next to the record.
+// undo puts it back, unless somebody else changed the file since.
+func (h *Host) addLine(file, line, copyName string) (undo func() error, err error) {
+	dir, err := fsafe.OpenDir(h.path(path.Dir(file)))
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	name := path.Base(file)
+	before, st, err := dir.ReadFile(name, maxFile)
+	if err != nil {
+		return nil, err
+	}
+	kept, err := fsafe.OpenDir(h.path(recordDirectory))
+	if err != nil {
+		return nil, err
+	}
+	defer kept.Close()
+	if err := kept.Install(copyName, before, fsafe.Owner{UID: h.OwnerUID, GID: h.ownerGID(), Mode: 0o600}); err != nil {
+		return nil, err
+	}
+	owner := fsafe.Owner{UID: st.UID, GID: st.GID, Mode: st.Mode}
+	if err := dir.RemoveTemporaries(name); err != nil {
+		return nil, err
+	}
+	after := append([]byte(lineNote+line), before...)
+	if err := dir.Install(name, after, owner); err != nil {
+		return nil, err
+	}
+	return func() error {
+		dir, err := fsafe.OpenDir(h.path(path.Dir(file)))
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		now, _, err := dir.ReadFile(name, maxFile)
+		if err != nil {
+			return err
+		}
+		if string(now) != string(after) {
+			return fmt.Errorf("%s was changed by somebody else meanwhile; remove the line %q yourself", file, strings.TrimSpace(line))
+		}
+		return dir.Install(name, before, owner)
+	}, nil
+}
+
+// roleComment marks the role as this setup's, in the transaction that creates
+// it: nothing else can tell later whether it is still the same role.
+func roleComment(id string) string { return "ExponetDB node agent, created by setup " + id }
+
+// letIn gives the agent its access to a cluster and proves that it works.
+func (h *Host) letIn(ctx context.Context, c *Cluster, r *Record) error {
+	mine := r.cluster(c.LocalName)
+	if err := h.readFacts(ctx, c); err != nil {
+		return err
+	}
+	if err := c.fits(mine); err != nil {
+		return err
+	}
+	prefix := strings.ReplaceAll(c.LocalName, "/", "-") + "-"
+	var undo []func() error
+	back := func(cause error) error {
+		for _, u := range undo {
+			if err := u(); err != nil {
+				cause = fmt.Errorf("%w; and the way back failed: %v", cause, err)
+			}
+		}
+		return cause
+	}
+	if !c.facts.IdentMapped {
+		h.step("ident-" + c.LocalName)
+		u, err := h.addLine(c.facts.Ident, identLine, prefix+"pg_ident.conf")
+		if err != nil {
+			return err
+		}
+		undo = append(undo, u)
+	}
+	if !c.facts.HbaFirst {
+		h.step("hba-" + c.LocalName)
+		u, err := h.addLine(c.facts.Hba, hbaLine, prefix+"pg_hba.conf")
+		if err != nil {
+			return back(err)
+		}
+		undo = append(undo, u)
+	}
+	// PostgreSQL reads both files for these views, before it uses them.
+	if err := h.readFacts(ctx, c); err != nil {
+		return back(err)
+	}
+	if err := c.fits(mine); err != nil {
+		return back(err)
+	}
+	if !c.facts.HbaFirst || !c.facts.IdentMapped {
+		return back(fmt.Errorf("PostgreSQL %s does not see the agent's lines at the top of its access files", c.LocalName))
+	}
+	if c.facts.Role == nil {
+		h.step("role-" + c.LocalName)
+		// One statement string is one transaction.
+		sql := "CREATE ROLE " + databaseRole + " SUPERUSER LOGIN; COMMENT ON ROLE " + databaseRole + " IS '" + roleComment(r.ID) + "'"
+		if _, err := h.asOwner(ctx, c, sql); err != nil {
+			return fmt.Errorf("PostgreSQL %s: the role %s could not be created: %w", c.LocalName, databaseRole, err)
+		}
+	}
+	h.step("reload-" + c.LocalName)
+	if _, err := h.asOwner(ctx, c, "SELECT pg_catalog.pg_reload_conf()"); err != nil {
+		return err
+	}
+	return h.signIn(ctx, c)
+}
+
+func (c *Cluster) name() string { return "PostgreSQL " + c.LocalName }
+
+// signIn proves that the agent's user reaches the cluster as its role.
+func (h *Host) signIn(ctx context.Context, c *Cluster) error {
+	agent, err := h.LookupUser(agentUser)
+	if err != nil {
+		return err
+	}
+	// A reload is only a signal; the server follows it within moments.
+	for try := 0; ; try++ {
+		out, err := h.psql(ctx, c, agent, databaseRole, "SELECT pg_catalog.current_setting('is_superuser')")
+		if err == nil && out == "on" {
+			return nil
+		}
+		if try == 10 {
+			return fmt.Errorf("%s does not let the agent in: %w", c.name(), errors.Join(err, errors.New("see the end of its log")))
+		}
+		if err := pause(ctx, second); err != nil {
+			return err
+		}
+	}
+}

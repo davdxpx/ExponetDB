@@ -29,6 +29,69 @@ host. Never install them on a host whose PostgreSQL another tool manages.
 
 ## 2. Install
 
+### 2.1 A new server in one go
+
+**[DECIDED]** (2026-12-23) For a server that has PostgreSQL and no node agent
+yet. One command does the steps of §2.2 and §3 on the host: it installs the
+agent, creates its user and configuration, gives it access to every running
+PostgreSQL cluster, enrolls the server, starts the agent and waits until it
+reached ExponetDB. It needs a release that brings the command (after 0.9.0).
+
+1. On your computer, register the server and its cluster and create a token
+   (§3, steps 1 and 2). It lasts 30 minutes.
+2. On the server, download the archive of its architecture,
+   `exponetdb-node-<version>.manifest.json`, its `.sig` if the release has one,
+   and `exponetdb-node-<version>.SHA256SUMS` from the release
+   `node-agent@<version>` into an empty directory of root's own. **Check before
+   you run anything of it**, then start the setup from the unpacked archive:
+
+   ```sh
+   sha256sum -c exponetdb-node-<version>.SHA256SUMS --ignore-missing &&
+   tar -xzf exponetdb-node-<version>-linux-amd64.tar.gz --no-same-owner &&
+   sudo exponetdb-node-<version>-linux-amd64/exponetdb-node-helper-<version>-linux-amd64 setup
+   ```
+
+   The checksums show a damaged download, not a forged one; §2.2 step 1 says
+   how to check the origin.
+3. It asks for the token, which is not shown while you paste it. Then it lists
+   every change and goes on only when you type `yes`.
+4. On your computer: `exponetdb node enrollment status <server> --wait` ends
+   with `active`.
+
+| Option | Meaning |
+|---|---|
+| `--check` | only show what would change; works without a token |
+| `--cluster 17/main` | look after this cluster only; repeat it for more. Without it: every running one |
+| `--token-file <file>`, `--yes` | for a run without a terminal; `-` reads the token from standard input. The token never goes onto the command line |
+
+What it does to PostgreSQL, without a restart: one rule at the top of
+`pg_hba.conf`, one line at the top of `pg_ident.conf`, the role
+`exponetdb_node`, and a reload. Both files are copied to
+`/var/lib/exponetdb-node-setup/` first, PostgreSQL checks them
+(`pg_hba_file_rules`, `pg_ident_file_mappings`) before they are used, and they
+go back as they were when it finds an error. A reload also puts changes into
+effect that were already waiting in the files.
+
+**When it breaks off,** run the same command again: it goes on where it was.
+The record `/var/lib/exponetdb-node-setup/record.json` (root only) holds what
+the server lacked before; nothing secret is in it. If the enrollment itself
+broke off, the token may count as used: the command then says how to look and
+how to get a new one.
+
+**It refuses,** and changes nothing, on a server that has an agent or parts of
+one which it did not install (§2.2 for those), when the clock is not
+synchronized, when the server does not reach the gateway, and when a cluster
+does not fit: older than PostgreSQL 16, files outside `/etc/postgresql`, an
+error already in one of the two files, a rule that lets `exponetdb_node` in over
+the network, the map name `exponetdb` in use for others, or a standby that does
+not have the role from its primary yet.
+
+It does not bind backup repositories
+([`packaging/README.md`](../../agent/node/packaging/README.md)), and a cluster
+created later is added by hand (§2.2, steps 2 and 3).
+
+### 2.2 By hand
+
 As root on the host:
 
 1. Download the archive of the host's architecture and
@@ -162,6 +225,7 @@ As root on the host:
    reveal the token in the Web App (the identity that applied the plan,
    within 30 minutes, once). Copy it to the host into a file of mode `0600`,
    never onto a command line.
+   With the setup in one go (§2.1) the host is done now; steps 3 to 5 are what it does.
 3. Enroll as the agent's user, then remove the file:
 
    ```sh
