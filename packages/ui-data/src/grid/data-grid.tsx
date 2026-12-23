@@ -252,6 +252,7 @@ function GridContent({
   truncated,
   page,
   sort,
+  cellAction,
   exportLimit,
   fileName,
   onExport,
@@ -594,6 +595,12 @@ function GridContent({
     '--exdb-grid-width': `${totalWidth}px`,
   }
   const onBodyCell = activePosition.row >= 1
+  const activeValue = onBodyCell ? rows[activePosition.row - 1]?.[activePosition.col] : undefined
+  const canActOnCell =
+    cellAction !== undefined &&
+    activeValue !== undefined &&
+    metas[activePosition.col]?.masked === false &&
+    cellAction.isAvailable(activePosition.col, activeValue)
   const moreRows = page?.hasMore === true
   const summary = `${plural(rows.length, 'row', 'rows')}${page === undefined ? '' : ' loaded'}, ${plural(metas.length, 'column', 'columns')}`
 
@@ -605,6 +612,18 @@ function GridContent({
         </p>
         {/* biome-ignore lint/a11y/useSemanticElements: the actions are a group of buttons; <fieldset> is a form section */}
         <div role="group" aria-label="Grid actions" className="flex flex-wrap gap-2">
+          {cellAction === undefined ? null : (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!canActOnCell}
+              onClick={() => {
+                if (activeValue !== undefined) cellAction.onSelect(activePosition.col, activeValue)
+              }}
+            >
+              {cellAction.label}
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -842,6 +861,8 @@ function GridContent({
  *   `exportLimit`; a copy or an export that ends early or leaves rows on the
  *   server says so, in the status line and in a toast. CSV and the copied row
  *   guard against spreadsheet formulas (see `guardFormula`).
+ * - `cellAction` is one action of the caller on the active cell ("Filter by this
+ *   value"); it is off for a masked cell and wherever the caller says so.
  * - Sorting is the server's: headers are sortable only when `sort` is passed.
  * - More rows are read only when the person presses "Load more rows" (`page`):
  *   every read of a target is an audited action, so scrolling never causes one.

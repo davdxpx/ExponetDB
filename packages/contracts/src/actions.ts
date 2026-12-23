@@ -853,7 +853,7 @@ export const ACTIONS = {
     },
   ),
   'migration.resume.plan': record(
-    'Plan resuming a non-transactional bundle',
+    'Plan resuming or giving up a non-transactional bundle',
     'target',
     perm('migrations.plan'),
     scopeOf('migrations.plan'),
@@ -1125,6 +1125,18 @@ export const ACTIONS = {
       exclusivity: ['target.schema'],
       basis:
         'operations-engine.md §2; permission migrations.apply with the tiered scope decided by the owner before G1',
+    },
+  ),
+  'migration.give_up': operation(
+    'Give up a non-transactional bundle that stopped part-way',
+    fixed('high'),
+    'target',
+    'migrations.apply',
+    tieredScope('migrations.apply'),
+    {
+      exclusivity: ['target.schema'],
+      basis:
+        'operations-engine.md §2, failure-and-recovery.md §2: closes the stopped run and drops at most the invalid index it left; the same permission and scope as migration.resume',
     },
   ),
   'migration.rebaseline': adminOperation(
@@ -1624,6 +1636,9 @@ export const ACTIONS = {
     'Issue a new invitation link (the old one stops working)',
   ),
   'access.identity.disable': inlineAccess('Disable an identity (sessions and links end at once)'),
+  'access.identity.responsibilities.get': accessRead(
+    'List the service accounts, keys and grants a person would leave behind',
+  ),
   'access.identity.enable': adminOperation(
     'Enable a disabled identity',
     fixed('standard'),
@@ -2035,6 +2050,10 @@ export const ACTIONS = {
     wave: '3B',
     basis: OAUTH_DOC,
   }),
+  'service_account.responsible.change': inlineAccess(
+    'Name another person responsible for a service account',
+    { wave: '3B', basis: 'identity.md §5' },
+  ),
   'service_account.client.register': inlineAccess(
     'Register the OAuth client of a service account (private_key_jwt, public keys only)',
     { wave: '3B', basis: OAUTH_DOC },
@@ -2445,6 +2464,17 @@ export const ACTIONS = {
     wave: '9',
     basis: 'restore.md §3, §6; ADR-0038',
   }),
+  'restore.preview': read(
+    'What a recovery of a target would leave out (no plan is stored)',
+    'target',
+    'restore.plan',
+    {
+      clientKinds: REST_ONLY,
+      scope: scopeNamed('restore.plan'),
+      wave: '9',
+      basis: 'restore.md §2; C-30',
+    },
+  ),
   'restore.runbook.get': read(
     'The generated offline restore runbook of a repository (no secrets)',
     'cluster',

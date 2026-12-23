@@ -13,7 +13,6 @@ type CopyState = 'idle' | 'name' | 'link' | 'failed'
 
 const QUERY_LABEL: Readonly<Record<string, MessageKey>> = {
   table: 'schema.actions.queryTable',
-  view: 'schema.actions.queryView',
   materialized_view: 'schema.actions.queryMaterializedView',
 }
 
@@ -23,7 +22,7 @@ const DRAFT_DEFINITION_KINDS: ReadonlySet<string> = new Set(['function', 'proced
 /**
  * The actions on one object, none of which changes anything: copy its quoted
  * qualified name, copy a link to it (the object, the tab and the row
- * browser's sort and filters, never a name in the path), query it, open its
+ * browser's sort, never a filter and never a name in the path), query it, open its
  * definition in the SQL editor, and start a draft. The links to the SQL page
  * open text in a new tab; nothing runs until the person presses Run there.
  */

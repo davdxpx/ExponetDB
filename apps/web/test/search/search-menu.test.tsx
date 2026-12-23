@@ -3,6 +3,7 @@ import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
+import { objectKeyOf, schemaSearch } from '../../src/features/schema/search.ts'
 import { mountApp, World } from '../target/support.tsx'
 
 /** The search over everything in the real shell, against the fake server of the target pages. */
@@ -123,7 +124,11 @@ describe('the search over everything', () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe('/t/shop/platform/staging/schema/tables'),
     )
-    expect(router.state.location.search).toMatchObject({ object: ['table', 'public', 'orders'] })
+    // What the address selects, not how it writes it.
+    expect(objectKeyOf(schemaSearch({ ...router.state.location.search }))).toEqual({
+      kind: 'table',
+      key: ['public', 'orders'],
+    })
   })
 
   it('does not move the selection a person sees when more results arrive', async () => {

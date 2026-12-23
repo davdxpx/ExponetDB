@@ -34,6 +34,7 @@ export const plansMessages = {
   'plans.title.migration.baseline': 'Baseline the migration history of {subject}',
   'plans.title.migration.import.replay': 'Replay a legacy history on {subject}',
   'plans.title.migration.resume': 'Resume a migration on {subject}',
+  'plans.title.migration.give_up': 'Give up a stopped migration on {subject}',
   'plans.title.migration.rebaseline': 'Correct the legacy import of {subject}',
   'plans.title.drift.accept': 'Accept drift on {subject}',
   'plans.title.connections.cancel': 'Cancel a query on {subject}',
@@ -312,6 +313,29 @@ export const plansMessages = {
     'Open the stored SQL of a migration, its revisions and its runs on the target.',
   'plans.bundles.name': 'Bundle name',
   'plans.bundles.revision': 'Revision {revision}',
+  'plans.giveUp.title': 'What stays and what goes',
+  'plans.giveUp.description':
+    'Nothing of the migration runs again and nothing that finished is undone. It stays not applied, and the target takes migrations again.',
+  'plans.giveUp.stays': 'Stays',
+  'plans.giveUp.stays.none': 'No statement had finished.',
+  'plans.giveUp.stays.more': 'And {count} more statements',
+  'plans.giveUp.stays.invalid':
+    'Drop it with your next migration: until then the verification of every migration fails.',
+  'plans.giveUp.dropped': 'Is dropped',
+  'plans.giveUp.dropped.none': 'Nothing.',
+  'plans.giveUp.dropped.index': 'The invalid index',
+  'plans.giveUp.stopped': 'Stopped at',
+  'plans.giveUp.neverRan': 'Never ran',
+  'plans.giveUp.neverRan.count': 'Later statements: {count}',
+  'plans.giveUp.statement': 'Statement {number}',
+  'plans.giveUp.kind': 'Kind of statement',
+  'plans.giveUp.index': 'Index',
+  'plans.giveUp.unproven.title': 'Statement {number} may have left something behind',
+  'plans.giveUp.unproven.body':
+    'The database does not show whether it did. Look at the target before you apply this plan; what you find there stays.',
+  'plans.giveUp.unreadable.title': 'What stays and what goes cannot be shown',
+  'plans.giveUp.unreadable.body':
+    'This version of the page cannot read that part of the plan. Do not apply it before you have looked at the stored change below.',
   // The approvals queue.
   'approvals.title': 'Approvals',
   'approvals.description':

@@ -14,6 +14,7 @@ import {
   validateBundle,
 } from '@exponetdb/migrations/format'
 import { MigrationError } from './errors.ts'
+import { givenUpSince } from './recovery.ts'
 
 /**
  * The bundle store ([migration-bundles.md §3](../../../../exponetdb-docs/04-migrations/migration-bundles.md#what-a-mismatch-means),
@@ -160,7 +161,8 @@ function bundleRefusal(failure: BundleFailure): MigrationError {
 /**
  * Every checksum of an id applied on any target of the project, reverted rows included: what the
  * ledger mirror holds, and (VC-027) what an operation applied or may have applied since: its
- * progress says applied, partly applied or unknown, or it has not finished. Between the target's
+ * progress says applied, partly applied or unknown (unless the migration was given up there since),
+ * or it has not finished. Between the target's
  * commit and the mirror write the mirror alone would let other bytes through under an applied id.
  */
 export async function appliedElsewhere(
@@ -185,7 +187,8 @@ export async function appliedElsewhere(
               THEN replace(b.body, '\\u0000', '\\ufffd')::jsonb -> 'content' -> 'migrations' ELSE '[]'::jsonb END) AS item
       WHERE t.project_id = $1 AND om.migration_id = $2 AND item ->> 'migrationId' = $2
         AND item ->> 'checksum' IS NOT NULL
-        AND (om.apply_outcome IN ('applied', 'partially_applied', 'unknown')
+        AND (om.apply_outcome = 'applied'
+             OR (om.apply_outcome IN ('partially_applied', 'unknown') AND NOT ${givenUpSince('o', 'p.target_id')})
              OR o.state IN ('running', 'verifying', 'needs_reconciliation', 'needs_attention'))
       ORDER BY 2, 1`,
     [projectId, migrationId],

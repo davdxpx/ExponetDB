@@ -59,6 +59,79 @@ type CapAgentDiagnosticsResultNonceCache struct {
 	Entries int64 `json:"entries"`
 }
 
+// CapAgentUpdateConfirmArgs is part of an exponetdb.node/v1 message.
+type CapAgentUpdateConfirmArgs struct {
+	// The digest of the release's signed manifest.
+	ManifestDigest string `json:"manifestDigest"`
+	// The update: the id of the agent.update.start@1 job that ordered it.
+	UpdateID string `json:"updateId"`
+}
+
+// CapAgentUpdateConfirmResult is part of an exponetdb.node/v1 message. The
+// version that stays: the one of the helper that recorded the confirmation.
+type CapAgentUpdateConfirmResult struct {
+	// The update: the id of the agent.update.start@1 job that ordered it.
+	UpdateID string `json:"updateId"`
+	// Pattern: ^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$
+	Version string `json:"version"`
+}
+
+// CapAgentUpdateStartArgs is part of an exponetdb.node/v1 message. The release
+// to switch to. The node fetches it through its own session and the root
+// helper checks its signature; nothing else can be asked for (ADR-0042 §3).
+type CapAgentUpdateStartArgs struct {
+	// The digest of the release's signed manifest.
+	ManifestDigest string `json:"manifestDigest"`
+	// Pattern: ^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$
+	Version string `json:"version"`
+}
+
+// CapAgentUpdateStartResult is part of an exponetdb.node/v1 message. The
+// release is checked and lies on the host, and the guard was started. It does
+// not say that the new version runs.
+type CapAgentUpdateStartResult struct {
+	// Pattern: ^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$
+	FromVersion string `json:"fromVersion"`
+	// Pattern: ^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$
+	ToVersion string `json:"toVersion"`
+	// The update: the id of the agent.update.start@1 job that ordered it.
+	UpdateID string `json:"updateId"`
+}
+
+// CapAgentUpdateStatusArgs is part of an exponetdb.node/v1 message.
+type CapAgentUpdateStatusArgs struct {
+}
+
+// CapAgentUpdateStatusResult is part of an exponetdb.node/v1 message.
+type CapAgentUpdateStatusResult struct {
+	// Pattern: ^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$
+	AgentVersion string `json:"agentVersion"`
+	// Pattern: ^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$
+	HelperVersion string `json:"helperVersion"`
+	// The last update on this host; null when there never was one.
+	Update *CapAgentUpdateStatusResultUpdate `json:"update"`
+}
+
+// CapAgentUpdateStatusResultUpdate is part of an exponetdb.node/v1 message.
+// The last update on this host; null when there never was one.
+type CapAgentUpdateStatusResultUpdate struct {
+	// Nothing is left to do for this update.
+	Closed bool `json:"closed"`
+	// Pattern: ^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$
+	FromVersion string `json:"fromVersion"`
+	// The digest of the release's signed manifest.
+	ManifestDigest string `json:"manifestDigest"`
+	// Why the new version did not stay; null otherwise.
+	Reason *string `json:"reason"`
+	// One of: "prepared", "switching", "watching", "returning", "confirmed",
+	// "abandoned", "returned", "return_failed".
+	State string `json:"state"`
+	// Pattern: ^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$
+	ToVersion string `json:"toVersion"`
+	// The update: the id of the agent.update.start@1 job that ordered it.
+	UpdateID string `json:"updateId"`
+}
+
 // CapBackupExpireArgs is part of an exponetdb.node/v1 message. Only on
 // repositories whose host mode is owned.
 type CapBackupExpireArgs struct {
@@ -554,6 +627,15 @@ type CapExtensionsApplyResult struct {
 	Installed        []InstalledExtension `json:"installed"`
 }
 
+// CapExtensionsApplyResult2 is part of an exponetdb.node/v1 message.
+type CapExtensionsApplyResult2 struct {
+	// The enabled event triggers that did not run for this change, the first 64.
+	EventTriggersNotRun []string `json:"eventTriggersNotRun"`
+	// Pattern: ^sha256:[0-9a-f]{64}$
+	ExtensionsDigest string               `json:"extensionsDigest"`
+	Installed        []InstalledExtension `json:"installed"`
+}
+
 // CapExtensionsInspectArgs is part of an exponetdb.node/v1 message.
 type CapExtensionsInspectArgs struct {
 	Cluster ClusterRef `json:"cluster"`
@@ -567,6 +649,29 @@ type CapExtensionsInspectResult struct {
 	// Pattern: ^sha256:[0-9a-f]{64}$
 	ExtensionsDigest string               `json:"extensionsDigest"`
 	Installed        []InstalledExtension `json:"installed"`
+}
+
+// CapExtensionsInspectResult2 is part of an exponetdb.node/v1 message.
+type CapExtensionsInspectResult2 struct {
+	Available []CapExtensionsInspectResult2AvailableItem `json:"available"`
+	// The enabled event triggers of the database by name, the first 64.
+	EnabledEventTriggers []string `json:"enabledEventTriggers"`
+	// Whether the server keeps event triggers from running in the session of the
+	// agent (PostgreSQL 17 and later).
+	EventTriggersHeld bool `json:"eventTriggersHeld"`
+	// Pattern: ^sha256:[0-9a-f]{64}$
+	ExtensionsDigest string               `json:"extensionsDigest"`
+	Installed        []InstalledExtension `json:"installed"`
+}
+
+// CapExtensionsInspectResult2AvailableItem is part of an exponetdb.node/v1
+// message.
+type CapExtensionsInspectResult2AvailableItem struct {
+	// A name read from PostgreSQL or the host.
+	DefaultVersion *string `json:"defaultVersion"`
+	// A name read from PostgreSQL or the host.
+	Name     string   `json:"name"`
+	Versions []string `json:"versions"`
 }
 
 // CapExtensionsInspectResultAvailableItem is part of an exponetdb.node/v1
@@ -1792,6 +1897,28 @@ type JobEnvelopeSignature struct {
 	Value string `json:"value"`
 }
 
+// JobPackageRequest is a message of exponetdb.node/v1.
+type JobPackageRequest struct {
+	// Pattern: ^sha256:[0-9a-f]{64}$
+	Digest string `json:"digest"`
+	// job_ id (ULID).
+	JobID string `json:"jobId"`
+	// nod_ id (ULID).
+	NodeID string `json:"nodeId"`
+	Offset int64  `json:"offset"`
+	// One of: "manifest", "signature", "file".
+	Part string `json:"part"`
+}
+
+// JobPackageResponse is a message of exponetdb.node/v1.
+type JobPackageResponse struct {
+	// base64url from the offset: 512 KiB, or what is left. Nothing here is
+	// trusted before the root helper checked the signature and every digest.
+	Data string `json:"data"`
+	// Bytes of the whole part.
+	Size int64 `json:"size"`
+}
+
 // JobProgressRequest is a message of exponetdb.node/v1. Renews the lease; sent
 // at least every 20 s while running.
 type JobProgressRequest struct {
@@ -2030,6 +2157,10 @@ func NewMessage(name string) (any, bool) {
 		return &JobCompleteResponse{}, true
 	case "JobEnvelope":
 		return &JobEnvelope{}, true
+	case "JobPackageRequest":
+		return &JobPackageRequest{}, true
+	case "JobPackageResponse":
+		return &JobPackageResponse{}, true
 	case "JobProgressRequest":
 		return &JobProgressRequest{}, true
 	case "JobProgressResponse":
@@ -2051,6 +2182,9 @@ func NewMessage(name string) (any, bool) {
 // CapabilityKeys lists the capabilities of the catalog as name@major.
 var CapabilityKeys = []string{
 	"agent.diagnostics@2",
+	"agent.update.confirm@1",
+	"agent.update.start@1",
+	"agent.update.status@1",
 	"backup.expire@1",
 	"backup.list@1",
 	"backup.list@2",
@@ -2069,7 +2203,9 @@ var CapabilityKeys = []string{
 	"postgres.config.inspect@2",
 	"postgres.config.plan@2",
 	"postgres.extensions.apply@1",
+	"postgres.extensions.apply@2",
 	"postgres.extensions.inspect@1",
+	"postgres.extensions.inspect@2",
 	"postgres.hba.apply@2",
 	"postgres.hba.inspect@2",
 	"postgres.reload@2",
@@ -2103,6 +2239,12 @@ func NewCapabilityArgs(key string) (any, bool) {
 	switch key {
 	case "agent.diagnostics@2":
 		return &CapAgentDiagnosticsArgs{}, true
+	case "agent.update.confirm@1":
+		return &CapAgentUpdateConfirmArgs{}, true
+	case "agent.update.start@1":
+		return &CapAgentUpdateStartArgs{}, true
+	case "agent.update.status@1":
+		return &CapAgentUpdateStatusArgs{}, true
 	case "backup.expire@1":
 		return &CapBackupExpireArgs{}, true
 	case "backup.list@1":
@@ -2139,7 +2281,11 @@ func NewCapabilityArgs(key string) (any, bool) {
 		return &CapConfigPlanArgs{}, true
 	case "postgres.extensions.apply@1":
 		return &CapExtensionsApplyArgs{}, true
+	case "postgres.extensions.apply@2":
+		return &CapExtensionsApplyArgs{}, true
 	case "postgres.extensions.inspect@1":
+		return &CapExtensionsInspectArgs{}, true
+	case "postgres.extensions.inspect@2":
 		return &CapExtensionsInspectArgs{}, true
 	case "postgres.hba.apply@2":
 		return &CapHbaApplyArgs2{}, true
@@ -2201,6 +2347,12 @@ func NewCapabilityResult(key string) (any, bool) {
 	switch key {
 	case "agent.diagnostics@2":
 		return &CapAgentDiagnosticsResult{}, true
+	case "agent.update.confirm@1":
+		return &CapAgentUpdateConfirmResult{}, true
+	case "agent.update.start@1":
+		return &CapAgentUpdateStartResult{}, true
+	case "agent.update.status@1":
+		return &CapAgentUpdateStatusResult{}, true
 	case "backup.expire@1":
 		return &CapRunStartedResult{}, true
 	case "backup.list@1":
@@ -2237,8 +2389,12 @@ func NewCapabilityResult(key string) (any, bool) {
 		return &CapConfigPlanResult2{}, true
 	case "postgres.extensions.apply@1":
 		return &CapExtensionsApplyResult{}, true
+	case "postgres.extensions.apply@2":
+		return &CapExtensionsApplyResult2{}, true
 	case "postgres.extensions.inspect@1":
 		return &CapExtensionsInspectResult{}, true
+	case "postgres.extensions.inspect@2":
+		return &CapExtensionsInspectResult2{}, true
 	case "postgres.hba.apply@2":
 		return &CapHbaApplyResult2{}, true
 	case "postgres.hba.inspect@2":

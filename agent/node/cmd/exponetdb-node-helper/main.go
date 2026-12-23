@@ -7,6 +7,12 @@
 //	exponetdb-node-helper trust --show              print the helper's trust
 //	exponetdb-node-helper ledger init               create the effect ledger of a helper that never performed an effect
 //	exponetdb-node-helper engine-run --run RUN_ID   execute an engine run (only inside its transient unit)
+//	exponetdb-node-helper install --from DIR --manifest FILE [--signature FILE] [--enable]
+//	                                                install an unpacked release by hand (node stopped)
+//	exponetdb-node-helper setup [--check]           connect a new server in one go, from an unpacked release
+//	exponetdb-node-helper remove [--check]          take the agent off this server
+//	exponetdb-node-helper update-settle             after a restart of the host (its unit)
+//	exponetdb-node-helper update-guard              switch, watch and return (its unit)
 //	exponetdb-node-helper version                   print the version
 //
 // It runs as root, accepts only the agent user's uid, and performs a fixed
@@ -31,6 +37,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentupdate"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/clock"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsutil"
@@ -56,14 +63,20 @@ type deps struct {
 	runner         helper.Runner
 	lookupUser     func(name string) (uid, gid int, err error)
 	listen         func(path string, gid, ownerUID int) (*net.UnixListener, error)
+	compact        func(*journal.Ledger) error
 	// boundary is the e2e build's failure-injection seam (e2e.go); nil in a
 	// release build.
 	boundary func(op, point string)
+	// updater is what the update commands work with; tests replace it.
+	updater func() (*agentupdate.Updater, error)
 }
 
 // e2eSeams is set only in a build with the e2e tag (e2e.go), for the
 // end-to-end test of capability operations; a release build has none.
 var e2eSeams func(*deps)
+
+// e2eCommands are the update lab's commands in such a build.
+var e2eCommands func(args []string, d deps) (code int, known bool)
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -71,6 +84,8 @@ func main() {
 	d := deps{
 		stdout: os.Stdout, stderr: os.Stderr, ownerUID: 0, clock: clock.System{},
 		runner: helper.ExecRunner{}, lookupUser: lookupUser, listen: listen,
+		compact: func(l *journal.Ledger) error { return l.Compact(helper.LedgerRetention) },
+		updater: hostUpdater,
 	}
 	if e2eSeams != nil {
 		e2eSeams(&d)
@@ -99,7 +114,7 @@ func listen(path string, gid, ownerUID int) (*net.UnixListener, error) {
 	return helper.Listen(path, gid, ownerUID)
 }
 
-const usage = "usage: exponetdb-node-helper serve|trust|ledger init|engine-run|version"
+const usage = "usage: exponetdb-node-helper serve|trust|ledger init|engine-run|install|setup|remove|update-settle|update-guard|version"
 
 // ledgerInitHelp is what `exponetdb-node-helper ledger init` is for
 // (node-runbook.md).
@@ -124,7 +139,18 @@ func run(ctx context.Context, args []string, d deps) int {
 		fmt.Fprintln(d.stderr, usage)
 		return 2
 	}
+	if e2eCommands != nil {
+		if code, known := e2eCommands(args, d); known {
+			return code
+		}
+	}
 	command, rest := args[0], args[1:]
+	if command == "setup" {
+		return setupCommand(ctx, rest, os.Stdin, d)
+	}
+	if command == "remove" {
+		return removeCommand(ctx, rest, os.Stdin, d)
+	}
 	if command == "ledger" {
 		if len(rest) == 0 || rest[0] != "init" {
 			fmt.Fprint(d.stderr, ledgerInitHelp)
@@ -143,6 +169,10 @@ func run(ctx context.Context, args []string, d deps) int {
 	agentState := fs.String("agent-state", "", "trust: the enrolled agent's state directory")
 	show := fs.Bool("show", false, "trust: print the helper's trust")
 	runID := fs.String("run", "", "engine-run: the run id")
+	from := fs.String("from", "", "install: the unpacked archive of the release")
+	manifest := fs.String("manifest", "", "install: the release's manifest")
+	signature := fs.String("signature", "", "install: the manifest's signature")
+	enable := fs.Bool("enable", false, "install: start the agent and the helper's socket at boot")
 	var expect multiFlag
 	fs.Var(&expect, "expect-key", "trust: a job key fingerprint the agent's state must hold (repeatable)")
 	if err := fs.Parse(rest); err != nil {
@@ -161,6 +191,10 @@ func run(ctx context.Context, args []string, d deps) int {
 		return ledgerInitCommand(*stateDir, *trustPath, d)
 	case "engine-run":
 		return engineRun(ctx, *runID, d)
+	case "install":
+		return installCommand(*from, *manifest, *signature, *enable, d)
+	case "update-settle", "update-guard":
+		return updateCommand(ctx, command, d)
 	case "serve":
 		if err := serve(ctx, *configPath, *trustPath, *stateDir, d); err != nil {
 			fmt.Fprintln(d.stderr, "exponetdb-node-helper:", err)
@@ -351,7 +385,12 @@ func serve(ctx context.Context, configPath, trustPath, stateDir string, d deps) 
 	if err != nil {
 		return err
 	}
+	updater, err := d.update()
+	if err != nil {
+		return err
+	}
 	h := &helper.Helper{
+		Version: version, Update: updater,
 		Config: cfg, Schema: sv, Clock: d.clock, Ledger: ledger, Runner: d.runner,
 		TrustPath: trustPath, TrustOwner: d.ownerUID, StagingDirectory: staging, StateDirectory: stateDir,
 		DigestKey: digestKey, Boundary: d.boundary,
@@ -365,9 +404,14 @@ func serve(ctx context.Context, configPath, trustPath, stateDir string, d deps) 
 	} else if did != "" {
 		fmt.Fprintln(d.stderr, "exponetdb-node-helper:", did)
 	}
+	if err := h.ResumeUpdate(); err != nil {
+		fmt.Fprintln(d.stderr, "exponetdb-node-helper: the last update of the agent:", err)
+	}
 	if ledger.Err() == nil {
-		if err := ledger.Compact(helper.LedgerRetention); err != nil {
-			return err
+		// A ledger that could not be shortened, on a full disk for example,
+		// still works; the next attempt is a day away.
+		if err := d.compact(ledger); err != nil {
+			fmt.Fprintln(d.stderr, "exponetdb-node-helper: the ledger could not be compacted:", err)
 		}
 	}
 	l, err := d.listen(cfg.HelperSocket, gid, d.ownerUID)
@@ -382,7 +426,7 @@ func serve(ctx context.Context, configPath, trustPath, stateDir string, d deps) 
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				_ = ledger.Compact(helper.LedgerRetention)
+				_ = d.compact(ledger)
 			}
 		}
 	}()

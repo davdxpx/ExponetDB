@@ -29,6 +29,89 @@ host. Never install them on a host whose PostgreSQL another tool manages.
 
 ## 2. Install
 
+### 2.1 A new server in one go
+
+**[DECIDED]** (2026-12-23) For a server that has PostgreSQL and no node agent
+yet. One command does the steps of §2.2 and §3 on the host: it installs the
+agent, creates its user and configuration, gives it access to every running
+PostgreSQL cluster, enrolls the server, starts the agent and waits until it
+reached ExponetDB. It needs a release that brings the command (after 0.9.0).
+
+1. On your computer, register the server and its cluster and create a token
+   (§3, steps 1 and 2). It lasts 30 minutes.
+2. On the server, download the archive of its architecture,
+   `exponetdb-node-<version>.manifest.json`, its `.sig` if the release has one,
+   and `exponetdb-node-<version>.SHA256SUMS` from the release
+   `node-agent@<version>` into an empty directory of root's own. **Check before
+   you run anything of it**, then start the setup from the unpacked archive:
+
+   ```sh
+   sha256sum -c exponetdb-node-<version>.SHA256SUMS --ignore-missing &&
+   tar -xzf exponetdb-node-<version>-linux-amd64.tar.gz --no-same-owner &&
+   sudo exponetdb-node-<version>-linux-amd64/exponetdb-node-helper-<version>-linux-amd64 setup
+   ```
+
+   The checksums show a damaged download, not a forged one; §2.2 step 1 says
+   how to check the origin.
+3. It asks for the token, which is not shown while you paste it. Then it lists
+   every change and goes on only when you type `yes`.
+4. On your computer: `exponetdb node enrollment status <server> --wait` ends
+   with `active`.
+
+| Option | Meaning |
+|---|---|
+| `--check` | only show what would change; works without a token |
+| `--cluster 17/main` | look after this cluster only; repeat it for more. Without it: every running one |
+| `--token-file <file>`, `--yes` | for a run without a terminal; `-` reads the token from standard input. The token never goes onto the command line |
+| `--from <directory>`, `--manifest <file>`, `--signature <file>` | where the unpacked release, its manifest and its signature lie, when not as in step 2 |
+
+What it does to PostgreSQL, without a restart: two rules at the top of
+`pg_hba.conf`, one line at the top of `pg_ident.conf`, a reload, and then the
+role `exponetdb_node`. The first rule lets the role in locally, for the agent's
+user only; the second turns it away over the network, whatever the
+rules below say. Both files are copied to
+`/var/lib/exponetdb-node-setup/` first, PostgreSQL checks them
+(`pg_hba_file_rules`, `pg_ident_file_mappings`) before they are used, and they
+go back as they were when it finds an error. A reload also puts changes into
+effect that were already waiting in the files.
+
+**When it breaks off,** run the same command again: it goes on where it was,
+with the clusters it had begun with. It refuses while the agent is being
+updated, and when the agent was updated in between to a newer version than the
+package's: use the package of that version then. A `config.json` you edited in between stays
+as it is.
+The record `/var/lib/exponetdb-node-setup/record.json` (root only) names what
+it added; nothing secret is in it. If the enrollment itself
+broke off, the token may count as used: the command then says how to look and
+how to get a new one.
+
+**It refuses,** and changes nothing, on a server that has an agent or parts of
+one which it did not install (§2.2 for those), when the clock is not
+synchronized, when the server does not reach the gateway, and when a cluster
+does not fit: files outside `/etc/postgresql`, a link in the place of an access
+file, an error already in one of the two files, a rule that lets `exponetdb_node` in over
+the network, the map name `exponetdb` in use for others, or a standby that does
+not have the role from its primary yet. It also refuses a damaged package, and a
+user `exponetdb-node` that exists already and has a login shell. A cluster older
+than PostgreSQL 16, or with a name the agent does not support, is left out and
+named; it is refused only when you ask for it with `--cluster`.
+
+**A standby gets the role** from its primary, but not the rules. When a
+standby is connected or has a slot, the plan says so; one that reads only from an
+archive is not seen. Put
+`host all,replication exponetdb_node all reject` at the top of their
+`pg_hba.conf` and reload it before you type `yes`.
+
+Before it creates the role, the setup waits until no connection goes by the old
+rules any more: usually a moment, at most `authentication_timeout` (one minute)
+and five seconds.
+
+It does not bind backup repositories
+([`packaging/README.md`](../../agent/node/packaging/README.md)), and a cluster
+created later is added by hand (§2.2, steps 2 and 3).
+
+### 2.2 By hand
+
 As root on the host:
 
 1. Download the archive of the host's architecture and
@@ -69,19 +152,68 @@ As root on the host:
    `exponetdb-node version` prints the version and the commit it was built
    from.
 
-2. PostgreSQL, for each cluster the agent manages (as `postgres`):
+   **The layout for updates** ([ADR-0042 §1](../01-architecture/adr/0042-agent-updates-through-exponetdb.md)).
+   From layout 2 on (`layout` in the release's manifest) the package can put
+   itself into one directory per version with fixed links, in place of the
+   lines above that copy binaries, units and the runbook. The lines for
+   `sysusers.d`, `tmpfiles.d` and `/etc/exponetdb-node` stay. Files copied
+   earlier are replaced by links and not kept: have the package of the installed
+   version at hand before you start. Also download
+   `exponetdb-node-<version>.manifest.json`, and its `.sig` if the release has
+   one, next to the archive; the checksums of step 1 cover the manifest too. In
+   the unpacked archive:
 
-   ```sql
-   CREATE ROLE exponetdb_node SUPERUSER LOGIN;   -- local socket only, see pg_hba below
+   ```sh
+   systemctl stop exponetdb-node.service exponetdb-node-helper.socket exponetdb-node-helper.service
+   ./exponetdb-node-helper-<version>-linux-amd64 install --from "$PWD" \
+     --manifest ../exponetdb-node-<version>.manifest.json \
+     --signature ../exponetdb-node-<version>.manifest.json.sig
+   systemctl start exponetdb-node-helper.socket exponetdb-node.service
    ```
 
-   In `/etc/postgresql/<major>/<cluster>/pg_ident.conf`:
-   `exponetdb exponetdb-node exponetdb_node`; as the **first** line of
-   `pg_hba.conf`: `local all exponetdb_node peer map=exponetdb`. No `host`
-   rule may name `exponetdb_node`. Keep `include_dir = 'conf.d'` in
+   `--enable` also makes the agent and the socket start at boot; without it a
+   host keeps what it had. Leave `--signature` out for a release without one.
+   The command can be repeated after any interruption, and it replaces damaged
+   files of the same version. The way back by hand is the same command from the
+   unpacked package of the earlier version, if that has layout 2 too; to a
+   package without it, stop the units, remove
+   `/etc/systemd/system/exponetdb-node*` and the links to them in
+   `/etc/systemd/system/*.wants/`, copy as above (`install` replaces a link, it
+   does not write through it) and enable the units as in §3.
+   In this layout do not use `systemctl enable` or `disable` for these units
+   (use `--enable` here and plain `systemctl start` in §3) and do not copy files
+   over the links: that breaks them. **[PLANNED]** ExponetDB does not order updates
+   yet; until it does, the layout changes nothing else.
+
+2. PostgreSQL, for each cluster the agent manages. The rules come first and
+   the role last: it is a superuser without a password, and before the rules
+   are in use another rule could let anybody in as it. At the top of
+   `/etc/postgresql/<major>/<cluster>/pg_hba.conf`:
+
+   ```text
+   local all,replication exponetdb_node peer map=exponetdb
+   host all,replication exponetdb_node all reject
+   ```
+
+   No other `host` rule may name `exponetdb_node`. In `pg_ident.conf`:
+   `exponetdb exponetdb-node exponetdb_node`. Keep `include_dir = 'conf.d'` in
    `postgresql.conf` (the Debian default): it is the managed include of
    OD-20, and configuration changes are refused without it. Reload
-   PostgreSQL.
+   PostgreSQL. A file with an error keeps the old rules in use, and a connection
+   that was open already goes by them until it signed in, so make sure (as
+   `postgres`) that the first two queries return nothing and the third a time
+   after the reload, wait a minute (`authentication_timeout`), and only then
+   create the role:
+
+   ```sql
+   SELECT * FROM pg_hba_file_rules WHERE error IS NOT NULL;
+   SELECT * FROM pg_ident_file_mappings WHERE error IS NOT NULL;
+   SELECT pg_conf_load_time();
+   CREATE ROLE exponetdb_node SUPERUSER LOGIN;
+   ```
+
+   A standby gets the role from its primary, but not the rules: put them there
+   before the role exists.
 
 3. The operator configuration `/etc/exponetdb-node/config.json`, owned by
    root, mode `0644` (the agent refuses a configuration anyone else can
@@ -122,6 +254,81 @@ As root on the host:
    before anything happens on the host, whoever signed it (its operation
    ends `not_applied` after the restart's settle time, about 11 minutes).
 
+### 2.3 Taking the agent off
+
+**[DECIDED]** (2026-12-23) One command takes off what the setup of §2.1 put on:
+
+```sh
+sudo exponetdb-node-helper remove
+```
+
+It shows what goes and what stays, and goes on only when you type `yes`.
+`--check` only shows it; `--yes` is for a run without a terminal. PostgreSQL is
+not restarted, but loads its settings again: changes already waiting in its
+files take effect then, too.
+
+**What goes:** the agent, its root helper and their units, the programs, the
+agent's data and keys, its configuration, its user and group, the lines in
+`pg_hba.conf` and `pg_ident.conf`, the role `exponetdb_node`, and the record of
+the setup with its copies of the two files.
+
+**What stays, and is named at the end:**
+
+- your databases and backups, and what ExponetDB made inside databases (its other
+  roles, the schema `exponetdb`);
+- settings ExponetDB wrote for PostgreSQL (`conf.d/90-exponetdb.conf`, its block
+  in `pg_hba.conf`), because PostgreSQL works with them. Certificates it renewed
+  stay, too, under their own names;
+- everything in `/etc/exponetdb-node` that the setup did not write, or that a
+  person changed: the settings of backup repositories lie there, and you need
+  them to restore without ExponetDB;
+- a role that owns something, has rights or members. It is never dropped by
+  force: it only loses its right to sign in, and the command prints how to drop
+  it. A later setup gives that right back;
+- a role that the setup did not make, that somebody wrote rules of their own
+  for, or that standbys get from this server. (A standby that reads only from an
+  archive is not seen: its role goes with the one here.)
+  While it can sign in, the rules that keep it off the network stay, too;
+- a cluster that has nothing of the setup and does not let its owner sign in
+  without a password. Only its files are read, not its settings in use. When they
+  name the agent or other files, the command refuses instead;
+- a group `exponetdb-node` that was there before the setup;
+- the agent's entries in the system's log.
+
+**It refuses,** and changes nothing, while
+
+- PostgreSQL names a file of the agent in one of its settings, in use or waiting
+  in a file (`archive_command` above all: without the program, WAL files would
+  pile up until the disk is full). Clusters that are stopped are asked, too;
+- a backup, a restore or an update of the agent is running, or the installation
+  of a certificate was interrupted (§7);
+- a restored copy of a database lies in `/var/lib/exponetdb-node-engine/scratch`;
+- ExponetDB does not know yet how a job ended. The agent reports it, usually
+  within a minute. When it cannot reach ExponetDB any more, `--give-up-jobs`
+  removes it all the same, and the outcome stays unknown;
+- a stopped cluster has the agent's rules, the settings of a cluster have an
+  error, an enrollment is still running, or a file system is mounted inside a
+  directory that would be deleted.
+
+**Afterwards,** on your computer: `exponetdb node decommission <node> --apply`;
+the command prints the node's id before its first change and at the end, or how to
+find it when it is not known on this server. Until then the node reads `offline` and the server cannot be enrolled
+again. A new setup (§2.1) then works on the same host.
+
+**When it breaks off,** run the same command again. When the installed program
+is gone already, run the one of an unpacked release (§2.1, step 2) with `remove`
+in place of `setup`.
+
+An agent installed by hand (§2.2) has no record of a setup. The command then
+takes its programs, units and data off, and names the user, the configuration
+and the entries in PostgreSQL for you to remove.
+
+### 2.4 Taking off an agent of release 0.9.0 or older by hand
+
+Those releases were copied file by file, so the command cannot tell their files
+from yours and refuses. Install a newer release first (§2.2, step 1), which
+replaces the copies; then §2.3 works.
+
 ## 3. Register and enroll
 
 1. In the Control Plane (Web App or REST, `registry.manage`, with
@@ -132,6 +339,7 @@ As root on the host:
    reveal the token in the Web App (the identity that applied the plan,
    within 30 minutes, once). Copy it to the host into a file of mode `0600`,
    never onto a command line.
+   With the setup in one go (§2.1) the host is done now; steps 3 to 5 are what it does.
 3. Enroll as the agent's user, then remove the file:
 
    ```sh
@@ -162,6 +370,9 @@ As root on the host:
    systemctl enable --now exponetdb-node-helper.socket exponetdb-node.service
    ```
 
+   In the layout for updates (§2) the boot links come from `install --enable`;
+   start with `systemctl start exponetdb-node-helper.socket exponetdb-node.service`.
+
    The helper's first start creates its effect ledger
    (`/var/lib/exponetdb-node-helper/effects.log`) and records that in
    `/etc/exponetdb-node/helper-ledger.json`; from then on a missing ledger
@@ -179,6 +390,8 @@ As root on the host:
   registered one, or the instance is missing from `config.json`.
 - On the host: `systemctl status exponetdb-node exponetdb-node-helper.socket`,
   `exponetdb-node status` (node, gateway, certificate expiry, journal).
+- With `log_connections` on, PostgreSQL logs the agent's short session of every
+  heartbeat (application name `exponetdb-node`, every 15 s).
 
 ## 5. Rotating the job-signing key
 
@@ -484,6 +697,22 @@ file refuses every job as `journal_corrupt` (§8).
 **Verify:** `exponetdb-node status` shows far fewer journal bytes, and an
 inspection succeeds (§4).
 
+### 8.2 The disk of the state directory was full
+
+**Symptom:** jobs are refused as in §8.1, and the agent's heartbeats and its
+log name "no space left on device".
+
+**Fix:** free space on the disk that holds `/var/lib/exponetdb-node`; never
+delete files inside that directory. The agent accepts jobs again within about
+a minute, without a restart (its log says "writing works again"); within the
+hour if its journal was full as well (§8.1). Agents up
+to 0.9.0 stay refusing until `exponetdb-node-helper.service` and
+`exponetdb-node.service` are restarted.
+
+**What it means for a job that ran at that moment:** its result could not be
+stored, so it is reported as interrupted and the Control Plane looks at the
+host to find out what happened. It is never run again.
+
 ## 9. Upgrading to the Wave 5 correction
 
 **[DECIDED]** (Wave 5 corrections F1 and F8, 2026-10-08;
@@ -571,3 +800,71 @@ installation.
 3. **Verify:** the census reads zero, `exponetdb control-store migrate`
    reports the store current, and the audit chain verifies. Start the
    worker and the server again.
+
+## 11. A newer node agent after a server update
+
+A server release can need a newer agent for single capabilities. Until the
+agent is updated they are refused with `CAPABILITY_UNAVAILABLE`
+(`capability_unsupported`). That is no fault, and nothing was changed; everything
+else keeps working. The same refusal comes from a current agent whose operator
+turned the capability off (`disabledCapabilities`, §2).
+
+**Update the agent**, as root on the database host:
+
+1. `readlink /usr/bin/exponetdb-node` prints a path below
+   `/usr/lib/exponetdb-node` on a server made by `setup` (§2.1) or by
+   `install`. There use only the commands of §2.2, "The layout for updates"
+   (they stop and start the agent), and go on with step 3: copied files would
+   replace the links and break later updates.
+2. It prints nothing on a server whose files were copied. Copy the files of the
+   new release (§2.2 step 1), then
+   `systemctl restart exponetdb-node-helper.service exponetdb-node.service`.
+   Until then the old agent keeps running.
+3. The node's page and `exponetdb node list` show the version that runs.
+
+### 11.1 Extensions
+
+**[DECIDED]** (2026-12-23) The server inspects and changes extensions only
+through `postgres.extensions.inspect@2` and `postgres.extensions.apply@2`,
+which node agents up to 0.9.0 do not have. With such an agent, extensions can
+be neither inspected nor changed through ExponetDB after the server update.
+Backups, restores, roles, configuration and every other capability keep
+working.
+
+- Where the new agent is released already, update the agents first and the
+  server after them: the new agent still answers an earlier server, and there
+  is no time without extension changes. The other order is safe too.
+- Finish extension operations before the server update. One planned before it
+  is stale afterwards (`PLAN_STALE`) with an old agent: update the agent, then
+  plan again. One that was applied but not yet verified needs the new agent
+  for the check: update it, then verify again.
+- Update the `exponetdb` CLI where it is used. An older one asks for the
+  earlier inspection and is told so.
+
+**Verify:** `exponetdb node inspect` with `postgres.extensions.inspect@2`
+succeeds.
+
+## 12. The record of an agent update cannot be read
+
+The root helper refuses every change with "the record of the agent's last
+update cannot be read", or the update guard says so in its log
+(`journalctl -u exponetdb-node-update-guard`). The installed agent keeps
+running; nobody replaces `/var/lib/exponetdb-node-update/record.json` by itself.
+It can also be the sign of a failing disk: look at that first. Then, as root:
+
+1. Have the unpacked package of the version you want at hand, with its manifest
+   and signature (§2.2, "The layout for updates"); `exponetdb-node version`
+   prints the installed one. `systemctl list-units 'exponetdb-run-*'` must name
+   no backup or restore: `install` refuses while one runs, and the agent would
+   stay stopped meanwhile.
+2. Stop everything and keep the damaged record beside its place:
+
+   ```sh
+   systemctl stop exponetdb-node-update-guard.service exponetdb-node.service \
+     exponetdb-node-helper.socket exponetdb-node-helper.service
+   mv /var/lib/exponetdb-node-update/record.json /var/lib/exponetdb-node-update/record.json.damaged
+   ```
+3. Run `exponetdb-node-helper-<version>-linux-amd64 install` as in §2.2 ("The
+   layout for updates"), and start the socket and the agent again.
+
+**Verify:** `exponetdb node list` shows the node online with that version.

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed**; of §10, piece 1 is built, no program on a host uses it yet. The key question OD-102 is decided. Revised the same day after an independent review (systemd 255 and ext4 tested in containers) |
+| Status | **Proposed**; of §10, pieces 1 to 3 are built; nothing orders an update yet. The key question OD-102 is decided. Revised the same day after an independent review (systemd 255 and ext4 tested in containers) |
 | Date | 2026-12-22 |
 | Replaces | "No agent self-update in V1" ([`upgrades.md` §2](../../12-operations/upgrades.md#2-node-agent), [`07-node-agent/architecture.md` §6](../../07-node-agent/architecture.md#6-packaging-installation-and-upgrades)), once the last piece of §10 is merged |
 | Builds on | [ADR-0024](./0024-node-trust-model.md) (job keys, job identity), [ADR-0037](./0037-durable-long-running-node-capabilities.md) (short signed jobs around a supervised unit) |
@@ -142,8 +142,10 @@ closed record and no guard):
    started, write `abandoned`. A helper that finds an open record at its own
    start starts the guard.
 2. The guard waits until the helper has answered the job, takes the lock,
-   checks again that no run is active (§6), writes `switching` and releases the
-   lock.
+   checks again that no run is active (§6), lays the link of the way back ready
+   (`return`, so that the return needs only a rename and no room on the disk),
+   lets systemd read its units once (it refuses that when `/run` is nearly full,
+   and then nothing is stopped), writes `switching` and releases the lock.
 3. Stop agent, helper and socket; rename `current`; **sync
    `/usr/lib/exponetdb-node`**; reload systemd; write `watching` with the
    attempt number; clear the units' failure counters (`reset-failed` for both
@@ -155,7 +157,38 @@ closed record and no guard):
 The return: under the lock write `returning` with the reason and release the
 lock **before** stopping anything (a stop of the helper waits for its request
 in flight, which may be waiting for the lock); then as in 3 with the old
-version; at the end `returned`.
+version; at the end `returned`. The link moves under the lock, and a
+confirmation that was recorded first (because `returning` could not be) stands.
+
+Three rules hold for every way back, also from `switching`:
+
+- **Stopped first.** The guard stops the units before it moves the link. After
+  a boot whose settle unit failed, the new version may already run.
+- **Read again always.** systemd reads the unit files on every way back, also
+  when the link was right already: it does not notice by itself that the files
+  became older. When it refuses, the old agent is started with the unit files
+  systemd still knows, and the guard tries the reload until it works, then
+  starts the units once more.
+- **Closed last.** The record is closed only when the old version runs, or when
+  systemd at least keeps starting it (`return_failed`). Until then the guard
+  tries every failed step again without ending itself. Only while the link cannot
+  be moved back does the agent stay stopped: an unconfirmed version is never
+  started for that. Agent and socket are started independently: the agent
+  can run without the helper.
+
+The new version cannot keep the guard waiting. When the lock is not free within
+30 seconds, the guard returns without it. A version on trial has another
+30 seconds to stop, then it is killed, and the lock is free. The installed
+version is never killed: its stop waits for the request in flight.
+
+A guard whose record is lost or damaged while it works still knows the way back
+and takes it: nobody can confirm the new version then. It does not replace the
+damaged record. A guard that finds the record damaged at its own start knows
+nothing: it reports that every few seconds and leaves the running version alone,
+until a person moves the record away and installs one by hand
+([runbook, section 12](../../12-operations/node-runbook.md#12-the-record-of-an-agent-update-cannot-be-read)).
+An update still `prepared` after 10 minutes is abandoned: nobody would be waiting
+to confirm it.
 
 | Power lost | Found at the next start | What happens |
 |---|---|---|
@@ -168,6 +201,13 @@ version; at the end `returned`.
 | in `returning`, at any step | `current` names one of the two | settled before the agent starts: `current` to the old version; the watcher then checks it and closes the record. A rejected version is never watched again |
 | in `confirmed`, before or after the rename of `guard` | the new version runs | `guard` is renamed and synced, the record closed |
 | after an end state | nothing open | nothing |
+
+If the guard's process alone ends, systemd starts it again. In `prepared` it goes
+on, in `switching` it stops the units, goes back and abandons the update, in `watching` the new start counts as
+one of the three, and every later state is carried to its end. When the record
+cannot be written (a full disk), the host goes back all the same; the link then
+names the old version, and the guard, which stays alive for it, records the
+return as soon as there is room.
 
 A file system that cannot be read, or a record that is damaged, is not
 guessed at: the settle unit leaves the links as they are, writes the reason
@@ -196,8 +236,8 @@ the one operation, also after a worker restart, whose successor continues from
 the record.
 
 - Without a confirmation within **15 minutes** of the switch the guard returns.
-- It returns earlier when the agent's main process changed three times or the
-  helper's units failed. (systemd restarts an agent that exits at once every
+- It returns earlier when the agent started anew three times (counted by
+  systemd's invocation id) or the helper's units failed. (systemd restarts an agent that exits at once every
   5 s and never calls it failed, so its state alone says nothing.)
 - Confirmation and deadline take the same lock; the first one decides, and
   `returning` is final.
@@ -209,7 +249,7 @@ the record.
 - After a return the old agent reports it (`agent.update.status@1`: target,
   state, reason). If the old version does not come up either, the record says
   `return_failed`, both versions stay on the host, systemd keeps restarting
-  the old agent, and the node is reported missing by its heartbeats.
+  the old agent (the guard closes the record only then), and the node is reported missing by its heartbeats.
 
 "Healthy" is a statement about a version, not about an attacker: a taken-over
 agent user or gateway cannot forge a confirmation, but can withhold it (then
@@ -225,7 +265,9 @@ the host returns) or pass a genuine one on.
   new one reads everything the installed one writes. The operator's
   configuration is written by neither, so the new one has to read every
   version the installed one reads. Several of these files
-  are read strictly, so one added field is a new format. A format change
+  are read strictly, so one added field is a new format, and so
+  is a new value where a reader accepts only known ones. `tooling/golden/node-files.json`
+  pins the fields per version. A format change
   takes two releases: the first reads the new format, the second writes it. A
   test in CI starts the previous release on state the new one wrote. The
   journal is never copied and put back: jobs the new version ran in between
@@ -314,6 +356,24 @@ Each can be merged alone and changes nothing on a host until the next one:
 4. The operation kind, REST, CLI and Web App, the package in the image, and a
    host scenario from the plan to the verification, both ways.
 
+## Capability scope matrix
+
+What piece 3 adds to the catalog; the contract test `node-capabilities.test.ts`
+holds the catalog to the G5 and G9 matrices plus this one.
+
+| Capability | In piece 3 | Notes |
+|---|---|---|
+| `agent.update.start`, `.status`, `.confirm` | yes | offered only with a release key and the layout of §1 |
+
+As built, two choices the sections above leave open: an update has the id of
+its start job, so nothing else has to be agreed on; and the helper enters that
+job in its ledger only after every check that reads nothing but the manifest
+and the host's state. The agent runs a job once all the same, so every refused
+order needs a new job. Its statement says that the effect began, because the
+helper was asked; whether an update exists is what `agent.update.status@1`
+says, by its id. An open record whose guard does not run is not left alone:
+the helper starts the guard at its own start and with every change it refuses.
+
 ## Alternatives
 
 - **The agent replaces its own file and restarts.** One step less, and
@@ -340,3 +400,6 @@ Each can be merged alone and changes nothing on a host until the next one:
 - A state format change costs one more release.
 - While an update is open (minutes, at most a quarter of an hour per watch)
   the node runs no other change, and scheduled backups of its clusters wait.
+  The root helper refuses its own operations; the changes the agent makes over
+  its database connection (reload, roles, extensions) are held back by the
+  Control Plane's locks (piece 4).

@@ -38,12 +38,16 @@ const full = (over: Partial<BackupFact> = {}): BackupFact => ({
   verification: 'passed',
   divergence: 'none',
   walStart: '000000010000001A0000003B',
+  postgresMajor: 17,
+  beforeTimelineChange: false,
   ...over,
 })
 
 const wal = (over: Partial<WalFact> = {}): WalFact => ({
   repositoryId: 'bkr_01M60000000000000000000001',
+  archiveId: '17-1',
   timeline: 1,
+  current: true,
   minSegment: '000000010000001A00000030',
   maxSegment: '000000010000001B00000042',
   maxArchivedAtMs: NOW - 2 * MIN,
@@ -59,6 +63,7 @@ const drill = (over: Partial<DrillFact> = {}): DrillFact => ({
   finishedAtMs: NOW - 3 * DAY,
   measuredRtoSeconds: 1800,
   counted: true,
+  beforeTimelineChange: false,
   ...over,
 })
 
@@ -72,6 +77,83 @@ const base = (over: Partial<ProtectionInput> = {}): ProtectionInput => ({
   policy: { rpoObjectiveSeconds: 900, rtoObjectiveSeconds: 4 * 3600, drillCadenceDays: 30 },
   clockSkewSeconds: 1,
   ...over,
+})
+
+describe('protection after a change of timeline', () => {
+  const old = full({ beforeTimelineChange: true })
+  const lastOld = wal({ current: false, maxArchivedAtMs: NOW - MIN })
+  const now2 = wal({
+    timeline: 2,
+    minSegment: null,
+    maxSegment: '000000020000001B00000050',
+  })
+
+  it('counts neither an old backup with the new archive nor the old archive as today', () => {
+    const p = computeProtection(base({ backups: [old], wal: [lastOld, now2] }))
+    expect([p.state, p.rpo.basis, p.pitrWindow]).toEqual(['at_risk', 'none', null])
+    expect(p.lastVerifiedBackupAt).toBeNull()
+    expect(p.reasons).toContain('checked_before_timeline_change')
+    // A destructive change needs a backup the planner would restore.
+    expect(verifiedBackupWithin(base({ backups: [old] }), 2 * DAY)).toBe(false)
+  })
+
+  it('takes no window from a backup of an older major, whose WAL names look the same', () => {
+    const upgraded = base({ wal: [wal({ archiveId: '18-2' })] })
+    expect(computeProtection(base()).pitrWindow).not.toBeNull()
+    expect(computeProtection(upgraded).pitrWindow).toBeNull()
+  })
+
+  it('names the obstacle a new backup would meet too, before the change', () => {
+    const p = computeProtection(
+      base({ backups: [old], wal: [lastOld, now2], repositories: [repo({ provider: 'posix' })] }),
+    )
+    expect(p.state).toBe('unprotected')
+    expect(p.reasons).toContain('checked_not_off_host')
+  })
+
+  it('takes no number from a former primary that still makes backups', () => {
+    const recent = full({ finishedAtMs: NOW - 60 * MIN, beforeTimelineChange: true })
+    const p = computeProtection(
+      base({
+        backups: [recent, full({ finishedAtMs: NOW - 30 * 60 * MIN })],
+        // The archiver of the former primary says nothing about the new timeline.
+        wal: [lastOld, { ...now2, maxArchivedAtMs: null }],
+        policy: {
+          rpoObjectiveSeconds: DAY / 1000,
+          rtoObjectiveSeconds: null,
+          drillCadenceDays: 30,
+        },
+      }),
+    )
+    expect(p.rpo).toMatchObject({ basis: 'verified_backup', achievableSeconds: 30 * 3600 })
+    expect(p.reasons).toContain('rpo_above_objective')
+  })
+
+  it('wants a new drill, and does not warn of gaps in the given up history', () => {
+    const p = computeProtection(
+      base({
+        drills: [drill({ beforeTimelineChange: true })],
+        wal: [wal({ current: false, gapEnds: ['000000010000001B00000001'] }), wal({ timeline: 2 })],
+      }),
+    )
+    expect(p.drill.state).toBe('overdue')
+    expect(p.reasons).toContain('drill_before_timeline_change')
+    expect(p.reasons).not.toContain('wal_gap')
+  })
+
+  it('is measured again with a checked backup of the new timeline', () => {
+    const fresh = full({
+      startedAtMs: NOW - 70 * MIN,
+      finishedAtMs: NOW - 60 * MIN,
+      walStart: '000000020000001B00000045',
+    })
+    const p = computeProtection(
+      base({ backups: [old, fresh], wal: [lastOld, { ...now2, minSegment: fresh.walStart }] }),
+    )
+    expect(p.reasons).not.toContain('checked_before_timeline_change')
+    expect(p.rpo).toMatchObject({ basis: 'wal_archive', achievableSeconds: 120 })
+    expect(p.pitrWindow?.from).toBe(new Date(NOW - 60 * MIN).toISOString())
+  })
 })
 
 describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {
@@ -240,6 +322,65 @@ describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {
     const p = computeProtection(base({ drills: [drill({ finishedAtMs: NOW - 40 * DAY })] }))
     expect(p.drill.state).toBe('overdue')
     expect(p.state).toBe('unproven')
+  })
+
+  it('calls no drill late where no policy sets a cadence, and stays unproven', () => {
+    const p = computeProtection(base({ policy: null }))
+    expect(p.reasons).toContain('drill_cadence_missing')
+    expect(p.reasons).not.toContain('drill_overdue')
+    expect([p.state, p.drill.cadenceDays]).toEqual(['unproven', null])
+    // The closed list of states did not grow: a released CLI refuses a value it does not know.
+    expect(p.drill.state).toBe('overdue')
+    const late = computeProtection(base({ drills: [drill({ finishedAtMs: NOW - 40 * DAY })] }))
+    expect(late.reasons).toContain('drill_overdue')
+    expect(late.reasons).not.toContain('drill_cadence_missing')
+  })
+
+  describe('a backup that passed its check and does not count', () => {
+    const checked = (over: Partial<ProtectionInput>) => {
+      const p = computeProtection(base(over))
+      return [
+        p.lastVerifiedBackupAt === null,
+        p.reasons.filter((r) => /^checked_|verified/.test(r)),
+      ]
+    }
+
+    it('is named with why, beside the reason that none counts', () => {
+      const none = (reason: string) => [true, [reason, 'no_verified_backup']]
+      expect(checked({ repositories: [repo({ provider: 'posix' })] })).toEqual(
+        none('checked_not_off_host'),
+      )
+      expect(checked({ backups: [full({ kind: 'logical' })] })).toEqual(
+        none('checked_logical_only'),
+      )
+      expect(checked({ backups: [full({ divergence: 'missing_in_engine' })] })).toEqual(
+        none('checked_not_listed'),
+      )
+      expect(checked({ repositories: [repo({ reconciliationOutcome: 'failed' })] })).toEqual(
+        none('checked_catalog_stale'),
+      )
+      // The newest physical one speaks; a newer logical one does not hide what it lacks.
+      expect(
+        checked({
+          repositories: [repo({ provider: 'posix' })],
+          backups: [
+            full(),
+            full({ divergence: 'missing_in_engine', finishedAtMs: NOW - 2 * DAY }),
+            full({ kind: 'logical', finishedAtMs: NOW - MIN }),
+          ],
+        }),
+      ).toEqual(none('checked_not_off_host'))
+    })
+
+    it('is not named when its check did not pass, it is retired, or another one counts', () => {
+      const never = [true, ['no_verified_backup']]
+      expect(checked({ backups: [full({ verification: 'pending' })] })).toEqual(never)
+      expect(checked({ backups: [full({ verification: 'failed' })] })).toEqual(never)
+      expect(checked({ repositories: [repo({ state: 'retired' })] })).toEqual(never)
+      expect(
+        checked({ backups: [full(), full({ kind: 'logical', finishedAtMs: NOW - MIN })] }),
+      ).toEqual([false, []])
+    })
   })
 
   it('names the engine advisory and an unconfirmed offline key copy', () => {

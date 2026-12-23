@@ -26,6 +26,10 @@ const TargetOverviewBody = lazy(async () => {
   const module = await import('../target-overview/overview-page.tsx')
   return { default: module.TargetOverviewBody }
 })
+const DataBody = lazy(async () => {
+  const module = await import('../schema/data-page.tsx')
+  return { default: module.DataBody }
+})
 const SchemaBody = lazy(async () => {
   const module = await import('../schema/schema-page.tsx')
   return { default: module.SchemaBody }
@@ -38,7 +42,7 @@ const SqlBody = lazy(async () => {
 /**
  * The page of one target section: the title, then `ContentWrapper` with the
  * section's requirements from `TARGET_NAV`, then the section's body. It
- * serves the overview, the schema browser and the SQL editor; every other
+ * serves the overview, the data page, the schema browser and the SQL editor; every other
  * section has its own route and page.
  */
 export function TargetSectionPage({
@@ -101,7 +105,7 @@ export function TargetSectionPage({
 }
 
 /** The sections served by this page; every other section has a route of its own. */
-type SectionPageId = Extract<TargetSection, 'overview' | 'schema' | 'sql'>
+type SectionPageId = Extract<TargetSection, 'overview' | 'data' | 'schema' | 'sql'>
 
 /** The content of a section once `ContentWrapper` lets it through. */
 function SectionBody(props: {
@@ -114,6 +118,8 @@ function SectionBody(props: {
     case 'overview':
       // The wrapper only opens with a target read that has a value.
       return value === undefined ? null : <TargetOverviewBody target={value} />
+    case 'data':
+      return value === undefined ? null : <DataBody route={scope.target} target={value} />
     case 'schema':
       return <SchemaBody target={scope.target} kind={props.kind} />
     case 'sql':

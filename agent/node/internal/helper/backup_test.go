@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -904,6 +905,31 @@ func TestRestoreDiscardRefusesAProcessItCannotSee(t *testing.T) {
 	contained.mustRefuse(OpRestoreDiscard, discardJob(contained), CodeFailed)
 }
 
+// Linux shows no command line for a process that has ended, and none for a moment while a program
+// starts: one that lives may be the copy's server.
+func TestRestoreDiscardTellsAnEndedProcessFromAStartingOne(t *testing.T) {
+	for state, removed := range map[string]bool{"Z": true, "S": false} {
+		b, scratch := leftCopy(t, "4711", func(b *benv, _ string) string {
+			writeFile(t, b.root+"/proc/4711/stat", "4711 (a ) name) "+state+" 1 4711\n", 0o600)
+			return ""
+		})
+		writeFile(t, b.root+"/proc/4711/cmdline", "", 0o600)
+		if err := os.Chown(b.root+"/proc/4711", b.uid, b.gid); err != nil {
+			t.Fatal(err)
+		}
+		if removed {
+			if r := b.mustCall(OpRestoreDiscard, discardJob(b)); !boolOf(r, "removed") {
+				t.Fatalf("%s: %v", state, r)
+			}
+			continue
+		}
+		b.mustRefuse(OpRestoreDiscard, discardJob(b), CodeFailed)
+		if _, err := os.Stat(scratch + "/PG_VERSION"); err != nil {
+			t.Fatalf("%s: the copy was touched: %v", state, err)
+		}
+	}
+}
+
 // Another user's process neither is the copy's server nor can it block the removal.
 func TestRestoreDiscardIgnoresAnotherUsersProcess(t *testing.T) {
 	if os.Geteuid() != 0 {
@@ -1096,6 +1122,12 @@ func TestLogicalBackupSecretsStayInFiles(t *testing.T) {
 			t.Fatalf("argv %d:\n%s\nwant\n%s", i, got[i], w)
 		}
 	}
+	for _, c := range fx.cmds {
+		dump := strings.Contains(c.Path, "/pg_dump")
+		if held := slices.Contains(c.Env, "PGOPTIONS=-c event_triggers=off -c role=none -c local_preload_libraries="); held != dump {
+			t.Fatalf("%s: event triggers held %v", c.Path, held)
+		}
+	}
 	last := fx.cmds[len(fx.cmds)-1]
 	if last.Path != Restic || strings.Join(last.Args, " ") != "backup --json --no-cache --tag exponetdb --tag run:"+runA+" "+b.runsRoot()+"/"+runA+"/work/dump" {
 		t.Fatalf("%v", last)
@@ -1193,7 +1225,8 @@ func TestEngineRunPgBackRestBackup(t *testing.T) {
 		got[1] != PgBackRest+" --config="+conf+" --stanza=main --repo=1 --no-expire-auto --type=incr --log-level-console=info backup" {
 		t.Fatalf("%v", got)
 	}
-	if len(fx.cmds[1].Env) != 0 {
+	// Nothing of the run record: only that no event trigger runs in its session.
+	if !slices.Equal(fx.cmds[1].Env, []string{"PGOPTIONS=-c event_triggers=off -c role=none -c local_preload_libraries="}) {
 		t.Fatalf("pgBackRest got an environment: %v", fx.cmds[1].Env)
 	}
 	st := b.status(b.record(runA))
@@ -1834,5 +1867,23 @@ func TestScratchStartNeutralizesTheRestoredServer(t *testing.T) {
 	if got := strings.Join((&engineRun{rec: &runRecord{PostgresMajor: 17}}).checkSettings(), " "); got !=
 		"session_preload_libraries= local_preload_libraries= jit=off default_transaction_read_only=on role=none row_security=off zero_damaged_pages=off ignore_checksum_failure=off event_triggers=off" {
 		t.Fatal(got)
+	}
+}
+
+// A role that the host names for pgBackRest may be no superuser, which cannot
+// set event_triggers: its backup would end at the connection.
+func TestPgBackRestWithARoleOfTheHost(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir+"/pgbackrest.conf", "[main]\npg1-path=/x\npg1-user=postgres\n", 0o640)
+	writeFile(t, dir+"/conf.d/a.conf", "[global]\nrepo1-path=/r\n", 0o640)
+	e := &engineRun{rec: &runRecord{PostgresMajor: 17, PgBackRest: &recordPgbr{Config: dir + "/pgbackrest.conf", Include: dir + "/conf.d"}}}
+	e.rec.EngineUser.Name, e.rec.Instance = "postgres", &recordInstance{SocketDirectory: dir, Port: 5432}
+	const rest = "-c role=none -c local_preload_libraries="
+	if got := e.pgbrEnv(t.Context()); !slices.Equal(got, []string{"PGOPTIONS=-c event_triggers=off " + rest}) {
+		t.Fatalf("the engine user: %v", got)
+	}
+	writeFile(t, dir+"/conf.d/b.conf", "[main]\npg1-user=backup\n", 0o640)
+	if got := e.pgbrEnv(t.Context()); !slices.Equal(got, []string{"PGOPTIONS=" + rest}) {
+		t.Fatalf("another role: %v", got)
 	}
 }

@@ -25,6 +25,7 @@ import {
   runnableRepositories,
 } from './model.ts'
 import { ActionButton, type Refusals, SelectField, useHolds, useInlineOperation } from './parts.tsx'
+import { RecoveryPreview } from './restore-preview.tsx'
 
 /**
  * The actions of a cluster's backups. Each is offered only as what it is:
@@ -526,6 +527,21 @@ export function PlanRecovery(props: ClusterActionProps): ReactNode {
                 />
               </div>
             ) : null}
+            {(source === 'pointInTime' && atIso === undefined) ||
+            (source === 'backup' && backup === undefined) ? null : (
+              <RecoveryPreview
+                targetPath={props.targetPath}
+                clusterId={props.clusterId}
+                repositoryId={repository.id}
+                source={
+                  source === 'backup' && backup !== undefined
+                    ? { backup: backup.id }
+                    : source === 'pointInTime' && atIso !== undefined
+                      ? { at: atIso }
+                      : {}
+                }
+              />
+            )}
             <NodeField value={nodeId} onChange={setNodeId} />
             <div className="flex flex-col gap-1">
               <Label htmlFor={`${id}-reason`}>{t('wave9.recovery.reason')}</Label>

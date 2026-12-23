@@ -155,7 +155,7 @@ export const NodeHealthStateSchema = z
   .meta({
     id: 'NodeHealthState',
     description:
-      'pending_enrollment: enrolled, not yet bound by the worker; binding_failed: its bind proof did not hold (refused for good); offline: no heartbeat within 60 s (control-plane.md §2).',
+      'pending_enrollment: enrolled, not yet bound; binding_failed: its bind proof did not hold (refused for good); offline: no heartbeat within 60 s.',
   })
 export const BackupHealthStateSchema = z
   .enum(['protected', 'at_risk', 'unprotected', 'unproven', 'unknown'])
@@ -470,7 +470,7 @@ export const DriftCheckSchema = z
           'failed',
         ],
         description:
-          'incomplete: the snapshot had a visibility gap, so nothing was compared (an incomplete fingerprint is never authoritative); not_comparable: the baseline and the current schema differ in canonicalizer or PostgreSQL major; failed: the read failed (errorCode), never shown as clean. None of these changes a finding.',
+          'incomplete: a part was unreadable, nothing compared, currentFingerprint not authoritative; not_comparable: canonicalizer or PostgreSQL major differs; failed: the read failed (errorCode). None is clean or changes a finding.',
       }),
     baselineFingerprint: SchemaFingerprintSchema.nullable(),
     currentFingerprint: SchemaFingerprintSchema.nullable(),
@@ -519,7 +519,7 @@ export const DriftCheckSummarySchema = DriftCheckSchema.pick({
       ])
       .meta({
         description:
-          'Who asked: the worker’s schedule, or the identity that ran the check on demand (a person or a service account; a delegated client acts as the identity that delegated). The client the call came through is not recorded with the check, and a drift check is not an audit event today (OD-34).',
+          'The schedule, or the identity that ran the check (for a delegated client, the delegating one; the client is not recorded). No audit event.',
       }),
     startedAt: TimestampSchema,
     finishedAt: TimestampSchema,
@@ -552,14 +552,11 @@ export const SchemaObjectRefSchema = z
     schema: name(63, 'Schema name.'),
     name: name(63, 'Object name.'),
     signature: name(1024, 'Identity arguments of a function or procedure.').nullable(),
-    parent: name(
-      63,
-      'Owning table, view or type of a column, constraint, index, trigger, policy or rule.',
-    ).nullable(),
+    parent: name(63, 'The table, view or type it belongs to.').nullable(),
     key: z
       .array(name(2048, 'Canonical key element.'))
       .max(8)
-      .meta({ description: 'The canonical fp1 key of the object (schema-fingerprints.md §3).' }),
+      .meta({ description: 'Canonical fp1 key of the object.' }),
   })
   .meta({ id: 'SchemaObjectRef' })
 
@@ -1093,6 +1090,13 @@ export const LedgerEntrySchema = LedgerEntryCoreSchema.extend({
   }),
 }).meta({ id: 'LedgerEntry' })
 
+const GivenUpSchema = z
+  .object({ at: TimestampSchema, operationId: OperationIdSchema.nullable() })
+  .meta({
+    description:
+      'It stopped part-way here and was given up: not applied, what had finished stays. It can be planned again (from its first statement); revised or discarded only if no other target has it applied.',
+  })
+
 const MigrationStatusCoreSchema = z.object({
   targetId: TargetIdSchema,
   ledgerStateHash: LedgerStateHashSchema.nullable(),
@@ -1107,12 +1111,13 @@ const MigrationStatusCoreSchema = z.object({
         description:
           'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
       }),
+      givenUp: GivenUpSchema.optional(),
     }),
   ),
   mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
   incompleteNontransactional: z.array(MigrationIdSchema).optional().meta({
     description:
-      'Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.',
+      'Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.',
   }),
   source: ObservationSourceSchema,
   observedAt: TimestampSchema,
@@ -1141,12 +1146,13 @@ export const MigrationStatusSchema = z
           description:
             'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
         }),
+        givenUp: GivenUpSchema.optional(),
       }),
     ),
     mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
     incompleteNontransactional: z.array(MigrationIdSchema).optional().meta({
       description:
-        'Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.',
+        'Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.',
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,
@@ -1383,17 +1389,17 @@ export const ActorSchema = z
       identityId: IdentityIdSchema,
       kind: z.enum(['human', 'service']),
       via: z.enum(['web', 'rest', 'mcp', 'cli', 'ci']).meta({
-        description: 'The client the identity acted through (ci: a service account).',
+        description: 'Client kind (ci: a service account).',
       }),
       agent: z.boolean().optional().meta({
-        description: 'Not a person through the Web App or the CLI (the policy fact agent).',
+        description: 'Not a person in the Web App or the CLI.',
       }),
     }),
     z.object({
       identityId: z.null(),
       kind: z.literal('system'),
       via: z.literal('system').meta({
-        description: 'ExponetDB itself (a worker), no identity.',
+        description: 'ExponetDB itself.',
       }),
     }),
   ])
@@ -1568,14 +1574,13 @@ export const PlanViewSchema = z
     overriddenRules: z.array(z.string().max(128)),
     approvals: z.object({ required: z.int().min(0), given: z.int().min(0) }),
     change: z.object({ content: JsonValueSchema, analysis: JsonValueSchema }).optional().meta({
-      description:
-        'The exact change and its analysis; migration content names bundles by digest, never SQL.',
+      description: 'The exact change and its analysis; bundles by digest, never SQL.',
     }),
     policyRules: z.array(PolicyRuleResultSchema).max(128).optional().meta({
-      description: 'The rules that did not pass (fail, unknown, warn), with remediation.',
+      description: 'The rules that did not pass, with remediation.',
     }),
     breakGlass: PlanBreakGlassSchema.optional().meta({
-      description: 'The break-glass grant the plan was made under, with its state and end.',
+      description: 'The break-glass grant the plan was made under.',
     }),
   })
   .meta({ id: 'PlanView' })
@@ -1606,7 +1611,7 @@ export const OperationNextActionSchema = z
   .meta({
     id: 'OperationNextAction',
     description:
-      'What a person does next. wait: the server works; approve: a person approves; inspect: a person decides; resume: stopped part-way, plan a resume; forward_fix: applied, verification failed; replan: plan again (nothing applied, or the approval was rejected or expired); none: done.',
+      'wait: the server works; approve, inspect: a person approves or decides; resume: stopped part-way, plan a resume; forward_fix: applied, verification failed; replan: nothing applied, plan again; none: done.',
   })
 
 /** Maturation AGT, additive: the approval round of an operation, when its plan required one. */
@@ -1644,8 +1649,7 @@ export const OperationFailureSchema = z
       .regex(/^[a-z][a-z0-9_]{0,63}$/)
       .optional()
       .meta({
-        description:
-          'Maturation DBX, additive: the reason code the operation kind reported with the code (e.g. node_pki_not_initialized with PRECONDITION_FAILED, error-model.md §4.2); remediation is then the fix for that reason.',
+        description: 'The reason code behind the code; remediation is then the fix for it.',
       }),
     changedBindings: z
       .array(z.string().regex(/^[a-zA-Z][a-zA-Z0-9.]{0,63}$/))
@@ -1691,17 +1695,17 @@ export const OperationSchema = z
       }),
     ),
     migrations: z.array(MigrationProgressSchema).optional().meta({
-      description: 'Per-migration outcomes, in plan order.',
+      description: 'In plan order.',
     }),
     observedAt: TimestampSchema.optional().meta({
-      description: 'When the server read this state.',
+      description: 'When this state was read.',
     }),
     lastEventId: z
       .string()
       .regex(/^(0|[1-9][0-9]{0,18})$/)
       .optional()
       .meta({
-        description: 'The newest event id; unchanged means nothing happened.',
+        description: 'Unchanged: nothing happened.',
       }),
     nextAction: OperationNextActionSchema.optional(),
     verifications: z
@@ -1959,6 +1963,87 @@ export const QueryStatsSchema = z
     }),
   })
   .meta({ id: 'QueryStats' })
+
+export const STATEMENT_HISTORY_RANGES = ['24h', '7d', '30d', '1y'] as const
+
+/** The history of one statement (performance.md §2). REST only. */
+export const StatementHistorySchema = z
+  .object({
+    targetId: TargetIdSchema,
+    queryId: z.string().regex(/^-?[0-9]{1,20}$/),
+    digest: Sha256DigestSchema,
+    normalizedText: name(16384, 'Normalized statement with constants removed.'),
+    textRedacted: z.boolean(),
+    database: name(63, 'Database name.').nullable(),
+    roles: z.array(name(63, 'Role name.')).max(64).meta({
+      description:
+        'The roles whose calls are counted. A role is known while deltas of its calls are kept (30 days by default); older calls are counted without a name.',
+    }),
+    rolesTruncated: z.boolean().meta({
+      description:
+        'More roles ran the statement than are listed; above 200 only the calls of the most recent ones are counted.',
+    }),
+    range: z.enum(STATEMENT_HISTORY_RANGES),
+    window: z.object({ from: TimestampSchema, to: TimestampSchema }),
+    bucketSeconds: z.int().min(60),
+    points: z
+      .array(
+        z.object({
+          from: TimestampSchema,
+          to: TimestampSchema,
+          state: z.enum(['measured', 'not_recorded', 'no_sample']).meta({
+            description:
+              'not_recorded: the sampler ran, but holds no value of this statement (it did not run, was not among the 200 statements with the most total time, its counters were just reset, or the target was replaced by another generation that day); no_sample: no successful sample. Neither is a zero.',
+          }),
+          calls: z.int().min(0).nullable(),
+          totalTimeMs: z.number().min(0).nullable(),
+          meanTimeMs: z.number().min(0).nullable(),
+          rows: z.int().min(0).nullable(),
+          sharedBlocksHit: z.int().min(0).nullable(),
+          sharedBlocksRead: z.int().min(0).nullable(),
+        }),
+      )
+      .max(400),
+    total: z
+      .object({
+        calls: z.int().min(0).nullable(),
+        totalTimeMs: z.number().min(0).nullable(),
+        meanTimeMs: z.number().min(0).nullable(),
+      })
+      .meta({ description: 'Over the measured points; null when there is none.' }),
+    regression: StatementRegressionSchema,
+    resets: z
+      .array(z.object({ at: TimestampSchema, kind: z.enum(['stats_reset', 'server_restart']) }))
+      .max(50),
+    resetsTruncated: z.boolean(),
+    migrations: z
+      .array(
+        z.object({
+          migrationId: name(210, 'Migration id.'),
+          name: name(200, 'Migration name.'),
+          appliedAt: TimestampSchema,
+        }),
+      )
+      .max(50)
+      .nullable()
+      .meta({
+        description:
+          'Migrations applied to the target in the window, newest first. A time coincidence, never a proven cause; null unless migrationsState is listed.',
+      }),
+    migrationsState: z.enum(['listed', 'ledger_unknown', 'not_permitted']).meta({
+      description:
+        'ledger_unknown: the ledger was never observed; not_permitted: the caller may read statistics, not migrations (migrations.read), so their names are left out.',
+    }),
+    migrationsTruncated: z.boolean(),
+    sampling: StatementSamplingSchema.pick({
+      state: true,
+      lastSampleAt: true,
+      lastErrorCode: true,
+    }),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'StatementHistory' })
 
 export const TableStatsSchema = z
   .object({
@@ -2306,17 +2391,16 @@ export const BackupCatalogSchema = z
       .int()
       .min(0)
       .nullable()
-      .meta({ description: 'Measured, never assumed (C-30).' }),
+      .meta({ description: 'Measured, never assumed.' }),
     lastDrillAt: TimestampSchema.nullable(),
     truncated: z.boolean(),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,
     repositories: z.array(BackupRepositorySummarySchema).max(64).meta({
-      description: 'Wave 9 Part B, additive: the repositories, without location or credential.',
+      description: 'Without location or credential.',
     }),
     protection: BackupProtectionSchema.meta({
-      description:
-        'Wave 9 Part B, additive: the measured protection and the reasons it is not protected.',
+      description: 'The measured protection and why it is not protected.',
     }),
     walCoverage: z.array(WalCoverageSchema).max(64),
     nextCursor: z.string().max(512).nullable(),
@@ -2541,6 +2625,10 @@ export const InstallationHealthSchema = z
     observedAt: TimestampSchema.optional().meta({
       description: 'Wave 8, additive: when the server read these signals.',
     }),
+    accountsLeftBehind: z.int().min(0).optional().meta({
+      description:
+        'Active service accounts whose responsible person is no longer active, or with a live key or grant of a person who left that nobody decided to keep (additive). They keep working until a person decides; the state above does not include them.',
+    }),
   })
   .meta({
     id: 'InstallationHealth',
@@ -2732,10 +2820,32 @@ export const AuditChainSchema = z
       runsIn: z.literal('worker'),
       resultPersisted: z.literal(false).meta({
         description:
-          'A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below.',
+          'A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below and the breaks that stand.',
       }),
       incremental: AuditChainRunSchema.nullable(),
       full: AuditChainRunSchema.nullable(),
+      standingBreaks: z
+        .array(
+          z.object({
+            scope: openEnum(['chain', 'copies'], 'The stored chain, or its exported copies.'),
+            foundBy: openEnum(['incremental', 'full'], 'The worker check that found it.'),
+            reason: ReasonCodeSchema,
+            seq: z.int().nonnegative().nullable().meta({
+              description:
+                'The sequence of the event or the exported copy; null when it is not known.',
+            }),
+            foundAt: TimestampSchema,
+            confirmedAt: TimestampSchema.meta({
+              description: 'The last check that found it again.',
+            }),
+          }),
+        )
+        .max(16)
+        .optional()
+        .meta({
+          description:
+            'Breaks a worker check found, oldest first, kept until a full check has looked at the place and found it whole. A later run that fails for another reason, or passes without covering the place, does not remove it.',
+        }),
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,

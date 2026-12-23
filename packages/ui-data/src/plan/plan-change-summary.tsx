@@ -1,4 +1,4 @@
-import { type HeadingLevel, UntrustedName } from '@exponetdb/ui-patterns'
+import { type HeadingLevel, UntrustedName, UntrustedText } from '@exponetdb/ui-patterns'
 import { Fragment, type ReactNode } from 'react'
 
 /**
@@ -27,6 +27,40 @@ function FactValue({ fact }: { readonly fact: PlanSummaryFact }): ReactNode {
     <UntrustedName name={fact.value} label={fact.label} maxCodePoints={200} />
   ) : (
     <span>{fact.value}</span>
+  )
+}
+
+const PEM = /^-----BEGIN [A-Z0-9 ]+-----\r?\n/
+
+/** A CA bundle: the one fact with lines by its nature. Free text that only looks like one is not. */
+const isCertificate = (fact: PlanSummaryFact): boolean =>
+  fact.untrusted && fact.name === 'caBundle' && PEM.test(fact.value)
+
+/**
+ * A fact in the list. The line ends of a CA bundle are ordinary and end lines; everything else that
+ * is not seen (a lone carriage return too) stays marked, and no line is folded away. In any other
+ * value a line break is marked, so a value never looks like a second fact.
+ */
+function ListedValue({ fact }: { readonly fact: PlanSummaryFact }): ReactNode {
+  if (!isCertificate(fact)) return <FactValue fact={fact} />
+  // The server ends a value it shortened with an ellipsis, which no certificate contains.
+  const shortened = fact.value.endsWith('…')
+  return (
+    <section
+      aria-label={fact.label}
+      className="rounded-md border border-default bg-surface-200 px-2 py-1"
+    >
+      <UntrustedText
+        text={shortened ? fact.value.slice(0, -1) : fact.value}
+        label={fact.label}
+        mono
+        markLoneCr
+        maxLines={Number.POSITIVE_INFINITY}
+      />
+      {shortened ? (
+        <p className="m-0 text-xs text-foreground-lighter">Only the beginning is shown.</p>
+      ) : null}
+    </section>
   )
 }
 
@@ -64,7 +98,7 @@ export function PlanChangeSummary({
             <Fragment key={fact.name}>
               <dt className="text-foreground-lighter">{fact.label}</dt>
               <dd className="m-0 min-w-0">
-                <FactValue fact={fact} />
+                <ListedValue fact={fact} />
               </dd>
             </Fragment>
           ))}

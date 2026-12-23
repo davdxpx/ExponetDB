@@ -184,6 +184,45 @@ describe('the access review', () => {
     ).toBeUndefined()
   })
 
+  it('the policy view names the setting of a single target, which the installation does not show', async () => {
+    const ruleIds = ['approval.self-approval']
+    const view = async () =>
+      (await policySettingsView(h.deps.store, a.context.registry, ruleIds)).rules[0]?.settings
+    expect(await view()).toEqual([])
+    await h.db.asSuperuser(async (c) => {
+      for (const [kind, id, revision, allowed] of [
+        ['installation', 'installation', 1, false],
+        ['installation', 'installation', 2, true],
+        ['target', ids.prodTarget, 1, true],
+        ['target', ids.prodTarget, 2, false],
+      ]) {
+        await c.query(
+          `INSERT INTO policy.rule_settings (scope_kind, scope_id, rule_id, revision, params, operation_id, created_by)
+           VALUES ($1, $2, 'approval.self-approval', $3, jsonb_build_object('allowed', $4::boolean), $5, 'test')`,
+          [kind, id, revision, allowed, ids.op],
+        )
+      }
+    })
+    const seen = (await view())?.map((s) => [s.scopeKind, s.scopeId, s.revision, s.params])
+    expect(seen).toEqual([
+      ['installation', 'installation', 1, { allowed: false }],
+      ['installation', 'installation', 2, { allowed: true }],
+      // Of a target only the latest revision.
+      ['target', ids.prodTarget, 2, { allowed: false }],
+    ])
+    expect((await view())?.[2]).toMatchObject({
+      operationId: ids.op,
+      createdAt: expect.stringMatching(/^\d{4}-.*Z$/),
+    })
+    // The approval rules at the installation do not take the value of the target.
+    const rules = await policySettingsView(h.deps.store, a.context.registry, ruleIds, {
+      identityId: owner.identityId as never,
+    })
+    expect(rules.approvals?.selfApproval).toMatchObject({ allowed: true, revision: 2 })
+    // It stays readable and is marked: this rule is never decided for one target.
+    expect(rules.rules[0]?.takesTargetSettings).toBe(false)
+  })
+
   it('pages truthfully past the largest page: limit + 1 rows, a real cursor, nothing lost (REV-ACC R-2)', async () => {
     // 520 extra live bindings (seeded directly; triggers off for this setup only), more than
     // the 500 the REST contract admits per page.
