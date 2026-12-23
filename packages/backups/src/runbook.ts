@@ -102,6 +102,21 @@ mkdir -p "$CONF_DIR"
 chmod 700 "$CONF_DIR"
 `
 
+// The new history file names the timeline that was asked for, not the one the replay ended on;
+// the checkpoint at the end of recovery names the latter.
+const WHICH_HISTORY = `ENDED_ON="$("$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SELECT prev_timeline_id FROM pg_control_checkpoint() WHERE prev_timeline_id <> timeline_id')"
+printf 'the replay ended on timeline %s\\n' "\${ENDED_ON:-unknown}"
+if [ "$RESTORE_TYPE" = default ] && [ "$ENDED_ON" != "$TIMELINE" ]; then
+  # It looks like a restore and is another history: it never keeps running.
+  "$PG_BIN/pg_ctl" -D "$TARGET_DIR" -m fast -w stop >/dev/null 2>&1 || true
+  fail "the replay ended on timeline \${ENDED_ON:-unknown} and never reached timeline $TIMELINE: the archive lacks WAL before the change. The cluster was stopped; $TARGET_DIR holds the history only up to the position above. Restore from a later backup into another directory"
+fi
+
+cat <<NEXT
+The cluster runs and its recovery has ended. Compare the replayed position above with the
+newest archived WAL the engine listed at the start: a replay that stops well before it lost data.
+`
+
 const START_AND_CHECK = `
 # Start the restored cluster with a configuration of its own: localhost only, its own socket,
 # client authentication by the OS user only, no archiving. A restored data directory may hold
@@ -134,15 +149,9 @@ until [ "$("$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SEL
   sleep 1
 done
 "$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc "SELECT 'recovery ended; replayed to ' || coalesce(pg_last_wal_replay_lsn()::text, 'no WAL')"
-# The end of a recovery always starts a new timeline; its history file names the one it came from.
-NOW_TL="$("$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SELECT timeline_id FROM pg_control_checkpoint()')"
-CAME_FROM="$(awk '$1 ~ /^[0-9]+$/ { l = "restored timeline " $1 " up to " $2 } END { print l }' "$TARGET_DIR/pg_wal/$(printf '%08X' "$NOW_TL").history" 2>/dev/null || :)"
-printf '%s\\n' "\${CAME_FROM:-the timeline it came from cannot be read} (the restored cluster itself goes on as timeline $NOW_TL)"
 
 cat <<NEXT
-The cluster runs and its recovery has ended. Compare the replayed position above with the
-newest archived WAL the engine listed at the start: a replay that stops well before it lost data.
-The restored timeline has to be the one you meant.
+The cluster runs.
 Check it before you trust it (restore.md §3):
   1. index integrity:  CREATE EXTENSION IF NOT EXISTS amcheck; SELECT bt_index_check(c.oid) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am a ON a.oid = c.relam WHERE a.amname = 'btree';
   2. data:             row counts of the tables you know, and your application's own checks.
@@ -205,6 +214,7 @@ command -v pgbackrest >/dev/null 2>&1 || fail "pgbackrest is not installed"
   lines += `CONF="$CONF_DIR/pgbackrest.conf"
 # Until the restore begins, whatever stops the script leaves nothing behind: answer and run it again.
 trap 'rm -f "$CONF"; rmdir "$CONF_DIR" 2>/dev/null || :' EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 {
@@ -342,7 +352,7 @@ else
     printf '%s\\n' "$NAMES" | grep -qxF "$WANT_TL.history" || fail "the archive has no history file of timeline $TIMELINE, so it cannot be reached from this backup. Use a backup of timeline $TIMELINE, $OWN"
   fi
 fi
-trap - EXIT INT TERM
+trap - EXIT HUP INT TERM
 mkdir -p "$TARGET_DIR"
 set -- --config="$CONF" --stanza=${stanza} --repo=${repo} --pg1-path="$TARGET_DIR"
 case "$RESTORE_TYPE" in
@@ -385,7 +395,7 @@ if [ "$CHECK_BRANCH" = yes ]; then
   done
 fi
 `
-  lines += START_AND_CHECK
+  lines += START_AND_CHECK.replace('cat <<NEXT\nThe cluster runs.\n', () => WHICH_HISTORY)
   return { script: lines, placeholders }
 }
 
@@ -450,6 +460,9 @@ AWS_SECRET_ACCESS_KEY="$(cat "$AWS_SECRET_ACCESS_KEY_FILE")"; export AWS_SECRET_
   }
   lines += `WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 restic snapshots --tag exponetdb
 restic restore "\${SNAPSHOT:-latest}" --tag exponetdb --target "$WORK/dump"
 ls "$WORK/dump" >/dev/null

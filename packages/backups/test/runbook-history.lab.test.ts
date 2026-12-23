@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { generateRunbook } from '../src/runbook.ts'
@@ -216,7 +224,7 @@ beforeAll(() => {
   execFileSync('chown', ['postgres', lab])
   chmodSync(lab, 0o755)
 
-  byHand = new World('byhand', 55481)
+  byHand = new World('byhand', 55501)
   const point = byHand.source()
   byHand.engine('copy', '--type=time', `--target=${point}`, '--target-action=promote', 'restore')
   byHand.settings('copy')
@@ -230,7 +238,7 @@ beforeAll(() => {
   byHand.row('newer')
   byHand.archived()
 
-  promoted = new World('promoted', 55483)
+  promoted = new World('promoted', 55503)
   promoted.source()
   promoted.engine('copy', '--type=default', 'restore')
   promoted.settings('copy')
@@ -267,12 +275,12 @@ describe('the offline script and a change of timeline (lab)', () => {
       join(byHand.dir, 'engine.log'),
       '-w',
       '-o',
-      '-c port=55489 -c archive_mode=off',
+      '-c port=55509 -c archive_mode=off',
       'start',
     ])
-    byHand.recovered(55489)
+    byHand.recovered(55509)
     expect(
-      byHand.sql(`SELECT string_agg(what, ', ' ORDER BY n, what) FROM history`, byHand.dir, 55489),
+      byHand.sql(`SELECT string_agg(what, ', ' ORDER BY n, what) FROM history`, byHand.dir, 55509),
     ).toBe('in backup, before point, given up')
     ok(`${PG}/pg_ctl`, ['-D', target, '-m', 'immediate', '-w', 'stop'])
   }, 60_000)
@@ -307,9 +315,9 @@ describe('the offline script and a change of timeline (lab)', () => {
     expect(promoted.restore({ TIMELINE: '3' })).toBe(
       'in backup, before point, given up, between, new, after point',
     )
-    expect(promoted.said).toContain('restored timeline 3 up to ')
+    expect(promoted.said).toContain('the replay ended on timeline 3')
     expect(promoted.restore({ TIMELINE: '1' })).toBe('in backup, before point, given up')
-    expect(promoted.said).toContain('restored timeline 1 up to ')
+    expect(promoted.said).toContain('the replay ended on timeline 1')
     // Timeline 2 ended inside its first segment, which was never archived whole.
     expect(promoted.restore({ TIMELINE: '2' })).toContain('the archive lacks 00000002')
     // A point in time in the new history, from the old backup.
@@ -318,6 +326,21 @@ describe('the offline script and a change of timeline (lab)', () => {
     expect(promoted.restore({ ...time, TIMELINE: '3' })).toBe(
       'in backup, before point, given up, between, new',
     )
+  }, 60_000)
+
+  it('stops the cluster when a hole before the change kept it in the old history', () => {
+    const archive = join(promoted.dir, 'repo/archive/main')
+    const files = execFileSync('find', [archive, '-name', '00000001*-*'], { encoding: 'utf8' })
+    const segments = files.trim().split('\n').sort()
+    // The last segment of the old timeline: the change itself lies in a later one.
+    const last = segments.at(-1) ?? ''
+    renameSync(last, `${promoted.dir}/hidden`)
+    try {
+      const refusal = promoted.restore({ TIMELINE: '3' })
+      expect(refusal).toContain('ended on timeline 1 and never reached timeline 3')
+    } finally {
+      renameSync(`${promoted.dir}/hidden`, last)
+    }
   }, 60_000)
 
   it('asks nothing for a backup taken after the change', () => {

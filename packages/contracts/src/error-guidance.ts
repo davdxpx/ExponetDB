@@ -834,7 +834,7 @@ export const ERROR_GUIDANCE = {
       backup_before_timeline_change: {
         resolution: HUMAN,
         remediation:
-          "The archive holds a higher timeline than the backup's: a server was promoted, or somebody switched to a restored copy, after it was taken. Restored to the end, it can bring back rows that were given up and lack newer ones, without an error. Choose a verified backup taken after the change; if there is none, take a new full backup and verify it first. For a point before the change, when the running server is lost and no newer backup exists, or when the server never changed and somebody only opened a copy that archived into this repository, a person uses the repository's offline script, which asks which history is meant.",
+          "The archive holds, or the server reports, a higher timeline than the backup's: a server was promoted, or somebody switched to a restored copy, after it was taken. Restored to the end, it can bring back rows that were given up and lack newer ones, without an error. Choose a verified backup taken after the change; if there is none, take a new full backup and verify it first. For a point before the change, when the running server is lost and no newer backup exists, or when the server never changed and somebody only opened a copy that archived into this repository, a person uses the repository's offline script, which asks which history is meant.",
       },
     },
   },

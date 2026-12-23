@@ -1389,7 +1389,8 @@ abstract class RestoreRunKind extends RunKind {
       if (highest !== null && highest > source['timeline'])
         changed.push({ binding: 'timeline', expected: source['timeline'], actual: highest })
     }
-    if (walTo !== null) {
+    const pit = typeof source['pointInTime'] === 'string' ? Date.parse(source['pointInTime']) : null
+    if (walTo !== null || pit !== null) {
       const { rows: cov } = await this.d.store.query(
         'backups.kind.restore.coverage',
         `SELECT max_segment, max_archived_at FROM backups.wal_coverage
@@ -1397,15 +1398,13 @@ abstract class RestoreRunKind extends RunKind {
         [c.text('repositoryId'), typeof source['timeline'] === 'number' ? source['timeline'] : 1],
       )
       const max = cov[0]?.textOrNull('max_segment') ?? null
-      if (max === null || lsnValue(segmentLsn(max)) < lsnValue(walTo)) {
+      if (walTo !== null && (max === null || lsnValue(segmentLsn(max)) < lsnValue(walTo))) {
         changed.push({
           binding: 'walTo',
           expected: walTo,
           actual: max === null ? null : segmentLsn(max),
         })
       }
-      const pit =
-        typeof source['pointInTime'] === 'string' ? Date.parse(source['pointInTime']) : null
       const archivedAt = cov[0]?.dateOrNull('max_archived_at')?.getTime() ?? null
       if (pit !== null && (archivedAt === null || archivedAt < pit)) {
         changed.push({ binding: 'pointInTime', actual: 'outside_window' })

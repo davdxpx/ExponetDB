@@ -107,9 +107,9 @@ Rules:
   listed or that the server's archiver reported. A lower report of the archiver never
   counts against it: a former primary keeps reporting its last segment. So a
   copy that somebody opened with archiving on blocks these plans too, and the offline
-  script is the way. A change nobody has listed yet is not known. After a change no
-  point in time can be planned, before it or after it, until the WAL of the old timeline
-  has expired: the catalog keeps one WAL range for all timelines of an archive
+  script is the way. A change neither listed nor reported yet is not known. After a
+  change a point in time can as a rule not be planned, before it or after it, until the
+  WAL of the old timeline has expired: the catalog keeps one WAL range for all timelines of an archive
   (**[PLANNED]** one per timeline). The offline script restores such a point.
 
 ### 2.1 What a recovery would leave out
