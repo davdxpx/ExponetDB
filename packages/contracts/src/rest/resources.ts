@@ -2063,6 +2063,7 @@ export const STATEMENT_ADVICE_NOTES = [
   'reads_little',
   'reads_most_rows',
   'index_exists',
+  'partial_index',
   'no_usable_condition',
   'or_condition',
   'row_security',

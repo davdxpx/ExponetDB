@@ -1049,7 +1049,7 @@ describe('diagnostics', () => {
             remediation: 'Create the index.',
             evidence: { tableRows: 60000 },
             price: ['About 3 MB of disk.'],
-            sql: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "i"\n  ON "public"."leads" ("a");',
+            sql: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "leads_a_long_name_that_needs_more_than_eighty_columns_idx"\n  ON "public"."leads" ("a");',
             rollbackSql: 'DROP INDEX CONCURRENTLY IF EXISTS "public"."i";',
           },
         ],
@@ -1061,11 +1061,11 @@ describe('diagnostics', () => {
     const out = await cli(['diagnose', 'query-advice', '--', TGT, '-4711'])
     expect(out.code, out.stderr).toBe(0)
     for (const text of [
-      'missing index (likely)',
-      'CREATE INDEX CONCURRENTLY',
+      'missing index (likely) on public.leads',
+      'CREATE INDEX CONCURRENTLY IF NOT EXISTS "leads_a_long_name_that_needs_more_than_eighty_columns_idx"\n  ON "public"."leads" ("a");',
       'About 3 MB of disk.',
       'DROP INDEX CONCURRENTLY',
-      'small table',
+      'public.kinds: It has 2 pages.',
     ]) {
       expect(out.stdout).toContain(text)
     }

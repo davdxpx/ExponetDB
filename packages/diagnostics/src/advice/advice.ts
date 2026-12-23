@@ -7,8 +7,16 @@ import { clip } from '../findings.ts'
 import { isoOf, onObserver, usText } from '../live.ts'
 import type { SnapshotDeps } from '../snapshots.ts'
 import { deltaBuckets, FRESH_DAYS, statementsOfQueryId } from '../statement-history.ts'
+import { STORED_TEXT_MAX } from '../statements.ts'
 import { MAX_TABLES, type Resolution, readTables } from './facts.ts'
-import { type Advice, advise, type Note, type StatementCost } from './rules.ts'
+import {
+  ADVICE_LIMITS,
+  type Advice,
+  advise,
+  littleTime,
+  type Note,
+  type StatementCost,
+} from './rules.ts'
 import { type BlockTable, type StatementShape, shapeOf } from './shape.ts'
 
 /**
@@ -31,16 +39,17 @@ const NOTES_MAX = 40
 
 const only = (note: Note): Advice => ({ proposals: [], notes: [note] })
 
-const UNRESOLVED: Readonly<
-  Record<Exclude<Resolution, { facts: unknown }>['unresolved'], string | null>
-> = {
-  missing: 'No table of this name was found. It may have been dropped or renamed.',
-  several:
-    'Several schemas have a table of this name, and the statement text does not say which one it reads.',
-  not_a_table: 'This is a view or a foreign table. Look at the statements of the tables behind it.',
-  // Catalog queries of tools: nothing to propose, and nothing to explain.
-  system: null,
-}
+const UNRESOLVED: Readonly<Record<Exclude<Resolution, { facts: unknown }>['unresolved'], string>> =
+  {
+    missing: 'No table of this name was found. It may have been dropped or renamed.',
+    several:
+      'Several schemas have a table of this name, and the statement text does not say which one it reads.',
+    not_a_table:
+      'This is a view, a materialized view or a foreign table. The rules look at plain tables only.',
+    inherited:
+      'Other tables inherit from this one. The rules look at plain and partitioned tables only.',
+    system: 'This is a table of PostgreSQL itself. There is nothing to change here.',
+  }
 
 const tableKey = (t: Pick<BlockTable, 'schema' | 'name'>) => JSON.stringify([t.schema, t.name])
 
@@ -67,6 +76,15 @@ function withTables(
       notes.push({ code: 'table_unresolved', object, message })
     }
   })
+  // Silence without a reason would read as "all is well".
+  if (advice.proposals.length === 0 && notes.length === 0) {
+    notes.push({
+      code: 'no_usable_condition',
+      object: null,
+      message:
+        'The rules found nothing in this statement that they could judge. Look at its plan with EXPLAIN.',
+    })
+  }
   return { proposals: advice.proposals, notes }
 }
 
@@ -165,6 +183,9 @@ export async function statementAdvice(
       'sampled',
     )
   }
+  // Not worth a look at the target, whatever the statement asks.
+  if (totalTimeMs < ADVICE_LIMITS.minTotalMs)
+    return answer(only(littleTime(totalTimeMs)), 'sampled')
   const unread: Note = {
     code: 'text_unavailable',
     object: null,
@@ -172,7 +193,9 @@ export async function statementAdvice(
       ? 'The text of this statement is redacted, so its conditions cannot be read.'
       : 'The stored text of this statement cannot be read as SQL. It may be cut or belong to a tool.',
   }
-  if (newest.redacted) return answer(only(unread), 'sampled')
+  // A text as long as the store keeps was cut: it may still parse without its last conditions.
+  if (newest.redacted || newest.text.length >= STORED_TEXT_MAX)
+    return answer(only(unread), 'sampled')
 
   return onObserver(deps, target, 'statement-advice', async (session) => {
     const parsed = await parse(session.facts.major, newest.text)

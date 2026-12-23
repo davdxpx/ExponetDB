@@ -220,20 +220,26 @@ No MCP tool.
 
 | Rule | Proposed when | Change |
 |---|---|---|
-| `missing_index` | no valid, full btree index starts with the compared columns (equality first, then the sort of a `LIMIT` query or one range) | `CREATE INDEX CONCURRENTLY` |
-| `expression_index` | the condition compares `lower(column)` or `upper(column)` | the same on the expression |
+| `missing_index` | no valid, full btree index starts with the compared columns (equality first, then the sort of a `LIMIT` query or one range; a join column where the join arrives from a table that is narrowed) | `CREATE INDEX CONCURRENTLY` |
+| `expression_index` | the condition compares `lower(column)` or `upper(column)` | the same on the expression, behind the columns compared with one value |
 | `function_on_column` | another function or cast wraps the column | change in the application |
-| `stale_statistics` | more than 20 % of the rows changed since the last analyze | a lower analyze scale factor for the table |
-| `dead_rows` | more than 20 % dead rows | a lower vacuum scale factor for the table |
+| `stale_statistics` | more than 20 % of the rows changed since the last analyze | an analyze scale factor of 0.02 for the table; no SQL when autovacuum is off, the table has its own value or the value is as low already |
+| `dead_rows` | more than 20 % dead rows | the same for vacuum |
 | `pattern_search`, `large_offset`, `many_rows`, `many_calls` | `LIKE`; `OFFSET`; 5,000 rows a call; 100,000 fast calls a day | advice without SQL |
 
 - **When it stays silent.** Under a minute in seven days (`little_time`), under
   100 pages a call (`reads_little`), a table under 1 MB (`small_table`), more
   than a tenth of the rows returned (`reads_most_rows`), an index that fits
-  already (`index_exists`). Every silence is a note with its reason.
+  already (`index_exists`) or fits but covers only some rows (`partial_index`).
+  Every silence is a note with its reason. Under a minute the target is not
+  asked at all.
+- **The way back goes by name.** The index name spells out the whole key
+  (`…_created_at_desc_idx`), or carries a hash where it cannot, so two different
+  indexes never share a name and the way back never drops another proposal's.
 - **What it cannot know, and says.** The observer reads no column statistics, so
   how many different values a column has is unknown; a proposal is `possible`
-  instead of `likely` when a join, another index or row security decides. Row
+  instead of `likely` when a join, another index, row security, an aggregate or
+  a `LIMIT` without a fitting sort decides, and its text names the gap. Row
   security adds conditions the text does not show (`row_security`). An
   unqualified table name counts only when one schema has it. Whether it helped
   shows the history of the statement (§2.1), not the proposal.

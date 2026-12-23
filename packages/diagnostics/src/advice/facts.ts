@@ -13,20 +13,26 @@ export const MAX_TABLES = 12
 
 export type Resolution =
   | { readonly facts: TableFacts }
-  | { readonly unresolved: 'missing' | 'several' | 'not_a_table' | 'system' }
+  | { readonly unresolved: 'missing' | 'several' | 'not_a_table' | 'inherited' | 'system' }
 
 /**
  * The relations of a name. A statement text does not carry the search path
- * it ran with, so an unqualified name counts only when one schema has it.
+ * it ran with, so an unqualified name counts only when one schema has it. Two
+ * rows of each name are enough to see that.
  */
 const RELATIONS = sql`SELECT r.key, c.oid::text AS oid, n.nspname::text AS schema, c.relname::text AS name,
-       c.relkind::text AS relkind, c.relrowsecurity AS row_security, c.relnamespace::text AS namespace
+       c.relkind::text AS relkind, c.relrowsecurity AS row_security, c.relnamespace::text AS namespace,
+       (c.relkind = 'r' AND EXISTS (SELECT 1 FROM pg_catalog.pg_inherits h WHERE h.inhparent = c.oid)) AS inherited
   FROM pg_catalog.json_to_recordset($1::json) AS r(key text, schema text, name text)
-  JOIN pg_catalog.pg_class c ON c.relname = r.name AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND (r.schema IS NULL OR n.nspname = r.schema)
- WHERE (r.schema IS NOT NULL OR NOT (n.nspname = ANY($2::text[])))
-   AND n.nspname NOT LIKE 'pg\\_temp\\_%' AND n.nspname NOT LIKE 'pg\\_toast%'
- ORDER BY r.key, n.nspname LIMIT 200`
+  CROSS JOIN LATERAL (
+    SELECT k.oid, k.relname, k.relkind, k.relrowsecurity, k.relnamespace
+      FROM pg_catalog.pg_class k
+      JOIN pg_catalog.pg_namespace s ON s.oid = k.relnamespace AND (r.schema IS NULL OR s.nspname = r.schema)
+     WHERE k.relname = r.name AND k.relkind IN ('r', 'p', 'v', 'm', 'f')
+       AND (r.schema IS NOT NULL OR NOT (s.nspname = ANY($2::text[])))
+       AND s.nspname NOT LIKE 'pg\\_temp\\_%' AND s.nspname NOT LIKE 'pg\\_toast%'
+     LIMIT 2) c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace`
 
 /** Row and page counts; a partitioned table has those of its partitions. */
 const TABLES = sql`SELECT c.oid::text AS oid,
@@ -37,7 +43,10 @@ const TABLES = sql`SELECT c.oid::text AS oid,
        coalesce(sum(st.n_tup_ins + st.n_tup_upd + st.n_tup_del), 0)::text AS writes,
        (SELECT extract(epoch FROM now() - d.stats_reset)::bigint::text FROM pg_catalog.pg_stat_database d
          WHERE d.datname = pg_catalog.current_database()) AS stats_seconds,
-       (SELECT pg_catalog.jsonb_agg(pg_catalog.split_part(o, '=', 1)) FROM pg_catalog.unnest(c.reloptions) o) AS options
+       pg_catalog.to_jsonb(c.reloptions) AS options,
+       pg_catalog.current_setting('autovacuum') = 'on' AS autovacuum,
+       pg_catalog.current_setting('autovacuum_vacuum_scale_factor') AS vacuum_scale,
+       pg_catalog.current_setting('autovacuum_analyze_scale_factor') AS analyze_scale
   FROM pg_catalog.pg_class c
   JOIN LATERAL (
     SELECT c.reltuples, c.relpages, c.oid WHERE c.relkind = 'r'
@@ -51,7 +60,8 @@ const TABLES = sql`SELECT c.oid::text AS oid,
 
 const COLUMNS = sql`SELECT a.attrelid::text AS oid, a.attname::text AS name,
        pg_catalog.format_type(b.oid, NULL)::text AS type, b.typlen::int AS width, a.attnotnull AS not_null,
-       (b.typtype = 'e' OR (b.typname NOT IN ('json', 'jsonb') AND b.typcategory <> 'A' AND EXISTS (
+       (b.typlen = -1 AND b.typcategory IN ('S', 'U') AND a.atttypmod = -1 AND t.typtypmod = -1) AS unbounded,
+       a.attgenerated::text <> 'v' AND (b.typtype = 'e' OR (b.typname NOT IN ('json', 'jsonb') AND b.typcategory <> 'A' AND EXISTS (
           SELECT 1 FROM pg_catalog.pg_opclass o JOIN pg_catalog.pg_am m ON m.oid = o.opcmethod
            WHERE m.amname = 'btree' AND o.opcdefault AND (o.opcintype = b.oid OR EXISTS (
              SELECT 1 FROM pg_catalog.pg_cast k
@@ -71,6 +81,12 @@ const INDEXES = sql`SELECT x.* FROM (
          WHERE k.ord <= i.indnkeyatts) AS keys,
        (SELECT pg_catalog.jsonb_agg(k.opt::int ORDER BY k.ord)
           FROM pg_catalog.unnest(i.indoption::int2[]) WITH ORDINALITY k(opt, ord)) AS options,
+       (SELECT pg_catalog.jsonb_agg(o.opcdefault AND (co.coll = 0 OR a.attcollation IS NULL OR co.coll = a.attcollation) ORDER BY k.ord)
+          FROM pg_catalog.unnest(i.indclass::oid[]) WITH ORDINALITY k(opclass, ord)
+          JOIN pg_catalog.pg_opclass o ON o.oid = k.opclass
+          JOIN pg_catalog.unnest(i.indcollation::oid[]) WITH ORDINALITY co(coll, ord) ON co.ord = k.ord
+          JOIN pg_catalog.unnest(i.indkey::int2[]) WITH ORDINALITY kk(attnum, ord) ON kk.ord = k.ord
+          LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = kk.attnum AND kk.attnum <> 0) AS ordered,
        (SELECT pg_catalog.jsonb_agg(pg_catalog.left(pg_catalog.pg_get_indexdef(i.indexrelid, k.ord::int, true), 512) ORDER BY k.ord)
           FROM pg_catalog.unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, ord)
          WHERE k.ord <= i.indnkeyatts AND k.attnum = 0) AS expressions,
@@ -86,6 +102,9 @@ const INDEXES = sql`SELECT x.* FROM (
 const TAKEN = sql`SELECT c.relnamespace::text AS namespace, c.relname::text AS name
   FROM pg_catalog.pg_class c
  WHERE c.relnamespace = ANY($1::oid[]) AND c.relname ~ '_idx[0-9]*$' LIMIT 20000`
+
+/** How a storage option may be spelled when it is off. */
+const OFF: ReadonlySet<string> = new Set(['false', 'off', 'no', '0'])
 
 const n = (text: string | null): number => {
   const v = Number(text ?? '0')
@@ -108,8 +127,13 @@ export async function readTables(
     if (t.schema !== null && ALWAYS_EXCLUDED_SCHEMAS.includes(t.schema)) return 'system' as const
     const matches = relations.filter((r) => r.text('key') === String(i))
     const only = matches[0]
-    if (only === undefined) return 'missing' as const
+    if (only === undefined) {
+      return t.schema === null && t.name.startsWith('pg_')
+        ? ('system' as const)
+        : ('missing' as const)
+    }
     if (matches.length > 1) return 'several' as const
+    if (only.bool('inherited')) return 'inherited' as const
     return ['r', 'p'].includes(only.text('relkind')) ? only : ('not_a_table' as const)
   })
   const oids = [...new Set(found.flatMap((f) => (typeof f === 'string' ? [] : [f.text('oid')])))]
@@ -127,6 +151,18 @@ export async function readTables(
     const row = tables.find((r) => r.text('oid') === oid)
     if (row === undefined) return { unresolved: 'missing' }
     const seconds = n(row.textOrNull('stats_seconds'))
+    const options = new Map(
+      (row.isNull('options') ? [] : strings(row.jsonArray('options'))).map(
+        (o): [string, string] => {
+          const at = (o ?? '').indexOf('=')
+          return [(o ?? '').slice(0, at), (o ?? '').slice(at + 1)]
+        },
+      ),
+    )
+    const scale = (name: string, server: string) => ({
+      value: n(options.get(name) ?? server),
+      ofTable: options.has(name),
+    })
     return {
       facts: {
         schema: f.text('schema'),
@@ -140,9 +176,11 @@ export async function readTables(
         analyzed: row.bool('analyzed'),
         writesPerDay: seconds < 86_400 ? null : (n(row.text('writes')) * 86_400) / seconds,
         rowSecurity: f.bool('row_security'),
-        options: new Set(
-          row.isNull('options') ? [] : strings(row.jsonArray('options')).filter((o) => o !== null),
-        ),
+        autovacuum: {
+          on: row.bool('autovacuum') && !OFF.has(options.get('autovacuum_enabled') ?? 'true'),
+          vacuumScale: scale('autovacuum_vacuum_scale_factor', row.text('vacuum_scale')),
+          analyzeScale: scale('autovacuum_analyze_scale_factor', row.text('analyze_scale')),
+        },
         columns: new Map(
           columns
             .filter((c) => c.text('oid') === oid)
@@ -153,6 +191,7 @@ export async function readTables(
                 type: c.text('type'),
                 width: c.int('width') > 0 ? c.int('width') : null,
                 notNull: c.bool('not_null'),
+                unbounded: c.bool('unbounded'),
                 sortable: c.bool('sortable'),
               },
             ]),
@@ -171,6 +210,7 @@ export async function readTables(
                 descending: (Number(o) & 1) !== 0,
                 nullsFirst: (Number(o) & 2) !== 0,
               })),
+              plainOrder: i.jsonArray('ordered').map((o) => o === true),
               expressions: i.isNull('expressions')
                 ? []
                 : strings(i.jsonArray('expressions')).map((e) => e ?? ''),

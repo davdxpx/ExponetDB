@@ -1,3 +1,4 @@
+import { StatementAdviceSchema } from '@exponetdb/contracts'
 import { sha256Hex } from '@exponetdb/kernel/hash'
 import type { TargetRecord } from '@exponetdb/registry'
 import { runAsSuperuser, serverFor, withSuperuser } from '@exponetdb/testkit'
@@ -28,6 +29,8 @@ const SETUP = [
   `CREATE TABLE public.parts_a PARTITION OF public.parts FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')`,
   `INSERT INTO public.parts SELECT g, '2026-03-01', g, repeat('p', 60) FROM generate_series(1, 30000) g`,
   'ALTER TABLE public.parts ENABLE ROW LEVEL SECURITY',
+  'CREATE TABLE public.parent (v bigint)',
+  'CREATE TABLE public.child () INHERITS (public.parent)',
   'CREATE VIEW public.open_orders AS SELECT * FROM public.orders WHERE paid',
   // The counters of the inserts reach the statistics before ANALYZE clears them.
   'SELECT pg_stat_force_next_flush()',
@@ -75,7 +78,7 @@ describe.each([16, 17, 18] as const)('proposals for a statement on PostgreSQL %i
         text,
       },
     ])
-    return statementAdvice(deps(), target, { queryId }, NOW)
+    return StatementAdviceSchema.parse(await statementAdvice(deps(), target, { queryId }, NOW))
   }
 
   const plan = (sql: string) =>
@@ -98,11 +101,11 @@ describe.each([16, 17, 18] as const)('proposals for a statement on PostgreSQL %i
       confidence: 'likely',
       object: 'public.orders',
       evidence: { columns: 'customer_id, created_at', pagesPerCall: 900 },
-      sql: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "orders_customer_id_created_at_idx"\n  ON "public"."orders" ("customer_id", "created_at" DESC);',
+      sql: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "orders_customer_id_created_at_desc_idx"\n  ON "public"."orders" ("customer_id", "created_at" DESC);',
     })
-    expect(await plan(RUN)).not.toContain('orders_customer_id_created_at_idx')
+    expect(await plan(RUN)).not.toContain('orders_customer_id_created_at_desc_idx')
     await runAsSuperuser(server, database, [String(p?.sql)])
-    expect(await plan(RUN)).toContain('orders_customer_id_created_at_idx')
+    expect(await plan(RUN)).toContain('orders_customer_id_created_at_desc_idx')
     const after = await ask(TEXT)
     expect(after.proposals).toEqual([])
     expect(after.notes.map((n) => n.code)).toEqual(['index_exists'])
@@ -153,7 +156,14 @@ describe.each([16, 17, 18] as const)('proposals for a statement on PostgreSQL %i
     expect(await codes('SELECT $1')).toEqual(['statement_unsupported'])
     expect(await codes('SELECT * FROM orders WHERE (status = $1')).toEqual(['text_unavailable'])
     expect(await codes('<summary>', { redacted: true })).toEqual(['text_unavailable'])
-    expect(await codes('SELECT * FROM pg_catalog.pg_class WHERE relname = $1')).toEqual([])
+    expect(await codes('SELECT * FROM pg_catalog.pg_class WHERE relname = $1')).toEqual([
+      'table_unresolved',
+    ])
+    const system = await ask('SELECT * FROM pg_class WHERE relname = $1')
+    expect(system.notes.map((n) => n.message)).toEqual([
+      expect.stringContaining('PostgreSQL itself'),
+    ])
+    expect(await codes('SELECT * FROM parent WHERE v = $1')).toEqual(['table_unresolved'])
   })
 
   it('makes no draft for a partitioned table and says that row security hides conditions', async () => {
@@ -169,16 +179,74 @@ describe.each([16, 17, 18] as const)('proposals for a statement on PostgreSQL %i
 
   it('proposes an earlier automatic analyze for a table that changed a lot', async () => {
     await runAsSuperuser(server, database, [
-      'CREATE TABLE public.churn (id bigint PRIMARY KEY, v int, pad text) WITH (autovacuum_enabled = false)',
+      'CREATE TABLE public.churn (id bigint PRIMARY KEY, v int, pad text)',
+      // Held off while the test runs; the server's own setting must not decide it.
+      'ALTER TABLE public.churn SET (autovacuum_enabled = false)',
       `INSERT INTO public.churn SELECT g, g, repeat('x', 60) FROM generate_series(1, 30000) g`,
       'ANALYZE public.churn',
       'UPDATE public.churn SET v = v + 1',
       'SELECT pg_stat_force_next_flush()',
+    ])
+    const off = await ask('SELECT * FROM churn WHERE id = $1')
+    expect(off.proposals.map((p) => [p.rule, p.sql])).toEqual([
+      ['stale_statistics', null],
+      ['dead_rows', null],
+    ])
+    // The thresholds keep the run away; the proposals are about the scale factor.
+    await runAsSuperuser(server, database, [
+      'ALTER TABLE public.churn SET (autovacuum_enabled = true, autovacuum_vacuum_threshold = 2000000000, autovacuum_analyze_threshold = 2000000000)',
     ])
     const a = await ask('SELECT * FROM churn WHERE id = $1')
     expect(a.proposals.map((p) => p.rule)).toEqual(['stale_statistics', 'dead_rows'])
     for (const p of a.proposals) {
       await runAsSuperuser(server, database, [String(p.sql), String(p.rollbackSql)])
     }
+  })
+  it('finds the schema of a name beside names that many schemas have', async () => {
+    await runAsSuperuser(server, database, [
+      `DO $$ BEGIN FOR i IN 1..120 LOOP
+         EXECUTE format('CREATE SCHEMA many_%s', i); EXECUTE format('CREATE TABLE many_%s.aa (id bigint, v bigint)', i);
+       END LOOP; END $$`,
+      'CREATE TABLE many_1.bb (id bigint, v bigint)',
+      'CREATE TABLE many_2.bb (id bigint, v bigint)',
+      'CREATE TABLE many_3.cc (id bigint, v bigint)',
+    ])
+    const a = await ask(
+      'SELECT * FROM aa JOIN bb ON aa.id = bb.id JOIN cc ON cc.id = bb.id WHERE bb.v = $1',
+    )
+    expect(a.proposals).toEqual([])
+    expect(a.notes.map((n) => [n.object, n.code])).toEqual([
+      ['many_3.cc', 'small_table'],
+      ['aa', 'table_unresolved'],
+      ['bb', 'table_unresolved'],
+    ])
+  })
+
+  it('reads partial indexes, other orders and long texts from the catalog', async () => {
+    await runAsSuperuser(server, database, [
+      'CREATE INDEX part_idx ON public.orders (created_at) WHERE paid IS NULL',
+      'CREATE INDEX pattern_idx ON public.orders (note text_pattern_ops)',
+    ])
+    const part = await ask(
+      'SELECT * FROM orders WHERE paid IS NULL ORDER BY created_at DESC LIMIT $1',
+    )
+    expect([part.proposals, part.notes.map((n) => n.code)]).toEqual([[], ['partial_index']])
+    expect((await ask('SELECT * FROM orders WHERE note = $1')).notes.map((n) => n.code)).toEqual([
+      'index_exists',
+    ])
+    const sorted = await ask('SELECT * FROM orders ORDER BY note LIMIT $1')
+    expect(sorted.proposals.map((p) => p.rule)).toEqual(['missing_index'])
+    expect(sorted.proposals[0]?.price.join(' ')).toContain('cannot be indexed (note)')
+    const bounded = await ask('SELECT * FROM orders WHERE email = $1')
+    expect(bounded.proposals[0]?.price.join(' ')).not.toContain('cannot be indexed')
+    await runAsSuperuser(server, database, ['DROP INDEX part_idx', 'DROP INDEX pattern_idx'])
+  })
+
+  it.runIf(major === 18)('proposes no index on a column that is computed on reading', async () => {
+    await runAsSuperuser(server, database, [
+      'ALTER TABLE public.orders ADD COLUMN twice bigint GENERATED ALWAYS AS (customer_id * 2) VIRTUAL',
+    ])
+    const a = await ask('SELECT * FROM orders WHERE twice = $1')
+    expect([a.proposals, a.notes.map((n) => n.code)]).toEqual([[], ['no_usable_condition']])
   })
 })

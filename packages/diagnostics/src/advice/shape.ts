@@ -27,7 +27,7 @@ export interface SortColumn extends ColumnUse {
   readonly nulls: 'default' | 'first' | 'last'
 }
 export interface FunctionUse extends ColumnUse {
-  /** The function or `::type` around the column, in lower case. */
+  /** The function (with its schema, when the text names one) or `::type` around the column. */
   readonly fn: string
 }
 export interface BlockTable {
@@ -129,21 +129,33 @@ const AGGREGATES: ReadonlySet<string> = new Set([
 function aggregated(targets: unknown): boolean {
   let found = false
   walk(targets, (type, body) => {
-    if (type !== 'FuncCall') return
+    // An aggregate of a subquery adds up the subquery's rows, not these.
+    if (type === 'SubLink') return false
+    if (type !== 'FuncCall') return true
     if (body['over'] !== undefined || AGGREGATES.has(words(body['funcname']).at(-1) ?? '')) {
       found = true
     }
+    return true
   })
   return found
 }
 
 const RANGE_OPERATORS: ReadonlySet<string> = new Set(['<', '<=', '>', '>='])
 
+/** Whether a side of an outer join keeps its rows whatever the `ON` condition says. */
+const KEEPS: Readonly<Record<string, readonly [left: boolean, right: boolean]>> = {
+  JOIN_LEFT: [true, false],
+  JOIN_RIGHT: [false, true],
+  JOIN_FULL: [true, true],
+}
+
 class BlockReader {
   readonly scope: Scope
-  readonly conditions: Condition[] = []
-  readonly functions: FunctionUse[] = []
-  readonly patterns: ColumnUse[] = []
+  conditions: Condition[] = []
+  /** The tables each side of a join reads, as positions in `scope.tables`. */
+  readonly #sides = new Map<JsonNode, readonly [start: number, middle: number, end: number]>()
+  functions: FunctionUse[] = []
+  patterns: ColumnUse[] = []
   or = false
   filtered = false
 
@@ -158,8 +170,11 @@ class BlockReader {
     if (n.type === 'RangeVar') {
       this.relation(n.body)
     } else if (n.type === 'JoinExpr') {
+      const start = this.scope.tables.length
       this.from(n.body['larg'])
+      const middle = this.scope.tables.length
       this.from(n.body['rarg'])
+      this.#sides.set(n.body, [start, middle, this.scope.tables.length])
     } else {
       this.scope.otherSources = true
     }
@@ -181,6 +196,29 @@ class BlockReader {
     if (n?.type !== 'JoinExpr') return
     this.joins(n.body['larg'])
     this.joins(n.body['rarg'])
+    const before = [this.conditions, this.functions, this.patterns] as const
+    this.conditions = []
+    this.functions = []
+    this.patterns = []
+    this.on(n.body)
+    const [keepsLeft, keepsRight] = KEEPS[String(n.body['jointype'])] ?? [false, false]
+    const [start, middle, end] = this.#sides.get(n.body) ?? [0, 0, 0]
+    // The condition of an outer join takes no row away from a side it keeps, so
+    // it narrows nothing there; a column nobody can place may be that side's.
+    const narrows = (use: ColumnUse) => {
+      if (!keepsLeft && !keepsRight) return true
+      if (use.table === null) return false
+      if (use.table >= start && use.table < middle) return !keepsLeft
+      return use.table >= middle && use.table < end && !keepsRight
+    }
+    this.conditions = [...before[0], ...this.conditions.filter(narrows)]
+    this.functions = [...before[1], ...this.functions.filter(narrows)]
+    this.patterns = [...before[2], ...this.patterns.filter(narrows)]
+  }
+
+  /** The conditions of one join, whatever its kind. */
+  on(body: JsonNode): void {
+    const n = { body }
     if (n.body['quals'] !== undefined) this.where(n.body['quals'])
     // `USING (c)` joins on a column both sides have.
     for (const column of words(n.body['usingClause'])) {
@@ -274,7 +312,8 @@ class BlockReader {
       const inner = args
         .map((a) => columnOf(a, this.scope))
         .find((c): c is ColumnUse => c !== undefined)
-      const fn = words(n.body['funcname']).at(-1)
+      const path = words(n.body['funcname'])
+      const fn = path.length === 2 && path[0] !== 'pg_catalog' ? path.join('.') : path.at(-1)
       if (inner !== undefined && fn !== undefined) {
         // Only a call with the column alone (`lower(email)`) is named without its arguments.
         this.functions.push({ ...inner, fn: args.length === 1 ? fn : `${fn}(…)` })
@@ -288,11 +327,25 @@ class BlockReader {
     }
   }
 
-  sort(clause: unknown): { sort: SortColumn[]; unreadable: boolean } {
+  /** What an unqualified name of `ORDER BY` stands for: an output column before a table's. */
+  output(name: string, targets: unknown): unknown {
+    for (const target of list(targets)) {
+      const body = nodeType(target)?.body
+      const value = nodeType(body?.['val'])
+      const own = value?.type === 'ColumnRef' ? words(value.body['fields']).at(-1) : undefined
+      if ((text(body?.['name']) ?? own) === name) return body?.['val']
+    }
+    return undefined
+  }
+
+  sort(clause: unknown, targets: unknown): { sort: SortColumn[]; unreadable: boolean } {
     const out: SortColumn[] = []
     for (const item of list(clause)) {
       const by = nodeType(item)?.body
-      const column = columnOf(by?.['node'], this.scope)
+      const key = nodeType(by?.['node'])
+      const names = key?.type === 'ColumnRef' ? words(key.body['fields']) : []
+      const named = names.length === 1 ? this.output(names[0] as string, targets) : undefined
+      const column = columnOf(named ?? by?.['node'], this.scope)
       if (by === undefined || column === undefined) return { sort: [], unreadable: true }
       const nulls = by['sortby_nulls']
       out.push({
@@ -320,7 +373,7 @@ function blockOf(type: string, node: JsonNode, ctes: ReadonlySet<string>): Query
   for (const item of list(from)) r.from(item)
   for (const item of list(from)) r.joins(item)
   if (node['whereClause'] !== undefined) r.where(node['whereClause'])
-  const { sort, unreadable } = r.sort(node['sortClause'])
+  const { sort, unreadable } = r.sort(node['sortClause'], node['targetList'])
   return {
     tables: r.scope.tables,
     otherSources: r.scope.otherSources,

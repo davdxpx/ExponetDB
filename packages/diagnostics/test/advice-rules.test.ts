@@ -24,6 +24,7 @@ const column = (name: string, type = 'bigint', over: Partial<ColumnFact> = {}): 
   type,
   width: 8,
   notNull: true,
+  unbounded: false,
   sortable: true,
   ...over,
 })
@@ -35,9 +36,15 @@ const index = (keys: readonly (string | null)[], over: Partial<IndexFact> = {}):
   partial: false,
   keys,
   order: keys.map(() => ({ descending: false, nullsFirst: false })),
+  plainOrder: keys.map(() => true),
   expressions: [],
   ...over,
 })
+const AUTOVACUUM: TableFacts['autovacuum'] = {
+  on: true,
+  vacuumScale: { value: 0.2, ofTable: false },
+  analyzeScale: { value: 0.1, ofTable: false },
+}
 function table(name: string, over: Partial<TableFacts> = {}): TableFacts {
   const columns = [
     column('id'),
@@ -60,7 +67,7 @@ function table(name: string, over: Partial<TableFacts> = {}): TableFacts {
     analyzed: true,
     writesPerDay: null,
     rowSecurity: false,
-    options: new Set(),
+    autovacuum: AUTOVACUUM,
     columns: new Map(columns.map((c) => [c.name, c])),
     indexes: [index(['id'], { unique: true })],
     taken: new Set(),
@@ -198,7 +205,6 @@ describe('the proposed index', () => {
     ['ORDER BY b', index(['a']), false],
     ['ORDER BY b', index(['b', 'a']), false],
     ['ORDER BY b', index(['a', 'b'], { valid: false }), false],
-    ['ORDER BY b', index(['a', 'b'], { partial: true }), false],
     ['ORDER BY b', index(['a', 'b'], { method: 'gin' }), false],
     ['ORDER BY b', index(['a'], { unique: true }), true],
   ] as const)('a = $1 %s beside an index %#: fits already is %s', async (sort, existing, fits) => {
@@ -207,6 +213,128 @@ describe('the proposed index', () => {
     })
     expect(codes(a).includes('index_exists')).toBe(fits)
     expect(a.proposals.length).toBe(fits ? 0 : 1)
+  })
+
+  it('recognizes an index behind more equality columns than a proposal has', async () => {
+    const all = 'SELECT * FROM t WHERE a = $1 AND b = $2 AND c = $3 AND id = $4'
+    for (const existing of [
+      index(['id', 'c', 'b', 'a'], { unique: true }),
+      index(['c', 'a', 'id', 'b']),
+      index(['b', 'c', 'a']),
+    ]) {
+      const a = await adviceFor(all, { t: table('t', { indexes: [existing] }) })
+      expect(codes(a), existing.name).toEqual(['index_exists'])
+      expect(a.proposals).toEqual([])
+    }
+    expect(keysOf(await adviceFor(all, { t: table('t', { indexes: [] }) }))).toEqual(['t: a, b, c'])
+  })
+
+  it('leaves a table alone that the join reaches by its key', async () => {
+    const a = await adviceFor('SELECT * FROM t JOIN u ON u.id = t.a WHERE t.id = $1 AND u.b = $2')
+    expect(a.proposals).toEqual([])
+    expect(codes(a)).toEqual(['index_exists', 'index_exists'])
+    // Reached by a column without an index, that column belongs into the key.
+    expect(
+      keysOf(await adviceFor('SELECT * FROM t JOIN u ON u.a = t.id WHERE t.id = $1 AND u.b = $2')),
+    ).toEqual(['u: b, a'])
+    expect(
+      keysOf(
+        await adviceFor('SELECT * FROM t JOIN u ON u.a = t.id WHERE t.id = $1 AND u.flag = $2'),
+      ),
+    ).toEqual(['u: a'])
+  })
+
+  it('takes no condition of an outer join for one on the side it keeps', async () => {
+    expect(
+      keysOf(await adviceFor('SELECT * FROM t LEFT JOIN u ON u.id = t.a AND t.b = $1')),
+    ).toEqual([])
+    expect(
+      keysOf(await adviceFor('SELECT * FROM t RIGHT JOIN u ON u.id = t.id AND u.b = $1')),
+    ).toEqual([])
+    expect(
+      keysOf(await adviceFor('SELECT * FROM t FULL JOIN u ON u.a = t.b AND t.b = $1')),
+    ).toEqual([])
+    expect(
+      keysOf(await adviceFor('SELECT * FROM t LEFT JOIN u ON u.a = t.id AND u.b = $1')),
+    ).toEqual(['u: b'])
+    // What WHERE says holds for every row, whatever the join.
+    expect(
+      keysOf(await adviceFor('SELECT * FROM t LEFT JOIN u ON u.id = t.a WHERE t.b = $1')),
+    ).toEqual(['t: b'])
+  })
+
+  it('reads ORDER BY of an output name as that output, not as the column', async () => {
+    const sort = async (sql: string) => (await shape(sql)).blocks[0]
+    expect(await sort('SELECT id, a % 7 AS a FROM t ORDER BY a LIMIT $1')).toMatchObject({
+      sort: [],
+      sortUnreadable: true,
+    })
+    expect(await sort('SELECT b AS a FROM t ORDER BY a LIMIT $1')).toMatchObject({
+      sort: [{ column: 'b' }],
+    })
+    expect(await sort('SELECT id FROM t ORDER BY a LIMIT $1')).toMatchObject({
+      sort: [{ column: 'a' }],
+    })
+  })
+
+  it('is less certain when the rows returned prove nothing', async () => {
+    const confidence = async (sql: string) => (await adviceFor(sql)).proposals[0]?.confidence
+    expect(await confidence('SELECT * FROM t WHERE a = $1')).toBe('likely')
+    expect(await confidence('SELECT * FROM t WHERE a = $1 ORDER BY b LIMIT $2')).toBe('likely')
+    expect(await confidence('SELECT sum(b) FROM t WHERE a = $1')).toBe('possible')
+    expect(await confidence('SELECT * FROM t WHERE a = $1 LIMIT $2')).toBe('possible')
+    expect(await confidence('SELECT * FROM t WHERE a = $1 AND c > $2 ORDER BY b LIMIT $3')).toBe(
+      'possible',
+    )
+    // An aggregate of a subquery does not make the outer query one.
+    expect(
+      keysOf(await adviceFor('SELECT id, (SELECT count(*) FROM u) FROM t ORDER BY b LIMIT $1')),
+    ).toEqual(['t: b'])
+  })
+
+  it('points at a partial index instead of proposing the same key again', async () => {
+    const a = await adviceFor('SELECT * FROM t WHERE c IS NULL ORDER BY b DESC LIMIT $1', {
+      t: table('t', { indexes: [index(['b'], { partial: true })] }),
+    })
+    expect(a.proposals).toEqual([])
+    expect(codes(a)).toEqual(['partial_index'])
+  })
+
+  it('counts an index for a sort or a range only in the order of the type', async () => {
+    const other = { t: table('t', { indexes: [index(['email'], { plainOrder: [false] })] }) }
+    for (const [sql, fits] of [
+      ['SELECT * FROM t ORDER BY email LIMIT $1', false],
+      ['SELECT * FROM t WHERE email > $1', false],
+      ['SELECT * FROM t WHERE email = $1', true],
+    ] as const) {
+      expect(codes(await adviceFor(sql, other)).includes('index_exists'), sql).toBe(fits)
+    }
+  })
+
+  it('looks for the expression behind the columns compared with one value', async () => {
+    const sql = 'SELECT * FROM t WHERE a = $1 AND lower(email) = $2'
+    const own = index(['a', null], { unique: true, expressions: ['lower(email)'] })
+    const served = await adviceFor(sql, { t: table('t', { indexes: [own] }) })
+    expect([served.proposals, codes(served)]).toEqual([[], ['index_exists']])
+    expect(keysOf(await adviceFor(sql))).toEqual(['t: a, lower(email)'])
+    const byKey = await adviceFor('SELECT * FROM t WHERE id = $1 AND lower(email) = $2')
+    expect([byKey.proposals, codes(byKey)]).toEqual([[], ['index_exists']])
+    // A function of somebody's own schema is not the built-in one.
+    const custom = await adviceFor('SELECT * FROM t WHERE app.lower(email) = $1')
+    expect(custom.proposals.map((p) => [p.rule, p.sql])).toEqual([['function_on_column', null]])
+  })
+
+  it('does not propose what a text search or expression index may do already', async () => {
+    const like = await adviceFor('SELECT * FROM t WHERE email ILIKE $1', {
+      t: table('t', { indexes: [index(['email'], { method: 'gin' })] }),
+    })
+    const day = await adviceFor("SELECT * FROM t WHERE date_trunc('day', a) = $1", {
+      t: table('t', { indexes: [index([null], { expressions: ["date_trunc('day'::text, a)"] })] }),
+    })
+    for (const a of [like, day]) {
+      expect(a.proposals).toEqual([])
+      expect(codes(a)).toContain('index_exists')
+    }
   })
 
   it('asks once for an index two parts of the statement want', async () => {
@@ -228,9 +356,27 @@ describe('the proposed index', () => {
     }
   })
 
+  it('gives two different keys two different names', async () => {
+    const names = await Promise.all(
+      [
+        'SELECT * FROM t WHERE a = $1 AND c > $2',
+        'SELECT * FROM t WHERE a = $1 ORDER BY c DESC LIMIT $2',
+        'SELECT * FROM t WHERE a = $1 ORDER BY c DESC NULLS LAST LIMIT $2',
+      ].map(
+        async (sql) =>
+          /EXISTS "([^"]+)"/.exec(String((await adviceFor(sql)).proposals[0]?.sql))?.[1],
+      ),
+    )
+    expect(names).toEqual(['t_a_c_idx', 't_a_c_desc_idx', 't_a_c_desc_nulls_last_idx'])
+    expect(indexName(table('t'), ['a b'])).not.toBe(indexName(table('t'), ['a_b']))
+    expect(indexName(table('t'.repeat(60)), ['a'])).not.toBe(
+      indexName(table('t'.repeat(60)), ['b']),
+    )
+  })
+
   it('names the index within 63 bytes and beside the names in use', () => {
-    const long = table('x'.repeat(63), { taken: new Set([`${'x'.repeat(59)}_idx`]) })
-    expect(indexName(long, ['a'])).toBe(`${'x'.repeat(58)}_idx2`)
+    expect(indexName(table('t', { taken: new Set(['t_a_idx']) }), ['a'])).toBe('t_a_idx2')
+    expect(indexName(table('x'.repeat(63)), ['a'])).toMatch(/^x{50}_[0-9a-f]{8}_idx$/)
     expect(indexName(table('Größe;--'), ['a "b"'])).toMatch(/^[a-z0-9_]+_idx$/)
     expect(estimatedIndexBytes(table('t', { rows: 0, liveRows: 0 }), ['a'])).toBe(16_384)
   })
@@ -272,9 +418,19 @@ describe('when there is nothing or something else to propose', () => {
       ],
     ])
     const chosen = await adviceFor(sql, {
-      t: table('t', { ...dead, options: new Set(['autovacuum_vacuum_scale_factor']) }),
+      t: table('t', {
+        ...dead,
+        autovacuum: { ...AUTOVACUUM, vacuumScale: { value: 0.01, ofTable: false } },
+      }),
     })
     expect(chosen.proposals.find((p) => p.rule === 'dead_rows')?.sql).toBeNull()
+    const off = await adviceFor(sql, {
+      t: table('t', { ...dead, autovacuum: { ...AUTOVACUUM, on: false } }),
+    })
+    expect(off.proposals.map((p) => p.sql)).toEqual([null, null])
+    expect(off.proposals[0]?.remediation).toContain('switched off')
+    // A few pages a call pass over no dead rows worth a change.
+    expect((await adviceFor(sql, { t: table('t', dead) }, { blocks: 4000 })).proposals).toEqual([])
   })
 
   it('leaves to the application what no index can do', async () => {

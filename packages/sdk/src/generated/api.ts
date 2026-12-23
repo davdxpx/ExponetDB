@@ -3919,7 +3919,7 @@ export type StatementAdvice = {
     readonly totalTimeMs: number
   }) | null
   readonly notes: ReadonlyArray<{
-    readonly code: "little_time" | "not_run_recently" | "text_unavailable" | "statement_unsupported" | "table_unresolved" | "small_table" | "reads_little" | "reads_most_rows" | "index_exists" | "no_usable_condition" | "or_condition" | "row_security" | "too_much"
+    readonly code: "little_time" | "not_run_recently" | "text_unavailable" | "statement_unsupported" | "table_unresolved" | "small_table" | "reads_little" | "reads_most_rows" | "index_exists" | "partial_index" | "no_usable_condition" | "or_condition" | "row_security" | "too_much"
     readonly message: string
     readonly object: string | null
   }>

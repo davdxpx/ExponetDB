@@ -840,26 +840,31 @@ export const diagnoseCommands: readonly CommandSpec[] = [
           ['Proposals', a.proposals.length === 0 ? 'none' : String(a.proposals.length)],
         ],
       },
-      ...a.proposals.map((p) => ({
-        kind: 'fields' as const,
-        rows: [
-          ['Proposal', `${p.rule.replaceAll('_', ' ')} (${p.confidence})`],
-          ['Object', p.object],
-          ['Found', p.message],
-          ['Do', p.remediation],
-          ['SQL', p.sql],
-          ['Costs', p.price.join(' ')],
-          ['Way back', p.rollbackSql],
-        ] as [string, string | null][],
-      })),
+      // Whole lines, however narrow the terminal: a cut SQL statement is of no use.
+      ...a.proposals.flatMap((p, i) => [
+        {
+          kind: 'text' as const,
+          lines: [
+            `Proposal ${i + 1}: ${p.rule.replaceAll('_', ' ')} (${p.confidence})${p.object === null ? '' : ` on ${p.object}`}`,
+            p.message,
+            p.remediation,
+            ...p.price.map((line) => `Cost: ${line}`),
+          ],
+        },
+        ...(p.sql === null ? [] : [{ kind: 'text' as const, lines: ['SQL:', p.sql] }]),
+        ...(p.rollbackSql === null
+          ? []
+          : [{ kind: 'text' as const, lines: ['Way back:', p.rollbackSql] }]),
+      ]),
       ...(a.notes.length === 0
         ? []
         : [
             {
-              kind: 'table' as const,
-              columns: [{ title: 'NOTE' }, { title: 'OBJECT' }, { title: 'WHY', flexible: true }],
-              rows: a.notes.map((n) => [n.code.replaceAll('_', ' '), n.object ?? '-', n.message]),
-              empty: 'No notes.',
+              kind: 'text' as const,
+              lines: [
+                'Notes:',
+                ...a.notes.map((n) => `- ${n.object === null ? '' : `${n.object}: `}${n.message}`),
+              ],
             },
           ]),
     ],
