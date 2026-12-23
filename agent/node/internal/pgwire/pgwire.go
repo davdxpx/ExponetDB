@@ -92,7 +92,9 @@ func Connect(ctx context.Context, o Options) (*Conn, error) {
 		return nil, fmt.Errorf("pgwire: connect: %w", err)
 	}
 	c := &Conn{c: nc, r: bufio.NewReaderSize(nc, 32*1024), o: o, params: map[string]string{}}
-	stop := c.watch(ctx)
+	// No statement runs yet that could be cancelled, and the key for it is only
+	// being read.
+	stop := c.watch(ctx, func() {})
 	defer stop()
 	if err := c.startup(); err != nil {
 		_ = nc.Close()
@@ -101,16 +103,16 @@ func Connect(ctx context.Context, o Options) (*Conn, error) {
 	return c, nil
 }
 
-// watch applies the context's deadline and cancels the running statement
-// when the context ends.
-func (c *Conn) watch(ctx context.Context) func() {
+// watch applies the context's deadline. When the context ends it calls cancel,
+// for the running statement, and ends the waiting for the server.
+func (c *Conn) watch(ctx context.Context, cancel func()) func() {
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = c.c.SetDeadline(deadline)
 	} else {
 		_ = c.c.SetDeadline(time.Time{})
 	}
 	stop := context.AfterFunc(ctx, func() {
-		c.cancel()
+		cancel()
 		_ = c.c.SetDeadline(time.Unix(1, 0))
 	})
 	return func() { stop() }
@@ -374,7 +376,7 @@ func (c *Conn) Query(ctx context.Context, sql string, args ...any) (*Rows, error
 	if strings.IndexByte(sql, 0) >= 0 {
 		return nil, errors.New("pgwire: the statement contains NUL")
 	}
-	stop := c.watch(ctx)
+	stop := c.watch(ctx, c.cancel)
 	defer stop()
 	encoded := make([]*string, len(args))
 	for i, a := range args {
@@ -471,7 +473,7 @@ func (c *Conn) SimpleQuery(ctx context.Context, sql string) (*Rows, error) {
 	if strings.IndexByte(sql, 0) >= 0 {
 		return nil, errors.New("pgwire: the statement contains NUL")
 	}
-	stop := c.watch(ctx)
+	stop := c.watch(ctx, c.cancel)
 	defer stop()
 	if _, err := c.c.Write(message('Q', append([]byte(sql), 0))); err != nil {
 		c.broken = err
