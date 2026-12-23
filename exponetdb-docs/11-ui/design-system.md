@@ -187,7 +187,9 @@ component with a demo page and states.
   `packages/ui-patterns/src/untrusted/`, `confirmations/marked-code.tsx`) It is
   laid out left to right in logical order (`dir="ltr"` with
   `unicode-bidi: isolate-override`): invisible, control and bidirectional
-  characters are shown by code point, and letters of a right-to-left script stay
+  characters are shown by code point (a line break too in a one-line value such as
+  a name; only the line ends of the CA bundle in a plan's facts are ordinary, a lone
+  carriage return is marked there as well), and letters of a right-to-left script stay
   where they are stored, so they cannot carry digits or punctuation elsewhere (a
   real-Chromium test pins the order). Every surface that shows foreign text uses
   these patterns or the same rule.
