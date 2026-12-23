@@ -1463,6 +1463,8 @@ export const ERRORS = {
             'repository_unencrypted',
             // VC-062: no wal.archive_status@1 time for the archive yet; a catalog refresh records it.
             'archive_time_unknown',
+            // ADR-0047 §6: to the end of the archive only a backup of the newest timeline leads.
+            'backup_before_timeline_change',
             // OD-70 (d): no revision of the project is unreferenced and older than 90 days.
             'nothing_to_purge',
             // OD-54 (a), registry.cluster.adopt_agent: only an external cluster is adopted, by

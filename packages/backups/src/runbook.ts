@@ -137,7 +137,8 @@ done
 
 cat <<NEXT
 The cluster runs and its recovery has ended. Compare the replayed position above with the
-newest archived WAL the engine listed at the start: a replay that stops well before it lost data.
+newest archived WAL the engine listed at the start: a replay that stops well before it, or on
+another timeline than you meant, lost data.
 Check it before you trust it (restore.md §3):
   1. index integrity:  CREATE EXTENSION IF NOT EXISTS amcheck; SELECT bt_index_check(c.oid) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am a ON a.oid = c.relam WHERE a.amname = 'btree';
   2. data:             row counts of the tables you know, and your application's own checks.
@@ -177,7 +178,16 @@ function pgbackrest(r: RunbookRepository): {
       name: 'RESTORE_TARGET',
       meaning: 'With time or lsn: the target ("2026-10-26 09:30:00+00" or an LSN).',
     },
-    { name: 'BACKUP_SET', meaning: 'Optional: a backup label to restore instead of the newest.' },
+    {
+      name: 'BACKUP_SET',
+      meaning:
+        'Optional: a backup label to restore instead of the newest. Required with time or lsn when the backups are of several timelines.',
+    },
+    {
+      name: 'TIMELINE',
+      meaning:
+        "Only for a backup older than a change of timeline (a promotion, a switch to a restored copy): the backup's own timeline for the history before the change, or the newest one for today's.",
+    },
   ]
   let lines = `${TARGET_CHECKS}`
   lines += `
@@ -253,16 +263,94 @@ PGBACKREST_REPO${repo}_CIPHER_PASS="$(cat "$CIPHER_PASS_FILE")"; export PGBACKRE
   }
   lines += `
 pgbackrest --config="$CONF" --stanza=${stanza} --repo=${repo} info
+RESTORE_TYPE="\${RESTORE_TYPE:-default}"
+case "$RESTORE_TYPE" in
+  default|immediate) ;;
+  time|lsn) : "\${RESTORE_TARGET:?set RESTORE_TARGET (see the header)}" ;;
+  *) fail "RESTORE_TYPE must be default, time, lsn or immediate" ;;
+esac
+case "\${TIMELINE:-}" in *[!0-9]*|0*) fail "TIMELINE must be a number" ;; esac
+
+# Which history: every promotion, also of a restored copy, starts a new timeline. A backup older
+# than such a change can bring back rows that were given up, or miss the newer ones, and neither
+# pgBackRest nor PostgreSQL reports an error. So it is compared here, and a person decides.
+JSON="$(pgbackrest --config="$CONF" --stanza=${stanza} --repo=${repo} --output=json info)"
+# One line per backup, the oldest first: label, timeline (hexadecimal), database id.
+SETS="$(printf '%s\\n' "$JSON" | tr ',{}[]' '\\n\\n\\n\\n\\n' | awk -F'"' '
+  $2 == "start" && length($4) == 24 { tl = substr($4, 1, 8) }
+  $2 == "id" && $4 == "" { db = substr($3, 2) }
+  $2 == "label" { print $4, tl, db; tl = "" }')"
+[ -n "$SETS" ] || fail "the repository lists no backup"
+if [ -n "\${BACKUP_SET:-}" ]; then
+  CHOSEN="$(printf '%s\\n' "$SETS" | awk -v l="$BACKUP_SET" '$1 == l')"
+  [ -n "$CHOSEN" ] || fail "the repository lists no backup named by BACKUP_SET"
+else
+  CHOSEN="$(printf '%s\\n' "$SETS" | tail -n 1)"
+fi
+DB_ID="\${CHOSEN##* }"
+SET_TL="\${CHOSEN#* }"; SET_TL="\${SET_TL%% *}"
+ARCHIVE_ID="$(printf '%s\\n' "$JSON" | tr ',{}[]' '\\n\\n\\n\\n\\n' | awk -F'"' -v e="-$DB_ID" '
+  $2 == "id" && length($4) > length(e) && substr($4, length($4) - length(e) + 1) == e { print $4; exit }')"
+{ [ -n "$SET_TL" ] && [ -n "$ARCHIVE_ID" ]; } || fail "the timeline of the backup cannot be read"
+NAMES="$(pgbackrest --config="$CONF" --stanza=${stanza} --repo=${repo} repo-ls "archive/${stanza}/$ARCHIVE_ID")"
+NEW_TL="$( { printf '%s\\n' "$SETS" | awk -v d="$DB_ID" '$3 == d { print $2 }'
+  printf '%s\\n' "$NAMES" | awk '/^[0-9A-F]+$/ && length($0) == 16 || /^[0-9A-F]+\\.history$/ && length($0) == 16 { print substr($0, 1, 8) }'
+} | sort | tail -n 1)"
+SET_NO=$((0x$SET_TL)); NEW_NO=$((0x$NEW_TL))
+OLDER="$(printf '%s\\n' "$SETS" | awk -v d="$DB_ID" -v n="$NEW_TL" '$3 == d && $2 != n' | wc -l)"
+if [ "$RESTORE_TYPE" = time ] || [ "$RESTORE_TYPE" = lsn ]; then
+  [ "$OLDER" -eq 0 ] || [ -n "\${BACKUP_SET:-}" ] || fail "the backups are of several timelines: name the one to start from with BACKUP_SET"
+fi
+CHECK_BRANCH=no
+if [ "$RESTORE_TYPE" = immediate ]; then
+  [ -z "\${TIMELINE:-}" ] || fail "TIMELINE does not go with RESTORE_TYPE=immediate: it stops at the end of the backup"
+elif [ "$SET_NO" -lt "$NEW_NO" ]; then
+  if [ -z "\${TIMELINE:-}" ]; then
+    printf 'runbook: backups by timeline (label, timeline in hexadecimal):\\n' >&2
+    printf '%s\\n' "$SETS" | awk -v d="$DB_ID" '$3 == d { print "  " $1, $2 }' >&2
+    fail "the backup is of timeline $SET_NO, and the archive went on to timeline $NEW_NO after it (a server was promoted, or somebody switched to a restored copy). Prefer a backup of timeline $NEW_NO (BACKUP_SET). Without one, set TIMELINE=$SET_NO for the history before the change, or TIMELINE=$NEW_NO for today's; the script then checks that the archive holds the change"
+  fi
+  if [ "$TIMELINE" -eq "$NEW_NO" ]; then CHECK_BRANCH=yes
+  elif [ "$TIMELINE" -ne "$SET_NO" ]; then fail "TIMELINE must be $SET_NO or $NEW_NO for this backup"; fi
+elif [ -n "\${TIMELINE:-}" ] && [ "$TIMELINE" -ne "$SET_NO" ]; then
+  fail "TIMELINE must be $SET_NO for this backup"
+fi
 mkdir -p "$TARGET_DIR"
 set -- --config="$CONF" --stanza=${stanza} --repo=${repo} --pg1-path="$TARGET_DIR"
-case "\${RESTORE_TYPE:-default}" in
-  default) ;;
+case "$RESTORE_TYPE" in
   immediate) set -- "$@" --type=immediate --target-action=promote ;;
-  time|lsn) : "\${RESTORE_TARGET:?set RESTORE_TARGET (see the header)}"; set -- "$@" --type="$RESTORE_TYPE" --target="$RESTORE_TARGET" --target-action=promote ;;
-  *) fail "RESTORE_TYPE must be default, time, lsn or immediate" ;;
+  time|lsn) set -- "$@" --type="$RESTORE_TYPE" --target="$RESTORE_TARGET" --target-action=promote --target-timeline="\${TIMELINE:-$SET_NO}" ;;
+  *) set -- "$@" --type=default --target-timeline="\${TIMELINE:-$SET_NO}" ;;
 esac
 if [ -n "\${BACKUP_SET:-}" ]; then set -- "$@" --set="$BACKUP_SET"; fi
 pgbackrest "$@" restore
+
+# Following a newer timeline: PostgreSQL branches off only where the archive holds the first segment
+# of the new one. Without it, it goes on with the old history and says nothing.
+wal() { pgbackrest --config="$CONF" --stanza=${stanza} --repo=${repo} --pg1-path="$TARGET_DIR" archive-get "$1" "$CONF_DIR/branch" >/dev/null; }
+if [ "$CHECK_BRANCH" = yes ]; then
+  [ -x "$PG_BIN/pg_controldata" ] || fail "PG_BIN does not contain pg_controldata"
+  SEGMENT_BYTES="$(LC_ALL=C "$PG_BIN/pg_controldata" "$TARGET_DIR" | sed -n 's/^Bytes per WAL segment: *//p')"
+  case "$SEGMENT_BYTES" in ''|*[!0-9]*) fail "the WAL segment size cannot be read" ;; esac
+  wal "$NEW_TL.history" || fail "the archive has no history file of timeline $NEW_NO, so today's history cannot be reached from this backup. Nothing was started. Use a backup of timeline $NEW_NO"
+  mv "$CONF_DIR/branch" "$CONF_DIR/history"
+  FROM=''; FROM_LSN=''; FOUND=no
+  # Each line names a timeline and where it was left; the next line, or the newest, goes on there.
+  while read -r PARENT LSN REST || [ -n "$PARENT" ]; do
+    case "$PARENT" in ''|*[!0-9]*) continue ;; esac
+    if [ -n "$FROM_LSN" ]; then STEPS="\${STEPS:-} $PARENT:$FROM_LSN"; fi
+    FROM_LSN=''
+    if [ "$PARENT" -eq "$SET_NO" ]; then FOUND=yes; fi
+    if [ "$FOUND" = yes ]; then FROM_LSN="$LSN"; fi
+  done < "$CONF_DIR/history"
+  [ "$FOUND" = yes ] && [ -n "$FROM_LSN" ] || fail "timeline $NEW_NO does not come from timeline $SET_NO. Nothing was started. Use a backup of timeline $NEW_NO"
+  for STEP in \${STEPS:-} "$NEW_NO:$FROM_LSN"; do
+    LSN="\${STEP#*:}"
+    SEGMENT="$(printf '%08X%08X%08X' "\${STEP%%:*}" "$((0x\${LSN%/*}))" "$((0x\${LSN#*/} / SEGMENT_BYTES))")"
+    wal "$SEGMENT" || fail "the archive lacks $SEGMENT, the first WAL of timeline \${STEP%%:*}: the restore would go on with the old history without an error. Nothing was started. Use a backup of timeline $NEW_NO"
+    rm -f "$CONF_DIR/branch"
+  done
+fi
 `
   lines += START_AND_CHECK
   return { script: lines, placeholders }

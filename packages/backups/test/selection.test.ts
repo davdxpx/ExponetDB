@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CoverageRecord } from '../src/records.ts'
 import {
+  newestTimeline,
   PITR_MARGIN_MS,
   type SelectableBackup,
   type Selection,
@@ -28,6 +29,7 @@ function base(
     state?: string
     divergence?: string
     kind?: string
+    timeline?: number
   } = {},
 ): SelectableBackup {
   return {
@@ -41,7 +43,7 @@ function base(
       finishedAt: new Date(NOW - finishedAgoMs).toISOString(),
       lsnStart: null,
       lsnStop: null,
-      timeline: 1,
+      timeline: over.timeline ?? 1,
       postgresMajor: 17,
       engineVersion: '2.59.3',
       verification: {
@@ -203,5 +205,57 @@ describe('a random point in time', () => {
     expect(idOf(selectSource(THREE, [justEnded], { kind: 'pitr_random' }))).toBe(
       'point_in_time_outside_window',
     )
+  })
+})
+
+describe('after a change of timeline (ADR-0047 §6)', () => {
+  // As the catalog holds it: one range per archive id, from the oldest segment to the newest.
+  const changed = coverage({ maxSegment: '000000030000000100000044', maxArchivedAt: null })
+  const AFTER = base(4, 1 * HOUR, '000000030000000100000042', { timeline: 3 })
+  const refusal = 'backup_before_timeline_change'
+
+  it('refuses every backup from before it to the end of the archive', () => {
+    for (const request of [
+      { kind: 'latest' },
+      { kind: 'older' },
+      { kind: 'pitr_random' },
+      { kind: 'backup', backupId: NEWEST.view.id },
+      // After the last known copy of the old timeline: nobody knows on which side it lies.
+      { kind: 'pitr', atMs: NOW - 2 * HOUR },
+    ] as const) {
+      expect(idOf(selectSource(THREE, [changed], request)), request.kind).toBe(refusal)
+    }
+  })
+
+  it('takes the backup made after it, also an unverified one before an older verified one', () => {
+    const got = selectSource([...THREE, AFTER], [changed], { kind: 'latest' })
+    expect(got.ok && got.source).toMatchObject({ backupId: AFTER.view.id, timeline: 3 })
+    const pending = base(4, 1 * HOUR, '000000030000000100000042', {
+      timeline: 3,
+      verification: 'pending',
+    })
+    // Policy then asks for its verification; the old history is never the silent way out.
+    expect(idOf(selectSource([...THREE, pending], [changed], { kind: 'latest' }))).toBe(
+      pending.view.id,
+    )
+    expect(idOf(selectSource([...THREE, AFTER], [changed], { kind: 'older' }))).toBe(refusal)
+  })
+
+  it('keeps a point the old timeline surely reached, on that timeline', () => {
+    const known = coverage({
+      maxSegment: '000000030000000100000044',
+      maxArchivedAt: new Date(NOW - 20 * HOUR),
+    })
+    const got = selectSource(THREE, [known], { kind: 'pitr', atMs: NOW - 22 * HOUR })
+    expect(got.ok && got.source).toMatchObject({ backupId: NEWEST.view.id, timeline: 1 })
+  })
+
+  it('reads the newest timeline from the current archive id only', () => {
+    const older = coverage({ archiveId: '16-1', maxSegment: '000000090000000100000044' })
+    const now = coverage({ archiveId: '17-2' })
+    expect(newestTimeline(REPO, [older, now])).toBe(1)
+    expect(newestTimeline(REPO, [changed])).toBe(3)
+    expect(newestTimeline(REPO, [])).toBeNull()
+    expect(idOf(selectSource(THREE, [older, now], { kind: 'latest' }))).toBe(NEWEST.view.id)
   })
 })

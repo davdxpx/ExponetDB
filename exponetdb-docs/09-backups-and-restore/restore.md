@@ -96,6 +96,18 @@ Rules:
   not counted: an incident never waits for a scan of every table or for an update of the agent,
   and an unrelated database never fails it.
 
+- **[DECIDED]** (2026-12-23, [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md) §6)
+  **To the end of the archive only a backup of the newest timeline is used.** Every
+  promotion, also of a restored copy, starts a new timeline. From a backup before it
+  PostgreSQL can bring back the old data or a mixture without an error. Planning
+  (`latest`, `older`, `pitr_random`, a named backup) and the preview refuse such a backup with
+  `backup_before_timeline_change` and say what to do: choose a backup taken after the
+  change, or take a new full backup first. A plan made before the change is stale at
+  apply (binding `timeline`). A point in time from an older backup is accepted up to the
+  last known copy of its own timeline, and the plan names that timeline, so the restore
+  stays in the history before the change. The newest timeline is read from the last
+  listing: a change nobody has listed yet is not known.
+
 ### 2.1 What a recovery would leave out
 
 **[DECIDED]** (2026-12-23) Before a recovery is planned, and stored in its plan

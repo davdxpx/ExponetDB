@@ -41,8 +41,9 @@ import { BackupError } from './errors.ts'
 import { readListing } from './listing.ts'
 import { PGBACKREST_LABEL, RUN_CAPABILITIES, SNAPSHOT_VERIFY_CAPABILITIES } from './plans.ts'
 import { latestArchive, REPOSITORY_STATES, reconcileCatalog } from './reconcile.ts'
-import { getRepository, segmentLsn } from './records.ts'
+import { getRepository, listCoverage, segmentLsn } from './records.ts'
 import { closeReleasedRuns, RUN_OPEN } from './released.ts'
+import { newestTimeline } from './selection.ts'
 
 /**
  * Operation kinds of the backup domain ([operations-engine.md §2](../../../exponetdb-docs/02-control-plane/operations-engine.md#2-operation-kinds)).
@@ -1379,6 +1380,15 @@ abstract class RestoreRunKind extends RunKind {
     // inside the archived window.
     const source = obj(c.raw('source'))
     const walTo = typeof source['walTo'] === 'string' ? source['walTo'] : null
+    // The archive went on under a new timeline since: the end the plan meant is not today's.
+    if (typeof source['pointInTime'] !== 'string' && typeof source['timeline'] === 'number') {
+      const newest = newestTimeline(
+        c.text('repositoryId'),
+        await listCoverage(this.d.store, c.text('clusterId')),
+      )
+      if (newest !== null && newest > source['timeline'])
+        changed.push({ binding: 'timeline', expected: source['timeline'], actual: newest })
+    }
     if (walTo !== null) {
       const { rows: cov } = await this.d.store.query(
         'backups.kind.restore.coverage',
