@@ -274,6 +274,12 @@ func (m *Member) ready(ctx context.Context) (*pgwire.Conn, error) {
 	}
 }
 
+// outOfTime reports whether err came because the step's time ended. That can
+// also end a query, whose own error may come a moment before the context's.
+func outOfTime(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded)
+}
+
 func pause(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
@@ -699,8 +705,7 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 	}
 	last := s.LSN
 	late := func(err error) error {
-		// The deadline can also end a query.
-		if ctx.Err() == nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+		if !outOfTime(ctx, err) {
 			return err
 		}
 		return fmt.Errorf("%w: it is at %s, the end is %s", ErrBehind, last, end.LSN)
@@ -967,9 +972,16 @@ func (m *Member) ask(ctx context.Context) (State, error) {
 // settled reads what the server is once that is final. PostgreSQL removes the
 // signal some time before a promoted server leaves recovery: in recovery and
 // without the signal it is about to accept writes, now or at its next start.
+// Once it was seen so, the end of the time says that, wherever it comes.
 func (m *Member) settled(ctx context.Context, c *pgwire.Conn) (State, error) {
-	for {
+	late := func(err error) error {
+		return fmt.Errorf("replica: the server is in recovery without %s and can become a primary; if no promotion is under way, build the standby again: %w", signalFile, err)
+	}
+	for seen := false; ; seen = true {
 		s, err := readState(ctx, c)
+		if err != nil && seen && outOfTime(ctx, err) {
+			return State{}, late(err)
+		}
 		if err != nil || !s.InRecovery {
 			return s, err
 		}
@@ -978,7 +990,7 @@ func (m *Member) settled(ctx context.Context, c *pgwire.Conn) (State, error) {
 			return s, err
 		}
 		if err := pause(ctx); err != nil {
-			return State{}, fmt.Errorf("replica: the server is in recovery without %s and can become a primary; if no promotion is under way, build the standby again: %w", signalFile, err)
+			return State{}, late(err)
 		}
 	}
 }
