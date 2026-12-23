@@ -147,6 +147,7 @@ import {
   RegistrationCredentialSchema,
   RestoreIdSchema,
   RestorePlanRequestSchema,
+  RestorePreviewQuerySchema,
   RevokeRequestSchema,
   ROUTE_LIST,
   RoleBindingIdSchema,
@@ -165,6 +166,7 @@ import {
   ServerIdSchema,
   ServerRetireRequestSchema,
   ServiceAccountCreateRequestSchema,
+  ServiceAccountResponsibleRequestSchema,
   ServiceClientKeysRequestSchema,
   SessionIdSchema,
   Sha256DigestSchema,
@@ -575,7 +577,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     return value(
       await app.identities(caller(call), {
         state: state === undefined ? undefined : IdentityStateSchema.parse(state),
-        limit: limitOf(call.query),
+        ...pageOf(call.query),
       }),
     )
   },
@@ -624,7 +626,14 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         call.meta,
         caller(call),
         IdentityIdSchema.parse(field(call.params, 'identityId')),
-        DisableIdentityRequestSchema.parse(call.body).reason,
+        DisableIdentityRequestSchema.parse(call.body),
+      ),
+    ),
+  getIdentityResponsibilities: async (app, call) =>
+    value(
+      await app.responsibilities(
+        caller(call),
+        IdentityIdSchema.parse(field(call.params, 'identityId')),
       ),
     ),
   planIdentityEnable: async (app, call) =>
@@ -776,6 +785,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         kind: optionalText(call.query, 'kind'),
         state: optional(call.query, 'state', (v) => OperationStateSchema.parse(v)),
         actor: actor === 'self' || actor === 'any' ? actor : undefined,
+        routine: field(call.query, 'routine') === 'exclude' ? 'exclude' : undefined,
         planId: optional(call.query, 'planId', (v) => PlanIdSchema.parse(v)),
         client: optional(call.query, 'client', (v) => OAuthClientIdSchema.parse(v)),
         ...pageOf(call.query),
@@ -974,7 +984,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.grants(caller(call), {
         identity: identity === undefined ? undefined : IdentityIdSchema.parse(identity),
         state: state === undefined ? undefined : GrantStateSchema.parse(state),
-        limit: limitOf(call.query),
+        ...pageOf(call.query),
       }),
     )
   },
@@ -992,9 +1002,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     if (state !== undefined && parsed === undefined) {
       throw new HttpRefusal('VALIDATION_FAILED')
     }
-    return value(
-      await app.oauthClients(caller(call), { state: parsed, limit: limitOf(call.query) }),
-    )
+    return value(await app.oauthClients(caller(call), { state: parsed, ...pageOf(call.query) }))
   },
   getOAuthClient: async (app, call) =>
     value(
@@ -1039,7 +1047,12 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     ),
   // ----- /api/v1: service accounts and API keys (Wave 3B) -----
   listServiceAccounts: async (app, call) =>
-    value(await app.serviceAccounts(caller(call), { limit: limitOf(call.query) })),
+    value(
+      await app.serviceAccounts(caller(call), {
+        ...pageOf(call.query),
+        ...(field(call.query, 'leftBehind') === 'only' ? { leftBehind: true } : {}),
+      }),
+    ),
   getServiceAccount: async (app, call) =>
     value(
       await app.serviceAccount(
@@ -1056,6 +1069,15 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       }),
     )
   },
+  changeServiceAccountResponsible: async (app, call) =>
+    value(
+      await app.changeServiceAccountResponsible(
+        call.meta,
+        caller(call),
+        IdentityIdSchema.parse(field(call.params, 'identityId')),
+        ServiceAccountResponsibleRequestSchema.parse(call.body),
+      ),
+    ),
   registerServiceAccountClient: async (app, call) =>
     value(
       await app.registerServiceAccountClient(
@@ -1096,7 +1118,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.apiKeys(caller(call), {
         serviceAccount:
           serviceAccount === undefined ? undefined : IdentityIdSchema.parse(serviceAccount),
-        limit: limitOf(call.query),
+        ...pageOf(call.query),
       }),
     )
   },
@@ -1949,6 +1971,26 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         idempotency(call),
       ),
     ),
+  previewRestore: async (app, call) => {
+    const query = RestorePreviewQuerySchema.parse(call.query)
+    if (query.backup !== undefined && query.at !== undefined) {
+      throw new HttpRefusal('VALIDATION_FAILED', {
+        errors: [{ path: '/at', code: 'invalid', message: 'Give a backup or a time, not both.' }],
+      })
+    }
+    return value(
+      await app.backups.previewRecovery(
+        caller(call),
+        target(call),
+        query.repository,
+        query.backup !== undefined
+          ? { backupId: query.backup }
+          : query.at !== undefined
+            ? { pointInTime: query.at }
+            : { latest: true },
+      ),
+    )
+  },
   planRestore: async (app, call) =>
     value(
       await app.backups.planRecovery(
@@ -2064,7 +2106,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       ),
     )
   },
-  // Wave 8 completion: the objects of the snapshot without a search term (REST only).
+  // Wave 8 completion: the objects of the snapshot without a search term.
   listSchemaObjects: async (app, call) => {
     const kinds = field(call.query, 'kinds')
     const limit = field(call.query, 'limit')
@@ -2181,6 +2223,19 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
           ? { order }
           : {}),
         limit: typeof limit === 'number' ? limit : undefined,
+      }),
+    )
+  },
+  getStatementHistory: async (app, call) => {
+    const range = field(call.query, 'range')
+    return value(
+      await app.performance.statementHistory(caller(call), target(call), {
+        queryId: String(field(call.params, 'pgQueryId')),
+        range:
+          range === '24h' || range === '7d' || range === '30d' || range === '1y'
+            ? range
+            : undefined,
+        role: optionalText(call.query, 'role'),
       }),
     )
   },

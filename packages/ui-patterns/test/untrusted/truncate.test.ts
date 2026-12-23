@@ -74,6 +74,11 @@ describe('truncateText', () => {
     ])
   })
 
+  it('keeps a lone CR in its line when asked, so it can be marked', () => {
+    const limits = { maxCodePoints: 100, maxLines: 100, keepLoneCr: true }
+    expect(truncateText('a\r\nb\rc\nd', limits).lines).toEqual(['a', 'b\rc', 'd'])
+  })
+
   it('accepts unlimited lines', () => {
     const text = Array.from({ length: 50 }, () => 'x').join('\n')
     const result = truncateText(text, {

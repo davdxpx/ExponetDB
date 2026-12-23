@@ -1,5 +1,5 @@
 import type { Operation } from '@exponetdb/sdk/operations'
-import { Badge, Button, Label } from '@exponetdb/ui'
+import { Badge, Button, cn, Label } from '@exponetdb/ui'
 import { useLinkComponent } from '@exponetdb/ui-patterns'
 import type { InfiniteData, UseInfiniteQueryResult } from '@tanstack/react-query'
 import { type ReactNode, useCallback, useId, useState } from 'react'
@@ -63,9 +63,21 @@ export function LockBadge({ capability }: { readonly capability: string }): Reac
 }
 
 /** A list of facts as a description list (term above value). */
-export function Facts({ children }: { readonly children: ReactNode }): ReactNode {
+export function Facts({
+  children,
+  narrow = false,
+}: {
+  readonly children: ReactNode
+  /** Two columns at most, for a dialog. */
+  readonly narrow?: boolean
+}): ReactNode {
   return (
-    <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+    <dl
+      className={cn(
+        'm-0 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2',
+        narrow ? null : 'lg:grid-cols-3',
+      )}
+    >
       {children}
     </dl>
   )

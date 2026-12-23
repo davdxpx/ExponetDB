@@ -21,7 +21,7 @@ const migrationsMessages = {
     'The ledger in the target is the truth. The mirror is the copy the timeline and other pages use; it catches up after the next operation, or it shows a change made outside ExponetDB.',
   'migrations.ledger.incomplete.title': 'A non-transactional migration did not finish',
   'migrations.ledger.incomplete.body':
-    'It blocks schema plans for this target until it is resumed or cleaned up:',
+    'It blocks schema plans for this target until it is resumed or given up:',
   'migrations.ledger.column.migration': 'Migration',
   'migrations.ledger.column.checksum': 'Checksum',
   'migrations.ledger.column.origin': 'Origin',
@@ -50,6 +50,8 @@ const migrationsMessages = {
   'migrations.timeline.more': 'Show {count} earlier bundles',
   'migrations.timeline.shown': 'Showing the newest {shown} of {total} bundles',
   'migrations.history.matching': '{shown} of {total} migrations match',
+  'migrations.pending.givenUp': 'Stopped part-way, given up',
+  'migrations.pending.givenUpNext': 'It can be planned like the others.',
   'migrations.pending.pager': 'Pending bundle pages',
   'migrations.pending.pagerNote': 'Select all chooses every pending bundle, not only this page.',
   'migrations.view.history': 'History',
@@ -355,22 +357,9 @@ const driftMessages = {
 } as const
 
 const activityMessages = {
-  'activity.description':
-    'What was done to this target: the operations that ran and the audit events that recorded who asked for them.',
+  'activity.description': 'What happened to this database, and who asked for what.',
   'activity.loadMore': 'Load more',
   'activity.viewPlan': 'View plan',
-  'activity.operations.title': 'Operations',
-  'activity.operations.description':
-    'What ran, newest first. Applied and verified are kept apart: an applied change is not yet a verified one.',
-  'activity.operations.what': 'Operations',
-  'activity.operations.caption': 'Operations on this target, newest first',
-  'activity.operations.more': 'More operations exist than the pages read so far.',
-  'activity.operations.column.operation': 'Operation',
-  'activity.operations.column.state': 'State',
-  'activity.operations.column.applied': 'Applied',
-  'activity.operations.column.verified': 'Verified',
-  'activity.operations.column.actor': 'Actor',
-  'activity.operations.column.created': 'Created',
   'activity.audit.title': 'Audit events',
   'activity.audit.description':
     'Who asked for what, newest first. Actors are pseudonyms; a client name is what the client called itself.',

@@ -10,14 +10,14 @@ import type {
   TargetSummary,
 } from '@exponetdb/sdk/operations'
 import type { QueryClient } from '@tanstack/react-query'
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { configure, render } from '@testing-library/react'
 import { vi } from 'vitest'
 import { AppProviders } from '../../src/app/providers.tsx'
+import { type AppRouter, createAppRouter } from '../../src/app/router.ts'
 import { createReauthBridge } from '../../src/features/reauth/reauth.tsx'
 import { ApiClient, type ResponseOf } from '../../src/lib/api/client.ts'
 import { createQueryClient } from '../../src/lib/query/client.ts'
-import { routeTree } from '../../src/routeTree.gen.ts'
 
 /**
  * A fake server for the fleet overview, the targets list and the
@@ -80,6 +80,10 @@ export function fleetFixture(over: Partial<Fleet> = {}): Fleet {
       awaiting_approval: 1,
       running: 2,
       needs_attention: 3,
+      needs_reconciliation: 0,
+      slow: 0,
+      failed_recently: 0,
+      verification_failed_recently: 0,
       lowerBound: false,
       lowerBoundReason: null,
       observedAt: iso(),
@@ -187,12 +191,13 @@ export function healthFixture(over: Partial<InstallationHealth> = {}): Installat
     observedAt: iso(),
     components: [
       {
-        component: 'control-store',
+        component: 'control_store',
         state: 'operational',
         source: 'live',
         observedAt: iso(),
       },
     ],
+    accountsLeftBehind: 0,
     ...over,
   }
 }
@@ -462,7 +467,7 @@ export function answer(world: World, sent: Sent): Response {
 }
 
 export interface Mounted {
-  readonly router: ReturnType<typeof createRouter>
+  readonly router: AppRouter
   readonly queryClient: QueryClient
 }
 
@@ -483,10 +488,7 @@ export function mountApp(initialPath: string, world: World): Mounted {
     cookies: () => '__Host-exdb_csrf=t',
     onSessionGone: vi.fn(),
   })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [initialPath] }),
-  })
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }))
   const queryClient = createQueryClient()
   render(
     <AppProviders

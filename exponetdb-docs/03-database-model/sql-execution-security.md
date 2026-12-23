@@ -73,8 +73,9 @@ it is.
    ([`../04-migrations/verification.md` §4.2](../04-migrations/verification.md#42-admission-plan-time)):
    with `search_path = ''`, only allowlisted `pg_catalog` built-ins may be
    called (`pg_sleep*` is not on the list); user functions, user operators and
-   casts, extension functions, plain views whose definition does not pass the
-   same admission, and foreign tables are refused with
+   casts, extension functions, plain views (every one, whatever its definition:
+   the statement does not name the code a view runs; the Web App offers no rows
+   of a view), and foreign tables are refused with
    `QUERY_CONSTRUCT_UNSUPPORTED`. As for verification, these checks are defense
    in depth, not a sandbox: `data.read` rests on permission, scope, tier, the
    setting of the policy rule `data.read` for the target (ADR-0028 calls it

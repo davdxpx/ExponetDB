@@ -99,6 +99,9 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/activity/activity-page.tsx': {
     tests: ['target-pages/activity.test.tsx', TARGET_PAGES],
   },
+  'src/features/activity/timeline-section.tsx': {
+    tests: ['target-pages/activity.test.tsx', TARGET_PAGES],
+  },
   'src/features/approvals/approvals-page.tsx': {
     tests: ['approvals/approvals-page.test.tsx'],
     exempt: {
@@ -159,13 +162,12 @@ export const COVERAGE: Record<string, Coverage> = {
     tests: ['target-pages/findings.test.tsx', TARGET_PAGES],
   },
   'src/features/wave9/performance-page.tsx': { tests: ['wave9/performance.test.tsx'] },
+  'src/features/wave9/statement-page.tsx': { tests: ['wave9/statement.test.tsx'] },
   'src/features/wave9/advisors-page.tsx': { tests: ['wave9/advisors.test.tsx'] },
   'src/features/wave9/backups-page.tsx': { tests: ['wave9/backups.test.tsx'] },
   'src/features/wave9/backup-actions.tsx': { tests: ['wave9/backups.test.tsx'] },
   'src/features/wave9/global-backups-page.tsx': { tests: ['wave9/global-backups.test.tsx'] },
-  'src/features/wave9/fleet-backup-health.tsx': { tests: ['wave9/global-backups.test.tsx'] },
   'src/features/wave9/target-backup-fact.tsx': { tests: ['wave9/global-backups.test.tsx'] },
-  'src/features/fleet/attention.tsx': { tests: ['fleet/attention.test.tsx'] },
   'src/features/connect/target-connect-sheet.tsx': {
     tests: ['connect/target-connect-sheet.test.tsx'],
     exempt: {
@@ -176,8 +178,10 @@ export const COVERAGE: Record<string, Coverage> = {
     },
   },
   'src/features/fleet/control-plane.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
-  'src/features/fleet/findings-triage.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
-  'src/features/fleet/fleet-page.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
+  'src/features/fleet/critical-findings.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
+  'src/features/fleet/databases.tsx': { tests: ['fleet/databases.test.tsx'] },
+  'src/features/fleet/recent-changes.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
+  'src/features/fleet/verdict-card.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
   'src/features/fleet/work-queue.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
   'src/features/migrations/revise.tsx': {
     tests: ['target-pages/migration-recovery.test.tsx'],
@@ -235,6 +239,7 @@ export const COVERAGE: Record<string, Coverage> = {
     },
   },
   'src/features/schema/browse-panel.tsx': { tests: ['schema/browse.test.tsx'] },
+  'src/features/schema/data-page.tsx': { tests: ['schema/data-page.test.tsx'] },
   'src/features/schema/object-detail.tsx': { tests: SCHEMA },
   'src/features/schema/object-list.tsx': { tests: SCHEMA },
   'src/features/schema/schema-page.tsx': { tests: SCHEMA },

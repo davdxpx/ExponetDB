@@ -9,6 +9,7 @@ export type {
   ExportFormat,
   ExportLimit,
   ExportResult,
+  GridCellAction,
   GridColumn,
   GridPage,
   GridSort,

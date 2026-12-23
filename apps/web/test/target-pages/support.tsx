@@ -1,11 +1,11 @@
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { render } from '@testing-library/react'
 import { vi } from 'vitest'
 import { AppProviders } from '../../src/app/providers.tsx'
+import { createAppRouter } from '../../src/app/router.ts'
 import { createReauthBridge } from '../../src/features/reauth/reauth.tsx'
 import { ApiClient } from '../../src/lib/api/client.ts'
 import { createQueryClient } from '../../src/lib/query/client.ts'
-import { routeTree } from '../../src/routeTree.gen.ts'
 import { answer, type FailureSpec, World } from '../target/support.tsx'
 
 export { project, World } from '../target/support.tsx'
@@ -108,10 +108,7 @@ export function mountOps(initialPath: string, world: OpsWorld) {
     cookies: () => '__Host-exdb_csrf=t',
     onSessionGone: vi.fn(),
   })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [initialPath] }),
-  })
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }))
   const queryClient = createQueryClient()
   render(
     <AppProviders
@@ -439,10 +436,30 @@ export function withDefaults(world: OpsWorld, path = TARGET): OpsWorld {
   })
   world.on('GET', /\/api\/v1\/findings\?/, { items: [], nextCursor: null })
   world.on('GET', /\/api\/v1\/operations\?/, { items: [operation(1)], nextCursor: null })
+  world.on('GET', /\/health\/history\?/, () => ({ status: 200, body: healthHistory() }))
   world.on('GET', /\/api\/v1\/audit-events\?/, { items: [auditEvent(1)], nextCursor: null })
   world.on('GET', new RegExp(`/api/v1/targets/${encoded}/settings$`), pgSettings())
   world.on('GET', new RegExp(`/api/v1/targets/${encoded}/roles$`), pgRoles())
   return world
+}
+
+/** `GET /targets/{t}/health/history`: fourteen days without a bad sample or a pause. */
+export function healthHistory(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    targetId: 'tgt_00000000000000000000000002',
+    from: AGO(14 * 86_400_000),
+    to: NOW(),
+    bucketSeconds: 3_600,
+    samplePeriodSeconds: 15,
+    gapThresholdSeconds: 30,
+    firstSampleAt: AGO(3 * 86_400_000),
+    buckets: [],
+    gaps: [],
+    gapsTruncated: false,
+    source: 'sampled',
+    observedAt: NOW(),
+    ...over,
+  }
 }
 
 /** `GET /targets/{t}/settings` (maturation DBX): one changed, one default, one withheld setting. */

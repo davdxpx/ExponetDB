@@ -32,7 +32,9 @@ import {
   type RepositoryRecord,
 } from './records.ts'
 import { RUN_OPEN } from './released.ts'
-import { type SelectableBackup, type SourceRequest, selectSource } from './selection.ts'
+import { previewRestore, refusedSelection } from './restore-preview.ts'
+import { selectable } from './selectable.ts'
+import { type SourceRequest, selectSource } from './selection.ts'
 
 /**
  * Backup and restore plans (ADR-0036 §3, ADR-0037, ADR-0038 §1). A planner
@@ -468,49 +470,6 @@ async function expectedDatabases(
   return rows.map((row) => ({ name: row.text('name'), tables: row.text('tier') === 'prod' }))
 }
 
-async function selectable(tx: Tx, repositoryId: string): Promise<SelectableBackup[]> {
-  const { rows } = await tx.query(
-    'backups.plans.selectable',
-    `SELECT c.backup_id, c.repository_id, c.engine_label, c.kind, c.state, c.started_at, c.finished_at,
-            c.size_bytes, c.repository_size_bytes, c.lsn_start, c.lsn_stop, c.timeline, c.pg_major,
-            c.system_identifier, c.engine_version, c.verification_state, c.verified_at, c.divergence,
-            c.first_seen_at, c.last_seen_at,
-            (SELECT b ->> 'walStart' FROM jsonb_array_elements(coalesce(r.observed -> 'backups', '[]'::jsonb)) b
-              WHERE b ->> 'label' = c.engine_label LIMIT 1) AS wal_start
-       FROM backups.catalog c JOIN backups.repositories r USING (repository_id)
-      WHERE c.repository_id = $1
-      ORDER BY c.finished_at DESC NULLS LAST LIMIT 1000`,
-    [repositoryId],
-  )
-  return rows.map((row) => ({
-    view: {
-      id: row.text('backup_id') as SelectableBackup['view']['id'],
-      repositoryId: row.text('repository_id') as SelectableBackup['view']['repositoryId'],
-      engineLabel: row.text('engine_label'),
-      kind: row.text('kind') as SelectableBackup['view']['kind'],
-      state: row.text('state') as SelectableBackup['view']['state'],
-      startedAt: row.date('started_at').toISOString(),
-      finishedAt: row.dateOrNull('finished_at')?.toISOString() ?? null,
-      sizeBytes: row.intOrNull('size_bytes'),
-      repositorySizeBytes: row.intOrNull('repository_size_bytes'),
-      lsnStart: row.textOrNull('lsn_start'),
-      lsnStop: row.textOrNull('lsn_stop'),
-      timeline: row.intOrNull('timeline'),
-      postgresMajor: row.intOrNull('pg_major'),
-      engineVersion: row.textOrNull('engine_version'),
-      verification: {
-        state: row.text('verification_state') as 'pending' | 'passed' | 'failed',
-        verifiedAt: row.dateOrNull('verified_at')?.toISOString() ?? null,
-      },
-      divergence: row.text('divergence') as 'none' | 'missing_in_engine',
-      firstSeenAt: row.date('first_seen_at').toISOString(),
-      lastSeenAt: row.date('last_seen_at').toISOString(),
-    },
-    walStart: row.textOrNull('wal_start'),
-    systemIdentifier: row.textOrNull('system_identifier'),
-  }))
-}
-
 /** The target's current placement on the cluster, or a refusal when it is not placed there. */
 async function currentPlacement(
   tx: Tx,
@@ -568,13 +527,10 @@ async function planRestoreLike(
     RUN_CAPABILITIES[kind] ?? [],
     d.nodeId,
   )
-  const selection = selectSource(
-    await selectable(tx, r.repositoryId),
-    await listCoverage(tx, d.clusterId),
-    d.request,
-    context.random,
-  )
-  if (!selection.ok) throw conflict(selection.reason)
+  const backups = await selectable(tx, r.repositoryId)
+  const coverage = await listCoverage(tx, d.clusterId)
+  const selection = selectSource(backups, coverage, d.request, context.random)
+  if (!selection.ok) throw refusedSelection(selection.reason, backups, coverage)
   const s = selection.source
   // The node restores the label it is told; a label it cannot take never becomes "the engine's latest".
   if (!PGBACKREST_LABEL.test(s.label)) throw conflict('backup_not_found')
@@ -658,8 +614,22 @@ async function planRestoreLike(
       effect:
         d.purpose === 'drill'
           ? 'The node prepares a scratch directory named by the run, restores into it, starts a localhost-only temporary cluster, runs the checks, reads and counts every table, stops it and discards the scratch directory. No registered cluster or target is touched.'
-          : 'The node restores into a new cluster directory named by the run and starts it on a localhost port; the target is not switched (a placement move is a separate critical plan) and the old cluster stays.',
+          : 'The node restores into a new cluster directory named by the run and starts it for the checks without a network listener, and stops it again: a checked, stopped copy stays on the node. The running cluster is not touched and the target is not switched; what happens with the copy is for a person to do (backup-runbooks.md, RB-08).',
       dataLossWindow: s.pointInTime,
+      // What the approver has to know: the span a recovery leaves out, measured when planned.
+      // A time behind missing WAL has no copy to describe; policy denies that plan.
+      ...(d.targetId === null || (d.request.kind === 'pitr' && !s.walContinuous)
+        ? {}
+        : {
+            preview: (await previewRestore(
+              tx,
+              { targetId: d.targetId, clusterId: d.clusterId },
+              r.repositoryId,
+              d.request,
+              nowOf(context),
+              { backups, coverage },
+            )) as unknown as JsonObject,
+          }),
       activation:
         context.execution.restores === 'all' ||
         (context.execution.restores === 'scratch' && d.purpose === 'drill')
@@ -696,6 +666,15 @@ export function planDrill(
   })
 }
 
+/** The source of a recovery as the selection reads it. */
+export function recoverySource(src: RestorePlanRequest['source']): SourceRequest {
+  return 'backupId' in src
+    ? { kind: 'backup', backupId: src.backupId }
+    : 'pointInTime' in src
+      ? { kind: 'pitr', atMs: Date.parse(src.pointInTime) }
+      : { kind: 'latest' }
+}
+
 export async function planRecovery(
   tx: Tx,
   context: BackupPlanContext,
@@ -704,12 +683,7 @@ export async function planRecovery(
   input: RestorePlanRequest,
 ): Promise<PlanRecord> {
   const src = input.source
-  const request: SourceRequest =
-    'backupId' in src
-      ? { kind: 'backup', backupId: src.backupId }
-      : 'pointInTime' in src
-        ? { kind: 'pitr', atMs: Date.parse(src.pointInTime) }
-        : { kind: 'latest' }
+  const request = recoverySource(src)
   return planRestoreLike(tx, context, actor, {
     purpose: 'recovery',
     clusterId: target.clusterId,

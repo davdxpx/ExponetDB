@@ -26,6 +26,7 @@ import { draftExecutionMessages } from './messages/draft-execution.ts'
 import { errorCodeMessages } from './messages/error-codes.ts'
 import { executionRolesMessages } from './messages/execution-roles.ts'
 import { fleetMessages } from './messages/fleet.ts'
+import { fleetAnswerMessages } from './messages/fleet-answer.ts'
 import { infrastructureMessages } from './messages/infrastructure.ts'
 import { migrationFailureMessages } from './messages/migration-failure.ts'
 import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
@@ -33,6 +34,7 @@ import { migrationReviseMessages } from './messages/migration-revise.ts'
 import { nodeEnrollmentMessages } from './messages/node-enrollment.ts'
 import { oauthMessages } from './messages/oauth.ts'
 import { operationFailureMessages } from './messages/operation-failure.ts'
+import { performanceMessages } from './messages/performance.ts'
 import { planLineageMessages } from './messages/plan-lineage.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
@@ -42,6 +44,7 @@ import { repositoryLifecycleMessages } from './messages/repository-lifecycle.ts'
 import { resourceFormMessages } from './messages/resource-forms.ts'
 import { rollbackDraftMessages } from './messages/rollback-draft.ts'
 import { schemaMessages } from './messages/schema.ts'
+import { searchMessages } from './messages/search.ts'
 import { sessionEndedMessages } from './messages/session-ended.ts'
 import { settingsMessages } from './messages/settings.ts'
 import { sqlMessages } from './messages/sql.ts'
@@ -49,6 +52,7 @@ import { sqlstateMessages } from './messages/sqlstate.ts'
 import { targetMessages } from './messages/target.ts'
 import { targetOverviewMessages } from './messages/target-overview.ts'
 import { targetPageMessages } from './messages/target-pages.ts'
+import { timelineMessages } from './messages/timeline.ts'
 import { wave9Messages } from './messages/wave9.ts'
 
 const core = coreMessages
@@ -66,6 +70,9 @@ export const CATALOG_PARTS = {
   access: accessMessages,
   plans: plansMessages,
   fleet: fleetMessages,
+  fleetAnswer: fleetAnswerMessages,
+  search: searchMessages,
+  timeline: timelineMessages,
   projects: projectsMessages,
   targetOverview: targetOverviewMessages,
   schema: schemaMessages,
@@ -75,6 +82,7 @@ export const CATALOG_PARTS = {
   connections: connectionsMessages,
   connectSheet: connectSheetMessages,
   wave9: wave9Messages,
+  performance: performanceMessages,
   infrastructure: infrastructureMessages,
   accessAdmin: accessAdminMessages,
   audit: auditMessages,
@@ -114,6 +122,9 @@ export const en = {
   ...accessMessages,
   ...plansMessages,
   ...fleetMessages,
+  ...fleetAnswerMessages,
+  ...searchMessages,
+  ...timelineMessages,
   ...projectsMessages,
   ...targetOverviewMessages,
   ...schemaMessages,
@@ -123,6 +134,7 @@ export const en = {
   ...connectionsMessages,
   ...connectSheetMessages,
   ...wave9Messages,
+  ...performanceMessages,
   ...infrastructureMessages,
   ...accessAdminMessages,
   ...auditMessages,

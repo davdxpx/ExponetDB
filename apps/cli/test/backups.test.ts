@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ROUTE_LIST } from '@exponetdb/contracts'
+import { RESTORED_COPY_STEPS, ROUTE_LIST } from '@exponetdb/contracts'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { EXIT } from '../src/cli/exit.ts'
 import { COMMANDS } from '../src/commands/index.ts'
@@ -308,6 +308,7 @@ describe('the registry', () => {
       'backup run': 'backup.run.plan',
       'backup verify': 'backup.verify',
       'backup runs': 'backup.run.list',
+      'restore preview': 'restore.preview',
       'restore plan': 'restore.plan',
       'restore list': 'restore.list',
       'restore discard': 'restore.discard.plan',
@@ -316,6 +317,7 @@ describe('the registry', () => {
       'drill list': 'restore.list',
       'drill record-offline': 'restore.drill.offline.record',
       'diagnose query-stats': 'query_stats.list',
+      'diagnose query-history': 'query_stats.list',
       'diagnose table-stats': 'table_stats.list',
       'diagnose advisors': 'advisor.run',
       'finding summary': 'finding.summary',
@@ -375,6 +377,56 @@ describe('backup reads', () => {
     expect(table.stdout).toContain(CLS)
     expect(table.stdout).toContain('at_risk')
     expect(table.stdout).toContain('drill_never')
+  })
+
+  it('says what is missing after a passed drill and a passed check that do not count', async () => {
+    const shown = async (over: Record<string, unknown>) => {
+      on('GET', `/clusters/${CLS}/backups`, (): Answer => {
+        const [status, body, operation] = catalog([backupEntry(1)], null) as [
+          number,
+          unknown,
+          string,
+        ]
+        const page = body as Record<string, unknown>
+        return [status, { ...page, protection: { ...protection, ...over } }, operation]
+      })
+      return (await cli(['backup', 'list', CLS])).stdout.replace(/\s+/g, ' ')
+    }
+    const text = await shown({
+      reasons: ['checked_not_off_host', 'drill_cadence_missing', 'no_verified_backup'],
+      lastVerifiedBackupAt: null,
+      drill: { state: 'overdue', lastPassedAt: T, cadenceDays: null },
+    })
+    expect(text).toContain('passed, no cadence set')
+    expect(text).toContain('exponetdb backup policy set')
+    expect(text).not.toContain('overdue')
+    expect(text).toContain('checked: none that counts')
+    expect(text).toContain('can be lost with it')
+    expect(text).not.toContain('checked: never')
+    expect(await shown({ lastVerifiedBackupAt: null })).toContain('checked: never')
+  })
+
+  it('shows the times that can be restored where nothing counts as protection', async () => {
+    on('GET', `/clusters/${CLS}/backups`, (): Answer => {
+      const [status, body, operation] = catalog([backupEntry(1)], null) as [number, never, string]
+      const page = body as { repositories: object[] }
+      return [
+        status,
+        {
+          ...page,
+          protection: { ...protection, pitrWindow: null },
+          repositories: page.repositories.map((r) => ({
+            ...r,
+            recoverable: { from: '2026-10-20T00:00:00Z', to: '2026-10-26T09:00:00Z' },
+          })),
+        },
+        operation,
+      ]
+    })
+    const text = (await cli(['backup', 'list', CLS])).stdout.replace(/\s+/g, ' ')
+    expect(text).toContain('RESTORABLE FROM FIRST TIME LAST TIME')
+    expect(text).toContain(`${BKR} 2026-10-20T00:00:00Z 2026-10-26T09:00:00Z`)
+    expect(text).toContain('They do not count as protection')
   })
 
   it('pages the catalog with a cursor, keeps the facts of the first page and offers the next page', async () => {
@@ -503,6 +555,52 @@ describe('backup reads', () => {
     expect(drills.stdout).toMatch(/TABLES:\s+-/)
     expect(drills.stdout).toContain('15m 0s')
     expect((await cli(['restore', 'list', CLS])).stdout).toContain('No restores.')
+  })
+
+  it('says which checks of a restore failed and why', async () => {
+    on(
+      'GET',
+      `/clusters/${CLS}/restores`,
+      ok('listRestores', {
+        clusterId: CLS,
+        restores: [
+          {
+            id: id('rst', 11),
+            clusterId: CLS,
+            targetId: null,
+            purpose: 'drill',
+            state: 'discarded',
+            source: {
+              repositoryId: BKR,
+              backupId: null,
+              pointInTime: null,
+              timeline: null,
+              walFrom: null,
+              walTo: null,
+            },
+            destination: { kind: 'scratch', nodeId: id('nod', 12), runId: null, port: null },
+            phases: [],
+            checks: [
+              { check: 'recovery_target_reached', outcome: 'passed', detail: null },
+              { check: 'amcheck', outcome: 'not_run', detail: 'amcheck is missing' },
+              { check: 'census', outcome: 'failed', detail: 'the restored cluster holds no table' },
+            ],
+            planId: id('pln', 13),
+            operationId: null,
+            createdAt: T,
+            finishedAt: T,
+          },
+        ],
+        nextCursor: null,
+        source: 'control_store',
+        observedAt: T,
+      }),
+    )
+    const out = (await cli(['restore', 'list', CLS])).stdout.replace(/\s+/g, ' ')
+    expect(out).toContain(
+      '1/2 passed, 1 not run; failed: census (census: the restored cluster holds no table)',
+    )
+    expect(out).not.toContain('amcheck is missing')
   })
 })
 
@@ -739,6 +837,123 @@ describe('restores and drills', () => {
     expect(sent('POST', `/targets/${TGT}/restore-plans`)).toHaveLength(1)
   })
 
+  it('plans a recovery from flags alone, with the same body a file would give', async () => {
+    on('POST', `/targets/${TGT}/restore-plans`, plan('planRestore', 'restore.execute'))
+    const base = ['restore', 'plan', TGT, '--repository', BKR, '--node', NOD, '--reason', 'INC-42']
+    const cases: [string[], unknown][] = [
+      [[], { latest: true }],
+      [['--backup', BKP], { backupId: BKP }],
+      [['--at', '2026-11-04T22:15:00+01:00'], { pointInTime: '2026-11-04T21:15:00.000Z' }],
+    ]
+    for (const [flags, source] of cases) {
+      requests = []
+      const out = await cli([...base, ...flags])
+      expect(out.code, out.stderr).toBe(0)
+      expect(sent('POST', `/targets/${TGT}/restore-plans`)[0]?.body).toEqual({
+        purpose: 'recovery',
+        repositoryId: BKR,
+        source,
+        destination: { kind: 'new_cluster', nodeId: NOD },
+        reason: 'INC-42',
+      })
+    }
+    requests = []
+    for (const wrong of [
+      [...base, '--at', '2026-11-04T21:15:00'],
+      [...base, '--at', 'yesterday'],
+      [...base, '--at', '2026-02-30T10:00:00Z'],
+      [...base, '--at', '2026-11-04T24:00:00Z'],
+      [...base, '--at', '04-11-2026'],
+      [...base, '--at', T, '--backup', BKP],
+      ['restore', 'plan', TGT, '--repository', BKR, '--node', NOD],
+    ]) {
+      expect((await cli(wrong)).code, wrong.join(' ')).toBe(EXIT.usage)
+    }
+    expect(requests).toHaveLength(0)
+  })
+
+  it('shows what a recovery would leave out, how sure that is, and what nobody knows', async () => {
+    const preview = {
+      targetId: TGT,
+      clusterId: CLS,
+      repositoryId: BKR,
+      backup: { id: BKP, finishedAt: T, sizeBytes: 1024, verification: 'passed' },
+      reaches: { at: '2026-11-04T21:15:00.000Z', basis: 'last_known_copy', bound: 'last_known' },
+      missing: { seconds: 5400, uncertaintySeconds: null },
+      archive: {
+        lastCopyAt: '2026-11-04T21:15:00.000Z',
+        listedAt: T,
+        continuous: true,
+        failing: true,
+        checkedAt: T,
+      },
+      window: null,
+      recorded: {
+        since: T,
+        migrations: {
+          items: [
+            {
+              migrationId: '0'.repeat(26),
+              name: 'add-index',
+              change: 'applied',
+              at: T,
+            },
+          ],
+          total: 1,
+          observedAt: T,
+        },
+        otherMigrations: { total: 2, unread: 1 },
+        changes: { items: [], total: 0 },
+      },
+      otherDatabases: 1,
+      duration: null,
+      notKnown: ['changed_rows', 'a_newer_code'],
+      calculatedAt: '2026-11-04T22:45:00.000Z',
+    }
+    on('GET', `/targets/${TGT}/restore-preview`, ok('previewRestore', preview))
+    const out = await cli(['restore', 'preview', TGT, '--repository', BKR, '--at', T])
+    expect(out.code, out.stderr).toBe(0)
+    const [request] = sent('GET', `/targets/${TGT}/restore-preview`)
+    expect(request?.query.get('at')).toBe(new Date(T).toISOString())
+    for (const text of [
+      'the data can be older, and the repository can hold later WAL',
+      'since the last known copy 1h 30m',
+      'FAILING when checked',
+      '1 never read',
+      'It may hold some of the changes listed here.',
+      'Clock difference:     not measured',
+      'migration applied',
+      'not measured (no counted drill passed)',
+      'which rows were added, changed or deleted',
+      'a_newer_code',
+      'That database is not touched;',
+      'It is not the size of the damage',
+      ...RESTORED_COPY_STEPS.map((step) => step.slice(0, 60)),
+    ]) {
+      expect(out.stdout).toContain(text)
+    }
+    // The approver reads the same from the stored plan; a plan without it still shows.
+    on(
+      'GET',
+      `/plans/${id('pln', 8)}`,
+      plan('getPlan', 'restore.execute', { change: { content: {}, analysis: { preview } } }),
+    )
+    const shown = await cli(['plan', 'show', id('pln', 8)])
+    expect(shown.stdout, shown.stderr).toContain(
+      'the data can be older, and the repository can hold later WAL',
+    )
+    for (const odd of [null, { reaches: {} }]) {
+      on(
+        'GET',
+        `/plans/${id('pln', 8)}`,
+        plan('getPlan', 'restore.execute', {
+          change: { content: {}, analysis: { preview: odd } },
+        }),
+      )
+      expect((await cli(['plan', 'show', id('pln', 8)])).code).toBe(0)
+    }
+  })
+
   it('builds drill selections and refuses a malformed one before sending', async () => {
     on('POST', `/clusters/${CLS}/drills`, plan('planDrill', 'restore.drill'))
     const cases: [string, unknown][] = [
@@ -936,6 +1151,89 @@ describe('diagnostics', () => {
     expect(out.stdout).not.toContain('\u001b')
     const q = sent('GET', `/targets/${TGT}/query-stats`).at(-1)?.query
     expect([q?.get('from'), q?.get('order'), q?.get('limit')]).toEqual([T, 'mean_time', '20'])
+  })
+
+  it('reads the history of one statement: a missing interval says why, a wrong id is a usage error', async () => {
+    const none = {
+      calls: null,
+      totalTimeMs: null,
+      meanTimeMs: null,
+      rows: null,
+      sharedBlocksHit: null,
+      sharedBlocksRead: null,
+    }
+    on(
+      'GET',
+      `/targets/${TGT}/query-stats/-4711/history`,
+      ok('getStatementHistory', {
+        targetId: TGT,
+        queryId: '-4711',
+        digest: HASH,
+        normalizedText: 'select * from leads where id = $1\u001b[2J',
+        textRedacted: false,
+        database: 'app',
+        roles: ['app_rw'],
+        rolesTruncated: false,
+        range: '30d',
+        window: { from: T, to: T },
+        bucketSeconds: 86400,
+        points: [
+          {
+            from: T,
+            to: T,
+            state: 'measured',
+            calls: 4,
+            totalTimeMs: 10,
+            meanTimeMs: 2.5,
+            rows: 4,
+            sharedBlocksHit: null,
+            sharedBlocksRead: null,
+          },
+          { from: T, to: T, state: 'not_recorded', ...none },
+          { from: T, to: T, state: 'no_sample', ...none },
+        ],
+        total: { calls: 4, totalTimeMs: 10, meanTimeMs: 2.5 },
+        regression: {
+          state: 'insufficient_data',
+          meanTimeMs24h: null,
+          meanTimeMs7d: null,
+          factor: null,
+          thresholdFactor: 2,
+          minCalls: 50,
+          migrationsBetween: null,
+        },
+        resets: [{ at: T, kind: 'server_restart' }],
+        resetsTruncated: false,
+        migrations: null,
+        migrationsState: 'ledger_unknown',
+        migrationsTruncated: false,
+        sampling: { state: 'active', lastSampleAt: T, lastErrorCode: null },
+        source: 'sampled',
+        observedAt: T,
+      }),
+    )
+    const out = await cli([
+      'diagnose',
+      'query-history',
+      '--range',
+      '30d',
+      '--role',
+      'app_rw',
+      '--',
+      TGT,
+      '-4711',
+    ])
+    expect(out.code, out.stderr).toBe(0)
+    expect(out.stdout).toContain('2.50')
+    expect(out.stdout).toContain('not recorded')
+    expect(out.stdout).toContain('no sample')
+    expect(out.stdout).toContain('the ledger was never read')
+    expect(out.stdout).toContain('server restart')
+    expect(out.stdout).not.toContain('\u001b')
+    const q = sent('GET', `/targets/${TGT}/query-stats/-4711/history`).at(-1)?.query
+    expect([q?.get('range'), q?.get('role')]).toEqual(['30d', 'app_rw'])
+    const wrong = await cli(['diagnose', 'query-history', TGT, 'select 1'])
+    expect(wrong.code).toBe(EXIT.usage)
   })
 
   it('reads table statistics with an estimate labeled as such', async () => {
@@ -1282,7 +1580,7 @@ describe('node plans create their own basis observation (TC-002)', () => {
         'postgres.restart@1',
         'postgres.config.apply@2',
         'postgres.roles.apply@2',
-        'postgres.extensions.apply@1',
+        'postgres.extensions.apply@2',
       ]),
     )
     on('GET', `/nodes/${NOD}/observations`, (req) =>

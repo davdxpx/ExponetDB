@@ -13,17 +13,22 @@ import { useCommandState } from 'cmdk'
 const CommandMenuEmpty = ({
   className,
   forcedCount = 0,
+  statusText,
 }: {
   className?: string
   /** How many visible entries stay in the list whatever is typed. */
   forcedCount?: number
+  /** Other words for the line; an empty text shows nothing. */
+  statusText?: ((state: { searching: boolean; count: number }) => string) | undefined
 }) => {
   const searching = useCommandState((state) => state.search !== '')
   const matching = useCommandState((state) => state.filtered.count)
   const empty = matching + forcedCount === 0
 
   let text = ''
-  if (empty) {
+  if (statusText !== undefined) {
+    text = statusText({ searching, count: matching + forcedCount })
+  } else if (empty) {
     text = searching ? 'No commands match your search.' : 'No commands are available here.'
   } else if (searching) {
     const total = matching + forcedCount

@@ -25,6 +25,15 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (USE_CLASS)',
   },
+  'src/features/activity/timeline-section.tsx': {
+    calls: 8,
+    reason:
+      'keys looked up in the literal key maps of this module (FILTERS, EMPTY, SEVERITY, ENDED, UNWELL), the names of the reads (key literals of use-timeline.ts) and helpers whose literal keys the analysis reaches (stateTextKey, outcomeKey, gapCauseKey)',
+  },
+  'src/features/activity/use-timeline.ts': {
+    calls: 1,
+    reason: 'the name of a source: key literals of the list of sources in this module',
+  },
   'src/features/approvals/approvals-page.tsx': {
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (CLIENTS)',
@@ -80,9 +89,18 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason:
       'a MessageKey parameter or field; the key literals are at its callers, which the analysis reaches',
   },
-  'src/features/fleet/attention.tsx': {
+  'src/features/fleet/operation-words.ts': {
+    calls: 2,
+    reason: 'a key looked up in the literal key maps of this module (KINDS, FAMILIES)',
+  },
+  'src/features/fleet/recent-changes.tsx': {
     calls: 1,
-    reason: 'a key looked up in a literal key map of this module (HEALTH_WORD)',
+    reason: 'a key returned by a helper whose literal keys the analysis reaches (stateTextKey)',
+  },
+  'src/features/fleet/verdict.ts': {
+    calls: 4,
+    reason:
+      'key literals of this module: the maps COMPONENTS and REASONS, and MessageKey parameters whose callers are here',
   },
   'src/features/fleet/work-queue.tsx': {
     calls: 1,
@@ -147,6 +165,10 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason:
       'a key looked up in a literal key map of this module (kindPlan, kindTitle, CLASS_LABEL)',
   },
+  'src/features/search/search-menu.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (OBJECT_KINDS)',
+  },
   'src/features/sql/side-panel.tsx': {
     calls: 2,
     reason: 'fields of the SQL templates, whose key literals are in sql/templates.ts',
@@ -203,5 +225,9 @@ export const DYNAMIC_KEY_CALLS: Readonly<
   'src/features/wave9/protection.tsx': {
     calls: 1,
     reason: 'a key returned by a helper whose literal keys the analysis reaches (reasonKey)',
+  },
+  'src/features/wave9/restore-preview.tsx': {
+    calls: 2,
+    reason: 'keys of literal maps and lists of this module (keyOf, STEP_KEYS)',
   },
 }

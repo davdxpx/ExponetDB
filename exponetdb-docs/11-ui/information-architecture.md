@@ -64,7 +64,7 @@ natively (Studio's shell is not on the ADR-0030 allowlist):
 
 | Section | Route | Purpose |
 |---|---|---|
-| **Overview** | `/` | fleet health grid (targets × state), open critical findings, operations running and awaiting approval, backups at risk, Control Plane health |
+| **Overview** | `/` | the answer to "is everything all right?" in one sentence, with the five areas it rests on (§2.5 "Overview"); what stopped or is critical, only while there is such a thing; the databases, the one in need first; the latest changes; Control Plane health; while no target is connected, the four steps to the first one for a person with installation-wide `registry.manage`, for anyone else whom to ask |
 | **Projects** | `/projects`, `/p/<product>/<project>`, `/p/<product>/<project>/execution-roles` | the portfolio of projects and each project's home ([ADR-0035](../01-architecture/adr/0035-studio-information-architecture.md)); a project's execution roles ([ADR-0034](../01-architecture/adr/0034-execution-roles-for-adopted-schemas.md)); administration of projects stays at `/settings/projects` |
 | **Databases** | `/targets` | all targets, filterable by product, project, environment, tier, cluster, state; register target |
 | **Changes** | `/changes` | plans (awaiting approval, approved, expired), operations (running, failed, needs attention), migration streams per project with environment promotion view (staging ahead of production) |
@@ -147,7 +147,8 @@ Roles (`/access/roles`, the catalog and who holds each role where),
 `GET /access-review`: the live bindings that reach production, who, role,
 where, granted by, since, until, covered production targets, flags with
 "No end" first, last use shown as "Not recorded"; a switch lists every live
-binding; the audit event details show an "Access change" row with who got
+binding; above them, only while there are any, the service accounts
+somebody left behind, each with a link to decide; the audit event details show an "Access change" row with who got
 which role where, until when, which key, label and scopes, and that the
 worker executed it for the actor (F-3); the policies page shows an
 "Approvals" section with who may approve, self-approval, the changes that
@@ -164,7 +165,8 @@ completion, 2026-10-20) the page names the mode this installation runs from
 says so instead of claiming a mode. **Audit** (`/audit`): the
 chain indicator over `GET /audit-events/chain` (verified through sequence N
 at time T, broken with sequence and reason, "not verified yet" with the
-reason, a failed read never shown as intact), the search with its filters as
+reason, a failed read never shown as intact; somebody who may read the audit
+of some databases only sees one sentence in its place that says so), the search with its filters as
 validated URL parameters, event details with links to plan, operation and
 migrations ledger only through the return-path allowlist, and the NDJSON
 export for `policy.manage` (re-authentication, a `Blob` download, the next
@@ -209,7 +211,7 @@ distinct states (§6); a failed read is never an empty list.
 |---|---|---|
 | `/projects`, `/p/<product>/<project>` | `features/projects/` | Projects portfolio and a project's home (§2.5, ADR-0035, proposed) |
 | `/p/<product>/<project>/execution-roles[?show=all]` | `features/projects/execution-roles-page.tsx` | A project's execution roles (ADR-0034): the project map, each environment's bindings with "Change roles", the BYPASSRLS exceptions in force (`show=all` adds revoked ones) with "Declare an exception" and "Revoke"; each a plan that opens its review page |
-| `/` | `features/fleet/` | Fleet overview from one `GET /fleet`: counts across every target the person may see, each with its source, age and a "at least" mark when it is a floor; a part the server could not count says why and is never zero; what needs a person (approvals, findings) and the Control Plane's own health |
+| `/` | `features/fleet/` | Overview: the answer to "is everything all right?" with the areas it rests on, what stopped or is critical, the databases, the latest changes and the Control Plane's own health (§2.5) |
 | `/targets` | `features/targets/` | Databases: search, filters and sort kept in the URL (validated), table and grid, cursor followed to a bound with a note when more exist; health per row is the one the list carries |
 | `/targets/register` | `features/targets/register-page.tsx` | Register a target: product, project, environment, cluster and database; shows the cluster's declared tier; creates a registration plan (`POST /targets`) and opens it for review |
 | `/changes` | `features/changes/changes-page.tsx` | Entry page to plans, operations and promotion; reads nothing itself |
@@ -229,10 +231,10 @@ distinct states (§6); a failed read is never an empty list.
 | `…/drift`, `…/findings` | `features/drift/`, `features/findings/` | Drift: the last recorded check (`GET /targets/{id}/drift-checks`: who or the schedule, status, counts, fingerprints), stored findings, then the result of a check run from the page (expected and actual side by side); "Accept drift" only creates a plan. Findings: filters from the address, keyset "load more" |
 | `…/compare?to=<environment>` | `features/compare/` | Two environments of the project compared by schema (`POST /schema-diffs`), read-only, with named states for a fingerprint mismatch, a stale sample and environments that cannot be compared (§2.4) |
 | `/findings` | `features/global-findings/` | Findings across every target the person may see (`GET /findings`), keyset paging, validated filters; under Overview (§2.4) |
-| `…/performance`, `…/advisors`, `…/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) performance: sampled statement statistics (window, order, limit; regressions with a time coincidence, never a cause; resets and gaps) and live table and index statistics; advisors: a run per chosen category, skipped rules listed as not a pass, open advisor findings; backups: protection (RPO with basis and uncertainty, RTO only from a passed drill, PITR window, WAL coverage), repositories (lock green only when proven), policy, paged backups, drills (offline ones labeled attestations), restores, runs and cluster findings, and the actions refresh and verify (inline), run, drill, recovery, discard and policy (plans), the runbook download checked against its sha256 and the offline drill record; a refused activation stays disabled with the server's reason. **[DECIDED, maturation WEB-1]** Each live repository row has "Allow runs" (adopted_observed only, with the acknowledgement that the host configuration stays), "Attest offline key" (not for an unencrypted one; a key-like statement is refused before the request) and "Retire" (two acknowledgements, optional reason), each a plan that opens its review page; retired records are hidden by default and listed with `?repositories=all`, without actions **[OBSERVED]** (UXT-2 F3) Above the actions, "Before a backup can run" lists each prerequisite as in place, missing or not known (a word before the line, no badge or box), read now: a node agent serving the cluster's server (link to the server for enrollment, or to the node), its capabilities `backup.run@1`, `run.status@1`, `backup.list@1`, a repository that allows runs (the same `runnableRepositories` rule as "Plan a backup run"; an observed-only one points to "Allow runs", REV-WEB1 R2-2), a repository to restore from (observed), and the server's `EXPONETDB_BACKUP_EXECUTION`, which the Web App cannot read and so never shows as in place; it ends with what the Web App cannot do yet (create a repository, install the agent or engine). A failed read is "not known", never "missing". |
+| `…/performance`, `…/advisors`, `…/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) performance: sampled statement statistics (window, order, limit; regressions with a time coincidence, never a cause; resets and gaps; "Show history" opens `…/performance/<queryId>?range&role`, one statement over time with the migrations, restarts and resets beside it, a missing value drawn as a gap with its reason) and live table and index statistics; advisors: a run per chosen category, skipped rules listed as not a pass, open advisor findings; backups: protection (RPO with basis and uncertainty, RTO only from a passed drill, PITR window, WAL coverage), repositories (lock green only when proven), policy, paged backups, drills (offline ones labeled attestations), restores, runs and cluster findings, and the actions refresh and verify (inline), run, drill, recovery, discard and policy (plans), the runbook download checked against its sha256 and the offline drill record; a refused activation stays disabled with the server's reason. **[DECIDED, maturation WEB-1]** Each live repository row has "Allow runs" (adopted_observed only, with the acknowledgement that the host configuration stays), "Attest offline key" (not for an unencrypted one; a key-like statement is refused before the request) and "Retire" (two acknowledgements, optional reason), each a plan that opens its review page; retired records are hidden by default and listed with `?repositories=all`, without actions **[OBSERVED]** (UXT-2 F3) Above the actions, "Before a backup can run" lists each prerequisite as in place, missing or not known (a word before the line, no badge or box), read now: a node agent serving the cluster's server (link to the server for enrollment, or to the node), its capabilities `backup.run@1`, `run.status@1`, `backup.list@1`, a repository that allows runs (the same `runnableRepositories` rule as "Plan a backup run"; an observed-only one points to "Allow runs", REV-WEB1 R2-2), a repository to restore from (observed), and the server's `EXPONETDB_BACKUP_EXECUTION`, which the Web App cannot read and so never shows as in place; it ends with what the Web App cannot do yet (create a repository, install the agent or engine). A failed read is "not known", never "missing". |
 | `…/connections`, `…/locks` | `features/connections/` | Sessions grouped by role and application, blockers, endpoints with probe results; the lock graph as tree and table; cancel query (inline, bound to backend and query start) and terminate session (a plan with a condition) for a chosen pid, disabled for sessions of an ExponetDB operation and without `connections.operate` (Wave 9 Part B); the raw statement view is human only and re-authenticated |
 | `…/configuration` | `features/configuration/` | Registry facts with copy actions, the data-read policy that applies, the PostgreSQL settings and the cluster's roles read live as the observer (source and time shown, secrets withheld, filterable; maturation DBX), ExponetDB's own credentials on the cluster; for registry administrators a Connect panel without secrets and the target's lifecycle (suspend, resume, decommission) as plans (§2.4) |
-| `…/activity` | `features/activity/` | Operations and audit events of the target (`audit.read`) |
+| `…/activity` | `features/activity/` | **[OBSERVED]** The history of the database: one timeline by UTC day of its changes, problems and times of bad health, `?show=changes` or `?show=problems` for one part (§3.2), then the audit events of the target (`audit.read`) |
 | `/settings/*`, `/access/*`, `/audit`, `/account/*` | see the paragraphs above | Settings, access, audit and the account tabs |
 
 **[DECIDED]** (Wave 8 order D6) Every earlier URL stays valid with the
@@ -263,6 +265,12 @@ signed-in session, so a first visit is not told that a session ended. When
 production target with a compact mark, named for a reader, instead of the full
 chip (REV-WEB1 R2-4).
 
+**[OBSERVED]** An open page belongs to the person it was opened for. When
+somebody else signs in in the same browser (another tab), it notices with its
+next request or when it comes back into view or gets the focus, sends nothing more, disappears
+and opens the start page for the person who is signed in
+([ADR-0032](../01-architecture/adr/0032-web-app-browser-transport.md) item 4).
+
 **[DECIDED]** (owner, 2026-10-21) The account pages are laid out as Studio's:
 the pages are listed in the account's column (§2), not as tabs on the page;
 each section is a title above a card, each setting a row of the card with its
@@ -281,6 +289,7 @@ immutable, so URLs are stable; ids are used for API calls).
 | Section | Route suffix | Content |
 |---|---|---|
 | **Overview** | `` | health in incident order (path, answers, stuck; [`../10-observability/health.md`](../10-observability/health.md)), version, size, placement, migration head vs other environments, recent operations, open findings |
+| **Data** | `/data` | the rows of a table or materialized view, read-only: the list of tables, the first 100 rows of the chosen one, filters, sort, cancel (§2.4 "Data") |
 | **Schema** | `/schema/...` | schemas, tables, views, materialized views, functions, triggers, types, sequences, extensions, indexes, policies, privileges, visualizer; fingerprint and drift status |
 | **Migrations** | `/migrations` | ledger (applied, verified, by whom, checksum), pending bundles, plans, evidence from the evidence environment, drift findings, legacy import status |
 | **SQL** | `/sql` | read-only query workspace and migration drafting (§4) |
@@ -290,10 +299,10 @@ immutable, so URLs are stable; ids are used for API calls).
 | **Backups** | `/backups` | cluster backups relevant to this target, PITR window, restore plans and drills |
 | **Configuration** | `/configuration` | target settings (data reads, maintenance windows, lock timeout defaults), PostgreSQL settings (read; changes are cluster plans), roles relevant to this database |
 | **Advisors** | `/advisors` | findings with remediation and draft fixes |
-| **Activity** | `/activity` | audit and operations filtered to this target |
+| **Activity** | `/activity` | the timeline of the database (changes, problems, bad health; §3.2) and its audit events |
 
 **[DECIDED]** (owner, 2026-10-21) The target's rail groups its sections as
-Studio groups a project's: the work on the data (Overview, Schema, SQL), the
+Studio groups a project's: the work on the data (Overview, Data, Schema, SQL), the
 changes (Migrations, Compare, Drift), the running database (Connections,
 Locks, Performance, Activity, Findings, Advisors) and the target's settings
 (Backups, Configuration). The tabs above the target's pages are gone; the rail
@@ -355,9 +364,9 @@ else on this page still holds.
   another path scrolls to the top; the section menu width is kept per
   browser; the account menu shows the app version once read. `G` then `T`
   reads "Go to databases".
-- **Fleet and targets.** The overview lists up to ten targets that need
-  attention (worst health first, "at least" when the list is cut) and links
-  its findings to `/findings`. The targets list filters by product and
+- **Fleet and targets.** The overview shows up to six databases as
+  cards, the one that needs a person most first, and says so when the list is
+  cut; its findings lead to `/findings`. The targets list filters by product and
   project on the server, copies a path or a target id, and remembers view and
   sort per browser (the address wins).
 - **Settings and infrastructure.** `/settings/projects` lists projects
@@ -382,19 +391,48 @@ else on this page still holds.
   placeholders; ExponetDB never holds application passwords.
 - **Schema.** Object lists by kind without a filter (an optional name filter,
   "N of total", a partial snapshot named), policies grouped by table; a
-  read-only row browser for tables, views and materialized views
+  read-only row browser for tables and materialized views (not for plain
+  views: the server refuses to read them, [`sql-execution-security.md` §2.1](../03-database-model/sql-execution-security.md))
   ([OD-42](../00-product/open-decisions.md#od-42-how-the-read-only-table-browser-reads-rows)):
   one `SELECT` per press through `POST /targets/{id}/queries` (admitted,
   masked, capped and audited by the server), identifiers from the schema read
   always quoted, filter values as bind parameters, operators from a fixed
   list, keyset paging on the primary key where it compares exactly, gated on
   `data.read` and the data-read setting, a refusal shown as a refusal; deep
-  links (`q`, `schema`, the object, tab, sort, filters) with names never in
-  the path; copy name and link; key tokens and a foreign-key jump; "Query
+  links (`q`, `schema`, the object, tab, sort) with names never in
+  the path; **[DECIDED]** (2026-12-23) a filter is never in the address,
+  because its value is often a value of a row and an address stays in the
+  browser's history and in copied links: filters live in the page only, an
+  older link loses its `filter` on opening, and "Open in SQL editor" hands
+  its text (with the filter values as literals) over in memory, where it becomes a tab like any other; copy name and link; key tokens and a foreign-key jump; "Query
   this table", "Open definition in SQL editor" and "Draft a change" (opened,
   never run); a searchable schema selector; the visualizer finds a table with
   its neighbors and downloads an SVG built from the read (no
   `foreignObject`, remote font, script or style) or copies Markdown.
+- **Data.** **[DECIDED]** (2026-12-23) The rows of a table have a page of
+  their own beside Schema, because looking at rows is a task and not a detail
+  of a structure. It is the row browser of the schema pages with the same
+  statement, gate, limits and audit event (`data.read`); there is no second
+  read path. Choosing a table in the list is a press and reads its first page;
+  a link, a reload and the back button are none and read nothing. "Filter by
+  this value" makes a filter of the active cell (not of a masked, cut, JSON,
+  array or binary one; NULL becomes "is null"). A running read can be
+  canceled on the database; a cancel that is pressed before the read has
+  reached the server is held until it has, and a read that a new filter or sort replaces is
+  canceled by itself, as is one that is left behind for another table or page.
+  A person with `audit.read` gets a link to the reads of
+  this database in the audit. A schema change shows in the list after at most
+  30 seconds (the reuse of a schema read).
+- **What a read costs.** **[DECIDED]** (2026-12-23) "What does this read
+  cost?" on the row browser sends the same statement with the same values to
+  `/explain` (a plain `EXPLAIN`, never `ANALYZE`, so no row is read; an audited
+  `data.read` like the others) and says the plan in words: how each table is
+  read, whether the rows are sorted, about how many match, and whether the read
+  is light, noticeable (total cost from 1,000) or heavy (from 100,000). It is
+  called an estimate and never a time. When the read is not light, walks
+  through the table and no index starts with a filtered column, it names that
+  column. The Explain result of the SQL page opens with the same words
+  (`apps/web/src/features/sql/plan-words.ts`).
 - **Migrations and changes.** "Plan on <environment>" plans bundles that are
   already in the bundle store by their ids on another environment (the
   promotion of a migration verified on staging), after showing each bundle's
@@ -424,16 +462,46 @@ else on this page still holds.
 
 **[PLANNED]** (the owner's UI/UX order of 2026-10-26, [ADR-0035](../01-architecture/adr/0035-studio-information-architecture.md), proposed; built for the review before Wave 11, [`PRE-WAVE-11-REVIEW.md`](../14-roadmap/PRE-WAVE-11-REVIEW.md))
 
-- **Overview** (`/`): the key numbers (databases, critical findings,
-  operations that need a person, plans awaiting approval, running operations)
-  are cards that are links, all of them, to the list filtered the same way; a
-  part the server did not count is a plain card with its reason. Below,
-  worst first: the open findings split by severity from the fleet counts
-  (nothing is listed to aggregate) with the newest critical ones as row
-  links, the targets with the worst health as row links, the operations that
-  stopped (`GET /operations?state=needs_attention&limit=5`), fleet health as a
-  proportional bar with a link per state, the Control Plane, and backups as a
-  small "not observed yet" slot. Where the counts came from is said once.
+- **Overview** (`/`): **[DECIDED]** the page answers one question first, "is
+  everything all right?", in one sentence, and lists beside it the five areas
+  the sentence rests on: databases, backups, changes, findings and ExponetDB
+  itself (`features/fleet/verdict.ts`). Each area says what was measured, in
+  words, with a link to the list filtered the same way.
+  - "Everything is all right." is said only when all five were read now and all
+    are good. An area that could not be read, that the person may not see, that
+    is more than a minute old or was counted only in part is "not known": it never counts as good, and the
+    sentence then says that not everything could be checked. The server leaves
+    out changes a person may not read without saying so; whoever cannot read
+    every kind of change for the whole installation is told so and never sees
+    "all right".
+  - A problem is said as soon as it is known, even while other areas still load:
+    a database that does not answer or is unhealthy, a cluster without
+    protection, a stopped change, a critical finding, and a part of ExponetDB that is down or cannot do its work
+    (no worker, a missing key, an audit log that failed its check, refused
+    migrations).
+  - "Worth a look" is what is open or did not work: a warning, a plan that
+    waits for approval, a change that failed or did not pass its check in the last
+    48 hours, one that waited to start or was checked for over half an hour, a backup no restore has proven, a degraded part, and a
+    suspended database (the system suspends one by itself when its identity does
+    not match). A running change and an info finding are not.
+  - A service account somebody left behind is "worth a look" too: it, or a key
+    of a person who left, goes on working and nobody decided about it.
+  - The server counts the changes (`GET /fleet`,
+    [`health.md` §10](../10-observability/health.md#10-fleet-overview-and-findings-across-targets)):
+    one that a recovery closed is not counted, nor are the regular backup list
+    reads of the system, whose results show through the backups. A finished change
+    keeps its state for good, so after 48 hours it is no longer named here.
+    Findings are those of databases; what concerns a whole cluster shows through
+    its protection.
+  - Two settings are needed for "all right": the size of ExponetDB's own volume
+    (`EXPONETDB_CONTROL_STORE_VOLUME_BYTES`) and a second place for the audit log.
+  - While no database is connected the first steps take the place of the answer;
+    areas with a problem or something worth a look are listed below them.
+  - Below it, unless the counts say there is none: the changes that stopped
+    (`GET /operations?state=needs_attention&limit=5`) and the newest critical
+    findings. Then the databases as cards, worst health first, production
+    before the rest; the newest changes in plain words; and the Control Plane's
+    parts, with those it could not observe.
 - **Projects** (`/projects`): cards or a table, search over name and path,
   product filter, pages of 24 cards or 50 rows, everything in the address;
   three bounded reads (projects, products, targets), none per project.
@@ -571,7 +639,8 @@ else on this page still holds.
   State kept in browser storage beyond the page is also keyed by the signed-in
   person: the SQL tabs live under `exdb.sql.tabs.<identityId>.<targetId>`, and
   sign-out or an ended session removes every `exdb.sql.tabs.*` key, so unsent
-  SQL text never waits for the next person on the same browser.
+  SQL text never waits for the next person on the same browser. A sign-out the
+  server did not confirm removes the keys of its own person only.
 - Route metadata declares requirements (`requires: ['target.reachable']`,
   `requires: ['capability:backup.list']`); the shell renders a named state
   (unreachable, suspended, node offline, not supported on this version) instead
@@ -638,6 +707,87 @@ yet"; a permission the person lacks; target unreachable or "cannot tell"; node
 offline, absent or "cannot tell". Target, health and environments are read
 every 30 seconds; the target outlet is keyed by the target id.
 
+### 3.1 Search over everything
+
+**[OBSERVED]** (`apps/web/src/features/search/`) `Mod+K`, or the search field in
+the header, searches the installation and not only the commands. Results stand
+above the commands in the same list, so arrow keys and Enter work alike.
+
+| Found | By | From | Needs |
+|---|---|---|---|
+| databases, projects | product, project, environment | 2 characters | `targets.read` |
+| servers, clusters | name | 2 characters | `nodes.read` for the installation |
+| people, service accounts | name, address | 2 characters | `access.read` for the installation |
+| open findings (the newest 200) | summary, object, code, database | 2 characters | `diagnostics.read` |
+| tables and every other object with a page | name, or `schema.name` | a word of 3 characters | `schema.read` on the database |
+| an operation, plan, server, cluster, node or client | its pasted id | the whole id | nothing is read; the page answers |
+
+- Every word must occur. The exact name comes first, then names that begin with
+  it. For tables, the last word is the name (in `public.orders`, what follows the
+  dot); each other word may also be in the schema's name, or be the product, the
+  project or the environment of the database (`staging orders`, `archive
+  orders`). Databases named so are read first. Where several words find no table,
+  the search says which one it took for the name.
+- Nothing is read before a person types. Tables are read through `GET
+  /targets/{target}/schema/objects` once the typing rests for a quarter of a
+  second, in at most eight databases that are not suspended: those named in the
+  search first, then the one the person is on, then the ones opened lately. Each
+  is asked for the first three letters of the name, and the page picks
+  from that answer: going on typing asks nothing new, except where an answer was
+  cut (more than 200 names), which is asked again with the whole word. An answer
+  serves for a minute. The server reads the snapshot of the last 30 seconds,
+  else it takes a new one.
+- **The search says what it did not look at**: what still loads, what failed
+  (with "Try again"), what was read only in part (a list longer than one answer,
+  a schema that could not be read in full), how many databases were left out or
+  are suspended, and that a word is too short. "Nothing matches your search."
+  appears only when every part answered in full; a person who may not read
+  everything sees "Nothing matches in what you may read."; otherwise it says
+  "Nothing found so far." Schemas outside the managed scope of a database are
+  not part of its snapshot and are never found.
+- Names come from databases and people: they are shown as text with hidden
+  characters marked, and travel to a page only as an encoded query value or a
+  validated id.
+- Commands match by whole words or parts of them; letters scattered over a name
+  no longer match. An entry a person sees selected stays selected when more
+  results arrive.
+
+### 3.2 The history of a database
+
+**[OBSERVED]** `/t/…/activity` answers "what happened to this database" with one
+list, newest first, grouped by UTC day. It is put together in the browser from
+three reads that exist for other pages, so it adds no endpoint:
+
+| Entry | Read | Listed at |
+|---|---|---|
+| a change: its kind in words, the first migration's name, who asked for it, its state, and applied and verified as two statements | `GET /operations?target=` | when it was asked for; the time it ran is added when that was a minute or more later |
+| a problem found, and the same problem ended, accepted, replaced or closed | `GET /findings?target=&state=all` | first seen; resolved |
+| a time of bad health: neighboring history buckets that hold a sample that was not healthy, named by the worst state, with the number of such samples | `GET /targets/{t}/health/history`, the last 14 days | where it ends; one that reaches the time of the read says only since when, because a step of the history is up to an hour long |
+| a pause of 10 minutes or more without a health sample, with its causes; gaps that touch are one stretch that says how many samples it can hold at most | the same | where it ends, or since when, like a time of bad health |
+
+Rules:
+
+- **The list claims only what was read.** Operations and findings come in pages.
+  The list ends at the latest point to which a paged read with older pages goes, says
+  so and names that part; "Show older entries" reads the page that ends it and says
+  what came of it. A stretch of time that reaches past that point, or up to the time
+  of its own read, stays in the list, so an outage that goes on is always shown.
+  Entries that were read but lie before that point are counted. A problem that began before the findings read so far may have ended
+  since; the page says that too.
+- **A read that failed, is not permitted or was cut is named** and the others are
+  shown. An earlier answer whose refresh failed is shown as an earlier read with its
+  age; an older page that failed is told at the button. When every read is refused,
+  the page names the permission.
+- **Limits are said, not hidden,** below an empty list as below a long one: the 14
+  days and the steps health is read in, since when samples are kept, how many shorter
+  pauses are left out, that a problem is shown with its latest text and severity, that
+  work on the whole cluster or its server is listed under Operations and open problems of
+  the whole cluster under Backups, and that changes
+  the person may not see are left out.
+- "Applied and verified" is said only when both are true; every other pair of
+  outcomes is written out (C-28).
+- Migration names and problem texts are untrusted text (C-26).
+
 ## 4. SQL
 
 **[DECIDED]** The SQL section has two modes and no third.
@@ -683,7 +833,8 @@ text (never a result) is kept in this browser's `localStorage` per person and
 target id (`exdb.sql.tabs.<identityId>.<targetId>`; a key of the older
 by-target shape is never read and is removed when seen); sign-out (the account
 menu) and an ended session (the client's `onSessionGone`, `leaveForSignIn` in
-`apps/web/src/lib/session/session.ts`) remove every `exdb.sql.tabs.*` key, and
+`apps/web/src/lib/session/session.ts`) remove every `exdb.sql.tabs.*` key (a
+sign-out the server did not confirm only those of its own person), and
 every storage access tolerates a storage that throws.
 Query mode sends one statement (the selection, if any) to
 `POST /targets/{t}/queries` or `/explain` with a `qry_` id the page chooses;

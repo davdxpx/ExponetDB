@@ -90,6 +90,16 @@ describe('the catalog chunks', () => {
     expect(chunksForPath('/settings/break-glass')).toContain('break-glass')
   })
 
+  it('load the words of the Performance pages with those pages only', () => {
+    const target = '/t/demo/app/staging'
+    for (const path of [`${target}/performance`, `${target}/performance/123`]) {
+      expect(chunksForPath(path), path).toContain('performance')
+    }
+    for (const path of [target, `${target}/backups`, '/t/performance/app/staging', '/backups']) {
+      expect(chunksForPath(path), path).not.toContain('performance')
+    }
+  })
+
   it('choose the same chunks whatever the case of the address (REV-WEB-CATALOG-SPLIT F-1)', () => {
     const mixed = (path: string) =>
       path.replace(/[a-z]/g, (c, i: number) => (i % 2 === 0 ? c.toUpperCase() : c))
@@ -98,10 +108,10 @@ describe('the catalog chunks', () => {
       expect(chunksForPath(mixed(route.samplePath)), route.samplePath).toEqual(expected)
       expect(chunksForPath(route.samplePath.toUpperCase()), route.samplePath).toEqual(expected)
       // The root route derives the path from the matched route id, which is canonical.
-      const routeId = `/${route.id.replace(/\.tsx$/, '').replace(/(^|\/)index$/, '/')}`.replace(
-        /\/+$/,
-        '/',
-      )
+      const routeId = `/${route.id
+        .replace(/\.tsx$/, '')
+        .replaceAll('.', '/')
+        .replace(/(^|\/)index$/, '/')}`.replace(/\/+$/, '/')
       expect(
         chunksForPath(catalogPathOf(['__root__', routeId], mixed(route.samplePath))),
         `${route.id} as ${routeId}`,

@@ -1,12 +1,12 @@
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { render } from '@testing-library/react'
 import { vi } from 'vitest'
 import { AppProviders } from '../../src/app/providers.tsx'
+import { createAppRouter } from '../../src/app/router.ts'
 import { createReauthBridge } from '../../src/features/reauth/reauth.tsx'
 import type { Target, TargetHealth } from '../../src/features/target/queries.ts'
 import { ApiClient, type ResponseOf } from '../../src/lib/api/client.ts'
 import { createQueryClient } from '../../src/lib/query/client.ts'
-import { routeTree } from '../../src/routeTree.gen.ts'
 
 /**
  * A fake server for the target pages and a way to mount the real route tree
@@ -46,6 +46,8 @@ export class World {
   installation: unknown
   /** What `GET /findings` answers with for a request; unset, the path is a 404. */
   globalFindings: ((url: URL) => unknown) | undefined
+  /** Answers of further reads, by the exact path of the request. */
+  readonly answers = new Map<string, (url: URL) => unknown>()
   /** The requests received, as `path?query`. */
   readonly requests: string[] = []
   private nextId = 1
@@ -165,6 +167,8 @@ export function answer(world: World, input: string | URL | Request): Response {
     }
   }
   if (url.pathname === '/api/v1/me') return json(200, me(world))
+  const own = world.answers.get(url.pathname)
+  if (own !== undefined) return json(200, own(url))
   if (url.pathname === '/api/v1/installation' && world.installation !== undefined) {
     return json(200, world.installation)
   }
@@ -214,10 +218,7 @@ export function mountApp(initialPath: string, world: World) {
     cookies: () => '__Host-exdb_csrf=t',
     onSessionGone: vi.fn(),
   })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [initialPath] }),
-  })
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }))
   const queryClient = createQueryClient()
   render(
     <AppProviders

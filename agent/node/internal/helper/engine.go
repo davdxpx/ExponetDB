@@ -18,6 +18,7 @@ import (
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/schema"
 )
 
@@ -442,7 +443,7 @@ func (e *engineRun) pgbrBackup(ctx context.Context) {
 	}
 	var label string
 	e.effect = true
-	code, err := e.exec(ctx, PgBackRest, e.pgbr("--no-expire-auto", "--type="+kind, "--log-level-console=info", "backup"), nil, func(line string) {
+	code, err := e.exec(ctx, PgBackRest, e.pgbr("--no-expire-auto", "--type="+kind, "--log-level-console=info", "backup"), e.pgbrEnv(ctx), func(line string) {
 		if m := newLabelRE.FindStringSubmatch(line); m != nil {
 			label = m[1]
 		}
@@ -774,7 +775,7 @@ func (e *engineRun) logicalBackup(ctx context.Context) {
 	for _, v := range dbs.(canon.Array) {
 		db := string(v.(canon.String))
 		file := dumpDir + "/" + db + ".dump"
-		code, err := e.exec(ctx, bin+"/pg_dump", append(append([]string{"--format=custom"}, conn...), "--file="+file, "--dbname="+db), nil, nil)
+		code, err := e.exec(ctx, bin+"/pg_dump", append(append([]string{"--format=custom"}, conn...), "--file="+file, "--dbname="+db), e.quietEnv(ctx, db), nil)
 		if err != nil || code != 0 {
 			e.note("pg_dump of %s failed (exit %d)", db, code)
 			return
@@ -785,7 +786,7 @@ func (e *engineRun) logicalBackup(ctx context.Context) {
 			return
 		}
 	}
-	code, err := e.exec(ctx, bin+"/pg_dumpall", append(append([]string{"--globals-only", "--no-role-passwords"}, conn...), "--file="+dumpDir+"/globals.sql"), nil, nil)
+	code, err := e.exec(ctx, bin+"/pg_dumpall", append(append([]string{"--globals-only", "--no-role-passwords"}, conn...), "--file="+dumpDir+"/globals.sql"), e.quietEnv(ctx, "postgres"), nil)
 	if err != nil || code != 0 {
 		e.note("pg_dumpall of the globals failed (exit %d)", code)
 		return
@@ -812,6 +813,42 @@ func (e *engineRun) logicalBackup(ctx context.Context) {
 	if snapshotRE.MatchString(snapshot) {
 		e.outcome.Label = &snapshot
 	}
+}
+
+// quietEnv: an engine that connects to a database takes neither a role nor
+// libraries from it, and runs none of its event triggers.
+func (e *engineRun) quietEnv(ctx context.Context, db string) []string {
+	if e.rec.Instance == nil {
+		return []string{"PGOPTIONS=" + pgwire.ProgramSettings}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	options := pgwire.ProgramOptions(ctx, pgwire.Options{SocketDirectory: e.rec.Instance.SocketDirectory, Port: e.rec.Instance.Port,
+		User: e.rec.EngineUser.Name, Database: db}, e.rec.PostgresMajor)
+	return []string{"PGOPTIONS=" + options}
+}
+
+// pgbrEnv is quietEnv for pgBackRest. Whether a role that the host's
+// configuration names (pg1-user) may set event_triggers is not known here.
+func (e *engineRun) pgbrEnv(ctx context.Context) []string {
+	p := e.rec.PgBackRest
+	files := []string{p.Config}
+	if p.Include != "" {
+		more, _ := filepath.Glob(p.Include + "/*.conf")
+		files = append(files, more...)
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, section := range parseINI(data) {
+			if user := section["pg1-user"]; user != "" && user != e.rec.EngineUser.Name {
+				return []string{"PGOPTIONS=" + pgwire.ProgramSettings}
+			}
+		}
+	}
+	return e.quietEnv(ctx, "postgres")
 }
 
 func (e *engineRun) resticCheck(ctx context.Context) {
