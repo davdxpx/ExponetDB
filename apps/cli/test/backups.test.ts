@@ -378,6 +378,33 @@ describe('backup reads', () => {
     expect(table.stdout).toContain('drill_never')
   })
 
+  it('says what is missing after a passed drill and a passed check that do not count', async () => {
+    const shown = async (over: Record<string, unknown>) => {
+      on('GET', `/clusters/${CLS}/backups`, (): Answer => {
+        const [status, body, operation] = catalog([backupEntry(1)], null) as [
+          number,
+          unknown,
+          string,
+        ]
+        const page = body as Record<string, unknown>
+        return [status, { ...page, protection: { ...protection, ...over } }, operation]
+      })
+      return (await cli(['backup', 'list', CLS])).stdout.replace(/\s+/g, ' ')
+    }
+    const text = await shown({
+      reasons: ['checked_not_off_host', 'drill_cadence_missing', 'no_verified_backup'],
+      lastVerifiedBackupAt: null,
+      drill: { state: 'overdue', lastPassedAt: T, cadenceDays: null },
+    })
+    expect(text).toContain('passed, no cadence set')
+    expect(text).toContain('exponetdb backup policy set')
+    expect(text).not.toContain('overdue')
+    expect(text).toContain('checked: none that counts')
+    expect(text).toContain('can be lost with it')
+    expect(text).not.toContain('checked: never')
+    expect(await shown({ lastVerifiedBackupAt: null })).toContain('checked: never')
+  })
+
   it('pages the catalog with a cursor, keeps the facts of the first page and offers the next page', async () => {
     on('GET', `/clusters/${CLS}/backups`, (req) =>
       req.query.get('cursor') === null

@@ -242,6 +242,65 @@ describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {
     expect(p.state).toBe('unproven')
   })
 
+  it('calls no drill late where no policy sets a cadence, and stays unproven', () => {
+    const p = computeProtection(base({ policy: null }))
+    expect(p.reasons).toContain('drill_cadence_missing')
+    expect(p.reasons).not.toContain('drill_overdue')
+    expect([p.state, p.drill.cadenceDays]).toEqual(['unproven', null])
+    // The closed list of states did not grow: a released CLI refuses a value it does not know.
+    expect(p.drill.state).toBe('overdue')
+    const late = computeProtection(base({ drills: [drill({ finishedAtMs: NOW - 40 * DAY })] }))
+    expect(late.reasons).toContain('drill_overdue')
+    expect(late.reasons).not.toContain('drill_cadence_missing')
+  })
+
+  describe('a backup that passed its check and does not count', () => {
+    const checked = (over: Partial<ProtectionInput>) => {
+      const p = computeProtection(base(over))
+      return [
+        p.lastVerifiedBackupAt === null,
+        p.reasons.filter((r) => /^checked_|verified/.test(r)),
+      ]
+    }
+
+    it('is named with why, beside the reason that none counts', () => {
+      const none = (reason: string) => [true, [reason, 'no_verified_backup']]
+      expect(checked({ repositories: [repo({ provider: 'posix' })] })).toEqual(
+        none('checked_not_off_host'),
+      )
+      expect(checked({ backups: [full({ kind: 'logical' })] })).toEqual(
+        none('checked_logical_only'),
+      )
+      expect(checked({ backups: [full({ divergence: 'missing_in_engine' })] })).toEqual(
+        none('checked_not_listed'),
+      )
+      expect(checked({ repositories: [repo({ reconciliationOutcome: 'failed' })] })).toEqual(
+        none('checked_catalog_stale'),
+      )
+      // The newest physical one speaks; a newer logical one does not hide what it lacks.
+      expect(
+        checked({
+          repositories: [repo({ provider: 'posix' })],
+          backups: [
+            full(),
+            full({ divergence: 'missing_in_engine', finishedAtMs: NOW - 2 * DAY }),
+            full({ kind: 'logical', finishedAtMs: NOW - MIN }),
+          ],
+        }),
+      ).toEqual(none('checked_not_off_host'))
+    })
+
+    it('is not named when its check did not pass, it is retired, or another one counts', () => {
+      const never = [true, ['no_verified_backup']]
+      expect(checked({ backups: [full({ verification: 'pending' })] })).toEqual(never)
+      expect(checked({ backups: [full({ verification: 'failed' })] })).toEqual(never)
+      expect(checked({ repositories: [repo({ state: 'retired' })] })).toEqual(never)
+      expect(
+        checked({ backups: [full(), full({ kind: 'logical', finishedAtMs: NOW - MIN })] }),
+      ).toEqual([false, []])
+    })
+  })
+
   it('names the engine advisory and an unconfirmed offline key copy', () => {
     const p = computeProtection(
       base({
