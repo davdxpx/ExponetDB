@@ -49,6 +49,10 @@ export function latestSettings(rule: PolicyRule): Setting[] {
   )
 }
 
+/** Whether a stored setting changes nothing: that of one target, for a rule not decided per target. */
+export const withoutEffect = (rule: PolicyRule, setting: Setting): boolean =>
+  rule.takesTargetSettings === false && setting.scopeKind === 'target'
+
 /** The parameters in effect at the installation: defaults, then the latest installation revision. */
 export function installationParams(rule: PolicyRule): Readonly<Record<string, Json>> {
   const installation = latestSettings(rule).find((setting) => setting.scopeKind === 'installation')

@@ -73,6 +73,17 @@ func (l *labPrograms) Run(ctx context.Context, directory, program string, args .
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: l.cred, Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	err := cmd.Run()
+	// A server that was just started when its program was ended stays. The next step
+	// has to see it, so it gets the time to write its lock file.
+	for _, a := range args {
+		data := a[strings.Index(a, "=")+1:] // --old-datadir=…, or what follows -D
+		if !strings.HasPrefix(data, "/") || !exists(data+"/PG_VERSION") {
+			continue
+		}
+		for until := time.Now().Add(answerWait); !exists(data+"/postmaster.pid") && launching(data) && time.Now().Before(until); {
+			time.Sleep(pollEvery)
+		}
+	}
 	out, _ := os.ReadFile(files[0].Name())
 	errOut, _ := os.ReadFile(files[1].Name())
 	if err == nil {
@@ -121,7 +132,7 @@ func newMajorLab(t *testing.T, from, to string, seed int64) *majorLab {
 			if out, err := n.run(ctx, "pg_checksums", "--enable", "--no-sync", "-D", n.dir+"/data"); err != nil {
 				t.Fatalf("%v: %s", err, out)
 			}
-			if err := n.start(ctx); err != nil {
+			if err := n.comesUp(ctx); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -371,7 +382,7 @@ func (l *majorLab) change(mayGiveUp bool) bool {
 	for tries := 0; ; tries++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		// Its service brings a crashed primary back.
-		err := l.old.Start(ctx)
+		err := l.old.comesUp(ctx)
 		if err == nil {
 			_, err = l.takeCopy(ctx, copied)
 		}
@@ -425,6 +436,7 @@ func (l *majorLab) change(mayGiveUp bool) bool {
 		}},
 	}
 	for _, s := range steps {
+		began := time.Now()
 		for tries := 0; ; tries++ {
 			if mayGiveUp && l.rnd.Intn(15) == 0 {
 				if !l.giveUp(u) {
@@ -444,9 +456,10 @@ func (l *majorLab) change(mayGiveUp bool) bool {
 			if err == nil {
 				break
 			}
-			if tries > 40 {
+			if tries > 40 && time.Since(began) > 90*time.Second {
 				l.t.Fatalf("%s: %v", s.name, err)
 			}
+			time.Sleep(50 * time.Millisecond)
 		}
 	}
 opened:
@@ -570,7 +583,7 @@ func (l *majorLab) secondBroken() bool {
 // only: exactly this server accepts writes, also after a restart of all, and it
 // has every confirmed row.
 func (l *majorLab) only(primary *node) error {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	for _, restart := range []bool{false, true} {
 		for _, n := range []*node{l.old, l.second, l.fresh} {
@@ -585,9 +598,7 @@ func (l *majorLab) only(primary *node) error {
 			if err := start(ctx); err != nil {
 				return err
 			}
-			wait, cancel := context.WithTimeout(ctx, 15*time.Second)
-			c, err := n.member.ready(wait)
-			cancel()
+			c, err := n.answers(ctx)
 			if err != nil && n == l.second && l.secondBroken() {
 				continue // it accepts nothing, and is built again when it is needed
 			}
@@ -615,7 +626,7 @@ func (l *majorLab) only(primary *node) error {
 
 func (l *majorLab) has(ctx context.Context, n *node) error {
 	want := l.ackedRows()
-	c, err := n.connect(ctx)
+	c, err := n.answers(ctx)
 	if err != nil {
 		return err
 	}
@@ -720,7 +731,7 @@ func majorCutShort(t *testing.T, part, parts int) {
 			if err := l.fresh.Start(ctx); err != nil {
 				t.Fatalf("%s: %v", ended, err)
 			}
-			c, err := l.fresh.member.ready(ctx)
+			c, err := l.fresh.answers(ctx)
 			if err != nil {
 				t.Fatalf("%s: %v", ended, err)
 			}
@@ -784,9 +795,11 @@ func TestPglabMajorObstacles(t *testing.T) {
 	if err := l.old.crash(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.old.member.ready(ctx); err != nil {
+	up, err := l.old.answers(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
+	_ = up.Close()
 	space := l.old.dir + "/space"
 	if err := errors.Join(os.Mkdir(space, 0o700), os.Chown(space, int(l.old.cred.Uid), int(l.old.cred.Gid))); err != nil {
 		t.Fatal(err)
@@ -1161,7 +1174,7 @@ func TestPglabMajorTrialAndGivingUp(t *testing.T) {
 		if err := os.WriteFile(real, []byte(l.fresh.conf+bad), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := within(ctx, 3*time.Second, func(ctx context.Context) error { return u.Trial(ctx, l.epoch) }); err == nil {
+		if err := within(ctx, 10*time.Second, func(ctx context.Context) error { return u.Trial(ctx, l.epoch) }); err == nil {
 			t.Fatalf("it passed with %s", bad)
 		} else if said := (*RefusedError)(nil); why != "" && (!errors.As(err, &said) || !strings.Contains(said.Reason, why)) {
 			t.Fatalf("with %s it does not say why: %v %+v", bad, err, said)

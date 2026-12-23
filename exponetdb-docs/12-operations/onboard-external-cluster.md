@@ -6,6 +6,9 @@
 | For | an operator who brings an existing PostgreSQL 16, 17 or 18 cluster under ExponetDB without the node agent |
 | Rules | [credentials-and-roles.md §8](../03-database-model/credentials-and-roles.md#8-external-clusters-no-node-agent), [registry.md §2.2](../02-control-plane/registry.md#22-external-cluster-no-agent) |
 
+Never used ExponetDB before? [Getting started](../getting-started.md) does the same
+steps once with a throw-away server.
+
 The cluster stays the operator's: ExponetDB manages no role desired state,
 `pg_hba`, TLS or configuration on it, and it never holds a superuser
 credential. What ExponetDB needs is five login roles it can verify over TLS,
@@ -318,13 +321,8 @@ Before you plan it:
   `nonprod` (an undeclared one included) also needs a second person's
   approval (`registry.cluster-adopt-agent-approval`).
 
-[PLANNED] No CLI command yet; plan it over REST and apply the plan with the
-CLI:
-
 ```bash
-curl -sS -X POST "$EXPONETDB_URL/api/v1/clusters/cls_…/agent-adoption" \
-  -H "Authorization: Bearer $EXPONETDB_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"acknowledgeOneWay": true, "nodeId": "nod_…"}'   # 201: the plan (pln_…)
+exponetdb cluster adopt-agent cls_… --one-way --node nod_…   # the plan (pln_…); --node only when needed
 exponetdb plan show pln_…     # before/after: mode and server, the node, the local instance
 exponetdb plan apply pln_…    # re-authentication; an approval unless declared nonprod
 exponetdb cluster show cls_…  # mode agent

@@ -1537,7 +1537,7 @@
                   "type": "string"
                 },
                 "targetOverrides": {
-                  "description": "Targets with their own setting of this rule (may require more or fewer).",
+                  "description": "Targets with their own setting of this rule (may require more or fewer); 0 for a rule that takes none.",
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
@@ -10923,6 +10923,12 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "failed_recently": {
+                "description": "Operations that ended `failed` in the last 48 hours and were not closed by a recovery. One made more than 30 days before is not counted.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
               "lowerBound": {
                 "description": "true when the count is a lower bound: something was capped or could not be read. The real number is at least the one shown.",
                 "type": "boolean"
@@ -10946,6 +10952,12 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "needs_reconciliation": {
+                "description": "Operations whose outcome is not known yet. Like the three counts below, without the backup list reads the system starts by itself.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
               "observedAt": {
                 "description": "When the counts were read from the Control Store.",
                 "format": "date-time",
@@ -10953,6 +10965,12 @@
                 "type": "string"
               },
               "running": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "slow": {
+                "description": "Operations that have been queued, or verifying, for more than 30 minutes without a break.",
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
@@ -10970,6 +10988,12 @@
                   "agent_reported",
                   "inferred"
                 ]
+              },
+              "verification_failed_recently": {
+                "description": "Operations that ended `verification_failed` in the last 48 hours and were not closed by a recovery. One made more than 30 days before is not counted.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "required": [
@@ -10977,6 +11001,10 @@
               "running",
               "needs_attention",
               "awaiting_approval",
+              "needs_reconciliation",
+              "slow",
+              "failed_recently",
+              "verification_failed_recently",
               "source",
               "observedAt",
               "lowerBound",
@@ -22394,6 +22422,10 @@
               "warn"
             ],
             "type": "string"
+          },
+          "takesTargetSettings": {
+            "description": "Whether a setting of one target can change what this rule decides. When false, a plan for such a setting is refused and an existing one has no effect.",
+            "type": "boolean"
           },
           "version": {
             "maximum": 9007199254740991,
@@ -41861,6 +41893,17 @@
               "enum": [
                 "self",
                 "any"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "routine",
+            "required": false,
+            "schema": {
+              "enum": [
+                "exclude"
               ],
               "type": "string"
             }
