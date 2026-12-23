@@ -3185,6 +3185,7 @@ export type PolicyRule = {
     readonly scopeKind: "installation" | "product" | "project" | "environment" | "target"
   }>
   readonly severity: "deny" | "require" | "warn"
+  readonly takesTargetSettings?: boolean
   readonly version: number
 }
 
