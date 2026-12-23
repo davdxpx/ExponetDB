@@ -52,7 +52,6 @@ export function SearchMenu(): ReactNode {
   const complete =
     result.loading.length + result.failed.length + result.cut.length === 0 &&
     result.skipped + result.suspended === 0 &&
-    !result.more &&
     !result.short
   return (
     <>
@@ -66,7 +65,8 @@ export function SearchMenu(): ReactNode {
         statusText={({ searching, count }) => {
           if (count > 0) {
             if (!searching) return ''
-            return t(complete ? 'search.count' : 'search.count.unsure', { count })
+            if (!complete) return t('search.count.unsure', { count })
+            return t(result.more ? 'search.count.more' : 'search.count', { count })
           }
           if (!complete) return t('search.none.unsure')
           return t(result.limited ? 'search.none.limited' : 'search.none')

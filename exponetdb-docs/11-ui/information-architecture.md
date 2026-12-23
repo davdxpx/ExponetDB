@@ -675,20 +675,22 @@ above the commands in the same list, so arrow keys and Enter work alike.
 | Found | By | From | Needs |
 |---|---|---|---|
 | databases, projects | product, project, environment | 2 characters | `targets.read` |
-| servers, clusters | name | 2 characters | `nodes.read` |
-| people, service accounts | name, address | 2 characters | `access.read` |
+| servers, clusters | name | 2 characters | `nodes.read` for the installation |
+| people, service accounts | name, address | 2 characters | `access.read` for the installation |
 | open findings (the newest 200) | summary, object, code, database | 2 characters | `diagnostics.read` |
 | tables and every other object with a page | name, or `schema.name` | a word of 3 characters | `schema.read` on the database |
 | an operation, plan, server, cluster, node or client | its pasted id | the whole id | nothing is read; the page answers |
 
 - Every word must occur. The exact name comes first, then names that begin with
-  it. For tables, a word may also be the product, the project or the environment
-  of the database (`staging orders`); such databases are read first.
+  it. For tables, the last word is the name (in `public.orders`, what follows the
+  dot); each other word may also be in the schema's name, or be the product, the
+  project or the environment of the database (`staging orders`, `archive
+  orders`). Databases named so are read first.
 - Nothing is read before a person types. Tables are read through `GET
   /targets/{target}/schema/objects` once the typing rests for a quarter of a
   second, in at most eight databases that are not suspended: those named in the
   search first, then the one the person is on, then the ones opened lately. Each
-  is asked for the first three letters of the longest word, and the page picks
+  is asked for the first three letters of the name, and the page picks
   from that answer: going on typing asks nothing new, except where an answer was
   cut (more than 200 names), which is asked again with the whole word. An answer
   serves for a minute. The server reads the snapshot of the last 30 seconds,

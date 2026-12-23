@@ -107,13 +107,11 @@ export interface SearchedDatabase {
 
 export interface SchemaPlan {
   /**
-   * The words for objects, or `undefined` when none is long enough to ask a server for. `main`
-   * must be in the name; each of `others` in the name, or be the product, the project or the
-   * environment of the database.
+   * The words for objects, or `undefined` when none is long enough to ask a server for. `name` is
+   * what the server looks for in names. Each of `all` must be in `schema.name`, or be the
+   * product, the project or the environment of the database.
    */
-  readonly words: { readonly main: string; readonly others: readonly string[] } | undefined
-  /** Only objects of schemas whose name begins so (`public.orders`). */
-  readonly schema: string | undefined
+  readonly words: { readonly name: string; readonly all: readonly string[] } | undefined
   readonly databases: readonly SearchedDatabase[]
   /** Databases left out because one search reads only so many. */
   readonly skipped: number
@@ -128,7 +126,9 @@ const slugsOf = (route: TargetRoute): readonly string[] => [
 ]
 
 /**
- * Which databases to look into for tables, and for which words. A database that is named in the
+ * Which databases to look into for tables, and for which words. The last word that is no place and
+ * long enough is the name ("staging orders", "archive orders"); in `public.orders` it is what
+ * follows the dot. A database that is named in the
  * search ("staging orders") comes first, then the one a person is on, then the ones they opened
  * lately.
  */
@@ -143,25 +143,22 @@ export function schemaPlan(
       ? []
       : [{ id: target.id, route, suspended: target.state === 'suspended' }]
   })
-  const dot = term.lastIndexOf('.')
-  const words = wordsOf(dot > 0 ? term.slice(dot + 1) : term)
+  const words = wordsOf(term)
   const isPlace = (word: string) => known.some(({ route }) => slugsOf(route).includes(word))
   const names = words.filter((word) => !isPlace(word))
-  const longest = (list: readonly string[]) =>
-    [...list].sort((a, b) => b.length - a.length)[0] ?? ''
-  const main = longest(names.length > 0 ? names : words)
-  const others = words.filter((word) => word !== main)
+  const name = (names.length > 0 ? names : words)
+    .map((word) => word.slice(word.lastIndexOf('.') + 1))
+    .findLast((word) => word.length >= SCHEMA_MIN)
   const order = (route: TargetRoute): number => {
     const recent = first.indexOf(route.path)
-    const named = others.filter((word) => slugsOf(route).includes(word)).length
+    const named = words.filter((word) => slugsOf(route).includes(word)).length
     return (recent === -1 ? first.length : recent) - named * (first.length + 1)
   }
   const open = known
     .filter((database) => !database.suspended)
     .sort((a, b) => order(a.route) - order(b.route))
   return {
-    words: main.length < SCHEMA_MIN ? undefined : { main, others },
-    schema: dot > 0 ? term.slice(0, dot).toLowerCase() : undefined,
+    words: name === undefined ? undefined : { name, all: words },
     databases: open.slice(0, SCHEMA_DATABASES_MAX).map(({ id, route }) => ({ id, route })),
     skipped: Math.max(0, open.length - SCHEMA_DATABASES_MAX),
     suspended: known.length - open.length,
@@ -196,17 +193,16 @@ export interface ObjectHit {
 export function objectHits(
   route: TargetRoute,
   objects: readonly SchemaObjectRef[],
-  plan: Pick<SchemaPlan, 'words' | 'schema'>,
+  words: SchemaPlan['words'],
 ): readonly ObjectHit[] {
-  const { words, schema } = plan
   if (words === undefined) return []
   const slugs = slugsOf(route)
   return objects.flatMap((object) => {
-    if (schema !== undefined && !object.schema.toLowerCase().startsWith(schema)) return []
     const name = object.name.toLowerCase()
-    const inName = words.others.filter((word) => name.includes(word))
-    if (!name.includes(words.main)) return []
-    if (!words.others.every((word) => inName.includes(word) || slugs.includes(word))) return []
+    const full = `${object.schema.toLowerCase()}.${name}`
+    if (!name.includes(words.name)) return []
+    if (!words.all.every((word) => full.includes(word) || slugs.includes(word))) return []
+    const inName = words.all.filter((word) => name.includes(word)).length
     const href = objectHref(route, { kind: object.kind, key: object.key })
     if (href === undefined) return []
     const order = KIND_ORDER.indexOf(object.kind)
@@ -217,7 +213,7 @@ export function objectHits(
         object,
         route,
         href,
-        score: (scoreOf(words.main, object.name) ?? 0) + inName.length + kind / 100,
+        score: (scoreOf(words.name, object.name) ?? 0) + inName + kind / 100,
       },
     ]
   })

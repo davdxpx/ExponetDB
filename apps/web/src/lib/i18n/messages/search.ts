@@ -52,6 +52,8 @@ export const searchMessages = {
   'search.none': 'Nothing matches your search.',
   'search.none.unsure': 'Nothing found so far.',
   'search.none.limited': 'Nothing matches in what you may read.',
+  'search.count.more':
+    '{count, plural, one {# match} other {# matches}} shown, and more exist. Type more to narrow them down.',
   'search.count.unsure':
     '{count, plural, one {# match} other {# matches}} so far. Not everything was searched, see below the list.',
   'search.count': '{count, plural, one {# match} other {# matches}} for your search.',

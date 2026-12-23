@@ -279,6 +279,26 @@ describe('what a search asks a database', () => {
     expect(schemaReads(world)).toHaveLength(2)
   })
 
+  it('asks a database that failed only once while the typing goes on', async () => {
+    const world = fleet()
+    world.failures.set(PRODUCTION, { status: 503, code: 'TARGET_UNREACHABLE' })
+    const { user, dialog } = await open(world, 'ord')
+    await within(dialog).findByRole('alert')
+    for (const letter of 'ers') {
+      await user.type(within(dialog).getByRole('combobox'), letter)
+      expect(within(dialog).getByRole('alert')).toBeInTheDocument()
+      await new Promise((resolve) => setTimeout(resolve, 350))
+    }
+    expect(schemaReads(world).filter((r) => r.includes('production'))).toHaveLength(1)
+  })
+
+  it('says more exist, not that something was not searched, when only the list is shortened', async () => {
+    const world = fleet()
+    world.answers.set(STAGING, () => objects(Array.from({ length: 20 }, (_, i) => `invoices_${i}`)))
+    const { dialog } = await open(world, 'invoices')
+    expect(await within(dialog).findByText(/8 matches shown, and more exist/)).toBeInTheDocument()
+  })
+
   it('asks again with the whole word when the first answer was cut', async () => {
     const world = fleet()
     world.answers.set(STAGING, (url) =>

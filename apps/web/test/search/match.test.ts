@@ -75,8 +75,7 @@ describe('where tables are looked for', () => {
     expect(paths(plan)[0]).toBe('crm/app/staging')
     expect(paths(plan)).toHaveLength(4)
     expect(plan).toMatchObject({
-      words: { main: 'orders', others: [] },
-      schema: undefined,
+      words: { name: 'orders', all: ['orders'] },
       skipped: 0,
       suspended: 1,
     })
@@ -86,21 +85,20 @@ describe('where tables are looked for', () => {
     const plan = schemaPlan('Staging shop orders', targets, ['crm/app/staging'])
     expect(paths(plan)[0]).toBe('shop/app/staging')
     expect(paths(plan)).toHaveLength(4)
-    expect(plan.words).toEqual({ main: 'orders', others: ['staging', 'shop'] })
+    expect(plan.words).toEqual({ name: 'orders', all: ['staging', 'shop', 'orders'] })
   })
 
   it('takes a place as a name when nothing else is typed', () => {
     expect(schemaPlan('shop staging', targets, []).words).toEqual({
-      main: 'staging',
-      others: ['shop'],
+      name: 'staging',
+      all: ['shop', 'staging'],
     })
   })
 
-  it('reads `schema.name` as a schema and a name', () => {
-    expect(schemaPlan('Public.orders', targets, [])).toMatchObject({
-      words: { main: 'orders' },
-      schema: 'public',
-    })
+  it('takes the last word that is long enough as the name, after the dot of `schema.name`', () => {
+    for (const term of ['Public.orders', 'staging public.orders', 'archive orders', 'orders x']) {
+      expect(schemaPlan(term, targets, []).words?.name, term).toBe('orders')
+    }
   })
 
   it('has nothing to ask for when no word is long enough', () => {
@@ -123,7 +121,7 @@ describe('the objects of a database', () => {
     ({ kind, schema, name, signature: null, parent: null, key: [schema, name] }) as SchemaObjectRef
   const hits = (term: string, objects: readonly SchemaObjectRef[]) =>
     rank(
-      objectHits(route, objects, schemaPlan(term, [target('shop/app/staging')], [])),
+      objectHits(route, objects, schemaPlan(term, [target('shop/app/staging')], []).words),
       (hit) => hit.score,
       9,
     ).shown.map((hit) => `${hit.object.schema}.${hit.object.name}`)
@@ -152,13 +150,29 @@ describe('the objects of a database', () => {
     expect(hits('production items', objects)).toEqual([])
   })
 
-  it('keeps only the schema that was typed, and leaves out what has no page', () => {
+  it('finds a schema beside the name in every order a person types, and a name with a dot', () => {
+    const objects = [
+      object('table', 'public', 'orders'),
+      object('table', 'archive', 'orders'),
+      object('table', 'public', 'v1.orders'),
+    ]
+    for (const term of [
+      'archive.orders',
+      'staging archive.orders',
+      'archive.orders staging',
+      'archive orders',
+    ]) {
+      expect(hits(term, objects), term).toEqual(['archive.orders'])
+    }
+    expect(hits('v1.orders', objects)).toEqual(['public.v1.orders'])
+  })
+
+  it('leaves out what has no page', () => {
     const objects = [
       object('table', 'public', 'orders'),
       object('table', 'archive', 'orders'),
       object('cast', 'public', 'orders'),
     ]
-    expect(hits('pub.orders', objects)).toEqual(['public.orders'])
     expect(hits('orders', objects)).toHaveLength(2)
   })
 
@@ -166,7 +180,7 @@ describe('the objects of a database', () => {
     const [hit] = objectHits(
       route,
       [object('table', 'public', '../../orders?y#z')],
-      schemaPlan('orders', [], []),
+      schemaPlan('orders', [], []).words,
     )
     const url = new URL(hit?.href ?? '', 'http://localhost')
     expect(url.pathname).toBe('/t/shop/app/staging/schema/tables')

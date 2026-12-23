@@ -6,6 +6,7 @@ import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import type { Me } from '../../lib/session/guard.tsx'
 import { heldPermissions, holdsAt } from '../../lib/session/holds-at.ts'
+import { ACCESS_PAGE_LIMIT } from '../access/keys.ts'
 import { identitiesQuery } from '../access/people-keys.ts'
 import { useSettled } from '../fleet/settled.ts'
 import { clustersQuery, serversQuery } from '../infrastructure/keys.ts'
@@ -146,13 +147,14 @@ interface Part {
 export function useSearch(typed: string, me: Me, first: readonly string[]): SearchResult {
   const { client } = useApi()
   const term = normalTerm(typed)
-  const rested = useRested(term) === term
+  const restedTerm = useRested(term)
   const id = idLink(term)
   // An id leads to one page: nothing else is asked for.
   const lists = id === undefined && term.length >= LIST_MIN
   const held = useMemo(() => heldPermissions(me), [me])
-  const mayInfra = held.has('nodes.read')
-  const mayPeople = held.has('access.read')
+  // Servers, clusters and people belong to the installation: a narrower binding does not read them.
+  const mayInfra = holdsAt(me, 'nodes.read', {})
+  const mayPeople = holdsAt(me, 'access.read', {})
   const mayFindings = held.has('diagnostics.read')
 
   const targets = useQuery({ ...targetListQuery(client), ...once, enabled: lists })
@@ -179,16 +181,23 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
     [known, me],
   )
   const plan = useMemo(() => schemaPlan(term, readable, first), [term, readable, first])
-  const main = lists ? plan.words?.main : undefined
+  const main = lists ? plan.words?.name : undefined
   const searched = main === undefined ? [] : plan.databases
-  const start = (main ?? '').slice(0, SCHEMA_MIN)
+  const start = startOf(main)
+  // Asked once the typing rested on a word that begins so, and not again while it goes on.
+  const restedStart = useMemo(
+    () => startOf(schemaPlan(restedTerm, readable, first).words?.name),
+    [restedTerm, readable, first],
+  )
   const starts = useQueries({
-    queries: searched.map(({ route }) => objectsQuery(client, route.path, start, rested)),
+    queries: searched.map(({ route }) =>
+      objectsQuery(client, route.path, start, start === restedStart),
+    ),
   })
   const cutAt = (index: number): boolean => main !== start && hasNext(starts[index]?.data)
   const wholes = useQueries({
     queries: searched.map(({ route }, index) =>
-      objectsQuery(client, route.path, main ?? '', rested && cutAt(index)),
+      objectsQuery(client, route.path, main ?? '', term === restedTerm && cutAt(index)),
     ),
   })
   const objectReads = searched.map(({ route }, index) => ({
@@ -219,7 +228,8 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
       what: t('search.what.people'),
       may: mayPeople,
       read: useSettled(people),
-      cut: hasNext(people.data),
+      // This list ends without a cursor, also when it was cut at the most one read asks for.
+      cut: (people.data?.items.length ?? 0) >= ACCESS_PAGE_LIMIT || hasNext(people.data),
     },
     {
       what: t('search.what.findings'),
@@ -251,7 +261,9 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
       SHOWN.projects,
     ),
     objects: rank(
-      objectReads.flatMap(({ route, read }) => objectHits(route, read?.data?.items ?? [], plan)),
+      objectReads.flatMap(({ route, read }) =>
+        objectHits(route, read?.data?.items ?? [], plan.words),
+      ),
       (hit) => hit.score,
       SHOWN.objects,
     ),
@@ -282,7 +294,12 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
     ),
   }
   const groups = Object.values(ranked)
-  const limited = !mayInfra || !mayPeople || !mayFindings || readable.length < known.length
+  const limited =
+    !mayInfra ||
+    !mayPeople ||
+    !holdsAt(me, 'diagnostics.read', {}) ||
+    !holdsAt(me, 'targets.read', {}) ||
+    readable.length < known.length
   return {
     searching: lists || id !== undefined,
     id,
@@ -309,6 +326,12 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
     },
   }
 }
+
+/** The first letters of a word, whole characters. */
+const startOf = (word: string | undefined): string =>
+  Array.from(word ?? '')
+    .slice(0, SCHEMA_MIN)
+    .join('')
 
 const hasNext = (page: { readonly nextCursor: string | null } | undefined): boolean =>
   page !== undefined && page.nextCursor !== null
