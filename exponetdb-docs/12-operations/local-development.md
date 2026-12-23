@@ -90,8 +90,16 @@ bun run test:integration                         # every *.int.test.ts against t
 
 | Container | Image (pinned by digest, as in CI) | Variables |
 |---|---|---|
-| `exdb-control` | `postgres:17.11` on `127.0.0.1:55432` | `EXDB_TEST_PG_URL`: a superuser URL of the disposable server; the suites create the five Control Store roles with the production bootstrap SQL and one fresh database per suite; migrations of parallel suites take turns under an advisory lock, because the roles' connection limits are cluster-wide (production values) |
-| `exdb-s3` | `versity/versitygw:v1.8.0` on `127.0.0.1:57070` (S3-compatible, Apache-2.0) | `EXDB_TEST_S3_ENDPOINT`, `EXDB_TEST_S3_ACCESS_KEY`, `EXDB_TEST_S3_SECRET_KEY`: the audit checkpoint export contract |
+| `exdb-control` | `postgres:17.11` on `127.0.0.1:15432` | `EXDB_TEST_PG_URL`: a superuser URL of the disposable server; the suites create the five Control Store roles with the production bootstrap SQL and one fresh database per suite; migrations of parallel suites take turns under an advisory lock, because the roles' connection limits are cluster-wide (production values) |
+| `exdb-s3` | `versity/versitygw:v1.8.0` on `127.0.0.1:17070` (S3-compatible, Apache-2.0) | `EXDB_TEST_S3_ENDPOINT`, `EXDB_TEST_S3_ACCESS_KEY`, `EXDB_TEST_S3_SECRET_KEY`: the audit checkpoint export contract |
+
+The ports lie below 32768 because Linux lends the ports above it to outgoing
+connections, which can hold one of ours at the wrong moment. Containers made
+before 2026-12-23 listen on 55432 and 57070 and keep working: the script prints
+the port each container really has, so evaluate its output again instead of
+writing the ports down. To move them, remove the two containers
+(`docker rm -f exdb-control exdb-s3`; they hold test data only) and run the
+script again; `EXDB_DEV_PG_PORT` and `EXDB_DEV_S3_PORT` choose other ports.
 
 `bun run verify` runs every CI check of the TypeScript, integration and Go
 jobs, the integration suites included. The image job is separate because it
@@ -119,9 +127,9 @@ eval "$(bun run --silent dev:targets)"   # starts the containers, exports EXDB_T
 
 | Container | Image (pinned by digest, as in CI) | What it is |
 |---|---|---|
-| `exdb-target-pg16`, `-pg17`, `-pg18` | `pgvector/pgvector:pg16/17/18` (16.15, 17.11, 18.6 with pgvector 0.8 and `pg_trgm`) on `127.0.0.1:55516`, `55517`, `55518` | TLS only: `hostssl … scram-sha-256` and `hostnossl … reject`; the server certificate names `pg.exdb.test` and `localhost`; `max_connections = 200`, `max_prepared_transactions = 5` (a server started before 2026-12-23 lacks it: remove the container and run the script again) |
-| `exdb-target-plain` | `pgvector/pgvector:pg17` on `127.0.0.1:55599` | without TLS: the plaintext-refusal tests |
-| `exdb-target-rotation` | `pgvector/pgvector:pg17` on `127.0.0.1:55527` | TLS only, as above; the one server on which a test gives ExponetDB's login roles other passwords |
+| `exdb-target-pg16`, `-pg17`, `-pg18` | `pgvector/pgvector:pg16/17/18` (16.15, 17.11, 18.6 with pgvector 0.8 and `pg_trgm`) on `127.0.0.1:25516`, `25517`, `25518` | TLS only: `hostssl … scram-sha-256` and `hostnossl … reject`; the server certificate names `pg.exdb.test` and `localhost`; `max_connections = 200`, `max_prepared_transactions = 5` (a server started before 2026-12-24 lacks it: remove the container and run the script again) |
+| `exdb-target-plain` | `pgvector/pgvector:pg17` on `127.0.0.1:25599` | without TLS: the plaintext-refusal tests |
+| `exdb-target-rotation` | `pgvector/pgvector:pg17` on `127.0.0.1:25527` | TLS only, as above; the one server on which a test gives ExponetDB's login roles other passwords |
 
 `EXDB_TEST_TARGETS` names `targets.json` in the output directory
 (`.exdb-dev-targets/`, git-ignored, mode 0600): the servers, the CA, an
@@ -207,7 +215,7 @@ dedicated TLS files. On a disposable machine with the packages installed
 (PGDG for 17 and 18), as root:
 
 ```sh
-eval "$(sudo tooling/dev/node-clusters.sh)"   # clusters `exdbnode` on 55416-55418, exports EXDB_NODE_CLUSTERS
+eval "$(sudo tooling/dev/node-clusters.sh)"   # clusters `exdbnode` on 15416-15418, exports EXDB_NODE_CLUSTERS
 cd agent/node && sudo -E env "PATH=$PATH" go test -race -tags pgit ./internal/pgwire ./internal/capabilities ./internal/helper
 ```
 

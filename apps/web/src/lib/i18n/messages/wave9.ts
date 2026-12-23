@@ -95,9 +95,15 @@ export const wave9Messages = {
   'wave9.protection.objective.none': 'No objective set.',
   'wave9.protection.rto': 'Recovery time',
   'wave9.protection.rto.unknown': 'Not measured: no counted drill passed',
-  'wave9.protection.rto.fromDrill': 'From the drill that passed',
+  'wave9.protection.rto.fromDrill':
+    'The restore alone, not a whole outage, in the drill that passed',
   'wave9.protection.pitr': 'Point-in-time window',
-  'wave9.protection.pitr.none': 'No continuous window',
+  'wave9.protection.pitr.noneCounts': 'None that counts as protection',
+  'wave9.protection.pitr.restorable':
+    'Restorable all the same, by repository, as last listed. Only a complete, recent list of a copy away from the database server counts.',
+  'wave9.protection.pitr.byRepository': 'What a recovery can reach, by repository, as last listed.',
+  'wave9.protection.pitr.none':
+    'None proven: a checked backup, unbroken WAL after it or the time of the newest WAL is missing. Refreshing the list records that time.',
   'wave9.protection.lastVerified': 'Last physical backup checked',
   'wave9.protection.lastVerified.none': 'None checked',
   'wave9.protection.lastVerified.noneCounts': 'None that counts',
@@ -213,7 +219,9 @@ export const wave9Messages = {
     'The end of the archive. The time is that of the last WAL copy the node reported: the data can be older, and the repository can hold later WAL.',
   'wave9.preview.bound.atLeast':
     'The end of the backup. How far the archive leads beyond it is not measured.',
-  'wave9.preview.missing': 'Missing since then',
+  'wave9.preview.missing': 'Written since then',
+  'wave9.preview.missing.note':
+    'Not in the copy. This is not the size of the damage: the running database still has it, except what was changed or deleted there.',
   'wave9.preview.missing.at': '{value}, and growing',
   'wave9.preview.missing.lastKnown': '{value} since the last known copy, and growing',
   'wave9.preview.missing.atMost': 'At most {value}, and growing',
@@ -270,6 +278,22 @@ export const wave9Messages = {
     'The preview stored in this plan cannot be read. Make a new plan to see it.',
   'wave9.preview.untouched':
     'The running database is not touched. The span is lost only if the copy is used in its place.',
+  'wave9.preview.notActivated':
+    'Recoveries are not activated on this installation, so a person cannot apply one here yet. An administrator activates them with EXPONETDB_RESTORE_EXECUTION=all. If it cannot wait, a person uses the offline script of the repository, which needs no activation: exponetdb restore runbook <cluster> --repository <id> --out recover.sh. Run it with RESTORE_TYPE=time and RESTORE_TARGET set to a time just before the damage; without them it goes to the end and brings the damage along. It leaves a running server in a new directory and prints how to connect to it.',
+  'wave9.copy.title': 'After the recovery: bring lost rows back',
+  'wave9.copy.step.1':
+    'Restore to a time just before the damage: the latest point holds the damage too. A recovery leaves a stopped copy on the node. Leave the running database as it is: what was written since then exists only there.',
+  'wave9.copy.step.2':
+    'A person starts the copy on its server with the commands of the runbook RB-08, section 3.1 step 6 (exponetdb-docs/12-operations/backup-runbooks.md). Without their settings, jobs and subscriptions stored in the copy can reach the systems of the running database.',
+  'wave9.copy.step.3':
+    'Take out only the tables that lost rows, with named columns. Think of tables that were emptied along with them (TRUNCATE ... CASCADE).',
+  'wave9.copy.step.4':
+    'Bring the rows into the running database in one transaction (RB-08, section 3.1.1): load them into a temporary table, lock the real one, insert only rows whose key is not there, keep their numbers, then move the sequence behind the highest number. Look at the rows before you commit: rows deleted on purpose since then come back too.',
+  'wave9.copy.step.5':
+    'If counting began again, new rows can have the numbers of lost ones. Those lost rows are not inserted: list them, and a person decides about each.',
+  'wave9.copy.step.6':
+    'ExponetDB has no operation for these steps yet, and none that brings back one database alone (planned, ADR-0046). Switching to the whole copy takes every database of the cluster back, so do it only when single tables are not enough.',
+  'wave9.copy.step.7': 'Discard the copy when nobody needs it any more.',
   'wave9.discard': 'Discard',
   'wave9.discard.title': 'Discard this scratch restore',
   'wave9.discard.body':

@@ -554,6 +554,15 @@ describe('the plan view shows the change of a node plan (TC-001)', () => {
     expect(
       shown(
         plan(
+          'postgres.extensions.apply',
+          { change: { database: 'staging', steps: [] } },
+          { database: 'staging', installedBefore: [], eventTriggersNotRun: ['ddl_log'] },
+        ),
+      ),
+    ).toMatch(/Event triggers that do not run:\s+ddl_log/)
+    expect(
+      shown(
+        plan(
           'postgres.tls.rotate',
           { change: { dnsNames: ['pg.exdb.test'], ipAddresses: ['10.8.1.1'], validityDays: 30 } },
           { certificateBefore: { notAfter: '2026-11-30T00:00:00Z' } },

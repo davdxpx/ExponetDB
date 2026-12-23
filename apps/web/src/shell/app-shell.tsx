@@ -37,6 +37,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { ProfileAvatar } from '../features/account/avatar.tsx'
 import { displayNameOf, type ProfileMe } from '../features/account/profile-model.ts'
 import { BreakGlassBanner } from '../features/break-glass/banner.tsx'
+import { SearchMenu } from '../features/search/search-menu.tsx'
 import { installationQuery } from '../features/settings/keys.ts'
 import { targetOfPathname } from '../features/target/params.ts'
 import { forgetRecentTargets, pruneRecentTargets } from '../features/target/recent-storage.ts'
@@ -107,7 +108,9 @@ export function AppShell({ children }: { readonly children: ReactNode }): ReactN
       <CommandProvider>
         <ShellCommands />
         <ShellFrame>{children}</ShellFrame>
-        <CommandMenu />
+        <CommandMenu>
+          <SearchMenu />
+        </CommandMenu>
       </CommandProvider>
     </ShortcutProvider>
   )
@@ -371,13 +374,20 @@ function AccountMenu(): ReactNode {
   const signOut = (): void => {
     void client
       .ceremony('/auth/logout')
-      .catch(() => undefined)
-      .finally(() => {
+      .then(
+        () => undefined,
+        // Not known to be signed out: only this person's own things are removed.
+        () => me.identity.id,
+      )
+      .then((only) => {
+        // Somebody else is signed in now: the page is being left already, and what this browser
+        // keeps for them stays.
+        if (client.ended) return
         // Signed out, or the session had already ended: nothing of it stays in memory,
         // and no SQL tab text of it stays in this browser.
         queryClient.clear()
-        forgetSqlTabs()
-        forgetRecentTargets()
+        forgetSqlTabs(only)
+        forgetRecentTargets(only)
         window.location.assign('/login')
       })
   }

@@ -66,6 +66,33 @@ describe('the offline restore runbook (C-35, ADR-0038 §6)', () => {
     )
   })
 
+  it('brings its own session settings before it connects to a restored cluster', () => {
+    const logical = generateRunbook({
+      ...r2,
+      engine: 'restic',
+      stanza: null,
+      repoIndex: null,
+      cipher: 'restic',
+    }).script
+    for (const script of [generateRunbook(r2).script, logical]) {
+      const set = script.indexOf('PGOPTIONS="-c search_path=pg_catalog -c role=none')
+      expect(set).toBeGreaterThan(0)
+      expect(script.indexOf('export PGOPTIONS')).toBeGreaterThan(set)
+      expect(script.indexOf('"$PG_BIN/psql" -')).toBeGreaterThan(set)
+      // Named once, when everything is loaded, and before the last words.
+      expect(script.match(/^warn_event_triggers$/gm)).toHaveLength(1)
+      const warned = script.indexOf('\nwarn_event_triggers\n')
+      expect(warned).toBeGreaterThan(script.lastIndexOf('/pg_restore"'))
+      expect(warned).toBeLessThan(script.lastIndexOf('cat <<NEXT'))
+      // Every command it prints for a person carries them too.
+      const printed = script.slice(script.lastIndexOf('cat <<NEXT')).split('\n')
+      for (const line of printed.filter((l) => /\$PG_BIN\/(psql|pg_amcheck)/.test(l))) {
+        expect(line).toMatch(/PGOPTIONS="\$(CHANGING|PGOPTIONS)/)
+      }
+    }
+    expect(logical).toContain('Use a host and a user that hold nothing else')
+  })
+
   it('is valid POSIX shell for every engine and provider', () => {
     for (const repo of [
       r2,

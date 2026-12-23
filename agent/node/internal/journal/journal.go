@@ -103,7 +103,10 @@ type job struct {
 	settled string
 	first   time.Time
 	at      time.Time
-	records []canon.Object
+	// capability and argsHash are those the job was accepted with. steps are
+	// kept until the job is settled: a restart reports them, nothing else.
+	capability, argsHash string
+	steps                []StepRecord
 }
 
 // position is where a job stands: its last lifecycle kind ("" before the
@@ -237,16 +240,22 @@ func (st *job) apply(kind string, r canon.Object, at time.Time) {
 		st.digest, st.outcome = member(r, "digest"), member(r, "outcome")
 	case KindDelivered, KindParked:
 		st.settled = kind
+	case KindAccepted:
+		st.state = kind
+		st.capability, st.argsHash = member(r, "capability"), member(r, "argsHash")
 	case KindStep:
 		v, _ := r.Get("index")
 		n, _ := v.(canon.Number)
 		st.lastStep = int(n)
 		st.state = kind
+		st.steps = append(st.steps, StepRecord{Index: st.lastStep, Name: member(r, "name"), State: member(r, "state"), At: member(r, "at")})
 	default:
 		st.state = kind
 	}
 	st.at = at
-	st.records = append(st.records, r)
+	if len(allowed[st.position()]) == 0 {
+		st.steps = nil
+	}
 }
 
 // Init creates the agent's empty replay files (the journal and the nonce
@@ -318,7 +327,30 @@ func (j *Journal) replay(r canon.Object) error {
 }
 
 // Err reports a broken journal (journal_corrupt).
-func (j *Journal) Err() error { return j.chain.err() }
+func (j *Journal) Err() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.chain.err()
+}
+
+// Reopen takes the journal back into use after a failed write (a full disk,
+// for example), as a restart would: what it knows afterwards is what the file
+// holds. Nothing happens to a journal that is not broken. ErrCorrupt: the
+// file is damaged or lost; any other error: the disk still refuses.
+func (j *Journal) Reopen() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.chain.err() == nil {
+		return nil
+	}
+	fresh := &Journal{jobs: map[string]*job{}, now: j.now}
+	c, err := j.chain.reopen(fresh.replay)
+	if err != nil {
+		return err
+	}
+	j.chain, j.jobs = c, fresh.jobs
+	return nil
+}
 
 // Known reports whether the journal has any record of the job (job_replayed).
 func (j *Journal) Known(jobID string) bool {
@@ -447,13 +479,8 @@ func (p Position) Terminal() bool {
 }
 
 func (j *Journal) positionLocked(id string, st *job) Position {
-	p := Position{JobID: id, State: st.state, Digest: st.digest, Outcome: st.outcome, Settled: st.settled}
-	for _, r := range st.records {
-		if member(r, "kind") == KindAccepted {
-			p.Capability = member(r, "capability")
-		}
-	}
-	return p
+	return Position{JobID: id, State: st.state, Digest: st.digest, Outcome: st.outcome, Settled: st.settled,
+		Capability: st.capability}
 }
 
 // Position returns where a job stands; false for a job the journal does not
@@ -493,7 +520,7 @@ type StepRecord struct {
 	At          string
 }
 
-// Steps returns the steps journaled for a job, in order.
+// Steps returns the steps journaled for a job that is not settled, in order.
 func (j *Journal) Steps(jobID string) []StepRecord {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -501,20 +528,7 @@ func (j *Journal) Steps(jobID string) []StepRecord {
 	if st == nil {
 		return nil
 	}
-	var out []StepRecord
-	for _, r := range st.records {
-		if member(r, "kind") != KindStep {
-			continue
-		}
-		index := 0
-		if v, ok := r.Get("index"); ok {
-			if n, ok := v.(canon.Number); ok {
-				index = int(n)
-			}
-		}
-		out = append(out, StepRecord{Index: index, Name: member(r, "name"), State: member(r, "state"), At: member(r, "at")})
-	}
-	return out
+	return append([]StepRecord(nil), st.steps...)
 }
 
 // ArgsHash returns the argsHash the job was accepted with ("" if the journal
@@ -523,11 +537,7 @@ func (j *Journal) ArgsHash(jobID string) string {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if st := j.jobs[jobID]; st != nil {
-		for _, r := range st.records {
-			if member(r, "kind") == KindAccepted {
-				return member(r, "argsHash")
-			}
-		}
+		return st.argsHash
 	}
 	return ""
 }
@@ -622,48 +632,26 @@ func (j *Journal) Compact(retention func(capability string) time.Duration, highe
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	now := j.now()
-	ids := make([]string, 0, len(j.jobs))
-	for id := range j.jobs {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	type indexed struct {
-		seq    float64
-		record canon.Object
-	}
-	var ordered []indexed
-	for _, id := range ids {
-		st := j.jobs[id]
-		if len(allowed[st.position()]) == 0 &&
-			st.at.Before(Cutoff(now, highestIssuedAt, retention(j.positionLocked(id, st).Capability))) {
-			continue
-		}
-		for _, r := range st.records {
-			v, _ := r.Get("seq")
-			n, _ := v.(canon.Number)
-			ordered = append(ordered, indexed{seq: float64(n), record: r})
+	drop := map[string]bool{}
+	for id, st := range j.jobs {
+		if len(allowed[st.position()]) == 0 && st.at.Before(Cutoff(now, highestIssuedAt, retention(st.capability))) {
+			drop[id] = true
 		}
 	}
-	sort.Slice(ordered, func(a, b int) bool { return ordered[a].seq < ordered[b].seq })
-	keep := make([]canon.Object, 0, len(ordered))
-	for _, o := range ordered {
-		keep = append(keep, o.record)
+	if len(drop) == 0 && j.chain.full() {
+		return ErrFull // without writing the whole file for nothing
 	}
-	if err := j.chain.rewrite(keep, j.now().UTC().Format(time.RFC3339Nano)); err != nil {
+	keep := func(r canon.Object) bool { return !drop[member(r, "jobId")] }
+	if err := j.chain.rewrite(keep, now.UTC().Format(time.RFC3339Nano)); err != nil {
 		return err
 	}
-	// Replay the rewritten file so every job holds its re-chained records.
-	path := j.chain.path
-	if err := j.chain.close(); err != nil {
-		j.chain = &chain{path: path, broken: fmt.Errorf("%w: close after compaction: %v", ErrCorrupt, err)}
-		return j.chain.broken
-	}
+	// Replay the rewritten file: it is used only if it reads back whole.
 	fresh := &Journal{jobs: map[string]*job{}, now: j.now}
-	c, err := openChain(path, fresh.replay, existing)
+	c, err := openChain(j.chain.path, fresh.replay, existing)
 	if err != nil {
-		j.chain = &chain{path: path, broken: fmt.Errorf("%w: reopen after compaction: %v", ErrCorrupt, err)}
-		return j.chain.broken
+		return j.chain.failedReadBack(err)
 	}
+	_ = j.chain.close()
 	j.chain, j.jobs = c, fresh.jobs
 	return nil
 }

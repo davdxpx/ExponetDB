@@ -40,6 +40,7 @@ export const LEDGER_RECONCILE_RETRY_SECONDS = 30
 export const LEDGER_SETTLED_KINDS: readonly string[] = [
   'migration.apply',
   'migration.resume',
+  'migration.give_up',
   'migration.baseline',
 ]
 export const LEASE_RENEW_MS = 10_000

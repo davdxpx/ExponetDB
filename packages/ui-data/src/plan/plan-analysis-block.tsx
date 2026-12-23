@@ -17,7 +17,7 @@ import {
 } from '@exponetdb/ui-patterns'
 import { type ReactNode, useId } from 'react'
 
-import { knownNumber, knownText } from './format.ts'
+import { formatBytes, formatDuration, knownNumber, knownText } from './format.ts'
 import { PlanBlock } from './plan-frame.tsx'
 import {
   type FactItem,
@@ -74,6 +74,29 @@ export interface RewriteEstimateView {
   readonly bytes: number | null
 }
 
+/** What one statement does with the rows that are there (`MigrationAnalysis.rowWork.items[]`). */
+export interface RowWorkView {
+  /** 1-based statement number in its migration. */
+  readonly statement: number
+  /** Untrusted: the relation's name. */
+  readonly relation: string
+  /** `read`, `index`, `rewrite`, `possible_rewrite`, `change`. */
+  readonly work: string
+  readonly bytes: number | null
+  readonly rows: number | null
+  /** Estimated space beside the table until COMMIT; `null` when nothing tells it. */
+  readonly extraBytes: number | null
+  /** `everything`, `writes`, `changed_rows`, `nothing`. */
+  readonly blocks: string
+}
+
+/** The measured run on the evidence target (`MigrationAnalysis.evidenceRun`). */
+export interface EvidenceRunView {
+  readonly appliedAt: string
+  readonly durationMs: number
+  readonly bytes: number | null
+}
+
 /** Rollback of one migration (`MigrationAnalysis.rollback`). */
 export type RollbackView =
   | { readonly available: true; readonly declaredSafety: string | null }
@@ -101,6 +124,9 @@ export interface MigrationAnalysisView {
   /** Untrusted: the objects the migration drops (`destructive`). */
   readonly drops: readonly string[] | null
   readonly rewrites: readonly RewriteEstimateView[] | null
+  /** Undefined on plans made before: the rewrites are shown instead. */
+  readonly rowWork?: { readonly items: readonly RowWorkView[]; readonly more: number }
+  readonly evidenceRun?: EvidenceRunView
   readonly rollback: RollbackView | null
   /** The apply checksum (`sha256:c1:…`) the plan binds. */
   readonly checksum: string | null
@@ -390,6 +416,88 @@ function RewritesValue({
   )
 }
 
+const ROW_WORK: Readonly<Record<string, string>> = {
+  read: 'reads every row of',
+  index: 'builds an index over',
+  rewrite: 'rewrites all of',
+  possible_rewrite: 'may rewrite all of',
+  change: 'changes rows of',
+}
+
+/** What is said where the server knows no space the work needs. */
+const EXTRA_UNKNOWN: Readonly<Record<string, string>> = {
+  read: '; builds the indexes it lacks',
+  index: '; the size of the new index is not known',
+  rewrite: '; the space it needs is not known',
+  possible_rewrite: '; the space it needs is not known',
+}
+
+const WHO_WAITS: Readonly<Record<string, string>> = {
+  everything: 'reads and writes of the table wait meanwhile',
+  writes: 'writes to the table wait meanwhile, reads go on',
+  changed_rows: 'only writes to the same rows wait',
+  nothing: 'reads and writes go on',
+  unknown: 'who waits meanwhile is not known',
+}
+
+const known = (labels: Readonly<Record<string, string>>, value: string) =>
+  Object.hasOwn(labels, value) ? labels[value] : undefined
+
+function RowWorkValue({
+  work,
+}: {
+  readonly work: NonNullable<MigrationAnalysisView['rowWork']>
+}): ReactNode {
+  if (work.items.length === 0) return <span>None that the analysis can tell</span>
+  return (
+    <ul className="flex flex-col gap-2">
+      {keyedBy(work.items, (w) => `${w.statement}:${w.relation}`).map(({ item: w, key }) => {
+        const bytes = knownNumber(w.bytes)
+        const rows = knownNumber(w.rows)
+        const extra = knownNumber(w.extraBytes)
+        const waits = known(WHO_WAITS, w.blocks)
+        return (
+          <li key={key} data-row-work={w.work} className="min-w-0">
+            <span>{`Statement ${w.statement} `}</span>
+            {known(ROW_WORK, w.work) ?? <NotKnown>(work not known) on</NotKnown>}{' '}
+            <UntrustedName name={w.relation} mono label="relation" />
+            <span className="block text-foreground-light">
+              {bytes === undefined
+                ? 'Size not known'
+                : `${formatBytes(bytes)}${rows === undefined ? '' : `, about ${formatCount(rows)} rows`}`}
+              {extra === undefined
+                ? (known(EXTRA_UNKNOWN, w.work) ?? '')
+                : extra === 0
+                  ? ''
+                  : `; needs about ${formatBytes(extra)} more space until COMMIT (estimate)`}
+              {'; '}
+              <span
+                className={w.blocks === 'everything' ? 'font-medium text-warning-600' : undefined}
+              >
+                {waits ?? 'who waits is not known'}
+              </span>
+            </span>
+          </li>
+        )
+      })}
+      {work.more > 0 ? <li className="text-foreground-light">{`and ${work.more} more`}</li> : null}
+    </ul>
+  )
+}
+
+function EvidenceRunValue({ run }: { readonly run: EvidenceRunView }): ReactNode {
+  return (
+    <Words>
+      <span>{formatDuration(run.durationMs)}</span>
+      <span className="text-foreground-light">
+        {run.bytes === null
+          ? '(the size of its tables there is not known)'
+          : `(its tables there: ${formatBytes(run.bytes)} today)`}
+      </span>
+    </Words>
+  )
+}
+
 function RollbackValue({ rollback }: { readonly rollback: RollbackView | null }): ReactNode {
   if (rollback === null) return <NotKnown />
   if (!rollback.available) {
@@ -449,11 +557,26 @@ function MigrationSection({
       value: <EnumValue value={migration.lockSeverity} labels={LOCK_SEVERITY} />,
     },
     { id: 'drops', label: 'Drops', value: <DropsValue drops={migration.drops} /> },
-    {
-      id: 'rewrites',
-      label: 'Table rewrites (estimate)',
-      value: <RewritesValue rewrites={migration.rewrites} />,
-    },
+    migration.rowWork === undefined
+      ? {
+          id: 'rewrites',
+          label: 'Table rewrites (estimate)',
+          value: <RewritesValue rewrites={migration.rewrites} />,
+        }
+      : {
+          id: 'row-work',
+          label: 'Work on existing rows',
+          value: <RowWorkValue work={migration.rowWork} />,
+        },
+    ...(migration.evidenceRun === undefined
+      ? []
+      : [
+          {
+            id: 'evidence-run',
+            label: 'Time on the evidence target (measured)',
+            value: <EvidenceRunValue run={migration.evidenceRun} />,
+          },
+        ]),
     ...(migration.sizes === undefined
       ? []
       : [

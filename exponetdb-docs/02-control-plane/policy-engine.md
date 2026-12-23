@@ -147,6 +147,7 @@ grant could override.
 | `migration.verify-consumer-code` | all tiers; `migration.apply` and `migration.verify` | require approval | `verify.sql` contains declared checks that call a consumer function or read a consumer view ([`../04-migrations/verification.md` §4.2](../04-migrations/verification.md#42-admission-plan-time)); the owner may relax it for nonprod |
 | `migration.verify-supersedes-production` | prod tier, `migration.verify` that names a stuck operation (`content.supersedes`) | require approval + reauth (300 s) | [DECIDED] (verification campaign D0-01, 2026-11-02) closing a stuck production operation by a verification run is a recovery like `migration.resume` |
 | `migration.rollback-production` | prod tier, `migration.rollback` | require approval + reauth (300 s) | an explicit rollback plan runs `down.sql` on production only after a human approval; `lossy`/`unsafe` rollbacks are `critical` and also meet `migration.destructive-backup` ([`../04-migrations/failure-and-recovery.md` §3](../04-migrations/failure-and-recovery.md#3-downsql)) |
+| `migration.give-up-production` | prod tier, `migration.give_up` (2026-12-23) | require approval + reauth (300 s), not overridable | ending a stopped non-transactional migration on production leaves what finished and drops the INVALID index: a person sees both first ([`../04-migrations/failure-and-recovery.md` §2](../04-migrations/failure-and-recovery.md#2-non-transactional-migrations)). No SQL of the bundle runs, so the SQL rules do not apply |
 | `migration.baseline-production` | prod tier, `migration.baseline` | require approval + reauth (300 s) | recording reviewed legacy history as applied on production ([`../04-migrations/legacy-import.md` §2.2](../04-migrations/legacy-import.md#22-wave-6-implementation)) |
 | `migration.ledger-reconcile-production` | prod tier (an unknown tier counts as prod), `ledger.reconcile` (TC-007) | require approval + reauth (300 s), not overridable | adopting a production target's ledger as the truth after a restore or a hand change ([`../04-migrations/ledger.md` §5](../04-migrations/ledger.md#5-mirror-and-reconciliation)) |
 | `migration.import-execution-role` | `migration.import.replay` (Wave 9 Part A) | deny, not overridable | the replay's execution role, read on the scratch target for the migrator at planning, is usable exactly as for an apply (a declared exception, ADR-0034, counts as usable); the replay checks it again under the scratch target's lock ([`../04-migrations/legacy-import.md` §2.2](../04-migrations/legacy-import.md#22-wave-6-implementation)) |
@@ -451,10 +452,21 @@ names the scope `installation` or, since Wave 7, `target` with a
 registered target's id; product, project and environment settings are not
 planned yet. For a target setting, the effective parameters before and
 after include what the target inherits from the installation, so
-`access.policy-safety` judges the change against what applies there. A
-rule may check its parameters beyond their JSON types (`checkParams`):
+`access.policy-safety` judges the change against what applies there.
+**[OBSERVED]** (`packages/policy/src/target-settings.ts`) A setting of one
+target is planned only for a rule that is decided with a target in its subject
+(reading rows, sessions, migrations, drift, a restore, an interrupted
+registration that goes on). Rules about people,
+access, approvals, break-glass, nodes and backup repositories are decided
+without one, so the plan is refused with `VALIDATION_FAILED` and the reason;
+an older setting of that kind stays readable, changes nothing and is marked
+"No effect". Whether a person may approve their own plan is read in one place
+(`selfApprovalParams`) by the approval, the plan's requirements and its
+explanation; a plan an agent made for a person is no self-approval, so the
+explanation says that this person may approve it.
+A rule may check its parameters beyond their JSON types (`checkParams`):
 `data.read` refuses an unknown mode or a malformed column pattern when the
-plan is made. `access.policy-safety` knows the direction of
+plan is made. `approval.self-approval` refuses a cooling period over a day. `access.policy-safety` knows the direction of
 `approval.self-approval` and of `data.read` (`disabled` > `humans_only` >
 `by_tier` and `agents_restricted` > `enabled`, and a change between those two
 counts as loosening, because each is looser on one tier; removing a masked

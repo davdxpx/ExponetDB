@@ -1,6 +1,8 @@
 import * as z from 'zod'
 import type { ActionId } from '../actions.ts'
 import {
+  BackupIdSchema,
+  BackupRepositoryIdSchema,
   ClusterIdSchema,
   CursorSchema,
   GrantIdSchema,
@@ -582,7 +584,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_status',
-    toolVersion: 4,
+    toolVersion: 6,
     title: 'Migration status',
     description:
       'Applied and pending migrations of a target with their verification status, read live from the target ledger; applied and verified are separate.' +
@@ -814,8 +816,7 @@ export const MCP_TOOLS = [
     name: 'locks_list',
     toolVersion: 4,
     title: 'List locks',
-    description:
-      'Who waits for whose lock on a target; ExponetDB lock holders are named.' + UNTRUSTED_NOTE,
+    description: 'Who waits for whose lock; ExponetDB holders named.' + UNTRUSTED_NOTE,
     action: 'lock.list',
     restOperationId: 'getLockGraph',
     annotations: RO_OPEN,
@@ -894,7 +895,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'backups_list',
-    toolVersion: 8,
+    toolVersion: 9,
     title: 'List backups',
     description:
       'Backups of a cluster as its engine lists them, with file check, restore test, WAL coverage, measured RPO and RTO, the last drill and why it is not protected; no location, key or credential.' +
@@ -913,6 +914,62 @@ export const MCP_TOOLS = [
     wave: '9',
     status: 'served',
     rateClass: 'read',
+  },
+  {
+    name: 'restore_plan',
+    toolVersion: 2,
+    title: 'Plan a restore',
+    description:
+      'Plans a recovery of a target into a new, stopped copy and says what it leaves out. Runs nothing: the stored plan is always denied, only a person can plan it again and apply it. Managed targets only. repositoryId: backups_list; nodeId: nodes_list, the node of its cluster. Without backupId or pointInTime: the latest.',
+    action: 'restore.plan',
+    restOperationId: 'planRestore',
+    annotations: RECORDS,
+    // Compact on purpose: the served list is close to its size limit. The whole preview is in the
+    // plan (plan_get).
+    input: z
+      .strictObject({
+        target,
+        repositoryId: BackupRepositoryIdSchema,
+        nodeId: NodeIdSchema,
+        backupId: BackupIdSchema.optional(),
+        pointInTime: z
+          .string()
+          .refine((at) => TimestampSchema.safeParse(at).success, { error: 'RFC 3339 in UTC (Z).' })
+          .optional()
+          .meta({ description: 'RFC 3339, UTC (Z).' }),
+        reason: z.string().min(1).max(1000),
+      })
+      .refine((a) => a.backupId === undefined || a.pointInTime === undefined, {
+        path: ['pointInTime'],
+        error: 'Give backupId or pointInTime, not both.',
+      }),
+    output: z.object({
+      planId: PlanIdSchema,
+      deniedBy: z.array(z.string()).meta({
+        description: 'Other rules than restore.human-only stop a person too.',
+      }),
+      activated: z.boolean(),
+      leavesOut: z
+        .object({
+          backupId: z.string(),
+          reachesAt: z.string(),
+          bound: z.string().meta({
+            description: 'exact; last_known bounds nothing; at_least: the backup end.',
+          }),
+          seconds: z.number().meta({ description: 'From reachesAt to now.' }),
+          recordedSince: z.string(),
+          recordedChanges: z.number().meta({
+            description:
+              'By ExponetDB after recordedSince, not rows; unless exact, the copy may hold some.',
+          }),
+          notKnown: z.array(z.string()),
+        })
+        .nullable(),
+    }),
+    limits: {},
+    wave: '9',
+    status: 'served',
+    rateClass: 'plan',
   },
   {
     name: 'nodes_list',
@@ -1119,10 +1176,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_resume_plan',
-    toolVersion: 6,
+    toolVersion: 7,
     title: 'Plan resuming a migration',
     description:
-      'Plans continuing a non-transactional migration that stopped part-way, optionally cleaning an invalid concurrent index. Creates a plan; changes no database; apply with plan_apply.',
+      'Plans continuing a non-transactional migration that stopped part-way, or giving it up. Creates a plan; changes no database; apply with plan_apply.',
     action: 'migration.resume.plan',
     restOperationId: 'planMigrationResume',
     annotations: RECORDS,
@@ -1131,7 +1188,11 @@ export const MCP_TOOLS = [
       migrationId,
       cleanup: z.boolean().optional().meta({
         description:
-          'true: first remove the INVALID index a failed concurrent build left, then build it again.',
+          'true: first remove the INVALID index a failed concurrent build left, then build it again. false with giveUp: keep it.',
+      }),
+      giveUp: z.boolean().optional().meta({
+        description:
+          'true: end the migration instead; it stays not applied, what finished stays, the INVALID index goes.',
       }),
       idempotencyKey,
     }),
