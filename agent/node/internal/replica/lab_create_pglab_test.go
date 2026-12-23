@@ -443,6 +443,13 @@ func TestPglabPlaceProvesWhichServerAnswers(t *testing.T) {
 	if err := m.startPlaced(ctx, 2, noUpstream("latest")); !errors.Is(err, ErrNotReplaceable) {
 		t.Fatalf("another server was taken for the new one: %v", err)
 	}
+	// It asked the other server, so its own can still be starting. The lab's stop,
+	// unlike a service manager's, does not see it before it wrote its process id.
+	c, err := b.member.start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
 	if err := b.member.Place(ctx, 2, source, p.upstream(a, b)); err != nil {
 		t.Fatal(err)
 	}
