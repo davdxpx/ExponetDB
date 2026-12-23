@@ -151,15 +151,17 @@ const idleBefore = (slice: SliceRun, { idleMs }: PaceState): number =>
 
 /**
  * A slice that could not even begin (the target does not answer, another session holds the schema
- * lock): nothing ran, so it is tried again later, and the time counts towards the limit.
+ * lock): nothing ran, so it is tried again later. The time counts towards the limit, also what the
+ * attempt itself took.
  */
 export function laterSlice(
   slice: SliceRun,
-  reason: 'target_unavailable' | 'schema_locked',
+  reason: 'target_unavailable' | 'target_suspended' | 'schema_locked',
+  tookMs: number,
 ): Extract<PieceResult, { result: 'continue' }> {
   const before = paceFrom(slice.progress['pace'])
   const waitMs = 30_000
-  const pace = { ...before, holds: [reason], idleMs: idleBefore(slice, before) + waitMs }
+  const pace = { ...before, holds: [reason], idleMs: idleBefore(slice, before) + tookMs + waitMs }
   return {
     result: 'continue',
     afterMs: waitMs,
@@ -330,6 +332,13 @@ export async function runPieces(
     return refused('PLAN_STALE', input.resume !== undefined, { pieces: 'event_log' })
   }
 
+  const run: RunOf = {
+    migrationId: item.migrationId,
+    operationId: input.operationId,
+    revision: item.revision,
+    resumes: input.resume?.of,
+  }
+
   // ----- the table, as the plan saw it (its schema is bound by the fingerprint) -----
   const found = await session.readOnly((tx) =>
     pieceTable(tx, form, {
@@ -339,7 +348,6 @@ export async function runPieces(
     }),
   )
   const [key] = found?.primaryKey ?? []
-  const partialNow = before !== null && (before.count > 0 || input.resume !== undefined)
   if (
     found === null ||
     key === undefined ||
@@ -350,7 +358,13 @@ export async function runPieces(
     found.relkind !== 'r' ||
     found.inherited
   ) {
-    return refused('PLAN_STALE', partialNow, { pieces: 'table' })
+    const gate = { pieces: 'table' }
+    if (host.slice === undefined || before === null) {
+      return refused('PLAN_STALE', input.resume !== undefined, gate)
+    }
+    // The start is open in the target: it ends there, or it would block every other migration.
+    const ended = await endRun(session, marker, run, before, 'PLAN_STALE', null)
+    return refused('PLAN_STALE', ended.partial, gate)
   }
   const table: CutTable = {
     schema: found.schema,
@@ -383,12 +397,6 @@ export async function runPieces(
       return fn()
     })
 
-  const run: RunOf = {
-    migrationId: item.migrationId,
-    operationId: input.operationId,
-    revision: item.revision,
-    resumes: input.resume?.of,
-  }
   const begin = (m: Pick<PieceMark, 'end' | 'last' | 'rows' | 'count'>) =>
     session.transaction(async () => {
       await lockMarker(session, marker)
@@ -416,7 +424,9 @@ export async function runPieces(
 
   let rowsAbout: number | null
   if (host.slice === undefined) {
-    if (!(await input.stillHolds())) return refused('OPERATION_CANCELLED', partialNow, null)
+    if (!(await input.stillHolds())) {
+      return refused('OPERATION_CANCELLED', input.resume !== undefined, null)
+    }
     // From here on a person can pause or stop it, also while it waits for others to end.
     await host.note({})
     if (input.resume !== undefined && before !== null) {
@@ -626,7 +636,7 @@ export async function runPieces(
       }
       if ('result' in outcome) return stop('failed', outcome)
       at = outcome.done
-      pace = afterPiece(pace, tookMs, smallest, Date.now())
+      pace = afterPiece(pace, size, tookMs, smallest, Date.now())
       await host.note(progress())
       if (at.last === at.end) break
       if (tookMs > PACE.holdMs) return later(tookMs)
@@ -643,7 +653,11 @@ export async function runPieces(
         refused('MIGRATION_EXECUTION_FAILED', true, { guard: 'exponetdb_ledger' }),
       )
     }
-    return result ?? (await record())
+    if (result !== null) return result
+    const recorded = await record()
+    return recorded.result === 'failed' && recorded.errorCode === 'PLAN_STALE'
+      ? stop('PLAN_STALE', recorded)
+      : recorded
   } finally {
     await (observer as TargetSession | null)?.close().catch(() => undefined)
   }

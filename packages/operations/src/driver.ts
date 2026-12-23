@@ -471,18 +471,22 @@ async function drive(
       ? (kind.executeStep as string)
       : 'execute'
     if (claim.next === 'start') await step(store, id, executeStep, 'step_started')
+    const { admit } = options
+    // STB-11 between two slices too: a newer version of the kind does not go on with an old plan.
+    const outdated: readonly ChangedBinding[] =
+      kind.version === plan.kindVersion
+        ? []
+        : [{ binding: 'kindVersion', actual: String(kind.version) }]
+    const readmit =
+      outdated.length > 0
+        ? () => Promise.resolve(outdated)
+        : admit === undefined
+          ? undefined
+          : (tx: Tx) => admit(tx, plan, operation)
     const reported = await withLease(store, claim, options, (signal) =>
       kind
         .execute({
-          ...context(
-            plan,
-            id,
-            signal,
-            options.workerId,
-            options.admit === undefined
-              ? undefined
-              : (tx) => (options.admit as DispatchAdmission)(tx, plan, operation),
-          ),
+          ...context(plan, id, signal, options.workerId, readmit),
           ...(claim.slice === undefined ? {} : { slice: claim.slice }),
           ...(options.stopping === undefined ? {} : { stopping: options.stopping }),
         })

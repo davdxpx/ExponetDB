@@ -129,10 +129,14 @@ export async function claimNextOperation(
                  WHERE s.n > 0
                    AND s.last > clock_timestamp() - make_interval(secs =>
                          $3::double precision / 1000 * power(2, least(s.n - 1, 10)))))
-        -- An operation that waits for its start goes before the next slice of a long one.
-        ORDER BY (state = 'running' AND EXISTS (
-                    SELECT 1 FROM operations.operation_slices s
-                     WHERE s.operation_id = operations.operation_id AND s.returned_at IS NOT NULL)),
+        -- An operation that waits for its start goes before the next slice of a long one; of those, one
+        -- that is to stop goes first, then the one that had the worker longest ago.
+        ORDER BY (SELECT CASE WHEN s.stop_requested_at IS NULL THEN 2 ELSE 1 END
+                    FROM operations.operation_slices s
+                   WHERE s.operation_id = operations.operation_id AND state = 'running'
+                     AND s.returned_at IS NOT NULL) NULLS FIRST,
+                 (SELECT s.returned_at FROM operations.operation_slices s
+                   WHERE s.operation_id = operations.operation_id AND state = 'running') NULLS FIRST,
                  created_at, operation_id
         LIMIT 1
           FOR UPDATE SKIP LOCKED`,
