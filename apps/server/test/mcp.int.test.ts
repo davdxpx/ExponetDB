@@ -176,6 +176,16 @@ describe('read tools answer what their REST route answers', () => {
     const search = await reader.call('schema_search', { target: t, q: 'accounts' })
     const restSearch = await w.rest(cli, 'GET', `/api/v1/targets/${t}/schema/search?q=accounts`)
     expect(stable(search.structuredContent)).toEqual(stable(restSearch.body))
+    // Without a term it lists the objects of the kinds, page by page.
+    const all = await reader.call('schema_search', { target: t, kinds: ['table'], limit: 1 })
+    const restAll = await w.rest(
+      cli,
+      'GET',
+      `/api/v1/targets/${t}/schema/objects?kinds=table&limit=1`,
+    )
+    expect(restAll.status).toBe(200)
+    expect(all.structuredContent?.['items']).toHaveLength(1)
+    expect(all.structuredContent?.['items']).toEqual((restAll.body as { items: unknown }).items)
   })
 
   it('migrations, operations and plans', async () => {

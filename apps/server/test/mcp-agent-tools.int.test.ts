@@ -256,6 +256,15 @@ describe('agent orientation tools', () => {
     })
     const waiting = await prodAgent.call('plan_apply', { planId: prod.structuredContent?.['id'] })
     expect(waiting.structuredContent?.['state']).toBe('awaiting_approval')
+    // Nothing ran yet: the list names what it will run, so two waiting operations differ.
+    const listed = await prodAgent.call('operation_list', {
+      state: 'awaiting_approval',
+      actor: 'self',
+    })
+    const items = (listed.structuredContent?.['items'] ?? []) as Record<string, unknown>[]
+    expect(items.find((o) => o['id'] === waiting.structuredContent?.['id'])).toMatchObject({
+      migrations: [{ migrationId: id, name: expect.any(String), applyOutcome: 'not_started' }],
+    })
     const after = await prodAgent.call('whoami', {})
     expect(after.structuredContent?.['awaitingApproval']).toBe(Number(before) + 1)
     // The CLI's view of the same use case.
@@ -658,7 +667,7 @@ describe('a unique index on rows with duplicates', () => {
     expect(text).toContain(
       `Migration ${id}: MIGRATION_EXECUTION_FAILED at statement 0 (counted from 0), unique_violation.`,
     )
-    expect(text).toMatch(/Next step: The rows that are there do not allow the change/)
+    expect(text).toMatch(/Next step: Some rows share a value that must be unique/)
     expect(stopped.structuredContent).toMatchObject({
       applyOutcome: 'partially_applied',
       failure: { message: expect.stringMatching(/^It stopped at statement 0 .*unique_violation/) },

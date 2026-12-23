@@ -486,9 +486,12 @@ export async function operationView(
   ) {
     throw new ViewError('operation')
   }
-  const migrations = kind.startsWith('migration.')
+  let migrations = kind.startsWith('migration.')
     ? await migrationProgress(q, id, tier === 'prod')
     : undefined
+  if (migrations?.length === 0 && planId !== null && NAMED_BY_PLAN.has(kind)) {
+    migrations = await plannedMigrations(q, planId)
+  }
   const runs = kind.startsWith('migration.') ? await operationVerifications(q, id) : []
   const progress = await operationProgress(q, id)
   // UXT-5 N6 (REV-AGT R2 P2-1): only the cancel event naming the plan's own actor is the
@@ -824,6 +827,50 @@ function l0Gate(value: unknown) {
     throw new ViewError('operation')
   }
   return { layer: 'L0' as const, checks, failed, first: first.slice(0, GATE_FIRST_MAX) }
+}
+
+/** Kinds whose plan holds the migrations that will run; a baseline or an import holds others. */
+const NAMED_BY_PLAN: ReadonlySet<string> = new Set([
+  'migration.apply',
+  'migration.resume',
+  'migration.rollback',
+])
+
+/**
+ * What an operation that has not started will run, from its plan: without it, two operations that
+ * wait for a person cannot be told apart. The engine writes its own rows once it starts.
+ */
+async function plannedMigrations(
+  q: Queryable,
+  planId: string,
+): Promise<Awaited<ReturnType<typeof migrationProgress>>> {
+  const { rows } = await q.query(
+    'application.operation.planned',
+    `SELECT m->>'migrationId' AS migration_id, m->>'name' AS name
+       FROM operations.plan_bodies p,
+            jsonb_array_elements(
+              CASE WHEN jsonb_typeof(replace(p.body, '\\u0000', '\\ufffd')::jsonb->'content'->'migrations') = 'array'
+                   THEN replace(p.body, '\\u0000', '\\ufffd')::jsonb->'content'->'migrations'
+                   ELSE '[]'::jsonb END) WITH ORDINALITY AS x(m, position)
+      WHERE p.plan_id = $1 ORDER BY position`,
+    [planId],
+  )
+  return rows.flatMap((r) => {
+    const migrationId = r.textOrNull('migration_id')
+    const name = r.textOrNull('name')
+    if (migrationId === null || name === null || !MIGRATION_ID.test(migrationId)) return []
+    return [
+      {
+        migrationId: migrationId as never,
+        name,
+        applyOutcome: 'not_started' as const,
+        verificationOutcome: 'pending' as const,
+        statementIndex: null,
+        sqlstate: null,
+        errorCode: null,
+      },
+    ]
+  })
 }
 
 /** The per-migration progress of a migration operation (Wave 6; the engine's own rows). */

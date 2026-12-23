@@ -638,8 +638,18 @@ describe('advice after an operation that is no migration', () => {
       stoppedAdvice({ statementIndex: 0, condition, failureKind }).remediation
     // The time limit belongs to the migration, not to the server; a missing right is no wrong text.
     // The contract takes 512 characters of a reason: a longer one would fail the whole answer.
+    const conditions = [
+      undefined,
+      'unique_violation',
+      'query_canceled',
+      'insufficient_privilege',
+    ] as const
     for (const failureKind of FAILURE_KINDS)
-      expect(stoppedAdvice({ statementIndex: 0, failureKind }).remediation.length).toBeLessThan(512)
+      for (const condition of conditions)
+        expect(
+          stoppedAdvice({ statementIndex: 0, failureKind, condition }).remediation.length,
+          `${failureKind}/${String(condition)}`,
+        ).toBeLessThanOrEqual(512)
     expect(ENDED_BETWEEN_MIGRATIONS.remediation.length).toBeLessThan(512)
     expect(before('query_canceled', 'environment')).toMatch(/same limit/)
     expect(before('query_canceled', 'transient')).not.toMatch(/same limit/)

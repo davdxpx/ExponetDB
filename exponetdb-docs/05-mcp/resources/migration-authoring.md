@@ -26,7 +26,10 @@ A bundle is a directory `<ULID>_<slug>/` with exactly these files:
 - `verify.sql`: read-only checks that prove the intent (required for
   production projects);
 - `down.sql` (optional): never run automatically; it only enables a
-  rollback plan.
+  rollback plan, and only while the migration is the newest applied one.
+  After that a new bundle takes the change back. The manifest names the
+  file: `rollback:` with `script: down.sql` and `safety: safe`,
+  `lossy` or `unsafe` under it.
 
 The id is a new ULID; order comes from `dependsOn`, never from names.
 Once a bundle is applied anywhere, its executable content never changes:

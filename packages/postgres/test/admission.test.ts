@@ -159,7 +159,7 @@ describe.each(SUPPORTED_MAJORS.map((m) => [m]))(
       if (a.ok) return
       expect(a.reason).toBe('relation_unqualified')
       expect(a.construct).toBe(
-        'pg_stat_activity: write the schema, e.g. pg_catalog.pg_stat_activity or public.pg_stat_activity',
+        'pg_stat_activity: write the schema, e.g. pg_catalog.pg_stat_activity',
       )
       // A qualified name, also one that bears a system view's name, is admitted.
       expect(admitReadSync(major, 'SELECT 1 FROM pg_catalog.pg_stat_activity').ok).toBe(true)

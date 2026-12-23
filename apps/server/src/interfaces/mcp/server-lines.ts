@@ -214,7 +214,7 @@ const EMPTY: Readonly<Record<string, string>> = {
   audit_search:
     'No event matches. Audit holds changes, data reads and high-risk refusals made through ExponetDB; a change made directly in the database is not in it (drift_check finds those of the schema).',
   schema_search:
-    'No object name matches. The search reads names of objects, not column values; schema_inspect without an object shows what the target holds.',
+    'No object name matches. The search reads names of objects, not column values; without q it lists every object of the given kinds.',
 }
 
 function listLines(
@@ -268,6 +268,11 @@ function migrationStatusLines(value: Json): string[] {
   const lines = [
     `Migration status: ${applied.length} applied, ${pending.length} pending${unverified.length === 0 ? '' : `, ${unverified.length} with a failed verification`}.`,
   ]
+  if (pending.length > 1) {
+    lines.push(
+      'Pending ones follow dependsOn. One with execution.transactional: false needs a plan of its own, so this can take several plans, each applied before the next is made. bundles_list shows both.',
+    )
+  }
   if (incomplete.length > 0) {
     lines.push(
       `Migration ${some(incomplete)} started outside a transaction and is not finished: no other migration can be planned here until it is. operation_list for this target shows its operation. Still running: wait. Ended: operation_get says why; correct that cause, then migration_resume_plan.`,
@@ -298,7 +303,7 @@ function locksLines(value: Json): string[] {
       ? 'waits[] names who waits for whom.'
       : `The wait starts at pid ${some(roots.map(String))}: sessions_list shows what it runs and since when, if it is a client of this database.`
   return [
-    `${cut ? 'At least ' : ''}${waits.length} session(s) wait for a lock. ${start} No tool here ends a session of the database: tell your human the pid.`,
+    `${cut ? 'At least ' : ''}${waits.length} session(s) wait for a lock. ${start} No tool here ends a session of the database: tell your human the pid. The owner of that session commits or closes it; otherwise a database administrator ends it (pg_terminate_backend).`,
   ]
 }
 
@@ -325,7 +330,7 @@ function healthLines(value: Json): string[] {
     records(value['conditions']).map((c) => token(c['condition'], /^[a-z][a-z0-9_.-]{0,63}$/)),
   )
   return [
-    `Health ${state}${because === undefined ? '' : ` (${because}: ExponetDB could not observe it, the database may be fine)`}${conditions.length === 0 ? '' : `, conditions: ${some(conditions)}`}. It covers connections, identity, settings and sessions of the last sample, not slow queries (query_stats, sql_explain), waits right now (locks_list) or backups (backups_list with the clusterId of target_get).`,
+    `Health ${state}${because === undefined ? '' : ` (${because}: ExponetDB could not observe it, the database may be fine)`}${conditions.length === 0 ? '' : `, conditions: ${some(conditions)}`}. It covers connections, identity, settings and sessions of the last sample, not slow queries (query_stats, sql_explain), waits right now (locks_list) or backups (backups_list with this target).`,
   ]
 }
 

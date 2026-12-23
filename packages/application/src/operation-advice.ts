@@ -78,6 +78,8 @@ export interface StoppedStatement {
 
 /** Conditions whose way forward is another than the one of their kind. */
 const BEFORE_RESUME_OF: Readonly<Record<string, string>> = {
+  unique_violation:
+    'Some rows share a value that must be unique: a resume fails until they are corrected, and no other migration can be planned here. Find them with GROUP BY over the columns of the index; the application or a person corrects them.',
   query_canceled:
     'It ran longer than the time limit of its migration. A resume has the same limit, so it helps only when the server has less to do then; otherwise report it to your human.',
   insufficient_privilege:

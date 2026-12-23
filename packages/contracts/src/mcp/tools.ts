@@ -427,15 +427,15 @@ export const MCP_TOOLS = [
   },
   {
     name: 'schema_search',
-    toolVersion: 4,
+    toolVersion: 5,
     title: 'Search schema',
-    description: `Finds the objects of a target whose name contains a pattern, optionally of given kinds.${UNTRUSTED_NOTE}`,
+    description: `Finds the objects of a target whose name contains q, optionally of given kinds; without q it lists them all (kinds table: every table).${UNTRUSTED_NOTE}`,
     action: 'schema.search',
     restOperationId: 'searchSchema',
     annotations: RO_OPEN,
     input: z.strictObject({
       target,
-      q: z.string().min(1).max(128),
+      q: z.string().min(1).max(128).optional(),
       kinds: z.array(SchemaObjectKindSchema).max(16).optional(),
       limit: limit(200, 50),
       cursor,

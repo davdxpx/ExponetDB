@@ -198,10 +198,13 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
             : from === 'issue'
               ? schema?.safeParse({ errors: [{ path: '', code: reason, message: 'x' }] })
                   .success === true
-              : schema?.safeParse({ reason }).success === true ||
-                schema?.safeParse({ reason, action: 'plan.apply' }).success === true ||
-                schema?.safeParse({ reason, migrationId: '01JB2Z6G8M4Q7R9T1V3W5X7Y9Z' }).success ===
-                  true
+              : from === 'finding'
+                ? schema?.safeParse({ findings: [{ rule: reason, level: 'error', message: 'x' }] })
+                    .success === true
+                : schema?.safeParse({ reason }).success === true ||
+                  schema?.safeParse({ reason, action: 'plan.apply' }).success === true ||
+                  schema?.safeParse({ reason, migrationId: '01JB2Z6G8M4Q7R9T1V3W5X7Y9Z' })
+                    .success === true
         expect(accepted, `${code}/${reason}`).toBe(true)
       }
     }
@@ -281,6 +284,24 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
     expect(of('no_down_sql')[1]).not.toMatch(/dependent migrations first/)
     expect(of('not_latest')[1]).toMatch(/^Only the newest applied migration/)
     expect(of('dependents_applied')[1]).toMatch(/depend on it are applied/)
+    // The way forward is a new bundle, which an agent writes itself.
+    expect(of('not_latest')[0]).toBe('fix_input')
+    expect(of('dependents_applied')[0]).toBe('fix_input')
+  })
+
+  it('names the manifest lines a file needs, and a plan that only holds too many bundles', () => {
+    const text = (code: 'MIGRATION_BUNDLE_INVALID' | 'MIGRATION_LINT_BLOCKED', details: object) => {
+      const built = buildToolError(code, { requestId, details: details as never })
+      return built.ok ? built.value.remediation : undefined
+    }
+    expect(
+      text('MIGRATION_BUNDLE_INVALID', { reason: 'rollback_file_mismatch', file: 'down.sql' }),
+    ).toMatch(/script: down\.sql.*safety/)
+    const finding = (rule: string) => ({ findings: [{ rule, level: 'error', message: 'x' }] })
+    expect(text('MIGRATION_LINT_BLOCKED', finding('nontransactional_not_alone'))).toMatch(
+      /^The bundles are fine/,
+    )
+    expect(text('MIGRATION_LINT_BLOCKED', finding('another_rule'))).toMatch(/^Run migration_lint/)
   })
 
   it('guides a refused registration and an adoption by their reason (UXT-2 round 2 F-N1, F-N8)', () => {

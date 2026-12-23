@@ -215,7 +215,11 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
     return { overview: null, ...capCatalogText(object, a.include ?? []) }
   },
   schema_search: (app, caller, a) =>
-    app.registry.searchSchema(caller, a.target, { q: a.q, kinds: a.kinds }, page(a)),
+    a.q === undefined
+      ? app.registry
+          .listSchemaObjects(caller, a.target, { kinds: a.kinds }, page(a))
+          .then(({ items, nextCursor }) => ({ items, nextCursor }))
+      : app.registry.searchSchema(caller, a.target, { q: a.q, kinds: a.kinds }, page(a)),
   // UXT-5 F13: a bare target string is the side {target}.
   schema_diff: (app, caller, a) =>
     app.registry.schemaDiff(caller, {
