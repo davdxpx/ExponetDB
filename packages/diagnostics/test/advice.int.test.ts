@@ -248,6 +248,11 @@ describe.each([16, 17, 18] as const)('proposals for a statement on PostgreSQL %i
     ])
     const a = await ask('SELECT * FROM orders WHERE twice = $1')
     expect([a.proposals, a.notes.map((n) => n.code)]).toEqual([[], ['no_usable_condition']])
+    await runAsSuperuser(server, database, [
+      'ALTER TABLE public.orders ADD COLUMN shown text GENERATED ALWAYS AS (upper(note)) VIRTUAL',
+    ])
+    const lower = await ask('SELECT * FROM orders WHERE lower(shown) = $1')
+    expect(lower.proposals.map((p) => [p.rule, p.sql])).toEqual([['function_on_column', null]])
   })
   it('reads another collation as no fitting index, and an invalid index as none', async () => {
     await runAsSuperuser(server, database, [
@@ -272,5 +277,23 @@ describe.each([16, 17, 18] as const)('proposals for a statement on PostgreSQL %i
     await runAsSuperuser(server, database, [String(p?.sql)])
     expect(await plan(text.replace('$1', "'user7@example.test'"))).toContain('orders_email_lower_')
     await runAsSuperuser(server, database, [String(p?.rollbackSql)])
+  })
+  it('knows for which casts of a value PostgreSQL still uses an index', async () => {
+    await runAsSuperuser(server, database, [
+      'CREATE INDEX by_customer ON public.orders (customer_id)',
+    ])
+    for (const [cast, used] of [
+      ['int4', true],
+      ['int8', true],
+      ['numeric', false],
+      ['float8', false],
+    ] as const) {
+      const text = `SELECT * FROM orders WHERE customer_id = $1::${cast}`
+      expect((await plan(text.replace('$1', "'7'"))).includes('by_customer'), cast).toBe(used)
+      expect((await ask(text)).notes.map((n) => n.code)[0], cast).toBe(
+        used ? 'index_exists' : 'value_converted',
+      )
+    }
+    await runAsSuperuser(server, database, ['DROP INDEX by_customer'])
   })
 })

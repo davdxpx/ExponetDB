@@ -2064,6 +2064,7 @@ export const STATEMENT_ADVICE_NOTES = [
   'reads_most_rows',
   'index_exists',
   'partial_index',
+  'value_converted',
   'no_usable_condition',
   'or_condition',
   'row_security',

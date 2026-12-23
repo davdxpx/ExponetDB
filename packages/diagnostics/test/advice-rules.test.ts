@@ -116,7 +116,7 @@ describe('the shape of a statement', () => {
   it('takes a WITH name for no table, and a column of the enclosing query for one value', async () => {
     const s = await shape('SELECT * FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.a = t.id)')
     const inner = s.blocks.find((b) => b.tables[0]?.name === 'u')
-    expect(inner?.conditions).toEqual([{ table: 0, column: 'a', kind: 'equal' }])
+    expect(inner?.conditions).toEqual([{ table: 0, column: 'a', kind: 'equal', casts: [] }])
   })
 
   it('never takes a negated or one-sided condition for one that holds', async () => {
@@ -447,6 +447,39 @@ describe('the proposed index', () => {
     expect(cut.proposals.map((p) => p.rule)).toEqual(['function_on_column'])
     const key = await adviceFor('SELECT * FROM t WHERE id = $1 AND email LIKE $2')
     expect([key.proposals, codes(key)]).toEqual([[], ['index_exists']])
+  })
+
+  it('proposes nothing where the value makes PostgreSQL convert the column', async () => {
+    for (const where of [
+      'a = $1::numeric',
+      'a > $1::float8',
+      'email = $1 COLLATE "C"',
+      'lower(email) = $1::citext',
+      'a = ANY($1::numeric[])',
+    ]) {
+      const a = await adviceFor(`SELECT * FROM t WHERE ${where}`)
+      expect(a.proposals, where).toEqual([])
+      expect(codes(a), where).toContain('value_converted')
+    }
+    for (const [where, keys] of [
+      ['a = $1::int4', 't: a'],
+      ['a = ANY($1::int8[])', 't: a'],
+      ['email = $1::varchar', 't: email'],
+      ['a::int8 = $1', 't: a'],
+    ] as const) {
+      const a = await adviceFor(`SELECT * FROM t WHERE ${where}`)
+      expect([keysOf(a), a.proposals[0]?.confidence], where).toEqual([[keys], 'likely'])
+    }
+    const array = await adviceFor('SELECT * FROM t WHERE email::text[] = $1')
+    expect(array.proposals.map((p) => p.rule)).toEqual(['function_on_column'])
+  })
+
+  it('is not certain when a function may give each row another value', async () => {
+    const confidence = async (value: string) =>
+      (await adviceFor(`SELECT * FROM t WHERE a = ${value}`)).proposals[0]?.confidence
+    expect(await confidence('current_tenant()')).toBe('possible')
+    expect(await confidence('app.now()')).toBe('possible')
+    expect(await confidence('now()')).toBe('likely')
   })
 
   it('gives two different keys two different names', async () => {

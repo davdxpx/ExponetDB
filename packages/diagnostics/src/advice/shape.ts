@@ -21,6 +21,8 @@ export interface ColumnUse {
 }
 export interface Condition extends ColumnUse {
   readonly kind: ConditionKind
+  /** The types the value is cast to (`int8`), and `collate` for a collation of its own. */
+  readonly casts: readonly string[]
 }
 export interface SortColumn extends ColumnUse {
   readonly descending: boolean
@@ -30,6 +32,7 @@ export interface FunctionUse extends ColumnUse {
   /** The function (with its schema, when the text names one) or `::type` around the column. */
   readonly fn: string
   readonly kind: ConditionKind
+  readonly casts: readonly string[]
 }
 export interface BlockTable {
   readonly schema: string | null
@@ -112,6 +115,48 @@ function constant(value: unknown): boolean {
     if (type === 'ColumnRef' || type === 'SubLink') plain = false
   })
   return plain
+}
+
+/** Functions whose value stays the same while a statement runs; any other may be called for each row. */
+const STEADY: ReadonlySet<string> = new Set([
+  'now',
+  'transaction_timestamp',
+  'statement_timestamp',
+  'date_trunc',
+  'date_bin',
+  'make_interval',
+  'make_date',
+  'to_timestamp',
+  'to_date',
+  'current_setting',
+  'lower',
+  'upper',
+  'btrim',
+])
+
+/** How a value reaches the comparison: its casts, and whether a function may give each row another one. */
+function valueUse(value: unknown): { casts: string[]; steady: boolean } {
+  const casts: string[] = []
+  let steady = true
+  walk(value, (type, body) => {
+    if (type === 'FuncCall') {
+      const path = words(body['funcname'])
+      if ((path.length === 2 && path[0] !== 'pg_catalog') || !STEADY.has(path.at(-1) ?? '')) {
+        steady = false
+      }
+      // What it is given does not decide the type it returns.
+      return false
+    }
+    if (type === 'CollateClause') casts.push('collate')
+    if (type === 'TypeCast') {
+      const name = words(obj(body['typeName'])?.['names']).at(-1)
+      if (name !== undefined && name !== 'interval') casts.push(name)
+      // `$1::text::int8`: the outer cast gives the type.
+      return false
+    }
+    return true
+  })
+  return { casts, steady }
 }
 
 const AGGREGATES: ReadonlySet<string> = new Set([
@@ -276,7 +321,7 @@ class BlockReader {
         return this.scope.tables.findIndex((t) => t.alias === alias)
       })
       for (const table of sides) {
-        if (table !== -1) this.conditions.push({ table, column, kind: 'join' })
+        if (table !== -1) this.conditions.push({ table, column, kind: 'join', casts: [] })
       }
     }
   }
@@ -308,18 +353,18 @@ class BlockReader {
       case 'AEXPR_OP':
         if (op === '=') this.equality(lexpr, rexpr)
         else if (RANGE_OPERATORS.has(op)) {
-          if (constant(rexpr)) this.compare(lexpr, 'range')
-          else if (constant(lexpr)) this.compare(rexpr, 'range')
+          if (constant(rexpr)) this.compare(lexpr, 'range', rexpr)
+          else if (constant(lexpr)) this.compare(rexpr, 'range', lexpr)
         }
         return
       case 'AEXPR_IN':
-        if (op === '=' && constant(rexpr)) this.compare(lexpr, 'in')
+        if (op === '=' && constant(rexpr)) this.compare(lexpr, 'in', rexpr)
         return
       case 'AEXPR_OP_ANY':
-        if (op === '=' && constant(rexpr)) this.compare(lexpr, 'in')
+        if (op === '=' && constant(rexpr)) this.compare(lexpr, 'in', rexpr)
         return
       case 'AEXPR_BETWEEN':
-        if (constant(rexpr)) this.compare(lexpr, 'range')
+        if (constant(rexpr)) this.compare(lexpr, 'range', rexpr)
         return
       case 'AEXPR_LIKE':
       case 'AEXPR_ILIKE': {
@@ -336,11 +381,11 @@ class BlockReader {
     const b = columnOf(right, this.scope)
     // A column of an enclosing query (`n.account_id = a.id` in a subquery) is one value per run.
     if (constant(right) || (a !== undefined && b === undefined && this.outer(right))) {
-      this.compare(left, 'equal')
+      this.compare(left, 'equal', right)
     } else if (constant(left) || (b !== undefined && a === undefined && this.outer(left))) {
-      this.compare(right, 'equal')
+      this.compare(right, 'equal', left)
     } else if (a !== undefined && b !== undefined && a.table !== b.table) {
-      this.conditions.push({ ...a, kind: 'join' }, { ...b, kind: 'join' })
+      this.conditions.push({ ...a, kind: 'join', casts: [] }, { ...b, kind: 'join', casts: [] })
     }
   }
 
@@ -353,10 +398,12 @@ class BlockReader {
     )
   }
 
-  compare(side: unknown, kind: ConditionKind): void {
+  compare(side: unknown, kind: ConditionKind, value: unknown): void {
+    const { casts, steady } = valueUse(value)
+    if (!steady) this.unread = true
     const column = columnOf(side, this.scope)
     if (column !== undefined) {
-      this.conditions.push({ ...column, kind })
+      this.conditions.push({ ...column, kind, casts })
       return
     }
     const n = nodeType(side)
@@ -369,7 +416,7 @@ class BlockReader {
       const fn = path.length === 2 && path[0] !== 'pg_catalog' ? path.join('.') : path.at(-1)
       if (inner !== undefined && fn !== undefined) {
         // Only a call with the column alone (`lower(email)`) is named without its arguments.
-        this.functions.push({ ...inner, fn: args.length === 1 ? fn : `${fn}(…)`, kind })
+        this.functions.push({ ...inner, fn: args.length === 1 ? fn : `${fn}(…)`, kind, casts })
       }
     } else if (n?.type === 'TypeCast') {
       const inner = columnOf(n.body['arg'], this.scope)
@@ -378,7 +425,8 @@ class BlockReader {
       if (inner !== undefined && type !== undefined) {
         // `::varchar(10)` cuts the value, `::varchar` does not.
         const cut = list(typeName?.['typmods']).length > 0 ? '(…)' : ''
-        this.functions.push({ ...inner, fn: `::${type}${cut}`, kind })
+        const array = list(typeName?.['arrayBounds']).length > 0 ? '[]' : ''
+        this.functions.push({ ...inner, fn: `::${type}${cut}${array}`, kind, casts })
       }
     }
   }

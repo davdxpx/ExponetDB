@@ -230,7 +230,8 @@ No MCP tool.
 - **When it stays silent.** Under a minute in seven days (`little_time`), under
   100 pages a call (`reads_little`), a table under 1 MB (`small_table`), more
   than a tenth of the rows returned (`reads_most_rows`), an index that fits
-  already (`index_exists`) or fits but covers only some rows (`partial_index`).
+  already (`index_exists`) or fits but covers only some rows (`partial_index`), a value
+  cast to another type or collation than the column's (`value_converted`).
   Every silence is a note with its reason. Under a minute the target is not
   asked at all.
 - **The way back goes by name.** An index name carries a hash of its table and

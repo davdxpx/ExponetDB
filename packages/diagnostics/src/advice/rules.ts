@@ -2,7 +2,7 @@ import { sha256Hex } from '@exponetdb/kernel/hash'
 import { quoteIdent } from '@exponetdb/postgres'
 import { clip } from '../findings.ts'
 import { displayIdent } from '../objects.ts'
-import type { FunctionUse, QueryBlock, StatementShape } from './shape.ts'
+import type { ColumnUse, Condition, FunctionUse, QueryBlock, StatementShape } from './shape.ts'
 
 /**
  * From numbers to proposals ([performance.md §2.2](../../../../exponetdb-docs/10-observability/performance.md)):
@@ -120,6 +120,7 @@ export type NoteCode =
   | 'reads_most_rows'
   | 'index_exists'
   | 'partial_index'
+  | 'value_converted'
   | 'no_usable_condition'
   | 'or_condition'
   | 'row_security'
@@ -439,8 +440,43 @@ export interface BlockTables {
   resolve(block: number, table: number): TableFacts | undefined
 }
 
+/** Names of the parser for types that `format_type` spells out. */
+const SPELLED: Readonly<Record<string, string>> = {
+  int2: 'smallint',
+  int4: 'integer',
+  int8: 'bigint',
+  float4: 'real',
+  float8: 'double precision',
+  bool: 'boolean',
+  varchar: 'character varying',
+  bpchar: 'character',
+  timestamp: 'timestamp without time zone',
+  timestamptz: 'timestamp with time zone',
+  time: 'time without time zone',
+  timetz: 'time with time zone',
+  varbit: 'bit varying',
+}
+const INTEGERS = ['smallint', 'integer', 'bigint']
+const FLOATS = ['real', 'double precision']
+const TIMES = ['date', 'timestamp without time zone', 'timestamp with time zone']
+const spelled = (name: string) => SPELLED[name] ?? name
+/** `app.status` and `"Status"` as the parser names them. */
+const bare = (type: string) => (type.split('.').at(-1) ?? type).replaceAll('"', '')
+
+/** Whether a value of the cast type is compared in the column's own type, so its index can be used. */
+function comparable(column: string, cast: string): boolean {
+  const value = spelled(cast)
+  if (bare(column) === value) return true
+  const both = (types: readonly string[]) => types.includes(column) && types.includes(value)
+  if (both(INTEGERS) || both(FLOATS) || both(TIMES)) return true
+  if (both(['text', 'character varying'])) return true
+  // The value is the one that is converted here.
+  if (column === 'numeric') return INTEGERS.includes(value)
+  return FLOATS.includes(column) && (value === 'numeric' || INTEGERS.includes(value))
+}
+
 /** The table of an unqualified column: the only one of the block that has it. */
-function placed(block: QueryBlock, facts: readonly (TableFacts | undefined)[]): QueryBlock {
+function placed(block: QueryBlock, facts: Facts): { block: QueryBlock; converted: Condition[] } {
   const owner = (column: string): number | null => {
     if (block.otherSources || facts.some((f) => f === undefined)) return null
     const at = facts.flatMap((f, i) => (f?.columns.has(column) ? [i] : []))
@@ -449,17 +485,37 @@ function placed(block: QueryBlock, facts: readonly (TableFacts | undefined)[]): 
   const put = <T extends { readonly table: number | null; readonly column: string }>(u: T): T =>
     u.table === null ? { ...u, table: owner(u.column) } : u
   const functions = block.functions.map(put)
-  // `varchar_column::text` is the column itself to an index, and so is the other way round.
-  const same = (f: FunctionUse) =>
-    (f.fn === '::text' || f.fn === '::varchar') &&
-    f.table !== null &&
-    ['text', 'character varying'].includes(facts[f.table]?.columns.get(f.column)?.type ?? '')
+  const typeOf = (u: ColumnUse) =>
+    u.table === null ? undefined : facts[u.table]?.columns.get(u.column)?.type
+  // To an index, a cast to the column's own type or between `text` and `varchar` is the column.
+  const same = (f: FunctionUse) => {
+    const type = typeOf(f)
+    if (type === undefined || !f.fn.startsWith('::')) return false
+    const to = spelled(f.fn.slice(2))
+    const texts = ['text', 'character varying']
+    return to === bare(type) || (texts.includes(to) && texts.includes(type))
+  }
+  // A value of another type can make PostgreSQL convert the column instead, and no index helps then.
+  const converts = (u: Condition | FunctionUse) => {
+    const type = 'fn' in u && !same(u) ? 'text' : typeOf(u)
+    return type !== undefined && u.casts.some((cast) => !comparable(type, cast))
+  }
+  const conditions = [...block.conditions.map(put), ...functions.filter(same)]
+  const calls = functions.filter((f) => !same(f))
+  const converted = [
+    ...conditions.filter(converts),
+    ...calls.filter((f) => IMMUTABLE_TEXT_FUNCTIONS.has(f.fn) && converts(f)),
+  ]
   return {
-    ...block,
-    conditions: [...block.conditions.map(put), ...functions.filter(same)],
-    functions: functions.filter((f) => !same(f)),
-    patterns: block.patterns.map(put),
-    sort: block.sort.map(put),
+    block: {
+      ...block,
+      conditions: conditions.filter((c) => !converted.includes(c)),
+      functions: calls.filter((f) => !converted.includes(f)),
+      patterns: block.patterns.map(put),
+      sort: block.sort.map(put),
+      unread: block.unread || converted.length > 0,
+    },
+    converted,
   }
 }
 
@@ -520,7 +576,7 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
   >()
   shape.blocks.forEach((raw, blockIndex) => {
     const facts = raw.tables.map((_, i) => tables.resolve(blockIndex, i))
-    const block = placed(raw, facts)
+    const { block, converted } = placed(raw, facts)
     if (block.offset && worth && perCall.blocks >= L.minBlocksPerCall) {
       propose({
         rule: 'large_offset',
@@ -566,6 +622,13 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
           `One call reads ${number(perCall.blocks)} pages on average. An index would hardly reduce that.`,
         )
         return
+      }
+      for (const c of converted.filter((u) => u.table === tableIndex)) {
+        note(
+          'value_converted',
+          `${name} (${displayIdent(clip(c.column, 63))})`,
+          `The column is compared with a value that is converted to another type or collation (the column is ${clip(table.columns.get(c.column)?.type ?? 'unknown', 63)}). PostgreSQL may convert every row then, and no index on the column helps. Pass the value in the column's own type.`,
+        )
       }
       indexFor(block, tableIndex, table, name, facts)
     })
@@ -669,7 +732,7 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
       note(
         'index_exists',
         name,
-        `The index ${displayIdent(clip(serving.name, 63))} already fits (${columnsLabel(columns)}). The time goes elsewhere: look at the plan with EXPLAIN.`,
+        `The index ${displayIdent(clip(serving.name, 63))} already has the right columns (${columnsLabel(columns)}). Look at the plan with EXPLAIN to see whether it is used and where the time goes.`,
       )
       return
     }
@@ -781,7 +844,8 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
     const column = table.columns.get(f.column)
     if (column === undefined) return false
     const object = `${name} (${displayIdent(clip(f.column, 63))})`
-    const indexable = IMMUTABLE_TEXT_FUNCTIONS.has(f.fn) && TEXT_TYPES.has(column.type)
+    const indexable =
+      IMMUTABLE_TEXT_FUNCTIONS.has(f.fn) && TEXT_TYPES.has(column.type) && column.sortable
     if (indexable) {
       const whole = (i: IndexFact) => i.valid && !i.partial
       if (expressionIndex(table, f.fn, f.column, wanted.equal, whole) !== undefined) {
@@ -819,12 +883,12 @@ export function advise(shape: StatementShape, cost: StatementCost, tables: Block
         object,
         message: `The condition wraps the column in ${displayIdent(clip(f.fn, 63))}. An index on the plain column cannot answer it.`,
         remediation: !f.fn.startsWith('::')
-          ? 'Compare the plain column instead, or create an index on the same expression if the function is IMMUTABLE.'
+          ? `Compare the plain column instead${column.sortable ? ', or create an index on the same expression if the function is IMMUTABLE' : ''}.`
           : !/^(timestamp|date)/.test(column.type)
             ? `Compare the plain column with a value of its own type (${clip(column.type, 63)}) instead. That is a change in the application.`
             : 'Compare the plain column with a range instead (for a day: column >= day AND column < next day). That is a change in the application.',
         evidence: { ...measured, columnType: clip(column.type, 63) },
-        price: ['A change in the application, or an index on the expression.'],
+        price: ['A change in the application.'],
         sql: null,
         rollbackSql: null,
       })
