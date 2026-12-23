@@ -203,7 +203,7 @@ function Topology({
   const layers = (
     <span className="flex flex-col">
       <span className="pr-6 text-sm font-medium lg:mb-2">{t('overview.hero.topology')}</span>
-      {/* Narrow screens name the cluster in one line; the layers are on its page and in the details. */}
+      {/* Narrow screens name the cluster in one line; the rest is in the details. */}
       <span className="text-sm text-foreground-light lg:hidden" data-slot="topology-line">
         <UntrustedName name={placement.clusterName} expandable={false} maxCodePoints={48} />
         {placement.serverName === null ? null : (

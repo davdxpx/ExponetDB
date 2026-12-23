@@ -64,10 +64,12 @@ export const targetMessages = {
   'target.health.label': 'Health',
   'target.health.notRead': 'Health not read',
   'target.health.notReadWhy':
-    'The target could not be read, so ExponetDB cannot tell its health. This does not mean it is unhealthy.',
+    'The health could not be read, so ExponetDB cannot tell how this database is. This does not mean it is unhealthy.',
   'target.health.stale': 'Health out of date',
   'target.health.staleWhy':
-    'The latest read of this target failed. The last health read was {state}, {source}. It is not shown as current.',
+    'The latest read failed. The last health read was {state}, {source}. It is not shown as current.',
+  'target.health.oldWhy':
+    'No newer sample has arrived. The last one was {state}, {source}. It is not shown as current.',
   'target.health.noSample': 'No health sample',
   'target.health.noSampleWhy': 'The target has not been sampled yet, so its health is not known.',
   // The count on the Findings tab.

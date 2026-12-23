@@ -486,9 +486,7 @@ describe('the overview: each block reads and fails on its own', () => {
     expect(
       within(migrations).getByText('No migration is applied to this database.'),
     ).toBeInTheDocument()
-    expect(
-      within(migrations).getByText('No migration is waiting to be applied.'),
-    ).toBeInTheDocument()
+    expect(within(migrations).getByText('No known migration is left to apply.')).toBeInTheDocument()
   })
 
   it('names what is missing from a partial read (more findings, more operations, a cut-off stream)', async () => {

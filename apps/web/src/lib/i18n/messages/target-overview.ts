@@ -106,7 +106,6 @@ export const targetOverviewMessages = {
   'overview.health.condition.xidAge': 'Transaction ID age: {age}',
   'overview.health.condition.unknown': 'A condition this page does not know',
   'overview.health.node': 'Agent on its server: {state}, source {source}, observed',
-  'overview.health.noNode': 'No ExponetDB agent reports from its server.',
   'overview.health.backups': 'Backup protection {state}, source {source}, observed',
   'overview.health.backups.none': 'Backup protection is not reported yet.',
   'overview.health.stateword.healthy': 'Healthy',
@@ -126,14 +125,14 @@ export const targetOverviewMessages = {
   'overview.health.severity.critical': 'Critical',
   'overview.health.facts.numbers': 'Numbers for support',
   'overview.health.facts.numbers.hint':
-    'A generation counts how often the record of the cluster or of this database was placed anew. ExponetDB compares it before every change.',
+    'The generation rises when this database is moved, restored or set up again. ExponetDB compares it before every change. The placement keeps the generation it was made with.',
   'overview.health.facts.title': 'Details',
   'overview.health.fact.placement': 'Placement',
   'overview.health.fact.cluster': 'Cluster',
-  'overview.health.fact.clusterGeneration': 'Cluster generation',
+  'overview.health.fact.placementGeneration': 'Placement generation',
   'overview.health.fact.server': 'Server',
   'overview.health.fact.version': 'PostgreSQL version',
-  'overview.health.fact.mode': 'Managed',
+  'overview.health.fact.mode': 'Management',
   'overview.health.fact.none': 'Not recorded',
   'overview.health.fact.noPlacement': 'It is not recorded where this database runs.',
   'overview.health.fact.host': 'Host',
@@ -217,9 +216,9 @@ export const targetOverviewMessages = {
     "ExponetDB's own copy of this history matches the database. Checked",
   'overview.migrations.mirror.notInSync':
     "ExponetDB's own copy of this history differs from the database. Checked",
-  'overview.migrations.incomplete': 'A migration stopped halfway:',
-  'overview.migrations.pending.title': 'Waiting to be applied',
-  'overview.migrations.pending.none': 'No migration is waiting to be applied.',
+  'overview.migrations.incomplete': 'A migration has started and is not finished:',
+  'overview.migrations.pending.title': 'Not applied here',
+  'overview.migrations.pending.none': 'No known migration is left to apply.',
   'overview.migrations.matrix.caption': 'State of each migration per environment',
   'overview.migrations.matrix.column.bundle': 'Migration',
   'overview.migrations.matrix.current': 'This database',
@@ -228,7 +227,8 @@ export const targetOverviewMessages = {
     'There are more migrations than one read returns. The first are shown.',
   'overview.migrations.matrix.noTarget': 'No database in this environment',
   'overview.migrations.matrix.mirrorMissing': 'Its history has not been read yet.',
-  'overview.migrations.matrix.divergent': "Its history differs from the project's migrations.",
+  'overview.migrations.matrix.divergent':
+    "Its history differs from ExponetDB's copy, and no operation explains why.",
   'overview.migrations.cell.unknown': 'Unknown',
   'overview.migrations.cell.not_applied': 'Not applied',
   'overview.migrations.cell.applied': 'Applied',
@@ -240,7 +240,7 @@ export const targetOverviewMessages = {
   'overview.migrations.cell.checksumDiffers': 'Checksum differs',
   'overview.migrations.shown': '{shown} of {count} migrations are shown.',
   'overview.migrations.heads':
-    '{count} migrations are the newest side by side: none builds on the other.',
+    '{count} migrations are the newest side by side: none builds on another.',
   'overview.migrations.graphInvalid': "The order of the project's migrations has errors.",
   'overview.migrations.link': 'Open migrations',
 
@@ -285,7 +285,8 @@ export const targetOverviewMessages = {
   'overview.host.locating': 'Looking for the node of this cluster',
   'overview.host.healthFailed':
     'Not located. The health read failed ({reason}), so the node of this cluster is not known. This does not mean the host is fine.',
-  'overview.host.noNode': 'Not reported. No node agent is bound to this cluster.',
+  'overview.host.noNode':
+    'Not shown here. The health read does not name the agent of this cluster.',
   'overview.host.badNode': 'Not reported. The node of this cluster could not be identified.',
   'overview.host.notReported': 'Not reported. The node agent has sent no host values.',
   'overview.host.value': 'Load {load} (1 min), {memory} of memory used, {disk} % of the disk used',

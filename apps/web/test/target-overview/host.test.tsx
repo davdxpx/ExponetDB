@@ -94,13 +94,15 @@ describe('the host row of an agent-managed placement', () => {
     expect(nodeReads(world)).toBe(0)
   })
 
-  it('says no node is bound when the health sample names none for an agent placement', async () => {
+  it('says that the read names no agent for an agent placement, not that there is none', async () => {
     const world = agentWorld()
     world.sample(STAGING, { node: null })
     mountApp(OVERVIEW, world)
     const row = await host()
     await waitFor(() =>
-      expect(row).toHaveTextContent('Not reported. No node agent is bound to this cluster.'),
+      expect(row).toHaveTextContent(
+        'Not shown here. The health read does not name the agent of this cluster.',
+      ),
     )
     expect(nodeReads(world)).toBe(0)
   })

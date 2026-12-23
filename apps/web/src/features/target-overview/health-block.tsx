@@ -346,9 +346,8 @@ function ConditionList(props: { readonly conditions: readonly HealthCondition[] 
 function Companions({ health }: { readonly health: TargetHealth }): ReactNode {
   return (
     <div className="flex flex-col gap-2 text-sm text-foreground-light">
-      {health.node === null ? (
-        <p>{t('overview.health.noNode')}</p>
-      ) : (
+      {/* Without the agent's part the answer says nothing about an agent, so neither does the page. */}
+      {health.node === null ? null : (
         <p data-slot="node">
           {t('overview.health.node', { state: health.node.state, source: health.node.source })}{' '}
           <ObservedTime observedAt={health.node.observedAt} />

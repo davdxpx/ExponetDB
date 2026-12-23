@@ -97,6 +97,11 @@ function FactsBlock({
             ),
           },
           {
+            id: 'since',
+            label: t('overview.hero.since'),
+            value: <ObservedTime observedAt={placement.since} withDate />,
+          },
+          {
             id: 'server',
             label: t('overview.health.fact.server'),
             value:
@@ -176,8 +181,8 @@ function FactsBlock({
       ? []
       : [
           {
-            id: 'clusterGeneration',
-            label: t('overview.health.fact.clusterGeneration'),
+            id: 'placementGeneration',
+            label: t('overview.health.fact.placementGeneration'),
             value: String(placement.generation),
           },
         ]),

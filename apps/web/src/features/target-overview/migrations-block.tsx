@@ -257,9 +257,11 @@ function ColumnHeader({ column }: { readonly column: MatrixColumn }): ReactNode 
         </span>
       )}
       {column.mirrorObservedAt === null ? (
-        <span className="text-xs font-normal text-foreground-light">
-          {t('overview.migrations.matrix.mirrorMissing')}
-        </span>
+        column.hasTarget ? (
+          <span className="text-xs font-normal text-foreground-light">
+            {t('overview.migrations.matrix.mirrorMissing')}
+          </span>
+        ) : null
       ) : (
         <span className="text-xs font-normal text-foreground-light">
           <ObservedTime observedAt={column.mirrorObservedAt} />
