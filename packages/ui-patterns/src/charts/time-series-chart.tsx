@@ -50,7 +50,7 @@ export interface TimeSeriesPoint {
   /** ISO 8601 time with an offset (`2026-10-13T09:05:00Z`). A point with any other time is left out and counted. */
   readonly time: string
   /**
-   * The value of each series at this time. `null` is a gap: nothing was sampled,
+   * The value of each series at this time. `null` is a gap: there is no value,
    * and the chart never draws a line across it, never fills it and never reads
    * it as zero.
    */
@@ -395,7 +395,7 @@ function TimeSeriesView({
     spanMs > 0 ? [first.t, last.t] : [first.t - MINUTE_MS, first.t + MINUTE_MS]
   const kind = variant === 'area' ? 'area chart' : 'line chart'
   const shownName = visibleText(name)
-  const summary = `${shownName}, ${kind}, ${resolved.length === 1 ? '1 series' : `${resolved.length} series`}, ${pointsLabel(prepared.length)} from ${formatDateTime(first.t, timeZone)} to ${formatDateTime(last.t, timeZone)}. Latest: ${latestValues(prepared, resolved, tooltipValue).join('; ')}. ${gapRuns.length === 0 ? 'No gaps.' : `${gapRuns.length === 1 ? '1 gap' : `${gapRuns.length} gaps`} where nothing was sampled.`}`
+  const summary = `${shownName}, ${kind}, ${resolved.length === 1 ? '1 series' : `${resolved.length} series`}, ${pointsLabel(prepared.length)} from ${formatDateTime(first.t, timeZone)} to ${formatDateTime(last.t, timeZone)}. Latest: ${latestValues(prepared, resolved, tooltipValue).join('; ')}. ${gapRuns.length === 0 ? 'No gaps.' : `${gapRuns.length === 1 ? '1 gap' : `${gapRuns.length} gaps`} without a value.`}`
 
   const columns: ChartDataColumn[] = [
     { id: 'time', header: `Time (${timeZone})` },
@@ -571,7 +571,7 @@ function TimeSeriesView({
       {gapRuns.length > 0 ? (
         <div className="mt-2 text-xs" data-slot="gaps">
           <p className="font-medium text-foreground-light">
-            Gaps: nothing was sampled, so no line is drawn across them
+            Gaps: no value, so no line is drawn across them
           </p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5 text-foreground-light">
             {gapsShown.map((run) => {
