@@ -168,7 +168,7 @@ function Notes(props: { readonly read: TimelineRead; readonly show: Show | undef
     ...(health === undefined || health.shortPauses === 0
       ? []
       : [t('timeline.health.shortPauses', { count: health.shortPauses })]),
-    ...(show === 'changes' ? [] : [t('timeline.problem.latest')]),
+    ...(show === 'changes' ? [] : [t('timeline.problem.latest'), t('timeline.problem.scope')]),
     ...(show === 'problems' ? [] : [t('timeline.scope')]),
   ]
   return (
@@ -219,15 +219,16 @@ function Older({ load }: { readonly load: TimelineState['loadOlder'] }): ReactNo
         tabIndex={-1}
         className="m-0 text-xs text-foreground-light outline-hidden"
       >
-        {typeof outcome === 'object' ? olderWords(outcome) : ''}
+        {typeof outcome === 'object' ? olderWords(outcome, gone) : ''}
       </p>
     </div>
   )
 }
 
-function olderWords(outcome: OlderOutcome): string {
+/** Whether everything was read is what the page knows now, not what one click left. */
+function olderWords(outcome: OlderOutcome, gone: boolean): string {
   if (outcome.kind === 'failed') return t('timeline.older.failed', { reason: outcome.reason })
-  if (!outcome.more) return t('timeline.older.all')
+  if (gone) return t('timeline.older.all')
   return t(outcome.found === 0 ? 'timeline.older.none' : 'timeline.older.added')
 }
 

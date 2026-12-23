@@ -24,13 +24,13 @@ export const timelineMessages = {
   'timeline.empty.description':
     'What was read holds no entry you may see. The lines below say what was not read.',
   'timeline.empty.heldBack':
-    'The part of the list read so far holds no entry. Older ones were read and follow with the changes around them.',
+    'The part of the list read so far holds no entry. Entries from before it were read and show once the older entries are read.',
   'timeline.notes': 'What the list leaves out',
   'timeline.until': 'The list ends at {time}. Older entries are not read yet ({what}).',
   'timeline.older': 'Show older entries',
   'timeline.heldBack':
-    '{count, plural, one {# entry} other {# entries}} from before that time, open problems among them if there are any, will show with the changes around them.',
-  'timeline.older.none': 'The next page holds no entry you may see. There are more pages.',
+    '{count, plural, one {# entry} other {# entries}} from before that time, open problems among them if there are any, show once the older entries are read.',
+  'timeline.older.none': 'No older entry came. There are more pages.',
   'timeline.older.added': 'Older entries were read.',
   'timeline.older.all': 'There are no older pages.',
   'timeline.older.failed': 'Older entries could not be read. {reason}',
@@ -63,6 +63,8 @@ export const timelineMessages = {
   'timeline.problem.superseded': 'Problem replaced by a newer one',
   'timeline.problem.closed': 'Problem closed',
   'timeline.problem.latest': 'A problem is shown with its latest text and severity.',
+  'timeline.problem.scope':
+    'Problems of the whole cluster, such as a failed restore drill, are listed under Backups.',
   'timeline.problem.open': 'Still open',
   'timeline.unwell.unreachable': 'Not reachable',
   'timeline.unwell.unhealthy': 'Unhealthy',

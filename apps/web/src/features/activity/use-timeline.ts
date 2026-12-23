@@ -219,6 +219,7 @@ interface PagedRead {
  */
 async function readOlder(
   query: {
+    readonly data: PagedRead['data']
     readonly refetch: () => Promise<{ readonly isError: boolean; readonly error: unknown }>
     readonly fetchNextPage: () => Promise<PagedRead>
   },
@@ -228,11 +229,13 @@ async function readOlder(
     const newest = await query.refetch()
     if (newest.isError) return { kind: 'failed', reason: classifyFailure(newest.error).message }
   }
+  const before = query.data?.pages.length ?? 0
   const older = await query.fetchNextPage()
   if (older.isError) return { kind: 'failed', reason: classifyFailure(older.error).message }
   return {
     kind: 'read',
-    found: older.data?.pages.at(-1)?.items.length ?? 0,
+    // A read of the whole list can take the place of the older page; then no page came.
+    found: older.data?.pages.slice(before).flatMap((page) => page.items).length ?? 0,
     more: older.hasNextPage,
   }
 }

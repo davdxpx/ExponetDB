@@ -371,7 +371,7 @@ describe('the activity page', () => {
     const root = await timeline()
     const user = (await import('@testing-library/user-event')).default.setup()
     await user.click(within(root).getByRole('button', { name: 'Show older entries' }))
-    expect(await within(root).findByText(/^The next page holds no entry/)).toBeInTheDocument()
+    expect(await within(root).findByText(/^No older entry came\./)).toBeInTheDocument()
     let release = (): void => undefined
     w.delays.set('cursor=c3', new Promise<void>((resolve) => (release = resolve)))
     await user.click(within(root).getByRole('button', { name: 'Show older entries' }))
@@ -380,6 +380,51 @@ describe('the activity page', () => {
     release()
     expect(await within(root).findByText('There are no older pages.')).toBeInTheDocument()
     expect(document.activeElement).toBe(link)
+  })
+
+  it('does not say that all was read while the other read has older pages', async () => {
+    const w = world()
+    w.on('GET', OPERATIONS, (request) => ({
+      status: 200,
+      body: request.url.includes('cursor=c2')
+        ? { items: [operation(1, { createdAt: AGO(9 * 86_400_000) })], nextCursor: null }
+        : { items: [operation(2)], nextCursor: 'c2' },
+    }))
+    w.on('GET', FINDINGS, { items: [finding(1)], nextCursor: 'f2' })
+    mountOps(PAGE, w)
+    const root = await timeline()
+    const { default: userEvent } = await import('@testing-library/user-event')
+    await userEvent.setup().click(within(root).getByRole('button', { name: 'Show older entries' }))
+    expect(await within(root).findByText('Older entries were read.')).toBeInTheDocument()
+    expect(within(root).queryByText('There are no older pages.')).toBeNull()
+    expect(within(root).getByText(/not read yet \(problems\)/)).toBeInTheDocument()
+    expect(within(root).getByRole('button', { name: 'Show older entries' })).toBeInTheDocument()
+  })
+
+  it('does not claim a stretch without any sample, or its end, when neither is known', async () => {
+    const w = world()
+    const gap = (from: string, to: string) => ({
+      from: `2026-12-10T${from}:00.000Z`,
+      to: `2026-12-10T${to}:00.000Z`,
+      durationSeconds: 1_200,
+      cause: 'sampler_lagging',
+      reason: null,
+    })
+    w.on(
+      'GET',
+      HEALTH,
+      healthHistory({
+        gaps: [gap('10:00', '10:20'), gap('10:20', '10:40')],
+        gapsTruncated: true,
+      }),
+    )
+    mountOps(`${PAGE}?show=problems`, w)
+    const root = await timeline()
+    const pause = row(root, '[data-pause]')
+    expect(pause.textContent).toContain('Barely observed')
+    expect(pause.textContent).toContain('At most 1 health sample between 10:00 and 10:40.')
+    expect(pause.textContent).toContain('It can have gone on longer')
+    expect(within(root).getByText(/^Problems of the whole cluster/)).toBeInTheDocument()
   })
 
   it('names an earlier answer beside a part that never answered', async () => {
