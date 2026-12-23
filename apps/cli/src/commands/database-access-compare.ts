@@ -57,6 +57,7 @@ export const RELATION_DIFFERENCE = {
   row_security: 'row security',
   forced: 'policies hold the owner',
   security_invoker: 'reads with the rights of whoever asks',
+  parents: 'its rows also show through',
 } as const
 
 export const POLICY_DIFFERENCE = {
@@ -125,14 +126,21 @@ function side(s: Side): string[] {
 
 const list = (total: number, names: readonly string[]): string => some({ total, names })
 
-/** Two sides with the same words still differ: the answer spells out the first names only. */
-const bothSides = (left: readonly string[], right: readonly string[]): string[] => [
+/**
+ * Two sides with the same words still differ: the answer spells out the first names only (`cut`),
+ * or a role of that name is paired with one of another name.
+ */
+const bothSides = (left: readonly string[], right: readonly string[], cut = false): string[] => [
   ...left.map((l) => `  left:  ${l}`),
   ...right.map((r) => `  right: ${r}`),
-  ...(left.join('\n') === right.join('\n')
-    ? ['  the difference is among those not shown here']
-    : []),
+  ...(left.join('\n') !== right.join('\n')
+    ? []
+    : cut
+      ? ['  the difference is among those not shown here']
+      : ['  the names are the same, the roles are not: one belongs to a role of another name']),
 ]
+
+const isCut = (l: { total: number }, shownOf: number): boolean => l.total > shownOf
 
 const rightsBlock = ({ total, items }: Comparison['rights']): Block[] =>
   total === 0
@@ -143,11 +151,15 @@ const rightsBlock = ({ total, items }: Comparison['rights']): Block[] =>
           ...items.flatMap((g) => [
             `- ${list(g.roles.total, g.roles.items.map(pair))} on ${list(g.relations.total, g.relations.items.map(relation))}`,
             ...(g.onlyPolicies
-              ? [
-                  '  the same rights on both sides, but policies of other names apply',
-                  ...side(g.left).map((l) => `  both:  ${l}`),
-                ]
-              : bothSides(side(g.left), side(g.right))),
+              ? ['  the same rights on both sides, but policies of other names apply']
+              : []),
+            ...(g.onlyPolicies && side(g.left).join('\n') === side(g.right).join('\n')
+              ? side(g.left).map((l) => `  both:  ${l}`)
+              : bothSides(
+                  side(g.left),
+                  side(g.right),
+                  [g.left, g.right].some((s) => isCut(s.bySwitching, s.bySwitching.items.length)),
+                )),
           ]),
         ]),
         ...shown('differences in rights', total, items.length),
@@ -197,6 +209,7 @@ function roleLines(r: Role): string[] {
       : []),
     ...onlyOn('can take on', r.canSwitchTo),
     ...onlyOn('uses the rights of', r.usesRightsOf),
+    ...onlyOn('uses after SET ROLE the rights of', r.usesRightsAfterSwitching),
     ...onlyOn('can make itself or others a member of', r.canGrant),
     ...onlyOn('can set password of', r.canSetPasswordOf),
     ...defaults('left', r.newTables.onlyLeft),
@@ -226,6 +239,10 @@ function relationLines(r: Relation): string[] {
       row_security: on(s.rowSecurity),
       forced: yes(s.forced),
       security_invoker: yes(s.securityInvoker),
+      parents:
+        s.parents.total === 0
+          ? 'no other table'
+          : list(s.parents.total, s.parents.items.map(relation)),
     })[d]
   const p = r.policies
   return [
@@ -239,11 +256,12 @@ function relationLines(r: Relation): string[] {
     ...(p.onlyRight.length === 0
       ? []
       : [`  policies only on the right: ${p.onlyRight.join(', ')}`]),
-    ...(!r.left.rowSecurity &&
-    !r.right.rowSecurity &&
-    (r.differs.includes('policies') || r.differs.includes('forced'))
-      ? ['  row security is off on both sides, so its policies have no effect']
-      : []),
+    ...(!(r.differs.includes('policies') || r.differs.includes('forced')) ||
+    (r.left.rowSecurity && r.right.rowSecurity)
+      ? []
+      : [
+          `  row security is off on ${r.left.rowSecurity ? 'the right' : r.right.rowSecurity ? 'the left' : 'both sides'}, so its policies have no effect${r.left.rowSecurity || r.right.rowSecurity ? ' there' : ''}`,
+        ]),
     ...p.changed.map(
       (c) =>
         `  policy ${c.name}: not the same ${c.differs.map((d) => POLICY_DIFFERENCE[d]).join(', ')}`,
@@ -257,6 +275,23 @@ const relationsBlock = ({ total, items }: Comparison['relations']): Block[] =>
     : [
         text(['Different protection of a table or view:', ...items.flatMap(relationLines)]),
         ...shown('different tables and views', total, items.length),
+      ]
+
+const schemasBlock = ({ total, items }: Comparison['schemas']): Block[] =>
+  total === 0
+    ? []
+    : [
+        text([
+          'Different schemas:',
+          ...items.flatMap((s) => [
+            `- ${s.name}`,
+            ...(s.left.owner === s.right.owner
+              ? []
+              : [`  owner: left ${s.left.owner}, right ${s.right.owner}`]),
+            ...onlyOn('USAGE held by', s.usage),
+          ]),
+        ]),
+        ...shown('different schemas', total, items.length),
       ]
 
 function functionsBlock({ total, items }: Comparison['functions']): Block[] {
@@ -278,7 +313,16 @@ function functionsBlock({ total, items }: Comparison['functions']): Block[] {
           'Functions that run with the rights of another role:',
           ...items.flatMap((f) => [
             `- ${relation(f)}(${f.arguments})`,
-            ...bothSides([of(f.left)], [of(f.right)]),
+            ...bothSides(
+              [of(f.left)],
+              [of(f.right)],
+              [f.left, f.right].some(
+                (s) =>
+                  s !== null &&
+                  (isCut(s.callers, s.callers.names.length) ||
+                    isCut(s.withoutUsage, s.withoutUsage.names.length)),
+              ),
+            ),
           ]),
         ]),
         ...shown('different functions', total, items.length),
@@ -295,7 +339,9 @@ const marks = (r: Alone): string[] => [
 
 function oneSideBlock({
   rolesOnOneSide: roles,
+  schemasOnOneSide: schemas,
   relationsOnOneSide: relations,
+  ...d
 }: Comparison): Block[] {
   const lines = (['left', 'right'] as const).flatMap((s) => [
     ...(roles[s].total === 0
@@ -308,13 +354,22 @@ function oneSideBlock({
             ),
           )}`,
         ]),
+    ...(schemas[s].total === 0 ? [] : [`- schemas on the ${s}: ${some(schemas[s])}`]),
     ...(relations[s].total === 0
       ? []
       : [
           `- tables and views on the ${s}: ${list(relations[s].total, relations[s].items.map(relation))}`,
         ]),
   ])
-  return lines.length === 0 ? [] : [text(['Only on one side, so not compared:', ...lines])]
+  // Of the other side nothing is said to be missing here, because this one was not read to the end.
+  const unread = (['left', 'right'] as const).flatMap((s) =>
+    d[s].complete
+      ? []
+      : [`- the ${s} was not read to the end, so what is missing there is not known`],
+  )
+  return lines.length + unread.length === 0
+    ? []
+    : [text(['Only on one side, so not compared:', ...lines, ...unread])]
 }
 
 function notCompared(d: Comparison): Block {
@@ -353,7 +408,7 @@ function answer(d: Comparison): string[] {
     ...each((side, other, { pastPolicies: n }) =>
       n === 0
         ? null
-        : `${count(n, 'role reads', 'roles read')} past row policies on the ${side} and not on the ${other}.`,
+        : `${count(n, 'role reads', 'roles read')} past the policies of a table on the ${side}, but not of that table on the ${other}.`,
     ),
     ...each((side, _, { pastPoliciesAlone: n }) =>
       n === 0
@@ -361,13 +416,18 @@ function answer(d: Comparison): string[] {
         : `${count(n, 'role', 'roles')} without a counterpart ${n === 1 ? 'reads' : 'read'} past row policies on the ${side}.`,
     ),
   ]
-  const incomplete = d.limits.includes('list_incomplete')
   return [
-    ...(incomplete
-      ? ['A catalog was too large to read to the end: differences can be missing.']
-      : []),
+    ...(['left', 'right'] as const).flatMap((s) =>
+      d[s].complete
+        ? []
+        : [
+            `The catalog on the ${s} was too large to read to the end: differences can be missing, and what is shown as missing or stricter there can be only unread.`,
+          ],
+    ),
     ...lines,
-    ...(d.left.tablesWithRowSecurity + d.right.tablesWithRowSecurity === 0
+    ...(d.left.complete &&
+    d.right.complete &&
+    d.left.tablesWithRowSecurity + d.right.tablesWithRowSecurity === 0
       ? ['No table has row security on either side.']
       : []),
   ]
@@ -433,6 +493,7 @@ export const compareAccess: CommandSpec = {
         ]),
         ...(answer(d).length === 0 ? [] : [text(answer(d))]),
         ...rolesBlock(d.roles),
+        ...schemasBlock(d.schemas),
         ...rightsBlock(d.rights),
         ...relationsBlock(d.relations),
         ...functionsBlock(d.functions),

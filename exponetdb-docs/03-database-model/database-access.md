@@ -118,6 +118,7 @@ reads as "nobody else":
 | `indirect_changes_not_followed` | a change through a view, a parent, a partition or a table that shares a child, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change |
 | `system_catalogs_not_covered` | grants on the tables of PostgreSQL itself (`pg_catalog`, `information_schema`), some of which hold samples of data |
 | `creating_not_covered` | whether a role may create schemas, tables or databases (CREATE on a schema or the database, CREATEDB) |
+| `other_rights_not_covered` | rights on functions that run with the rights of the caller (those of PostgreSQL itself included, `pg_read_file` for one), on sequences, large objects, types, foreign servers and server settings; whether a role may pass a right on (GRANT OPTION); what is set on the role itself (`ALTER ROLE … SET`, `VALID UNTIL`) |
 | `content_of_copies_not_known` | which rows a materialized view still holds, also of tables its query no longer names (only when there is one) |
 | `schemas_not_covered` | anything in the schemas outside the managed ones, ways that lead through them included |
 | `list_incomplete` | the catalog holds more than is read (2000 roles, 20,000 relations and similar caps in `ACCESS_CAPS`; over 1,000,000 entries in all access lists the answer is refused instead) |
@@ -138,7 +139,8 @@ more are refused with `RATE_LIMITED` (`turns.ts`); a comparison takes the places
 both its targets, and takes them at once. Measured with made-up
 catalogs: 300 roles and 10,000 partitions take 0.5 s, 2,000 roles and 20,000
 tables with an owner each at most 4 s. Comparing two databases of 300 roles and
-10,000 tables takes 2 s; two of 2,000 roles and 20,000 tables are refused. Catalogs built to blow it up are in
+10,000 tables takes 1 to 3 s; two of 2,000 roles and 20,000 tables are refused.
+Catalogs built to blow it up are in
 `packages/diagnostics/test/access-load.test.ts`.
 
 Large objects, foreign servers and their user mappings, sequences, and logical
@@ -221,24 +223,33 @@ says nothing about a table without a counterpart.
   on one side and through a grant on the other is no difference, and neither is the
   reason why no policy holds a role. Memberships are compared for themselves,
   because they give more than rights on tables: which roles it may take on, whose
-  rights it uses without that, which roles it may hand out and whose password it may
-  set, also of roles it takes on already. What a superuser on the other side can do
-  anyway is left out of those lists.
+  rights it uses as itself (also where the other side can only take that role on),
+  whose only after SET ROLE, which roles it may hand out and whose password it may
+  set, also of roles it takes on already. A superuser can do all of it: where the
+  role is one on either side, these lists are empty and what stands out says why.
 - **Default privileges** are compared by what the role ends up with on a new table of
-  a creating role both sides have, schema by schema, not by which entry gives it.
+  a creating role both sides have, schema by schema, not by which entry gives it, and
+  beyond what it holds on every table through a predefined role on the other side.
 - Roles with the same difference on the same relations are one entry, and so are the
   relations of one role: a grant to `PUBLIC` that is missing on 200 tables is one
   difference.
 - **Who reads past the policies** is compared over tables with row security on both
   sides. A table with it on one side only is a difference of the table and of the
   rights on it.
+- **Schemas** are compared by owner and by who holds USAGE, also those without a
+  table. One that only one side has is listed: what is granted on tables created in
+  it from now on has nothing to be compared with.
+- **Parents** of a table are compared: whoever may read a parent or a partitioned
+  table reads the rows of its children, whatever is granted on them.
 - **Functions** are compared by owner, by who holds EXECUTE and by who of them has
   USAGE on the schema.
 - **Policies** are compared by command, kind, roles and the digest of their
   expressions. The answer says *that* the condition differs, never how.
 - Between two versions of PostgreSQL a privilege that one of them does not know
   (MAINTAIN before 17) is left out, and `versions_differ` says so.
-- `same` is true only when nothing differs and neither catalog was cut.
+- `same` is true only when nothing differs and neither catalog was cut. A side that
+  was cut says so (`complete`): a policy, a grant or a membership shown as missing
+  there can be only unread, and what only the other side has is not listed at all.
 
 Besides the limits of both answers (§3) it names its own:
 

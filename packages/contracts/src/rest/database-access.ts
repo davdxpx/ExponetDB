@@ -32,6 +32,7 @@ export const DB_ACCESS_LIMITS = [
   'indirect_changes_not_followed',
   'system_catalogs_not_covered',
   'creating_not_covered',
+  'other_rights_not_covered',
   'content_of_copies_not_known',
   'schemas_not_covered',
   'list_incomplete',
@@ -40,7 +41,7 @@ export const DB_ACCESS_LIMITS = [
 export const DbAccessLimitSchema = z.enum(DB_ACCESS_LIMITS).meta({
   id: 'DbAccessLimit',
   description:
-    'policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a change through a view, a parent table, a partition or a table that shares a child, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table, and its row policies may not apply; system_catalogs_not_covered: grants on the tables of PostgreSQL itself (pg_catalog, information_schema) are not part of the answer; creating_not_covered: whether a role may create schemas, tables or databases is not part of the answer; content_of_copies_not_known: which rows a materialized view still holds, also of tables its query no longer names, is not known; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.',
+    'policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a change through a view, a parent table, a partition or a table that shares a child, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table, and its row policies may not apply; system_catalogs_not_covered: grants on the tables of PostgreSQL itself (pg_catalog, information_schema) are not part of the answer; creating_not_covered: whether a role may create schemas, tables or databases is not part of the answer; other_rights_not_covered: rights on functions that run with the rights of the caller (those of PostgreSQL itself included), on sequences, large objects, types, foreign servers and server settings, whether a role may pass a right on (GRANT OPTION), and what is set on the role itself (ALTER ROLE) are not part of the answer; content_of_copies_not_known: which rows a materialized view still holds, also of tables its query no longer names, is not known; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.',
 })
 
 export const RELATION_PRIVILEGES = [
@@ -530,6 +531,10 @@ const relationSide = z.object({
   securityInvoker: z.boolean().meta({
     description: 'A view that reads with the rights of the role that queries it.',
   }),
+  parents: places.meta({
+    description:
+      'Tables it is a partition or an inheritance child of, at most 100: whoever may read one of them reads these rows too. One in a schema that the other side does not cover is left out.',
+  }),
 })
 
 const functionSide = z.object({
@@ -546,6 +551,10 @@ const comparedSide = z.object({
   targetId: TargetIdSchema,
   database: ident('Database.'),
   pgMajor: z.int().min(1),
+  complete: z.boolean().meta({
+    description:
+      'false: the catalog holds more than was read, so what is shown as missing or different here can be only unread.',
+  }),
   schemasNotCovered: z.array(ident('Schema.')),
   tablesWithRowSecurity: count,
   observedAt: TimestampSchema,
@@ -574,6 +583,7 @@ export const DB_ACCESS_ROLE_DIFFERENCES = [
   'creates_roles',
   'can_switch_to',
   'uses_rights_of',
+  'uses_rights_after_switching',
   'can_grant',
   'can_set_password_of',
   'new_tables',
@@ -587,6 +597,7 @@ export const DB_ACCESS_RELATION_DIFFERENCES = [
   'owner',
   'schema_owner',
   'kind',
+  'parents',
 ] as const
 
 export const DB_ACCESS_COMPARISON_LIMITS = [
@@ -625,6 +636,10 @@ export const DatabaseAccessComparisonSchema = z
         description:
           'Roles without a counterpart, those that stand out first, at most 200 on each side; left out where the catalog of the other side was cut, because the counterpart can be in the rest.',
       }),
+    schemasOnOneSide: z.object({ left: roleNames, right: roleNames }).meta({
+      description:
+        'Schemas without a counterpart, at most 100 on each side, under the same rules as relationsOnOneSide. Default privileges for one of them are not compared.',
+    }),
     relationsOnOneSide: z.object({ left: places, right: places }).meta({
       description:
         'Relations without a counterpart, at most 200 on each side; one in a schema that the other side does not cover, or whose catalog was cut there, is left out.',
@@ -655,11 +670,15 @@ export const DatabaseAccessComparisonSchema = z
               }),
             canSwitchTo: onOneSide.meta({
               description:
-                'Roles it may take on. This and the four lists below leave out what a superuser on the other side can do anyway.',
+                'Roles it may take on. This and the lists below are empty where the role is a superuser on one side: it can do all of it, which its standouts say.',
             }),
             usesRightsOf: onOneSide.meta({
               description:
-                'Roles whose rights it uses through a membership, as itself or after SET ROLE, apart from those of canSwitchTo.',
+                'Roles whose rights it uses as itself on one side only, without SET ROLE, apart from those of canSwitchTo.',
+            }),
+            usesRightsAfterSwitching: onOneSide.meta({
+              description:
+                'Roles whose rights it can use on one side only and there only after SET ROLE to a role between them.',
             }),
             canGrant: onOneSide.meta({
               description: 'Roles it may make itself or another role a member of.',
@@ -667,7 +686,7 @@ export const DatabaseAccessComparisonSchema = z
             canSetPasswordOf: onOneSide,
             newTables: z.object({ onlyLeft: comparedDefaults, onlyRight: comparedDefaults }).meta({
               description:
-                'What default privileges give it on tables that a role of both sides creates from now on; at most 100 on each side.',
+                'What default privileges give it on tables that a role of both sides creates from now on, in schemas of both sides, beyond what it holds on every table there; at most 100 on each side.',
             }),
           }),
         ),
@@ -675,6 +694,25 @@ export const DatabaseAccessComparisonSchema = z
       .meta({
         description:
           'Roles that differ, whatever they hold on single tables; those that read past policies on one side first, at most 200.',
+      }),
+    schemas: z
+      .object({
+        total: count,
+        items: z.array(
+          z.object({
+            name: ident('Schema.'),
+            left: z.object({ owner: ident('Owner.') }),
+            right: z.object({ owner: ident('Owner.') }),
+            usage: onOneSide.meta({
+              description:
+                'Roles of both sides that hold USAGE on one side only, switching included.',
+            }),
+          }),
+        ),
+      })
+      .meta({
+        description:
+          'Schemas of both sides that differ in their owner or in who holds USAGE, also those without a relation, at most 200.',
       }),
     rights: z
       .object({

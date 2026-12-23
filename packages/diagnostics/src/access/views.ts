@@ -99,6 +99,7 @@ export function head(target: AnswerFor, { facts, observedAt }: AccessRead) {
     'indirect_changes_not_followed',
     'system_catalogs_not_covered',
     'creating_not_covered',
+    'other_rights_not_covered',
   ]
   if ([...facts.relations.values()].some((r) => r.kind === 'materialized_view')) {
     limits.push('content_of_copies_not_known')
@@ -121,7 +122,7 @@ const missing = (facts: AccessFacts): DiagnosticsError =>
 
 const refOf = (r: RelationFact) => ({ schema: r.schema, name: r.name, kind: r.kind })
 
-export const nameList = (roles: readonly RoleFact[]) => ({
+export const nameList = (roles: readonly { readonly name: string }[]) => ({
   total: roles.length,
   names: roles.slice(0, NAMES_SHOWN).map((r) => r.name),
 })

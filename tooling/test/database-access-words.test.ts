@@ -61,7 +61,7 @@ describe('the words of the page "Database access" are those of the command', () 
 
   it('says the same about what is not known', () => {
     const command = table('LIMIT')
-    expect(Object.keys(command)).toHaveLength(9)
+    expect(Object.keys(command)).toHaveLength(10)
     expect(shared(page('dbAccess.limits.'))).toEqual(command)
   })
 
@@ -104,7 +104,7 @@ describe('the words of the page "Database access" are those of the command', () 
 
   it('names the parts of a table that differ the same way', () => {
     const command = table('RELATION_DIFFERENCE', comparison)
-    expect(Object.keys(command)).toHaveLength(6)
+    expect(Object.keys(command)).toHaveLength(7)
     expect(page('accessCompare.relations.')).toMatchObject(command)
   })
 })

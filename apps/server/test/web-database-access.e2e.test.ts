@@ -291,7 +291,7 @@ describe('the page "Database access" over a real database', () => {
     expect(await page.locator('main').innerText()).not.toContain('current_user')
     expect(await page.locator('[data-list="one-side"]').innerText()).toContain('public.refunds')
     expect(await page.locator('[data-list="found"]').innerText()).toContain(
-      '1 role reads past row policies in staging and not in production',
+      '1 role reads past the policies of a table in staging, but not of that table in production',
     )
     await look('comparison')
     expect(problems).toEqual([])

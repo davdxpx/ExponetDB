@@ -37,12 +37,14 @@ const COMPARISONS = /\/api\/v1\/access-comparisons$/
 
 const names = (...list: string[]) => ({ total: list.length, names: list })
 const none = { total: 0, items: [] }
+const nobodyThere = { left: names(), right: names() }
 const nobody = { onlyLeft: names(), onlyRight: names() }
 
 const place = (over: Record<string, unknown> = {}) => ({
   targetId: 'tgt_00000000000000000000000002',
   database: 'shop',
   pgMajor: 17,
+  complete: true,
   schemasNotCovered: [],
   tablesWithRowSecurity: 3,
   observedAt: NOW(),
@@ -58,8 +60,10 @@ const comparison = (over: Record<string, unknown> = {}) => ({
   compared: { roles: 4, relations: 12 },
   weaker: { left: equal, right: equal },
   rolesOnOneSide: { left: none, right: none },
+  schemasOnOneSide: nobodyThere,
   relationsOnOneSide: { left: none, right: none },
   roles: none,
+  schemas: none,
   rights: none,
   relations: none,
   functions: none,
@@ -100,6 +104,7 @@ const changedRole = (name: string, over: Record<string, unknown> = {}) => ({
   pastPolicies: none,
   canSwitchTo: nobody,
   usesRightsOf: nobody,
+  usesRightsAfterSwitching: nobody,
   canGrant: nobody,
   canSetPasswordOf: nobody,
   newTables: { onlyLeft: none, onlyRight: none },
@@ -229,7 +234,7 @@ describe('the comparison of two environments', () => {
     mountOps(`${PAGE}?to=production`, w)
     expect(
       await screen.findByRole('heading', {
-        name: '1 role reads past row policies in production and not in staging',
+        name: '1 role reads past the policies of a table in production, but not of that table in staging',
       }),
     ).toBeVisible()
     expect(w.callsTo('POST', COMPARISONS)[0]?.body).toEqual({
@@ -375,7 +380,7 @@ describe('the comparison of two environments', () => {
       }),
     ).toBeVisible()
     expect(await read('found')).toContain(
-      '3 roles read past row policies in staging and not in production2 roles read past row policies in production, and staging has none of that name',
+      '3 roles read past the policies of a table in staging, but not of that table in production2 roles read past row policies in production, and staging has none of that name',
     )
     expect(await axeViolations(document.body)).toEqual([])
   })
@@ -409,6 +414,99 @@ describe('the comparison of two environments', () => {
     ).toBeVisible()
   })
 
+  it('never takes what was not read for a difference that is certain', async () => {
+    mountOps(
+      `${PAGE}?to=production`,
+      world(
+        comparison({
+          limits: ['list_incomplete'],
+          left: place({ tablesWithRowSecurity: 0 }),
+          right: place({ tablesWithRowSecurity: 0, complete: false }),
+          rolesOnOneSide: { left: none, right: { total: 1, items: [role('viewer')] } },
+        }),
+      ),
+    )
+    const found = (await list('found')).textContent
+    expect(found).toContain('The catalog of production was too large to read to the end')
+    expect(found).not.toContain('No table has row security')
+    expect((await list('one-side')).textContent).toContain(
+      'stagingNot known, production was not read to the end',
+    )
+  })
+
+  it('shows schemas, parents and roles that only share their name', async () => {
+    const reads = side(null, { total: 1, items: [{ role: 'x', held: held() }] })
+    const table = {
+      kind: 'table',
+      owner: 'owner',
+      schemaOwner: 'owner',
+      rowSecurity: true,
+      forced: true,
+      securityInvoker: false,
+      parents: none,
+    }
+    mountOps(
+      `${PAGE}?to=production`,
+      world(
+        comparison({
+          schemasOnOneSide: { left: names(), right: names('drafts') },
+          schemas: {
+            total: 1,
+            items: [
+              {
+                name: 'archive',
+                left: { owner: 'owner' },
+                right: { owner: 'admin' },
+                usage: { onlyLeft: names(), onlyRight: names('app') },
+              },
+            ],
+          },
+          rights: {
+            total: 1,
+            items: [
+              {
+                roles: { total: 1, items: [{ left: 'app', right: 'app' }] },
+                left: reads,
+                right: reads,
+                onlyPolicies: false,
+                relations: { total: 1, items: [{ schema: 'public', name: 'secret' }] },
+              },
+            ],
+          },
+          relations: {
+            total: 1,
+            items: [
+              {
+                schema: 'public',
+                name: 'secret',
+                differs: ['forced', 'parents'],
+                left: table,
+                right: {
+                  ...table,
+                  rowSecurity: false,
+                  forced: false,
+                  parents: { total: 1, items: [{ schema: 'public', name: 'pub' }] },
+                },
+                policies: { onlyLeft: [], onlyRight: [], changed: [] },
+              },
+            ],
+          },
+        }),
+      ),
+    )
+    const read = async (name: string) => (await list(name)).textContent ?? ''
+    expect(await read('schemas')).toContain('Ownerstagingownerproductionadmin')
+    expect(await read('schemas')).toContain('stagingNothing moreproductionOnly here: app')
+    expect(await read('one-side')).toContain('SchemasstagingNoneproductiondrafts')
+    expect(await read('rights')).toContain('The names are the same, the roles are not')
+    expect(await read('rights')).not.toContain('not shown here')
+    expect(await read('relations')).toContain(
+      'Its rows also show throughstagingNo other tableproductionpublic.pub',
+    )
+    expect(await read('relations')).toContain('Row security is off in production, so its policies')
+    expect(await axeViolations(document.body)).toEqual([])
+  })
+
   it('says what a policy does not hold, and when it has no effect at all', async () => {
     const open = {
       kind: 'table',
@@ -417,8 +515,11 @@ describe('the comparison of two environments', () => {
       rowSecurity: false,
       forced: false,
       securityInvoker: false,
+      parents: none,
     }
     const orders = { total: 1, items: [{ schema: 'public', name: 'orders' }] }
+    // More roles than an answer spells out.
+    const beyond = { total: 30, items: [{ role: 'service', held: held() }] }
     const of = (name: string) => ({ total: 1, items: [{ left: name, right: name }] })
     mountOps(
       `${PAGE}?to=production`,
@@ -436,8 +537,8 @@ describe('the comparison of two environments', () => {
               },
               {
                 roles: of('many'),
-                left: side(held()),
-                right: side(held()),
+                left: side(held(), beyond),
+                right: side(held(), beyond),
                 onlyPolicies: false,
                 relations: orders,
               },

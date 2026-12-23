@@ -291,11 +291,14 @@ export function Answer({
   const oneSide =
     d.rolesOnOneSide.left.total +
     d.rolesOnOneSide.right.total +
+    d.schemasOnOneSide.left.total +
+    d.schemasOnOneSide.right.total +
     d.relationsOnOneSide.left.total +
     d.relationsOnOneSide.right.total
   const found = (
     [
       ['accessCompare.answer.find.roles', d.roles.total],
+      ['accessCompare.answer.find.schemas', d.schemas.total],
       ['accessCompare.answer.find.rights', d.rights.total],
       ['accessCompare.answer.find.relations', d.relations.total],
       ['accessCompare.answer.find.functions', d.functions.total],
@@ -310,9 +313,14 @@ export function Answer({
         ? t('accessCompare.answer.incomplete')
         : t('accessCompare.answer.differs', { left: sides.left.slug, right: sides.right.slug })))
   const lines = [
+    ...(['left', 'right'] as const).flatMap((side) =>
+      d[side].complete ? [] : [t('accessCompare.answer.cut', { environment: sides[side].slug })],
+    ),
     ...others,
     ...found,
-    ...(d.left.tablesWithRowSecurity + d.right.tablesWithRowSecurity === 0
+    ...(d.left.complete &&
+    d.right.complete &&
+    d.left.tablesWithRowSecurity + d.right.tablesWithRowSecurity === 0
       ? [t('accessCompare.answer.unprotected')]
       : []),
   ]
@@ -491,7 +499,15 @@ function ChangedRole({ role }: { readonly role: RoleItem }): ReactNode {
           />
         ) : null,
       )}
-      {(['canSwitchTo', 'usesRightsOf', 'canGrant', 'canSetPasswordOf'] as const).map((fact) =>
+      {(
+        [
+          'canSwitchTo',
+          'usesRightsOf',
+          'usesRightsAfterSwitching',
+          'canGrant',
+          'canSetPasswordOf',
+        ] as const
+      ).map((fact) =>
         role[fact].onlyLeft.total + role[fact].onlyRight.total === 0 ? null : (
           <Both
             key={fact}
@@ -533,9 +549,17 @@ export function DifferentRights({ rights }: { readonly rights: D['rights'] }): R
   )
 }
 
-/** Whether the answer names the same on both sides, whose difference is then beyond its first names. */
+/** Whether the answer says the same of both sides. */
 const alike = (left: unknown, right: unknown): boolean =>
   JSON.stringify(left) === JSON.stringify(right)
+
+/**
+ * Two sides with the same words still differ: beyond the first names (`cut`), or because a role of
+ * that name is paired with one of another name.
+ */
+const SameWords = ({ cut }: { readonly cut: boolean }): ReactNode => (
+  <p>{cut ? t('accessCompare.notShown') : t('accessCompare.sameNames')}</p>
+)
 
 function Rights({ item }: { readonly item: RightsItem }): ReactNode {
   const [table] = item.relations.items
@@ -560,14 +584,12 @@ function Rights({ item }: { readonly item: RightsItem }): ReactNode {
           ),
         })}
       </p>
-      {item.onlyPolicies ? (
-        <>
-          <p>{t('accessCompare.rights.onlyPolicies')}</p>
-          <div>
-            <p className="text-foreground-light">{t('accessCompare.rights.both')}</p>
-            <SideRights side="left" held={item.left} />
-          </div>
-        </>
+      {item.onlyPolicies ? <p>{t('accessCompare.rights.onlyPolicies')}</p> : null}
+      {item.onlyPolicies && alike(item.left, item.right) ? (
+        <div>
+          <p className="text-foreground-light">{t('accessCompare.rights.both')}</p>
+          <SideRights side="left" held={item.left} />
+        </div>
       ) : (
         <>
           <Both
@@ -581,7 +603,9 @@ function Rights({ item }: { readonly item: RightsItem }): ReactNode {
             left={<SideRights side="left" held={item.left} />}
             right={<SideRights side="right" held={item.right} />}
           />
-          {alike(item.left, item.right) ? <p>{t('accessCompare.notShown')}</p> : null}
+          {alike(item.left, item.right) ? (
+            <SameWords cut={item.left.bySwitching.total > item.left.bySwitching.items.length} />
+          ) : null}
         </>
       )}
     </>
@@ -701,6 +725,8 @@ export function Protection({ relations }: { readonly relations: D['relations'] }
 function ProtectedRelation({ relation }: { readonly relation: RelationItem }): ReactNode {
   const { policies } = relation
   const leads = relationLeads(relation)
+  const sides = useSides()
+  const off = (['left', 'right'] as const).filter((side) => !relation[side].rowSecurity)
   const value = (side: SideName, what: RelationItem['differs'][number]): ReactNode => {
     const s = relation[side]
     switch (what) {
@@ -716,6 +742,16 @@ function ProtectedRelation({ relation }: { readonly relation: RelationItem }): R
         return yesNo(s.forced)
       case 'security_invoker':
         return yesNo(s.securityInvoker)
+      case 'parents':
+        return s.parents.total === 0 ? (
+          t('accessCompare.relations.noParents')
+        ) : (
+          <Cut total={s.parents.total}>
+            {s.parents.items.map((r) => (
+              <Relation key={relationKey(r)} side={side} relation={r} />
+            ))}
+          </Cut>
+        )
       case 'policies': {
         const only = side === 'left' ? policies.onlyLeft : policies.onlyRight
         return only.length === 0
@@ -727,10 +763,13 @@ function ProtectedRelation({ relation }: { readonly relation: RelationItem }): R
   return (
     <>
       <p className="font-medium">{plainName(shownRelation(relation))}</p>
-      {!relation.left.rowSecurity &&
-      !relation.right.rowSecurity &&
+      {off.length > 0 &&
       (relation.differs.includes('policies') || relation.differs.includes('forced')) ? (
-        <p>{t('accessCompare.relations.noEffect')}</p>
+        <p>
+          {off.length === 2 || off[0] === undefined
+            ? t('accessCompare.relations.noEffect')
+            : t('accessCompare.relations.noEffectThere', { environment: sides[off[0]].slug })}
+        </p>
       ) : null}
       {relation.differs.map((what) =>
         what === 'policies' ? (
@@ -760,6 +799,38 @@ function ProtectedRelation({ relation }: { readonly relation: RelationItem }): R
         ),
       )}
     </>
+  )
+}
+
+export function Schemas({ schemas }: { readonly schemas: D['schemas'] }): ReactNode {
+  if (schemas.total === 0) return null
+  return (
+    <Section
+      title={t('accessCompare.schemas.title')}
+      description={t('accessCompare.schemas.description')}
+    >
+      <Differences name="schemas" {...schemas}>
+        {(s) => (
+          <>
+            <p className="font-medium">{plainName(s.name)}</p>
+            {s.left.owner === s.right.owner ? null : (
+              <Both
+                label={t('accessCompare.schemas.owner')}
+                left={<Role side="left" name={s.left.owner} />}
+                right={<Role side="right" name={s.right.owner} />}
+              />
+            )}
+            {s.usage.onlyLeft.total + s.usage.onlyRight.total === 0 ? null : (
+              <Both
+                label={t('accessCompare.schemas.usage')}
+                left={<OnlyHere side="left" list={s.usage.onlyLeft} />}
+                right={<OnlyHere side="right" list={s.usage.onlyRight} />}
+              />
+            )}
+          </>
+        )}
+      </Differences>
+    </Section>
   )
 }
 
@@ -807,7 +878,15 @@ export function Functions({ functions }: { readonly functions: D['functions'] })
               left={side('left', f.left)}
               right={side('right', f.right)}
             />
-            {alike(f.left, f.right) ? <p>{t('accessCompare.notShown')}</p> : null}
+            {alike(f.left, f.right) ? (
+              <SameWords
+                cut={
+                  f.left !== null &&
+                  (f.left.callers.total > f.left.callers.names.length ||
+                    f.left.withoutUsage.total > f.left.withoutUsage.names.length)
+                }
+              />
+            ) : null}
           </>
         )}
       </Differences>
@@ -825,11 +904,18 @@ const marksOf = (r: D['rolesOnOneSide']['left']['items'][number]): string[] => [
 ]
 
 export function OneSide({ d }: { readonly d: D }): ReactNode {
-  const { rolesOnOneSide: roles, relationsOnOneSide: relations } = d
-  const none = t('accessCompare.oneSide.none')
+  const { rolesOnOneSide: roles, schemasOnOneSide: schemas, relationsOnOneSide: relations } = d
+  const sides = useSides()
+  /** What only this side has is left out when the other was not read to the end. */
+  const none = (side: SideName): string => {
+    const other = side === 'left' ? 'right' : 'left'
+    return d[other].complete
+      ? t('accessCompare.oneSide.none')
+      : t('accessCompare.oneSide.notKnown', { environment: sides[other].slug })
+  }
   const roleList = (side: SideName) =>
     roles[side].total === 0 ? (
-      none
+      none(side)
     ) : (
       <Cut total={roles[side].total}>
         {roles[side].items.map((r) => (
@@ -842,7 +928,7 @@ export function OneSide({ d }: { readonly d: D }): ReactNode {
     )
   const relationList = (side: SideName) =>
     relations[side].total === 0 ? (
-      none
+      none(side)
     ) : (
       <Cut total={relations[side].total}>
         {relations[side].items.map((r) => (
@@ -852,7 +938,13 @@ export function OneSide({ d }: { readonly d: D }): ReactNode {
     )
   const some = (list: { left: { total: number }; right: { total: number } }) =>
     list.left.total + list.right.total > 0
-  if (!some(roles) && !some(relations)) return null
+  const schemaList = (side: SideName) =>
+    schemas[side].total === 0 ? (
+      none(side)
+    ) : (
+      <Cut total={schemas[side].total}>{schemas[side].names.map(plainName)}</Cut>
+    )
+  if (!some(roles) && !some(schemas) && !some(relations)) return null
   return (
     <Section
       title={t('accessCompare.oneSide.title')}
@@ -864,6 +956,13 @@ export function OneSide({ d }: { readonly d: D }): ReactNode {
             label={t('accessCompare.oneSide.roles')}
             left={roleList('left')}
             right={roleList('right')}
+          />
+        ) : null}
+        {some(schemas) ? (
+          <Both
+            label={t('accessCompare.oneSide.schemas')}
+            left={schemaList('left')}
+            right={schemaList('right')}
           />
         ) : null}
         {some(relations) ? (

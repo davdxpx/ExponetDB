@@ -8641,6 +8641,10 @@
           },
           "left": {
             "properties": {
+              "complete": {
+                "description": "false: the catalog holds more than was read, so what is shown as missing or different here can be only unread.",
+                "type": "boolean"
+              },
               "database": {
                 "description": "Database.",
                 "maxLength": 63,
@@ -8682,6 +8686,7 @@
               "targetId",
               "database",
               "pgMajor",
+              "complete",
               "schemasNotCovered",
               "tablesWithRowSecurity",
               "observedAt"
@@ -8698,6 +8703,7 @@
                 "indirect_changes_not_followed",
                 "system_catalogs_not_covered",
                 "creating_not_covered",
+                "other_rights_not_covered",
                 "content_of_copies_not_known",
                 "schemas_not_covered",
                 "list_incomplete",
@@ -8725,7 +8731,8 @@
                           "security_invoker",
                           "owner",
                           "schema_owner",
-                          "kind"
+                          "kind",
+                          "parents"
                         ],
                         "type": "string"
                       },
@@ -8752,6 +8759,45 @@
                           "type": "string",
                           "x-untrusted": true
                         },
+                        "parents": {
+                          "description": "Tables it is a partition or an inheritance child of, at most 100: whoever may read one of them reads these rows too. One in a schema that the other side does not cover is left out.",
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "properties": {
+                                  "name": {
+                                    "description": "Name.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  },
+                                  "schema": {
+                                    "description": "Schema.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  }
+                                },
+                                "required": [
+                                  "schema",
+                                  "name"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "items"
+                          ],
+                          "type": "object"
+                        },
                         "rowSecurity": {
                           "type": "boolean"
                         },
@@ -8772,7 +8818,8 @@
                         "schemaOwner",
                         "rowSecurity",
                         "forced",
-                        "securityInvoker"
+                        "securityInvoker",
+                        "parents"
                       ],
                       "type": "object"
                     },
@@ -8861,6 +8908,45 @@
                           "type": "string",
                           "x-untrusted": true
                         },
+                        "parents": {
+                          "description": "Tables it is a partition or an inheritance child of, at most 100: whoever may read one of them reads these rows too. One in a schema that the other side does not cover is left out.",
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "properties": {
+                                  "name": {
+                                    "description": "Name.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  },
+                                  "schema": {
+                                    "description": "Schema.",
+                                    "maxLength": 63,
+                                    "type": "string",
+                                    "x-untrusted": true
+                                  }
+                                },
+                                "required": [
+                                  "schema",
+                                  "name"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "items"
+                          ],
+                          "type": "object"
+                        },
                         "rowSecurity": {
                           "type": "boolean"
                         },
@@ -8881,7 +8967,8 @@
                         "schemaOwner",
                         "rowSecurity",
                         "forced",
-                        "securityInvoker"
+                        "securityInvoker",
+                        "parents"
                       ],
                       "type": "object"
                     },
@@ -9004,6 +9091,10 @@
           },
           "right": {
             "properties": {
+              "complete": {
+                "description": "false: the catalog holds more than was read, so what is shown as missing or different here can be only unread.",
+                "type": "boolean"
+              },
               "database": {
                 "description": "Database.",
                 "maxLength": 63,
@@ -9045,6 +9136,7 @@
               "targetId",
               "database",
               "pgMajor",
+              "complete",
               "schemasNotCovered",
               "tablesWithRowSecurity",
               "observedAt"
@@ -9291,7 +9383,7 @@
                       "type": "object"
                     },
                     "canSwitchTo": {
-                      "description": "Roles it may take on. This and the four lists below leave out what a superuser on the other side can do anyway.",
+                      "description": "Roles it may take on. This and the lists below are empty where the role is a superuser on one side: it can do all of it, which its standouts say.",
                       "properties": {
                         "onlyLeft": {
                           "description": "Role names, at most 100 of them; total counts all.",
@@ -9358,6 +9450,7 @@
                           "creates_roles",
                           "can_switch_to",
                           "uses_rights_of",
+                          "uses_rights_after_switching",
                           "can_grant",
                           "can_set_password_of",
                           "new_tables"
@@ -9394,7 +9487,7 @@
                       "type": "object"
                     },
                     "newTables": {
-                      "description": "What default privileges give it on tables that a role of both sides creates from now on; at most 100 on each side.",
+                      "description": "What default privileges give it on tables that a role of both sides creates from now on, in schemas of both sides, beyond what it holds on every table there; at most 100 on each side.",
                       "properties": {
                         "onlyLeft": {
                           "properties": {
@@ -9656,8 +9749,66 @@
                       ],
                       "type": "object"
                     },
+                    "usesRightsAfterSwitching": {
+                      "description": "Roles whose rights it can use on one side only and there only after SET ROLE to a role between them.",
+                      "properties": {
+                        "onlyLeft": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        },
+                        "onlyRight": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "onlyLeft",
+                        "onlyRight"
+                      ],
+                      "type": "object"
+                    },
                     "usesRightsOf": {
-                      "description": "Roles whose rights it uses through a membership, as itself or after SET ROLE, apart from those of canSwitchTo.",
+                      "description": "Roles whose rights it uses as itself on one side only, without SET ROLE, apart from those of canSwitchTo.",
                       "properties": {
                         "onlyLeft": {
                           "description": "Role names, at most 100 of them; total counts all.",
@@ -9723,6 +9874,7 @@
                     "pastPolicies",
                     "canSwitchTo",
                     "usesRightsOf",
+                    "usesRightsAfterSwitching",
                     "canGrant",
                     "canSetPasswordOf",
                     "newTables"
@@ -9796,6 +9948,185 @@
           "same": {
             "description": "No difference in what was compared. The limits say what was not; false when a list was cut before it was compared.",
             "type": "boolean"
+          },
+          "schemas": {
+            "description": "Schemas of both sides that differ in their owner or in who holds USAGE, also those without a relation, at most 200.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "left": {
+                      "properties": {
+                        "owner": {
+                          "description": "Owner.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        }
+                      },
+                      "required": [
+                        "owner"
+                      ],
+                      "type": "object"
+                    },
+                    "name": {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "right": {
+                      "properties": {
+                        "owner": {
+                          "description": "Owner.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        }
+                      },
+                      "required": [
+                        "owner"
+                      ],
+                      "type": "object"
+                    },
+                    "usage": {
+                      "description": "Roles of both sides that hold USAGE on one side only, switching included.",
+                      "properties": {
+                        "onlyLeft": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        },
+                        "onlyRight": {
+                          "description": "Role names, at most 100 of them; total counts all.",
+                          "properties": {
+                            "names": {
+                              "items": {
+                                "description": "Role.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "type": "array"
+                            },
+                            "total": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "names"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "onlyLeft",
+                        "onlyRight"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "left",
+                    "right",
+                    "usage"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "schemasOnOneSide": {
+            "description": "Schemas without a counterpart, at most 100 on each side, under the same rules as relationsOnOneSide. Default privileges for one of them are not compared.",
+            "properties": {
+              "left": {
+                "description": "Role names, at most 100 of them; total counts all.",
+                "properties": {
+                  "names": {
+                    "items": {
+                      "description": "Role.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "type": "array"
+                  },
+                  "total": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "total",
+                  "names"
+                ],
+                "type": "object"
+              },
+              "right": {
+                "description": "Role names, at most 100 of them; total counts all.",
+                "properties": {
+                  "names": {
+                    "items": {
+                      "description": "Role.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "type": "array"
+                  },
+                  "total": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "total",
+                  "names"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "left",
+              "right"
+            ],
+            "type": "object"
           },
           "source": {
             "description": "live, sampled, cached, agent_reported or inferred.",
@@ -9886,8 +10217,10 @@
           "compared",
           "weaker",
           "rolesOnOneSide",
+          "schemasOnOneSide",
           "relationsOnOneSide",
           "roles",
+          "schemas",
           "rights",
           "relations",
           "functions",
@@ -10227,7 +10560,7 @@
         "type": "object"
       },
       "DbAccessLimit": {
-        "description": "policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a change through a view, a parent table, a partition or a table that shares a child, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table, and its row policies may not apply; system_catalogs_not_covered: grants on the tables of PostgreSQL itself (pg_catalog, information_schema) are not part of the answer; creating_not_covered: whether a role may create schemas, tables or databases is not part of the answer; content_of_copies_not_known: which rows a materialized view still holds, also of tables its query no longer names, is not known; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.",
+        "description": "policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a change through a view, a parent table, a partition or a table that shares a child, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table, and its row policies may not apply; system_catalogs_not_covered: grants on the tables of PostgreSQL itself (pg_catalog, information_schema) are not part of the answer; creating_not_covered: whether a role may create schemas, tables or databases is not part of the answer; other_rights_not_covered: rights on functions that run with the rights of the caller (those of PostgreSQL itself included), on sequences, large objects, types, foreign servers and server settings, whether a role may pass a right on (GRANT OPTION), and what is set on the role itself (ALTER ROLE) are not part of the answer; content_of_copies_not_known: which rows a materialized view still holds, also of tables its query no longer names, is not known; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.",
         "enum": [
           "policy_text_not_judged",
           "code_not_read",
@@ -10235,6 +10568,7 @@
           "indirect_changes_not_followed",
           "system_catalogs_not_covered",
           "creating_not_covered",
+          "other_rights_not_covered",
           "content_of_copies_not_known",
           "schemas_not_covered",
           "list_incomplete"

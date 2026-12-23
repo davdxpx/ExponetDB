@@ -1267,6 +1267,7 @@ export type DatabaseAccessComparison = {
     readonly total: number
   }
   readonly left: {
+    readonly complete: boolean
     readonly database: string
     readonly observedAt: string
     readonly pgMajor: number
@@ -1274,14 +1275,21 @@ export type DatabaseAccessComparison = {
     readonly tablesWithRowSecurity: number
     readonly targetId: string
   }
-  readonly limits: ReadonlyArray<"policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "system_catalogs_not_covered" | "creating_not_covered" | "content_of_copies_not_known" | "schemas_not_covered" | "list_incomplete" | "matched_by_name" | "ways_not_compared" | "text_not_compared" | "versions_differ">
+  readonly limits: ReadonlyArray<"policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "system_catalogs_not_covered" | "creating_not_covered" | "other_rights_not_covered" | "content_of_copies_not_known" | "schemas_not_covered" | "list_incomplete" | "matched_by_name" | "ways_not_compared" | "text_not_compared" | "versions_differ">
   readonly relations: {
     readonly items: ReadonlyArray<{
-      readonly differs: ReadonlyArray<"row_security" | "forced" | "policies" | "security_invoker" | "owner" | "schema_owner" | "kind">
+      readonly differs: ReadonlyArray<"row_security" | "forced" | "policies" | "security_invoker" | "owner" | "schema_owner" | "kind" | "parents">
       readonly left: {
         readonly forced: boolean
         readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
         readonly owner: string
+        readonly parents: {
+          readonly items: ReadonlyArray<{
+            readonly name: string
+            readonly schema: string
+          }>
+          readonly total: number
+        }
         readonly rowSecurity: boolean
         readonly schemaOwner: string
         readonly securityInvoker: boolean
@@ -1299,6 +1307,13 @@ export type DatabaseAccessComparison = {
         readonly forced: boolean
         readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
         readonly owner: string
+        readonly parents: {
+          readonly items: ReadonlyArray<{
+            readonly name: string
+            readonly schema: string
+          }>
+          readonly total: number
+        }
         readonly rowSecurity: boolean
         readonly schemaOwner: string
         readonly securityInvoker: boolean
@@ -1324,6 +1339,7 @@ export type DatabaseAccessComparison = {
     }
   }
   readonly right: {
+    readonly complete: boolean
     readonly database: string
     readonly observedAt: string
     readonly pgMajor: number
@@ -1385,7 +1401,7 @@ export type DatabaseAccessComparison = {
           readonly total: number
         }
       }
-      readonly differs: ReadonlyArray<"past_policies" | "standouts" | "login" | "connect" | "creates_roles" | "can_switch_to" | "uses_rights_of" | "can_grant" | "can_set_password_of" | "new_tables">
+      readonly differs: ReadonlyArray<"past_policies" | "standouts" | "login" | "connect" | "creates_roles" | "can_switch_to" | "uses_rights_of" | "uses_rights_after_switching" | "can_grant" | "can_set_password_of" | "new_tables">
       readonly left: {
         readonly connect: boolean
         readonly createsRoles: boolean
@@ -1437,6 +1453,16 @@ export type DatabaseAccessComparison = {
         readonly left: string
         readonly right: string
       }
+      readonly usesRightsAfterSwitching: {
+        readonly onlyLeft: {
+          readonly names: readonly string[]
+          readonly total: number
+        }
+        readonly onlyRight: {
+          readonly names: readonly string[]
+          readonly total: number
+        }
+      }
       readonly usesRightsOf: {
         readonly onlyLeft: {
           readonly names: readonly string[]
@@ -1461,6 +1487,38 @@ export type DatabaseAccessComparison = {
     }
   }
   readonly same: boolean
+  readonly schemas: {
+    readonly items: ReadonlyArray<{
+      readonly left: {
+        readonly owner: string
+      }
+      readonly name: string
+      readonly right: {
+        readonly owner: string
+      }
+      readonly usage: {
+        readonly onlyLeft: {
+          readonly names: readonly string[]
+          readonly total: number
+        }
+        readonly onlyRight: {
+          readonly names: readonly string[]
+          readonly total: number
+        }
+      }
+    }>
+    readonly total: number
+  }
+  readonly schemasOnOneSide: {
+    readonly left: {
+      readonly names: readonly string[]
+      readonly total: number
+    }
+    readonly right: {
+      readonly names: readonly string[]
+      readonly total: number
+    }
+  }
   readonly source: string
   readonly weaker: {
     readonly left: {
@@ -1535,7 +1593,7 @@ export type DbAccessHeld = {
   readonly schemaUsage: boolean
 }
 
-export type DbAccessLimit = "policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "system_catalogs_not_covered" | "creating_not_covered" | "content_of_copies_not_known" | "schemas_not_covered" | "list_incomplete"
+export type DbAccessLimit = "policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "system_catalogs_not_covered" | "creating_not_covered" | "other_rights_not_covered" | "content_of_copies_not_known" | "schemas_not_covered" | "list_incomplete"
 
 export type DbAccessPastState = "directly" | "elsewhere" | "held_by_policies" | "not_read"
 

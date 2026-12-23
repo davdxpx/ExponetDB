@@ -19,6 +19,7 @@ import {
   NotCompared,
   OneSide,
   Protection,
+  Schemas,
   SidesProvider,
 } from './differences.tsx'
 import { BackToAll, inside, OLD_AFTER_MS } from './parts.tsx'
@@ -141,6 +142,7 @@ function Read({
                 <Answer d={d} busy={query.isFetching} onRead={() => void query.refetch()} />
                 <NotCompared d={d} />
                 <ChangedRoles roles={d.roles} />
+                <Schemas schemas={d.schemas} />
                 <DifferentRights rights={d.rights} />
                 <Protection relations={d.relations} />
                 <Functions functions={d.functions} />

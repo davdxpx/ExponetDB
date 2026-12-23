@@ -249,6 +249,13 @@ export class AccessResolver {
     )
   }
 
+  /** What `role`, as itself, holds on every table there is and will be, through a predefined role. */
+  onEveryTable(role: RoleFact): readonly RelationPrivilege[] {
+    return Object.entries(PREDEFINED).flatMap(([name, held]) =>
+      this.#predefined(this.uses(role), name) === undefined ? [] : held,
+    )
+  }
+
   schemaUsage(role: RoleFact, schemaOid: string): boolean {
     const schema = this.facts.schemas.get(schemaOid)
     return (

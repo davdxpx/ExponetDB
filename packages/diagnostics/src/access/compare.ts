@@ -14,6 +14,7 @@ import {
   PUBLIC_OID,
   type RelationFact,
   type RoleFact,
+  type SchemaFact,
 } from './facts.ts'
 import { covers, type Held, hasPolicies, isTable } from './resolve.ts'
 import {
@@ -52,6 +53,7 @@ type Answer = DatabaseAccessComparison
 type RoleItem = Answer['roles']['items'][number]
 type RightsItem = Answer['rights']['items'][number]
 type RelationItem = Answer['relations']['items'][number]
+type SchemaItem = Answer['schemas']['items'][number]
 type FunctionItem = Answer['functions']['items'][number]
 
 export const ONE_SIDE_SHOWN = 200
@@ -59,6 +61,7 @@ export const ROLE_ITEMS_SHOWN = 200
 export const RIGHTS_SHOWN = 500
 export const RELATION_ITEMS_SHOWN = 500
 export const FUNCTION_ITEMS_SHOWN = 200
+export const SCHEMA_ITEMS_SHOWN = 200
 /** Kinds of differences one comparison may hold before the list is cut. */
 const RIGHTS_KEPT = 50_000
 /** Names that the differences of one role may spell out before they are merged with those of the others. */
@@ -77,6 +80,8 @@ interface Side {
   /** The listed roles by the name both sides share, and by their own. */
   readonly byShared: ReadonlyMap<string, RoleFact>
   readonly creators: ReadonlyMap<string, RoleFact>
+  /** The schemas it does not cover. */
+  readonly excluded: ReadonlySet<string>
 }
 
 const unique = (facts: AccessFacts) => new Map(listed(facts).map((r) => [r.name, r]))
@@ -350,39 +355,42 @@ async function rightsDiffer(
   }
 }
 
-/**
- * The roles in one of two lists only, by the name both sides share. `leaveOut`
- * is said elsewhere; `others` is what a list is compared with when it is not
- * the other list.
- */
+/** The roles in one of two lists only, by the name both sides share; `except` is said elsewhere. */
 const onlyIn = (
   sides: Two<Side>,
   lists: Two<readonly RoleFact[]>,
-  leaveOut: Two<readonly RoleFact[]> = [[], []],
-  others: Two<readonly RoleFact[]> = lists,
+  except: Two<ReadonlySet<RoleFact>> = [new Set(), new Set()],
 ) => {
   const nameIn = (at: 0 | 1, r: RoleFact) => sides[at].shared.get(r.oid) ?? r.name
   const only = (at: 0 | 1, other: 0 | 1) => {
-    const there = new Set(others[other].map((r) => nameIn(other, r)))
-    const said = new Set(leaveOut[at])
-    return nameList(lists[at].filter((r) => !said.has(r) && !there.has(nameIn(at, r))).sort(byName))
+    const there = new Set(lists[other].map((r) => nameIn(other, r)))
+    return lists[at].filter((r) => !except[at].has(r) && !there.has(nameIn(at, r)))
   }
-  return { onlyLeft: only(0, 1), onlyRight: only(1, 0) }
+  return [only(0, 1), only(1, 0)] as const
 }
+
+const named = ([left, right]: Two<readonly RoleFact[]>) => ({
+  onlyLeft: nameList([...left].sort(byName)),
+  onlyRight: nameList([...right].sort(byName)),
+})
 
 type DefaultItem = RoleItem['newTables']['onlyLeft']['items'][number]
 
 /**
  * What default privileges give the role on tables a role of both sides creates:
  * compared is what it ends up with in each schema, not which entry gives it.
- * Whoever uses the rights of the creating role owns those tables.
+ * Whoever uses the rights of the creating role owns those tables, which the
+ * memberships say. A schema of one side only is listed as such.
  */
 async function defaultsDiffer(
   sides: Two<Side>,
   roles: Two<RoleFact>,
-  superuser: Two<boolean>,
 ): Promise<RoleItem['newTables']> {
   const { work } = sides[0].c
+  const anyway = [
+    sides[0].c.access.onEveryTable(roles[0]),
+    sides[1].c.access.onEveryTable(roles[1]),
+  ] as const
   const known = sides[0].c.access.privileges.filter((p) => sides[1].c.access.privileges.includes(p))
   const only: [DefaultItem[], DefaultItem[]] = [[], []]
   const at = async (i: 0 | 1) => {
@@ -406,18 +414,18 @@ async function defaultsDiffer(
     const gets = (i: 0 | 1, schema: string | null) =>
       (entries[i]?.get(schema) ?? entries[i]?.get(null) ?? []).filter((p) => known.includes(p))
     const more = (i: 0 | 1, schema: string | null) => {
-      const other = gets(i === 0 ? 1 : 0, schema)
-      return gets(i, schema).filter((p) => !other.includes(p))
+      const other = i === 0 ? 1 : 0
+      const there = [...gets(other, schema), ...anyway[other]]
+      return gets(i, schema).filter((p) => !there.includes(p))
     }
-    const named = new Set([...(entries[0]?.keys() ?? []), ...(entries[1]?.keys() ?? [])])
-    const schemas = [...named].filter(
+    const mentioned = new Set([...(entries[0]?.keys() ?? []), ...(entries[1]?.keys() ?? [])])
+    const schemas = [...mentioned].filter(
       (s): s is string => s !== null && given[0].schemas.has(s) && given[1].schemas.has(s),
     )
     for (const [i, createdBy] of [
       [0, by[0].name],
       [1, by[1].name],
     ] as const) {
-      if (superuser[i === 0 ? 1 : 0]) continue
       const everywhere = more(i, null)
       const other = schemas.filter((s) => more(i, s).join() !== everywhere.join()).sort()
       if (everywhere.length > 0) {
@@ -479,27 +487,43 @@ async function roleDiffers(
     pastPolicies.items.push({ ...placeOf(l), left: states[0], right: states[1] })
   }
 
-  // A superuser on the other side can do all of it anyway.
-  const of = (list: (side: Side, role: RoleFact) => readonly RoleFact[]) =>
-    onlyIn(sides, [
-      right.superuser ? [] : list(sides[0], roles[0]),
-      left.superuser ? [] : list(sides[1], roles[1]),
-    ])
-  const canSwitchTo = of((s, r) => s.c.access.switches(r))
-  // What is new only because it may be taken on stands there already.
-  const used = [
-    [...sides[0].c.access.everything(roles[0]).roles()],
-    [...sides[1].c.access.everything(roles[1]).roles()],
-  ] as const
-  const usesRightsOf = onlyIn(
-    sides,
-    [right.superuser ? [] : used[0], left.superuser ? [] : used[1]],
-    [sides[0].c.access.acting(roles[0]), sides[1].c.access.acting(roles[1])],
-    used,
+  // A superuser can do all of it, which is said where it stands out.
+  const superuser = left.superuser || right.superuser
+  const of = (list: (side: Side, role: RoleFact) => Iterable<RoleFact>) =>
+    superuser
+      ? ([[], []] as const)
+      : ([[...list(sides[0], roles[0])], [...list(sides[1], roles[1])]] as const)
+  const switches = of((s, r) => s.c.access.switches(r))
+  const onlySwitches = onlyIn(sides, switches)
+  const canSwitchTo = named(onlySwitches)
+  const itself = of((s, r) => s.c.access.uses(r).roles())
+  const usesRightsOf = named(
+    onlyIn(sides, itself, [new Set(onlySwitches[0]), new Set(onlySwitches[1])]),
   )
-  const canGrant = of((s, r) => s.c.access.canGrant(r))
-  const canSetPasswordOf = of((s, r) => s.c.access.setsPasswordOf(r))
-  const newTables = await defaultsDiffer(sides, roles, [left.superuser, right.superuser])
+  // A role between them can be one PostgreSQL defines, which is not compared for itself.
+  const usesRightsAfterSwitching = named(
+    onlyIn(
+      sides,
+      of((s, r) => s.c.access.everything(r).roles()),
+      [new Set([...switches[0], ...itself[0]]), new Set([...switches[1], ...itself[1]])],
+    ),
+  )
+  const canGrant = named(
+    onlyIn(
+      sides,
+      of((s, r) => s.c.access.canGrant(r)),
+    ),
+  )
+  const canSetPasswordOf = named(
+    onlyIn(
+      sides,
+      of((s, r) => s.c.access.setsPasswordOf(r)),
+    ),
+  )
+  const nothingNew = { total: 0, items: [] }
+  const newTables = superuser
+    ? { onlyLeft: nothingNew, onlyRight: nothingNew }
+    : await defaultsDiffer(sides, roles)
 
   const standsOut = (s: typeof left) =>
     s.standouts.map((x) => `${x.kind}:${x.bySwitchingTo === null}`).join()
@@ -512,6 +536,7 @@ async function roleDiffers(
   if (left.createsRoles !== right.createsRoles) differs.push('creates_roles')
   if (some(canSwitchTo)) differs.push('can_switch_to')
   if (some(usesRightsOf)) differs.push('uses_rights_of')
+  if (some(usesRightsAfterSwitching)) differs.push('uses_rights_after_switching')
   if (some(canGrant)) differs.push('can_grant')
   if (some(canSetPasswordOf)) differs.push('can_set_password_of')
   if (newTables.onlyLeft.total + newTables.onlyRight.total > 0) differs.push('new_tables')
@@ -530,6 +555,7 @@ async function roleDiffers(
     pastPolicies,
     canSwitchTo,
     usesRightsOf,
+    usesRightsAfterSwitching,
     canGrant,
     canSetPasswordOf,
     newTables,
@@ -574,6 +600,16 @@ function relationDiffers(sides: Two<Side>, rels: Two<RelationFact>): RelationIte
   if (sharedName(0, l.owner) !== sharedName(1, r.owner)) differs.push('owner')
   if (sharedName(0, schemaOwner(0)) !== sharedName(1, schemaOwner(1))) differs.push('schema_owner')
   if (l.kind !== r.kind) differs.push('kind')
+  // A parent in a schema that the other side leaves out would only look missing there.
+  const parents = (i: 0 | 1) => {
+    const { facts } = sides[i]
+    return (facts.parents.get(rels[i].oid) ?? [])
+      .flatMap((oid) => facts.relations.get(oid) ?? [])
+      .filter((p) => !sides[i === 0 ? 1 : 0].excluded.has(p.schema))
+      .sort(byPlace)
+  }
+  const inherits = [parents(0), parents(1)] as const
+  if (inherits[0].map(placeKey).join() !== inherits[1].map(placeKey).join()) differs.push('parents')
   if (differs.length === 0) return null
   const side = (i: 0 | 1) => ({
     kind: rels[i].kind,
@@ -582,8 +618,52 @@ function relationDiffers(sides: Two<Side>, rels: Two<RelationFact>): RelationIte
     rowSecurity: rels[i].rowSecurity,
     forced: rels[i].forced,
     securityInvoker: rels[i].securityInvoker,
+    parents: { total: inherits[i].length, items: inherits[i].slice(0, NAMES_SHOWN).map(placeOf) },
   })
   return { ...placeOf(l), differs, left: side(0), right: side(1), policies }
+}
+
+/**
+ * Schemas, also those that hold no relation yet: whoever may use one reaches
+ * what is created there. A role that differs is named once for each schema.
+ */
+async function schemasDiffer(
+  sides: Two<Side>,
+  both: readonly Two<SchemaFact>[],
+  roles: readonly Two<RoleFact>[],
+): Promise<Answer['schemas']> {
+  const { work } = sides[0].c
+  const items: SchemaItem[] = []
+  let total = 0
+  /** Most schemas share their list of rights with others. */
+  const looked = new Map<string, SchemaItem['usage']>()
+  const like = (s: SchemaFact) => [...s.acl].map(([grantee, held]) => [grantee, [...held]])
+  for (const [l, r] of both) {
+    const key = JSON.stringify([like(l), like(r)])
+    let usage = looked.get(key)
+    if (usage === undefined) {
+      const only: [RoleFact[], RoleFact[]] = [[], []]
+      for (const [left, right] of roles) {
+        if (work.due()) await work.pause()
+        const here = sides[0].c.access.schemaUsageByAnyRole(left, l.oid)
+        const there = sides[1].c.access.schemaUsageByAnyRole(right, r.oid)
+        if (here && !there) only[0].push(left)
+        if (there && !here) only[1].push(right)
+      }
+      usage = named(only)
+      looked.set(key, usage)
+    }
+    const owner = (i: 0 | 1, s: SchemaFact) => sides[i].shared.get(s.owner) ?? s.owner
+    const same = owner(0, l) === owner(1, r)
+    if (same && usage.onlyLeft.total + usage.onlyRight.total === 0) continue
+    total++
+    if (items.length === SCHEMA_ITEMS_SHOWN) continue
+    const nameOf = (i: 0 | 1, s: SchemaFact) => ({
+      owner: sides[i].facts.roles.get(s.owner)?.name ?? s.owner,
+    })
+    items.push({ name: l.name, left: nameOf(0, l), right: nameOf(1, r), usage })
+  }
+  return { total, items }
 }
 
 interface Callers {
@@ -682,6 +762,9 @@ async function aloneOf({ c }: Side, roles: readonly RoleFact[]) {
   }
 }
 
+const schemasOf = (facts: AccessFacts) =>
+  [...facts.schemas.values()].map((s) => ({ ...s, schema: s.name })).sort(byName)
+
 export async function accessComparisonView(
   targets: Two<AnswerFor>,
   reads: Two<AccessRead>,
@@ -702,12 +785,18 @@ export async function accessComparisonView(
       shared,
       byShared: new Map(list.map((r) => [shared.get(r.oid) ?? r.name, r])),
       creators: new Map(list.map((r) => [r.name, r])),
+      excluded: new Set(facts.excludedSchemas),
     }
   }
   const sides = [await sideOf(0), await sideOf(1)] as const
   const relations = sidesOf(
     [sortedRelations(sides[0].facts), sortedRelations(sides[1].facts)],
     placeKey,
+    [sides[0].facts, sides[1].facts],
+  )
+  const schemas = sidesOf<SchemaFact & { readonly schema: string }>(
+    [schemasOf(sides[0].facts), schemasOf(sides[1].facts)],
+    (s) => s.name,
     [sides[0].facts, sides[1].facts],
   )
   const tables = relations.both.filter(([l, r]) => hasPolicies(l) && hasPolicies(r))
@@ -745,6 +834,11 @@ export async function accessComparisonView(
   relationItems.sort((a, b) => weight(a) - weight(b))
 
   const functions = await functionsDiffer(sides, roles.both)
+  const differentSchemas = await schemasDiffer(
+    sides,
+    schemas.both,
+    roles.both.filter(([l, r]) => !l.superuser && !r.superuser),
+  )
   const heads = [head(targets[0], reads[0]), head(targets[1], reads[1])] as const
   const limits = new Set<string>([
     ...heads[0].limits,
@@ -758,6 +852,7 @@ export async function accessComparisonView(
     targetId: brand('tgt', targets[i].targetId),
     database: heads[i].database,
     pgMajor: sides[i].facts.major,
+    complete: sides[i].facts.complete,
     schemasNotCovered: heads[i].schemasNotCovered,
     tablesWithRowSecurity: [...sides[i].facts.relations.values()].filter(hasPolicies).length,
     observedAt: heads[i].observedAt,
@@ -783,9 +878,12 @@ export async function accessComparisonView(
   const differences =
     roles.alone[0].length +
     roles.alone[1].length +
+    schemas.alone[0].length +
+    schemas.alone[1].length +
     relations.alone[0].length +
     relations.alone[1].length +
     roleItems.length +
+    differentSchemas.total +
     rights.length +
     relationItems.length +
     functions.total
@@ -797,8 +895,10 @@ export async function accessComparisonView(
     compared: { roles: roles.both.length, relations: relations.both.length },
     weaker: { left: weaker(0), right: weaker(1) },
     rolesOnOneSide: { left: alone[0].list, right: alone[1].list },
+    schemasOnOneSide: { left: nameList(schemas.alone[0]), right: nameList(schemas.alone[1]) },
     relationsOnOneSide: { left: places(relations.alone[0]), right: places(relations.alone[1]) },
     roles: { total: roleItems.length, items: roleItems.slice(0, ROLE_ITEMS_SHOWN) },
+    schemas: differentSchemas,
     rights: { total: rights.length, items: rights.slice(0, RIGHTS_SHOWN) },
     relations: {
       total: relationItems.length,

@@ -226,6 +226,8 @@ export const databaseAccessMessages = {
   'dbAccess.limits.system_catalogs_not_covered':
     'Grants on the tables of PostgreSQL itself (pg_catalog)',
   'dbAccess.limits.creating_not_covered': 'Whether a role may create schemas, tables or databases',
+  'dbAccess.limits.other_rights_not_covered':
+    'Rights on functions that run with the rights of the caller, on sequences, large objects, types, foreign servers and server settings; whether a right may be passed on (GRANT OPTION); what is set on the role itself',
   'dbAccess.limits.content_of_copies_not_known':
     'Which rows a materialized view still holds, also of tables its query no longer names',
   'dbAccess.limits.schemas_not_covered': 'Anything in the schemas outside the managed ones',

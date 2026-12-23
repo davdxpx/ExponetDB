@@ -280,6 +280,7 @@ export const LIMIT_KEYS: Readonly<Record<DbAccessLimit, MessageKey>> = {
   indirect_changes_not_followed: 'dbAccess.limits.indirect_changes_not_followed',
   system_catalogs_not_covered: 'dbAccess.limits.system_catalogs_not_covered',
   creating_not_covered: 'dbAccess.limits.creating_not_covered',
+  other_rights_not_covered: 'dbAccess.limits.other_rights_not_covered',
   content_of_copies_not_known: 'dbAccess.limits.content_of_copies_not_known',
   schemas_not_covered: 'dbAccess.limits.schemas_not_covered',
   list_incomplete: 'dbAccess.limits.list_incomplete',

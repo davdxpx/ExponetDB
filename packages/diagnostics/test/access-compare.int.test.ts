@@ -279,11 +279,14 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
       const only = (answer: DatabaseAccessComparison, ...parts: string[]) => {
         const totals = {
           roles: answer.roles.total,
+          schemas: answer.schemas.total,
           rights: answer.rights.total,
           relations: answer.relations.total,
           functions: answer.functions.total,
           left: answer.relationsOnOneSide.left.total,
           right: answer.relationsOnOneSide.right.total,
+          leftSchemas: answer.schemasOnOneSide.left.total,
+          rightSchemas: answer.schemasOnOneSide.right.total,
         }
         expect(Object.entries(totals).flatMap(([k, n]) => (n > 0 ? [k] : []))).toEqual(parts)
         expect(answer.same).toBe(parts.length === 0)
@@ -294,7 +297,12 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         only(answer)
         expect(answer.compared.relations).toBe(4)
         expect(answer.limits).toEqual(
-          expect.arrayContaining(['matched_by_name', 'ways_not_compared', 'text_not_compared']),
+          expect.arrayContaining([
+            'other_rights_not_covered',
+            'matched_by_name',
+            'ways_not_compared',
+            'text_not_compared',
+          ]),
         )
         expect(answer.limits).not.toContain('versions_differ')
       })
@@ -494,7 +502,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         const of = async (...changes: string[]) =>
           factsOf(server, await build(server, [], () => [...schema, ...lend, ...changes]))
         const answer = await compare(await of(), await of(`REVOKE USAGE ON SCHEMA fn FROM ${app}`))
-        only(answer, 'functions')
+        only(answer, 'schemas', 'functions')
         const [item] = answer.functions.items
         expect(item?.left?.withoutUsage.names).not.toContain(app)
         expect(item?.right?.withoutUsage.names).toContain(app)
@@ -505,6 +513,63 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           `ALTER FUNCTION fn.f(integer) OWNER TO ${owner}`,
         )
         only(await compare(await of(), renamed))
+      })
+
+      it('finds a table whose rows show through another one', async () => {
+        const tables = [
+          'CREATE TABLE shop.pub (id integer)',
+          'CREATE TABLE shop.secret (id integer)',
+          'INSERT INTO shop.secret VALUES (1)',
+          `GRANT SELECT ON shop.pub TO ${viewer}`,
+        ]
+        const seen: number[] = []
+        const of = async (...changes: string[]) => {
+          const db = await build(server, [], () => [...schema, ...tables, ...changes])
+          await withSuperuser(server, db, async (c) => {
+            const rows = await acting(c, viewer ?? '', () => c.query('SELECT * FROM shop.pub'))
+            seen.push(rows?.rowCount ?? -1)
+          })
+          return factsOf(server, db)
+        }
+        const inherits = await of('ALTER TABLE shop.secret INHERIT shop.pub')
+        const answer = await compare(await of(), inherits)
+        expect(seen).toEqual([1, 0])
+        only(answer, 'relations')
+        expect(answer.relations.items).toEqual([
+          expect.objectContaining({
+            name: 'secret',
+            differs: ['parents'],
+            left: expect.objectContaining({ parents: { total: 0, items: [] } }),
+            right: expect.objectContaining({
+              parents: { total: 1, items: [{ schema: 'shop', name: 'pub' }] },
+            }),
+          }),
+        ])
+        only(await compare(inherits, inherits))
+      })
+
+      it('finds an empty schema that a role may use, that has another owner, or that is not there', async () => {
+        const of = async (...changes: string[]) =>
+          factsOf(server, await build(server, [], () => [...schema, ...changes]))
+        const none = await of()
+        const some = await of('CREATE SCHEMA extra')
+        const there = await compare(none, some)
+        only(there, 'rightSchemas')
+        expect(there.schemasOnOneSide.right.names).toEqual(['extra'])
+        const uncovered = await compare({ ...none, excludedSchemas: ['extra'] }, some)
+        only(uncovered)
+        const usable = await compare(
+          some,
+          await of('CREATE SCHEMA extra', `GRANT USAGE ON SCHEMA extra TO ${viewer}`),
+        )
+        only(usable, 'schemas')
+        expect(usable.schemas.items).toMatchObject([
+          { name: 'extra', usage: { onlyLeft: { total: 0 }, onlyRight: { names: [viewer] } } },
+        ])
+        const owned = await compare(some, await of(`CREATE SCHEMA extra AUTHORIZATION ${owner}`))
+        expect(owned.schemas.items).toMatchObject([
+          { left: { owner: 'postgres' }, right: { owner } },
+        ])
       })
 
       describe('of the roles themselves', () => {
@@ -548,6 +613,17 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
             },
           ],
           [
+            'using a role that it could only take on',
+            [`GRANT ${team} TO ${app} WITH INHERIT TRUE`],
+            [`GRANT ${team} TO ${app} WITH INHERIT FALSE`],
+            {
+              differs: ['uses_rights_of'],
+              canSwitchTo: nobody,
+              usesRightsOf: { onlyRight: { names: [team] } },
+              usesRightsAfterSwitching: nobody,
+            },
+          ],
+          [
             'using a role it cannot take on',
             [`GRANT pg_checkpoint, ${viewer} TO ${app} WITH INHERIT TRUE, SET FALSE`],
             [`REVOKE pg_checkpoint, ${viewer} FROM ${app}`],
@@ -574,10 +650,44 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           expect(item).toMatchObject({
             canSwitchTo: nobody,
             usesRightsOf: nobody,
+            usesRightsAfterSwitching: nobody,
             canGrant: nobody,
             canSetPasswordOf: nobody,
           })
           expect(item?.differs).toContain('standouts')
+        })
+
+        it('finds that a role owns new tables where it only could take on their creator', async () => {
+          const db = await build(server, [], () => [
+            ...schema,
+            `ALTER DEFAULT PRIVILEGES FOR ROLE ${team} GRANT SELECT ON TABLES TO ${app}`,
+          ])
+          const answer = await compare(
+            await factsOf(server, db),
+            await after(
+              [`GRANT ${team} TO ${app} WITH INHERIT TRUE`],
+              [`GRANT ${team} TO ${app} WITH INHERIT FALSE`],
+            ),
+          )
+          expect(answer.roles.items).toMatchObject([
+            { role: { left: app }, usesRightsOf: { onlyRight: { names: [team] } } },
+          ])
+        })
+
+        it('finds no new tables where a role reads every table anyway', async () => {
+          const right = await build(server, [], () => [
+            ...schema,
+            `ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} GRANT SELECT, DELETE ON TABLES TO ${viewer}`,
+          ])
+          const answer = await compare(
+            await after(
+              [`GRANT pg_read_all_data TO ${viewer}`],
+              [`REVOKE pg_read_all_data FROM ${viewer}`],
+            ),
+            await factsOf(server, right),
+          )
+          const item = answer.roles.items.find((r) => r.role.left === viewer)
+          expect(item?.newTables.onlyRight.items.map((n) => n.privileges)).toEqual([['DELETE']])
         })
 
         it('compares that every row is seen, not why', async () => {

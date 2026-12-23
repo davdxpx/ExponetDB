@@ -92,6 +92,7 @@ const oneSide = {
   limits: undefined,
   source: undefined,
   pgMajor: 17,
+  complete: true,
   tablesWithRowSecurity: 3,
 }
 const protects = { withoutRowSecurity: 0, pastPolicies: 0, pastPoliciesAlone: 0 }
@@ -102,6 +103,7 @@ const relationSide = {
   rowSecurity: true,
   forced: true,
   securityInvoker: false,
+  parents: { total: 0, items: [] },
 }
 const comparison = {
   left: oneSide,
@@ -114,6 +116,7 @@ const comparison = {
     right: { ...protects, withoutRowSecurity: 2, pastPolicies: 1 },
   },
   rolesOnOneSide: { left: { total: 1, items: [role] }, right: { total: 0, items: [] } },
+  schemasOnOneSide: { left: names(), right: names('drafts') },
   relationsOnOneSide: {
     left: { total: 0, items: [] },
     right: { total: 300, items: [{ schema: 'public', name: 'extra' }] },
@@ -130,6 +133,7 @@ const comparison = {
           'creates_roles',
           'can_switch_to',
           'uses_rights_of',
+          'uses_rights_after_switching',
           'new_tables',
         ],
         left: { login: true, connect: true, createsRoles: false, standouts: [] },
@@ -147,6 +151,7 @@ const comparison = {
         },
         canSwitchTo: { onlyLeft: names(), onlyRight: names('service') },
         usesRightsOf: { onlyLeft: names('pg_checkpoint'), onlyRight: names() },
+        usesRightsAfterSwitching: { onlyLeft: names(), onlyRight: names('pg_monitor') },
         canGrant: { onlyLeft: names(), onlyRight: names() },
         canSetPasswordOf: { onlyLeft: names(), onlyRight: names() },
         newTables: {
@@ -163,6 +168,17 @@ const comparison = {
           },
           onlyRight: { total: 0, items: [] },
         },
+      },
+    ],
+  },
+  schemas: {
+    total: 1,
+    items: [
+      {
+        name: 'archive',
+        left: { owner: 'app_owner' },
+        right: { owner: 'boss' },
+        usage: { onlyLeft: names(), onlyRight: names('web') },
       },
     ],
   },
@@ -192,9 +208,13 @@ const comparison = {
       {
         schema: 'public',
         name: 'notes',
-        differs: ['row_security', 'policies'],
+        differs: ['row_security', 'policies', 'parents'],
         left: relationSide,
-        right: { ...relationSide, rowSecurity: false },
+        right: {
+          ...relationSide,
+          rowSecurity: false,
+          parents: { total: 1, items: [{ schema: 'public', name: 'all_notes' }] },
+        },
         policies: {
           onlyLeft: ['own_office'],
           onlyRight: [],
@@ -425,7 +445,14 @@ describe('schema access', () => {
       'on new tables of app_owner in any schema except archive only on the left: SELECT',
       'and 3 more kinds of new tables only on the left',
       'Row security is off on the right for 2 tables that have it on the left.',
-      '1 role reads past row policies on the right and not on the left.',
+      '1 role reads past the policies of a table on the right, but not of that table on the left.',
+      'uses after SET ROLE the rights of only on the right: pg_monitor',
+      '- archive',
+      'owner: left app_owner, right boss',
+      'USAGE held by only on the right: web',
+      '- schemas on the right: drafts',
+      'its rows also show through: left no other table, right public.all_notes',
+      'row security is off on the right, so its policies have no effect there',
       '1 role without a counterpart reads past row policies on the left.',
       'the policies decide, no row for SELECT, no policy applies to TRUNCATE',
       'roles on the left: web (stands out, reads past row policies)',
@@ -445,6 +472,37 @@ describe('schema access', () => {
       expect(out).toContain(line)
     }
     expect(out).not.toContain('No difference')
+  })
+
+  it('says of a catalog that was cut that a difference can be only unread', async () => {
+    const same = { ...relationSide, rowSecurity: true }
+    const service = { total: 1, items: [{ role: 'x', held: rights(['SELECT'], 'policies') }] }
+    const reads = { usableByName: true, asItself: null, bySwitching: service }
+    api.on(
+      'POST',
+      '/access-comparisons',
+      ok('createDatabaseAccessComparison', {
+        ...comparison,
+        limits: ['list_incomplete'],
+        right: { ...comparison.right, complete: false, tablesWithRowSecurity: 0 },
+        left: { ...comparison.left, tablesWithRowSecurity: 0 },
+        rights: { total: 1, items: [{ ...comparison.rights.items[0], left: reads, right: reads }] },
+        relations: {
+          total: 1,
+          items: [{ ...comparison.relations.items[0], left: same, right: same }],
+        },
+      }),
+    )
+    const out = await run('compare', target, target)
+    expect(out).toContain('The catalog on the right was too large to read to the end')
+    expect(out).toContain('can be only unread')
+    expect(out).toContain(
+      'the right was not read to the end, so what is missing there is not known',
+    )
+    expect(out).not.toContain('No table has row security')
+    // Nothing was left out of the list: the two roles only share their name.
+    expect(out).toContain('the names are the same, the roles are not')
+    expect(out).not.toContain('among those not shown here')
   })
 
   it('refuses a pair of roles it cannot read', async () => {
