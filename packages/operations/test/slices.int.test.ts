@@ -4,13 +4,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   acceptPlan,
   type ExecutionContext,
-  type ExecutionOutcome,
   heldLocks,
   KindRegistry,
   type OperationKind,
   processNextOperation,
   readOperation,
   readSliceRun,
+  type SliceOutcome,
 } from '../src/index.ts'
 import {
   expireLease,
@@ -75,7 +75,7 @@ const set = (operationId: string, change: string) =>
 function sliced(name: string, slices: number, afterMs = 0) {
   const seen: ExecutionContext[] = []
   const kind = syntheticKind(name, {
-    execute: async (ctx): Promise<ExecutionOutcome> => {
+    execute: async (ctx): Promise<SliceOutcome> => {
       seen.push(ctx)
       return seen.length < slices
         ? { outcome: 'continue', afterMs, progress: { done: seen.length } }

@@ -4,13 +4,13 @@ import type { JsonObject } from '@exponetdb/kernel'
 import {
   type ChangedBinding,
   type ExecutionContext,
-  type ExecutionOutcome,
   leaseHeld,
   noteSliceProgress,
   type OperationKind,
   openSliceRun,
   type PlanRecord,
   readSliceRun,
+  type SliceOutcome,
   type SliceRun,
   unreadBinding,
   WORKER_ACTOR,
@@ -320,7 +320,7 @@ export class MigrationApplyKind implements OperationKind {
 
   // ----- execution -----
 
-  async execute(ctx: ExecutionContext): Promise<ExecutionOutcome> {
+  async execute(ctx: ExecutionContext): Promise<SliceOutcome> {
     let content: PlanContent
     try {
       content = this.#content(ctx.plan)
@@ -551,7 +551,7 @@ export class MigrationApplyKind implements OperationKind {
     session: TargetSession,
     slice: SliceRun,
     refusal: Refusal,
-  ): Promise<ExecutionOutcome> {
+  ): Promise<SliceOutcome> {
     const item = content.migrations[0]
     if (item === undefined) return 'unknown'
     let ended: 'partially_applied' | 'not_applied' | 'unknown'
@@ -631,7 +631,7 @@ export class MigrationApplyKind implements OperationKind {
       readonly before: CommittedSchema | undefined
       readonly read: () => Promise<CommittedSchema>
     },
-  ): Promise<ExecutionOutcome> {
+  ): Promise<SliceOutcome> {
     let applied = 0
     const resume = content.resume
     let fingerprint: string | null =
@@ -1324,7 +1324,7 @@ function refusalOf(changed: readonly ChangedBinding[]): Refusal | undefined {
 }
 
 /** The end of a slice, as the driver takes it. */
-function continued(slice: Extract<PieceResult, { result: 'continue' }>): ExecutionOutcome {
+function continued(slice: Extract<PieceResult, { result: 'continue' }>): SliceOutcome {
   const { afterMs, progress, pause } = slice
   return { outcome: 'continue', afterMs, progress, pause }
 }

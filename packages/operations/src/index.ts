@@ -54,6 +54,7 @@ export {
   type NotApplied,
   type OperationKind,
   type ReconcileOutcome,
+  type SliceOutcome,
   type VerificationResult,
 } from './kinds.ts'
 export {

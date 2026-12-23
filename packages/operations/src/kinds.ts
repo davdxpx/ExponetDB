@@ -66,7 +66,9 @@ export type ExecutionOutcome =
       readonly errorCode: string
       readonly detail?: JsonObject
     }
-  | Continue
+
+/** What `execute` may answer for a kind that runs in slices: also that it is not at its end. */
+export type SliceOutcome = ExecutionOutcome | Continue
 
 /** The end of a slice: the change is not finished, and the operation goes on later. */
 export interface Continue {
@@ -138,7 +140,7 @@ export interface OperationKind {
     plan: PlanRecord,
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly ChangedBinding[]>
-  execute(ctx: ExecutionContext): Promise<ExecutionOutcome>
+  execute(ctx: ExecutionContext): Promise<SliceOutcome>
   verify(ctx: ExecutionContext): Promise<VerificationResult>
   /**
    * After a lost worker: what really happened? Never re-executes. `partially_applied` when only
