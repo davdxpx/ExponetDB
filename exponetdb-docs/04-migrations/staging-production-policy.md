@@ -275,7 +275,7 @@ overridable in the code). Break-glass never satisfies or overrides an approval.
 | `migration.staging-evidence` (missing, unverified, unreachable) (high) | `migration.checksum-consistent` |
 | `migration.staging-verify-digest` (elevated) | `migration.dependencies-satisfied` (missing or cyclic dependencies) |
 | `migration.dependencies-verified` (high) | forbidden statement classes, blocking lints |
-| `migration.destructive-backup` (critical) | `migration.fingerprint-lineage`, `migration.compatibility`, `migration.lock-risk`: their approval requirement |
+| `migration.destructive-backup` (critical: waits 10 minutes while there is another owner, OD-75) | `migration.fingerprint-lineage`, `migration.compatibility`, `migration.lock-risk`: their approval requirement |
 | | `migration.agent-production`, tier separation for AI clients |
 | | target or cluster identity mismatch, ledger divergence, plan staleness, `migration.observed-target` |
 

@@ -1,0 +1,23 @@
+schema: exponetdb.migration/v1
+id: 01MAG1MH4YZRPFBG41K7NNEBRP
+name: breakglass-objection-window
+description: |
+  OD-75 (b), 2026-12-22: a critical break-glass activation waits 10 minutes
+  before it can be used while the installation has another owner. The database
+  fixes the end of the wait when the activation is recorded, on its own clock;
+  nothing changes it afterwards, so removing or disabling an owner never
+  shortens it. An owner who was removed or disabled in the last 24 hours still
+  counts. Another owner may release a grant early if both they and its holder
+  already were owners, unchanged, 24 hours before the activation; an objection is the revocation that exists. A use before the
+  window opened is refused by the database. Additive: two insert-only tables,
+  three read functions and three triggers; the earlier verify.sql files stay
+  true, and an activation without another owner is recorded as before.
+dependsOn:
+  - 01M969TV2ZSQF76DTK1NA6PF2X
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

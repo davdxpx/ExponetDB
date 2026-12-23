@@ -56,11 +56,16 @@ export function personOf(
     : person.identityId
 }
 
+/** The wait of a grant in its objection window (OD-75 (b)): not usable before `opensAt`. */
+function waitsUntil(g: Pick<Grant, 'objectionWindow'>): string | undefined {
+  return g.objectionWindow?.waiting === true ? g.objectionWindow.opensAt : undefined
+}
+
 function grantRow(g: Grant): readonly string[] {
   return [
     g.grantId,
     `${g.target.path} (${g.target.tier})`,
-    g.state,
+    waitsUntil(g) === undefined ? g.state : `${g.state} (waiting)`,
     g.maxUses === null ? `${g.uses}` : `${g.uses}/${g.maxUses}`,
     g.expiresAt,
     personOf(g.activatedBy),
@@ -254,7 +259,9 @@ export const breakGlassCommands: readonly CommandSpec[] = [
         }),
       )
       const usable = a.usableGrant
+      const waiting = a.waitingGrant ?? null
       const possible = a.modes.external.possible || a.modes.degraded.possible
+      const applicable = a.rules.filter((r) => r.overridable && r.applicable).map((r) => r.id)
       const refusals = (
         a.notification.enabledChannels > 0 ? a.modes.external.refusals : a.modes.degraded.refusals
       ).map((r) => `${r.code}${r.remediation === undefined ? '' : `: ${r.remediation}`}`)
@@ -293,13 +300,23 @@ export const breakGlassCommands: readonly CommandSpec[] = [
                 'Now',
                 usable !== null
                   ? `use grant ${usable.grantId} (until ${usable.expiresAt})`
-                  : possible
-                    ? a.modes.external.possible
-                      ? 'can activate'
-                      : 'can activate in degraded mode'
-                    : 'not available',
+                  : waiting !== null
+                    ? `wait: grant ${waiting.grantId} is usable from ${waiting.opensAt}, or once another owner releases it`
+                    : possible
+                      ? a.modes.external.possible
+                        ? 'can activate'
+                        : 'can activate in degraded mode'
+                      : 'not available',
               ],
-              ...(refusals.length === 0 || possible || usable !== null
+              ...(a.objectionWindow === null || a.objectionWindow === undefined
+                ? []
+                : ([
+                    [
+                      'Wait',
+                      `${a.objectionWindow.minutes} min with a ${a.objectionWindow.riskTiers.join(' or ')} rule; leave it out if not needed`,
+                    ],
+                  ] as const)),
+              ...(refusals.length === 0 || possible || usable !== null || waiting !== null
                 ? []
                 : ([['Why not', refusals.join('; ')]] as const)),
             ],
@@ -310,16 +327,13 @@ export const breakGlassCommands: readonly CommandSpec[] = [
             ? [
                 `exponetdb migration plan --target ${a.target.targetId} --stored <migration…> --break-glass ${usable.grantId}`,
               ]
-            : possible
-              ? [
-                  `exponetdb break-glass activate --target ${a.target.targetId} --rule ${a.rules
-                    .filter((r) => r.overridable && r.applicable)
-                    .map((r) => r.id)
-                    .join(
-                      ',',
-                    )} --reason '<why, at least 20 characters>'${a.modes.external.possible ? '' : ' --acknowledge-degraded'}`,
-                ]
-              : [],
+            : waiting !== null
+              ? []
+              : possible
+                ? [
+                    `exponetdb break-glass activate --target ${a.target.targetId} --rule ${applicable.join(',')} --reason '<why, at least 20 characters>'${a.modes.external.possible ? '' : ' --acknowledge-degraded'}`,
+                  ]
+                : [],
       })
     },
   },
@@ -328,7 +342,7 @@ export const breakGlassCommands: readonly CommandSpec[] = [
     summary:
       'Activate break-glass on 1 to 5 targets: override named rules for you, for a short time; every owner is told; confirmed in the browser.',
     description:
-      'The reason is stored with the grant and read by every owner and the reviewer: no personal data or secrets. Without an enabled external notification channel the activation needs --acknowledge-degraded and is capped at the degraded limits the server states (see `break-glass availability`). A plan under the grant is `migration plan|rollback|resume --break-glass <grant>`. Sign in with `exponetdb login --preset admin --scope breakglass.activate` (the scope is never in a preset).',
+      'The reason is stored with the grant and read by every owner and the reviewer: no personal data or secrets. Without an enabled external notification channel the activation needs --acknowledge-degraded and is capped at the degraded limits the server states (see `break-glass availability`). A grant with a critical rule waits 10 minutes while there is another owner (or was one in the last 24 hours), who can object (revoke it) or release it in the Web App. A plan under the grant is `migration plan|rollback|resume --break-glass <grant>`. Sign in with `exponetdb login --preset admin --scope breakglass.activate` (the scope is never in a preset).',
     group: 'breakglass',
     flags: [
       {
@@ -442,6 +456,8 @@ export const breakGlassCommands: readonly CommandSpec[] = [
         }
       }
       const a = must(answer)
+      // One activation has one window, so its grants wait together.
+      const opensAt = a.grants.map(waitsUntil).find((at) => at !== undefined)
       const applyHint = await applyScopeHint(
         ctx,
         remote,
@@ -451,11 +467,15 @@ export const breakGlassCommands: readonly CommandSpec[] = [
         command: 'break-glass activate',
         data: a,
         blocks: [
-          header(`break-glass active · ${a.activationId}`, remote.context),
+          header(
+            `break-glass ${opensAt === undefined ? 'active' : 'waiting'} · ${a.activationId}`,
+            remote.context,
+          ),
           {
             kind: 'fields',
             rows: [
               ['Risk tier', a.riskTier],
+              ...(opensAt === undefined ? [] : ([['Usable from', opensAt]] as const)),
               [
                 'Notification',
                 a.notificationMode === 'external'
@@ -488,6 +508,11 @@ export const breakGlassCommands: readonly CommandSpec[] = [
             kind: 'text',
             tone: 'warn',
             lines: [
+              ...(opensAt === undefined
+                ? []
+                : [
+                    `The grant cannot be used before ${opensAt}: until then another owner or an admin can object by revoking it, and an owner of long standing can release it in the Web App. You cannot release it yourself.`,
+                  ]),
               'Plan the change under the grant, review the plan and apply it. Revoke the grant as soon as the emergency is over.',
               // UXT-4 N8: the apply needs its own scope, which the activation does not grant.
               ...applyHint,
@@ -495,7 +520,12 @@ export const breakGlassCommands: readonly CommandSpec[] = [
           },
         ],
         next: a.grants.flatMap((g) => [
-          `exponetdb migration plan --target ${g.targetId} --stored <migration…> --break-glass ${g.grantId}`,
+          // While the grant waits, a plan under it is refused.
+          ...(waitsUntil(g) === undefined
+            ? [
+                `exponetdb migration plan --target ${g.targetId} --stored <migration…> --break-glass ${g.grantId}`,
+              ]
+            : []),
           `exponetdb break-glass revoke ${g.grantId}`,
         ]),
       })
@@ -541,6 +571,18 @@ export const breakGlassCommands: readonly CommandSpec[] = [
               ['State', g.state],
               ['Activated by', `${personOf(g.activatedBy)} (${g.activatedBy.identityId})`],
               ['From', g.createdAt],
+              ...(g.objectionWindow === null || g.objectionWindow === undefined
+                ? []
+                : ([
+                    [
+                      'Objection window',
+                      g.objectionWindow.release !== null
+                        ? `released by ${personOf(g.objectionWindow.release.releasedBy)} at ${g.objectionWindow.release.releasedAt}`
+                        : g.objectionWindow.waiting
+                          ? `not usable before ${g.objectionWindow.opensAt}`
+                          : `until ${g.objectionWindow.opensAt}`,
+                    ],
+                  ] as const)),
               ['Until', g.expiresAt],
               ['Uses', g.maxUses === null ? `${g.uses}` : `${g.uses} of ${g.maxUses}`],
               ['Rules', g.rules.join(', ')],
@@ -589,6 +631,9 @@ export const breakGlassCommands: readonly CommandSpec[] = [
             empty: 'No events.',
           },
         ],
+        // Another owner or an admin objects to a waiting grant by revoking it.
+        next:
+          waitsUntil(g) === undefined ? [] : [`exponetdb break-glass revoke ${g.grantId} --admin`],
       })
     },
   },
@@ -597,7 +642,7 @@ export const breakGlassCommands: readonly CommandSpec[] = [
     summary:
       'Revoke a grant now (yours, or any with --admin), or every active grant with --all (emergency stop).',
     description:
-      'Revocation ends the grant: its plans that are not applied become invalid and its operations that have not started are canceled. It never needs a re-authentication.',
+      'Revocation ends the grant: its plans that are not applied become invalid and its operations that have not started are canceled. Revoking a grant that still waits is how another owner objects to it. It never needs a re-authentication.',
     group: 'breakglass',
     args: [{ name: 'grant', description: 'The grant id (bgl_…); not with --all.' }],
     flags: [

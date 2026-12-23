@@ -207,6 +207,10 @@ direction is unknown to `lowersSafety`). None is overridable by break-glass.
 Every overridable rule declares `breakGlass: { risk, tiers }`
 (`packages/policy/src/rules.ts`): the grant's risk tier is the highest of its
 rules; a rule whose tiers exclude a named target is refused at activation.
+A `critical` grant also waits 10 minutes for an objection while there is
+another owner. That is not a rule with a parameter: the database fixes it with
+the activation ([operations-engine.md §8](./operations-engine.md#8-break-glass),
+OD-75).
 
 
 **[OBSERVED]** (Wave 9 Part B, `packages/policy/src/catalog/connections.ts`)

@@ -69,6 +69,15 @@ export const PGBACKREST_LABEL = /^[0-9]{8}-[0-9]{6}F(_[0-9]{8}-[0-9]{6}[DI])?$/
 /** A restic snapshot id as the node takes it. */
 const RESTIC_SNAPSHOT = /^[0-9a-f]{8,64}$/
 
+/**
+ * A restic snapshot needs the second major: the first one reads a tenth of the repository,
+ * whatever its snapshot, and a pass of it would say more than it read.
+ */
+export const SNAPSHOT_VERIFY_CAPABILITIES: readonly NodeCapabilityKey[] = [
+  'backup.verify@2',
+  'run.status@1',
+]
+
 /** The capabilities each plan needs the node to accept (checked at plan and at acceptance). */
 export const RUN_CAPABILITIES: Readonly<Record<string, readonly NodeCapabilityKey[]>> = {
   'backup.catalog.refresh': ['backup.list@1'],
@@ -824,16 +833,13 @@ export async function planBackupVerify(
   requireBackupExecution(context.execution, tier)
   const r = await getRepository(tx, row.text('repository_id'))
   if (r === undefined) throw new BackupError('NOT_FOUND')
+  const pgbackrest = r.engine === 'pgbackrest'
   const { mapping, node } = await nodeFor(
     tx,
     clusterId,
     nowOf(context),
-    RUN_CAPABILITIES['backup.verify'] ?? [],
+    pgbackrest ? (RUN_CAPABILITIES['backup.verify'] ?? []) : SNAPSHOT_VERIFY_CAPABILITIES,
   )
-  const pgbackrest = r.engine === 'pgbackrest'
-  // restic check cannot be limited to one snapshot (restic 0.16): a pass would claim more than it
-  // read, so a logical backup's verification is not offered until a snapshot-scoped check exists.
-  if (!pgbackrest) throw new BackupError('CAPABILITY_UNAVAILABLE')
   // Engine text from the catalog: the node takes only its own label or snapshot form.
   if (!(pgbackrest ? PGBACKREST_LABEL : RESTIC_SNAPSHOT).test(row.text('engine_label'))) {
     throw conflict('backup_not_found')
@@ -862,7 +868,7 @@ export async function planBackupVerify(
     analysis: {
       effect: pgbackrest
         ? 'The node runs pgBackRest verify over this backup set (checksums of every file, read-only); the catalog records passed or failed.'
-        : 'The node runs restic check over the snapshot (read-only); the catalog records passed or failed.',
+        : 'The node reads every file of the snapshot and every database dump to its last row (read-only, nothing is restored); the catalog records passed or failed. A large snapshot takes as long as its download.',
     },
   })
 }

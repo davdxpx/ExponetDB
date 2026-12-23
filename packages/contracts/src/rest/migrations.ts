@@ -1412,6 +1412,49 @@ export const BreakGlassActivateRequestSchema = z
   })
   .meta({ id: 'BreakGlassActivateRequest' })
 
+/**
+ * The display label of a person on break-glass reads (UXT-4 N6): `human #n` (or `service #n`), the
+ * same rule as the audit attribution; optional for records written before it existed.
+ */
+const BREAK_GLASS_PERSON_LABEL = z
+  .string()
+  .regex(/^(human|service) #[0-9]+$/)
+  .nullable()
+  .optional()
+  .meta({ description: 'The person as the audit names them: human #n.' })
+
+/** The minutes a critical activation waits while another owner exists (OD-75 (b); fixed in the database). */
+export const BREAK_GLASS_OBJECTION_MINUTES = 10
+
+/**
+ * The objection window of a critical activation while another owner exists (OD-75 (b)). The grant's
+ * state stays `active` (it has not ended); `waiting` says that it cannot be used yet.
+ */
+export const BreakGlassObjectionWindowSchema = z
+  .object({
+    opensAt: TimestampSchema.meta({
+      description:
+        'When the grant can be used without a release: fixed by the database at the activation; a change of the owners never moves it.',
+    }),
+    waiting: z.boolean().meta({
+      description:
+        'True while the grant cannot be used yet: opensAt lies ahead, no other owner released it and it was not revoked (database clock).',
+    }),
+    release: z
+      .object({
+        releasedBy: z.object({ identityId: IdentityIdSchema, label: BREAK_GLASS_PERSON_LABEL }),
+        releasedAt: TimestampSchema,
+      })
+      .nullable()
+      .meta({ description: 'The other owner who released the grant before opensAt, or null.' }),
+  })
+  .meta({ id: 'BreakGlassObjectionWindow' })
+
+const OBJECTION_WINDOW = BreakGlassObjectionWindowSchema.nullable().optional().meta({
+  description:
+    'The 10 minutes in which another owner can object to a critical activation (by revoking it) or release it earlier; null for a grant without one (another risk tier, or no other owner then or in the 24 hours before).',
+})
+
 export const BreakGlassGrantSchema = z
   .object({
     grantId: BreakGlassGrantIdSchema,
@@ -1434,6 +1477,7 @@ export const BreakGlassGrantSchema = z
     riskTier: BreakGlassRiskTierSchema.optional(),
     notificationMode: BreakGlassNotificationModeSchema.optional(),
     incidentRef: BreakGlassIncidentRefSchema.nullable().optional(),
+    objectionWindow: OBJECTION_WINDOW,
   })
   .meta({ id: 'BreakGlassGrant' })
 
@@ -1446,17 +1490,6 @@ export const BreakGlassGrantSchema = z
  * counted), else `active`. The frozen `breakglass` bundle records a grant at
  * its activation, so there is no requested or approved state to show.
  */
-/**
- * The display label of a person on break-glass reads (UXT-4 N6): `human #n` (or `service #n`), the
- * same rule as the audit attribution; optional for records written before it existed.
- */
-const BREAK_GLASS_PERSON_LABEL = z
-  .string()
-  .regex(/^(human|service) #[0-9]+$/)
-  .nullable()
-  .optional()
-  .meta({ description: 'The person as the audit names them: human #n.' })
-
 export const BREAK_GLASS_GRANT_STATES = ['active', 'expired', 'revoked', 'used_up'] as const
 export const BreakGlassGrantStateSchema = z.enum(BREAK_GLASS_GRANT_STATES).meta({
   id: 'BreakGlassGrantState',
@@ -1597,6 +1630,7 @@ export const BreakGlassGrantRecordSchema = z
       description:
         'Whether the review must be recorded by someone other than the activator: a degraded-mode grant, or any grant while another owner or admin exists.',
     }),
+    objectionWindow: OBJECTION_WINDOW,
   })
   .meta({ id: 'BreakGlassGrantRecord' })
 

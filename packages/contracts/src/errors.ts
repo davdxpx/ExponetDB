@@ -412,7 +412,7 @@ export const ERRORS = {
     title: 'Break-glass unavailable',
     message: 'No break-glass grant can be activated or used for this request.',
     remediation:
-      'An activation needs a configured notification channel; a plan needs your own active grant on this target.',
+      'An activation needs a configured notification channel; a plan needs your own active grant on this target, past its objection window.',
     details: z.strictObject({
       reason: z.enum([
         'notification_channel_not_configured',
@@ -497,6 +497,16 @@ export const ERRORS = {
     message:
       'This grant must be reviewed by another owner or admin than the person who activated it.',
     remediation: 'Ask another owner or admin to record the review.',
+  },
+  BREAK_GLASS_RELEASE_NOT_INDEPENDENT: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Release by another owner required',
+    message:
+      'A waiting grant is released only by another owner, and only if they and the person who asked have both been active owners, without a change, since 24 hours before it was activated.',
+    remediation:
+      'Wait until the objection window ends, or ask another owner who has been one for longer.',
   },
   BREAK_GLASS_RULE_NOT_APPLICABLE: {
     group: 'plans_and_operations',
@@ -850,9 +860,13 @@ export const ERRORS = {
     message: 'Verification ran and failed.',
     details: z.union([
       z.strictObject({ checks: z.array(VerificationCheckSchema).min(1).max(256) }),
-      // Additive: a catalog refresh that did not read every repository's whole list (no checks ran).
+      // Additive: a catalog refresh that did not read every repository's whole list (no checks
+      // ran), or a backup that its verification did not prove.
       z.strictObject({
         reason: z.enum([
+          'backup_check_failed',
+          'backup_damaged',
+          'backup_not_read',
           ...CATALOG_READ_REASONS,
           ...NODE_FAILURE_REASONS,
           'identity_mismatch',

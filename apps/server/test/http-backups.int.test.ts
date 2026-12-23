@@ -86,6 +86,8 @@ interface Host {
   runLabel: string
   /** VC-061: the repository's key was changed, or the repository was deleted. */
   damage?: 'wrong_key' | 'deleted' | undefined
+  /** `labels` are restic snapshots of logical backups. */
+  logical?: boolean
   /** WAL gaps the repository has; an agent of backup.list@1 reports the newest 64 of them. */
   gaps?: number
   /** Backups besides `labels`, older than them. */
@@ -94,6 +96,8 @@ interface Host {
   journalCorrupt?: boolean
   /** The engine's list cannot be read. */
   listRefused?: boolean
+  /** What a verification finds; null: the backup was not read to its end. */
+  verifyErrors?: number | null
 }
 
 const walSegment = (n: number) => `0000000100000000${n.toString(16).toUpperCase().padStart(8, '0')}`
@@ -199,12 +203,12 @@ function listing(host: Host): JsonObject {
       ...older,
       ...host.labels.map((label, i) => ({
         label,
-        kind: label.endsWith('I') ? 'incremental' : 'full',
+        kind: host.logical ? 'logical' : label.endsWith('I') ? 'incremental' : 'full',
         startedAt: new Date(Date.UTC(2026, 9, 20 + i, 1)).toISOString(),
         finishedAt: new Date(Date.UTC(2026, 9, 20 + i, 1, 10)).toISOString(),
-        lsnStart: '0/3000028',
-        lsnStop: '0/3000100',
-        walStart: `00000001000000000000000${3 + i}`,
+        lsnStart: host.logical ? null : '0/3000028',
+        lsnStop: host.logical ? null : '0/3000100',
+        walStart: host.logical ? null : `00000001000000000000000${3 + i}`,
         sizeBytes: 100_000_000 + i,
         repositorySizeBytes: 10_000_000,
         postgresMajor: 17,
@@ -268,6 +272,10 @@ function answer(host: Host) {
       case 'backup.run@1':
         host.runs.set(runId, { purpose: 'backup', startJobId: job.jobId, label: host.runLabel })
         return started(args)
+      case 'backup.verify@2':
+        verifiedSnapshot = args
+        host.runs.set(runId, { purpose: 'verify', startJobId: job.jobId, label: null })
+        return started(args)
       case 'backup.verify@1':
         host.runs.set(runId, { purpose: 'verify', startJobId: job.jobId, label: null })
         return started(args)
@@ -298,7 +306,13 @@ function answer(host: Host) {
         if (run.purpose === 'backup' && run.label !== null && !host.labels.includes(run.label)) {
           host.labels.push(run.label)
         }
-        return forMajor(capability, statusOf(runId, run, 'succeeded', args))
+        const status = forMajor(capability, statusOf(runId, run, 'succeeded', args))
+        if (host.verifyErrors === undefined || host.verifyErrors === 0) return status
+        return {
+          ...status,
+          state: 'failed',
+          outcome: { ...(status['outcome'] as JsonObject), verifyErrors: host.verifyErrors },
+        }
       }
       default:
         throw new Error(`no answer for ${capability}`)
@@ -317,6 +331,9 @@ let replayReached = '0/9000060'
 /** The row-count bounds the last restore start carried (VC-004). */
 let startedRowCounts: unknown
 const AMCHECK_DETAIL = '497 indexes checked in 3 of 5 databases; amcheck is missing in the others'
+
+/** The arguments of the last verification of a restic snapshot. */
+let verifiedSnapshot: JsonObject | undefined
 
 /** What the simulated node counts in the restored cluster; null: it could not finish. */
 let census: JsonObject | null
@@ -1497,6 +1514,88 @@ describe('backups through REST, the worker and a simulated node', () => {
         passes ? 'passed' : 'failed',
       )
     }
+    await node.stop()
+  })
+
+  const SNAPSHOT = 'ab'.repeat(32)
+  const LOGICAL = {
+    layer: 'l2_logical',
+    engine: 'restic',
+    provider: 's3_compatible',
+    location: { ...ADOPT.location, stanza: null, repoIndex: null },
+  }
+  /** A cluster whose only repository holds one logical backup; returns that backup's id. */
+  async function logicalWorld(without: readonly string[] = []) {
+    const s = await setup('nonprod', without)
+    s.host.labels = [SNAPSHOT]
+    s.host.logical = true
+    const adopted = await planAndApply(
+      `/api/v1/clusters/${s.w.clusterId}/backup-repositories`,
+      LOGICAL,
+    )
+    expect(adopted.operation.state).toBe('succeeded')
+    expect((await refresh(s.w)).state).toBe('succeeded')
+    const catalog = await owner.browser.call('GET', `/api/v1/clusters/${s.w.clusterId}/backups`)
+    expect(catalog.body.backups[0]).toMatchObject({ engineLabel: SNAPSHOT, kind: 'logical' })
+    return { ...s, backupId: catalog.body.backups[0].id as string }
+  }
+  const verifyOf = (w: World, backupId: string) =>
+    owner.browser.call('POST', `/api/v1/clusters/${w.clusterId}/backups/${backupId}/verify`, {})
+
+  it('verifies a logical backup, says why one did not pass, and claims nothing about the cluster', async () => {
+    const { w, node, host, backupId } = await logicalWorld()
+    for (const [errors, reason, verification] of [
+      [1, 'backup_damaged', 'failed'],
+      [null, 'backup_not_read', 'failed'],
+      [0, undefined, 'passed'],
+    ] as const) {
+      host.verifyErrors = errors
+      const started = await verifyOf(w, backupId)
+      expect(started.status, JSON.stringify(started.body)).toBe(202)
+      await drive()
+      const done = await view(started.body.id)
+      expect(done.verificationOutcome).toBe(verification)
+      expect(done.failure?.reason).toBe(reason)
+      if (reason !== undefined) expect(done.failure?.remediation).toContain('verify')
+      expect(done.resolution?.reason ?? '').not.toMatch(/verify\.sql|migration/)
+      const catalog = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+      expect(catalog.body.backups[0].verification.state).toBe(verification)
+      expect(catalog.body.protection.reasons).toContain('no_verified_backup')
+      expect(catalog.body.protection).toMatchObject({
+        state: 'unprotected',
+        lastVerifiedBackupAt: null,
+        rpo: { basis: 'none' },
+      })
+    }
+    expect(verifiedSnapshot).toMatchObject({ snapshot: SNAPSHOT })
+    expect(host.calls).not.toContain('backup.verify@1')
+    await node.stop()
+  })
+
+  it('does not call a pgBackRest backup damaged when its verification only reports a problem', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await adopt(w)
+    expect((await refresh(w)).state).toBe('succeeded')
+    const catalog = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    host.verifyErrors = 1
+    const started = await verifyOf(w, catalog.body.backups[0].id as string)
+    expect(started.status, JSON.stringify(started.body)).toBe(202)
+    await drive()
+    const done = await view(started.body.id)
+    expect(done.failure?.reason).toBe('backup_check_failed')
+    expect(done.failure?.remediation).toContain('WAL')
+    await node.stop()
+  })
+
+  it('refuses to verify a logical backup on an agent that reads only a part of it', async () => {
+    const { w, node, host, backupId } = await logicalWorld(['backup.verify@2'])
+    const refused = await verifyOf(w, backupId)
+    expect([refused.status, refused.body?.code, refused.body?.details?.reason]).toEqual([
+      409,
+      'CAPABILITY_UNAVAILABLE',
+      'capability_unsupported',
+    ])
+    expect(host.calls).not.toContain('backup.verify@1')
     await node.stop()
   })
 

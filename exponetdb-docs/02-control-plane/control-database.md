@@ -814,6 +814,17 @@ changes afterwards; the reason `expired` needs a passed end and no operation
 worker's table-level `INSERT` covers the column; it has no `UPDATE` on it).
 Tests: `packages/auth/test/binding-expiry.int.test.ts`.
 
+**[DECIDED]** (2026-12-22, OD-75 (b); bundle
+`01MAG1MH4YZRPFBG41K7NNEBRP_breakglass-objection-window`.) Two insert-only
+tables in `breakglass`: `objection_windows` (the wait of a critical
+activation: when it opens and how many other owners there were; written only
+by a trigger on `activations`, for no login directly) and `releases` (another
+owner's release of one grant; `exdb_serve` inserts, a trigger checks the
+person again and sets the time). A trigger on `grants` refuses a use before
+the window opened (`EXO11`), whatever the caller checked. No existing table,
+row or privilege changes; a grant recorded before has no window
+([operations-engine.md §8](./operations-engine.md#8-break-glass)).
+
 ## 6. Self-management boundary
 
 **[DECIDED] V1:**

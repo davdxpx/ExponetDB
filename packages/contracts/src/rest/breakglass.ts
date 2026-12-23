@@ -314,6 +314,29 @@ export const BreakGlassAvailabilitySchema = z
         description:
           'An active grant of the caller on the target that already names every rule: re-plan under it instead of activating again.',
       }),
+    waitingGrant: z
+      .object({
+        grantId: BreakGlassGrantIdSchema,
+        opensAt: TimestampSchema,
+        expiresAt: TimestampSchema,
+      })
+      .nullable()
+      .optional()
+      .meta({
+        description:
+          'As usableGrant, but still in its objection window: it can be used from opensAt, or once another owner releases it.',
+      }),
+    objectionWindow: z
+      .object({
+        minutes: z.int().min(1),
+        riskTiers: z.array(BreakGlassRiskTierSchema).min(1).max(3),
+      })
+      .nullable()
+      .optional()
+      .meta({
+        description:
+          'The wait an activation now would have before its grant can be used, and for which risk tiers; null when the caller is the only owner (and nobody else was one in the last 24 hours).',
+      }),
     replan: z
       .object({
         method: z.literal('POST'),
@@ -364,6 +387,10 @@ export const NotificationSchema = z
       tier: TierSchema.nullable(),
       rules: z.array(z.string().max(128)).max(32),
       expiresAt: TimestampSchema.nullable(),
+      opensAt: TimestampSchema.nullable().optional().meta({
+        description:
+          'From when the grant can be used, when it has an objection window; another owner objects by revoking it before.',
+      }),
       activatedBy: z
         .object({
           identityId: IdentityIdSchema,

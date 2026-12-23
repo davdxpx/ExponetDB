@@ -1428,6 +1428,18 @@ const BackupVerifyArgs = z
     snapshot: SnapshotIdSchema.nullable(),
   })
   .meta({ id: 'NodeCapBackupVerifyArgs' })
+/**
+ * `backup.verify@2`: one restic snapshot, whole. The node reads every file of it and every
+ * database dump to its last row; `@1` reads a tenth of the repository, whatever its snapshot.
+ */
+const BackupVerifyArgs2 = z
+  .strictObject({
+    cluster: ClusterRefSchema,
+    repository: BackupRepositoryRefSchema,
+    runId: RunIdSchema,
+    snapshot: SnapshotIdSchema,
+  })
+  .meta({ id: 'NodeCapBackupVerifyArgs2' })
 const BackupExpireArgs = z
   .strictObject({
     cluster: ClusterRefSchema,
@@ -2040,6 +2052,14 @@ export const NODE_CAPABILITIES = {
     BackupVerifyArgs,
     StartedRunResult,
     { reconcile: 'idempotent', effectStep: 'start_run', runSeconds: 120 },
+  ),
+  'backup.verify@2': capability(
+    'backup.verify',
+    'apply',
+    'helper',
+    BackupVerifyArgs2,
+    StartedRunResult,
+    { major: 2, reconcile: 'idempotent', effectStep: 'start_run', runSeconds: 120 },
   ),
   'backup.expire@1': capability(
     'backup.expire',

@@ -2836,6 +2836,23 @@ export const MIGRATION_ROUTES = [
     errors: ['NOT_FOUND', 'CONFLICT', 'CSRF_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'VALIDATION_FAILED'],
   },
   {
+    operationId: 'releaseBreakGlassGrant',
+    method: 'post',
+    path: '/break-glass-grants/{grant}/release',
+    summary:
+      'Release a critical grant before its objection window ends: by an owner other than its holder, both of them active owners since 24 hours before the activation, re-authenticated within 300 s in the Web App. To object, revoke the grant.',
+    action: 'breakglass.release',
+    pathParams: z.strictObject({ grant: BreakGlassGrantIdSchema }),
+    response: { status: 200, schema: BreakGlassGrantRecordSchema },
+    errors: [
+      'NOT_FOUND',
+      'CONFLICT',
+      'CSRF_FAILED',
+      'REAUTH_REQUIRED',
+      'BREAK_GLASS_RELEASE_NOT_INDEPENDENT',
+    ],
+  },
+  {
     operationId: 'revokeAllBreakGlassGrants',
     method: 'post',
     path: '/break-glass-grants/revoke-all',

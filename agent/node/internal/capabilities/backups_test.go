@@ -84,6 +84,7 @@ func TestBackupCapabilitiesForwardToTheHelper(t *testing.T) {
 		"backup.timers@1":   {helperproto.OpBackupTimers, false},
 		"backup.run@1":      {helperproto.OpBackupRun, true},
 		"backup.verify@1":   {helperproto.OpBackupVerify, true},
+		"backup.verify@2":   {helperproto.OpBackupVerify, true},
 		"backup.expire@1":   {helperproto.OpBackupExpire, true},
 		"run.status@1":      {helperproto.OpRunStatus, false},
 		"run.status@2":      {helperproto.OpRunStatus, false},
@@ -146,7 +147,7 @@ func TestADefiniteHelperRefusalOfAStartSaysTheRunDidNotStart(t *testing.T) {
 		}
 		return err
 	}
-	for _, key := range []string{"backup.run@1", "backup.verify@1", "backup.expire@1", "restore.execute@1", "restore.execute@2", "restore.verify@1"} {
+	for _, key := range []string{"backup.run@1", "backup.verify@1", "backup.verify@2", "backup.expire@1", "restore.execute@1", "restore.execute@2", "restore.verify@1"} {
 		err := call(key, &helperproto.ErrorBody{Code: "repository_unreadable", Message: "pgBackRest's catalog is not readable"})
 		if want := "start_refused (repository_unreadable): pgBackRest's catalog is not readable"; err.Error() != want {
 			t.Fatalf("%s: %q, want %q", key, err.Error(), want)
