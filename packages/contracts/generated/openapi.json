@@ -10915,7 +10915,7 @@
                 "type": "integer"
               },
               "failed_recently": {
-                "description": "Operations that ended `failed` in the last 48 hours and were not closed by a recovery.",
+                "description": "Operations that ended `failed` in the last 48 hours and were not closed by a recovery. One made more than 30 days before is not counted.",
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
@@ -10981,7 +10981,7 @@
                 ]
               },
               "verification_failed_recently": {
-                "description": "Operations that ended `verification_failed` in the last 48 hours and were not closed by a recovery.",
+                "description": "Operations that ended `verification_failed` in the last 48 hours and were not closed by a recovery. One made more than 30 days before is not counted.",
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"

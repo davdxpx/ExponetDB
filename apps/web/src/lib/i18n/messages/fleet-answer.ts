@@ -123,6 +123,8 @@ export const fleetAnswerMessages = {
   'component.reason.checkpoint_copies_unreadable': 'The copies to compare with could not be read.',
   'component.reason.chain_broken': 'An entry was changed or is missing.',
   'component.reason.check_unanswered': 'It did not answer the last check in time.',
+  'component.reason.check_failed': 'The last check of it failed.',
+  'component.reason.not_checked_yet': 'It has not been checked yet.',
   'component.reason.task_interrupted': 'The task did not finish.',
   'component.reason.verification_unfinished': 'It could not be checked for tampering.',
   'component.reason.role_credential': 'ExponetDB’s own sign-in to it has a problem.',

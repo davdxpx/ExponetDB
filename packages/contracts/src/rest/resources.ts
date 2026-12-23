@@ -3204,11 +3204,11 @@ export const FleetOperationsSchema = z
       }),
       failed_recently: z.int().min(0).meta({
         description:
-          'Operations that ended `failed` in the last 48 hours and were not closed by a recovery.',
+          'Operations that ended `failed` in the last 48 hours and were not closed by a recovery. One made more than 30 days before is not counted.',
       }),
       verification_failed_recently: z.int().min(0).meta({
         description:
-          'Operations that ended `verification_failed` in the last 48 hours and were not closed by a recovery.',
+          'Operations that ended `verification_failed` in the last 48 hours and were not closed by a recovery. One made more than 30 days before is not counted.',
       }),
       ...fleetCountMeta,
     }),
