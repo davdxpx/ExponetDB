@@ -32,26 +32,65 @@ export function clean(value: string): string {
     .replace(BIDI, '')
 }
 
-// Every control, format, blank and invisible character but the line end, the tab and the space.
+// Every control, format, blank, private, unassigned and invisible character but the line end, the
+// tab and the space.
 const HIDDEN =
-  /(?![\t\n ])[\p{Zs}\u2800\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u3164\uffa0\ufff0-\ufffb]/gu
+  /(?![\t\n ])[\p{Zs}\u2800\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u3164\uffa0\ufff0-\ufffb]/u
+// The characters the marks below are made of: text that holds them could imitate a mark.
+const MARKS = '⟨⟩⏎'
+const SHOWN = new RegExp(`[${MARKS}]|${HIDDEN.source}`, 'gu')
 
 /**
  * Text a person reads to judge what it does (stored SQL): nothing is removed, because a removed
  * sequence could take a statement with it. What cannot be seen is shown as `⟨U+XXXX⟩`; a lone
- * carriage return, which ends a line for PostgreSQL, also ends it here.
+ * carriage return, which ends a line for PostgreSQL, also ends it here. The characters of the marks
+ * themselves are shown the same way, so every mark comes from here; `hidden` does not count them.
  */
 export function reveal(value: string): {
   readonly lines: readonly string[]
   readonly hidden: number
 } {
   let hidden = 0
-  const shown = value.replaceAll('\r\n', '\n').replace(HIDDEN, (c) => {
-    hidden++
+  const shown = value.replaceAll('\r\n', '\n').replace(SHOWN, (c) => {
+    if (!MARKS.includes(c)) hidden++
     const cp = (c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')
     return `⟨U+${cp}⟩${c === '\r' ? '\n' : ''}`
   })
   return { lines: shown.replace(/\n$/, '').split('\n'), hidden }
+}
+
+/** The warning beside text shown with {@link reveal}; none when nothing was hidden. */
+export function hiddenWarning(hidden: number): readonly string[] {
+  return hidden === 0
+    ? []
+    : [
+        `Careful: ${hidden} invisible character${hidden === 1 ? '' : 's'}, shown as ⟨U+…⟩.`,
+        'This text may not be what it seems.',
+      ]
+}
+
+const RUN = /(?:⟨U\+[0-9A-F]+⟩){4,}/g
+const SPACES = /[\t ]{9,}/g
+
+/**
+ * {@link reveal} for one table cell or name. A line end after `--` is shown (`⏎`), because it ends
+ * the comment: on one line the statement behind it would read as part of the comment. Indentation
+ * goes, and a long run of hidden characters or spaces is shortened to its number, so that it cannot
+ * fill the cell and push the rest out of it.
+ */
+export function revealCell(value: string): string {
+  const lines = reveal(value).lines
+  return lines
+    .map((line, i) => {
+      const text = i === 0 ? line : line.trimStart()
+      return i < lines.length - 1 && line.includes('--') ? `${text} ⏎` : text
+    })
+    .join(' ')
+    .replace(RUN, (run) => {
+      const marks = run.match(/⟨[^⟩]+⟩/g) ?? []
+      return `${marks.slice(0, 3).join('')}⟨${marks.length - 3} more⟩`
+    })
+    .replace(SPACES, (run) => ` ⟨${run.length} spaces⟩ `)
 }
 
 /** One line: cleaned, with newlines and tabs as spaces. */

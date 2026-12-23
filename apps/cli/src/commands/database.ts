@@ -6,6 +6,7 @@ import type { CommandSpec, FlagSpec } from '../cli/types.ts'
 import { UsageError } from '../cli/usage.ts'
 import { ago, dash, header, seconds } from '../output/format.ts'
 import { type Block, result } from '../output/model.ts'
+import { revealCell } from '../output/text.ts'
 
 /**
  * What the pages of one database in the Web App show: locks, health over time, past drift
@@ -434,9 +435,9 @@ export const databaseCommands: readonly CommandSpec[] = [
     ],
     row: (o) => [
       o.kind,
-      o.schema,
-      o.signature === null ? o.name : `${o.name}${o.signature}`,
-      dash(o.parent),
+      revealCell(o.schema),
+      revealCell(o.signature === null ? o.name : `${o.name}${o.signature}`),
+      o.parent === null ? '-' : revealCell(o.parent),
     ],
     empty: 'Nothing matches. A kind the server does not know matches nothing either.',
   }),
