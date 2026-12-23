@@ -178,8 +178,10 @@ As root on the host:
 
    In `/etc/postgresql/<major>/<cluster>/pg_ident.conf`:
    `exponetdb exponetdb-node exponetdb_node`; as the **first** line of
-   `pg_hba.conf`: `local all exponetdb_node peer map=exponetdb`. No `host`
-   rule may name `exponetdb_node`. Keep `include_dir = 'conf.d'` in
+   `pg_hba.conf`: `local all exponetdb_node peer map=exponetdb`. As the
+   second line `host all,replication exponetdb_node all reject`: the role has no
+   password, and a rule below that trusts everybody would let it in. No other
+   `host` rule may name `exponetdb_node`. Keep `include_dir = 'conf.d'` in
    `postgresql.conf` (the Debian default): it is the managed include of
    OD-20, and configuration changes are refused without it. Reload
    PostgreSQL.
