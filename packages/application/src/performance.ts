@@ -13,6 +13,9 @@ import {
   type QueryStatsRequest,
   queryStats,
   runAdvisors,
+  type StatementHistory,
+  type StatementHistoryRequest,
+  statementHistory,
   type TableStats,
   type TableStatsRequest,
   type TerminateCondition,
@@ -118,6 +121,21 @@ export class PerformanceUseCases {
   ): Promise<QueryStats> {
     const target = await this.#target('query_stats.list', caller, ref)
     return queryStats(
+      this.#h.store,
+      target,
+      { ...request, reader: readerOf(caller) },
+      this.#h.clock.nowMs(),
+    )
+  }
+
+  /** The history of one statement: the same samples, so the same action (`query_stats.list`). */
+  async statementHistory(
+    caller: CallerLike,
+    ref: string,
+    request: Omit<StatementHistoryRequest, 'reader'>,
+  ): Promise<StatementHistory> {
+    const target = await this.#target('query_stats.list', caller, ref)
+    return statementHistory(
       this.#h.store,
       target,
       { ...request, reader: readerOf(caller) },

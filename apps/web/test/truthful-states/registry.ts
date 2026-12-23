@@ -159,6 +159,7 @@ export const COVERAGE: Record<string, Coverage> = {
     tests: ['target-pages/findings.test.tsx', TARGET_PAGES],
   },
   'src/features/wave9/performance-page.tsx': { tests: ['wave9/performance.test.tsx'] },
+  'src/features/wave9/statement-page.tsx': { tests: ['wave9/statement.test.tsx'] },
   'src/features/wave9/advisors-page.tsx': { tests: ['wave9/advisors.test.tsx'] },
   'src/features/wave9/backups-page.tsx': { tests: ['wave9/backups.test.tsx'] },
   'src/features/wave9/backup-actions.tsx': { tests: ['wave9/backups.test.tsx'] },

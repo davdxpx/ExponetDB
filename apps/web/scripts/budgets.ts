@@ -42,7 +42,11 @@ export const BUDGETS: Budgets = {
     // schema browser and the SQL workspace were one `section-page` chunk (165.1 kB, then
     // 204.0 kB with the Studio parity work); each body now loads with its own section, so
     // the charts' chunk is the overview's: 143.4 kB measured, plus 15 percent.
-    'overview-page': 165_000,
+    // 2026-12-23: the statement page draws the same charts, so they are a chunk both load
+    // (`time-series-chart`, 108.7 kB plus 15 percent) and the overview's own chunk shrank to
+    // 40.5 kB; its ceiling follows, with room for the web changes under way.
+    'overview-page': 60_000,
+    'time-series-chart': 126_000,
     // CodeMirror 6, shared by the SQL editor and the text diff since the migration SQL panel
     // (2026-10-20) uses the diff; Rolldown names the shared chunk after its first module. Was
     // `sql-editor` at 138.0 kB; the same library, 134.7 kB, so the ceiling is unchanged.

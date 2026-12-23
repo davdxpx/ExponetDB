@@ -10,6 +10,7 @@ import {
   type StatsWindow,
   windowRange,
 } from './model.ts'
+import { type HistoryRange, isPgQueryId } from './statement-model.ts'
 
 /**
  * Query keys and options of the Wave 9 pages. Every key is built from values
@@ -25,6 +26,8 @@ export const wave9Keys = {
   all: ['wave9'] as const,
   queryStats: (path: string, window: StatsWindow, order: StatsOrder, limit: StatementLimit) =>
     ['wave9', 'query-stats', path, window, order, limit] as const,
+  statementHistory: (path: string, queryId: string, range: HistoryRange, role?: string) =>
+    ['wave9', 'statement-history', path, queryId, range, role ?? null] as const,
   tableStats: (path: string, schema: string | undefined) =>
     ['wave9', 'table-stats', path, schema ?? null] as const,
   advisorFindings: (path: string) => ['wave9', 'advisor-findings', path] as const,
@@ -79,6 +82,26 @@ export function queryStatsQuery(
       }),
     enabled: isTargetPath(path),
     refetchInterval: poll(STATS_POLL_MS),
+  })
+}
+
+export function statementHistoryQuery(
+  client: ApiClient,
+  path: string,
+  queryId: string,
+  range: HistoryRange,
+  role: string | undefined,
+) {
+  return queryOptions({
+    queryKey: wave9Keys.statementHistory(path, queryId, range, role),
+    queryFn: ({ signal }) =>
+      client.operation('getStatementHistory', {
+        params: { target: path, pgQueryId: queryId },
+        query: { range, ...(role === undefined ? {} : { role }) },
+        signal,
+      }),
+    enabled: isTargetPath(path) && isPgQueryId(queryId),
+    refetchInterval: poll(5 * STATS_POLL_MS),
   })
 }
 

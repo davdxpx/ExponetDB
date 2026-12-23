@@ -153,6 +153,7 @@ exit codes are in [`README.md`](./README.md).
 | [`schema diff`](#schema-diff) | remote | read | Compare two targets (or a target and a fingerprint) object by object. |
 | [`drift check`](#drift-check) | remote | plan | Run a drift check of a target now (expected vs. live schema). |
 | [`diagnose query-stats`](#diagnose-query-stats) | remote | read | Normalized statements of a target with calls, time, rows and I/O over a window (pg_stat_statements). |
+| [`diagnose query-history`](#diagnose-query-history) | remote | read | One statement over time: calls and mean time per interval, and the migrations of the same time. |
 | [`diagnose table-stats`](#diagnose-table-stats) | remote | read | Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target. |
 | [`diagnose advisors`](#diagnose-advisors) | remote | read | Run the live advisors of a target (read-only): security, performance, operations, change safety. |
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
@@ -2765,6 +2766,25 @@ Runs: against the server; effect: read; action: `query_stats.list`; scopes: `dia
 | `--to <time>` | Window end (RFC 3339). |
 | `--order <total_time\|mean_time\|calls\|io>` | Order of the statements. |
 | `--limit <number>` | Statements to show (1 to 500). |
+
+### diagnose query-history
+
+One statement over time: calls and mean time per interval, and the migrations of the same time.
+
+The query id is the QUERY ID column of `diagnose query-stats`. Put `--` before an id that starts with a minus sign. An interval without a value says why (no sample, or no value of this statement recorded); it is never a zero. Migrations in the same time are a coincidence, never a proven cause.
+
+```text
+exponetdb diagnose query-history <target> <query-id> [flags]
+```
+
+Runs: against the server; effect: read; action: `query_stats.list`; scopes: `diagnostics.read`; output: `StatementHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `query-id` (required) | The query id of pg_stat_statements. |
+| `--range <24h\|7d\|30d\|1y>` | How far back (default 7d). |
+| `--role <name>` | Only the calls of this database role. |
 
 ### diagnose table-stats
 

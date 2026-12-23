@@ -157,6 +157,45 @@ privileges) nor `pgstattuple`. `statsSince` is
   **[OPEN]** The 400-day retention of `statement_daily` is not enforced: the
   bundle forbids deletes, so a pruning needs a new bundle.
 
+### 2.1 The history of one statement
+
+**[OBSERVED]** (2026-12-23, `packages/diagnostics/src/statement-history.ts`)
+`GET /targets/{id}/query-stats/{pgQueryId}/history` (action `query_stats.list`),
+`exponetdb diagnose query-history` and the page behind "Show history" of a
+statement in the Web App show one statement over time. No MCP tool.
+
+- **Which statement.** The `queryid` of the statement list, a stable name
+  within one database and major version. The same text run by several roles is
+  one statement; `role` narrows it to one. Calls of up to 200 roles are
+  added up, the most recent first; `rolesTruncated` says when there are more.
+  Only the deltas know the role: 30 days after its last call (the default
+  retention), or behind 200 more recent roles, `role` answers `NOT_FOUND`, while the statement without `role`
+  still has its daily history. The text shown is the newest one stored,
+  redacted as everywhere.
+- **Where the numbers come from.** `24h` (15 minutes per point) and `7d` (2
+  hours) add up the five-minute deltas. `30d` and `1y` (one UTC day per point)
+  read the daily aggregates, and today and the two days before from the deltas,
+  because the rollup may not have written them; each day is counted from one of
+  the two. The daily aggregates hold no block counts, so those are `null`.
+- **A missing value is not a zero.** `no_sample`: no successful sample in the
+  interval. `not_recorded`: there was one, and it holds no value of this
+  statement. It did not run, was not among the 200 statements with the most
+  total time, or its counters were just reset; what is stored cannot tell which.
+  Without any measured point the totals are `null` too. The last point is the
+  running interval, so its calls are not complete.
+- **Another generation is another database.** Deltas of an earlier generation of
+  the target are left out through their sample. Daily aggregates carry no
+  generation, so every day up to the last sample of another generation is left
+  out, the day of the change included. A statement only an earlier generation
+  ran is `NOT_FOUND`.
+- **What else happened.** The migrations of the window (at most the 50 newest)
+  from the ledger mirror, server restarts and statistics resets (at most 50). The same time
+  never proves a cause, and an unobserved ledger is said as such.
+- **Cost.** Only the Control Store is read. Finding the statement reads the
+  daily aggregates and three days of deltas of the target (there is no index on
+  `queryid`); with 200 statements in every sample and 400 days of aggregates
+  that took about 60 ms for one role and up to 1.6 s for 200 roles.
+
 ## 3. EXPLAIN
 
 `EXPLAIN` and `EXPLAIN ANALYZE` follow

@@ -43,6 +43,15 @@ function pid(input: CommandInput): string {
   return v
 }
 
+/** A `queryid` of pg_stat_statements as the path takes it (a signed 64-bit number). */
+function pgQueryId(input: CommandInput): string {
+  const v = arg(input, 'query-id')
+  if (!/^-?[0-9]{1,20}$/.test(v)) {
+    throw new UsageError('<query-id> is the number `diagnose query-stats` shows as QUERY ID.')
+  }
+  return v
+}
+
 /** A short form of a sha256 digest for a table (the JSON output keeps it whole). */
 const shortDigest = (d: string) => `${d.slice(0, 'sha256:'.length + 12)}…`
 
@@ -646,7 +655,7 @@ export const diagnoseCommands: readonly CommandSpec[] = [
       {
         kind: 'table',
         columns: [
-          { title: 'DIGEST' },
+          { title: 'QUERY ID' },
           { title: 'CALLS', align: 'right' },
           { title: 'TOTAL MS', align: 'right' },
           { title: 'MEAN MS', align: 'right' },
@@ -656,7 +665,7 @@ export const diagnoseCommands: readonly CommandSpec[] = [
           { title: 'STATEMENT', flexible: true },
         ],
         rows: q.statements.map((st) => [
-          shortDigest(st.digest),
+          st.queryId ?? shortDigest(st.digest),
           String(st.calls),
           ms(st.totalTimeMs),
           ms(st.meanTimeMs),
@@ -671,6 +680,121 @@ export const diagnoseCommands: readonly CommandSpec[] = [
         ]),
         empty: 'No statements in this window.',
       },
+    ],
+  }),
+  showCommand({
+    path: ['diagnose', 'query-history'],
+    summary:
+      'One statement over time: calls and mean time per interval, and the migrations of the same time.',
+    description:
+      'The query id is the QUERY ID column of `diagnose query-stats`. Put `--` before an id that starts with a minus sign. An interval without a value says why (no sample, or no value of this statement recorded); it is never a zero. Migrations in the same time are a coincidence, never a proven cause.',
+    group: 'diagnose',
+    args: [
+      TARGET_ARG,
+      { name: 'query-id', description: 'The query id of pg_stat_statements.', required: true },
+    ],
+    flags: [
+      {
+        name: 'range',
+        type: 'enum',
+        values: ['24h', '7d', '30d', '1y'],
+        description: 'How far back (default 7d).',
+      },
+      {
+        name: 'role',
+        type: 'string',
+        placeholder: 'name',
+        description: 'Only the calls of this database role.',
+      },
+    ],
+    action: 'query_stats.list',
+    scopes: DIAG,
+    output: 'StatementHistory',
+    title: 'statement history',
+    operation: 'getStatementHistory',
+    params: (i) => ({ target: arg(i, 'target'), pgQueryId: pgQueryId(i) }),
+    query: (i) => ({
+      ...(i.flags['range'] === undefined ? {} : { range: i.flags['range'] }),
+      ...(flag(i, 'role') === undefined ? {} : { role: flag(i, 'role') }),
+    }),
+    view: (h, now) => [
+      {
+        kind: 'fields',
+        rows: [
+          ['Statement', `${h.textRedacted ? '(redacted) ' : ''}${h.normalizedText}`],
+          [
+            'Roles',
+            h.roles.length === 0
+              ? null
+              : `${h.roles.join(', ')}${h.rolesTruncated ? ', and more' : ''}`,
+          ],
+          ['Window', `${h.window.from} to ${h.window.to}`],
+          ['Calls', h.total.calls === null ? 'not measured' : String(h.total.calls)],
+          ['Mean ms', h.total.meanTimeMs === null ? 'not measured' : ms(h.total.meanTimeMs)],
+          [
+            'Last 24 hours',
+            h.regression.state === 'regressed'
+              ? `slower, x${h.regression.factor?.toFixed(1) ?? '?'} against the 7 days before`
+              : h.regression.state === 'none'
+                ? 'not slower than the 7 days before'
+                : h.regression.state.replaceAll('_', ' '),
+          ],
+          [
+            'Sampling',
+            `${h.sampling.state.replaceAll('_', ' ')}, last ${ago(h.sampling.lastSampleAt, now)}`,
+          ],
+          ...(h.migrations === null
+            ? [['Migrations', 'not known: the ledger was never read'] as [string, string]]
+            : []),
+          ...(h.migrationsTruncated
+            ? [['Note', 'only the 50 newest migrations are listed'] as [string, string]]
+            : []),
+          ...(h.resetsTruncated
+            ? [['Note', 'only the 50 newest restarts and resets are listed'] as [string, string]]
+            : []),
+        ],
+      },
+      {
+        kind: 'table',
+        columns: [
+          { title: 'FROM' },
+          { title: 'CALLS', align: 'right' },
+          { title: 'MEAN MS', align: 'right' },
+          { title: 'TOTAL MS', align: 'right' },
+          { title: 'STATE' },
+        ],
+        rows: h.points.map((p, i) => [
+          p.from,
+          p.calls === null ? '-' : String(p.calls),
+          p.meanTimeMs === null ? '-' : ms(p.meanTimeMs),
+          p.totalTimeMs === null ? '-' : ms(p.totalTimeMs),
+          `${p.state.replaceAll('_', ' ')}${p.state === 'measured' && i === h.points.length - 1 ? ', still running' : ''}`,
+        ]),
+        empty: 'No intervals.',
+      },
+      ...((h.migrations ?? []).length === 0
+        ? []
+        : [
+            {
+              kind: 'table' as const,
+              columns: [{ title: 'APPLIED' }, { title: 'MIGRATION', flexible: true }],
+              rows: (h.migrations ?? []).map((m) => [m.appliedAt, m.name]),
+              empty: 'No migrations.',
+            },
+          ]),
+      ...(h.resets.length === 0
+        ? []
+        : [
+            {
+              kind: 'table' as const,
+              columns: [{ title: 'AT' }, { title: 'COUNTERS STARTED AGAIN' }],
+              rows: h.resets.map((r) => [
+                r.at,
+                r.kind === 'server_restart' ? 'server restart' : 'statistics reset',
+              ]),
+              empty: 'No resets.',
+            },
+          ]),
     ],
   }),
   showCommand({

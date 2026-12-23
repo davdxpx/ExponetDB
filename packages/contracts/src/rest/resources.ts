@@ -1960,6 +1960,83 @@ export const QueryStatsSchema = z
   })
   .meta({ id: 'QueryStats' })
 
+export const STATEMENT_HISTORY_RANGES = ['24h', '7d', '30d', '1y'] as const
+
+/** The history of one statement (performance.md §2). REST only. */
+export const StatementHistorySchema = z
+  .object({
+    targetId: TargetIdSchema,
+    queryId: z.string().regex(/^-?[0-9]{1,20}$/),
+    digest: Sha256DigestSchema,
+    normalizedText: name(16384, 'Normalized statement with constants removed.'),
+    textRedacted: z.boolean(),
+    database: name(63, 'Database name.').nullable(),
+    roles: z.array(name(63, 'Role name.')).max(64).meta({
+      description:
+        'The roles whose calls are counted. A role is known while deltas of its calls are kept (30 days by default); older calls are counted without a name.',
+    }),
+    rolesTruncated: z.boolean().meta({
+      description:
+        'More roles ran the statement than are listed; above 200 only the calls of the most recent ones are counted.',
+    }),
+    range: z.enum(STATEMENT_HISTORY_RANGES),
+    window: z.object({ from: TimestampSchema, to: TimestampSchema }),
+    bucketSeconds: z.int().min(60),
+    points: z
+      .array(
+        z.object({
+          from: TimestampSchema,
+          to: TimestampSchema,
+          state: z.enum(['measured', 'not_recorded', 'no_sample']).meta({
+            description:
+              'not_recorded: the sampler ran, but holds no value of this statement (it did not run, was not among the 200 statements with the most total time, its counters were just reset, or the target was replaced by another generation that day); no_sample: no successful sample. Neither is a zero.',
+          }),
+          calls: z.int().min(0).nullable(),
+          totalTimeMs: z.number().min(0).nullable(),
+          meanTimeMs: z.number().min(0).nullable(),
+          rows: z.int().min(0).nullable(),
+          sharedBlocksHit: z.int().min(0).nullable(),
+          sharedBlocksRead: z.int().min(0).nullable(),
+        }),
+      )
+      .max(400),
+    total: z
+      .object({
+        calls: z.int().min(0).nullable(),
+        totalTimeMs: z.number().min(0).nullable(),
+        meanTimeMs: z.number().min(0).nullable(),
+      })
+      .meta({ description: 'Over the measured points; null when there is none.' }),
+    regression: StatementRegressionSchema,
+    resets: z
+      .array(z.object({ at: TimestampSchema, kind: z.enum(['stats_reset', 'server_restart']) }))
+      .max(50),
+    resetsTruncated: z.boolean(),
+    migrations: z
+      .array(
+        z.object({
+          migrationId: name(210, 'Migration id.'),
+          name: name(200, 'Migration name.'),
+          appliedAt: TimestampSchema,
+        }),
+      )
+      .max(50)
+      .nullable()
+      .meta({
+        description:
+          'Migrations applied to the target in the window, newest first. A time coincidence, never a proven cause; null when the ledger was never observed.',
+      }),
+    migrationsTruncated: z.boolean(),
+    sampling: StatementSamplingSchema.pick({
+      state: true,
+      lastSampleAt: true,
+      lastErrorCode: true,
+    }),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'StatementHistory' })
+
 export const TableStatsSchema = z
   .object({
     targetId: TargetIdSchema,

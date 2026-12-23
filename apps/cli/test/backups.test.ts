@@ -316,6 +316,7 @@ describe('the registry', () => {
       'drill list': 'restore.list',
       'drill record-offline': 'restore.drill.offline.record',
       'diagnose query-stats': 'query_stats.list',
+      'diagnose query-history': 'query_stats.list',
       'diagnose table-stats': 'table_stats.list',
       'diagnose advisors': 'advisor.run',
       'finding summary': 'finding.summary',
@@ -936,6 +937,88 @@ describe('diagnostics', () => {
     expect(out.stdout).not.toContain('\u001b')
     const q = sent('GET', `/targets/${TGT}/query-stats`).at(-1)?.query
     expect([q?.get('from'), q?.get('order'), q?.get('limit')]).toEqual([T, 'mean_time', '20'])
+  })
+
+  it('reads the history of one statement: a missing interval says why, a wrong id is a usage error', async () => {
+    const none = {
+      calls: null,
+      totalTimeMs: null,
+      meanTimeMs: null,
+      rows: null,
+      sharedBlocksHit: null,
+      sharedBlocksRead: null,
+    }
+    on(
+      'GET',
+      `/targets/${TGT}/query-stats/-4711/history`,
+      ok('getStatementHistory', {
+        targetId: TGT,
+        queryId: '-4711',
+        digest: HASH,
+        normalizedText: 'select * from leads where id = $1\u001b[2J',
+        textRedacted: false,
+        database: 'app',
+        roles: ['app_rw'],
+        rolesTruncated: false,
+        range: '30d',
+        window: { from: T, to: T },
+        bucketSeconds: 86400,
+        points: [
+          {
+            from: T,
+            to: T,
+            state: 'measured',
+            calls: 4,
+            totalTimeMs: 10,
+            meanTimeMs: 2.5,
+            rows: 4,
+            sharedBlocksHit: null,
+            sharedBlocksRead: null,
+          },
+          { from: T, to: T, state: 'not_recorded', ...none },
+          { from: T, to: T, state: 'no_sample', ...none },
+        ],
+        total: { calls: 4, totalTimeMs: 10, meanTimeMs: 2.5 },
+        regression: {
+          state: 'insufficient_data',
+          meanTimeMs24h: null,
+          meanTimeMs7d: null,
+          factor: null,
+          thresholdFactor: 2,
+          minCalls: 50,
+          migrationsBetween: null,
+        },
+        resets: [{ at: T, kind: 'server_restart' }],
+        resetsTruncated: false,
+        migrations: null,
+        migrationsTruncated: false,
+        sampling: { state: 'active', lastSampleAt: T, lastErrorCode: null },
+        source: 'sampled',
+        observedAt: T,
+      }),
+    )
+    const out = await cli([
+      'diagnose',
+      'query-history',
+      '--range',
+      '30d',
+      '--role',
+      'app_rw',
+      '--',
+      TGT,
+      '-4711',
+    ])
+    expect(out.code, out.stderr).toBe(0)
+    expect(out.stdout).toContain('2.50')
+    expect(out.stdout).toContain('not recorded')
+    expect(out.stdout).toContain('no sample')
+    expect(out.stdout).toContain('the ledger was never read')
+    expect(out.stdout).toContain('server restart')
+    expect(out.stdout).not.toContain('\u001b')
+    const q = sent('GET', `/targets/${TGT}/query-stats/-4711/history`).at(-1)?.query
+    expect([q?.get('range'), q?.get('role')]).toEqual(['30d', 'app_rw'])
+    const wrong = await cli(['diagnose', 'query-history', TGT, 'select 1'])
+    expect(wrong.code).toBe(EXIT.usage)
   })
 
   it('reads table statistics with an estimate labeled as such', async () => {

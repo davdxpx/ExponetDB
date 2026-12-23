@@ -54,6 +54,7 @@ export type {
   ConnectionTerminateRequest,
   FindingSummary,
   QueryStats,
+  StatementHistory,
   TableStats,
 } from './contract-types.ts'
 export { executeDataRead, matchesColumn } from './data-read/executor.ts'
@@ -292,6 +293,14 @@ export {
   type SqlClassificationResult,
   type SqlClassifyOutcome,
 } from './sql-classification.ts'
+export {
+  bucketsOf,
+  HISTORY_RANGES,
+  type HistoryRange,
+  pointsOf,
+  type StatementHistoryRequest,
+  statementHistory,
+} from './statement-history.ts'
 export {
   type Counters,
   type Discontinuity,

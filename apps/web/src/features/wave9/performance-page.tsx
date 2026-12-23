@@ -57,6 +57,7 @@ import {
   WINDOWS,
 } from './model.ts'
 import { Missing, SelectField } from './parts.tsx'
+import { statementHref } from './statement-model.ts'
 
 const WINDOW_LABELS = {
   '1h': 'wave9.statements.window.1h',
@@ -266,6 +267,8 @@ function SamplingView({ sampling }: { readonly sampling: Sampling }): ReactNode 
 }
 
 function StatementsTable({ stats }: { readonly stats: QueryStats }): ReactNode {
+  const href = useTargetHref()
+  const Link = useLinkComponent()
   return (
     <div className="min-w-0 overflow-x-auto">
       <Table>
@@ -326,6 +329,15 @@ function StatementsTable({ stats }: { readonly stats: QueryStats }): ReactNode {
                   {statement.regression === undefined ? null : (
                     <RegressionNote regression={statement.regression} />
                   )}
+                  {statement.queryId === undefined ? null : (
+                    <Link
+                      href={statementHref(href('/performance'), statement.queryId, statement.role)}
+                      className="self-start text-xs text-primary underline focus-ring"
+                      data-history-link=""
+                    >
+                      {t('wave9.statements.history')}
+                    </Link>
+                  )}
                 </div>
               </TableCell>
               <TableCell className="text-right align-top tabular-nums">
@@ -356,7 +368,7 @@ function StatementsTable({ stats }: { readonly stats: QueryStats }): ReactNode {
   )
 }
 
-function RegressionNote({ regression }: { readonly regression: Regression }): ReactNode {
+export function RegressionNote({ regression }: { readonly regression: Regression }): ReactNode {
   if (regression.state === 'none') return null
   if (regression.state === 'insufficient_data') {
     return (
