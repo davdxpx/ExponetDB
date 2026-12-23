@@ -3,7 +3,6 @@ package journal
 import (
 	"errors"
 	"path/filepath"
-	"sort"
 	"sync"
 	"time"
 
@@ -27,8 +26,8 @@ type Ledger struct {
 
 type effects struct {
 	ops       []string
+	at        []time.Time // of each op
 	expiresAt time.Time
-	records   []canon.Object
 }
 
 const kindEffect = "effect"
@@ -98,7 +97,8 @@ func (l *Ledger) add(id, op string, issued, expires time.Time, r canon.Object) {
 		l.effects[id] = e
 	}
 	e.ops = append(e.ops, op)
-	e.records = append(e.records, r)
+	at, _ := time.Parse(time.RFC3339Nano, member(r, "at"))
+	e.at = append(e.at, at)
 	if expires.After(e.expiresAt) {
 		e.expiresAt = expires
 	}
@@ -124,12 +124,9 @@ func (l *Ledger) LastAt(op string) time.Time {
 	defer l.mu.Unlock()
 	var last time.Time
 	for _, e := range l.effects {
-		for _, r := range e.records {
-			if member(r, "op") != op {
-				continue
-			}
-			if at, err := time.Parse(time.RFC3339Nano, member(r, "at")); err == nil && at.After(last) {
-				last = at
+		for i, done := range e.ops {
+			if done == op && e.at[i].After(last) {
+				last = e.at[i]
 			}
 		}
 	}
@@ -170,31 +167,16 @@ func (l *Ledger) Compact(retention time.Duration) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cutoff := Cutoff(l.now(), l.highest, retention)
-	type indexed struct {
-		seq    float64
-		record canon.Object
-	}
-	var ordered []indexed
-	dropped := false
-	for _, e := range l.effects {
+	drop := map[string]bool{}
+	for id, e := range l.effects {
 		if e.expiresAt.Before(cutoff) {
-			dropped = true
-			continue
-		}
-		for _, r := range e.records {
-			v, _ := r.Get("seq")
-			n, _ := v.(canon.Number)
-			ordered = append(ordered, indexed{seq: float64(n), record: r})
+			drop[id] = true
 		}
 	}
-	if !dropped {
+	if len(drop) == 0 {
 		return nil
 	}
-	sort.Slice(ordered, func(a, b int) bool { return ordered[a].seq < ordered[b].seq })
-	keep := make([]canon.Object, 0, len(ordered))
-	for _, o := range ordered {
-		keep = append(keep, o.record)
-	}
+	keep := func(r canon.Object) bool { return !drop[member(r, "jobId")] }
 	if err := l.chain.rewrite(keep, stamp(l.now())); err != nil {
 		return err
 	}

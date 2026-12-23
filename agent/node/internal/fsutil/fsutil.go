@@ -5,7 +5,6 @@
 package fsutil
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -21,11 +20,15 @@ var ErrTooLarge = errors.New("file too large")
 // file in the same directory, synced, renamed over path, and the directory is
 // synced, so a crash leaves either the old or the new content, never a mix.
 func WriteAtomic(path string, data []byte, perm os.FileMode) error {
-	return WriteAtomicFrom(path, bytes.NewReader(data), perm)
+	return WriteAtomicFrom(path, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	}, perm)
 }
 
-// WriteAtomicFrom is WriteAtomic with the content read from r.
-func WriteAtomicFrom(path string, r io.Reader, perm os.FileMode) error {
+// WriteAtomicFrom is WriteAtomic with the content that write produces; path
+// stays as it is when write fails.
+func WriteAtomicFrom(path string, write func(io.Writer) error, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
@@ -41,7 +44,7 @@ func WriteAtomicFrom(path string, r io.Reader, perm os.FileMode) error {
 		_ = tmp.Close()
 		return err
 	}
-	if _, err := io.Copy(tmp, r); err != nil {
+	if err := write(tmp); err != nil {
 		_ = tmp.Close()
 		return err
 	}
