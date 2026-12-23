@@ -80,6 +80,10 @@ export function fleetFixture(over: Partial<Fleet> = {}): Fleet {
       awaiting_approval: 1,
       running: 2,
       needs_attention: 3,
+      needs_reconciliation: 0,
+      slow: 0,
+      failed_recently: 0,
+      verification_failed_recently: 0,
       lowerBound: false,
       lowerBoundReason: null,
       observedAt: iso(),
@@ -187,7 +191,7 @@ export function healthFixture(over: Partial<InstallationHealth> = {}): Installat
     observedAt: iso(),
     components: [
       {
-        component: 'control-store',
+        component: 'control_store',
         state: 'operational',
         source: 'live',
         observedAt: iso(),

@@ -10920,6 +10920,12 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "failed_recently": {
+                "description": "Operations that ended `failed` in the last 48 hours and were not closed by a recovery. One made more than 30 days before is not counted.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
               "lowerBound": {
                 "description": "true when the count is a lower bound: something was capped or could not be read. The real number is at least the one shown.",
                 "type": "boolean"
@@ -10943,6 +10949,12 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "needs_reconciliation": {
+                "description": "Operations whose outcome is not known yet. Like the three counts below, without the backup list reads the system starts by itself.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
               "observedAt": {
                 "description": "When the counts were read from the Control Store.",
                 "format": "date-time",
@@ -10950,6 +10962,12 @@
                 "type": "string"
               },
               "running": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "slow": {
+                "description": "Operations that have been queued, or verifying, for more than 30 minutes without a break.",
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
@@ -10967,6 +10985,12 @@
                   "agent_reported",
                   "inferred"
                 ]
+              },
+              "verification_failed_recently": {
+                "description": "Operations that ended `verification_failed` in the last 48 hours and were not closed by a recovery. One made more than 30 days before is not counted.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "required": [
@@ -10974,6 +10998,10 @@
               "running",
               "needs_attention",
               "awaiting_approval",
+              "needs_reconciliation",
+              "slow",
+              "failed_recently",
+              "verification_failed_recently",
               "source",
               "observedAt",
               "lowerBound",
@@ -41395,6 +41423,17 @@
               "enum": [
                 "self",
                 "any"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "routine",
+            "required": false,
+            "schema": {
+              "enum": [
+                "exclude"
               ],
               "type": "string"
             }

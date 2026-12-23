@@ -100,7 +100,7 @@ describe('the overview without a database', () => {
       targets: { ...world.fleet.targets, lowerBound: true, lowerBoundReason: 'partial' },
     })
     mountApp('/', world)
-    await screen.findByRole('list', { name: 'Key numbers' })
+    await screen.findByRole('list', { name: 'What was checked' })
     expect(screen.queryByText(TITLE)).toBeNull()
     cleanup()
     const connected = emptyWorld()
@@ -108,7 +108,7 @@ describe('the overview without a database', () => {
       targets: { ...connected.fleet.targets, total: 1, byTier: { prod: 0, nonprod: 1 } },
     })
     mountApp('/', connected)
-    await screen.findByRole('list', { name: 'Key numbers' })
+    await screen.findByRole('list', { name: 'What was checked' })
     expect(screen.queryByText(TITLE)).toBeNull()
   })
 })

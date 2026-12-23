@@ -64,7 +64,7 @@ natively (Studio's shell is not on the ADR-0030 allowlist):
 
 | Section | Route | Purpose |
 |---|---|---|
-| **Overview** | `/` | fleet health grid (targets × state), open critical findings, operations running and awaiting approval, backups at risk, Control Plane health; while no target is connected, the four steps to the first one for a person with installation-wide `registry.manage`, for anyone else whom to ask |
+| **Overview** | `/` | the answer to "is everything all right?" in one sentence, with the five areas it rests on (§2.5 "Overview"); what stopped or is critical, only while there is such a thing; the databases, the one in need first; the latest changes; Control Plane health; while no target is connected, the four steps to the first one for a person with installation-wide `registry.manage`, for anyone else whom to ask |
 | **Projects** | `/projects`, `/p/<product>/<project>`, `/p/<product>/<project>/execution-roles` | the portfolio of projects and each project's home ([ADR-0035](../01-architecture/adr/0035-studio-information-architecture.md)); a project's execution roles ([ADR-0034](../01-architecture/adr/0034-execution-roles-for-adopted-schemas.md)); administration of projects stays at `/settings/projects` |
 | **Databases** | `/targets` | all targets, filterable by product, project, environment, tier, cluster, state; register target |
 | **Changes** | `/changes` | plans (awaiting approval, approved, expired), operations (running, failed, needs attention), migration streams per project with environment promotion view (staging ahead of production) |
@@ -209,7 +209,7 @@ distinct states (§6); a failed read is never an empty list.
 |---|---|---|
 | `/projects`, `/p/<product>/<project>` | `features/projects/` | Projects portfolio and a project's home (§2.5, ADR-0035, proposed) |
 | `/p/<product>/<project>/execution-roles[?show=all]` | `features/projects/execution-roles-page.tsx` | A project's execution roles (ADR-0034): the project map, each environment's bindings with "Change roles", the BYPASSRLS exceptions in force (`show=all` adds revoked ones) with "Declare an exception" and "Revoke"; each a plan that opens its review page |
-| `/` | `features/fleet/` | Fleet overview from one `GET /fleet`: counts across every target the person may see, each with its source, age and a "at least" mark when it is a floor; a part the server could not count says why and is never zero; what needs a person (approvals, findings) and the Control Plane's own health |
+| `/` | `features/fleet/` | Overview: the answer to "is everything all right?" with the areas it rests on, what stopped or is critical, the databases, the latest changes and the Control Plane's own health (§2.5) |
 | `/targets` | `features/targets/` | Databases: search, filters and sort kept in the URL (validated), table and grid, cursor followed to a bound with a note when more exist; health per row is the one the list carries |
 | `/targets/register` | `features/targets/register-page.tsx` | Register a target: product, project, environment, cluster and database; shows the cluster's declared tier; creates a registration plan (`POST /targets`) and opens it for review |
 | `/changes` | `features/changes/changes-page.tsx` | Entry page to plans, operations and promotion; reads nothing itself |
@@ -355,9 +355,9 @@ else on this page still holds.
   another path scrolls to the top; the section menu width is kept per
   browser; the account menu shows the app version once read. `G` then `T`
   reads "Go to databases".
-- **Fleet and targets.** The overview lists up to ten targets that need
-  attention (worst health first, "at least" when the list is cut) and links
-  its findings to `/findings`. The targets list filters by product and
+- **Fleet and targets.** The overview shows up to six databases as
+  cards, the one that needs a person most first, and says so when the list is
+  cut; its findings lead to `/findings`. The targets list filters by product and
   project on the server, copies a path or a target id, and remembers view and
   sort per browser (the address wins).
 - **Settings and infrastructure.** `/settings/projects` lists projects
@@ -424,16 +424,44 @@ else on this page still holds.
 
 **[PLANNED]** (the owner's UI/UX order of 2026-10-26, [ADR-0035](../01-architecture/adr/0035-studio-information-architecture.md), proposed; built for the review before Wave 11, [`PRE-WAVE-11-REVIEW.md`](../14-roadmap/PRE-WAVE-11-REVIEW.md))
 
-- **Overview** (`/`): the key numbers (databases, critical findings,
-  operations that need a person, plans awaiting approval, running operations)
-  are cards that are links, all of them, to the list filtered the same way; a
-  part the server did not count is a plain card with its reason. Below,
-  worst first: the open findings split by severity from the fleet counts
-  (nothing is listed to aggregate) with the newest critical ones as row
-  links, the targets with the worst health as row links, the operations that
-  stopped (`GET /operations?state=needs_attention&limit=5`), fleet health as a
-  proportional bar with a link per state, the Control Plane, and backups as a
-  small "not observed yet" slot. Where the counts came from is said once.
+- **Overview** (`/`): **[DECIDED]** the page answers one question first, "is
+  everything all right?", in one sentence, and lists beside it the five areas
+  the sentence rests on: databases, backups, changes, findings and ExponetDB
+  itself (`features/fleet/verdict.ts`). Each area says what was measured, in
+  words, with a link to the list filtered the same way.
+  - "Everything is all right." is said only when all five were read now and all
+    are good. An area that could not be read, that the person may not see, that
+    is more than a minute old or was counted only in part is "not known": it never counts as good, and the
+    sentence then says that not everything could be checked. The server leaves
+    out changes a person may not read without saying so; whoever cannot read
+    every kind of change for the whole installation is told so and never sees
+    "all right".
+  - A problem is said as soon as it is known, even while other areas still load:
+    a database that does not answer or is unhealthy, a cluster without
+    protection, a stopped change, a critical finding, and a part of ExponetDB that is down or cannot do its work
+    (no worker, a missing key, an audit log that failed its check, refused
+    migrations).
+  - "Worth a look" is what is open or did not work: a warning, a plan that
+    waits for approval, a change that failed or did not pass its check in the last
+    48 hours, one that waited to start or was checked for over half an hour, a backup no restore has proven, a degraded part, and a
+    suspended database (the system suspends one by itself when its identity does
+    not match). A running change and an info finding are not.
+  - The server counts the changes (`GET /fleet`,
+    [`health.md` §10](../10-observability/health.md#10-fleet-overview-and-findings-across-targets)):
+    one that a recovery closed is not counted, nor are the regular backup list
+    reads of the system, whose results show through the backups. A finished change
+    keeps its state for good, so after 48 hours it is no longer named here.
+    Findings are those of databases; what concerns a whole cluster shows through
+    its protection.
+  - Two settings are needed for "all right": the size of ExponetDB's own volume
+    (`EXPONETDB_CONTROL_STORE_VOLUME_BYTES`) and a second place for the audit log.
+  - While no database is connected the first steps take the place of the answer;
+    areas with a problem or something worth a look are listed below them.
+  - Below it, unless the counts say there is none: the changes that stopped
+    (`GET /operations?state=needs_attention&limit=5`) and the newest critical
+    findings. Then the databases as cards, worst health first, production
+    before the rest; the newest changes in plain words; and the Control Plane's
+    parts, with those it could not observe.
 - **Projects** (`/projects`): cards or a table, search over name and path,
   product filter, pages of 24 cards or 50 rows, everything in the address;
   three bounded reads (projects, products, targets), none per project.
