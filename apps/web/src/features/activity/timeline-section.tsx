@@ -32,13 +32,19 @@ import {
   type Pause,
   relativeDay,
   type Show,
+  type Span,
   type TimelineDay,
   type TimelineEntry,
   type Unwell,
   utcClock,
   utcDay,
 } from './timeline.ts'
-import { type OlderEntries, type TimelineRead, useTimeline } from './use-timeline.ts'
+import {
+  type OlderOutcome,
+  type TimelineRead,
+  type TimelineState,
+  useTimeline,
+} from './use-timeline.ts'
 
 const RED = 'bg-destructive/10 text-destructive'
 const AMBER = 'bg-warning/10 text-warning-600'
@@ -110,12 +116,14 @@ export function TimelineSection(props: {
               ) : (
                 <EmptyState
                   title={t(EMPTY[show ?? 'all'])}
-                  description={t('timeline.empty.description')}
+                  description={t(
+                    value.heldBack === 0 ? 'timeline.empty.description' : 'timeline.empty.heldBack',
+                  )}
                   headingLevel={3}
                 />
               )}
               <Notes read={value} show={show} />
-              <Older key={show ?? 'all'} older={timeline.older} />
+              <Older key={show ?? 'all'} load={timeline.loadOlder} />
             </div>
           )}
         />
@@ -145,6 +153,7 @@ function Notes(props: { readonly read: TimelineRead; readonly show: Show | undef
             what: read.endedBy.map((what) => t(what).toLowerCase()).join(', '),
           }),
         ]),
+    ...(read.heldBack === 0 ? [] : [t('timeline.heldBack', { count: read.heldBack })]),
     ...(problems === undefined ? [] : [t('timeline.olderProblems', { time: utcTime(problems) })]),
     ...(health === undefined
       ? []
@@ -176,33 +185,29 @@ function Notes(props: { readonly read: TimelineRead; readonly show: Show | undef
 }
 
 /**
- * "Show older entries". What came of it is said in a live line that stays in the page, and that
- * takes the focus when the button goes because the beginning is reached.
+ * "Show older entries". What came of a click is kept here, not read off the queries: they are
+ * asked again all the time, and an answer to that says nothing about the older page. The live
+ * line takes the focus only when the button that had it went because its click read the last page.
  */
-function Older({ older }: { readonly older: OlderEntries | undefined }): ReactNode {
+function Older({ load }: { readonly load: TimelineState['loadOlder'] }): ReactNode {
   const status = useRef<HTMLParagraphElement>(null)
-  const [asked, setAsked] = useState(false)
-  const loading = older?.loading === true
-  const gone = older === undefined
+  const [outcome, setOutcome] = useState<OlderOutcome | 'reading' | undefined>(undefined)
+  const gone = load === undefined
   useEffect(() => {
-    if (asked && gone) status.current?.focus()
-  }, [asked, gone])
-  const words =
-    older?.failure !== undefined
-      ? t('timeline.older.failed', { reason: older.failure })
-      : !asked || loading
-        ? ''
-        : t(gone ? 'timeline.older.all' : 'timeline.older.added')
+    if (typeof outcome !== 'object' || outcome.kind === 'failed' || outcome.more || !gone) return
+    // A button that is removed leaves the focus on the body; anywhere else, the person moved it.
+    if (document.activeElement === document.body) status.current?.focus()
+  }, [outcome, gone])
   return (
     <div className="flex flex-wrap items-center gap-3">
-      {older === undefined ? null : (
+      {load === undefined ? null : (
         <Button
           variant="default"
           size="small"
-          loading={loading}
+          loading={outcome === 'reading'}
           onClick={() => {
-            setAsked(true)
-            older.load()
+            setOutcome('reading')
+            void load().then(setOutcome)
           }}
         >
           {t('timeline.older')}
@@ -214,10 +219,16 @@ function Older({ older }: { readonly older: OlderEntries | undefined }): ReactNo
         tabIndex={-1}
         className="m-0 text-xs text-foreground-light outline-hidden"
       >
-        {words}
+        {typeof outcome === 'object' ? olderWords(outcome) : ''}
       </p>
     </div>
   )
+}
+
+function olderWords(outcome: OlderOutcome): string {
+  if (outcome.kind === 'failed') return t('timeline.older.failed', { reason: outcome.reason })
+  if (!outcome.more) return t('timeline.older.all')
+  return t(outcome.found === 0 ? 'timeline.older.none' : 'timeline.older.added')
 }
 
 const utcTime = (ms: number): string => formatUtc(new Date(ms).toISOString()) ?? ''
@@ -281,8 +292,8 @@ function Row(props: {
   readonly detail?: ReactNode
   readonly aside?: ReactNode
   readonly linked?: boolean
-  /** A stretch of time stands where it ends: "to 14:03", or "now" while nothing says it is over. */
-  readonly ends?: 'then' | 'now'
+  /** The words in place of the clock time, for a stretch of time. */
+  readonly time?: string
   readonly data: Readonly<Record<`data-${string}`, string>>
 }): ReactNode {
   const known = !Number.isNaN(props.atMs)
@@ -311,11 +322,7 @@ function Row(props: {
           dateTime={new Date(props.atMs).toISOString()}
           className="shrink-0 pt-px font-mono text-xs text-foreground-light tabular-nums"
         >
-          {props.ends === 'now'
-            ? t('timeline.now')
-            : props.ends === 'then'
-              ? t('timeline.to', { time: utcClock(props.atMs) })
-              : utcClock(props.atMs)}
+          {props.time ?? utcClock(props.atMs)}
         </time>
       ) : (
         <span className="shrink-0 text-xs text-foreground-light">{t('timeline.unknownTime')}</span>
@@ -517,18 +524,18 @@ function UnwellRow({ stretch }: { readonly stretch: Unwell }): ReactNode {
     (Object.hasOwn(UNWELL, stretch.worst) ? UNWELL[stretch.worst] : undefined) ?? UNWELL_UNKNOWN
   return (
     <Row
-      atMs={stretch.toMs}
-      ends={stretch.toNow ? 'now' : 'then'}
+      atMs={stretch.toNow ? stretch.fromMs : stretch.toMs}
+      time={spanTime(stretch)}
       data={{ 'data-unwell': stretch.worst }}
       mark={<RoundMark icon={icon} tint={tint} />}
       title={t(key)}
       detail={
         <>
-          {t('timeline.unwell.detail', {
+          {t(stretch.toNow ? 'timeline.unwell.since' : 'timeline.unwell.detail', {
             count: stretch.notHealthy,
             samples: stretch.samples,
             from: moment(stretch.fromMs, stretch.toMs),
-            until: stretch.toNow ? t('timeline.now').toLowerCase() : utcClock(stretch.toMs),
+            until: utcClock(stretch.toMs),
           })}
           {stretch.fromStart ? ` ${t('timeline.fromStart')}` : ''}
         </>
@@ -538,25 +545,36 @@ function UnwellRow({ stretch }: { readonly stretch: Unwell }): ReactNode {
 }
 
 function PauseRow({ pause }: { readonly pause: Pause }): ReactNode {
-  const from = moment(pause.fromMs, pause.toMs)
+  const times = {
+    from: moment(pause.fromMs, pause.toMs),
+    until: utcClock(pause.toMs),
+    count: pause.samplesAtMost,
+  }
   return (
     <Row
-      atMs={pause.toMs}
-      ends={pause.toNow ? 'now' : 'then'}
+      atMs={pause.toNow ? pause.fromMs : pause.toMs}
+      time={spanTime(pause)}
       data={{ 'data-pause': '' }}
       mark={<RoundMark icon={CircleHelp} tint={QUIET} />}
-      title={t('timeline.pause.title')}
+      title={t(pause.samplesAtMost === 0 ? 'timeline.pause.title' : 'timeline.pause.titleBarely')}
       detail={
         <>
-          {pause.toNow
-            ? t('timeline.pause.now', { from })
-            : t('timeline.pause.over', { from, until: utcClock(pause.toMs) })}
+          {t(pause.samplesAtMost === 0 ? 'timeline.pause.none' : 'timeline.pause.atMost', times)}
           {pause.causes.map((cause) => ` ${t(gapCauseKey(cause))}.`)}
           {pause.fromStart ? ` ${t('timeline.fromStart')}` : ''}
+          {pause.toNow ? ` ${t('timeline.pause.toNow')}` : ''}
+          {pause.cut ? ` ${t('timeline.pause.cut')}` : ''}
         </>
       }
     />
   )
+}
+
+/** "To 14:03" where a stretch ends, "From 14:00" while the read does not show an end. */
+function spanTime(span: Span): string {
+  return span.toNow
+    ? t('timeline.from', { time: moment(span.fromMs, span.toMs) })
+    : t('timeline.to', { time: utcClock(span.toMs) })
 }
 
 /** `14:03`, or with its day when that is not the day the entry stands under. */

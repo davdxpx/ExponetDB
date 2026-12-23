@@ -15,7 +15,7 @@ export const timelineMessages = {
   'timeline.yesterday': 'Yesterday',
   'timeline.unknownDay': 'Time unknown',
   'timeline.unknownTime': 'Time unknown',
-  'timeline.now': 'Now',
+  'timeline.from': 'From {time}',
   'timeline.to': 'To {time}',
   'timeline.fromStart': 'It can have begun earlier: health is not read further back.',
   'timeline.empty.all': 'No entry to show',
@@ -23,9 +23,14 @@ export const timelineMessages = {
   'timeline.empty.problems': 'No problem to show',
   'timeline.empty.description':
     'What was read holds no entry you may see. The lines below say what was not read.',
+  'timeline.empty.heldBack':
+    'The part of the list read so far holds no entry. Older ones were read and follow with the changes around them.',
   'timeline.notes': 'What the list leaves out',
   'timeline.until': 'The list ends at {time}. Older entries are not read yet ({what}).',
   'timeline.older': 'Show older entries',
+  'timeline.heldBack':
+    '{count, plural, one {# entry} other {# entries}} from before that time, open problems among them if there are any, will show with the changes around them.',
+  'timeline.older.none': 'The next page holds no entry you may see. There are more pages.',
   'timeline.older.added': 'Older entries were read.',
   'timeline.older.all': 'There are no older pages.',
   'timeline.older.failed': 'Older entries could not be read. {reason}',
@@ -66,7 +71,13 @@ export const timelineMessages = {
   'timeline.unwell.unknown': 'Health could not be determined',
   'timeline.unwell.detail':
     '{count} of {samples} health samples between {from} and {until} were not healthy. The title names the worst.',
+  'timeline.unwell.since':
+    '{count} of {samples} health samples since {from} were not healthy. The title names the worst; the state now stands at the top of the page.',
   'timeline.pause.title': 'Not observed',
-  'timeline.pause.over': 'No health sample between {from} and {until}.',
-  'timeline.pause.now': 'No health sample since {from}.',
+  'timeline.pause.titleBarely': 'Barely observed',
+  'timeline.pause.none': 'No health sample between {from} and {until}.',
+  'timeline.pause.atMost':
+    'At most {count, plural, one {# health sample} other {# health samples}} between {from} and {until}.',
+  'timeline.pause.toNow': 'It had not ended when health was last read.',
+  'timeline.pause.cut': 'It can have gone on longer: the pauses after it are not listed.',
 } as const

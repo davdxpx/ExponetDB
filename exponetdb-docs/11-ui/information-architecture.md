@@ -721,16 +721,17 @@ three reads that exist for other pages, so it adds no endpoint:
 |---|---|---|
 | a change: its kind in words, the first migration's name, who asked for it, its state, and applied and verified as two statements | `GET /operations?target=` | when it was asked for; the time it ran is added when that was a minute or more later |
 | a problem found, and the same problem ended, accepted, replaced or closed | `GET /findings?target=&state=all` | first seen; resolved |
-| a time of bad health: neighboring history buckets that hold a sample that was not healthy, named by the worst state, with the number of such samples | `GET /targets/{t}/health/history`, the last 14 days | where it ends; "Now" when it reaches the time of the read |
-| a pause of 10 minutes or more without a health sample, with its causes (parts with different causes that follow each other are one pause) | the same | where it ends; "Now" when it reaches the time of the read |
+| a time of bad health: neighboring history buckets that hold a sample that was not healthy, named by the worst state, with the number of such samples | `GET /targets/{t}/health/history`, the last 14 days | where it ends; one that reaches the time of the read says only since when, because a step of the history is up to an hour long |
+| a pause of 10 minutes or more without a health sample, with its causes; gaps that touch are one stretch that says how many samples it can hold at most | the same | where it ends, or since when, like a time of bad health |
 
 Rules:
 
 - **The list claims only what was read.** Operations and findings come in pages.
   The list ends at the latest point to which a paged read with older pages goes, says
-  so and names that part; "Show older entries" reads the page that ends it. A stretch
-  of time that reaches past that point stays in the list, so an outage that goes on is
-  always shown. A problem that began before the findings read so far may have ended
+  so and names that part; "Show older entries" reads the page that ends it and says
+  what came of it. A stretch of time that reaches past that point, or up to the time
+  of its own read, stays in the list, so an outage that goes on is always shown.
+  Entries that were read but lie before that point are counted. A problem that began before the findings read so far may have ended
   since; the page says that too.
 - **A read that failed, is not permitted or was cut is named** and the others are
   shown. An earlier answer whose refresh failed is shown as an earlier read with its

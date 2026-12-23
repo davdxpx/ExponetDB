@@ -41,9 +41,16 @@ export interface Unwell extends Span {
   readonly samples: number
 }
 
-/** A stretch without a health sample; the server names one cause for each part of it. */
+/** A stretch with hardly a health sample: one gap, or gaps that follow each other. */
 export interface Pause extends Span {
   readonly causes: readonly string[]
+  /**
+   * The most samples the stretch can hold. Gaps that touch are either parts of one gap with
+   * different causes or have a single sample between them; the read does not tell which.
+   */
+  readonly samplesAtMost: number
+  /** The server listed no gap after this one, so it can have gone on. */
+  readonly cut: boolean
 }
 
 /** `atMs` is the moment an entry is listed at; a stretch of time is listed where it ends. */
@@ -82,7 +89,7 @@ export function problemEntries(findings: readonly FleetFinding[]): readonly Time
 export function unwellStretches(history: TargetHealthHistory): readonly Unwell[] {
   const sizeMs = history.bucketSeconds * 1_000
   const endMs = Date.parse(history.to)
-  const startMs = Date.parse(history.from)
+  const startMs = healthFromMs(history)
   const stretches: Unwell[] = []
   for (const bucket of history.buckets) {
     if (bucket.worst === 'healthy') continue
@@ -104,7 +111,15 @@ export function unwellStretches(history: TargetHealthHistory): readonly Unwell[]
   return stretches
 }
 
-/** The pauses of the sampling: parts that follow each other with another cause are one pause. */
+/** Where the health that was read begins: at the range, or at the first sample kept after it. */
+function healthFromMs(history: TargetHealthHistory): number {
+  const fromMs = Date.parse(history.from)
+  return history.firstSampleAt === null
+    ? fromMs
+    : Math.max(fromMs, Date.parse(history.firstSampleAt))
+}
+
+/** The pauses of the sampling; gaps that touch are one stretch. */
 export function pauses(history: TargetHealthHistory): readonly Pause[] {
   const startMs = Date.parse(history.from)
   const endMs = Date.parse(history.to)
@@ -120,10 +135,14 @@ export function pauses(history: TargetHealthHistory): readonly Pause[] {
       fromStart: joined?.fromStart ?? fromMs <= startMs,
       toNow: toMs >= endMs,
       causes: [...new Set([...(joined?.causes ?? []), gap.cause])],
+      samplesAtMost: joined === undefined ? 0 : joined.samplesAtMost + 1,
+      cut: false,
     }
     if (joined === undefined) found.push(pause)
     else found[found.length - 1] = pause
   }
+  const last = found.at(-1)
+  if (history.gapsTruncated && last !== undefined) found[found.length - 1] = { ...last, cut: true }
   return found
 }
 
@@ -166,10 +185,12 @@ export interface TimelinePart {
 }
 
 export interface Timeline {
-  /** Newest first, nothing older than `readBackToMs`. */
+  /** Newest first, nothing that was over before `readBackToMs`. */
   readonly entries: readonly TimelineEntry[]
   /** The list ends at this time; absent when every read reached its beginning. */
   readonly readBackToMs: number | undefined
+  /** Entries that were read but lie before the end of the list. */
+  readonly heldBack: number
 }
 
 export function mergeTimeline(parts: readonly TimelinePart[]): Timeline {
@@ -177,11 +198,20 @@ export function mergeTimeline(parts: readonly TimelinePart[]): Timeline {
     part.readBackToMs === undefined ? [] : [part.readBackToMs],
   )
   const readBackToMs = limits.length === 0 ? undefined : Math.max(...limits)
-  const entries = parts
-    .flatMap((part) => part.entries)
-    .filter((entry) => readBackToMs === undefined || !(entry.atMs < readBackToMs))
+  const read = parts.flatMap((part) => part.entries)
+  const entries = read
+    .filter((entry) => readBackToMs === undefined || goesOn(entry) || !(entry.atMs < readBackToMs))
     .sort((a, b) => sortable(b.atMs) - sortable(a.atMs))
-  return { entries, readBackToMs }
+  return { entries, readBackToMs, heldBack: read.length - entries.length }
+}
+
+/**
+ * A stretch that reaches the time of its own read is always listed: health is asked for less
+ * often than changes, so that time can lie before the oldest change read so far.
+ */
+function goesOn(entry: TimelineEntry): boolean {
+  if (entry.kind === 'unwell') return entry.stretch.toNow
+  return entry.kind === 'pause' && entry.pause.toNow
 }
 
 /** An entry whose time cannot be read is listed first, where it is seen, never dropped. */

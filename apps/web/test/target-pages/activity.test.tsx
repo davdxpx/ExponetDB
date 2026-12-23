@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import {
@@ -230,6 +230,7 @@ describe('the activity page', () => {
   it('says what was not read below an empty list', async () => {
     const w = world()
     w.on('GET', OPERATIONS, { items: [], nextCursor: 'c2' })
+    w.on('GET', FINDINGS, { items: [finding(1)], nextCursor: null })
     w.on(
       'GET',
       HEALTH,
@@ -249,6 +250,9 @@ describe('the activity page', () => {
     mountOps(PAGE, w)
     const root = await timeline()
     expect(within(root).getByText('No entry to show')).toBeInTheDocument()
+    // The open problem was read, so nothing may say that what was read holds no entry.
+    expect(within(root).getByText(/^The part of the list read so far/)).toBeInTheDocument()
+    expect(within(root).getByText(/^1 entry from before that time/)).toBeInTheDocument()
     expect(within(root).getByText(/^The list ends at/)).toBeInTheDocument()
     expect(within(root).getByText(/^No health sample of this database is kept/)).toBeInTheDocument()
     expect(within(root).getByText(/^1 pause of less than 10 minutes/)).toBeInTheDocument()
@@ -282,10 +286,11 @@ describe('the activity page', () => {
     )
     mountOps(PAGE, w)
     const root = await timeline()
-    expect(within(row(root, '[data-unwell="unreachable"]')).getByText('Now')).toBeInTheDocument()
+    const outage = row(root, '[data-unwell="unreachable"]')
+    expect(within(outage).getByText(/^From /)).toBeInTheDocument()
+    expect(outage.textContent).toMatch(/200 of 200 health samples since \S+/)
     const pause = row(root, '[data-pause]')
-    expect(within(pause).getByText('Now')).toBeInTheDocument()
-    expect(pause.textContent).toMatch(/No health sample since \d/)
+    expect(pause.textContent).toContain('It had not ended when health was last read.')
   })
 
   it('names the time from which pauses are missing when the server cut them', async () => {
@@ -319,13 +324,161 @@ describe('the activity page', () => {
         ? { status: 400, code: 'VALIDATION_FAILED' }
         : { status: 200, body: { items: [operation(2)], nextCursor: 'c2' } },
     )
-    mountOps(PAGE, w)
+    const { queryClient } = mountOps(PAGE, w)
     const root = await timeline()
     const { default: userEvent } = await import('@testing-library/user-event')
     await userEvent.setup().click(within(root).getByRole('button', { name: 'Show older entries' }))
     expect(await within(root).findByText(/^Older entries could not be read\./)).toBeInTheDocument()
     expect(root.querySelector('[data-state="stale"], [data-state="partial"]')).toBeNull()
     expect(within(root).getByRole('button', { name: 'Show older entries' })).toBeInTheDocument()
+    // The list is asked for again all the time: that answer is not the older page's.
+    let release = (): void => undefined
+    w.delays.set('/operations?', new Promise<void>((resolve) => (release = resolve)))
+    const polled = queryClient.refetchQueries()
+    await waitFor(() => expect(w.callsTo('GET', OPERATIONS).length).toBeGreaterThan(2))
+    expect(root.querySelector('[data-state="stale"], [data-state="partial"]')).toBeNull()
+    release()
+    await act(async () => await polled)
+    expect(within(root).getByText(/^Older entries could not be read\./)).toBeInTheDocument()
+    expect(within(root).queryByText('Older entries were read.')).toBeNull()
+  })
+
+  it('reads the newest page first when it had failed, and does not claim the older one', async () => {
+    const w = world()
+    w.on('GET', OPERATIONS, { items: [operation(2)], nextCursor: 'c2' })
+    const { queryClient } = mountOps(PAGE, w)
+    const root = await timeline()
+    w.fail('GET', OPERATIONS, 400, 'VALIDATION_FAILED')
+    await act(async () => await queryClient.refetchQueries())
+    await waitFor(() => expect(root.querySelector('[data-state="stale"]')).not.toBeNull())
+    const { default: userEvent } = await import('@testing-library/user-event')
+    await userEvent.setup().click(within(root).getByRole('button', { name: 'Show older entries' }))
+    expect(await within(root).findByText(/^Older entries could not be read\./)).toBeInTheDocument()
+    expect(w.calls.filter((call) => call.url.includes('cursor=c2'))).toHaveLength(0)
+    expect(root.querySelector('[data-state="stale"]')).not.toBeNull()
+  })
+
+  it('says that a page held nothing, and leaves the focus where the person put it', async () => {
+    const w = world()
+    w.on('GET', OPERATIONS, (request) =>
+      request.url.includes('cursor=c3')
+        ? { status: 200, body: { items: [], nextCursor: null } }
+        : request.url.includes('cursor=c2')
+          ? { status: 200, body: { items: [], nextCursor: 'c3' } }
+          : { status: 200, body: { items: [operation(2)], nextCursor: 'c2' } },
+    )
+    mountOps(PAGE, w)
+    const root = await timeline()
+    const user = (await import('@testing-library/user-event')).default.setup()
+    await user.click(within(root).getByRole('button', { name: 'Show older entries' }))
+    expect(await within(root).findByText(/^The next page holds no entry/)).toBeInTheDocument()
+    let release = (): void => undefined
+    w.delays.set('cursor=c3', new Promise<void>((resolve) => (release = resolve)))
+    await user.click(within(root).getByRole('button', { name: 'Show older entries' }))
+    const link = within(root).getByRole('link', { name: 'Problems' })
+    act(() => link.focus())
+    release()
+    expect(await within(root).findByText('There are no older pages.')).toBeInTheDocument()
+    expect(document.activeElement).toBe(link)
+  })
+
+  it('names an earlier answer beside a part that never answered', async () => {
+    const w = world()
+    w.fail('GET', FINDINGS, 403, 'PERMISSION_DENIED')
+    const { queryClient } = mountOps(PAGE, w)
+    const root = await timeline()
+    w.fail('GET', OPERATIONS, 400, 'VALIDATION_FAILED')
+    await act(async () => await queryClient.refetchQueries())
+    expect(
+      await within(root).findByText(/^Changes: could not be read again, so newer entries/),
+    ).toBeInTheDocument()
+  })
+
+  it('says since when problems are read when older ones are left', async () => {
+    const w = world()
+    w.on('GET', FINDINGS, {
+      items: [finding(1, { firstSeenAt: '2026-12-01T10:00:00.000Z' })],
+      nextCursor: 'c2',
+    })
+    mountOps(PAGE, w)
+    expect(
+      within(await timeline()).getByText(/^Problems found before 2026-12-01 10:00 UTC are not/),
+    ).toBeInTheDocument()
+  })
+
+  it('says when a change ran if that was later than when it was asked for', async () => {
+    const w = world()
+    const step = (startedAt: string) => ({
+      index: 0,
+      name: 'execute',
+      state: 'succeeded',
+      startedAt,
+      finishedAt: startedAt,
+    })
+    w.on('GET', OPERATIONS, {
+      items: [
+        operation(2, {
+          createdAt: '2026-12-01T10:00:00.000Z',
+          steps: [step('2026-12-01T13:30:00.000Z')],
+        }),
+        operation(1, {
+          createdAt: '2026-12-01T09:00:00.000Z',
+          steps: [step('2026-12-01T09:00:02.000Z')],
+        }),
+      ],
+      nextCursor: null,
+    })
+    mountOps(PAGE, w)
+    const root = await timeline()
+    expect(row(root, `[data-operation="op_${ulid(2)}"]`).textContent).toContain('Ran at 13:30')
+    expect(row(root, `[data-operation="op_${ulid(1)}"]`).textContent).not.toContain('Ran at')
+  })
+
+  it('does not call a closed problem solved, a suspended database fine or a clipped start known', async () => {
+    const w = world()
+    const from = '2026-12-09T10:00:00.000Z'
+    w.on('GET', FINDINGS, {
+      items: [finding(1, { state: 'resolved', resolution: null, resolvedAt: AGO(60_000) })],
+      nextCursor: null,
+    })
+    w.on(
+      'GET',
+      HEALTH,
+      healthHistory({
+        from,
+        buckets: [
+          { start: from, worst: 'suspended', samples: 240, counts: { healthy: 0, suspended: 240 } },
+        ],
+      }),
+    )
+    mountOps(PAGE, w)
+    const root = await timeline()
+    const ended = row(root, `[data-problem-ended="fnd_${ulid(1)}"]`)
+    expect(ended.textContent).toContain('Problem closed')
+    expect(within(ended).getByRole('link', { name: /\(Problem closed\)$/ })).toBeInTheDocument()
+    const found = row(root, `[data-problem="fnd_${ulid(1)}"]`)
+    expect(within(found).getByRole('link', { name: /\(Problem found\)$/ })).toBeInTheDocument()
+    const suspended = row(root, '[data-unwell="suspended"]')
+    expect(suspended.textContent).toContain('Suspended, or not the database ExponetDB knows')
+    expect(suspended.textContent).toContain('It can have begun earlier')
+  })
+
+  it('calls a list old that nobody refreshed for minutes', async () => {
+    mountOps(PAGE, world())
+    const root = await timeline()
+    expect(root.querySelector('[data-state="stale"]')).toBeNull()
+    const later = Date.now() + 4 * 60_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
+    try {
+      await (await import('@testing-library/user-event')).default
+        .setup()
+        .click(within(root).getByRole('link', { name: 'Changes' }))
+      await waitFor(() =>
+        expect(document.querySelector('#timeline [data-state="stale"]')).not.toBeNull(),
+      )
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('names the permission when every read of a part is refused', async () => {

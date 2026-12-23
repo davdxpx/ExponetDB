@@ -26,6 +26,7 @@ type Worst = TargetHealthHistory['buckets'][number]['worst']
 function history(
   buckets: readonly (readonly [string, Worst, number])[],
   gaps: TargetHealthHistory['gaps'] = [],
+  over: Partial<TargetHealthHistory> = {},
 ): TargetHealthHistory {
   return {
     from: at('00:00'),
@@ -38,6 +39,9 @@ function history(
       counts: { healthy },
     })),
     gaps,
+    gapsTruncated: false,
+    firstSampleAt: at('00:00', '2026-12-01'),
+    ...over,
   } as unknown as TargetHealthHistory
 }
 
@@ -168,7 +172,7 @@ describe('times of bad health', () => {
     expect(shortPauses(read)).toBe(1)
   })
 
-  it('takes parts with different causes for the one pause they are', () => {
+  it('takes gaps that touch for one stretch and says how many samples it can hold', () => {
     const read = history(
       [],
       [gap('11:42', '11:51', 'sampler_lagging'), gap('11:51', '12:00', 'control_plane_down')],
@@ -180,10 +184,27 @@ describe('times of bad health', () => {
         fromStart: false,
         toNow: true,
         causes: ['sampler_lagging', 'control_plane_down'],
+        samplesAtMost: 1,
+        cut: false,
       },
     ])
     expect(healthEntries(read)).toHaveLength(1)
     expect(shortPauses(read)).toBe(0)
+  })
+
+  it('does not call the last pause over when the server cut the list there', () => {
+    const [first, last] = pauses(
+      history([], [gap('02:00', '02:30'), gap('03:00', '03:30')], { gapsTruncated: true }),
+    )
+    expect(first?.cut).toBe(false)
+    expect(last?.cut).toBe(true)
+  })
+
+  it('says that a stretch can have begun before the first sample kept', () => {
+    const [stretch] = unwellStretches(
+      history([['01:10', 'degraded', 0]], [], { firstSampleAt: at('01:12') }),
+    )
+    expect(stretch).toMatchObject({ fromMs: ms('01:12'), fromStart: true })
   })
 
   it('keeps an outage that began before the end of the list and reaches into it', () => {
@@ -195,12 +216,23 @@ describe('times of bad health', () => {
       ],
       [gap('02:00', '02:30')],
     )
-    const { entries } = mergeTimeline([
+    const { entries, heldBack } = mergeTimeline([
       { entries: changeEntries([change('b', at('11:59'))]), readBackToMs: ms('11:59') },
       { entries: healthEntries(read) },
     ])
     // Listed where it ends, so an outage that nothing says is over stands first.
     expect(entries.map((entry) => entry.kind)).toEqual(['unwell', 'change'])
+    expect(heldBack).toBe(2)
+  })
+
+  it('keeps it also when the changes were read after the health', () => {
+    const read = history([['11:50', 'unreachable', 0]], [gap('11:40', '12:00')])
+    const { entries } = mergeTimeline([
+      { entries: [], readBackToMs: ms('12:01') },
+      { entries: healthEntries(read) },
+      { entries: problemEntries([finding('f', at('07:00'), null)]) },
+    ])
+    expect(entries.map((entry) => entry.kind)).toEqual(['unwell', 'pause'])
   })
 })
 
