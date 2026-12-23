@@ -399,6 +399,8 @@ export interface QueryOptions {
   readonly timeoutMs?: number
   /** `simple` only for parameter-free probes; everything else uses the extended protocol. */
   readonly protocol?: 'simple' | 'extended'
+  /** A lock timeout is one of a migration (`MIGRATION_LOCK_TIMEOUT`). */
+  readonly lockPath?: 'migration'
 }
 
 const GUARD_SQL = sql`SELECT (SELECT s.system_identifier::text FROM pg_catalog.pg_control_system() s) AS system_identifier,
@@ -676,7 +678,11 @@ export class TargetSession {
       const result = (await this.#client.query(config as never)) as pg.QueryResult
       return result.rows.map((r) => new TargetRow(r as Record<string, unknown>))
     } catch (error) {
-      const mapped = mapDriverError(error, 'query')
+      const mapped = mapDriverError(
+        error,
+        'query',
+        options.lockPath === undefined ? {} : { lockPath: options.lockPath },
+      )
       if (mapped.reason === 'query_timeout' || mapped.code === 'TARGET_UNAVAILABLE') {
         // A client-side deadline leaves the protocol state unknown: the connection is gone.
         this.#broken = true

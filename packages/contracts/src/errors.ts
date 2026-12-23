@@ -798,7 +798,7 @@ export const ERRORS = {
     message:
       'A non-transactional migration on this target stopped part-way; no other schema change is planned until it is resolved.',
     remediation:
-      'Look at its operation (operation_list for the target, then operation_get). Still running: wait for its end. Ended: it says why it stopped; correct that cause first, then resume the migration in details.migrationId (migration_resume_plan; CLI: migration resume), with cleanup when a failed index build left an INVALID index. If no resume can be planned, report it to your human.',
+      'Look at its operation (operation_list for the target, then operation_get). Still running: wait for its end. Ended: it says why it stopped; correct that cause first, then resume the migration in details.migrationId (migration_resume_plan; CLI: migration resume), with cleanup when a failed index build left an INVALID index. If it shall not be completed, or no resume can be planned, plan giving it up (giveUp; CLI: --give-up): what finished stays, and the target takes migrations again.',
     details: z.strictObject({ migrationId: MigrationIdSchema }),
   },
   MIGRATION_REVERTED: {
@@ -832,7 +832,7 @@ export const ERRORS = {
     message:
       'The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.',
     remediation:
-      'applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or clean it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.',
+      'applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or give it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.',
     details: z.strictObject({
       migrationId: MigrationIdSchema,
       reason: z.enum(['applied', 'partially_applied', 'in_use', 'dependents']),
