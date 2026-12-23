@@ -119,7 +119,7 @@ eval "$(bun run --silent dev:targets)"   # starts the containers, exports EXDB_T
 
 | Container | Image (pinned by digest, as in CI) | What it is |
 |---|---|---|
-| `exdb-target-pg16`, `-pg17`, `-pg18` | `pgvector/pgvector:pg16/17/18` (16.15, 17.11, 18.6 with pgvector 0.8 and `pg_trgm`) on `127.0.0.1:55516`, `55517`, `55518` | TLS only: `hostssl … scram-sha-256` and `hostnossl … reject`; the server certificate names `pg.exdb.test` and `localhost`; `max_connections = 200` |
+| `exdb-target-pg16`, `-pg17`, `-pg18` | `pgvector/pgvector:pg16/17/18` (16.15, 17.11, 18.6 with pgvector 0.8 and `pg_trgm`) on `127.0.0.1:55516`, `55517`, `55518` | TLS only: `hostssl … scram-sha-256` and `hostnossl … reject`; the server certificate names `pg.exdb.test` and `localhost`; `max_connections = 200`, `max_prepared_transactions = 5` (a server started before 2026-12-23 lacks it: remove the container and run the script again) |
 | `exdb-target-plain` | `pgvector/pgvector:pg17` on `127.0.0.1:55599` | without TLS: the plaintext-refusal tests |
 | `exdb-target-rotation` | `pgvector/pgvector:pg17` on `127.0.0.1:55527` | TLS only, as above; the one server on which a test gives ExponetDB's login roles other passwords |
 

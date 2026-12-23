@@ -123,6 +123,12 @@ describe('buildBlockingTree', () => {
     const all = tree.roots.flatMap((r) => r.children)
     expect(all).toHaveLength(1)
     expect(all[0]?.alsoBlockedBy).toEqual([2])
+    // Shown under 20, which waits for 10 too: the other blocker is 10, not its own parent.
+    const deep = buildBlockingTree([
+      wait({ waitingPid: 20, blockingPids: [10] }),
+      wait({ waitingPid: 30, blockingPids: [10, 20] }),
+    ])
+    expect(deep.roots[0]?.children[0]?.children[0]).toMatchObject({ pid: 30, alsoBlockedBy: [10] })
   })
 
   it('returns a cycle apart instead of dropping it or looping', () => {

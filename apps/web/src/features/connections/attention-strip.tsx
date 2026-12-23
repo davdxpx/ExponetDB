@@ -19,6 +19,7 @@ import {
   formatDuration,
   type Health,
   longestInStates,
+  PREPARED_TRANSACTION,
   type SessionConditionFacts,
   type SessionConditionName,
   type Severity,
@@ -230,14 +231,19 @@ function TopBlockerCard(props: {
       )
     }
     const { pid, blocked } = summary.top
+    const prepared = pid === PREPARED_TRANSACTION
     return (
       <ReadValue
         meta={meta}
-        main={t('connections.card.process', { pid })}
+        main={prepared ? t('locks.prepared.name') : t('connections.card.process', { pid })}
         note={
           <>
             {t('connections.card.topBlocker.holds', { count: blocked })}.{' '}
-            <JumpLink pid={pid} listed={props.listed.has(pid)} onJump={props.onJump} />
+            {prepared ? (
+              t('locks.prepared.noSession')
+            ) : (
+              <JumpLink pid={pid} listed={props.listed.has(pid)} onJump={props.onJump} />
+            )}
             {summary.hasCycle ? <> {t('connections.card.topBlocker.cycleAlso')}</> : null}
             {cut === undefined ? null : <> {cut}</>}
           </>

@@ -187,13 +187,30 @@ export function formatWait(ms: number | undefined): string {
   return t('locks.wait.hours', { hours: Math.floor(minutes / 60), minutes: minutes % 60 })
 }
 
+/**
+ * What the lock graph names a prepared transaction: PostgreSQL's pid 0. It belongs to no session,
+ * and all prepared transactions share the number.
+ */
+export const PREPARED_TRANSACTION = 0
+
+/** The blockers of a wait for a table cell: process numbers, and a prepared transaction in words. */
+export function blockerNames(pids: readonly number[]): string {
+  return [...pids]
+    .sort((a, b) => a - b)
+    .map((pid) => (pid === PREPARED_TRANSACTION ? t('locks.prepared.name') : String(pid)))
+    .join(', ')
+}
+
 /** A node of the blocking tree: a process that holds a lock (root) or waits for one. */
 export interface TreeNode {
   readonly pid: number
   /** The wait of this process; `undefined` for a root, which waits for nothing. */
   readonly wait: LockWait | undefined
   readonly children: readonly TreeNode[]
-  /** The other processes that block this one (it is shown once, under the first). */
+  /**
+   * What else blocks this process besides the node it is shown under (it is shown once);
+   * `PREPARED_TRANSACTION` among them when one does.
+   */
   readonly alsoBlockedBy: readonly number[]
 }
 
@@ -222,19 +239,21 @@ export function buildBlockingTree(waits: readonly LockWait[]): BlockingTree {
     }
   }
   const placed = new Set<number>()
-  const place = (pid: number): TreeNode => {
+  const place = (pid: number, parent?: number): TreeNode => {
     placed.add(pid)
     const wait = waitOf.get(pid)
     const children: TreeNode[] = []
     for (const child of [...(childrenOf.get(pid) ?? [])].sort((a, b) => a - b)) {
       if (placed.has(child)) continue
-      children.push(place(child))
+      children.push(place(child, pid))
     }
     const blockers = wait === undefined ? [] : [...wait.blockingPids].sort((a, b) => a - b)
-    return { pid, wait, children, alsoBlockedBy: blockers.slice(1) }
+    // The first node of a cycle has no parent: the blocker it is named with is its lowest one.
+    const shownUnder = parent ?? blockers[0]
+    return { pid, wait, children, alsoBlockedBy: blockers.filter((b) => b !== shownUnder) }
   }
   const rootPids = [...childrenOf.keys()].filter((pid) => !waitOf.has(pid)).sort((a, b) => a - b)
-  const roots = rootPids.map(place)
+  const roots = rootPids.map((pid) => place(pid))
   const cycles: TreeNode[] = []
   for (const wait of [...waits].sort((a, b) => a.waitingPid - b.waitingPid)) {
     if (!placed.has(wait.waitingPid)) cycles.push(place(wait.waitingPid))
@@ -361,18 +380,23 @@ export function blockedSessionCount(waits: readonly LockWait[]): number {
   return new Set(waits.map((wait) => wait.waitingPid)).size
 }
 
-/** Every process the graph names, as a waiter or as a blocker. */
+/** Every process the graph names, as a waiter or as a blocker; a prepared transaction is none. */
 export function graphPids(waits: readonly LockWait[]): ReadonlySet<number> {
   const pids = new Set<number>()
   for (const wait of waits) {
     pids.add(wait.waitingPid)
-    for (const blocker of wait.blockingPids) pids.add(blocker)
+    for (const blocker of wait.blockingPids) {
+      if (blocker !== PREPARED_TRANSACTION) pids.add(blocker)
+    }
   }
   return pids
 }
 
 export interface BlockerSummary {
-  /** The root blocker that holds up the most sessions, transitively (the lowest pid wins a tie). */
+  /**
+   * The root blocker that holds up the most sessions, transitively (the lowest pid wins a tie);
+   * `PREPARED_TRANSACTION` when it is one.
+   */
   readonly top: { readonly pid: number; readonly blocked: number } | undefined
   readonly rootCount: number
   /** Some waits form a cycle: no root holds those sessions up first. */

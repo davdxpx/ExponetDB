@@ -18,6 +18,7 @@ import {
   groupSessions,
   type LockGraph,
   orderSessions,
+  PREPARED_TRANSACTION,
   type Session,
   type SessionList,
   type SessionOrder,
@@ -227,6 +228,7 @@ function SessionRow(props: {
   const { session } = props
   const kind = stateOf(session)
   const facts = blockingFacts(props.locks, session.pid)
+  const processes = facts.blockedBy.filter((pid) => pid !== PREPARED_TRANSACTION)
   const statement = session.statement
   return (
     <TableRow
@@ -265,10 +267,13 @@ function SessionRow(props: {
             <UntrustedName name={session.state} mono label={t('connections.column.state')} />
           </>
         ) : null}
-        {facts.blockedBy.length === 0 ? null : (
+        {processes.length === 0 ? null : (
           <p className="text-xs text-foreground-light">
-            {t('connections.blocking.blockedBy', { pids: facts.blockedBy.join(', ') })}
+            {t('connections.blocking.blockedBy', { pids: processes.join(', ') })}
           </p>
+        )}
+        {processes.length === facts.blockedBy.length ? null : (
+          <p className="text-xs text-foreground-light">{t('locks.prepared.blockedBy')}</p>
         )}
         {facts.blocks === 0 ? null : (
           <p className="text-xs text-foreground-light">

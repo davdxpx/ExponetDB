@@ -57,7 +57,7 @@ describe('the lock graph', () => {
     expect(third).toHaveTextContent('public.items')
     expect(third).toHaveTextContent(/2 min \d+ s/)
     const table = screen.getByRole('table', {
-      name: 'Sessions waiting for a lock, with the sessions that block them',
+      name: 'Sessions waiting for a lock, with what blocks them',
     })
     const row = within(table).getByText('AccessExclusiveLock').closest('tr') as HTMLElement
     expect(row).toHaveTextContent('303')
@@ -86,6 +86,29 @@ describe('the lock graph', () => {
     expect(tree.querySelector('li[data-pid="303"]')).toHaveTextContent(
       'Also blocked by process 202',
     )
+  })
+
+  it('says that a prepared transaction holds the lock, and how it is finished', async () => {
+    mountDiagnostics(
+      PATH,
+      world([
+        wait({ waitingPid: 303, blockingPids: [0, 202] }),
+        wait({ waitingPid: 202, blockingPids: [0] }),
+      ]),
+    )
+    const tree = await screen.findByRole('list', { name: 'Who blocks whom' })
+    const root = tree.querySelector('li[data-pid="0"]') as HTMLElement
+    expect(root).toHaveTextContent('One or more prepared transactions hold the lock')
+    expect(root).toHaveTextContent('ending a session does not release its lock')
+    // 303 is shown under 202, which waits itself; what else blocks it is the prepared transaction.
+    const last = root.querySelector('li[data-pid="202"] li[data-pid="303"]')
+    expect(last).toHaveTextContent('Also blocked by a prepared transaction')
+    expect(root).not.toHaveTextContent('Also blocked by process')
+    expect(root).not.toHaveTextContent('Process 0')
+    // It has no session: none is reported as missing for it.
+    expect(root.querySelector(':scope > [data-slot="blocker-missing"]')).toBeNull()
+    const table = screen.getByRole('table', { name: /Sessions waiting for a lock/ })
+    expect(within(table).getByText('Prepared transaction, 202')).toBeInTheDocument()
   })
 
   it('does not hide a cycle of waits', async () => {

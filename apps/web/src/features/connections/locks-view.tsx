@@ -20,10 +20,12 @@ import { nounPhrase } from '../target/phrases.ts'
 import { Observation } from './live-read.tsx'
 import {
   type BlockingTree,
+  blockerNames,
   buildBlockingTree,
   formatDuration,
   formatWait,
   type LockGraph,
+  PREPARED_TRANSACTION,
   type Session,
   type SessionList,
   sessionsByPid,
@@ -102,7 +104,7 @@ export function LockGraphView(props: {
               <TableRow key={wait.waitingPid} data-wait-pid={wait.waitingPid}>
                 <TableCell className="font-mono text-xs">{wait.waitingPid}</TableCell>
                 <TableCell className="font-mono text-xs">
-                  {[...wait.blockingPids].sort((a, b) => a - b).join(', ')}
+                  {blockerNames(wait.blockingPids)}
                 </TableCell>
                 <TableCell>
                   <UntrustedName name={wait.lockMode} mono label={t('locks.column.mode')} />
@@ -231,8 +233,11 @@ function TreeItem(props: {
   const wait = node.wait
   const line =
     wait === undefined
-      ? t('locks.tree.root', { pid: node.pid })
+      ? node.pid === PREPARED_TRANSACTION
+        ? t('locks.prepared.root')
+        : t('locks.tree.root', { pid: node.pid })
       : waitSentence(node.pid, formatWait(waitMillis(wait, observedAt)), wait.waitingSince !== null)
+  const processes = node.alsoBlockedBy.filter((pid) => pid !== PREPARED_TRANSACTION)
   const blocks = wait === undefined || node.children.length > 0
   return (
     <li data-pid={node.pid} className="rounded-md border border-default px-3 py-2">
@@ -250,9 +255,14 @@ function TreeItem(props: {
           )
         </span>
       )}
-      {node.alsoBlockedBy.length === 0 ? null : (
+      {processes.length === 0 ? null : (
         <span className="block text-xs text-foreground-light">
-          {t('locks.tree.alsoBlockedBy', { pids: node.alsoBlockedBy.join(', ') })}
+          {t('locks.tree.alsoBlockedBy', { pids: processes.join(', ') })}
+        </span>
+      )}
+      {processes.length === node.alsoBlockedBy.length ? null : (
+        <span className="block text-xs text-foreground-light">
+          {t('locks.prepared.alsoBlockedBy')}
         </span>
       )}
       {blocks ? <BlockerDetails pid={node.pid} join={join} /> : null}
@@ -299,6 +309,13 @@ function stateSentence(session: Session): ReactNode {
  * in from anything else.
  */
 function BlockerDetails(props: { readonly pid: number; readonly join: Join }): ReactNode {
+  if (props.pid === PREPARED_TRANSACTION) {
+    return (
+      <p className="mt-1 text-xs text-foreground-light" data-slot="blocker-prepared">
+        {t('locks.prepared.help')}
+      </p>
+    )
+  }
   const { byPid } = props.join
   if (byPid === undefined) return null
   const session = byPid.get(props.pid)

@@ -298,17 +298,26 @@ function locksLines(value: Json): string[] {
     Array.isArray(v) ? v.map(count).filter((n): n is number => n !== undefined) : []
   const waiting = new Set(waits.map((w) => count(w['waitingPid'])))
   // The start of a chain: it blocks others and waits for nobody.
-  const roots = [...new Set(waits.flatMap((w) => pids(w['blockingPids'])))].filter(
-    (p) => !waiting.has(p),
-  )
+  const blockers = [...new Set(waits.flatMap((w) => pids(w['blockingPids'])))]
+  const roots = blockers.filter((p) => p !== 0 && !waiting.has(p))
+  const prepared = blockers.includes(0)
   // Of a cut list the start is not known: the session that seems to block may wait itself.
   const cut = value['truncated'] === true
   const start =
     cut || roots.length === 0
       ? 'waits[] names who waits for whom.'
       : `The wait starts at pid ${some(roots.map(String))}: sessions_list shows what it runs and since when, if it is a client of this database.`
+  const lines = prepared
+    ? [
+        'Pid 0 in blockingPids is a prepared transaction: it belongs to no session, so sessions_list does not show it and ending a session does not help. Tell your human: pg_prepared_xacts lists it with its database and owner; connected to that database as that owner or a superuser, COMMIT PREPARED or ROLLBACK PREPARED finishes it.',
+      ]
+    : []
+  if (prepared && roots.length === 0) {
+    return [`${cut ? 'At least ' : ''}${waits.length} session(s) wait for a lock.`, ...lines]
+  }
   return [
     `${cut ? 'At least ' : ''}${waits.length} session(s) wait for a lock. ${start} No tool here ends a session of the database: tell your human the pid. The owner of that session commits or closes it; otherwise a database administrator ends it (pg_terminate_backend). If sessions_list shows an exponetdbOperationId for it, it is a running operation: leave it and read operation_get.`,
+    ...lines,
   ]
 }
 

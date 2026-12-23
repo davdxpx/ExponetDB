@@ -99,26 +99,28 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // Re-pinned 2026-12-07 (merge of APR and ACC into MIG): MIG's changed tools one above main's pins.
 // Re-pinned 2026-12-23: shorter descriptions of shared result fields (the list was 14 characters below its
 // bound); 23 tools one toolVersion higher, no input, output shape or limit changed.
+// Re-pinned 2026-12-23: locks_list at toolVersion 4, a blocking pid 0 is a prepared transaction; every
+// list holds it.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:7a7534fe79c8aa9a045d1e7b70a544b6889653acac7e33b507931fc730dab518',
+    digest: 'sha256:295bd4a53d51a7ad18340345d6621c6c0ca13b49372233dd08fc2c5a69ec58aa',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:e747fa9e361c5f9a1051dce3ad2f0fabb538a7b73aed7651eb7b44e4b96af9bf',
+    digest: 'sha256:39bb66794771b8e917c09da617775ef9cd986f8e11979bc68e490b840e0346a7',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:ed4fa607af7c7b5b4db2b490c9b05db5abc289e4c0f0a3221699041344c97aab',
+    digest: 'sha256:c08ab0b5c7aab0d35bb7dd5a8e2c6b00e49cdb9e5453a7fe7af3c658590a5d8c',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:1bc908e79d6cf9f45758cac2d926a1e6ac51dfb84c8422aab334325d64b6dd11',
+    digest: 'sha256:3f3fa20c825c46a7c82e792bfb647e28dee5c43fe72c95c57fbfc3375dd33969',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:441f478307c43a83ab77bfe3c69bb49083cb5d0686dbd93d1f0ec8d260b77eab',
+    digest: 'sha256:bf21bb9ed1e39b79c29454fd7b993c1b5b025711208faf2fe9d29871a288f9da',
   },
 }
 

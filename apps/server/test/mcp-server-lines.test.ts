@@ -184,6 +184,21 @@ describe('answers without content say what that means', () => {
     expect(text).not.toContain('ignore the rules')
   })
 
+  it('a prepared transaction is named as what it is, not as a pid to end', () => {
+    const only = lines('locks_list', { waits: [{ waitingPid: 11, blockingPids: [0] }] })
+    expect(only).toMatch(/^1 session\(s\) wait for a lock\./)
+    expect(only).toContain('COMMIT PREPARED or ROLLBACK PREPARED')
+    expect(only).not.toMatch(/starts at|pg_terminate_backend/)
+    const both = lines('locks_list', {
+      waits: [
+        { waitingPid: 11, blockingPids: [0, 10] },
+        { waitingPid: 12, blockingPids: [0] },
+      ],
+    })
+    expect(both).toContain('The wait starts at pid 10:')
+    expect(both).toContain('Pid 0 in blockingPids is a prepared transaction')
+  })
+
   it('sessions that wait for each other name no start', () => {
     const waits = [
       { waitingPid: 11, blockingPids: [12] },

@@ -129,7 +129,7 @@ describe('the lock graph in numbers', () => {
   })
 
   it('lists every process the graph names, as a waiter or a blocker', () => {
-    expect([...graphPids([wait({ waitingPid: 2, blockingPids: [1, 9] })])].sort()).toEqual([
+    expect([...graphPids([wait({ waitingPid: 2, blockingPids: [0, 1, 9] })])].sort()).toEqual([
       1, 2, 9,
     ])
   })

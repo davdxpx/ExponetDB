@@ -164,9 +164,16 @@ export interface ActivitySummary {
  * `pg_stat_ssl` and `pg_database` (the observer has `pg_monitor`). The
  * rules here are the condition rules of health.md §3; "stalled" is the
  * shared predicate of `session-conditions.ts`, which the terminate plan's
- * statement uses too.
+ * statement uses too. A lock wait counts from its own start (`waitstart`), and the locks are read
+ * only while some session waits for one.
  */
-const ACTIVITY = sql`WITH a AS (
+const ACTIVITY = sql`WITH waits AS MATERIALIZED (
+  SELECT l.pid, extract(epoch FROM (clock_timestamp() - min(l.waitstart)))::bigint AS wait_age
+    FROM pg_catalog.pg_locks l
+   WHERE NOT l.granted
+     AND EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity w WHERE w.wait_event_type = 'Lock')
+   GROUP BY l.pid
+), a AS (
   SELECT s.pid, s.backend_start, s.usename, s.application_name, s.state, s.wait_event_type, s.wait_event,
          s.client_addr, s.query_start, s.xact_start, s.state_change,
          extract(epoch FROM (clock_timestamp() - s.query_start))::bigint AS query_age,
@@ -180,7 +187,8 @@ const ACTIVITY = sql`WITH a AS (
          ${stalledSession(sql`a`)} AS is_stalled,
          (a.state IN ('idle in transaction', 'idle in transaction (aborted)') AND a.state_age >= 10) AS is_idle_tx,
          (a.state = 'active' AND a.wait_event IS DISTINCT FROM 'ClientRead' AND a.query_age >= 30) AS is_long,
-         (a.wait_event_type = 'Lock' AND a.state_age >= 10) AS is_lock_wait
+         coalesce(a.wait_event_type = 'Lock'
+           AND (SELECT w.wait_age FROM waits w WHERE w.pid = a.pid) >= 10, false) AS is_lock_wait
     FROM a
 ), notes AS (
   SELECT m.*, row_number() OVER (PARTITION BY m.is_stalled, m.is_idle_tx, m.is_long, m.is_lock_wait

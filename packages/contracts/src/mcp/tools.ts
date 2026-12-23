@@ -812,11 +812,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'locks_list',
-    toolVersion: 3,
+    toolVersion: 4,
     title: 'List locks',
     description:
-      'Lock graph of a target with waiting-to-blocking chains; ExponetDB lock holders are named.' +
-      UNTRUSTED_NOTE,
+      'Who waits for whose lock on a target; ExponetDB lock holders are named.' + UNTRUSTED_NOTE,
     action: 'lock.list',
     restOperationId: 'getLockGraph',
     annotations: RO_OPEN,

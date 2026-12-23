@@ -1778,7 +1778,7 @@ export const LockGraphSchema = z
     waits: z.array(
       z.object({
         waitingPid: z.int().min(1),
-        blockingPids: z.array(z.int().min(1)).min(1),
+        blockingPids: z.array(z.int().min(0).describe('0: a prepared transaction.')).min(1),
         lockMode: z.string().max(64),
         relation: name(127, 'Relation name.').nullable(),
         waitingSince: TimestampSchema.nullable(),
