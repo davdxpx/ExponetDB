@@ -1,5 +1,6 @@
 import { analyzeMigrationSql, loadParser } from '@exponetdb/postgres/parser'
 import { describe, expect, it } from 'vitest'
+import { droppedObjects } from '../src/analysis.ts'
 import { compareLedger, recordKey } from '../src/divergence.ts'
 import {
   aggregate,
@@ -26,6 +27,28 @@ describe('version ranges of requires', () => {
     expect(satisfies('nonsense', '1.0')).toBe(false)
     expect(serverVersion(170002)).toBe('17.2')
     expect(serverVersion(160014)).toBe('16.14')
+  })
+})
+
+describe('what a plan says it drops', () => {
+  it('names a part of a table with its table', async () => {
+    await loadParser(17)
+    const analysis = analyzeMigrationSql(
+      17,
+      [
+        'ALTER TABLE public.accounts DROP COLUMN email;',
+        'ALTER TABLE public.accounts DROP CONSTRAINT accounts_owner_fk;',
+        'DROP TABLE public.old_accounts;',
+        'DROP INDEX accounts_idx;',
+      ].join('\n'),
+    )
+    if (!analysis.ok) throw new Error('does not parse')
+    expect(droppedObjects(analysis.statements)).toEqual([
+      'column public.accounts.email',
+      'constraint public.accounts.accounts_owner_fk',
+      'table public.old_accounts',
+      'index accounts_idx',
+    ])
   })
 })
 

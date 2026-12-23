@@ -313,6 +313,19 @@ export interface StatementDetails {
   readonly createdTable?: { readonly schema: string | null; readonly name: string }
   readonly rlsEnabledOn?: { readonly schema: string | null; readonly name: string }
   readonly grantOnTables?: readonly { readonly schema: string | null; readonly name: string }[]
+  /** A new owner: it may change the object, and row security does not hold it back. */
+  readonly ownerChange?: boolean
+  /**
+   * What a compound statement does beyond its verb: a `MERGE` that deletes, a data-modifying
+   * `WITH`, an upsert that overwrites. `delete` when any part deletes.
+   */
+  readonly alsoChanges?: 'delete' | 'update'
+  /** A partition leaves its table: its rows are no longer read through it. */
+  readonly detachesPartition?: boolean
+  /** Runs a function this parser does not know: it can change or delete anything. */
+  readonly callsFunctions?: boolean
+  /** A view's `security_invoker` or `security_barrier` is set or reset. */
+  readonly viewSecurity?: boolean
   readonly securityDefiner?: boolean
   readonly searchPathSet?: boolean
   readonly functionCreated?: boolean
@@ -882,6 +895,13 @@ function settingsCall(node: unknown): string | null {
   return found
 }
 
+/** Whether the options of a view (`security_invoker`, `security_barrier`) decide who reads through it. */
+function setsViewSecurity(options: unknown): boolean {
+  return list(options).some((o) =>
+    /^security_(invoker|barrier)$/.test(str(nodeType(o)?.body['defname']) ?? ''),
+  )
+}
+
 function alterTable(d: Draft, body: JsonNode): void {
   const rel = rangeVar(body['relation'])
   const objtype = str(body['objtype'])
@@ -1212,6 +1232,7 @@ function alterTable(d: Draft, body: JsonNode): void {
         break
       }
       case 'AT_DetachPartition': {
+        d.details.detachesPartition = true
         // CONCURRENTLY cannot run in a transaction block and takes only a SHARE UPDATE
         // EXCLUSIVE lock on the parent (VC-033) and on the partition; without it both are
         // locked ACCESS EXCLUSIVE (REV-MIG round 4, R4-1).
@@ -1245,10 +1266,12 @@ function alterTable(d: Draft, body: JsonNode): void {
         break
       }
       case 'AT_DetachPartitionFinalize':
+        d.details.detachesPartition = true
         d.compatibility.push('destructive')
         d.underivedParts = true
         break
       case 'AT_ChangeOwner':
+        d.details.ownerChange = true
         d.compatibility.push('potentially_breaking')
         d.underivedParts = true
         break
@@ -1275,6 +1298,13 @@ function alterTable(d: Draft, body: JsonNode): void {
       case 'AT_ReplicaIdentity':
       case 'AT_ClusterOn':
       case 'AT_DropCluster':
+        if (
+          setsViewSecurity(
+            cmd.body['def'] === undefined ? [] : obj(obj(cmd.body['def'])['List'])['items'],
+          )
+        ) {
+          d.details.viewSecurity = true
+        }
         lock = sub === 'AT_SetStatistics' ? 'SHARE UPDATE EXCLUSIVE' : 'ACCESS EXCLUSIVE'
         d.compatibility.push('additive')
         d.underivedParts = true
@@ -1458,6 +1488,65 @@ function dropStmt(d: Draft, body: JsonNode): void {
       ? 'potentially_breaking'
       : 'destructive',
   )
+}
+
+/** Common built-in functions that change nothing beyond the statement that calls them. */
+const QUIET_FUNCTIONS = new Set(
+  (
+    'now clock_timestamp statement_timestamp transaction_timestamp random gen_random_uuid ' +
+    'uuid_generate_v4 nextval currval lower upper initcap trim btrim ltrim rtrim length ' +
+    'char_length left right substr substring replace regexp_replace split_part concat concat_ws ' +
+    'format md5 sha256 digest encode decode to_char to_date to_timestamp to_number date_trunc ' +
+    'date_part extract timezone age make_date make_interval abs round ceil floor mod power count sum ' +
+    'avg min max array_agg string_agg json_agg jsonb_agg bool_and bool_or row_number rank ' +
+    'dense_rank lag lead first_value last_value unnest generate_series array_length cardinality ' +
+    'array_append array_remove string_to_array array_to_string to_json to_jsonb ' +
+    'json_build_object jsonb_build_object jsonb_set jsonb_strip_nulls jsonb_array_elements ' +
+    'jsonb_array_elements_text jsonb_each jsonb_each_text jsonb_object_keys jsonb_typeof ' +
+    'current_setting'
+  ).split(' '),
+)
+
+/**
+ * What a statement that runs does beyond its verb: the rows a `WITH` member, a `MERGE` action or an
+ * upsert deletes or overwrites, with the tables of the members, and calls of functions this parser
+ * does not know, which can do anything. The compatibility class stays the verb's.
+ */
+function innerWrites(d: Draft, body: JsonNode): void {
+  let found: 'delete' | 'update' | null = null
+  const visit = (type: string, node: JsonNode) => {
+    if (type === 'DeleteStmt' || node['commandType'] === 'CMD_DELETE') found = 'delete'
+    else if (
+      found === null &&
+      (type === 'UpdateStmt' ||
+        type === 'MergeStmt' ||
+        obj(node['onConflictClause'])['action'] === 'ONCONFLICT_UPDATE')
+    ) {
+      found = 'update'
+    }
+    if (type === 'FuncCall') {
+      const n = qualifiedName(node['funcname'])
+      const builtin = n !== null && (n.schema === null || n.schema === 'pg_catalog')
+      if (!builtin || !QUIET_FUNCTIONS.has(n.name)) d.details.callsFunctions = true
+    }
+    if (/^(Insert|Update|Delete|Merge)Stmt$/.test(type)) {
+      const rel = rangeVar(node['relation'])
+      if (rel !== null && !d.locks.some((l) => l.on === qualified(rel))) {
+        d.locks.push({
+          mode: 'ROW EXCLUSIVE',
+          on: qualified(rel),
+          duration: 'query',
+          severity: 'low',
+        })
+      }
+    }
+  }
+  visit('', body)
+  walk(body, (type, node) => {
+    visit(type, node)
+    return undefined
+  })
+  if (found !== null) d.details.alsoChanges = found
 }
 
 function functionArgs(parameters: unknown): string[] | null {
@@ -2033,6 +2122,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
     case 'ViewStmt': {
       const rel = rangeVar(body['view'])
       d.kind = `CREATE${bool(body['replace']) ? ' OR REPLACE' : ''} VIEW`
+      if (setsViewSecurity(body['options'])) d.details.viewSecurity = true
       if (bool(body['replace'])) d.conditionalForm = true
       if (rel !== null) {
         d.objects.push({ kind: 'view', ...rel, action: 'create' })
@@ -2047,6 +2137,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       const matview = body['objtype'] === 'OBJECT_MATVIEW'
       d.kind = matview ? 'CREATE MATERIALIZED VIEW' : 'CREATE TABLE AS'
       if (bool(body['if_not_exists'])) d.conditionalForm = true
+      innerWrites(d, body)
       if (rel !== null && !matview && isTemporary(into['rel'], rel)) {
         temporaryTable(d, rel, 'CREATE TEMP TABLE AS')
         d.underivedParts = true
@@ -2262,6 +2353,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
               ? 'data_rewrite'
               : 'data_rewrite',
       )
+      innerWrites(d, body)
       // Data changes are covered only by verify.sql (verification.md §3).
       d.underivedParts = true
       return d
@@ -2269,6 +2361,8 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
     case 'TruncateStmt':
       d.kind = 'TRUNCATE'
       d.details.dataChange = 'truncate'
+      // CASCADE empties every table that references these.
+      if (body['behavior'] === 'DROP_CASCADE') d.cascade = true
       for (const r of list(body['relations'])) {
         const rel = rangeVar(r)
         if (rel !== null) {
@@ -2415,6 +2509,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
     case 'RuleStmt':
     case 'AlterExtensionStmt':
     case 'AlterExtensionContentsStmt':
+      if (type === 'RuleStmt') d.kind = 'CREATE RULE'
       d.compatibility.push(type === 'RuleStmt' ? 'potentially_breaking' : 'unknown')
       d.underivedParts = true
       return d
@@ -2430,8 +2525,16 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       d.compatibility.push('additive')
       d.underivedParts = true
       return d
-    case 'VariableShowStmt':
     case 'ExplainStmt':
+      // ANALYZE runs the statement it explains, with everything it changes.
+      if (list(body['options']).some((o) => str(nodeType(o)?.body['defname']) === 'analyze')) {
+        d.kind = 'EXPLAIN ANALYZE'
+        innerWrites(d, body)
+      }
+      d.compatibility.push('additive')
+      d.underivedParts = true
+      return d
+    case 'VariableShowStmt':
       d.compatibility.push('additive')
       d.underivedParts = true
       return d

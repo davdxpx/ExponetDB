@@ -26,6 +26,45 @@ function key(schema: string | null, name: string): string {
   return schema === null ? name : `${schema}.${name}`
 }
 
+/**
+ * What a statement drops, as the plan names it: `table public.accounts`,
+ * `column public.accounts.email`. A part of a table carries the table's name; `column
+ * public.email` would name nothing that exists.
+ */
+export function droppedObjects(statements: readonly StatementFacts[]): string[] {
+  return statements
+    .flatMap((s) => s.objects.filter((o) => o.action === 'drop'))
+    .map((o) => {
+      const name = o.table === undefined ? o.name : `${o.table.name}.${o.name}`
+      return `${o.kind} ${key(o.schema, name)}`.slice(0, 300)
+    })
+}
+
+/**
+ * The readable kind, with what a person must not miss and the bare kind does not say: that a drop
+ * takes everything along that depends on it, that a compound statement deletes or overwrites rows
+ * its verb does not name, that a partition leaves, that the owner or the security of an object
+ * changes.
+ */
+function statementKind(s: StatementFacts): string {
+  const security = s.expectations.flatMap((e) =>
+    e.kind !== 'row_security' ? [] : [e.enabled === false || e.forced === false ? 'OFF' : 'ON'],
+  )
+  return [
+    s.kind,
+    ...(s.cascade ? ['CASCADE'] : []),
+    ...(s.details.alsoChanges === undefined
+      ? []
+      : [s.details.alsoChanges === 'delete' ? 'WITH DELETE' : 'WITH UPDATE']),
+    ...(s.details.callsFunctions === true ? ['WITH FUNCTION CALL'] : []),
+    ...(s.details.detachesPartition === true ? ['DETACH PARTITION'] : []),
+    ...(s.details.securityDefiner === true ? ['SECURITY DEFINER'] : []),
+    ...(s.details.viewSecurity === true ? ['VIEW SECURITY'] : []),
+    ...(s.details.ownerChange === true ? ['OWNER'] : []),
+    ...(security.length === 0 ? [] : [`ROW SECURITY ${security.includes('OFF') ? 'OFF' : 'ON'}`]),
+  ].join(' ')
+}
+
 export function statementAnalysis(
   s: StatementFacts,
   /** Whether a lock is on a table the same transactional bundle created (maturation F-12). */
@@ -35,7 +74,7 @@ export function statementAnalysis(
   return {
     index: s.index,
     line: s.line,
-    kind: s.kind.slice(0, 64),
+    kind: statementKind(s).slice(0, 64),
     transactional: !s.autocommitOnly,
     compatibility: worst(s.compatibility),
     lock:
@@ -209,13 +248,7 @@ export function migrationAnalysis(
       observed,
       agreement: observed !== 'unknown' && order.indexOf(declared) >= order.indexOf(observed),
     },
-    destructive: statements
-      .flatMap((s) =>
-        s.objects
-          .filter((o) => o.action === 'drop')
-          .map((o) => `${o.kind} ${key(o.schema, o.name)}`),
-      )
-      .map((d) => d.slice(0, 300)),
+    destructive: droppedObjects(statements),
     lockSeverity: report.lockSeverity,
     rewriteRisk,
     rollback: {
