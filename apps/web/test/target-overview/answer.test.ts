@@ -92,6 +92,13 @@ describe('the answer at the top of a database', () => {
     }
   })
 
+  it('does not let a limited sample soften a critical finding', () => {
+    expect(answerOf(read(sample('degraded')), read(found('critical')))).toMatchObject({
+      level: 'problem',
+      text: 'overview.answer.critical',
+    })
+  })
+
   it('speaks of an old sample as old, never as the state it had', () => {
     expect(answerOf(read(sample('unreachable'), 'stale'), NONE)).toEqual({
       level: 'unknown',
@@ -102,10 +109,12 @@ describe('the answer at the top of a database', () => {
 
   it('gives a database that was never sampled no time of a sample', () => {
     const never = sample('unknown', { probes: [], unknownBecause: 'never_sampled' })
-    expect(answerOf(read(never), NONE)).toEqual({
-      level: 'unknown',
-      text: 'overview.answer.neverSampled',
-    })
+    for (const state of ['ready', 'stale'] as const) {
+      expect(answerOf(read(never, state), NONE)).toEqual({
+        level: 'unknown',
+        text: 'overview.answer.neverSampled',
+      })
+    }
   })
 })
 

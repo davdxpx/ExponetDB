@@ -257,6 +257,18 @@ describe('the overview: what is fine takes one line', () => {
     ).toBeInTheDocument()
     expect(within(operations).queryByRole('list', { name: /Recent operations/ })).toBeNull()
     expect(operations).not.toHaveTextContent('No change that you may see')
+    // A later read that fails turns the page old; what was not read stays said.
+    world.failures.set('/operations', { status: 500, code: 'INTERNAL_ERROR', message: 'Down.' })
+    await userEvent
+      .setup()
+      .click(
+        within(screen.getByRole('group', { name: 'Refresh the reads of this page' })).getByRole(
+          'button',
+        ),
+      )
+    await waitFor(() => expect(operations.querySelector('[data-state="stale"]')).not.toBeNull())
+    expect(operations).toHaveTextContent(/None of those read is shown to you/)
+    expect(operations).not.toHaveTextContent('No change that you may see')
   })
 
   it('stands in the order of a question: is it well, what is wrong, what changed', async () => {

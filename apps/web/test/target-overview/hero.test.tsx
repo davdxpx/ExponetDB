@@ -1,8 +1,17 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, screen, within } from '@testing-library/react'
+import { onlineManager } from '@tanstack/react-query'
+import { act, cleanup, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
-import { BIDI, minutesAgo, mountApp, placementFixture, project, World } from './support.tsx'
+import {
+  BIDI,
+  findingFixture,
+  minutesAgo,
+  mountApp,
+  placementFixture,
+  project,
+  World,
+} from './support.tsx'
 
 vi.mock('../../src/shell/app-shell.tsx', async () => ({
   AppShell: (await import('../target/test-shell.tsx')).TestShell,
@@ -19,6 +28,32 @@ const condition = (name: string, severity: 'info' | 'warning' | 'critical') => (
   count: null,
   observedAt: new Date().toISOString(),
 })
+
+const PASSED = {
+  probes: [
+    {
+      probe: 'simple' as const,
+      outcome: 'ok' as const,
+      durationMs: 4,
+      errorClass: null,
+      observedAt: new Date().toISOString(),
+      tls: 'verified' as const,
+      endpoint: { id: null, kind: 'private' as const, label: 'primary', verified: true },
+    },
+  ],
+}
+
+/** An answer that never comes, and whether it was asked for (the world counts answers only). */
+function neverAnswered(): { readonly held: Promise<void>; readonly asked: () => boolean } {
+  let asked = false
+  const held = {
+    // biome-ignore lint/suspicious/noThenProperty: awaiting it is what tells that it was asked for
+    then: () => {
+      asked = true
+    },
+  }
+  return { held: held as unknown as Promise<void>, asked: () => asked }
+}
 
 async function hero(): Promise<HTMLElement> {
   const heading = await screen.findByRole('heading', { level: 2, name: /shop\/platform\/staging/ })
@@ -86,8 +121,86 @@ describe('the top of a target overview', () => {
     project(old)
     old.sample(STAGING, { observedAt: minutesAgo(30) })
     mountApp(OVERVIEW, old)
-    const stale = await within(await hero()).findByText('Its health is out of date')
+    const stale = await within(await hero()).findByText('Its current health is not known')
     expect(stale.closest('[data-slot="answer"]')).toHaveTextContent(/Last sample (29|30) min ago/)
+  })
+
+  it('takes the green back when the reads stop coming, without any error', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const world = new World()
+      project(world)
+      world.sample(STAGING, PASSED)
+      mountApp(OVERVIEW, world)
+      const good = await within(await hero()).findByText('This database is healthy')
+      // The sentence is heard when it changes; the age beside it is not read out every minute.
+      expect(good).toHaveAttribute('aria-live', 'polite')
+      expect(good.closest('[data-slot="answer"]')?.querySelectorAll('[aria-live]')).toHaveLength(1)
+      onlineManager.setOnline(false)
+      await act(() => vi.advanceTimersByTimeAsync(5 * 60_000))
+      const answer = (await hero()).querySelector('[data-slot="answer"]')
+      expect(answer).toHaveAttribute('data-level', 'unknown')
+      expect(answer).toHaveTextContent('Its current health is not known')
+    } finally {
+      onlineManager.setOnline(true)
+      vi.useRealTimers()
+    }
+  })
+
+  it('is not green while the findings failed, and stays so while they are asked again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const world = new World()
+      project(world)
+      world.sample(STAGING, PASSED)
+      world.failures.set('/findings', { status: 500, code: 'INTERNAL_ERROR', message: 'Down.' })
+      mountApp(OVERVIEW, world)
+      const block = await hero()
+      await within(block).findByText('Healthy in its last sample, open findings not known')
+      const again = neverAnswered()
+      world.delays.set('/findings', again.held)
+      await act(() => vi.advanceTimersByTimeAsync(45_000))
+      expect(again.asked()).toBe(true)
+      expect(
+        within(await hero()).getByText('Healthy in its last sample, open findings not known'),
+      ).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stays with a failed health read while it is asked again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const world = new World()
+      project(world)
+      const path = '/api/v1/targets/shop%2Fplatform%2Fstaging/health'
+      world.failuresExact.set(path, { status: 500, code: 'INTERNAL_ERROR', message: 'Down.' })
+      mountApp(OVERVIEW, world)
+      await within(await hero()).findByText('Its health could not be read')
+      const again = neverAnswered()
+      world.delays.set('staging/health', again.held)
+      await act(() => vi.advanceTimersByTimeAsync(45_000))
+      expect(again.asked()).toBe(true)
+      expect(within(await hero()).getByText('Its health could not be read')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('counts open findings only from a read that has them all', async () => {
+    const world = new World()
+    project(world)
+    world.sample(STAGING, PASSED)
+    world.findings = [findingFixture()]
+    mountApp(OVERVIEW, world)
+    expect(await within(await hero()).findByRole('link', { name: '1 open finding' })).toBeVisible()
+    cleanup()
+    world.findingsNext = 'next'
+    mountApp(OVERVIEW, world)
+    expect(
+      await within(await hero()).findByRole('link', { name: 'More than 1 open findings' }),
+    ).toHaveAttribute('href', '/t/shop/platform/staging/findings')
   })
 
   it('draws where it runs as the recorded layers and links the cluster, nothing invented', async () => {

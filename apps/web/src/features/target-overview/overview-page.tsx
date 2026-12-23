@@ -5,6 +5,7 @@ import {
   ObservedTime,
   SourceLabel,
   UntrustedName,
+  useResolvedNow,
 } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
@@ -33,6 +34,8 @@ import { useTargetFindings } from './queries.ts'
  */
 export function TargetOverviewBody(props: { readonly target: Target }): ReactNode {
   const scope = useTargetScope()
+  // The clock renders the page again: reads that stopped coming grow old without any event.
+  useResolvedNow()
   const health = useTargetHealth(scope.target.path)
   const findings = useTargetFindings(scope.target.path, (value) =>
     value.nextCursor === null ? undefined : [t('overview.findings.more')],

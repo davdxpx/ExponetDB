@@ -37,6 +37,9 @@ const BY_STATE: Readonly<Record<string, { level: Level; text: MessageKey }>> = {
 }
 
 export function answerOf(health: Readable<TargetHealth>, findings: Readable<Findings>): Answer {
+  if (readableValue(health)?.unknownBecause === 'never_sampled') {
+    return { level: 'unknown', text: 'overview.answer.neverSampled' }
+  }
   switch (health.state) {
     case 'loading':
       return { level: 'loading', text: 'overview.answer.loading' }
@@ -50,11 +53,13 @@ export function answerOf(health: Readable<TargetHealth>, findings: Readable<Find
       }
     case 'partial':
     case 'ready': {
-      const { state, observedAt, unknownBecause } = health.value
+      const { state, observedAt } = health.value
       const known = Object.hasOwn(BY_STATE, state) ? BY_STATE[state] : undefined
-      if (known !== undefined) return { ...known, observedAt }
-      if (unknownBecause === 'never_sampled') {
-        return { level: 'unknown', text: 'overview.answer.neverSampled' }
+      if (known !== undefined) {
+        // A critical finding weighs the same beside a limited sample as beside a healthy one.
+        return known.level === 'attention' && hasCritical(findings)
+          ? { level: 'problem', text: 'overview.answer.critical', observedAt }
+          : { ...known, observedAt }
       }
       const verdicts = incidentGroups(health.value).map((group) => group.verdict)
       if (state !== 'healthy' || health.state === 'partial' || !verdicts.includes('ok')) {
@@ -68,16 +73,19 @@ export function answerOf(health: Readable<TargetHealth>, findings: Readable<Find
 /** The answer for a healthy sample: the findings decide, and what is not known of them. */
 function healthyWith(findings: Readable<Findings>, trouble: boolean): Answer {
   if (findings.state === 'loading') return { level: 'loading', text: 'overview.answer.loading' }
-  const open = openOf(findings)
-  if (open.some((finding) => finding.severity === 'critical')) {
+  if (hasCritical(findings)) {
     return { level: 'problem', text: 'overview.answer.critical' }
   }
-  if (trouble || open.some((finding) => finding.severity !== 'info')) {
+  if (trouble || openOf(findings).some((finding) => finding.severity !== 'info')) {
     return { level: 'attention', text: 'overview.answer.healthyFindings' }
   }
   return findings.state === 'ready'
     ? { level: 'ok', text: 'overview.answer.healthy' }
     : { level: 'unknown', text: 'overview.answer.findingsUnknown' }
+}
+
+function hasCritical(findings: Readable<Findings>): boolean {
+  return openOf(findings).some((finding) => finding.severity === 'critical')
 }
 
 function openOf(findings: Readable<Findings>): readonly Finding[] {
@@ -116,6 +124,16 @@ function Causes({ health }: { readonly health: TargetHealth }): ReactNode {
   )
 }
 
+/** What the link to the open findings says: a number only from a read that has them all. */
+function findingsWords(findings: Readable<Findings>): string | undefined {
+  const count = openOf(findings).length
+  if (count === 0) return undefined
+  if (findings.state === 'ready') return t('overview.answer.findings', { count })
+  return findings.state === 'partial'
+    ? t('overview.answer.findingsMore', { count })
+    : t('overview.answer.findingsEarlier')
+}
+
 export function TargetAnswer(props: {
   readonly health: Readable<TargetHealth>
   readonly findings: Readable<Findings>
@@ -124,8 +142,7 @@ export function TargetAnswer(props: {
   const href = useTargetHref()
   const { health } = props
   const answer = answerOf(health, props.findings)
-  // Counted only from a read in full and now: a number from another one would be a guess.
-  const open = props.findings.state === 'ready' ? openOf(props.findings).length : 0
+  const open = findingsWords(props.findings)
   const Icon = LEVEL_ICON[answer.level]
   return (
     <div className="flex items-start gap-3" data-slot="answer" data-level={answer.level}>
@@ -151,16 +168,16 @@ export function TargetAnswer(props: {
         {health.state === 'ready' || health.state === 'partial' ? (
           <Causes health={health.value} />
         ) : null}
-        {answer.observedAt === undefined && open === 0 ? null : (
+        {answer.observedAt === undefined && open === undefined ? null : (
           <p className="m-0 flex flex-wrap gap-x-3 text-sm text-foreground-light">
             {answer.observedAt === undefined ? null : (
               <span>
                 {t('overview.answer.sampled')} <ObservedTime observedAt={answer.observedAt} />
               </span>
             )}
-            {open === 0 ? null : (
+            {open === undefined ? null : (
               <Link href={href('/findings')} className="rounded-sm underline focus-ring">
-                {t('overview.answer.findings', { count: open })}
+                {open}
               </Link>
             )}
           </p>

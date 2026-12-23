@@ -68,14 +68,17 @@ export function OperationsView(props: { readonly read: BlockRead<Operations> }):
       busy={read.fetching}
       headingLevel={HEADING}
       empty={{
-        isEmpty: (value) => value.items.length === 0,
+        // With more behind an empty page, nothing is known to be none.
+        isEmpty: (value) => value.items.length === 0 && value.nextCursor === null,
         content: (meta) => (
           <CheckedNone text={t('overview.operations.empty')} checkedAt={meta.observedAt} />
         ),
       }}
-      ready={(value) =>
-        value.items.length === 0 ? null : (
+      ready={(value, meta) =>
+        value.items.length > 0 ? (
           <OperationList items={value.items.slice(0, SHOWN_OPERATIONS)} />
+        ) : meta.state === 'partial' ? null : (
+          <p className="m-0 text-sm">{t('overview.operations.none')}</p>
         )
       }
     />

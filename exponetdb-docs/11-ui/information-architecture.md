@@ -486,9 +486,9 @@ else on this page still holds.
   `registry.manage` (the server checks the environment's tier).
 - **Target overview** opens with the target's path, tier and lifecycle, one
   sentence that says whether the database is all right (`answer.tsx`): good only
-  for a healthy sample and findings that were both read in full and are not old,
+  for a healthy sample and findings that were both read in full and at most a minute old,
   with no health question that has a problem and no open finding above "info".
-  A critical finding is a problem; a read that failed, is old or unknown, and a
+  A critical finding is a problem beside a healthy or a limited sample; a read that failed, is old or unknown, and a
   database that was never sampled, say so. When the sample names causes, the two
   worst stand below it. Then the
   first facts (PostgreSQL version, migrations applied and the last one, open

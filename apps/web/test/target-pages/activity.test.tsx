@@ -378,6 +378,25 @@ describe('the activity page', () => {
     expect(root.querySelector('[data-state="stale"]')).not.toBeNull()
   })
 
+  it('leaves the notes open that opened under an empty list when older entries arrive', async () => {
+    const w = world()
+    w.on('GET', FINDINGS, { items: [], nextCursor: null })
+    w.on('GET', OPERATIONS, (request) => ({
+      status: 200,
+      body: request.url.includes('cursor=c2')
+        ? { items: [operation(1)], nextCursor: null }
+        : { items: [], nextCursor: 'c2' },
+    }))
+    mountOps(`${PAGE}?show=changes`, w)
+    const root = await timeline()
+    const fold = () => root.querySelector('[data-slot="timeline-notes"] details')
+    expect(fold()).toHaveAttribute('open')
+    const user = (await import('@testing-library/user-event')).default.setup()
+    await user.click(within(root).getByRole('button', { name: 'Show older entries' }))
+    await waitFor(() => expect(root.querySelector('[data-operation]')).not.toBeNull())
+    expect(fold()).toHaveAttribute('open')
+  })
+
   it('says that a page held nothing, and leaves the focus where the person put it', async () => {
     const w = world()
     w.on('GET', OPERATIONS, (request) =>
