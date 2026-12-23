@@ -243,3 +243,86 @@ func TestAFIFOIsRefusedWithoutBlocking(t *testing.T) {
 		}
 	}
 }
+
+// A name is given to an entry without ever replacing what has it.
+func TestMove(t *testing.T) {
+	root := t.TempDir()
+	d, err := OpenDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, dir := range []string{"full", "full/x", "empty", "other", "other/y"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{"file", "file2"} {
+		if err := os.WriteFile(filepath.Join(root, file), []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		from, to string
+		want     error
+	}{
+		{"full", "other", ErrExist}, {"file", "file2", ErrExist}, {"file", "empty", ErrExist}, {"full", "file", ErrExist},
+		{"missing", "new", ErrNotExist}, {"full", "empty", nil}, {"file", "new", nil},
+	} {
+		if err := d.Move(c.from, c.to); !errors.Is(err, c.want) {
+			t.Fatalf("%s to %s: %v", c.from, c.to, err)
+		}
+	}
+	for _, name := range []string{"../out", "a/b", ""} {
+		if d.Move(name, "z") == nil || d.Move("other", name) == nil {
+			t.Fatalf("the name %q was taken", name)
+		}
+	}
+	for path, there := range map[string]bool{"empty/x": true, "full": false, "new": true, "file": false, "other/y": true, "file2": true} {
+		if _, err := os.Stat(filepath.Join(root, path)); (err == nil) != there {
+			t.Fatalf("%s: %v", path, err)
+		}
+	}
+	// other holds y, empty holds x.
+	if err := d.Exchange("other", "empty"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Exchange("other", "missing"); err == nil {
+		t.Fatal("an entry was exchanged with nothing")
+	}
+	if d.Exchange("../x", "other") == nil || d.Exchange("other", "a/b") == nil {
+		t.Fatal("a path was taken")
+	}
+	for path, there := range map[string]bool{"other/x": true, "empty/y": true, "other/y": false} {
+		if _, err := os.Stat(filepath.Join(root, path)); (err == nil) != there {
+			t.Fatalf("exchanged, %s: %v", path, err)
+		}
+	}
+	sub, err := d.OpenDir("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+	proc, err := OpenDir("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proc.Close()
+	if same, err := sub.SameMount(d); err != nil || !same {
+		t.Fatalf("a directory and its parent: %v %v", same, err)
+	}
+	slash, err := OpenDir("/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slash.Close()
+	if below, err := slash.MountsBelow("dev"); err != nil || !below {
+		t.Fatalf("nothing is mounted below /dev: %v", err)
+	}
+	if below, err := d.MountsBelow("other"); err != nil || below {
+		t.Fatalf("a plain directory: %v %v", below, err)
+	}
+	if same, err := proc.SameMount(d); err != nil || same {
+		t.Fatalf("another mount: %v %v", same, err)
+	}
+}
