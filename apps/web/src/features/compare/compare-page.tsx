@@ -1,5 +1,5 @@
 import type { SchemaDiff } from '@exponetdb/sdk/operations'
-import { Button, cn } from '@exponetdb/ui'
+import { Button } from '@exponetdb/ui'
 import { type SchemaDiffEntry, SchemaDiffView } from '@exponetdb/ui-data'
 import {
   Admonition,
@@ -25,7 +25,7 @@ import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { targetHref } from '../../shell/navigation.ts'
 import { ContentWrapper } from '../target/content-wrapper.tsx'
-import type { EnvironmentList } from '../target/environments.ts'
+import { ChosenEnvironment, EnvironmentPicker } from '../target/environment-choice.tsx'
 import type { TargetRoute } from '../target/params.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import { useProjectEnvironments } from '../target/queries.ts'
@@ -112,7 +112,9 @@ function CompareBody({
               </p>
             ),
           }}
-          ready={(value) => <EnvironmentPicker list={value} route={route} to={to} />}
+          ready={(value) => (
+            <EnvironmentPicker list={value} route={route} to={to} suffix="/compare" />
+          )}
         />
         <p className="m-0 text-sm">
           <Link
@@ -132,95 +134,12 @@ function CompareBody({
             : t('compare.diff.description', { left: route.environment, right: to })
         }
       >
-        <DiffTarget route={route} to={to} list={list} listRead={environments.readable} />
+        <ChosenEnvironment route={route} to={to} list={list} listRead={environments.readable}>
+          {(other) => <DiffRead left={route.path} right={other.path} rightSlug={other.slug} />}
+        </ChosenEnvironment>
       </Section>
     </>
   )
-}
-
-function EnvironmentPicker({
-  list,
-  route,
-  to,
-}: {
-  readonly list: EnvironmentList
-  readonly route: TargetRoute
-  readonly to: string | undefined
-}): ReactNode {
-  const Link = useLinkComponent()
-  const others = list.environments.filter((e) => e.slug !== route.environment)
-  return (
-    <ul className="m-0 flex list-none flex-wrap gap-2 p-0" data-compare-picker>
-      {others.map((environment) => {
-        const current = environment.slug === to
-        return (
-          <li key={environment.slug}>
-            <Link
-              href={`${targetHref(route, '/compare')}?to=${environment.slug}`}
-              aria-current={current ? 'page' : undefined}
-              className={cn(
-                'inline-flex items-center gap-2 rounded-md border border-default px-2 py-1 text-sm focus-ring hover:bg-surface-200',
-                current && 'bg-surface-200 font-medium',
-              )}
-            >
-              <span className="font-mono">{environment.slug}</span>
-              {environment.tier === 'prod' ? (
-                <TierChip tier="prod" name={environment.slug} />
-              ) : null}
-            </Link>
-          </li>
-        )
-      })}
-    </ul>
-  )
-}
-
-/** Which comparison to read, if any: only an environment of the project that the person may see. */
-function DiffTarget({
-  route,
-  to,
-  list,
-  listRead,
-}: {
-  readonly route: TargetRoute
-  readonly to: string | undefined
-  readonly list: EnvironmentList | undefined
-  readonly listRead: Readable<EnvironmentList>
-}): ReactNode {
-  if (to === undefined) {
-    return (
-      <p className="m-0 text-sm text-foreground-light" data-compare-state="pick">
-        {t('compare.state.pick')}
-      </p>
-    )
-  }
-  if (to === route.environment) {
-    return (
-      <p className="m-0 text-sm" data-compare-state="same">
-        {t('compare.state.same', { environment: to })}
-      </p>
-    )
-  }
-  if (list === undefined) {
-    return (
-      <p className="m-0 text-sm text-foreground-light" data-compare-state="unchecked">
-        {listRead.state === 'failed'
-          ? t('compare.state.listFailed', { environment: to })
-          : t('compare.state.listLoading')}
-      </p>
-    )
-  }
-  const other = list.environments.find((e) => e.slug === to)
-  if (other === undefined) {
-    return (
-      <p className="m-0 text-sm" data-compare-state="unknown-environment">
-        {list.missing.length > 0
-          ? t('compare.state.notListedPartial', { environment: to })
-          : t('compare.state.notListed', { environment: to })}
-      </p>
-    )
-  }
-  return <DiffRead left={route.path} right={other.path} rightSlug={other.slug} />
 }
 
 function DiffRead({

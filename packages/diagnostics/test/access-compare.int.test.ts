@@ -1,0 +1,507 @@
+import { randomBytes } from 'node:crypto'
+import { type DatabaseAccessComparison, DatabaseAccessComparisonSchema } from '@exponetdb/contracts'
+import { newId } from '@exponetdb/kernel'
+import { dropDatabase, matrix, runAsSuperuser, withSuperuser } from '@exponetdb/testkit'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { prepareDatabase } from '../../postgres/test/targets.ts'
+import { accessComparisonView } from '../src/access/compare.ts'
+import type { AccessFacts } from '../src/access/facts.ts'
+import {
+  acting,
+  askCatalog,
+  factsOf,
+  OBSERVED,
+  privilegesFor,
+  quoted,
+  TABLES,
+  world,
+} from './access-world.ts'
+
+/**
+ * Two databases side by side, held against PostgreSQL itself: two random
+ * databases that differ in everything must show every difference that the
+ * catalog's own functions and real reads show; two that were built the same
+ * way, with other role names, must show none. Then hand-made differences.
+ */
+type Server = ReturnType<typeof matrix>[number]
+const LEFT = { targetId: newId('tgt', Date.now()) }
+const RIGHT = { targetId: newId('tgt', Date.now()) }
+
+const cleanups: (() => Promise<void>)[] = []
+const cleanUp = async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+}
+afterAll(cleanUp)
+
+async function build(
+  server: Server,
+  roles: readonly string[],
+  statements: (database: string) => readonly string[],
+): Promise<string> {
+  const database = await prepareDatabase(server, `access_cmp_${server.major}`)
+  cleanups.push(async () => {
+    await dropDatabase(server, database)
+    await runAsSuperuser(
+      server,
+      'postgres',
+      roles.map((r) => `DROP ROLE IF EXISTS ${quoted(r)}`),
+    )
+  })
+  await runAsSuperuser(server, database, [...statements(database)])
+  return database
+}
+
+async function compare(
+  left: AccessFacts,
+  right: AccessFacts,
+  pairs: readonly { left: string; right: string }[] = [],
+): Promise<DatabaseAccessComparison> {
+  const answer = await accessComparisonView(
+    [LEFT, RIGHT],
+    [
+      { facts: left, own: new Set(), observedAt: OBSERVED },
+      { facts: right, own: new Set(), observedAt: OBSERVED },
+    ],
+    pairs,
+  )
+  return DatabaseAccessComparisonSchema.parse(answer)
+}
+
+const prefixed = (name: string) => `${name}_${randomBytes(5).toString('hex')}`
+
+/** What each role holds on each table as itself, asked of PostgreSQL. */
+async function rightsBySql(server: Server, database: string, roles: readonly string[]) {
+  const answer = new Map<string, string>()
+  await withSuperuser(server, database, async (c) => {
+    const rows = await askCatalog(
+      c,
+      `SELECT pg_catalog.json_build_array(array_position($1::text[], m), n.nspname || '.' || t.relname,
+                pg_catalog.has_schema_privilege(m, n.oid, 'USAGE'),
+                pg_catalog.pg_has_role(m, t.relowner, 'USAGE'),
+                (SELECT pg_catalog.array_agg(p ORDER BY p) FROM unnest($2::text[]) p
+                  WHERE pg_catalog.has_table_privilege(m, t.oid, p)),
+                (SELECT pg_catalog.array_agg(p || a.attname ORDER BY p, a.attname)
+                   FROM unnest('{SELECT,INSERT,UPDATE,REFERENCES}'::text[]) p, pg_catalog.pg_attribute a
+                  WHERE a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped
+                    AND pg_catalog.has_column_privilege(m, t.oid, a.attnum, p)))::text AS line
+         FROM unnest($1::text[]) m, pg_catalog.pg_class t JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+        WHERE t.relkind = 'r' AND n.nspname IN ('s0', 's1', 's2')`,
+      [roles, privilegesFor(server.major)],
+    )
+    for (const row of rows) {
+      const [role, table, ...rest] = JSON.parse(row) as [number, string, ...unknown[]]
+      answer.set(`${role - 1} ${table}`, JSON.stringify(rest))
+    }
+    // The rows it really sees.
+    for (const [i, role] of roles.entries()) {
+      for (const t of TABLES) {
+        const at = `${t.schema}.${t.name}`
+        const tags = await acting(c, role, () =>
+          askCatalog(c, `SELECT DISTINCT tag AS line FROM ONLY ${at}`, []),
+        )
+        answer.set(`${i} ${at}`, `${answer.get(`${i} ${at}`)} ${JSON.stringify(tags)}`)
+      }
+    }
+  })
+  return answer
+}
+
+describe.each(matrix().map((s) => [s.major, s] as const))(
+  'two databases on PostgreSQL %i, against PostgreSQL itself',
+  (major, server) => {
+    // Roles belong to the server: what one test leaves is a difference in the next.
+    describe('random databases', () => {
+      afterEach(cleanUp)
+
+      it.each([11, 12, 13])(
+        'misses no difference of two random databases (seed %i)',
+        async (seed) => {
+          const names = [prefixed('cl'), prefixed('cr')] as const
+          const worlds: string[][] = []
+          const databases: string[] = []
+          for (const [i, prefix] of names.entries()) {
+            const roles = Array.from({ length: 12 }, (_, n) => `${prefix}_${n}`)
+            worlds.push(roles)
+            databases.push(
+              await build(
+                server,
+                roles,
+                (db) => world(seed + i * 100, major, prefix, db).statements,
+              ),
+            )
+          }
+          const [leftRoles = [], rightRoles = []] = worlds
+          const [leftDb = '', rightDb = ''] = databases
+          const pairs = leftRoles.map((left, i) => ({ left, right: rightRoles[i] ?? '' }))
+          const answer = await compare(
+            await factsOf(server, leftDb),
+            await factsOf(server, rightDb),
+            pairs,
+          )
+          const [left, right] = [
+            await rightsBySql(server, leftDb, leftRoles),
+            await rightsBySql(server, rightDb, rightRoles),
+          ]
+          expect(answer.rights.items).toHaveLength(answer.rights.total)
+          const named = new Set(
+            answer.rights.items.flatMap((g) =>
+              g.roles.items.flatMap((role) =>
+                g.relations.items.map(
+                  (r) => `${leftRoles.indexOf(role.left)} ${r.schema}.${r.name}`,
+                ),
+              ),
+            ),
+          )
+          const superusers = await withSuperuser(server, leftDb, (c) =>
+            askCatalog(
+              c,
+              'SELECT rolname::text AS line FROM pg_catalog.pg_roles WHERE rolsuper',
+              [],
+            ),
+          )
+          const both = (key: string) => {
+            const pair = pairs[Number(key.split(' ')[0])]
+            return pair && superusers.includes(pair.left) && superusers.includes(pair.right)
+          }
+          // A policy of the same name with another text stands with the relation.
+          const texts = new Set(
+            answer.relations.items
+              .filter((r) => r.differs.includes('policies'))
+              .map((r) => `${r.schema}.${r.name}`),
+          )
+          const catalogOnly = (line = '') =>
+            line.slice(0, line.lastIndexOf(']') + 1).split('] [')[0]
+          // USAGE on the schema alone is no right on the table.
+          const nothing = (line = '') => /^\[(true|false),false,null,null\]/.test(line)
+          const missed: string[] = []
+          let differing = 0
+          for (const [key, line] of left) {
+            const other = right.get(key)
+            if (line === other || both(key) || (nothing(line) && nothing(other))) continue
+            differing++
+            if (named.has(key)) continue
+            if (catalogOnly(line) === catalogOnly(other) && texts.has(key.split(' ')[1] ?? ''))
+              continue
+            missed.push(`${key}: ${line} / ${other}`)
+          }
+          expect(differing).toBeGreaterThan(40)
+          expect(missed).toEqual([])
+        },
+      )
+
+      it.each([21, 22])(
+        'finds nothing where only the role names differ (seed %i)',
+        async (seed) => {
+          const names = [prefixed('cl'), prefixed('cr')]
+          const databases: string[] = []
+          for (const prefix of names) {
+            const roles = Array.from({ length: 12 }, (_, n) => `${prefix}_${n}`)
+            databases.push(
+              await build(server, roles, (d) => world(seed, major, prefix, d).statements),
+            )
+          }
+          const left = await factsOf(server, databases[0] ?? '')
+          const right = await factsOf(server, databases[1] ?? '')
+          const pairs = Array.from({ length: 12 }, (_, n) => ({
+            left: `${names[0]}_${n}`,
+            right: `${names[1]}_${n}`,
+          }))
+          const answer = await compare(left, right, pairs)
+          expect(answer.roles.items).toEqual([])
+          expect(answer.rights.items).toEqual([])
+          expect(answer.relations.items).toEqual([])
+          expect(answer.functions.items).toEqual([])
+          expect(answer.relationsOnOneSide.left.total + answer.relationsOnOneSide.right.total).toBe(
+            0,
+          )
+          // One server holds the roles of both: the namesake of a paired role has no counterpart.
+          const alone = answer.rolesOnOneSide.left.items.map((r) => r.name)
+          expect(alone).toContain(`${names[1]}_3`)
+          expect(alone).not.toContain(`${names[0]}_3`)
+          expect((await compare(left, left)).same).toBe(true)
+        },
+      )
+    })
+
+    describe('one difference at a time', () => {
+      const p = prefixed('cone')
+      const [owner, app, team, viewer] = ['owner', 'app', 'team', 'viewer'].map((n) => `${p}_${n}`)
+      const roles = [owner, app, team, viewer] as string[]
+      const base = [
+        ...roles.map((r) => `CREATE ROLE ${r} NOLOGIN`),
+        `GRANT ${team} TO ${app} WITH INHERIT FALSE, SET TRUE`,
+      ]
+      const schema = [
+        `CREATE SCHEMA shop AUTHORIZATION ${owner}`,
+        `GRANT USAGE ON SCHEMA shop TO ${app}, ${team}, ${viewer}`,
+        ...['orders', 'items', 'notes'].flatMap((t) => [
+          `CREATE TABLE shop.${t} (id integer, tenant integer)`,
+          `ALTER TABLE shop.${t} OWNER TO ${owner}`,
+          `ALTER TABLE shop.${t} ENABLE ROW LEVEL SECURITY`,
+          `ALTER TABLE shop.${t} FORCE ROW LEVEL SECURITY`,
+          `GRANT SELECT, INSERT ON shop.${t} TO ${app}`,
+          `CREATE POLICY own ON shop.${t} TO ${app}, ${team} USING (tenant = 1)`,
+        ]),
+        'CREATE VIEW shop.recent WITH (security_invoker) AS SELECT * FROM shop.orders',
+        `ALTER VIEW shop.recent OWNER TO ${owner}`,
+        `GRANT SELECT ON shop.recent TO ${app}`,
+        "CREATE FUNCTION shop.total(integer) RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'",
+        `ALTER FUNCTION shop.total(integer) OWNER TO ${owner}`,
+        'REVOKE EXECUTE ON FUNCTION shop.total(integer) FROM PUBLIC',
+      ]
+      let left: AccessFacts
+
+      beforeAll(async () => {
+        const db = await build(server, roles, () => [...base, ...schema])
+        left = await factsOf(server, db)
+      })
+
+      /** The same database with `changes`; roles belong to the server, so only what is in the database changes. */
+      async function changed(...changes: string[]) {
+        const db = await build(server, [], () => [...schema, ...changes])
+        return compare(left, await factsOf(server, db))
+      }
+
+      const only = (answer: DatabaseAccessComparison, ...parts: string[]) => {
+        const totals = {
+          roles: answer.roles.total,
+          rights: answer.rights.total,
+          relations: answer.relations.total,
+          functions: answer.functions.total,
+          left: answer.relationsOnOneSide.left.total,
+          right: answer.relationsOnOneSide.right.total,
+        }
+        expect(Object.entries(totals).flatMap(([k, n]) => (n > 0 ? [k] : []))).toEqual(parts)
+        expect(answer.same).toBe(parts.length === 0)
+      }
+
+      it('says that nothing differs, and what it did not look at', async () => {
+        const answer = await changed()
+        only(answer)
+        expect(answer.compared.relations).toBe(4)
+        expect(answer.limits).toEqual(
+          expect.arrayContaining([
+            'matched_by_name',
+            'ways_not_compared',
+            'view_text_not_compared',
+          ]),
+        )
+        expect(answer.limits).not.toContain('versions_differ')
+      })
+
+      it('puts tables that miss the same grant into one entry', async () => {
+        const answer = await changed(
+          `REVOKE INSERT ON shop.orders, shop.items FROM ${app}`,
+          `GRANT DELETE ON shop.notes TO ${app}`,
+        )
+        only(answer, 'rights')
+        expect(answer.rights.items).toEqual([
+          expect.objectContaining({
+            roles: { total: 1, items: [{ left: app, right: app }] },
+            onlyPolicies: false,
+            left: expect.objectContaining({
+              asItself: expect.objectContaining({ privileges: ['SELECT', 'INSERT'] }),
+            }),
+            right: expect.objectContaining({
+              asItself: expect.objectContaining({ privileges: ['SELECT'] }),
+            }),
+            relations: {
+              total: 2,
+              items: [
+                { schema: 'shop', name: 'items' },
+                { schema: 'shop', name: 'orders' },
+              ],
+            },
+          }),
+          expect.objectContaining({
+            relations: { total: 1, items: [{ schema: 'shop', name: 'notes' }] },
+          }),
+        ])
+      })
+
+      it('puts a grant to every role into one entry', async () => {
+        const answer = await changed('GRANT TRUNCATE ON shop.orders TO PUBLIC')
+        const roles = answer.rights.items.flatMap((g) => g.roles.items.map((r) => r.left))
+        expect(roles).toEqual(expect.arrayContaining([app, viewer, team]))
+        expect(answer.rights.total).toBeLessThan(roles.length)
+      })
+
+      it('does not call another way to the same right a difference', async () => {
+        const answer = await changed(
+          `REVOKE SELECT, INSERT ON shop.orders FROM ${app}`,
+          'GRANT SELECT, INSERT ON shop.orders TO PUBLIC',
+          `REVOKE SELECT, INSERT ON shop.orders FROM PUBLIC`,
+          `GRANT INSERT, SELECT ON shop.orders TO ${app}`,
+        )
+        only(answer)
+      })
+
+      it('names a right that is reached by switching only', async () => {
+        const answer = await changed(`GRANT UPDATE ON shop.orders TO ${team}`)
+        only(answer, 'rights')
+        const first = (g: DatabaseAccessComparison['rights']['items'][number]) =>
+          g.roles.items[0]?.left
+        const ofApp = answer.rights.items.find((g) => first(g) === app)
+        expect(ofApp?.left.bySwitching.total).toBe(0)
+        expect(ofApp?.right.bySwitching.items).toEqual([
+          { role: team, held: expect.objectContaining({ privileges: ['UPDATE'] }) },
+        ])
+        expect(answer.rights.items.map(first)).toEqual([app, team])
+      })
+
+      it('finds a policy with the same name and another text, and never shows the text', async () => {
+        const answer = await changed(
+          'ALTER POLICY own ON shop.orders USING (true)',
+          `ALTER POLICY own ON shop.items TO ${app}`,
+          `CREATE POLICY more ON shop.notes AS RESTRICTIVE TO ${viewer} USING (false)`,
+        )
+        only(answer, 'relations')
+        expect(answer.relations.items.map((r) => [r.name, r.policies])).toEqual([
+          [
+            'items',
+            { onlyLeft: [], onlyRight: [], changed: [{ name: 'own', differs: ['roles'] }] },
+          ],
+          ['notes', { onlyLeft: [], onlyRight: ['more'], changed: [] }],
+          [
+            'orders',
+            { onlyLeft: [], onlyRight: [], changed: [{ name: 'own', differs: ['text'] }] },
+          ],
+        ])
+        expect(JSON.stringify(answer)).not.toContain('tenant')
+      })
+
+      it('shows row security that is off on one side with the table and with the role', async () => {
+        const answer = await changed('ALTER TABLE shop.orders DISABLE ROW LEVEL SECURITY')
+        only(answer, 'rights', 'relations')
+        expect(answer.rowSecurityOnOneSide).toBe(1)
+        expect(answer.pastPoliciesOnOneSide).toBe(0)
+        expect(answer.relations.items[0]).toMatchObject({
+          name: 'orders',
+          differs: ['row_security'],
+          left: { rowSecurity: true },
+          right: { rowSecurity: false },
+        })
+        const rows = answer.rights.items
+          .filter((g) => g.roles.items.some((r) => r.left === app))
+          .map((g) => [g.left.asItself?.rows.state, g.right.asItself?.rows.state])
+        expect(rows).toEqual([['policies', 'off']])
+      })
+
+      it('puts first who reads past the policies on one side only', async () => {
+        const answer = await changed(
+          'ALTER VIEW shop.recent SET (security_invoker = false)',
+          'ALTER TABLE shop.orders NO FORCE ROW LEVEL SECURITY',
+        )
+        only(answer, 'roles', 'rights', 'relations')
+        expect(answer.roles.items.map((r) => [r.role.left, r.differs])).toEqual([
+          [app, ['past_policies']],
+          [owner, ['past_policies', 'standouts']],
+        ])
+        expect(answer.rowSecurityOnOneSide).toBe(0)
+        expect(answer.pastPoliciesOnOneSide).toBe(2)
+        expect(answer.roles.items[0]?.pastPolicies.items).toEqual([
+          { schema: 'shop', name: 'orders', left: 'held_by_policies', right: 'elsewhere' },
+        ])
+        expect(answer.roles.items[1]?.pastPolicies.items).toEqual([
+          { schema: 'shop', name: 'orders', left: 'held_by_policies', right: 'directly' },
+        ])
+      })
+
+      it('compares functions that run with the rights of another role', async () => {
+        const more = await changed(`GRANT EXECUTE ON FUNCTION shop.total(integer) TO ${viewer}`)
+        only(more, 'functions')
+        expect(more.functions.items[0]).toMatchObject({
+          name: 'total',
+          arguments: 'integer',
+          left: { callers: { names: [owner] } },
+          right: { callers: { names: [owner, viewer] } },
+        })
+        const gone = await changed('ALTER FUNCTION shop.total(integer) SECURITY INVOKER')
+        only(gone, 'functions')
+        expect(gone.functions.items[0]?.right).toBeNull()
+      })
+
+      it('compares what a role gets on tables created from now on', async () => {
+        const answer = await changed(
+          `ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} IN SCHEMA shop GRANT SELECT ON TABLES TO ${viewer}`,
+        )
+        only(answer, 'roles')
+        expect(answer.roles.items).toEqual([
+          expect.objectContaining({
+            role: { left: viewer, right: viewer },
+            differs: ['new_tables'],
+            newTables: {
+              onlyLeft: [],
+              onlyRight: [{ createdBy: owner, schema: 'shop', privileges: ['SELECT'] }],
+            },
+          }),
+        ])
+      })
+
+      it('lists a table of one side, but not one in a schema the other side leaves out', async () => {
+        const db = await build(server, [], () => [
+          ...schema,
+          'CREATE TABLE shop.extra (id integer)',
+          'CREATE SCHEMA side',
+          'CREATE TABLE side.t (id integer)',
+        ])
+        const right = await factsOf(server, db)
+        const answer = await compare(left, right)
+        expect(answer.relationsOnOneSide.right.items).toEqual([
+          { schema: 'shop', name: 'extra' },
+          { schema: 'side', name: 't' },
+        ])
+        const without = await compare({ ...left, excludedSchemas: ['side'] }, right)
+        expect(without.relationsOnOneSide.right.items).toEqual([{ schema: 'shop', name: 'extra' }])
+        expect(without.limits).toContain('schemas_not_covered')
+      })
+
+      it('refuses pairs it cannot follow, and says which', async () => {
+        const pairs = [
+          { left: app ?? '', right: team ?? '' },
+          { left: app ?? '', right: 'nobody_here' },
+        ]
+        await expect(compare(left, left, pairs)).rejects.toMatchObject({
+          code: 'VALIDATION_FAILED',
+          details: {
+            errors: [
+              expect.objectContaining({ path: '/rolePairs/1/left', code: 'duplicate' }),
+              expect.objectContaining({ path: '/rolePairs/1/right', code: 'unknown' }),
+            ],
+          },
+        })
+      })
+
+      it('never says the same of a list that was cut', async () => {
+        expect((await compare(left, { ...left, complete: false })).same).toBe(false)
+      })
+    })
+  },
+)
+
+const servers = matrix()
+const [oldest, newest] = [servers[0], servers.at(-1)]
+describe.runIf(oldest !== undefined && newest !== undefined && oldest.major !== newest.major)(
+  'two databases on different versions of PostgreSQL',
+  () => {
+    it('leaves out what one of them does not know, and roles are matched by name', async () => {
+      if (oldest === undefined || newest === undefined) throw new Error('no servers')
+      const prefix = prefixed('cv')
+      const roles = Array.from({ length: 12 }, (_, n) => `${prefix}_${n}`)
+      const facts: AccessFacts[] = []
+      for (const server of [oldest, newest]) {
+        const db = await build(server, roles, (d) => world(31, 16, prefix, d).statements)
+        facts.push(await factsOf(server, db))
+      }
+      const [left, right] = facts
+      if (left === undefined || right === undefined) throw new Error('no facts')
+      const answer = await compare(left, right)
+      expect(answer.limits).toContain('versions_differ')
+      const mine = (role: { left: string }) => roles.includes(role.left)
+      expect(answer.roles.items.filter((r) => mine(r.role))).toEqual([])
+      expect(answer.rights.items.filter((r) => r.roles.items.some(mine))).toEqual([])
+      expect(answer.relations.items).toEqual([])
+      expect([answer.left.pgMajor, answer.right.pgMajor]).toEqual([oldest.major, newest.major])
+    })
+  },
+)

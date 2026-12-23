@@ -109,7 +109,7 @@ export function routeFiles(): RouteFile[] {
       chain.push(resolve(ROUTES, id))
       const segments = parts
         .filter((p) => !p.startsWith('_') && p !== 'index')
-        .map((p) => (p === '$' ? 'x' : p.startsWith('$') ? `s${p.length}` : p))
+        .map((p) => (p === '$' ? 'x' : p.startsWith('$') ? `s${p.length}` : p.replace(/_$/, '')))
       return { id, file: resolve(ROUTES, id), samplePath: `/${segments.join('/')}`, chain }
     })
 }

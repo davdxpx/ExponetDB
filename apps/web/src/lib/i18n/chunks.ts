@@ -19,6 +19,7 @@ export const CHUNK_NAMES = [
   'admin',
   'break-glass',
   'database-access',
+  'access-comparison',
 ] as const
 export type ChunkName = (typeof CHUNK_NAMES)[number]
 
@@ -84,6 +85,8 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
   'break-glass': ['breakGlass'],
   // Who may do what in a database: its own page only.
   'database-access': ['databaseAccess'],
+  // The same of two environments side by side: the page below it.
+  'access-comparison': ['accessComparison'],
 }
 
 type ChunkModule = { readonly messages: Readonly<Record<string, string>> }
@@ -98,6 +101,7 @@ export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule
   admin: () => import('./chunks/catalog-admin.ts'),
   'break-glass': () => import('./chunks/catalog-break-glass.ts'),
   'database-access': () => import('./chunks/catalog-database-access.ts'),
+  'access-comparison': () => import('./chunks/catalog-access-comparison.ts'),
 }
 
 /** The pages that work without a session: no shell, only the sign-in and enrollment words. */
@@ -145,7 +149,9 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   ) {
     chunks.add('break-glass')
   }
-  if (/^\/t\/[^/]+\/[^/]+\/[^/]+\/access$/.test(path)) chunks.add('database-access')
+  const access = /^\/t\/[^/]+\/[^/]+\/[^/]+\/access(\/compare)?$/.exec(path)
+  if (access !== null) chunks.add('database-access')
+  if (access?.[1] !== undefined) chunks.add('access-comparison')
   return [...chunks]
 }
 
@@ -153,6 +159,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
  * The path whose chunks a navigation needs, from the router's matched route ids rather than the
  * typed address (REV-WEB-CATALOG-SPLIT F-1): the deepest match's id with its pathless segments
  * (`_app`, `_session`) left out, such as `/_app/access/people/$identityId` → `/access/people/$identityId`.
+ * The `_` behind a segment (`access_/compare`: not rendered inside `access`) is not in the path.
  * A page not found (the `$` splat or no match) falls back to the address, lowercased.
  */
 export function catalogPathOf(routeIds: readonly string[], pathname: string): string {
@@ -163,5 +170,6 @@ export function catalogPathOf(routeIds: readonly string[], pathname: string): st
   const segments = deepest
     .split('/')
     .filter((segment) => segment !== '' && !segment.startsWith('_'))
+    .map((segment) => segment.replace(/_$/, ''))
   return `/${segments.join('/')}`
 }

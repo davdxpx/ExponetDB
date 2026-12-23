@@ -52,6 +52,7 @@ const head = (over: Record<string, unknown> = {}) => ({
 const role = (name: string, over: Record<string, unknown> = {}) => ({
   name,
   login: true,
+  usedByExponetdb: false,
   connect: true,
   standouts: [],
   canSwitchTo: names(),
@@ -280,6 +281,7 @@ describe('every role', () => {
       'Gets past row policies by another way',
       'Not known from here',
       'Look at one table',
+      'Compare with another environment',
       'All roles',
     ])
     expect(screen.getByText(/Anything in the schemas outside the managed ones/)).toHaveTextContent(
@@ -287,6 +289,17 @@ describe('every role', () => {
     )
     expect(w.callsTo('GET', ALL)).toHaveLength(1)
     expect(await axeViolations(document.body)).toEqual([])
+  })
+
+  it('puts the roles ExponetDB itself uses behind those of the person, and says what they are', async () => {
+    const own = role('watcher', { usedByExponetdb: true, standouts: [standout('superuser')] })
+    const theirs = role('importer', { standouts: [standout('bypass_rls')] })
+    mountOps(PAGE, world().on('GET', ALL, database([own, theirs])))
+    const items = [...(await list('standouts')).children].map((li) => li.textContent)
+    expect(items[0]).toContain('importer')
+    expect(items[0]).not.toContain('ExponetDB itself')
+    expect(items[1]).toContain('watcher')
+    expect(items[1]).toContain('ExponetDB itself logs in with it')
   })
 
   it('says so when no role stands out, and still names what is not known', async () => {

@@ -1,11 +1,12 @@
 import type {
   DatabaseAccess,
   DbAccessLimit,
+  DbAccessPastState,
   DbAccessRole,
   RelationAccess,
   RoleAccess,
 } from '@exponetdb/contracts'
-import { brand, type TargetRecord } from '@exponetdb/registry'
+import { brand, listCredentials, type TargetRecord } from '@exponetdb/registry'
 import { DiagnosticsError } from '../errors.ts'
 import { clip } from '../findings.ts'
 import { onObserver } from '../live.ts'
@@ -32,6 +33,8 @@ import { Work } from './work.ts'
  */
 export interface AccessRead {
   readonly facts: AccessFacts
+  /** The roles this installation holds an active credential for on the cluster. */
+  readonly own: ReadonlySet<string>
   readonly observedAt: string
 }
 
@@ -41,13 +44,15 @@ type Reaches = Pick<
 >
 
 /** The target an answer is about. */
-type AnswerFor = Pick<TargetRecord, 'targetId'>
+export type AnswerFor = Pick<TargetRecord, 'targetId'>
 
 export async function readDatabaseAccess(
   deps: SnapshotDeps,
   target: TargetRecord,
 ): Promise<AccessRead> {
   const scope = await projectScope(deps.store, target)
+  const credentials =
+    target.placement === null ? [] : await listCredentials(deps.store, target.placement.clusterId)
   const facts = await onObserver(deps, target, 'access', (session) =>
     session.readOnly((tx) =>
       readAccessFacts(
@@ -57,17 +62,21 @@ export async function readDatabaseAccess(
       ),
     ),
   )
-  return { facts, observedAt: new Date().toISOString() }
+  return {
+    facts,
+    own: new Set(credentials.filter((c) => c.state === 'active').map((c) => c.roleName)),
+    observedAt: new Date().toISOString(),
+  }
 }
 
-const byName = (a: { readonly name: string }, b: { readonly name: string }) =>
+export const byName = (a: { readonly name: string }, b: { readonly name: string }) =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0
 
 /** The roles an answer lists: a role PostgreSQL defines shows as the way it gives a member. */
-const listed = (facts: AccessFacts): RoleFact[] =>
+export const listed = (facts: AccessFacts): RoleFact[] =>
   [...facts.roles.values()].filter((r) => !r.predefined).sort(byName)
 
-const sortedRelations = (facts: AccessFacts): RelationFact[] =>
+export const sortedRelations = (facts: AccessFacts): RelationFact[] =>
   [...facts.relations.values()].sort((a, b) =>
     a.schema === b.schema ? byName(a, b) : a.schema < b.schema ? -1 : 1,
   )
@@ -82,7 +91,7 @@ export const LEADS_SHOWN = 20
 /** Pairs of a role and a kind of relation one calculation may hold: 200 roles that each see 20,000 of them. */
 const LOOKS_KEPT = 4_000_000
 
-function head(target: AnswerFor, { facts, observedAt }: AccessRead) {
+export function head(target: AnswerFor, { facts, observedAt }: AccessRead) {
   const limits: DbAccessLimit[] = [
     'policy_text_not_judged',
     'code_not_read',
@@ -111,7 +120,7 @@ const missing = (facts: AccessFacts): DiagnosticsError =>
 
 const refOf = (r: RelationFact) => ({ schema: r.schema, name: r.name, kind: r.kind })
 
-const nameList = (roles: readonly RoleFact[]) => ({
+export const nameList = (roles: readonly RoleFact[]) => ({
   total: roles.length,
   names: roles.slice(0, NAMES_SHOWN).map((r) => r.name),
 })
@@ -131,7 +140,7 @@ const classKey = (rel: RelationFact) =>
   ])
 
 /** Everything the whole answer for a role and a relation depends on. */
-const reachKey = (rel: RelationFact) =>
+export const reachKey = (rel: RelationFact) =>
   classKey(rel) +
   JSON.stringify(rel.policies.map((p) => [p.name, p.command, p.permissive, p.roles]))
 
@@ -145,6 +154,12 @@ const REACH = 8
 /** Looked at already. */
 const KNOWN = 16
 
+interface Past {
+  /** The bits of the role for each class it can use by name. */
+  readonly all: Uint8Array
+  readonly elsewhere: ReadonlySet<string>
+}
+
 type Users = Pick<RelationAccess['parents']['items'][number], 'readers' | 'writers'>
 
 /**
@@ -152,7 +167,7 @@ type Users = Pick<RelationAccess['parents']['items'][number], 'readers' | 'write
  * depends on are looked at once: most tables of a database, and nearly all
  * partitions, share owner and access list.
  */
-class Calculation {
+export class Calculation {
   readonly facts: AccessFacts
   readonly access: AccessResolver
   readonly ways: Ways
@@ -173,9 +188,11 @@ class Calculation {
   readonly #looks = new Map<string, readonly number[]>()
   readonly #users = new Map<number, Users>()
   readonly #ordinary: readonly RoleFact[]
+  readonly #own: ReadonlySet<string>
 
-  constructor(facts: AccessFacts, work: Work) {
+  constructor({ facts, own }: Omit<AccessRead, 'observedAt'>, work: Work) {
     this.facts = facts
+    this.#own = own
     this.work = work
     this.access = new AccessResolver(facts, this.work)
     this.ways = new Ways(this.access, this.work)
@@ -352,17 +369,13 @@ class Calculation {
     return all
   }
 
-  async role(role: RoleFact): Promise<DbAccessRole> {
+  /** What `role` can do for each class, and the tables it reads past their policies another way. */
+  async past(role: RoleFact): Promise<Past> {
     const { access, work } = this
     const all = await this.#inAll(role)
-    const count = { reads: 0, changes: 0, past: 0 }
     const elsewhere = new Set<string>()
     for (const [i, its] of this.#classes.entries()) {
-      const flag = all[i] ?? 0
-      if ((flag & WRITE) !== 0) count.changes += its.count
-      if ((flag & PAST) !== 0) count.past += its.count
-      if ((flag & READ) === 0) continue
-      count.reads += its.count
+      if (((all[i] ?? 0) & READ) === 0) continue
       if (work.due()) await work.pause()
       for (const oid of its.kin) elsewhere.add(oid)
     }
@@ -379,6 +392,27 @@ class Calculation {
       const at = this.#classOf.get(oid)
       if (at !== undefined && ((all[at] ?? 0) & PAST) !== 0) elsewhere.delete(oid)
     }
+    return { all, elsewhere }
+  }
+
+  /** What the policies of `rel`, a table with row security, are to the role of `past` when it reads. */
+  pastState({ all, elsewhere }: Past, rel: RelationFact): DbAccessPastState {
+    const flag = all[this.#classOf.get(rel.oid) ?? -1] ?? 0
+    if ((flag & PAST) !== 0) return 'directly'
+    if (elsewhere.has(rel.oid)) return 'elsewhere'
+    return (flag & READ) !== 0 ? 'held_by_policies' : 'not_read'
+  }
+
+  async role(role: RoleFact): Promise<DbAccessRole> {
+    const { access, work } = this
+    const { all, elsewhere } = await this.past(role)
+    const count = { reads: 0, changes: 0, past: 0 }
+    for (const [i, its] of this.#classes.entries()) {
+      const flag = all[i] ?? 0
+      if ((flag & WRITE) !== 0) count.changes += its.count
+      if ((flag & PAST) !== 0) count.past += its.count
+      if ((flag & READ) !== 0) count.reads += its.count
+    }
 
     const canGrantItself = access.canGrantItself(role)
     const canSetPasswordOf = access.canSetPasswordOf(role)
@@ -390,6 +424,7 @@ class Calculation {
     return {
       name: role.name,
       login: role.login,
+      usedByExponetdb: this.#own.has(role.name),
       connect: access.connects(role),
       standouts: access.standouts(role),
       canSwitchTo: nameList(access.switches(role)),
@@ -425,14 +460,14 @@ class Calculation {
     }
   }
 
-  /** The roles that may execute `fn`, switching included. */
-  async callers(fn: FunctionFact) {
+  /** The roles that may execute `fn`, switching included; superusers are left out. */
+  async callers(fn: FunctionFact): Promise<RoleFact[]> {
     const found: RoleFact[] = []
     for (const role of this.#ordinary) {
       if (this.work.due()) await this.work.pause()
       if (this.access.holdsByAnyRole(role, fn.acl, 'EXECUTE')) found.push(role)
     }
-    return nameList(found)
+    return found
   }
 
   /** Who may read and who may change `rel`, switching included. */
@@ -476,13 +511,13 @@ class Calculation {
   }
 }
 
-async function calculation(facts: AccessFacts, work: Work): Promise<Calculation> {
-  const c = new Calculation(facts, work)
+export async function calculation(read: AccessRead, work: Work): Promise<Calculation> {
+  const c = new Calculation(read, work)
   await c.prepare()
   return c
 }
 
-const furthest = (role: DbAccessRole): number =>
+export const furthest = (role: Pick<DbAccessRole, 'standouts'>): number =>
   Math.min(...role.standouts.map((s) => rank(s.kind)), Number.MAX_SAFE_INTEGER)
 
 export async function databaseAccessView(
@@ -490,7 +525,7 @@ export async function databaseAccessView(
   read: AccessRead,
   work = new Work(),
 ): Promise<DatabaseAccess> {
-  const c = await calculation(read.facts, work)
+  const c = await calculation(read, work)
   const relations = [...read.facts.relations.values()]
   const roles: DbAccessRole[] = []
   for (const role of listed(read.facts)) roles.push(await c.role(role))
@@ -502,7 +537,7 @@ export async function databaseAccessView(
   }
 }
 
-const byPlace = (
+export const byPlace = (
   a: { readonly schema: string; readonly name: string },
   b: { readonly schema: string; readonly name: string },
 ) => (a.schema === b.schema ? byName(a, b) : a.schema < b.schema ? -1 : 1)
@@ -516,7 +551,7 @@ export async function roleAccessView(
   const { facts } = read
   const role = [...facts.roles.values()].find((r) => r.name === name)
   if (role === undefined) throw missing(facts)
-  const c = await calculation(facts, work)
+  const c = await calculation(read, work)
   const { access } = c
 
   const everything = await c.everything(role)
@@ -568,7 +603,7 @@ export async function roleAccessView(
  * creating role the entry for every schema replaces PostgreSQL's own default
  * (the owner alone), and the entry of a schema is added to it.
  */
-async function newTables(c: Calculation, role: RoleFact): Promise<RoleAccess['newTables']> {
+export async function newTables(c: Calculation, role: RoleFact): Promise<RoleAccess['newTables']> {
   const { access, facts, work } = c
   if (role.superuser) return []
   const creators = new Map<string, (typeof facts.defaults)[number][]>()
@@ -612,7 +647,7 @@ export async function relationAccessView(
           (r) => r.schema === parsed.parts[0] && r.name === parsed.parts[1],
         )
   if (rel === undefined) throw missing(facts)
-  const c = await calculation(facts, work)
+  const c = await calculation(read, work)
   const { access, ways } = c
 
   const reaching: { role: RoleFact; distance: number }[] = []
@@ -667,7 +702,7 @@ export async function relationAccessView(
       arguments: clip(fn.args, 1024),
       owner: owner.name,
       trigger: fn.trigger,
-      callers: await c.callers(fn),
+      callers: nameList(await c.callers(fn)),
       everyRole: fn.acl.get(PUBLIC_OID)?.has('EXECUTE') === true,
     })
   }

@@ -2,6 +2,7 @@ import * as z from 'zod'
 import {
   ObservationSourceSchema,
   TargetIdSchema,
+  TargetPathSchema,
   TargetRefSchema,
   TimestampSchema,
   untrustedText,
@@ -195,6 +196,10 @@ export const DbAccessRoleSchema = z
   .object({
     name: ident('Role.'),
     login: z.boolean(),
+    usedByExponetdb: z.boolean().meta({
+      description:
+        'ExponetDB itself logs in with this role: it holds an active credential for it on this cluster. false says only that it does not; another installation may.',
+    }),
     connect: z.boolean().meta({
       description: 'The role holds CONNECT on this database, and the database allows connections.',
     }),
@@ -419,6 +424,278 @@ export const RelationAccessSchema = z
   })
   .meta({ id: 'RelationAccess' })
 
+/*
+ * Two databases side by side. Each is read like the answers above; roles,
+ * relations and functions belong together by name, because nothing else is the
+ * same in both. The text of a policy is compared, never shown nor judged.
+ */
+
+const ROLE_PAIRS_MAX = 50
+const side = z.union([TargetIdSchema, TargetPathSchema])
+
+export const DatabaseAccessComparisonRequestSchema = z
+  .strictObject({
+    left: z.strictObject({ target: side }),
+    right: z.strictObject({ target: side }),
+    rolePairs: z
+      .array(z.strictObject({ left: z.string().min(1).max(63), right: z.string().min(1).max(63) }))
+      .max(ROLE_PAIRS_MAX)
+      .optional()
+      .meta({
+        description:
+          'Roles that belong together although their names differ, for example app_staging and app_production. Each role stands in one pair at most; every other role belongs to the one of the same name.',
+      }),
+  })
+  .meta({ id: 'DatabaseAccessComparisonRequest' })
+
+const pair = z.object({ left: ident('Role on the left.'), right: ident('Role on the right.') })
+const onOneSide = z.object({ onlyLeft: roleNames, onlyRight: roleNames })
+const place = { schema: ident('Schema.'), name: ident('Name.') }
+const places = z.object({ total: count, items: z.array(z.object(place)) })
+
+export const DbAccessPastStateSchema = z
+  .enum(['directly', 'elsewhere', 'held_by_policies', 'not_read'])
+  .meta({
+    id: 'DbAccessPastState',
+    description:
+      'What the policies of a table are to a role that reads. directly: it reads the table and no policy holds it; elsewhere: a view, a copy, a parent table, a partition or a table that shares a child shows it rows that no policy of the table holds back; held_by_policies: it reads the table, and the policies decide; not_read: it does not read it.',
+  })
+
+/** What a role holds, without the names that differ from table to table. */
+export const DbAccessHeldSchema = z
+  .object({
+    schemaUsage: z.boolean(),
+    owner: z.boolean(),
+    privileges: z.array(RelationPrivilegeSchema),
+    columnPrivileges: DbAccessReachSchema.shape.columnPrivileges,
+    rows: z.object({
+      state: DbAccessRowsSchema.shape.state,
+      because: DbAccessRowsSchema.shape.because,
+      noRows: z
+        .array(z.enum(['SELECT', 'INSERT', 'UPDATE', 'DELETE']))
+        .meta({ description: 'Commands held for which no permissive policy applies.' }),
+    }),
+  })
+  .meta({ id: 'DbAccessHeld' })
+
+export const DbAccessSideSchema = z
+  .object({
+    usableByName: z.boolean(),
+    asItself: DbAccessHeldSchema.nullable().meta({ description: 'null: nothing as itself.' }),
+    bySwitching: z
+      .object({
+        total: count,
+        items: z.array(z.object({ role: ident('The role taken on.'), held: DbAccessHeldSchema })),
+      })
+      .meta({
+        description:
+          'What it may do in addition after SET ROLE; at most 20 roles, all of them are compared.',
+      }),
+  })
+  .meta({ id: 'DbAccessSide' })
+
+const attributes = z.object({
+  login: z.boolean(),
+  connect: z.boolean(),
+  standouts: z.array(DbAccessStandoutSchema),
+})
+
+const relationSide = z.object({
+  kind: DbAccessRelationKindSchema,
+  owner: ident('Owner.'),
+  schemaOwner: ident('The owner of the schema.'),
+  rowSecurity: z.boolean(),
+  forced: z.boolean(),
+  securityInvoker: z.boolean().meta({
+    description: 'A view that reads with the rights of the role that queries it.',
+  }),
+})
+
+const functionSide = z.object({
+  owner: ident('The role whose rights it runs with.'),
+  trigger: z.boolean(),
+  everyRole: z.boolean(),
+  callers: names,
+})
+
+const comparedSide = z.object({
+  targetId: TargetIdSchema,
+  database: ident('Database.'),
+  pgMajor: z.int().min(1),
+  schemasNotCovered: z.array(ident('Schema.')),
+  observedAt: TimestampSchema,
+})
+
+export const DB_ACCESS_ROLE_DIFFERENCES = [
+  'past_policies',
+  'standouts',
+  'login',
+  'connect',
+  'can_switch_to',
+  'can_grant_itself',
+  'can_set_password_of',
+  'new_tables',
+] as const
+
+export const DB_ACCESS_RELATION_DIFFERENCES = [
+  'row_security',
+  'forced',
+  'policies',
+  'security_invoker',
+  'owner',
+  'schema_owner',
+  'kind',
+] as const
+
+export const DB_ACCESS_COMPARISON_LIMITS = [
+  ...DB_ACCESS_LIMITS,
+  'matched_by_name',
+  'ways_not_compared',
+  'view_text_not_compared',
+  'versions_differ',
+] as const
+
+export const DatabaseAccessComparisonSchema = z
+  .object({
+    left: comparedSide,
+    right: comparedSide,
+    limits: z.array(z.enum(DB_ACCESS_COMPARISON_LIMITS)).meta({
+      description:
+        'The limits of the two answers (DbAccessLimit), and those of the comparison. matched_by_name: a role, table or function with another name on the other side shows as missing there; ways_not_compared: what a role may do is compared, not through which grant or membership it got there; view_text_not_compared: that a view of the same name has the same query is not checked, the schema comparison does that; versions_differ: the PostgreSQL versions differ, so MAINTAIN is left out where one side does not know it, and the text of a policy can differ only in how PostgreSQL writes it.',
+    }),
+    same: z.boolean().meta({
+      description:
+        'No difference in what was compared. The limits say what was not; false when a list was cut before it was compared.',
+    }),
+    compared: z.object({ roles: count, relations: count }).meta({
+      description: 'Roles and relations that both sides have.',
+    }),
+    rowSecurityOnOneSide: count.meta({
+      description:
+        'Tables of both sides with row level security on in one of them only: in the other, whoever may read the table reads every row.',
+    }),
+    pastPoliciesOnOneSide: count.meta({
+      description:
+        'Roles that read past the policies of a table on one side only, counted over tables with row level security on both sides.',
+    }),
+    rolesOnOneSide: z
+      .object({
+        left: z.object({ total: count, items: z.array(DbAccessRoleSchema) }),
+        right: z.object({ total: count, items: z.array(DbAccessRoleSchema) }),
+      })
+      .meta({
+        description:
+          'Roles without a counterpart, those that stand out first, at most 200 on each side.',
+      }),
+    relationsOnOneSide: z.object({ left: places, right: places }).meta({
+      description:
+        'Relations without a counterpart, at most 200 on each side; one in a schema that the other side does not cover is left out.',
+    }),
+    roles: z
+      .object({
+        total: count,
+        items: z.array(
+          z.object({
+            role: pair,
+            differs: z.array(z.enum(DB_ACCESS_ROLE_DIFFERENCES)),
+            left: attributes,
+            right: attributes,
+            pastPolicies: z
+              .object({
+                total: count,
+                items: z.array(
+                  z.object({
+                    ...place,
+                    left: DbAccessPastStateSchema,
+                    right: DbAccessPastStateSchema,
+                  }),
+                ),
+              })
+              .meta({
+                description:
+                  'Tables with row level security on both sides whose rows the role reads past the policies on one side only, at most 100.',
+              }),
+            canSwitchTo: onOneSide,
+            canGrantItself: onOneSide,
+            canSetPasswordOf: onOneSide,
+            newTables: z
+              .object({
+                onlyLeft: RoleAccessSchema.shape.newTables,
+                onlyRight: RoleAccessSchema.shape.newTables,
+              })
+              .meta({ description: 'At most 100 on each side.' }),
+          }),
+        ),
+      })
+      .meta({
+        description:
+          'Roles that differ, whatever they hold on single tables; those that read past policies on one side first, at most 200.',
+      }),
+    rights: z
+      .object({
+        total: count,
+        items: z.array(
+          z.object({
+            roles: z
+              .object({ total: count, items: z.array(pair) })
+              .meta({ description: 'Every role that differs like this, at most 100 of them.' }),
+            left: DbAccessSideSchema,
+            right: DbAccessSideSchema,
+            onlyPolicies: z.boolean().meta({
+              description:
+                'The rights are the same on both sides; only the names of the policies that apply to the role differ.',
+            }),
+            relations: places.meta({ description: 'At most 100.' }),
+          }),
+        ),
+      })
+      .meta({
+        description:
+          'What a role may do on relations that both sides have, one entry for each kind of difference with all roles and relations that show it, so that one grant to PUBLIC is one entry; at most 500. A role that is a superuser on both sides is left out.',
+      }),
+    relations: z
+      .object({
+        total: count,
+        items: z.array(
+          z.object({
+            ...place,
+            differs: z.array(z.enum(DB_ACCESS_RELATION_DIFFERENCES)),
+            left: relationSide,
+            right: relationSide,
+            policies: z.object({
+              onlyLeft: z.array(ident('Policy.')),
+              onlyRight: z.array(ident('Policy.')),
+              changed: z.array(
+                z.object({
+                  name: ident('Policy.'),
+                  differs: z.array(z.enum(['command', 'permissive', 'roles', 'text'])),
+                }),
+              ),
+            }),
+          }),
+        ),
+      })
+      .meta({ description: 'Relations whose own protection differs, at most 500.' }),
+    functions: z
+      .object({
+        total: count,
+        items: z.array(
+          z.object({
+            ...place,
+            arguments: untrustedText(1024, 'Argument types.'),
+            left: functionSide.nullable(),
+            right: functionSide.nullable(),
+          }),
+        ),
+      })
+      .meta({
+        description:
+          'SECURITY DEFINER functions that one side does not have (null), or that run with the rights of another role or may be run by others, at most 200.',
+      }),
+    source: ObservationSourceSchema,
+  })
+  .meta({ id: 'DatabaseAccessComparison' })
+
 export const RoleAccessParamsSchema = z.strictObject({
   target: TargetRefSchema,
   role: z.string().min(1).max(63),
@@ -438,3 +715,8 @@ export type DbAccessRole = z.infer<typeof DbAccessRoleSchema>
 export type DatabaseAccess = z.infer<typeof DatabaseAccessSchema>
 export type RoleAccess = z.infer<typeof RoleAccessSchema>
 export type RelationAccess = z.infer<typeof RelationAccessSchema>
+export type DbAccessHeld = z.infer<typeof DbAccessHeldSchema>
+export type DbAccessSide = z.infer<typeof DbAccessSideSchema>
+export type DbAccessPastState = z.infer<typeof DbAccessPastStateSchema>
+export type DatabaseAccessComparisonRequest = z.infer<typeof DatabaseAccessComparisonRequestSchema>
+export type DatabaseAccessComparison = z.infer<typeof DatabaseAccessComparisonSchema>

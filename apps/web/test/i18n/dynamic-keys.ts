@@ -7,6 +7,10 @@
 export const DYNAMIC_KEY_CALLS: Readonly<
   Record<string, { readonly calls: number; readonly reason: string }>
 > = {
+  'src/features/database-access/differences.tsx': {
+    calls: 1,
+    reason: 'an array of key literals in this module mapped to list items (what was found)',
+  },
   'src/features/credentials/credentials-page.tsx': {
     calls: 2,
     reason:

@@ -21,6 +21,7 @@ const names = (...list: string[]) => ({ total: list.length, names: list })
 const role = {
   name: 'web',
   login: true,
+  usedByExponetdb: false,
   connect: true,
   standouts: [
     { kind: 'bypass_rls', bySwitchingTo: 'service', through: [], tables: null },
@@ -76,6 +77,112 @@ const reaches = {
   usableByName: true,
   asItself: held,
   bySwitching: { total: 3, items: [{ role: 'service', reach: past }] },
+}
+
+const rights = (privileges: string[], state = 'policies', noRows: string[] = []) => ({
+  schemaUsage: true,
+  owner: false,
+  privileges,
+  columnPrivileges: [],
+  rows: { state, because: state === 'bypassed' ? 'bypass_rls' : null, noRows },
+})
+const web = { left: 'web_staging', right: 'web' }
+const oneSide = { ...head, limits: undefined, source: undefined, pgMajor: 17 }
+const relationSide = {
+  kind: 'table',
+  owner: 'app_owner',
+  schemaOwner: 'app_owner',
+  rowSecurity: true,
+  forced: true,
+  securityInvoker: false,
+}
+const comparison = {
+  left: oneSide,
+  right: { ...oneSide, targetId: ulid('tgt', 2), pgMajor: 18, schemasNotCovered: [] },
+  limits: ['schemas_not_covered', 'matched_by_name', 'versions_differ'],
+  same: false,
+  compared: { roles: 6, relations: 40 },
+  rowSecurityOnOneSide: 0,
+  pastPoliciesOnOneSide: 1,
+  rolesOnOneSide: { left: { total: 1, items: [role] }, right: { total: 0, items: [] } },
+  relationsOnOneSide: {
+    left: { total: 0, items: [] },
+    right: { total: 300, items: [{ schema: 'public', name: 'extra' }] },
+  },
+  roles: {
+    total: 1,
+    items: [
+      {
+        role: web,
+        differs: ['past_policies', 'standouts', 'connect', 'can_switch_to', 'new_tables'],
+        left: { login: true, connect: true, standouts: [] },
+        right: { login: true, connect: false, standouts: role.standouts.slice(0, 1) },
+        pastPolicies: {
+          total: 2,
+          items: [
+            { schema: 'public', name: 'notes', left: 'held_by_policies', right: 'elsewhere' },
+          ],
+        },
+        canSwitchTo: { onlyLeft: names(), onlyRight: names('service') },
+        canGrantItself: { onlyLeft: names(), onlyRight: names() },
+        canSetPasswordOf: { onlyLeft: names(), onlyRight: names() },
+        newTables: {
+          onlyLeft: [{ createdBy: 'app_owner', schema: null, privileges: ['SELECT'] }],
+          onlyRight: [],
+        },
+      },
+    ],
+  },
+  rights: {
+    total: 2,
+    items: [
+      {
+        roles: { total: 1, items: [web] },
+        left: {
+          usableByName: true,
+          asItself: rights(['SELECT'], 'policies', ['SELECT']),
+          bySwitching: { total: 0, items: [] },
+        },
+        right: {
+          usableByName: true,
+          asItself: null,
+          bySwitching: { total: 3, items: [{ role: 'service', held: rights(['SELECT'], 'off') }] },
+        },
+        onlyPolicies: false,
+        relations: { total: 120, items: [{ schema: 'public', name: 'notes' }] },
+      },
+    ],
+  },
+  relations: {
+    total: 1,
+    items: [
+      {
+        schema: 'public',
+        name: 'notes',
+        differs: ['row_security', 'policies'],
+        left: relationSide,
+        right: { ...relationSide, rowSecurity: false },
+        policies: {
+          onlyLeft: ['own_office'],
+          onlyRight: [],
+          changed: [{ name: 'own_rows', differs: ['roles', 'text'] }],
+        },
+      },
+    ],
+  },
+  functions: {
+    total: 1,
+    items: [
+      {
+        schema: 'public',
+        name: 'peek',
+        arguments: 'integer',
+        left: { owner: 'app_owner', trigger: false, everyRole: true, callers: names('web') },
+        right: null,
+      },
+    ],
+  },
+  source: 'live',
 }
 
 beforeAll(async () => {
@@ -191,6 +298,7 @@ beforeAll(async () => {
       },
     }),
   )
+  api.on('POST', '/access-comparisons', ok('createDatabaseAccessComparison', comparison))
   api.on('GET', `/targets/${target}/access/roles/nobody`, refusal(404, 'NOT_FOUND'))
 })
 
@@ -249,6 +357,55 @@ describe('schema access', () => {
     expect(out).toMatch(/public\.notes_1 +off +web/)
     expect(out).toMatch(/public\.peek\(\) +app_owner +every role/)
     expect(out).toContain('Not known from here:')
+  })
+
+  it('compares two databases and names both sides in every line', async () => {
+    const out = await run(
+      'compare',
+      target,
+      'shop/app/production',
+      '--role-pair',
+      'web_staging=web',
+    )
+    expect(api.requests.at(-1)?.body).toEqual({
+      left: { target },
+      right: { target: 'shop/app/production' },
+      rolePairs: [web],
+    })
+    for (const line of [
+      'On both sides: 6 roles, 40 tables and views',
+      '- web_staging / web',
+      'reads public.notes: left the policies decide, right past the policies by another way',
+      'and 1 more tables past the policies on one side',
+      'left:  nothing stands out',
+      'right: ignores every row policy, after SET ROLE service',
+      'may connect: left yes, right no',
+      'can take on only on the right: service',
+      'on new tables of app_owner in any other schema only on the left: SELECT',
+      '- web_staging / web on public.notes and 119 more',
+      'left:  SELECT; the policies decide, no row for SELECT',
+      'right: after SET ROLE service: SELECT; every row, row security is off',
+      'right: and after SET ROLE to 2 more roles',
+      'Showing 1 of 2 differences in rights.',
+      'row security: left on, right off',
+      'policies only on the left: own_office',
+      'policy own_rows: not the same roles, condition',
+      'left:  runs as app_owner, EXECUTE held by every role',
+      'right: not there',
+      '- roles on the left: web (stands out)',
+      '- tables and views on the right: public.extra and 299 more',
+      'anything in the schemas outside the managed ones: left legacy; right none',
+      'MAINTAIN, which only one of the two PostgreSQL versions knows',
+    ]) {
+      expect(out).toContain(line)
+    }
+    expect(out).not.toContain('No difference')
+  })
+
+  it('refuses a pair of roles it cannot read', async () => {
+    const r = await api.cli(['schema', 'access', 'compare', target, target, '--role-pair', 'web'])
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain('--role-pair takes <left role>=<right role>.')
   })
 
   it('fails on a role that does not exist', async () => {

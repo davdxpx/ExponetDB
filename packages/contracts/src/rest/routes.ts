@@ -146,6 +146,8 @@ import {
   NotificationSchema,
 } from './breakglass.ts'
 import {
+  DatabaseAccessComparisonRequestSchema,
+  DatabaseAccessComparisonSchema,
   DatabaseAccessSchema,
   RelationAccessParamsSchema,
   RelationAccessSchema,
@@ -1047,6 +1049,18 @@ export const ROUTES = [
     action: 'database_access.get',
     pathParams: RelationAccessParamsSchema,
     response: { status: 200, schema: RelationAccessSchema },
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE', 'NOT_FOUND'],
+  },
+  {
+    operationId: 'createDatabaseAccessComparison',
+    method: 'post',
+    path: '/access-comparisons',
+    summary:
+      'Compare who may do what in two databases (read-only, nothing is stored): roles, rights, row security and policies that differ. Needs diagnostics.read and schema.read on both.',
+    action: 'database_access.get',
+    pathParams: noParams,
+    body: DatabaseAccessComparisonRequestSchema,
+    response: { status: 200, schema: DatabaseAccessComparisonSchema },
     errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE', 'NOT_FOUND'],
   },
   {

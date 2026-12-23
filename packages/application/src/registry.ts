@@ -22,6 +22,8 @@ import type {
   CredentialHandOver,
   CredentialView,
   DatabaseAccess,
+  DatabaseAccessComparison,
+  DatabaseAccessComparisonRequest,
   DatabaseRegisterRequest,
   DatabaseView,
   DriftAcceptRequest,
@@ -73,6 +75,7 @@ import type {
 import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
 import {
   type AccessRead,
+  accessComparisonView,
   accessTurns,
   currentSchema,
   DocumentCorrupt,
@@ -1500,5 +1503,33 @@ export class RegistryUseCases {
     return this.#databaseAccess(caller, ref, (target, read) =>
       relationAccessView(target, read, qualifiedName),
     )
+  }
+
+  /** Both databases need both permissions, before either is read. */
+  async compareDatabaseAccess(
+    caller: CallerLike,
+    body: DatabaseAccessComparisonRequest,
+  ): Promise<DatabaseAccessComparison> {
+    const authorized = async (ref: string) => {
+      await this.#authorizedTarget('database_access.get', caller, ref)
+      return this.#authorizedTarget('schema.object.get', caller, ref)
+    }
+    const left = await authorized(body.left.target)
+    const right = await authorized(body.right.target)
+    if (left.targetId === right.targetId) {
+      throw new RegistryError('VALIDATION_FAILED', {
+        errors: [
+          { path: '/right/target', code: 'invalid', message: 'Both sides name the same target.' },
+        ],
+      })
+    }
+    const { observation } = this.#services()
+    return accessTurns.take([left.targetId, right.targetId], async () => {
+      const reads = [
+        await readDatabaseAccess(observation, left),
+        await readDatabaseAccess(observation, right),
+      ] as const
+      return accessComparisonView([left, right], reads, body.rolePairs ?? [])
+    })
   }
 }

@@ -1,6 +1,7 @@
 import { newId } from '@exponetdb/kernel'
 import type { TargetRow } from '@exponetdb/postgres'
 import { describe, expect, it } from 'vitest'
+import { accessComparisonView } from '../src/access/compare.ts'
 import {
   ACCESS_CAPS,
   type AccessFacts,
@@ -150,12 +151,13 @@ describe('a catalog made to blow the calculation up', () => {
     ['a ladder of views under many copies', ladder],
     ['thousands of parents of one child', parents],
   ])('ends and lets other work go on: %s', { timeout: 90_000 }, async (_, make) => {
-    const read = { facts: make(), observedAt: '2026-01-01T00:00:00.000Z' }
+    const read = { facts: make(), own: new Set<string>(), observedAt: '2026-01-01T00:00:00.000Z' }
     const before = process.memoryUsage().heapUsed
     for (const run of [
       () => databaseAccessView(TARGET, read, budget()),
       () => roleAccessView(TARGET, read, 'r0', budget()),
       () => relationAccessView(TARGET, read, 's.t0', budget()),
+      () => accessComparisonView([TARGET, TARGET], [read, read], [], budget()),
     ]) {
       const { outcome, longest } = await measured(run)
       expect(['answered', 'CATALOG_TOO_LARGE']).toContain(outcome)
@@ -203,6 +205,29 @@ describe('Turns', () => {
     expect(order).toEqual(['third', 'slow again'])
     // A failed one gave its place back like any other.
     expect(await turns.take('slow', async () => 'free')).toBe('free')
+  })
+
+  it('gives an answer about two targets both places at once, so two never block each other', async () => {
+    const turns = new Turns(limits)
+    const single = held()
+    const pair = held()
+    const first = turns.take('a', single.run)
+    const order: string[] = []
+    // One place is free, but it takes none until both are.
+    const two = turns.take(['b', 'a'], async () => {
+      order.push('b and a')
+      await pair.run()
+    })
+    expect(await turns.take('b', async () => 'free')).toBe('free')
+    single.end()
+    await first
+    const reverse = turns.take(['a', 'b'], async () => order.push('a and b'))
+    const waits = turns.take('c', async () => order.push('c'))
+    expect(order).toEqual(['b and a'])
+    pair.end()
+    await Promise.all([two, reverse, waits])
+    expect(order).toEqual(['b and a', 'a and b', 'c'])
+    expect(await turns.take(['a', 'a'], async () => 'once')).toBe('once')
   })
 
   it('refuses one that waited too long and never runs it', async () => {

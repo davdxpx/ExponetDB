@@ -88,6 +88,8 @@ export interface PolicyFact {
   readonly name: string
   readonly command: 'all' | 'select' | 'insert' | 'update' | 'delete'
   readonly permissive: boolean
+  /** A digest of its two expressions: two databases are compared by it, the text stays out. */
+  readonly textDigest: string
   readonly roles: readonly string[]
 }
 
@@ -191,7 +193,11 @@ const COLUMN_GRANTS = sql`SELECT a.attrelid::text AS rel, a.attname::text AS nam
  ORDER BY a.attrelid, a.attnum LIMIT $2`
 
 const POLICIES = sql`SELECT p.polrelid::text AS rel, p.polname::text AS name, p.polcmd::text AS cmd,
-       p.polpermissive AS permissive, pg_catalog.array_to_json(p.polroles::text[]) AS roles
+       p.polpermissive AS permissive,
+       pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.json_build_array(
+         pg_catalog.pg_get_expr(p.polqual, p.polrelid),
+         pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid))::text, 'UTF8')), 'hex') AS digest,
+       pg_catalog.array_to_json(p.polroles::text[]) AS roles
   FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid = p.polrelid
  WHERE c.relnamespace = ANY($1::oid[])
  ORDER BY p.polrelid, p.polname COLLATE "C" LIMIT $2`
@@ -337,6 +343,7 @@ export async function readAccessFacts(
       name: r.text('name'),
       command: COMMANDS[r.text('cmd')] ?? broken(),
       permissive: r.bool('permissive'),
+      textDigest: r.text('digest'),
       roles: strings(r.jsonArray('roles')),
     }),
   )

@@ -1,6 +1,6 @@
 import type { DatabaseAccess, DbAccessRole } from '@exponetdb/sdk/operations'
 import { Button, Input } from '@exponetdb/ui'
-import { useNavigate, useResolvedNow } from '@exponetdb/ui-patterns'
+import { useLinkComponent, useNavigate, useResolvedNow } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -50,6 +50,7 @@ export function AllRoles(): ReactNode {
           <Answer access={access} busy={query.isFetching} onRead={() => void query.refetch()} />
           <Limits answer={access} />
           <Lookup />
+          <CompareLink />
           <Roles roles={access.roles} />
         </div>
       )}
@@ -67,7 +68,10 @@ function Answer({
   readonly busy: boolean
   readonly onRead: () => void
 }): ReactNode {
-  const out = access.roles.filter((r) => r.standouts.length > 0)
+  // The person's own roles first: those of ExponetDB are there in every database it manages.
+  const out = access.roles
+    .filter((r) => r.standouts.length > 0)
+    .sort((a, b) => Number(a.usedByExponetdb) - Number(b.usedByExponetdb))
   const near = access.roles.filter(
     (r) => r.standouts.length === 0 && r.oneStepFromStandingOut.total > 0,
   )
@@ -204,6 +208,9 @@ function NamedRoles({
           >
             <div className="min-w-0">
               <RoleLink name={role.name} />
+              {role.usedByExponetdb ? (
+                <span className="block text-foreground-light">{t('dbAccess.standouts.own')}</span>
+              ) : null}
               {role.login ? null : (
                 <span className="block text-foreground-light">
                   {t('dbAccess.standouts.noLogin')}
@@ -220,6 +227,20 @@ function NamedRoles({
         onMore={() => setLimit((n) => n + NAMED * 5)}
       />
     </>
+  )
+}
+
+function CompareLink(): ReactNode {
+  const Link = useLinkComponent()
+  const href = useTargetHref()
+  return (
+    <Section title={t('dbAccess.compare.title')} description={t('dbAccess.compare.description')}>
+      <p className="text-sm">
+        <Link href={href('/access/compare')} className="text-primary underline focus-ring">
+          {t('dbAccess.compare.go')}
+        </Link>
+      </p>
+    </Section>
   )
 }
 

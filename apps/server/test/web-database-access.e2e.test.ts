@@ -42,6 +42,7 @@ const problems: string[] = []
 async function dropRoles(): Promise<void> {
   const names = ROLES.map((r) => `"${r}"`).join(', ')
   await runAsSuperuser(pg17, w.ids.stagingDatabase, [`DROP OWNED BY ${names} CASCADE`])
+  await runAsSuperuser(pg17, w.ids.productionDatabase, [`DROP OWNED BY ${names} CASCADE`])
   await runAsSuperuser(pg17, 'postgres', [`DROP ROLE ${names}`])
 }
 
@@ -150,6 +151,23 @@ beforeAll(async () => {
     `GRANT SELECT ON public.orders TO "${HOSTILE}"`,
   ])
 
+  // The same shop, with what people forget: a policy, a grant, and a view of another owner.
+  await runAsSuperuser(pg17, w.ids.productionDatabase, [
+    'CREATE TABLE public.orders (id bigint PRIMARY KEY, shop text, total numeric)',
+    'CREATE TABLE public.customers (id bigint PRIMARY KEY, shop text, email text)',
+    'CREATE TABLE public.refunds (id bigint PRIMARY KEY)',
+    'ALTER TABLE public.orders OWNER TO shop_owner',
+    'ALTER TABLE public.customers OWNER TO shop_owner',
+    'ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY',
+    'CREATE POLICY own_shop ON public.orders USING (true)',
+    'CREATE VIEW public.revenue WITH (security_invoker) AS SELECT shop, sum(total) AS total FROM public.orders GROUP BY shop',
+    'ALTER VIEW public.revenue OWNER TO shop_owner',
+    'GRANT SELECT, INSERT, UPDATE, DELETE ON public.orders, public.customers TO shop_app',
+    'GRANT SELECT ON public.revenue, public.orders TO shop_reports',
+    'GRANT SELECT, INSERT ON public.orders TO shop_importer',
+    `GRANT SELECT ON public.orders TO "${HOSTILE}"`,
+  ])
+
   browser = await chromium.launch({ headless: true })
   context = await browser.newContext({
     viewport: { width: 1280, height: 900 },
@@ -234,6 +252,46 @@ describe('the page "Database access" over a real database', () => {
       'public.revenue',
     )
     await look('one-table')
+    expect(problems).toEqual([])
+  })
+
+  it('compares two environments and says first what one of them does not protect', async () => {
+    await page.goto(`${base()}/access`)
+    await page
+      .locator('main')
+      .getByRole('link', { name: 'Compare the access of two environments' })
+      .click()
+    await page.waitForURL(`${base()}/access/compare`)
+    await page
+      .locator('[data-compare-picker]')
+      .getByRole('link', { name: /production/ })
+      .click()
+    await page
+      .getByRole('heading', { name: '1 table has row security in one environment only' })
+      .waitFor()
+    const entry = (list: string, name: string) =>
+      page
+        .locator(`[data-list="${list}"] > li`, {
+          has: page.locator('p').first().getByText(name, { exact: true }),
+        })
+        .first()
+    const text = async (list: string, name: string) =>
+      (await entry(list, name).innerText()).replace(/\s+/g, ' ')
+    expect(await text('roles', 'shop_reports')).toContain(
+      'Reads public.orders staging Past the policies by another way production The policies decide',
+    )
+    expect(await text('relations', 'public.customers')).toContain(
+      'Row security staging On production Off',
+    )
+    expect(await text('relations', 'public.orders')).toContain(
+      'Policy own_shop is not the same: condition',
+    )
+    expect(await page.locator('main').innerText()).not.toContain('current_user')
+    expect(await page.locator('[data-list="one-side"]').innerText()).toContain('public.refunds')
+    expect(await page.locator('[data-list="found"]').innerText()).toContain(
+      '1 role reads past row policies in one environment only',
+    )
+    await look('comparison')
     expect(problems).toEqual([])
   })
 

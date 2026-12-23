@@ -266,7 +266,7 @@ function WhichRows({ reach }: { readonly reach: DbAccessReach }): ReactNode {
   }
 }
 
-const LIMIT_KEYS: Readonly<Record<DbAccessLimit, MessageKey>> = {
+export const LIMIT_KEYS: Readonly<Record<DbAccessLimit, MessageKey>> = {
   policy_text_not_judged: 'dbAccess.limits.policy_text_not_judged',
   code_not_read: 'dbAccess.limits.code_not_read',
   connection_rules_not_read: 'dbAccess.limits.connection_rules_not_read',

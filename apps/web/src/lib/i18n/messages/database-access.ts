@@ -26,6 +26,7 @@ export const databaseAccessMessages = {
   'dbAccess.showMore': 'Show more',
   'dbAccess.standouts.oneStep':
     'Can make itself a member of a role that stands out, or set its password: {roles}',
+  'dbAccess.standouts.own': 'ExponetDB itself logs in with it',
   'dbAccess.standouts.noLogin': 'Does not log in itself',
   'dbAccess.changes.title': 'Changes data by ordinary rights',
   'dbAccess.changes.description':
@@ -67,6 +68,11 @@ export const databaseAccessMessages = {
   'dbAccess.roles.shown': 'Showing {shown} of {count} roles. Type a name to find another one.',
   'dbAccess.yes': 'Yes',
   'dbAccess.no': 'No',
+
+  'dbAccess.compare.title': 'Compare with another environment',
+  'dbAccess.compare.description':
+    'Whether the same roles may do the same in staging and production, for example.',
+  'dbAccess.compare.go': 'Compare the access of two environments',
 
   'dbAccess.lookup.title': 'Look at one table',
   'dbAccess.lookup.description': 'Who can read or change it, and by which way.',

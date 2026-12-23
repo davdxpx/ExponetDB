@@ -159,6 +159,7 @@ exit codes are in [`README.md`](./README.md).
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
 | [`session cancel`](#session-cancel) | remote | mutation | Cancel a session’s running query (inline, low): only while the same backend runs the same query. |
 | [`session terminate`](#session-terminate) | remote | plan | Plan terminating a session, bound to its pid and backend start; the condition is re-checked when it is terminated. |
+| [`schema access compare`](#schema-access-compare) | remote | read | Compare who may do what in two databases, e.g. staging and production. |
 | [`schema access`](#schema-access) | remote | read | Who may do what in a target’s database: every role, the ones that stand out first. |
 | [`schema access role`](#schema-access-role) | remote | read | What one role may do in a target’s database, by which way, and which rows. |
 | [`schema access table`](#schema-access-table) | remote | read | Who may do what with one table or view, and the other ways to the same rows. |
@@ -2891,6 +2892,22 @@ Runs: against the server; effect: plan; action: `connections.terminate.plan`; sc
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
 | `--no-wait` | With --apply: return once the server accepted the operation. |
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
+### schema access compare
+
+Compare who may do what in two databases, e.g. staging and production.
+
+```text
+exponetdb schema access compare <left> <right> [flags]
+```
+
+Runs: against the server; effect: read; action: `database_access.get`; scopes: `diagnostics.read`, `schema.read`; output: `DatabaseAccessComparison`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `left` (required) | A target id or path. |
+| `right` (required) | A target id or path. |
+| `--role-pair <left=right>` | Two roles that belong together although their names differ, e.g. app_staging=app_production (repeat for more). |
 
 ### schema access
 
