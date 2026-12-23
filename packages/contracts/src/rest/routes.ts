@@ -294,6 +294,7 @@ import {
   SqlClassificationRequestSchema,
   SqlClassificationSchema,
   STATEMENT_HISTORY_RANGES,
+  StatementAdviceSchema,
   StatementHistorySchema,
   TableStatsSchema,
   TargetHealthHistoryQuerySchema,
@@ -1048,6 +1049,21 @@ export const ROUTES = [
     }),
     response: { status: 200, schema: StatementHistorySchema },
     errors: ['TARGET_NOT_FOUND', 'NOT_FOUND'],
+  },
+  {
+    operationId: 'getStatementAdvice',
+    method: 'get',
+    path: '/targets/{target}/query-stats/{pgQueryId}/advice',
+    summary:
+      'Proposals for one statement, each with its evidence, its price and the way back, or the reason why there is none. Reads the catalog and statistics of its tables live; executes nothing of the statement and changes nothing.',
+    action: 'query_stats.list',
+    pathParams: z.strictObject({
+      target: TargetRefSchema,
+      pgQueryId: z.string().regex(/^-?[0-9]{1,20}$/),
+    }),
+    query: z.strictObject({ role: z.string().min(1).max(63).optional() }),
+    response: { status: 200, schema: StatementAdviceSchema },
+    errors: ['TARGET_NOT_FOUND', 'NOT_FOUND', 'TARGET_UNAVAILABLE'],
   },
   {
     operationId: 'getRawStatement',

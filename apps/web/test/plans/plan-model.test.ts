@@ -208,6 +208,28 @@ describe('the analysis of a migration plan', () => {
     ).toEqual(['rewrite', 'non_transactional'])
   })
 
+  it('reads the work on existing rows, and leaves it out for a plan made before', () => {
+    const item = {
+      statement: 2,
+      relation: 'public.orders',
+      work: 'index',
+      bytes: 10,
+      rows: null,
+      extraBytes: null,
+      blocks: 'writes',
+    }
+    const run = { appliedAt: '2026-12-22T10:00:00.000Z', durationMs: 12, bytes: null }
+    const now = migrationAnalysisOf(
+      { migrationId: MIGRATION },
+      { rowWork: { items: [item], more: 1 }, evidenceRun: run },
+    )
+    expect(now.rowWork).toEqual({ items: [item], more: 1 })
+    expect(now.evidenceRun).toEqual(run)
+    const before = migrationAnalysisOf({ migrationId: MIGRATION }, { rewriteRisk: [] })
+    expect(before).not.toHaveProperty('rowWork')
+    expect(before).not.toHaveProperty('evidenceRun')
+  })
+
   it('reads a rollback plan like an apply plan, with its strongest lock and unread sizes (MIG round 2)', () => {
     const rollback = {
       kind: 'migration.rollback',

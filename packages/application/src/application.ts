@@ -142,7 +142,6 @@ import {
   type PlanExplanation,
   type PlanSetImpact,
   type PlanView,
-  PlanViewSchema,
   type PolicySettingsView,
   type ProtectedResourceMetadata,
   type PublicJwk,
@@ -676,6 +675,19 @@ function json(value: unknown): JsonValue {
     throw new AuthError('INTERNAL')
   }
   return checked.value
+}
+
+/** Well below what the key's row takes (65,536 bytes of jsonb text, which writes more spaces). */
+const REMEMBERED_BYTES = 32_768
+
+/**
+ * What an idempotency key keeps of a plan. Only the id is read, the answer is built from the plan; a
+ * plan can be megabytes. A small one is kept whole all the same, because the build before this one
+ * answers a repeat with what is stored: after a rollback only repeats of large plans fail there.
+ */
+export function rememberedPlan(view: PlanView): JsonValue {
+  const whole = json(view)
+  return Buffer.byteLength(JSON.stringify(whole)) <= REMEMBERED_BYTES ? whole : { id: view.id }
 }
 
 export class Application {
@@ -3404,7 +3416,7 @@ export class Application {
           requestHash: idempotency.requestHash,
         })
         if (started.status === 'replay') {
-          return PlanViewSchema.parse(started.response)
+          return this.#planAgain(tx, started.response)
         }
       }
       const view = await planView(tx, await create(tx, actor))
@@ -3420,12 +3432,25 @@ export class Application {
           await completeIdempotent(tx, {
             principal: idempotencyPrincipal(caller),
             key: idempotency.key,
-            response: json(view),
+            response: rememberedPlan(view),
           })
         }
       }
       return view
     })
+  }
+
+  /**
+   * The answer to a repeated request for a plan: that plan as it is now, applied or withdrawn too.
+   * It names the operation that applied it, so a caller who lost both answers finds it.
+   */
+  async #planAgain(tx: Tx, response: JsonValue): Promise<PlanView> {
+    const id = isJsonObject(response) ? response['id'] : undefined
+    const plan = typeof id === 'string' && isId('pln', id) ? await readPlan(tx, id) : undefined
+    if (plan === undefined) throw new OperationError('PLAN_NOT_FOUND')
+    const view = await planView(tx, plan)
+    const operationId = (await operationsOfPlans(tx, [plan.planId])).get(plan.planId)
+    return operationId === undefined ? view : planRead(view, operationId)
   }
 
   /**
