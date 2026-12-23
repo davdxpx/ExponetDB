@@ -154,6 +154,19 @@ describe('problem documents', () => {
     }
   })
 
+  it('names the event triggers that hold an extension change back, and the way out', () => {
+    const details = { eventTriggers: ['ddl_log'] }
+    const problem = buildProblem('EVENT_TRIGGERS_ENABLED', { requestId, details })
+    expect(problem.ok).toBe(true)
+    if (problem.ok) {
+      expect(problem.value).toMatchObject({ status: 409, retryable: false, details })
+      expect(problem.value.remediation).toMatch(/DISABLE.*ENABLE/)
+    }
+    expect(
+      buildProblem('EVENT_TRIGGERS_ENABLED', { requestId, details: { eventTriggers: [] } }).ok,
+    ).toBe(false)
+  })
+
   it('names the access a pg_hba plan would cut off in HBA_WOULD_LOCK_OUT (TC-018)', () => {
     const access = {
       role: 'exponetdb_app',

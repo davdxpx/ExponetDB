@@ -154,6 +154,7 @@ const NAMED_DETAILS: readonly (readonly [key: string, joiner: string])[] = [
   ['reason', ', '],
   ['capability', ', '],
   ['extension', ', '],
+  ['eventTriggers', ', '],
   ['missing', ', '],
   ['unrecorded', ', '],
   ['checksumDiffers', ', '],

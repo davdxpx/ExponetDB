@@ -1111,7 +1111,7 @@ describe('capability operations through the Go agent and the helper', () => {
     // Extensions in a fresh database.
     const database = `e2e_${randomBytes(4).toString('hex')}`
     await psql(`CREATE DATABASE ${database}`)
-    await inspect('postgres.extensions.inspect@1', { database })
+    await inspect('postgres.extensions.inspect@2', { database })
     const versions = await psql(
       `SELECT default_version FROM pg_available_extensions WHERE name = 'pg_trgm'`,
       database,
