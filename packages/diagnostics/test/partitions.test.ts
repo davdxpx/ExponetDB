@@ -312,6 +312,15 @@ describe('new partitions', () => {
     expect(suspect([...known, plain('old')])).toEqual(['old'])
     // Gone, and another one is changed where it was.
     expect(suspect([parent(), partition('p2', { acl: 'x' })])).toEqual(['p2'])
+    // The same with something that only a column or an index of it shows.
+    const more = [
+      makeEntry('column', ['public', 'p2', 'note'], { type: 'text' }),
+      index('p2', 'b_idx', 'CREATE INDEX b_idx ON public.p2 USING a'),
+    ]
+    for (const entry of more) {
+      expect(suspect([parent(), partition('p2'), entry])).toEqual(['p2'])
+      expect(suspect([...byHand, entry])).toEqual([])
+    }
     // A table from before stays what it was; without a change by hand nothing is suspect.
     expect(suspect([...byHand, partition('p3')])).toEqual(['p3'])
     expect(suspect([...known, partition('p3')], { before: known })).toEqual([])

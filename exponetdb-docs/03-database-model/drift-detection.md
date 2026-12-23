@@ -445,7 +445,11 @@ refused as `drift_open`, and added its own objects to the findings.
     for every object changed by hand.
   - A migration can rename, move or copy a table that was changed by hand, and the names do not show
     it. So a partition that a migration made while any table of the database deviated is no pattern
-    for a new one, until a person accepts the schema; the partitions from before stay patterns.
+    for a new one, until a person accepts the schema. The partitions from before stay patterns,
+    unless a migration renamed or moved them or their parent, or changed them while it took a table
+    that deviated away. One exception is not seen: a migration that drops an expected partition and
+    builds it again under the same name and range as a copy (`LIKE`) of a table changed by hand
+    leaves a pattern with that change. The table it was copied from stays reported.
   - When a migration drops the last expected partition of a parent, there is no pattern left, and the
     ones the application made are deviations until a person accepts them.
   - Each of them leaves a gap in the chain of migrations above; after 20 such gaps the expected

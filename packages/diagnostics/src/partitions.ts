@@ -472,6 +472,25 @@ const placeOf = (entry: CanonicalEntry): string =>
     textOf((entry.attributes['parents'] ?? null) as JsonValue) ?? null,
   ])
 
+/** Everything that belongs to each table, by the table's name as text: columns, indexes and the rest. */
+function contentsOf(document: CanonicalDocument): ReadonlyMap<string, string> {
+  const tables = document.entries.filter((e) => e.class === 'table')
+  const statistics = statisticsOf(
+    document.entries,
+    tables.map((e) => relationOf(e) as RelationName),
+  )
+  const parts = new Map<string, string[]>()
+  for (const entry of document.entries) {
+    const relation = statistics.get(entryId(entry)) ?? relationOf(entry)
+    if (relation === undefined) continue
+    const text = `${entryId(entry)} ${entry.hash}`
+    const list = parts.get(idOf(relation))
+    if (list === undefined) parts.set(idOf(relation), [text])
+    else list.push(text)
+  }
+  return new Map([...parts].map(([id, texts]) => [id, texts.sort().join('\n')]))
+}
+
 /**
  * Tables that may hold a change made by hand although they are expected: a
  * migration can rename such a table, move it to another place or copy it, and
@@ -511,14 +530,15 @@ export function suspectTables(
   ])
   const handled = was.filter((e) => byHand.has(nameOf(e)))
   if (handled.length === 0) return suspects
-  const old = new Map(was.map((e) => [placeOf(e), e.hash]))
+  const old = new Set(was.map(placeOf))
   const now = tables(after)
   const places = new Set(now.map(placeOf))
   const left = handled.some((e) => !places.has(placeOf(e)))
-  const more = now.filter((e) => {
-    const hash = old.get(placeOf(e))
-    return hash === undefined || (left && hash !== e.hash)
-  })
+  const held = left ? contentsOf(before) : undefined
+  const holds = left ? contentsOf(after) : undefined
+  const more = now.filter(
+    (e) => !old.has(placeOf(e)) || held?.get(nameOf(e)) !== holds?.get(nameOf(e)),
+  )
   return new Set([...suspects, ...more.map(nameOf)])
 }
 

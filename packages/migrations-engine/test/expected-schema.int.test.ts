@@ -1470,4 +1470,22 @@ describe('partitions an application adds between migrations', () => {
     expect(r.partitions).toEqual([])
     expect(drifted(r)).toContain('public.log_6')
   })
+
+  it('follow no partition whose place a table changed by hand took', async () => {
+    const t = await w.registerTarget('exp-parts-place', 'nonprod')
+    await apply(t, 'log', { up: START })
+    await byHand(
+      t,
+      `CREATE TABLE public.log_fix (LIKE public.log); ALTER TABLE public.log_fix ALTER note SET DEFAULT 'x'; ALTER TABLE public.log_fix OWNER TO ${OWNER}`,
+    )
+    await apply(t, 'fix_1', {
+      declared: 'destructive',
+      up: 'CREATE TABLE public.fix_1 (id int);\nALTER TABLE public.log DETACH PARTITION public.log_2;\nALTER TABLE public.log_2 RENAME TO log_old;\nALTER TABLE public.log_fix RENAME TO log_2;\nALTER TABLE public.log ATTACH PARTITION public.log_2 FOR VALUES FROM (2) TO (3);\n',
+    })
+    await add(t, 6)
+    await byHand(t, "ALTER TABLE public.log_6 ALTER note SET DEFAULT 'x'")
+    const r = await check(t)
+    expect(r.partitions).toEqual([])
+    expect(drifted(r)).toContain('public.log_6')
+  })
 })
