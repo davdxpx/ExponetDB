@@ -151,7 +151,7 @@ import {
   type TokenResponse,
   type TotpSetup,
 } from '@exponetdb/contracts'
-import type { Queryable, Tx } from '@exponetdb/control-store'
+import type { Queryable, Row, Tx } from '@exponetdb/control-store'
 import {
   type ApiKeyId,
   type AuthFactorId,
@@ -161,6 +161,7 @@ import {
   isJsonObject,
   type JsonObject,
   type JsonValue,
+  newId,
   type OAuthClientId,
   type OperationId,
   type RequestId,
@@ -1265,8 +1266,8 @@ export class Application {
    * is `unavailable` for a caller without `diagnostics.read`. The
    * operations part is exactly what `GET /operations` would list for the
    * caller (the read rule of the plan kind at the plan's subject, memoized
-   * per kind and subject), counted: one query for the non-terminal
-   * operations, at most `FLEET_OPERATION_SCAN` of them (newest first);
+   * per kind and subject), counted: one query for the open operations and one
+   * for those that did not end well or do not move, each at most `FLEET_OPERATION_SCAN` of them (newest first);
    * when more exist the counts say `lowerBound` with `scan_limit`.
    * A failed read is an error, never a zero.
    */
@@ -1279,49 +1280,96 @@ export class Application {
   }
 
   async #fleetOperations(caller: Caller): Promise<Fleet['operations']> {
-    const states = ['running', 'needs_attention', 'awaiting_approval'] as const
-    const counts = { running: 0, needs_attention: 0, awaiting_approval: 0 }
+    const counts = {
+      running: 0,
+      needs_attention: 0,
+      awaiting_approval: 0,
+      needs_reconciliation: 0,
+      slow: 0,
+      failed_recently: 0,
+      verification_failed_recently: 0,
+    }
     let capped = false
     await this.#d.auth.store.transaction('application.fleet.operations', async (tx) => {
+      const decided = new Map<string, boolean>()
+      const count = async (rows: readonly Row[]): Promise<void> => {
+        capped ||= rows.length > FLEET_OPERATION_SCAN
+        for (const row of rows.slice(0, FLEET_OPERATION_SCAN)) {
+          const kind = row.text('kind')
+          const subject: SubjectRef =
+            row.textOrNull('plan_id') === null
+              ? INSTALLATION
+              : {
+                  kind: 'plan',
+                  subject: subjectOfSubject(
+                    (row.json('subject') ?? undefined) as JsonValue | undefined,
+                  ),
+                }
+          const memo = `${isActionId(kind) ? readPermissionOfKind(kind) : kind}|${JSON.stringify(subject)}`
+          let allowed = decided.get(memo)
+          if (allowed === undefined) {
+            allowed = await this.#mayRead(tx, caller, 'operation.list', kind, subject)
+            decided.set(memo, allowed)
+          }
+          const counter = row.text('counter')
+          if (allowed && Object.hasOwn(counts, counter)) counts[counter as keyof typeof counts]++
+        }
+      }
       // An escaped NUL (`\u0000`, valid JSON that jsonb refuses) is read as U+FFFD, so no stored body can fail the read.
-      const { rows } = await tx.query(
+      const open = await tx.query(
         'application.fleet.operations',
-        `SELECT o.operation_id, o.kind, o.state, o.plan_id,
+        `SELECT o.operation_id, o.kind, o.state AS counter, o.plan_id,
                 replace(b.body, '\\u0000', '\\ufffd')::jsonb -> 'subject' AS subject
            FROM operations.operations o
            LEFT JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
-          WHERE o.state = ANY($1::text[])
+          WHERE o.state IN ('running', 'needs_attention', 'awaiting_approval')
           ORDER BY o.operation_id DESC
-          LIMIT $2`,
-        [[...states], FLEET_OPERATION_SCAN + 1],
+          LIMIT $1`,
+        [FLEET_OPERATION_SCAN + 1],
       )
-      capped = rows.length > FLEET_OPERATION_SCAN
-      const decided = new Map<string, boolean>()
-      for (const row of rows.slice(0, FLEET_OPERATION_SCAN)) {
-        const kind = row.text('kind')
-        const subject: SubjectRef =
-          row.textOrNull('plan_id') === null
-            ? INSTALLATION
-            : {
-                kind: 'plan',
-                subject: subjectOfSubject(
-                  (row.json('subject') ?? undefined) as JsonValue | undefined,
-                ),
-              }
-        const memo = `${isActionId(kind) ? readPermissionOfKind(kind) : kind}|${JSON.stringify(subject)}`
-        let allowed = decided.get(memo)
-        if (allowed === undefined) {
-          allowed = await this.#mayRead(tx, caller, 'operation.list', kind, subject)
-          decided.set(memo, allowed)
-        }
-        const state = row.text('state')
-        if (
-          allowed &&
-          (state === 'running' || state === 'needs_attention' || state === 'awaiting_approval')
-        ) {
-          counts[state]++
-        }
-      }
+      await count(open.rows)
+      // What did not end well, or does not move. The regular backup list read is left out: one per
+      // cluster every five minutes would drown the rest, and its result shows as protection. The
+      // start of a state is its transition event: a worker renews its lease on the row while it
+      // verifies, and a takeover writes an event of another kind. An operation that a recovery
+      // closed ends the same way as one that failed; its event names the recovery. Ended ones are
+      // found through the primary key (ids carry the time an operation was made), open ones
+      // through the index of claimable operations.
+      const madeSince = newId(
+        'op',
+        this.#d.policy.clock.nowMs() - FLEET_MADE_MS,
+        (size) => new Uint8Array(size),
+      )
+      const loose = await tx.query(
+        'application.fleet.loose_operations',
+        `SELECT o.operation_id, o.kind, o.plan_id, o.counter,
+                replace(b.body, '\\u0000', '\\ufffd')::jsonb -> 'subject' AS subject
+           FROM (SELECT operation_id, kind, plan_id, actor_kind,
+                        CASE state WHEN 'needs_reconciliation' THEN state ELSE 'slow' END AS counter
+                   FROM operations.operations q
+                  WHERE state = 'needs_reconciliation'
+                     OR (state IN ('queued', 'verifying') AND NOT EXISTS (
+                          SELECT 1 FROM operations.operation_events e
+                           WHERE e.operation_id = q.operation_id AND e.to_state = q.state
+                             AND e.kind IN ('created', 'transition')
+                             AND e.at >= clock_timestamp() - $2 * interval '1 second'))
+                 UNION ALL
+                 SELECT operation_id, kind, plan_id, actor_kind, state || '_recently'
+                   FROM operations.operations q
+                  WHERE operation_id >= $4
+                    AND state IN ('failed', 'verification_failed')
+                    AND updated_at >= clock_timestamp() - $3 * interval '1 second'
+                    AND NOT EXISTS (
+                          SELECT 1 FROM operations.operation_events e
+                           WHERE e.operation_id = q.operation_id AND e.to_state = q.state
+                             AND e.detail ? 'supersededBy')) o
+           LEFT JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
+          WHERE NOT (o.actor_kind = 'system' AND o.kind = '${ROUTINE_KIND}')
+          ORDER BY o.operation_id DESC
+          LIMIT $1`,
+        [FLEET_OPERATION_SCAN + 1, FLEET_SLOW_SECONDS, FLEET_ENDED_SECONDS, madeSince],
+      )
+      await count(loose.rows)
     })
     return {
       available: true,
@@ -1937,6 +1985,8 @@ export class Application {
       readonly kind?: string | undefined
       readonly state?: string | undefined
       readonly actor?: 'self' | 'any' | undefined
+      /** `exclude`: without the backup list reads the system starts by itself every few minutes. */
+      readonly routine?: 'exclude' | undefined
       readonly planId?: string | undefined
       readonly client?: string | undefined
       readonly limit?: number | undefined
@@ -1968,6 +2018,7 @@ export class Application {
             AND ($5::text IS NULL OR o.operation_id < $5)
             AND ($7::text IS NULL OR o.plan_id = $7)
             AND ($8::text IS NULL OR o.client_id = $8)
+            AND (NOT $9::boolean OR NOT (o.actor_kind = 'system' AND o.kind = '${ROUTINE_KIND}'))
           ORDER BY o.operation_id DESC
           LIMIT $6`,
         [
@@ -1979,6 +2030,7 @@ export class Application {
           SCAN_LIMIT + 1,
           query.planId ?? null,
           query.client ?? null,
+          query.routine === 'exclude',
         ],
       )
       let scanned = 0
@@ -4399,6 +4451,14 @@ export class Application {
 
 /** How many non-terminal operations the fleet overview examines; more reads as a lower bound. */
 const FLEET_OPERATION_SCAN = 500
+/** A queued operation, or a check, that lasts longer than this is counted as slow. */
+const FLEET_SLOW_SECONDS = 30 * 60
+/** How long an operation that did not end well stays in the fleet's counts. */
+const FLEET_ENDED_SECONDS = 48 * 3600
+/** An operation made longer ago than this that only now ends badly is not counted. */
+const FLEET_MADE_MS = 30 * 24 * 3600 * 1000
+/** What the system starts by itself all the time (OD-73), and lists of changes may leave out. */
+const ROUTINE_KIND = 'backup.catalog.refresh' satisfies ActionId
 
 export function isGrantId(value: unknown): value is GrantId {
   return isId('grt', value)

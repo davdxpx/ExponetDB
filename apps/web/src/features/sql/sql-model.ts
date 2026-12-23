@@ -16,12 +16,19 @@ export type SqlMode = 'query' | 'draft'
 
 /**
  * Where the text of a tab came from. A tab opened from a link, the history, a
- * saved query or a template never runs on opening.
+ * saved query, a template or the rows of a table never runs on opening.
  */
-export type TabOrigin = 'new' | 'link' | 'history' | 'saved' | 'template'
+export type TabOrigin = 'new' | 'link' | 'history' | 'saved' | 'template' | 'rows'
 
 export const SQL_MODES: readonly SqlMode[] = ['query', 'draft']
-export const TAB_ORIGINS: readonly TabOrigin[] = ['new', 'link', 'history', 'saved', 'template']
+export const TAB_ORIGINS: readonly TabOrigin[] = [
+  'new',
+  'link',
+  'history',
+  'saved',
+  'template',
+  'rows',
+]
 
 export interface SavedRef {
   readonly id: string

@@ -385,6 +385,18 @@ behind the Web App's start page.
   part and the rest of the overview; a part is never shown as zero when the
   caller may not see it. One aggregate query. Findings of a decommissioned
   target stay open and count.
+- **Operations that did not end well or do not move.** **[DECIDED]**
+  `needs_reconciliation`; `slow` (in `queued`, or in `verifying`, for more than
+  30 minutes since it entered that state; a lease or a takeover does not start
+  the time again); `failed_recently` and `verification_failed_recently` (ended so
+  in the last 48 hours, without those a recovery plan or a force release closed,
+  which carry `supersededBy` in their last event; one made more than 30 days
+  before it ends is not counted). The backup list read the system starts every
+  five minutes is left out of these four, because it would drown the rest and
+  its result shows in the backups' protection; what else the system starts (the
+  suspension after an identity mismatch) counts. A second query of the newest
+  500, under the same read rule and the same `lowerBound`.
+  `GET /operations?routine=exclude` lists operations without those reads.
 - **Operations.** `running`, `needs_attention` and `awaiting_approval`: the
   operations `GET /operations` would list for the caller (the plan kind's read
   permission at the plan's subject, memoized per kind and subject). One query
