@@ -619,6 +619,8 @@ export type ConnectionFacts =
       readonly kind: 'slots'
       readonly used: number | null
       readonly usable: number | null
+      /** The numbers are the database's own connection limit, not the slots of the server. */
+      readonly ofDatabase: boolean
       readonly severity: Severity
     }
   | { readonly kind: 'not_flagged' }
@@ -629,8 +631,10 @@ export function connectionFacts(health: Health): ConnectionFacts {
   if (health.state === 'unknown') return { kind: 'unknown', because: health.unknownBecause }
   const high =
     worstCondition(health, 'connections_critical') ?? worstCondition(health, 'connections_high')
+  // The server's slots are not what is full then: their numbers would hide it.
+  const ofDatabase = high?.values?.['databaseLimit'] === true
   const capacity = health.capacity
-  if (capacity !== undefined) {
+  if (capacity !== undefined && !ofDatabase) {
     return {
       kind: 'capacity',
       used: capacity.clientBackends,
@@ -645,6 +649,7 @@ export function connectionFacts(health: Health): ConnectionFacts {
       kind: 'slots',
       used: numberValue(high, 'clientBackends') ?? high.count,
       usable: numberValue(high, 'usableSlots'),
+      ofDatabase,
       severity: high.severity,
     }
   }

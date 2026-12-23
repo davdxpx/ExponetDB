@@ -190,6 +190,7 @@ export const connectionsMessages = {
   'connections.card.slots.help': 'Client connections in use against the slots clients may use.',
   'connections.card.slots.capacity': '{used} of {usable} connection slots used',
   'connections.card.slots.value': '{used} of {usable} slots',
+  'connections.card.slots.database': 'At least {used} of {usable}, the limit of this database',
   'connections.card.slots.usedOnly': '{used} slots in use',
   'connections.card.slots.unusedUnknown': 'Slots in use not reported',
   'connections.card.slots.notFlagged': 'Not flagged',
