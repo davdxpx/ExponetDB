@@ -15,6 +15,7 @@ const backup = (
     id: 'bkp_01M60000000000000000000001',
     repositoryId: REPO,
     kind: 'full',
+    postgresMajor: 17,
     state: 'succeeded',
     finishedAt,
     divergence: 'none',

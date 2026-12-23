@@ -15,11 +15,11 @@ import { FILTER_VALUE_MAX, type FilterOp, isFilterOp, isNullOp, MAX_FILTERS } fr
  * - `ORDER BY` names only columns of the object;
  * - `LIMIT` and `OFFSET` are integers validated here and written as digits.
  *
- * A filter or a sort from a link that does not match the object is ignored
+ * A sort from a link, or a filter, that does not match the object is ignored
  * and reported, never repaired and never sent. The text for the SQL editor
  * ("Open in SQL editor") is the same statement with the filter values written
  * as escaped literals, because the editor sends no parameters; that text is
- * opened and never run.
+ * handed over in memory, never in an address, and is opened and never run.
  */
 
 /** The rows a page shows. The statement asks for one more, to know whether there are more. */
