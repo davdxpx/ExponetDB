@@ -3457,8 +3457,8 @@ export type RestorePreview = {
     readonly checkedAt: string | null
     readonly continuous: unknown
     readonly failing: unknown
+    readonly lastCopyAt: string | null
     readonly listedAt: string | null
-    readonly newestAt: string | null
   }
   readonly backup: {
     readonly finishedAt: string
@@ -3476,10 +3476,6 @@ export type RestorePreview = {
     readonly seconds: number
     readonly uncertaintySeconds: number | null
   }
-  readonly notArchived: ({
-    readonly seconds: number
-    readonly since: string
-  }) | null
   readonly notKnown: readonly string[]
   readonly otherDatabases: number
   readonly reaches: {

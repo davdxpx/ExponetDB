@@ -24663,6 +24663,20 @@
                   "null"
                 ]
               },
+              "lastCopyAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "When the last WAL copy the node reported was made; the repository can hold later WAL. Null when never measured."
+              },
               "listedAt": {
                 "anyOf": [
                   {
@@ -24675,24 +24689,10 @@
                     "type": "null"
                   }
                 ]
-              },
-              "newestAt": {
-                "anyOf": [
-                  {
-                    "description": "RFC 3339, UTC (Z).",
-                    "format": "date-time",
-                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "When the newest listed WAL file was copied to this repository."
               }
             },
             "required": [
-              "newestAt",
+              "lastCopyAt",
               "listedAt",
               "continuous",
               "failing",
@@ -24791,7 +24791,7 @@
           "missing": {
             "properties": {
               "seconds": {
-                "description": "From reaches.at to calculatedAt: with as_listed only what the last listing shows, with at_least the most. It grows for as long as the running database is written to.",
+                "description": "From reaches.at to calculatedAt: with last_known the time since that copy and no bound, with at_least the most. It grows for as long as the running database is written to.",
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
@@ -24816,34 +24816,6 @@
             ],
             "type": "object"
           },
-          "notArchived": {
-            "anyOf": [
-              {
-                "properties": {
-                  "seconds": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "since": {
-                    "description": "RFC 3339, UTC (Z).",
-                    "format": "date-time",
-                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "since",
-                  "seconds"
-                ],
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "As far as the last listing shows, this repository holds nothing written after this time. Null when unknown."
-          },
           "notKnown": {
             "items": {
               "type": "string",
@@ -24867,7 +24839,7 @@
             "type": "integer"
           },
           "reaches": {
-            "description": "The point the copy reaches. exact: the requested time (a recovery that cannot reach it fails and leaves no usable copy). as_listed: about where the archive ended at the last listing (when its newest WAL file was copied); data in that file can be older, and WAL archived since leads further, so it bounds nothing. at_least: the end of the backup, when nothing measured says how far the archive leads beyond it.",
+            "description": "The point the copy reaches. exact: the requested time (a recovery that cannot reach it fails and leaves no usable copy). last_known: the archive to its end, given as the time of the last WAL copy the node reported; its data can be older and the repository can hold later WAL, so it bounds nothing. at_least: the end of the backup, when nothing measured says how far the archive leads beyond it.",
             "properties": {
               "at": {
                 "description": "RFC 3339, UTC (Z).",
@@ -24879,7 +24851,7 @@
                 "type": "string",
                 "x-extensible-enum": [
                   "requested_time",
-                  "archive_end",
+                  "last_known_copy",
                   "backup_end"
                 ]
               },
@@ -24887,7 +24859,7 @@
                 "type": "string",
                 "x-extensible-enum": [
                   "exact",
-                  "as_listed",
+                  "last_known",
                   "at_least"
                 ]
               }
@@ -25096,7 +25068,7 @@
                 "type": "null"
               }
             ],
-            "description": "The points in time this repository can restore to, going by the last reading."
+            "description": "The points in time a plan accepts, going by the last reading. The end is a copy time: a recovery to a point near it can still fail."
           }
         },
         "required": [
@@ -25107,7 +25079,6 @@
           "reaches",
           "missing",
           "archive",
-          "notArchived",
           "window",
           "recorded",
           "otherDatabases",

@@ -762,22 +762,29 @@ describe('the plan review page', () => {
     const block = await screen.findByText('What would be missing')
     const section = block.closest('[data-plan-block="restore-preview"]') as HTMLElement
     expect(section).toHaveTextContent('Measured when this plan was made.')
-    expect(section).toHaveTextContent('1 h 30 min by the last listing, and growing')
+    expect(section).toHaveTextContent('1 h 30 min since the last known copy, and growing')
     expect(section).toHaveTextContent('Anything done without ExponetDB')
     cleanup()
-    for (const analysis of [
-      {},
-      { preview: null },
-      { preview: { reaches: {} } },
-      { preview: { ...restorePreview(), recorded: {} } },
-      { preview: { ...restorePreview(), window: undefined } },
-      { preview: { ...restorePreview(), missing: {} } },
-    ]) {
+    const { uncertaintySeconds: _, ...missing } = restorePreview()['missing'] as Record<
+      string,
+      unknown
+    >
+    for (const [analysis, unreadable] of [
+      [{}, false],
+      [{ preview: null }, true],
+      [{ preview: { reaches: {} } }, true],
+      [{ preview: { ...restorePreview(), recorded: {} } }, true],
+      [{ preview: { ...restorePreview(), window: undefined } }, true],
+      [{ preview: { ...restorePreview(), missing } }, true],
+    ] as const) {
       world.plans.set(PLAN, recovery(analysis))
       mountApp(`/changes/plans/${PLAN}`, world)
       await pageHeader()
       expect(await screen.findByText('Technical details: the stored change')).toBeInTheDocument()
-      expect(screen.queryByText('What would be missing')).toBeNull()
+      expect(screen.queryByText('The copy reaches')).toBeNull()
+      expect(screen.queryAllByText(/The preview stored in this plan cannot be read/)).toHaveLength(
+        unreadable ? 1 : 0,
+      )
       cleanup()
     }
   })

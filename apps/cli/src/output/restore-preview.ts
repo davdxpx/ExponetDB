@@ -11,12 +11,12 @@ import { clean } from './text.ts'
  */
 const REACHES: Readonly<Record<string, string>> = {
   exact: 'the time asked for; a recovery that cannot reach it fails',
-  as_listed:
-    'about where the archive ended when last listed: its newest data can be older, WAL archived since leads further',
+  last_known:
+    'the end of the archive. Its time is that of the last WAL copy the node reported: the data can be older, and the repository can hold later WAL',
   at_least: 'the end of the backup; how far the archive leads beyond it is not measured',
 }
 const SPAN: Readonly<Record<string, string>> = {
-  as_listed: 'by the last listing ',
+  last_known: 'since the last known copy ',
   at_least: 'at most ',
 }
 
@@ -55,7 +55,10 @@ export function restorePreviewBlocks(p: RestorePreview): Block[] {
             ? 'not measured'
             : `up to ${seconds(missing.uncertaintySeconds)}`,
         ],
-        ['Archive ends', p.notArchived === null ? 'not measured' : at(p.notArchived.since)],
+        [
+          'Last known WAL copy',
+          archive.lastCopyAt === null ? 'not measured' : at(archive.lastCopyAt),
+        ],
         ['Archive listed', at(archive.listedAt)],
         [
           'Archiving',

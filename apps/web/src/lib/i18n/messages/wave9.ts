@@ -310,22 +310,21 @@ export const wave9Messages = {
   'wave9.preview.planned': 'Measured when this plan was made. The span keeps growing.',
   'wave9.preview.reaches': 'The copy reaches',
   'wave9.preview.bound.exact': 'The time you chose. A recovery that cannot reach it fails.',
-  'wave9.preview.bound.asListed':
-    'About where the archive ended when last listed. Its newest data can be older, and WAL archived since leads further.',
+  'wave9.preview.bound.lastKnown':
+    'The end of the archive. The time is that of the last WAL copy the node reported: the data can be older, and the repository can hold later WAL.',
   'wave9.preview.bound.atLeast':
     'The end of the backup. How far the archive leads beyond it is not measured.',
   'wave9.preview.missing': 'Missing since then',
   'wave9.preview.missing.at': '{value}, and growing',
-  'wave9.preview.missing.asListed': '{value} by the last listing, and growing',
+  'wave9.preview.missing.lastKnown': '{value} since the last known copy, and growing',
   'wave9.preview.missing.atMost': 'At most {value}, and growing',
   'wave9.preview.calculated': 'Calculated',
   'wave9.preview.clock': 'The clocks differ by up to {value}.',
   'wave9.preview.clock.unknown': 'The clock difference is not measured.',
-  'wave9.preview.notArchived': 'Not in this repository yet',
-  'wave9.preview.notArchived.since': 'The last listing shows nothing from after',
-  'wave9.preview.notArchived.note':
+  'wave9.preview.lastCopy': 'Last known copy to this repository',
+  'wave9.preview.lastCopy.note':
     'If the running cluster is lost, this repository cannot bring back what it does not hold by then.',
-  'wave9.preview.notArchived.unknown': 'Unknown: the newest archived WAL has no measured time',
+  'wave9.preview.lastCopy.unknown': 'Unknown: the last archived WAL has no measured time',
   'wave9.preview.archiveRead': 'Archive listed',
   'wave9.preview.archiveFailing': 'Archiving was failing when the node last checked:',
   'wave9.preview.archiveUnknown': 'Whether archiving works is not known.',
@@ -368,6 +367,8 @@ export const wave9Messages = {
     'Whether WAL is missing after the backup: the node could not list it.',
   'wave9.preview.notKnown.otherLedgers':
     'The migrations of other databases of the cluster whose migration list was never read.',
+  'wave9.preview.unreadable':
+    'The preview stored in this plan cannot be read. Make a new plan to see it.',
   'wave9.preview.untouched':
     'The running database is not touched. The span is lost only if the copy is used in its place.',
   'wave9.discard': 'Discard',

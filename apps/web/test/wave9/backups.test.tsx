@@ -510,10 +510,10 @@ describe('backups of a target', () => {
     const dialog = await screen.findByRole('dialog')
     const shown = await within(dialog).findByRole('region', { name: 'What would be missing' })
     await waitFor(() =>
-      expect(shown).toHaveTextContent('1 h 30 min by the last listing, and growing'),
+      expect(shown).toHaveTextContent('1 h 30 min since the last known copy, and growing'),
     )
     for (const text of [
-      'Its newest data can be older, and WAL archived since leads further.',
+      'the data can be older, and the repository can hold later WAL.',
       'this repository cannot bring back what it does not hold by then',
       'the copy may hold some of it',
       'Whether archiving was behind.',

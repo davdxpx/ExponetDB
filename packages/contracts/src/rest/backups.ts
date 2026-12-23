@@ -663,18 +663,18 @@ export const RestorePreviewSchema = z
       .object({
         at: TimestampSchema,
         basis: z.string().meta({
-          'x-extensible-enum': ['requested_time', 'archive_end', 'backup_end'],
+          'x-extensible-enum': ['requested_time', 'last_known_copy', 'backup_end'],
         }),
-        bound: z.string().meta({ 'x-extensible-enum': ['exact', 'as_listed', 'at_least'] }),
+        bound: z.string().meta({ 'x-extensible-enum': ['exact', 'last_known', 'at_least'] }),
       })
       .meta({
         description:
-          'The point the copy reaches. exact: the requested time (a recovery that cannot reach it fails and leaves no usable copy). as_listed: about where the archive ended at the last listing (when its newest WAL file was copied); data in that file can be older, and WAL archived since leads further, so it bounds nothing. at_least: the end of the backup, when nothing measured says how far the archive leads beyond it.',
+          'The point the copy reaches. exact: the requested time (a recovery that cannot reach it fails and leaves no usable copy). last_known: the archive to its end, given as the time of the last WAL copy the node reported; its data can be older and the repository can hold later WAL, so it bounds nothing. at_least: the end of the backup, when nothing measured says how far the archive leads beyond it.',
       }),
     missing: z.object({
       seconds: z.int().min(0).meta({
         description:
-          'From reaches.at to calculatedAt: with as_listed only what the last listing shows, with at_least the most. It grows for as long as the running database is written to.',
+          'From reaches.at to calculatedAt: with last_known the time since that copy and no bound, with at_least the most. It grows for as long as the running database is written to.',
       }),
       uncertaintySeconds: z.int().min(0).nullable().meta({
         description:
@@ -682,8 +682,9 @@ export const RestorePreviewSchema = z
       }),
     }),
     archive: z.object({
-      newestAt: TimestampSchema.nullable().meta({
-        description: 'When the newest listed WAL file was copied to this repository.',
+      lastCopyAt: TimestampSchema.nullable().meta({
+        description:
+          'When the last WAL copy the node reported was made; the repository can hold later WAL. Null when never measured.',
       }),
       listedAt: TimestampSchema.nullable(),
       continuous: z.boolean().nullable().meta({
@@ -695,15 +696,9 @@ export const RestorePreviewSchema = z
       }),
       checkedAt: TimestampSchema.nullable(),
     }),
-    notArchived: z
-      .object({ since: TimestampSchema, seconds: z.int().min(0) })
-      .nullable()
-      .meta({
-        description:
-          'As far as the last listing shows, this repository holds nothing written after this time. Null when unknown.',
-      }),
     window: z.object({ from: TimestampSchema, to: TimestampSchema }).nullable().meta({
-      description: 'The points in time this repository can restore to, going by the last reading.',
+      description:
+        'The points in time a plan accepts, going by the last reading. The end is a copy time: a recovery to a point near it can still fail.',
     }),
     recorded: z
       .object({

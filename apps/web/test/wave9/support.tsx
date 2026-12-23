@@ -385,16 +385,15 @@ export function restorePreview(over: Record<string, unknown> = {}): Record<strin
       sizeBytes: 1_000_000,
       verification: 'passed',
     },
-    reaches: { at: at(90), basis: 'archive_end', bound: 'as_listed' },
+    reaches: { at: at(90), basis: 'last_known_copy', bound: 'last_known' },
     missing: { seconds: 5_400, uncertaintySeconds: 2 },
     archive: {
-      newestAt: at(90),
+      lastCopyAt: at(90),
       listedAt: at(5),
       continuous: true,
       failing: false,
       checkedAt: at(5),
     },
-    notArchived: { since: at(90), seconds: 5_400 },
     window: { from: at(600), to: at(90) },
     recorded: {
       since: at(600),

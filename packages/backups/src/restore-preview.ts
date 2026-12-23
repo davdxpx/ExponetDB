@@ -46,8 +46,9 @@ export function continuityOf(
 }
 
 /**
- * Where the replay of a source ends, from the last listing of the archive. The time of the newest
- * segment is when it was copied, so the data in it can be older; a requested time is exact, because
+ * Where the replay of a source ends. The archive's time is when the last copied segment the node
+ * reported was copied: its data can be older, and the repository can hold later segments (a listing
+ * works while PostgreSQL is down, its archiver's report does not). A requested time is exact, because
  * PostgreSQL ends a recovery that cannot reach it with an error.
  */
 export function reachOf(
@@ -63,7 +64,7 @@ export function reachOf(
   }
   return request.kind === 'pitr'
     ? { atMs: request.atMs, basis: 'requested_time', bound: 'exact' }
-    : { atMs: newestMs, basis: 'archive_end', bound: 'as_listed' }
+    : { atMs: newestMs, basis: 'last_known_copy', bound: 'last_known' }
 }
 
 /** The points in time a repository can restore to: its oldest verified, unbroken base to the archive's end. */
@@ -120,7 +121,6 @@ export async function previewRestore(
     throw conflict('point_in_time_outside_window')
   }
   const finishedMs = Date.parse(backup.view.finishedAt)
-  const heldMs = newestMs === undefined ? undefined : Math.max(newestMs, finishedMs)
   const recorded = await recordedAfter(
     q,
     target,
@@ -142,14 +142,12 @@ export async function previewRestore(
       uncertaintySeconds: facts.clockSkewSeconds,
     },
     archive: {
-      newestAt: newestMs === undefined ? null : iso(newestMs),
+      lastCopyAt: newestMs === undefined ? null : iso(newestMs),
       listedAt: archive?.observedAt.toISOString() ?? null,
       continuous,
       failing: facts.archive?.failing ?? null,
       checkedAt: facts.archive === null ? null : iso(facts.archive.observedAtMs),
     },
-    notArchived:
-      heldMs === undefined ? null : { since: iso(heldMs), seconds: secondsBetween(heldMs, nowMs) },
     window: windowOf(backups, coverage),
     recorded,
     otherDatabases: await otherDatabases(q, target),

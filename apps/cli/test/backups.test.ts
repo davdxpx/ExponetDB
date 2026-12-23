@@ -765,6 +765,7 @@ describe('restores and drills', () => {
       [...base, '--at', '2026-11-04T21:15:00'],
       [...base, '--at', 'yesterday'],
       [...base, '--at', '2026-02-30T10:00:00Z'],
+      [...base, '--at', '2026-11-04T24:00:00Z'],
       [...base, '--at', '04-11-2026'],
       [...base, '--at', T, '--backup', BKP],
       ['restore', 'plan', TGT, '--repository', BKR, '--node', NOD],
@@ -780,16 +781,15 @@ describe('restores and drills', () => {
       clusterId: CLS,
       repositoryId: BKR,
       backup: { id: BKP, finishedAt: T, sizeBytes: 1024, verification: 'passed' },
-      reaches: { at: '2026-11-04T21:15:00.000Z', basis: 'archive_end', bound: 'as_listed' },
+      reaches: { at: '2026-11-04T21:15:00.000Z', basis: 'last_known_copy', bound: 'last_known' },
       missing: { seconds: 5400, uncertaintySeconds: null },
       archive: {
-        newestAt: '2026-11-04T21:15:00.000Z',
+        lastCopyAt: '2026-11-04T21:15:00.000Z',
         listedAt: T,
         continuous: true,
         failing: true,
         checkedAt: T,
       },
-      notArchived: { since: '2026-11-04T21:15:00.000Z', seconds: 5400 },
       window: null,
       recorded: {
         since: T,
@@ -819,8 +819,8 @@ describe('restores and drills', () => {
     const [request] = sent('GET', `/targets/${TGT}/restore-preview`)
     expect(request?.query.get('at')).toBe(new Date(T).toISOString())
     for (const text of [
-      'its newest data can be older, WAL archived since leads further',
-      'by the last listing 1h 30m',
+      'the data can be older, and the repository can hold later WAL',
+      'since the last known copy 1h 30m',
       'FAILING when checked',
       '1 never read',
       'It may hold some of the changes listed here.',
@@ -841,7 +841,7 @@ describe('restores and drills', () => {
     )
     const shown = await cli(['plan', 'show', id('pln', 8)])
     expect(shown.stdout, shown.stderr).toContain(
-      'its newest data can be older, WAL archived since leads further',
+      'the data can be older, and the repository can hold later WAL',
     )
     for (const odd of [null, { reaches: {} }]) {
       on(

@@ -611,9 +611,13 @@ function WhatChanges({
           title={t('wave9.preview.title')}
           headingLevel={3}
           data-plan-block="restore-preview"
-          description={t('wave9.preview.planned')}
+          {...(preview === 'unreadable' ? {} : { description: t('wave9.preview.planned') })}
         >
-          <RestorePreviewView preview={preview} />
+          {preview === 'unreadable' ? (
+            <p className="m-0 text-sm text-foreground-light">{t('wave9.preview.unreadable')}</p>
+          ) : (
+            <RestorePreviewView preview={preview} />
+          )}
         </PlanBlock>
       )}
       {!isMigration ? (

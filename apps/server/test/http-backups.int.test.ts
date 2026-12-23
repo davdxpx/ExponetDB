@@ -1161,7 +1161,7 @@ describe('backups through REST, the worker and a simulated node', () => {
     expect(await plans(), 'a preview plans nothing').toBe(before)
 
     const end = await read('')
-    expect(end.body.reaches).toMatchObject({ basis: 'archive_end', bound: 'as_listed' })
+    expect(end.body.reaches).toMatchObject({ basis: 'last_known_copy', bound: 'last_known' })
     // The end of the archive is no certain point, so the list starts at the backup.
     expect(end.body.recorded.since).toBe(backup.finishedAt)
     const both = await read(`&at=${encodeURIComponent(at)}&backup=${backup.id}`)
@@ -1187,15 +1187,16 @@ describe('backups through REST, the worker and a simulated node', () => {
     })
 
     // WAL missing after the backup: no copy to describe at that time; the latest point stays open.
-    const gap = (unlisted: boolean) =>
+    const gap = (...marks: string[]) =>
       db.asSuperuser((c) =>
         c.query(
           `UPDATE backups.wal_coverage
-              SET gaps = jsonb_build_array(jsonb_build_object('to', max_segment) || $2::jsonb) WHERE repository_id = $1`,
-          [repositoryId, unlisted ? '{"unlisted": true}' : '{}'],
+              SET gaps = (SELECT jsonb_agg(jsonb_build_object('to', max_segment) || m::jsonb) FROM unnest($2::text[]) m)
+            WHERE repository_id = $1`,
+          [repositoryId, marks],
         ),
       )
-    await gap(false)
+    await gap('{}')
     const behind = await read(`&at=${encodeURIComponent(at)}`)
     expect([behind.status, behind.body?.details?.reason]).toEqual([
       409,
@@ -1217,7 +1218,10 @@ describe('backups through REST, the worker and a simulated node', () => {
       window: null,
       notKnown: expect.arrayContaining(['replay_past_gap']),
     })
-    await gap(true)
+    // A gap the node saw stays one when a later listing failed at the same end.
+    await gap('{}', '{"unlisted": true}')
+    expect((await read('')).body.archive.continuous).toBe(false)
+    await gap('{"unlisted": true}')
     const unlisted = await read('')
     expect(unlisted.body.archive.continuous).toBeNull()
     expect(unlisted.body.notKnown).toContain('archive_gaps')

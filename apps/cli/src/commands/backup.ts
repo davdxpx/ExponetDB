@@ -66,7 +66,9 @@ function sourceOf(
   if (at === undefined) return { latest: true }
   // Strict: Date.parse alone takes a time without a zone as this machine's, and 30 February as 2 March.
   const day =
-    /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.exec(at)?.[1]
+    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.exec(
+      at,
+    )?.[1]
   const midnight = new Date(`${day}T00:00:00Z`)
   const ms = Date.parse(at)
   if (

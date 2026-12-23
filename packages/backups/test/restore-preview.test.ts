@@ -42,7 +42,7 @@ const SECOND = backup('2026-10-25T02:00:00.000Z', '000000010000000000000050')
 const AT = Date.parse('2026-10-26T09:00:00Z')
 
 describe('the point a recovery reaches', () => {
-  it('is the requested time, or the end of the archive as last listed', () => {
+  it('is the requested time, or the last known copy to the archive', () => {
     expect(reachOf(SECOND, archive(), { kind: 'pitr', atMs: AT })).toEqual({
       atMs: AT,
       basis: 'requested_time',
@@ -50,8 +50,8 @@ describe('the point a recovery reaches', () => {
     })
     expect(reachOf(SECOND, archive(), { kind: 'latest' })).toEqual({
       atMs: Date.parse('2026-10-26T11:50:00Z'),
-      basis: 'archive_end',
-      bound: 'as_listed',
+      basis: 'last_known_copy',
+      bound: 'last_known',
     })
   })
 

@@ -16,7 +16,7 @@ import { Fact, Facts, Missing } from './parts.tsx'
  */
 const BOUND_KEYS: Readonly<Record<string, MessageKey>> = {
   exact: 'wave9.preview.bound.exact',
-  as_listed: 'wave9.preview.bound.asListed',
+  last_known: 'wave9.preview.bound.lastKnown',
   at_least: 'wave9.preview.bound.atLeast',
 }
 
@@ -37,14 +37,14 @@ const CHANGE_KEYS: Readonly<Record<string, MessageKey>> = {
   'postgres.extensions.apply': 'wave9.preview.change.extensions',
 }
 
-/** How sure the span is: the end of a backup bounds it, the last listing of the archive does not. */
+/** How sure the span is: the end of a backup bounds it, the last known copy to the archive does not. */
 const SPAN_KEYS = {
   exact: 'wave9.preview.missing.at',
-  as_listed: 'wave9.preview.missing.asListed',
+  last_known: 'wave9.preview.missing.lastKnown',
   at_least: 'wave9.preview.missing.atMost',
 } as const
 const spanKey = (bound: string) =>
-  bound === 'exact' || bound === 'at_least' ? SPAN_KEYS[bound] : SPAN_KEYS.as_listed
+  bound === 'exact' || bound === 'at_least' ? SPAN_KEYS[bound] : SPAN_KEYS.last_known
 
 const keyOf = (keys: Readonly<Record<string, MessageKey>>, code: string) =>
   Object.hasOwn(keys, code) ? keys[code] : undefined
@@ -66,7 +66,7 @@ export function RestorePreviewView({
   /** In a dialog: two columns at most. */
   readonly narrow?: boolean
 }): ReactNode {
-  const { reaches, missing, notArchived, recorded, archive } = preview
+  const { reaches, missing, recorded, archive } = preview
   const { migrations, changes, otherMigrations } = recorded
   const hidden = migrations.total - migrations.items.length + (changes.total - changes.items.length)
   return (
@@ -89,15 +89,14 @@ export function RestorePreviewView({
               : t('wave9.preview.clock', { value: formatSeconds(missing.uncertaintySeconds) })}
           </span>
         </Fact>
-        <Fact label={t('wave9.preview.notArchived')} data-fact="not-archived">
-          {notArchived === null ? (
-            <Missing>{t('wave9.preview.notArchived.unknown')}</Missing>
+        <Fact label={t('wave9.preview.lastCopy')} data-fact="last-copy">
+          {archive.lastCopyAt === null ? (
+            <Missing>{t('wave9.preview.lastCopy.unknown')}</Missing>
           ) : (
             <>
-              {t('wave9.preview.notArchived.since')}{' '}
-              <ObservedTime observedAt={notArchived.since} withDate />
+              <ObservedTime observedAt={archive.lastCopyAt} withDate />
               <span className="block text-xs text-foreground-light">
-                {t('wave9.preview.notArchived.note')}{' '}
+                {t('wave9.preview.lastCopy.note')}{' '}
                 {archive.listedAt === null ? null : (
                   <>
                     {t('wave9.preview.archiveRead')}{' '}
@@ -246,15 +245,16 @@ export function RecoveryPreview(props: {
 }
 
 /** The preview a recovery plan stores; `undefined` for other plans and plans made before it existed. */
-export function storedPreviewOf(kind: string, analysis: unknown): RestorePreview | undefined {
+export function storedPreviewOf(
+  kind: string,
+  analysis: unknown,
+): RestorePreview | 'unreadable' | undefined {
   if (kind !== 'restore.execute' || typeof analysis !== 'object' || analysis === null) {
     return undefined
   }
   const stored = (analysis as Readonly<Record<string, unknown>>)['preview']
-  if (typeof stored !== 'object' || stored === null) return undefined
-  return readable(stored as Readonly<Record<string, unknown>>)
-    ? (stored as unknown as RestorePreview)
-    : undefined
+  if (stored === undefined) return undefined
+  return readable(fieldsOf(stored)) ? (stored as RestorePreview) : 'unreadable'
 }
 
 type Fields = Readonly<Record<string, unknown>>
@@ -269,22 +269,26 @@ const listOf = (value: unknown, ...names: string[]) => {
   return Array.isArray(items) && items.every((item) => texts(item, ...names))
 }
 
-/** Every field the view reads, so an odd stored preview is left out instead of breaking the page. */
+/** Every field the view reads, so an odd stored preview is named instead of breaking the page. */
 function readable(p: Fields): boolean {
   const recorded = fieldsOf(p['recorded'])
-  const orNull = (name: string, valid: (value: unknown) => boolean) =>
-    p[name] === null || valid(p[name])
+  const archive = fieldsOf(p['archive'])
+  const orNull = (value: unknown, valid: (value: unknown) => boolean) =>
+    value === null || valid(value)
+  const text = (value: unknown) => typeof value === 'string'
   return (
     texts(p, 'calculatedAt') &&
     numbers(p, 'otherDatabases') &&
     texts(p['backup'], 'finishedAt', 'verification') &&
     texts(p['reaches'], 'at', 'bound') &&
     numbers(p['missing'], 'seconds') &&
-    typeof p['archive'] === 'object' &&
-    p['archive'] !== null &&
-    orNull('notArchived', (v) => texts(v, 'since')) &&
-    orNull('window', (v) => texts(v, 'from', 'to')) &&
-    orNull('duration', (v) => numbers(v, 'seconds')) &&
+    orNull(fieldsOf(p['missing'])['uncertaintySeconds'], (v) => typeof v === 'number') &&
+    orNull(archive['lastCopyAt'], text) &&
+    orNull(archive['listedAt'], text) &&
+    orNull(archive['failing'], (v) => typeof v === 'boolean') &&
+    orNull(fieldsOf(recorded['migrations'])['observedAt'], text) &&
+    orNull(p['window'], (v) => texts(v, 'from', 'to')) &&
+    orNull(p['duration'], (v) => numbers(v, 'seconds')) &&
     numbers(recorded['otherMigrations'], 'total', 'unread') &&
     numbers(recorded['migrations'], 'total') &&
     listOf(recorded['migrations'], 'migrationId', 'name', 'change', 'at') &&
