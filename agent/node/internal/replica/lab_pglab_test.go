@@ -194,8 +194,51 @@ func (n *node) connect(ctx context.Context) (*pgwire.Conn, error) {
 	return pgwire.Connect(ctx, pgwire.Options{SocketDirectory: n.dir, Port: n.port, User: "postgres", Database: "postgres"})
 }
 
+// answerWait is long for a slow machine, and ends well before a test does.
+const answerWait = 30 * time.Second
+
+// answers waits for a server that is still starting. Every question of a test goes
+// through here: the lab starts a server as a service manager does, without waiting.
+// What a server that is up refuses is an answer, and is not asked again.
+func (n *node) answers(ctx context.Context) (*pgwire.Conn, error) {
+	wait, cancel := context.WithTimeout(ctx, answerWait)
+	defer cancel()
+	const startingOrStopping = "57P03"
+	for {
+		c, err := n.connect(wait)
+		var said *pgwire.Error
+		if err == nil || errors.As(err, &said) && said.Code != startingOrStopping {
+			return c, err
+		}
+		if pause(wait) != nil {
+			return nil, fmt.Errorf("%s does not answer within %s: %w", n.name, answerWait, err)
+		}
+	}
+}
+
+// comesUp starts the server and waits until it answers.
+func (n *node) comesUp(ctx context.Context) error {
+	if err := n.Start(ctx); err != nil {
+		return err
+	}
+	c, err := n.answers(ctx)
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}
+
+func (n *node) state(ctx context.Context) (State, error) {
+	c, err := n.answers(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	defer c.Close()
+	return readState(ctx, c)
+}
+
 func (n *node) one(ctx context.Context, sql string) (string, error) {
-	c, err := n.connect(ctx)
+	c, err := n.answers(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -438,8 +481,8 @@ func newPair(t *testing.T, bin string, seed int64) *pair {
 	}
 	must(a.run(ctx, "initdb", "-D", a.dir+"/data", "-U", "postgres", "--auth=trust", "--no-sync", "-E", "UTF8", "--locale=C"))
 	must("", os.WriteFile(a.dir+"/data/postgresql.conf", []byte(a.conf), 0o644))
-	must("", a.Start(ctx))
-	c, err := a.member.ready(ctx)
+	must("", a.comesUp(ctx))
+	c, err := a.answers(ctx)
 	must("", err)
 	must("", c.Exec(ctx, `CREATE ROLE exponetdb_replica LOGIN REPLICATION`))
 	must("", c.Exec(ctx, `CREATE TABLE public.w (id text PRIMARY KEY, node text NOT NULL)`))
@@ -805,7 +848,7 @@ func (p *pair) ackedRows() []string {
 
 // missing counts the confirmed rows a server does not have.
 func missing(ctx context.Context, n *node, acked []string) (int, error) {
-	c, err := n.member.ready(ctx)
+	c, err := n.answers(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -822,12 +865,12 @@ func missing(ctx context.Context, n *node, acked []string) (int, error) {
 func (p *pair) check(primary, standby *node) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	c, err := primary.member.ready(ctx)
+	c, err := primary.answers(ctx)
 	if err != nil {
 		return err
 	}
 	_ = c.Close()
-	ps, err := primary.member.Inspect(ctx)
+	ps, err := primary.state(ctx)
 	if err != nil {
 		return err
 	}
@@ -1001,7 +1044,7 @@ func TestPglabFindsTwoPrimaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := b.member.Inspect(ctx)
+	s, err := b.state(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1032,7 +1075,7 @@ func TestPglabWaitsForTheLastWrite(t *testing.T) {
 	a.link.set(true, false)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	c, err := a.connect(ctx)
+	c, err := a.answers(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1119,7 +1162,7 @@ func holdEndsAPendingPromotion(t *testing.T, recorded bool) {
 		t.Fatalf("the record says %+v, %v", r, err)
 	}
 	time.Sleep(2 * time.Second)
-	after, err := b.member.Inspect(ctx)
+	after, err := b.state(ctx)
 	if err != nil || after.InRecovery != held.InRecovery {
 		t.Fatalf("held as %+v, later %+v (%v)", held, after, err)
 	}
@@ -1137,7 +1180,7 @@ func TestPglabFenceAcrossACrash(t *testing.T) {
 	a := p.nodes[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	c, err := a.connect(ctx)
+	c, err := a.answers(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1174,7 +1217,7 @@ func TestPglabFenceAcrossACrash(t *testing.T) {
 }
 
 func (n *node) exec(ctx context.Context, sql string) error {
-	c, err := n.connect(ctx)
+	c, err := n.answers(ctx)
 	if err != nil {
 		return err
 	}
@@ -1222,29 +1265,19 @@ func TestPglabRefusesConfiguration(t *testing.T) {
 	}
 	// Also when the server already runs with it.
 	auto(a, "hot_standby = off")
-	for _, f := range []func(context.Context) error{a.Stop, a.Start} {
+	for _, f := range []func(context.Context) error{a.Stop, a.comesUp} {
 		if err := f(ctx); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if c, err := a.member.ready(ctx); err != nil {
-		t.Fatal(err)
-	} else {
-		_ = c.Close()
 	}
 	if _, err := a.member.Fence(ctx, 19); !errors.Is(err, ErrConfiguration) {
 		t.Fatalf("hot_standby is off: the fence said %v", err)
 	}
 	auto(a, "")
-	for _, f := range []func(context.Context) error{a.Stop, a.Start} {
+	for _, f := range []func(context.Context) error{a.Stop, a.comesUp} {
 		if err := f(ctx); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if c, err := a.member.ready(ctx); err != nil {
-		t.Fatal(err)
-	} else {
-		_ = c.Close()
 	}
 	end, err := a.member.Fence(ctx, 20)
 	if err != nil {
@@ -1321,7 +1354,7 @@ func TestPglabKeepsTheWALOfTheOldPrimary(t *testing.T) {
 		if err := a.Start(ctx); err != nil {
 			t.Fatal(err)
 		}
-		st, err := b.member.Inspect(ctx)
+		st, err := b.state(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1408,7 +1441,7 @@ func TestPglabSlots(t *testing.T) {
 	// The standby gets the end and streams, then the link stalls: the sender on
 	// the fenced server keeps its slot.
 	for {
-		s, err := b.member.Inspect(ctx)
+		s, err := b.state(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

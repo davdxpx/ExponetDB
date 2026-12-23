@@ -121,7 +121,7 @@ func newMajorLab(t *testing.T, from, to string, seed int64) *majorLab {
 			if out, err := n.run(ctx, "pg_checksums", "--enable", "--no-sync", "-D", n.dir+"/data"); err != nil {
 				t.Fatalf("%v: %s", err, out)
 			}
-			if err := n.start(ctx); err != nil {
+			if err := n.comesUp(ctx); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -586,7 +586,7 @@ func (l *majorLab) only(primary *node) error {
 				return err
 			}
 			wait, cancel := context.WithTimeout(ctx, 15*time.Second)
-			c, err := n.member.ready(wait)
+			c, err := n.answers(wait)
 			cancel()
 			if err != nil && n == l.second && l.secondBroken() {
 				continue // it accepts nothing, and is built again when it is needed
@@ -615,7 +615,7 @@ func (l *majorLab) only(primary *node) error {
 
 func (l *majorLab) has(ctx context.Context, n *node) error {
 	want := l.ackedRows()
-	c, err := n.connect(ctx)
+	c, err := n.answers(ctx)
 	if err != nil {
 		return err
 	}
@@ -720,7 +720,7 @@ func majorCutShort(t *testing.T, part, parts int) {
 			if err := l.fresh.Start(ctx); err != nil {
 				t.Fatalf("%s: %v", ended, err)
 			}
-			c, err := l.fresh.member.ready(ctx)
+			c, err := l.fresh.answers(ctx)
 			if err != nil {
 				t.Fatalf("%s: %v", ended, err)
 			}
@@ -784,7 +784,7 @@ func TestPglabMajorObstacles(t *testing.T) {
 	if err := l.old.crash(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.old.member.ready(ctx); err != nil {
+	if err := l.old.comesUp(ctx); err != nil {
 		t.Fatal(err)
 	}
 	space := l.old.dir + "/space"
