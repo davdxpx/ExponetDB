@@ -42,6 +42,8 @@ export const errorCodeMessages = {
     'The activation exceeds a break-glass limit of the policy.',
   'errorCode.BREAK_GLASS_NOTIFICATION_DEGRADED':
     'No external notification channel is enabled, so only the in-product notification would tell the owners.',
+  'errorCode.BREAK_GLASS_RELEASE_NOT_INDEPENDENT':
+    'A waiting grant is released only by another owner, and only if they and the person who asked have both been active owners, without a change, since 24 hours before it was activated.',
   'errorCode.BREAK_GLASS_REQUIRED': 'Only a break-glass grant can override the listed rules.',
   'errorCode.BREAK_GLASS_REVIEW_NOT_INDEPENDENT':
     'This grant must be reviewed by another owner or admin than the person who activated it.',

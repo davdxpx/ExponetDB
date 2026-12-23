@@ -420,6 +420,7 @@ export const ERROR_GUIDANCE = {
   BREAK_GLASS_REVIEW_OVERDUE: { resolution: HUMAN },
   BREAK_GLASS_NOTIFICATION_DEGRADED: { resolution: HUMAN },
   BREAK_GLASS_REVIEW_NOT_INDEPENDENT: { resolution: HUMAN },
+  BREAK_GLASS_RELEASE_NOT_INDEPENDENT: { resolution: HUMAN },
   BREAK_GLASS_RULE_NOT_APPLICABLE: { resolution: 'fix_input' },
   OPERATION_NOT_FOUND: { resolution: 'fix_input' },
   OPERATION_CONFLICT: {

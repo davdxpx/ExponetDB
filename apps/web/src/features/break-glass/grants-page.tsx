@@ -40,8 +40,10 @@ import {
   reviewStateText,
   riskLabel,
   usesOf,
+  waitsUntil,
 } from './model.ts'
 import { Person } from './person.tsx'
+import { ReleaseGrantButton } from './release.tsx'
 import { RevokeGrantButton } from './revoke.tsx'
 import type { BreakGlassSearch } from './search.ts'
 
@@ -378,6 +380,7 @@ function RevokeAll(): ReactNode {
 export function grantFacts(grant: GrantRecord, viewer?: string): KeyValueItem[] {
   const activation = grant.activation ?? null
   const revocation = grant.revocation ?? null
+  const window = grant.objectionWindow ?? null
   return [
     {
       id: 'grant',
@@ -401,6 +404,27 @@ export function grantFacts(grant: GrantRecord, viewer?: string): KeyValueItem[] 
         </span>
       ),
     },
+    ...(window === null
+      ? []
+      : [
+          {
+            id: 'objection-window',
+            label: t('breakGlass.window'),
+            value: (
+              <span className="inline-flex flex-wrap items-baseline gap-x-2">
+                {window.release !== null
+                  ? t('breakGlass.window.released')
+                  : window.waiting
+                    ? t('breakGlass.window.waiting')
+                    : t('breakGlass.window.until')}
+                {window.release === null ? null : (
+                  <Person person={window.release.releasedBy} viewer={viewer} />
+                )}
+                <TimestampInfo timestamp={window.release?.releasedAt ?? window.opensAt} />
+              </span>
+            ),
+          },
+        ]),
     { id: 'uses', label: t('settings.breakGlass.usesLabel'), value: usesOf(grant) },
     {
       id: 'rules',
@@ -489,6 +513,52 @@ export function grantFacts(grant: GrantRecord, viewer?: string): KeyValueItem[] 
   ]
 }
 
+/** The grant's state; an active grant in its objection window says that it waits. */
+export function GrantStateBadge({ grant }: { readonly grant: GrantRecord }): ReactNode {
+  const waiting = waitsUntil(grant) !== undefined
+  return (
+    <Badge
+      variant={grant.state === 'active' ? 'warning' : 'default'}
+      data-state={grant.state}
+      data-waiting={waiting || undefined}
+    >
+      {waiting ? t('breakGlass.window.badge') : grantStateLabel(grant.state)}
+    </Badge>
+  )
+}
+
+/**
+ * What the viewer can do with a grant that has not ended: revoke it, and while someone else's
+ * grant waits for its objection window, object to it (the same revocation) or, as an owner,
+ * release it. The server decides who may release.
+ */
+export function GrantActions({
+  grant,
+  own,
+}: {
+  readonly grant: GrantRecord
+  /** Revoke through the person's own route (someone who holds no `policy.manage`). */
+  readonly own: boolean
+}): ReactNode {
+  const me = useMe()
+  if (grant.state !== 'active') return null
+  const others = grant.activatedBy.identityId !== me.identity.id
+  const waiting = others && waitsUntil(grant) !== undefined
+  return (
+    <>
+      {waiting && holds(me, 'breakglass.activate') ? (
+        <ReleaseGrantButton grantId={grant.grantId} target={grant.target.path} />
+      ) : null}
+      <RevokeGrantButton
+        grantId={grant.grantId}
+        target={grant.target.path}
+        own={own}
+        objection={waiting}
+      />
+    </>
+  )
+}
+
 function GrantCard({
   grant,
   own,
@@ -513,12 +583,7 @@ function GrantCard({
           <TierChip tier={grant.target.tier} />
         </h3>
         <div className="flex flex-wrap items-center gap-2">
-          <Badge
-            variant={grant.state === 'active' ? 'warning' : 'default'}
-            data-state={grant.state}
-          >
-            {grantStateLabel(grant.state)}
-          </Badge>
+          <GrantStateBadge grant={grant} />
           <Badge variant={grant.review !== null ? 'success' : overdue ? 'destructive' : 'warning'}>
             {grant.review !== null
               ? t('settings.breakGlass.review.badgeDone')
@@ -538,9 +603,7 @@ function GrantCard({
             {t('breakGlass.list.details')}
           </Link>
         )}
-        {grant.state === 'active' ? (
-          <RevokeGrantButton grantId={grant.grantId} target={grant.target.path} own={own} />
-        ) : null}
+        <GrantActions grant={grant} own={own} />
       </div>
     </li>
   )
