@@ -104,7 +104,11 @@ times themselves.
   counts only when its approver holds `plans.approve` at a scope covering
   the plan's **recorded** subject chain; the approval queue lists only the
   plans the caller may decide on. A binding at any scope opens the queue: who
-  approves for one project sees what waits there and nothing of another.
+  approves for one project sees what waits there and nothing of another. A plan
+  for an execution role names an environment and no project of its own, so a
+  binding on one project does not cover it: it is neither listed there nor
+  decided from there, and needs a binding on the environment, the product or
+  the installation.
 
 ### 1.2 Delegated principals (Wave 3B)
 
