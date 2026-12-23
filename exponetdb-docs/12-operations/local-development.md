@@ -90,8 +90,16 @@ bun run test:integration                         # every *.int.test.ts against t
 
 | Container | Image (pinned by digest, as in CI) | Variables |
 |---|---|---|
-| `exdb-control` | `postgres:17.11` on `127.0.0.1:55432` | `EXDB_TEST_PG_URL`: a superuser URL of the disposable server; the suites create the five Control Store roles with the production bootstrap SQL and one fresh database per suite; migrations of parallel suites take turns under an advisory lock, because the roles' connection limits are cluster-wide (production values) |
-| `exdb-s3` | `versity/versitygw:v1.8.0` on `127.0.0.1:57070` (S3-compatible, Apache-2.0) | `EXDB_TEST_S3_ENDPOINT`, `EXDB_TEST_S3_ACCESS_KEY`, `EXDB_TEST_S3_SECRET_KEY`: the audit checkpoint export contract |
+| `exdb-control` | `postgres:17.11` on `127.0.0.1:15432` | `EXDB_TEST_PG_URL`: a superuser URL of the disposable server; the suites create the five Control Store roles with the production bootstrap SQL and one fresh database per suite; migrations of parallel suites take turns under an advisory lock, because the roles' connection limits are cluster-wide (production values) |
+| `exdb-s3` | `versity/versitygw:v1.8.0` on `127.0.0.1:17070` (S3-compatible, Apache-2.0) | `EXDB_TEST_S3_ENDPOINT`, `EXDB_TEST_S3_ACCESS_KEY`, `EXDB_TEST_S3_SECRET_KEY`: the audit checkpoint export contract |
+
+The ports lie below 32768 because Linux lends the ports above it to outgoing
+connections, which can hold one of ours at the wrong moment. Containers made
+before 2026-12-23 listen on 55432 and 57070 and keep working: the script prints
+the port each container really has, so evaluate its output again instead of
+writing the ports down. To move them, remove the two containers
+(`docker rm -f exdb-control exdb-s3`; they hold test data only) and run the
+script again; `EXDB_DEV_PG_PORT` and `EXDB_DEV_S3_PORT` choose other ports.
 
 `bun run verify` runs every CI check of the TypeScript, integration and Go
 jobs, the integration suites included. The image job is separate because it
