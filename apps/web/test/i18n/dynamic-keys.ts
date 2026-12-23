@@ -130,6 +130,11 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason:
       'a MessageKey parameter or field; the key literals are at its callers, which the analysis reaches',
   },
+  'src/features/infrastructure/server-answer.tsx': {
+    calls: 2,
+    reason:
+      'the sentence and the causes of an answer; their literal keys are in server-answer-model.ts, which the analysis reaches',
+  },
   'src/features/migrations/bundle-sheet.tsx': {
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (the tables passed to its lookup)',

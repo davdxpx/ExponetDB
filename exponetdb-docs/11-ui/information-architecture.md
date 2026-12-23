@@ -230,7 +230,7 @@ distinct states (§6); a failed read is never an empty list.
 | `/infrastructure/certificates` | `features/infrastructure/certificates-page.tsx` | Certificate authorities of the agent PKI and the PostgreSQL CA with expiry |
 | `/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) protection counts per state from `getBackupOverview`, each a link to the filtered list (`?state=`, contract values only), and a paged cluster list; **[OBSERVED]** (UXT-2 F3) a short "How a cluster gets backups" with a link to the servers for enrollment and the note that a repository is adopted, not created |
 | `/t/<product>/<project>/<environment>` | `features/target-overview/` | Target overview: whether the database is all right in one sentence, health in incident order, open findings, the newest five changes, migrations against the other environments, health history, facts; each block reads and fails on its own |
-| `…/schema`, `…/schema/$kind` | `features/schema/` | Schema browser (status, fingerprint, object lists by kind from `GET /targets/{id}/schema/objects` with an optional name filter, detail, a read-only row browser, visualizer with a table alternative; §2.4) |
+| `…/schema`, `…/schema/$kind` | `features/schema/` | Schema browser (drift and the fingerprint in a short block, the fingerprint opens on request and gaps in it are always said; the kinds as one row of tabs; object lists by kind from `GET /targets/{id}/schema/objects` with an optional name filter, detail, a read-only row browser, visualizer with a table alternative; §2.4) |
 | `…/migrations` | `features/migrations/` | Ledger from the target, timeline across environments, plans, drift summary, legacy import; no "run now" |
 | `…/sql` | `features/sql/` | SQL workspace (§4) |
 | `…/drift`, `…/findings` | `features/drift/`, `features/findings/` | Drift: the last recorded check (`GET /targets/{id}/drift-checks`: who or the schedule, status, counts, fingerprints), stored findings, then the result of a check run from the page (expected and actual side by side); "Accept drift" only creates a plan. Findings: filters from the address, keyset "load more" |
@@ -318,7 +318,25 @@ Logs are part of Connections and Performance (redacted PostgreSQL log lines via
 the node capability), not a separate section, because they are only useful in
 context.
 
-### 2.3 Cluster and node level
+### 2.3 Server, cluster and node level
+
+`/infrastructure/servers/<id>`: first how the server is doing, in one
+sentence with its causes, and under it the load, the memory and the fullest
+disk its agent watches, with the time of the report. **[DECIDED]** The answer is
+good only when the agent was read now, is active and reported a disk below
+80 %, and the clusters registered on the server were read in full; from 80 % it asks for a look, from 90 % for help (`disk_high`,
+[`health.md` §3](../10-observability/health.md#3-named-conditions)). A silent
+agent is a problem and leaves the server's state unknown: its values stay as the
+last ones, without a color. A server without an agent, a read that failed or
+does not hold every node, and a value that was not reported (the node read
+answers 0) are said as such, never as fine. The good sentence speaks
+of the agent and the disks it watches only: whether PostgreSQL runs is not in
+the report, and the page says so. A registered cluster managed through the agent
+that did not answer when it last connected, a limited agent, a clock off by more than
+30 s and a certificate that missed its renewal ask for a look. Then come the
+clusters and nodes on the server, its facts, enrollment and removal.
+"Register cluster on this server" and the enrollment of a node appear only with
+`registry.manage` for the whole installation, on a server that is not retired.
 
 `/infrastructure/clusters/<id>`: placements (which targets live here), PostgreSQL
 version and settings, roles (cluster-wide desired state), extensions available,

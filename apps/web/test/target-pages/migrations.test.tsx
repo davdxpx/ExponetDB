@@ -57,6 +57,21 @@ describe('the migrations page: ledger', () => {
     // Verified and pending are different words, not colors.
     expect(within(table).getByText(/^Verified/)).toBeInTheDocument()
     expect(within(table).getByText('Verification pending')).toBeInTheDocument()
+    // Whether a migration is verified stands beside its name, each cell under its heading.
+    const headers = within(table).getAllByRole('columnheader')
+    expect(headers.slice(0, 5).map((header) => header.textContent)).toEqual([
+      'Migration',
+      'Verification',
+      'Applied',
+      'Origin',
+      'Checksum',
+    ])
+    const cells = within(
+      within(table).getByText('add_orders_1').closest('tr') as HTMLElement,
+    ).getAllByRole('cell')
+    expect(cells[1]?.textContent).toMatch(/^Verif/)
+    expect(cells[2]?.textContent).toContain('View operation')
+    expect(cells[4]?.textContent).toContain('sha256:c1:')
     expect(within(table).getAllByRole('link', { name: 'View operation' })[0]).toHaveAttribute(
       'href',
       `/changes/operations/op_${ulid(1)}`,
