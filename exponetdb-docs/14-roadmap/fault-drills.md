@@ -147,13 +147,32 @@ File: `agent/node/internal/agent/agent_test.go`
 | 49 | The same job is delivered twice | `TestJobRunsOnceAndIsSigned` |
 | 50 | The clock of the host cannot be trusted | `TestUntrustedClockRefusesJobs` |
 
+### Node agent: a clock that jumps
+
+File: `agent/node/internal/agent/clock_test.go`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 51 | The clock of the host is two days ahead, then right again | `TestAClockDaysAheadRenewsOnceNotAtEveryTurn` |
+| 52 | The clock is so far ahead that a new certificate counts as expired | `TestARenewalThatFailsIsNotRepeatedAtEveryTurn` |
+| 53 | A renewed certificate cannot be stored | `TestARenewalThatCannotBeStoredIsSpacedToo` |
+| 54 | The clock makes the certificate of the gateway invalid | `TestAClockThatBreaksTheConnectionHealsByItself` |
+
+### Node agent: two on one state directory
+
+File: `agent/node/cmd/exponetdb-node/main_test.go`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 55 | A second agent is started beside the first | `TestASecondAgentOnTheSameStateRefusesToStart` |
+
 ### Node agent: journal at its size limit
 
 File: `agent/node/internal/journal/journal_test.go`
 
 | No. | Fault | Drill |
 |---|---|---|
-| 51 | The journal is full | `TestFullJournalRefusesWithoutBreaking` |
+| 56 | The journal is full | `TestFullJournalRefusesWithoutBreaking` |
 
 ### The Control Store is gone and comes back from an older save
 
@@ -164,10 +183,10 @@ applied before the store is deleted.
 
 | No. | Fault | Drill |
 |---|---|---|
-| 52 | The save shows a change as running that ended since | `finds out that the change it knew as running was applied, and runs it no second time` |
-| 53 | The save waits for an approval that was given since | `does not run an approved change again that production already has` |
-| 54 | The save does not know the newest changes of a database | `refuses every new change until the ledger of the database is adopted` |
-| 55 | The way back | `is usable again after the adoption, and knows what happened without it` |
+| 57 | The save shows a change as running that ended since | `finds out that the change it knew as running was applied, and runs it no second time` |
+| 58 | The save waits for an approval that was given since | `does not run an approved change again that production already has` |
+| 59 | The save does not know the newest changes of a database | `refuses every new change until the ledger of the database is adopted` |
+| 60 | The way back | `is usable again after the adoption, and knows what happened without it` |
 
 ### Node agent: its disk is full
 
@@ -177,8 +196,8 @@ The agent's files lie on a filesystem of 16 MiB of their own, filled to the last
 
 | No. | Fault | Drill |
 |---|---|---|
-| 56 | The disk fills while a job runs, and has room again later | `TestAFullDiskHealsWithoutARestart` |
-| 57 | The journal lost records while the disk was full | `TestAJournalThatLostRecordsIsNotHealed` |
+| 61 | The disk fills while a job runs, and has room again later | `TestAFullDiskHealsWithoutARestart` |
+| 62 | The journal lost records while the disk was full | `TestAJournalThatLostRecordsIsNotHealed` |
 
 ### Node agent: the disk of its root helper is full
 
@@ -186,7 +205,7 @@ File: `agent/node/internal/helper/ledger_test.go`
 
 | No. | Fault | Drill |
 |---|---|---|
-| 58 | The disk of the root helper is full when it records an effect | `TestAFullDiskHealsTheLedger` |
+| 63 | The disk of the root helper is full when it records an effect | `TestAFullDiskHealsTheLedger` |
 
 ## 3. Running them
 
@@ -211,4 +230,7 @@ until it is explained: it is never repeated until it is green, and never switche
 
 - The managed databases of a drill are single servers. Failover to a second server is not drilled here.
 - A full disk is drilled for PostgreSQL, for the storage and for the agent, not for the host of the worker.
-- The wrong clock is the clock of the worker process. The databases keep the right time.
+- The wrong clock is the clock of one process. The databases keep the right time. The agent gets its wrong
+  clock from the test; its connection is tested with certificates that are not valid now, which is what a
+  wrong clock sees.
+- A state directory copied to another host is not detected ([`enrollment.md` §6](../07-node-agent/enrollment.md#6-edge-cases)).
