@@ -2,7 +2,9 @@ import { canonicalize, type JsonObject, type JsonValue } from '@exponetdb/kernel
 import {
   type CanonicalDocument,
   type CanonicalEntry,
+  compareEntries,
   type DocumentDiff,
+  diffDocuments,
   entryId,
 } from '@exponetdb/postgres'
 import { displayIdent } from './objects.ts'
@@ -13,13 +15,16 @@ import { displayIdent } from './objects.ts'
  *
  * Applications add partitions themselves, one a month for example. A new
  * partition is expected when it is proven to be one more of the same: its
- * parent is expected and unchanged, and it is built exactly like a partition of
- * that parent that is expected and unchanged too. "Exactly" covers columns,
- * constraints, indexes, triggers, policies, rules, owner, rights, row
- * security and storage, and the foreign keys of other tables that PostgreSQL
- * repeats for each partition. Only the bound may differ, and the names
- * PostgreSQL makes for indexes and constraints. Whatever is not proven stays
- * a deviation. Who created it is not known and not claimed.
+ * parent is expected and unchanged, and it is built like a partition of that
+ * parent in the same schema that is expected and unchanged too. Compared are
+ * columns, constraints, indexes, extended statistics, triggers, policies,
+ * rules, owner, rights, row security, storage options, listing in publications,
+ * and the foreign keys of other tables that PostgreSQL repeats for each
+ * partition. Only the bound may differ, and the names of indexes, constraints
+ * and statistics. When the expected partitions of the parent do not agree about
+ * owner, rights, row security and policies, nobody can say which of them is the
+ * rule: nothing is proven. Whatever is not proven stays a deviation. Who created
+ * it is not known and not claimed.
  */
 export interface NewPartition {
   /** The partition's own table entry. */
@@ -35,6 +40,9 @@ export type RelationName = readonly [schema: string, name: string]
 
 const CHILDREN: ReadonlySet<string> = new Set(['column', 'constraint', 'trigger', 'policy', 'rule'])
 
+/** Classes whose entry holds a definition that names the table. */
+const DEFINED: ReadonlySet<string> = new Set(['index', 'trigger', 'rule', 'statistics'])
+
 const idOf = (relation: RelationName) => JSON.stringify(relation)
 
 function pairOf(value: JsonValue | undefined): RelationName | undefined {
@@ -49,11 +57,16 @@ function relationOf(entry: CanonicalEntry): RelationName | undefined {
   return entry.class === 'table' || CHILDREN.has(entry.class) ? pairOf([...entry.key]) : undefined
 }
 
-/** The one parent of a partition that is a plain table and not the default partition. */
+/** A bound without an end takes every row beyond the others, like a default partition. */
+const ENDLESS = /(?:FROM|TO) \((?:MIN|MAX)VALUE/
+
+/** The one parent of a partition that is a plain table and takes the rows of a named range or list. */
 function parentOf(entry: CanonicalEntry): RelationName | undefined {
   const { partitionBound: bound, partitioned, parents } = entry.attributes
   if (entry.class !== 'table' || partitioned === true) return undefined
-  if (typeof bound !== 'string' || !bound.startsWith('FOR VALUES ')) return undefined
+  if (typeof bound !== 'string' || !bound.startsWith('FOR VALUES ') || ENDLESS.test(bound)) {
+    return undefined
+  }
   return Array.isArray(parents) && parents.length === 1 ? pairOf(parents[0]) : undefined
 }
 
@@ -99,7 +112,21 @@ function definitionOf(entry: CanonicalEntry, relation: RelationName): string | u
       ? undefined
       : without(unnamed, ' INDEX  ON ', qualified(relation), ' USING ')
   }
-  return without(text, ' ON ', qualified(relation), ' ')
+  if (entry.class === 'statistics') {
+    const unnamed = without(
+      text,
+      'CREATE STATISTICS ',
+      qualified(pairOf([...entry.key]) ?? relation),
+      ' ',
+    )
+    return unnamed === undefined
+      ? undefined
+      : without(`${unnamed};`, ' FROM ', qualified(relation), ';')
+  }
+  return entry.class === 'rule'
+    ? (without(text, ' TO ', qualified(relation), ' DO ') ??
+        without(text, ' TO ', qualified(relation), '\n'))
+    : without(text, ' ON ', qualified(relation), ' ')
 }
 
 /** What must be the same in two partitions, as text; undefined when an entry cannot be compared. */
@@ -118,8 +145,11 @@ function signature(entry: CanonicalEntry, relation: RelationName): string | unde
     case 'constraint':
       name = null
       break
+    case 'statistics':
+      name = entry.key[0] ?? ''
+      break
   }
-  if (entry.class === 'index' || entry.class === 'trigger' || entry.class === 'rule') {
+  if (DEFINED.has(entry.class)) {
     const definition = definitionOf(entry, relation)
     if (definition === undefined) return undefined
     attributes['definition'] = definition
@@ -140,6 +170,54 @@ function pointer(entry: CanonicalEntry, target: RelationName): string | undefine
 function textOf(value: JsonValue): string | undefined {
   const text = canonicalize(value)
   return text.ok ? text.value : undefined
+}
+
+/** Which of `relations` each extended statistics object belongs to, by its {@link entryId}. */
+function statisticsOf(
+  entries: readonly CanonicalEntry[],
+  relations: readonly RelationName[],
+): ReadonlyMap<string, RelationName> {
+  const named = new Map(relations.flatMap((r) => qualified(r).map((name) => [name, r] as const)))
+  const found = new Map<string, RelationName>()
+  for (const entry of entries) {
+    const text = entry.attributes['definition']
+    if (entry.class !== 'statistics' || typeof text !== 'string') continue
+    for (let at = text.indexOf(' FROM '); at >= 0; at = text.indexOf(' FROM ', at + 1)) {
+      const relation = named.get(text.slice(at + ' FROM '.length))
+      if (relation !== undefined) found.set(entryId(entry), relation)
+    }
+  }
+  return found
+}
+
+/** How publications list each table by name: the publication, row filter and columns, as texts. */
+function publishedOf(entries: readonly CanonicalEntry[]): ReadonlyMap<string, readonly string[]> {
+  const found = new Map<string, string[]>()
+  for (const entry of entries) {
+    const tables = entry.class === 'publication' ? entry.attributes['tables'] : undefined
+    if (!Array.isArray(tables)) continue
+    for (const table of tables as readonly JsonValue[]) {
+      if (table === null || typeof table !== 'object' || Array.isArray(table)) continue
+      const { schema, name, ...how } = table as Record<string, JsonValue>
+      const relation = pairOf([schema ?? null, name ?? null])
+      if (relation === undefined) continue
+      const text = JSON.stringify([entry.key[0] ?? '', textOf(how) ?? ''])
+      found.set(idOf(relation), [...(found.get(idOf(relation)) ?? []), text])
+    }
+  }
+  return found
+}
+
+/** Who may do what with a table: owner, rights, row security and policies; undefined for the rest. */
+function access(entry: CanonicalEntry): string | undefined {
+  const { owner, acl, rowSecurity, rowSecurityForced } = entry.attributes
+  if (entry.class === 'policy')
+    return textOf(['policy', entry.key.at(-1) ?? '', entry.attributes as JsonObject])
+  if (entry.class === 'column') {
+    return acl === undefined ? undefined : textOf(['column', entry.key.at(-1) ?? '', acl])
+  }
+  if (entry.class !== 'table') return undefined
+  return textOf([owner ?? null, acl ?? null, rowSecurity ?? null, rowSecurityForced ?? null])
 }
 
 /** All of the texts in one, whatever their order; undefined when one is missing. */
@@ -222,10 +300,15 @@ export function newPartitions(
     if (list === undefined) map.set(key, [entry])
     else list.push(entry)
   }
+  const statistics = statisticsOf(current.entries, [
+    ...[...candidates.values()].map((c) => relationOf(c.table) as RelationName),
+    ...[...siblings.values()].flat(),
+  ])
+  const published = publishedOf(current.entries)
   for (const entry of current.entries) {
     const target = referenced(entry)
     if (target !== undefined && compared.has(idOf(target))) put(pointing, idOf(target), entry)
-    const relation = relationOf(entry)
+    const relation = statistics.get(entryId(entry)) ?? relationOf(entry)
     if (relation !== undefined && compared.has(idOf(relation)) && !toCandidate(entry)) {
       put(own, idOf(relation), entry)
     }
@@ -238,16 +321,33 @@ export function newPartitions(
       const keys = together((pointing.get(id) ?? []).map((e) => pointer(e, relation)))
       shapes.set(
         id,
-        parts === undefined || keys === undefined ? undefined : JSON.stringify([parts, keys]),
+        parts === undefined || keys === undefined
+          ? undefined
+          : JSON.stringify([relation[0], parts, keys, [...(published.get(id) ?? [])].sort()]),
       )
     }
     return shapes.get(id)
+  }
+
+  // One lax partition among strict ones is no pattern to follow.
+  const agreed = new Map<string, boolean>()
+  const agree = (parent: RelationName): boolean => {
+    const id = idOf(parent)
+    const known = agreed.get(id)
+    if (known !== undefined) return known
+    const rules = (siblings.get(id) ?? []).map((s) =>
+      together((own.get(idOf(s)) ?? []).map(access).filter((a) => a !== undefined)),
+    )
+    const same = new Set(rules).size === 1
+    agreed.set(id, same)
+    return same
   }
 
   const added = new Set(diff.added.map(entryId))
   const proven: NewPartition[] = []
   for (const [id, { table, parent }] of candidates) {
     if (touched.has(id) || touched.has(idOf(parent)) || !partitioned.has(idOf(parent))) continue
+    if (!agree(parent)) continue
     const shape = shapeOf(relationOf(table) as RelationName)
     if (shape === undefined) continue
     const sibling = siblings.get(idOf(parent))?.find((s) => shapeOf(s) === shape)
@@ -256,4 +356,45 @@ export function newPartitions(
     proven.push({ table, parent, sibling, covers: new Set(covers.filter((e) => added.has(e))) })
   }
   return proven
+}
+
+/** `document` with the new partitions of `seen` that are proven, and which they are. */
+export function withPartitions(
+  document: CanonicalDocument,
+  seen: CanonicalDocument,
+  unsure: readonly Pick<CanonicalEntry, 'class' | 'key'>[],
+): { readonly document: CanonicalDocument; readonly partitions: readonly RelationName[] } {
+  const proven = newPartitions(document, seen, diffDocuments(document, seen), unsure)
+  if (proven.length === 0) return { document, partitions: [] }
+  const covers = new Set(proven.flatMap((p) => [...p.covers]))
+  const entries = [...document.entries, ...seen.entries.filter((e) => covers.has(entryId(e)))]
+  return {
+    document: { header: document.header, entries: entries.sort(compareEntries) },
+    partitions: proven.map((p) => relationOf(p.table) as RelationName),
+  }
+}
+
+/**
+ * `document` without those of `partitions` that are still built like their
+ * siblings: each check proves them anew, and does not miss one that was dropped.
+ * One that a migration made different stays, as that migration left it.
+ */
+export function withoutPartitions(
+  document: CanonicalDocument,
+  partitions: readonly RelationName[],
+  unsure: readonly Pick<CanonicalEntry, 'class' | 'key'>[],
+): CanonicalDocument {
+  if (partitions.length === 0) return document
+  const ids = new Set(partitions.map(idOf))
+  const statistics = statisticsOf(document.entries, partitions)
+  const theirs = (entry: CanonicalEntry): boolean =>
+    [relationOf(entry), referenced(entry)].some((r) => r !== undefined && ids.has(idOf(r))) ||
+    statistics.has(entryId(entry))
+  const bare = { header: document.header, entries: document.entries.filter((e) => !theirs(e)) }
+  const proven = newPartitions(bare, document, diffDocuments(bare, document), unsure)
+  const covers = new Set(proven.flatMap((p) => [...p.covers]))
+  return {
+    header: document.header,
+    entries: document.entries.filter((e) => !covers.has(entryId(e))),
+  }
 }

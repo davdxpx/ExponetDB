@@ -9,6 +9,7 @@ import {
 } from '@exponetdb/postgres'
 import type { TargetRecord } from '@exponetdb/registry'
 import { loadDocument } from './documents.ts'
+import { withoutPartitions, withPartitions } from './partitions.ts'
 import { type BaselineRecord, currentBaseline, sameScope, scopeOfHeader } from './snapshots.ts'
 
 /**
@@ -358,10 +359,13 @@ export async function expectedDocument(
       whole = false
       continue
     }
-    const carried = carryForward(document, before, after, new Set(conflicts.map(entryId)))
-    document = carried.document
+    // A partition an application added before the run is no deviation (`partitions.ts`): what the
+    // run did to it is carried like what it did to the partition's siblings.
+    const adopted = withPartitions(document, before, [...conflicts, ...moved])
+    const carried = carryForward(adopted.document, before, after, new Set(conflicts.map(entryId)))
     moved.push(...carried.moved)
     conflicts = [...conflicts.filter((c) => !carried.gone.has(entryId(c))), ...carried.conflicts]
+    document = withoutPartitions(carried.document, adopted.partitions, [...conflicts, ...moved])
   }
   return { document, fingerprint: start.fingerprint, whole, conflicts: [...conflicts, ...moved] }
 }

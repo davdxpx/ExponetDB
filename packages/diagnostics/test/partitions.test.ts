@@ -132,6 +132,59 @@ describe('new partitions', () => {
     expect(names(before, after)).toEqual(['p2', 'p3'])
   })
 
+  it('needs a sibling in the same schema: who may enter the schema decides who reads the table', () => {
+    const inner = makeEntry('table', ['priv', 'p1'], partition('p1').attributes)
+    expect(names([parent(), inner], [parent(), inner, partition('p2')])).toEqual([])
+    const second = makeEntry('table', ['priv', 'p2'], partition('p2').attributes)
+    expect(names([parent(), inner], [parent(), inner, second])).toEqual(['p2'])
+  })
+
+  it('follows no example when the expected partitions disagree about who may read them', () => {
+    const strict = partition('p1', { rowSecurity: true })
+    const lax = partition('p2')
+    const known = [parent(), strict, lax]
+    expect(names(known, [...known, partition('p3')])).toEqual([])
+    expect(names(known, [...known, partition('p3', { rowSecurity: true })])).toEqual([])
+    const policy = makeEntry('policy', ['public', 'p1', 'own'], { using: 'true' })
+    const uneven = [...base, policy, partition('p2'), at('p2')]
+    expect(names(uneven, [...uneven, partition('p3'), at('p3')])).toEqual([])
+    // Other differences between them are none of access: one of them is the pattern.
+    const plain = [...base, partition('p2')]
+    expect(names(plain, [...plain, partition('p3')])).toEqual(['p3'])
+  })
+
+  it('compares extended statistics and the listing in publications', () => {
+    const stats = (t: string) =>
+      makeEntry('statistics', ['public', `${t}_s`], {
+        definition: `CREATE STATISTICS public.${t}_s (ndistinct) ON a, b FROM public.${t}`,
+      })
+    const known = [...base, stats('p1')]
+    expect(names(known, [...known, partition('p2'), at('p2')])).toEqual([])
+    expect(names(known, [...known, partition('p2'), at('p2'), stats('p2')])).toEqual(['p2'])
+    const listed = (...tables: string[]) =>
+      makeEntry('publication', ['feed'], {
+        tables: tables.map((name) => ({ schema: 'public', name, rowFilter: null, columns: null })),
+      })
+    const fed = [...base, listed('p1')]
+    expect(names(fed, [...fed, partition('p2'), at('p2')])).toEqual([])
+    expect(names(fed, [...base, listed('p1', 'p2'), partition('p2'), at('p2')])).toEqual(['p2'])
+  })
+
+  it('compares rules, and refuses a range without an end', () => {
+    const rule = (t: string, rest = ' DO INSTEAD NOTHING;') =>
+      makeEntry('rule', ['public', t, 'r'], {
+        definition: `CREATE RULE r AS\n    ON DELETE TO public.${t}${rest}`,
+      })
+    const known = [...base, rule('p1')]
+    expect(names(known, [...known, partition('p2'), at('p2'), rule('p2')])).toEqual(['p2'])
+    const where = '\n   WHERE (old.a > 1) DO INSTEAD NOTHING;'
+    expect(names(known, [...known, partition('p2'), at('p2'), rule('p2', where)])).toEqual([])
+    const endless = { partitionBound: "FOR VALUES FROM ('2027-01-01') TO (MAXVALUE)" }
+    expect(names(base, [...base, partition('p2', endless), at('p2')])).toEqual([])
+    const inner = { partitionBound: 'FOR VALUES FROM (1, MINVALUE) TO (2, MINVALUE)' }
+    expect(names(base, [...base, partition('p2', inner), at('p2')])).toEqual(['p2'])
+  })
+
   it('never takes a default partition or one that is partitioned itself', () => {
     const own = at('p2')
     expect(names(base, [...base, partition('p2', { partitionBound: 'DEFAULT' }), own])).toEqual([])

@@ -45,7 +45,12 @@ export function DriftSummary(): ReactNode {
           const { deviations, partitions } = splitPartitions(page.items)
           return deviations.length === 0 ? (
             <p className="m-0 text-sm text-foreground-light" data-empty="drift">
-              {t('migrations.drift.partitionsOnly', { count: partitions.length })}
+              {t(
+                page.nextCursor === null
+                  ? 'migrations.drift.partitionsOnly'
+                  : 'migrations.drift.partitionsFirst',
+                { count: partitions.length },
+              )}
             </p>
           ) : (
             <ul className="m-0 flex list-none flex-col gap-2 p-0 text-sm">

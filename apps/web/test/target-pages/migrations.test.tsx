@@ -373,6 +373,40 @@ describe('the migrations page: timeline, plans and drift', () => {
     )
   })
 
+  it('never says that nothing deviates while older findings were not read', async () => {
+    const partition = {
+      id: `fnd_${ulid(1)}`,
+      code: 'partition_added',
+      kind: 'drift',
+      severity: 'info',
+      state: 'open',
+      object: 'table public.events_2027_03',
+      summary: 's',
+      firstSeenAt: AGO(1000),
+      lastSeenAt: AGO(1000),
+      occurrences: 1,
+      resolution: null,
+      resolvedAt: null,
+      securityRelevant: false,
+      subject: { clusterId: null, nodeId: null, targetId: null },
+    }
+    for (const [nextCursor, text] of [
+      [null, /^No open deviation\. New partitions built like the others: 1\./],
+      ['more', /^Newest findings read here: 1, all of them new partitions .* may be deviations\./],
+    ] as const) {
+      const w = world()
+      w.on('GET', /\/targets\/shop%2Fplatform%2Fstaging\/findings/, {
+        items: [partition],
+        nextCursor,
+      })
+      mountOps(`${PAGE}?view=drift`, w)
+      const drift = await section('Drift findings')
+      expect(await within(drift).findByText(text)).toBeInTheDocument()
+      if (nextCursor !== null) expect(within(drift).queryByText(/^No open deviation/)).toBeNull()
+      cleanup()
+    }
+  })
+
   it('summarizes open drift findings and links to the drift page', async () => {
     const w = world()
     w.on('GET', /\/targets\/shop%2Fplatform%2Fstaging\/findings/, {

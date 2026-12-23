@@ -43,7 +43,7 @@ export function triage(findings: readonly DriftFinding[]): Triage {
 }
 
 /**
- * A new partition built exactly like its siblings (`partition_added`): the server tells it among
+ * A new partition built like its siblings (`partition_added`): the server tells it among
  * the open findings, but it is no deviation, so it never stands in the list of deviations.
  */
 export function splitPartitions<T extends { readonly code: string }>(

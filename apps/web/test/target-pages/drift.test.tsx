@@ -76,7 +76,14 @@ describe('the drift page: open findings', () => {
     expect(await screen.findByRole('region', { name: 'New partitions (1)' })).toBeInTheDocument()
     expect(screen.getByText('0 open')).toBeInTheDocument()
     expect(screen.queryByRole('table', { name: 'Open drift findings of this target' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Accept drift' })).toBeNull()
+    // Possible, but nothing asks for it.
+    expect(screen.getByRole('button', { name: 'Accept drift' })).toBeInTheDocument()
+    expect(screen.getByText(/Nothing has to be done/)).toBeInTheDocument()
+    cleanup()
+    const w = world()
+    w.on('GET', FINDINGS, { items: [partition], nextCursor: 'more' })
+    mountOps(PAGE, w)
+    expect(await screen.findByText('0 open in the part read so far')).toBeInTheDocument()
   })
 
   it('says a longer list is partial', async () => {

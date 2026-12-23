@@ -173,12 +173,16 @@ function OpenFindings({ target }: { readonly target: Target }): ReactNode {
         ready={(value) => {
           const { deviations, partitions } = splitPartitions(value.items)
           const sorted = bySeverity(deviations)
-          const first = sorted[0]
+          const first = sorted[0] ?? partitions[0]
           const lastSeen = lastSeenOf(value.items)
           return (
             <div className="flex flex-col gap-3">
               <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-foreground-light">
-                <span>{t('drift.open.count', { count: sorted.length })}</span>
+                <span>
+                  {t(value.more ? 'drift.open.countSoFar' : 'drift.open.count', {
+                    count: sorted.length,
+                  })}
+                </span>
                 {lastSeen === undefined ? null : (
                   <span>
                     {t('drift.open.lastSeen')} <ObservedTime observedAt={lastSeen} withDate />
@@ -192,6 +196,7 @@ function OpenFindings({ target }: { readonly target: Target }): ReactNode {
                 </Link>
               </p>
               {sorted.length === 0 ? null : <OpenTable findings={sorted} />}
+              <NewPartitions findings={partitions} />
               {first === undefined ? null : (
                 <div className="flex flex-col gap-2">
                   <AcceptDrift
@@ -202,10 +207,11 @@ function OpenFindings({ target }: { readonly target: Target }): ReactNode {
                     )}
                     tier={target.tier}
                   />
-                  <p className="m-0 text-xs text-foreground-light">{t('drift.accept.explain')}</p>
+                  <p className="m-0 text-xs text-foreground-light">
+                    {t(sorted.length === 0 ? 'drift.partitions.accept' : 'drift.accept.explain')}
+                  </p>
                 </div>
               )}
-              <NewPartitions findings={partitions} />
               <LoadMore
                 more={value.more}
                 loading={query.isFetchingNextPage}
@@ -220,7 +226,7 @@ function OpenFindings({ target }: { readonly target: Target }): ReactNode {
   )
 }
 
-/** New partitions built exactly like the others: told calmly, apart from the deviations. */
+/** New partitions built like the others: told calmly, apart from the deviations. */
 function NewPartitions({ findings }: { readonly findings: readonly FleetFinding[] }): ReactNode {
   const headingId = useId()
   if (findings.length === 0) return null

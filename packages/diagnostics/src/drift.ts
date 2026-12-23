@@ -121,7 +121,7 @@ export function dedupKeyOf(code: DriftCode, entry: Pick<CanonicalEntry, 'class' 
 }
 
 /**
- * A new partition built exactly like its siblings (`partitions.ts`): recorded as one `info`
+ * A new partition built like its siblings (`partitions.ts`): recorded as one `info`
  * finding so that it can be seen, counted as nothing drifted.
  */
 export const PARTITION_ADDED = 'partition_added'
@@ -408,7 +408,7 @@ const tableName = ([schema, name]: readonly [string, string]): string =>
 function partitionSummary(partition: NewPartition): string {
   const own = tableName([partition.table.key[0] ?? '', partition.table.key[1] ?? ''])
   return clip(
-    `${own} is a new partition of ${tableName(partition.parent)}, built exactly like ${tableName(partition.sibling)}: no deviation`,
+    `${own} is a new partition of ${tableName(partition.parent)}, built like ${tableName(partition.sibling)}: no deviation`,
     1024,
   )
 }
@@ -608,6 +608,8 @@ export async function runDriftCheck(
     const inConflict = new Set(conflicts.map(objectKey))
     const recordedObjects = new Set(recorded.map((i) => objectKey(i.entry)))
     const toResolve = open.filter((f) => {
+      // "No deviation" holds only while this check proves it, whatever else is not known.
+      if (f.code === PARTITION_ADDED) return !keys.has(f.dedupKey)
       // Only a comparison with the expected schema itself shows that a deviation has ended.
       if (!whole) return false
       if (f.dedupKey === UNKNOWN_KEY) return !unnamed

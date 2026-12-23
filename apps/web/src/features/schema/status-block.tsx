@@ -145,7 +145,12 @@ export function DriftView(props: { readonly read: SchemaRead<DriftFindings> }): 
       busy={read.fetching}
       headingLevel={HEADING}
       ready={(value, meta) => (
-        <DriftBody items={value.items} observedAt={meta.observedAt} source={meta.source} />
+        <DriftBody
+          items={value.items}
+          more={value.nextCursor !== null}
+          observedAt={meta.observedAt}
+          source={meta.source}
+        />
       )}
     />
   )
@@ -161,6 +166,7 @@ function newest(items: readonly Finding[]): string | undefined {
 
 function DriftBody(props: {
   readonly items: readonly Finding[]
+  readonly more: boolean
   readonly observedAt: string
   readonly source: Parameters<typeof SourceLabel>[0]['source']
 }): ReactNode {
@@ -170,7 +176,7 @@ function DriftBody(props: {
     <div className="flex flex-col gap-1 text-sm" data-slot="drift" data-open={open.length}>
       <p>
         {open.length === 0
-          ? t('schema.drift.none')
+          ? t(props.more ? 'schema.drift.noneSoFar' : 'schema.drift.none')
           : t('schema.drift.open', { count: open.length })}
       </p>
       {last === undefined ? null : (

@@ -412,24 +412,33 @@ refused as `drift_open`, and added its own objects to the findings.
   month adds a partition every month; nobody writes a migration for it. A new
   partition is no deviation when it is **proven** to be one more of the same:
   - its parent is expected and nothing about the parent is changed;
-  - it is built exactly like a partition of that parent that is expected and
-    unchanged too: columns, constraints, indexes, triggers, policies, rules,
-    owner, rights, row security and storage, and the foreign keys
-    PostgreSQL repeats for each partition in the tables that point at the parent. Only the
-    bound may differ, and the names PostgreSQL makes for indexes and constraints.
+  - it lies in the same schema as a partition of that parent that is expected and unchanged too,
+    and is built like it: columns, constraints, indexes, extended statistics, triggers, policies,
+    rules, owner, rights, row security, storage options, listing in publications, and the foreign
+    keys PostgreSQL repeats for each partition in the tables that point at the parent. Only the
+    bound may differ, and the names of indexes, constraints and statistics;
+  - the expected, unchanged partitions of the parent agree about owner, rights, row security and policies.
+    Where one of them is laxer than the others, nobody can say which is the rule.
 
   It is told as one open finding `partition_added` of severity `info` in the bucket `matched`, and
-  counts neither as drifted nor as open drift for an advisor or a production plan; the check is
+  counts neither as drifted nor as open drift for an advisor, a production plan or the number of
+  open findings of a target; the check is
   `clean` when there is nothing else. Everything else stays a deviation with all its objects: a
   partition with one right, index, trigger or default more or less than its
-  siblings, a default partition, one that is partitioned itself, the first partition of a parent, a
+  siblings, a default partition or one whose range has no end, one that is partitioned itself, the
+  first partition of a parent, a
   partition whose parent or whose only siblings deviate. ExponetDB does not know who made the
   partition and does not say so. The proof is made anew in every check, so a later change to the
-  partition is a deviation.
-  **Known limits:** until a person accepts it, such a partition is not part of the expected schema.
-  When it is dropped, its finding ends and nothing is reported. And each of them
-  leaves a gap in the chain of migrations above; after 20 such gaps the
-  expected schema is not known completely until a person accepts the drift.
+  partition is a deviation. What a later migration does to such a partition together with its
+  siblings is carried forward like the rest; the partition itself stays outside the expected
+  schema until a person accepts it, so nothing is reported when it is dropped again.
+  **Known limits:**
+  - Not seen by any drift check, so not compared here either: the internal triggers that enforce
+    foreign keys (`DISABLE TRIGGER ALL`) and the storage options of the TOAST table.
+  - Never proven, so reported as a deviation: a partition whose `REPLICA IDENTITY` names an index
+    and one with a policy whose text names the partition.
+  - Each of them leaves a gap in the chain of migrations above; after 20 such gaps the expected
+    schema is not known completely until a person accepts the drift.
 - The check computes this on each run and stores no baseline (`serve` runs
   checks too and may not write one). `baselineFingerprint` of a check is the
   state of the chain it started from. Findings that are explained this way resolve

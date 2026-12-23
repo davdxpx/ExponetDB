@@ -59,6 +59,7 @@ import {
   type MigrationFindingCode,
   maintainSamplePartitions,
   objectLabel,
+  openFindingCount,
   openFindings,
   RegistrationSnapshotStore,
   readStatuses,
@@ -535,7 +536,7 @@ describe('partitions an application makes itself', () => {
     expect((await check()).check.status).toBe('clean')
   })
 
-  it('tells a partition built exactly like its siblings, but calls nothing drifted', async () => {
+  it('tells a partition built like its siblings, but calls nothing drifted', async () => {
     await ddl(`CREATE TABLE public.events_03 PARTITION OF public."Events" ${month(3)}`)
     const first = await check()
     expect(first.check).toMatchObject({ status: 'clean', drifted: 0, opened: 1, updated: 0 })
@@ -546,7 +547,7 @@ describe('partitions an application makes itself', () => {
       code: 'partition_added',
       severity: 'info',
       summary:
-        'public.events_03 is a new partition of public."Events", built exactly like public.events_01: no deviation',
+        'public.events_03 is a new partition of public."Events", built like public.events_01: no deviation',
     })
     const view = driftCheckView(first).findings
     expect(view).toHaveLength(1)
@@ -582,6 +583,10 @@ describe('partitions an application makes itself', () => {
       [
         'ALTER TABLE public.events_03 ENABLE ROW LEVEL SECURITY',
         'ALTER TABLE public.events_03 DISABLE ROW LEVEL SECURITY',
+      ],
+      [
+        'CREATE STATISTICS public.ev3 ON id, note FROM public.events_03',
+        'DROP STATISTICS public.ev3',
       ],
       ['CREATE POLICY p ON public.events_03 USING (true)', 'DROP POLICY p ON public.events_03'],
       [
@@ -660,8 +665,13 @@ describe('partitions an application makes itself', () => {
     const r = await check()
     expect(r.check).toMatchObject({ status: 'clean', drifted: 0, resolved: 1 })
     expect((await open()).map((f) => f.summary)).toEqual([
-      'public."events 04" is a new partition of public."Events", built exactly like public.events_01: no deviation',
+      'public."events 04" is a new partition of public."Events", built like public.events_01: no deviation',
     ])
+  })
+
+  it('is not one of the open findings a target is said to have', async () => {
+    expect((await open()).map((f) => f.code)).toEqual(['partition_added'])
+    expect(await openFindingCount(h.worker, t.targetId)).toBe(0)
   })
 
   it('still calls an expected partition that is gone a deviation', async () => {
