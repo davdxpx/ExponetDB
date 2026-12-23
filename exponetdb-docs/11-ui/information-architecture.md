@@ -353,7 +353,10 @@ else on this page still holds.
   person as "Recent" (`exdb.recent.targets.<identityId>`, removed at sign-out
   and when a session ends, like the SQL drafts). The shell draws the trail
   of a detail page from the matched route, from validated ids only: in the
-  header, and for a schema kind of a database in a row above the page. The target header carries a
+  header, and for a schema kind of a database in a row above the page. The
+  pages of a database have `D` sequences (`D` then `S` schema, `D` then `B`
+  backups; `TARGET_SHORTCUTS` in `navigation.ts`), listed by `?` and in the
+  tooltips of the target's rail. The target header carries a
   health chip (state, source and age; "not read", "out of date" and "no
   sample" are never green) and the Findings tab an open-findings badge after
   a successful read. Rail tooltips show their shortcut keys; navigating to

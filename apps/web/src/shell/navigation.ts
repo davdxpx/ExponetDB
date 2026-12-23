@@ -515,6 +515,27 @@ export const TARGET_NAV: readonly TargetNavItem[] = [
   },
 ]
 
+/**
+ * The `D` sequences: a page of the database the person is on, by its section. The section's
+ * command and the tooltip in the target's rail read them from here.
+ */
+export const TARGET_SHORTCUTS: Readonly<Partial<Record<TargetSection, CommandShortcutId>>> = {
+  overview: 'db.overview',
+  schema: 'db.schema',
+  sql: 'db.sql',
+  migrations: 'db.migrations',
+  compare: 'db.compare',
+  drift: 'db.drift',
+  connections: 'db.connections',
+  locks: 'db.locks',
+  performance: 'db.performance',
+  activity: 'db.activity',
+  findings: 'db.findings',
+  advisors: 'db.advisors',
+  backups: 'db.backups',
+  configuration: 'db.configuration',
+}
+
 export interface TargetPath {
   readonly product: string
   readonly project: string

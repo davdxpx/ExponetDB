@@ -21,8 +21,9 @@ by its keys.
 
 The list is checked when it is defined, and a rule that is broken throws:
 
-- **A sequence is two letters and starts with `G` or `E`.** `G` then a letter goes to a
-  place. `E` then a letter switches the environment of the current target and keeps the
+- **A sequence is two letters and starts with `G`, `D` or `E`.** `G` then a letter goes to a
+  place. `D` then a letter goes to a page of the database the person is on: `D` `S` schema,
+  `D` `M` migrations, `D` `B` backups. `E` then a letter switches the environment of the current target and keeps the
   page: `E` `P` production, `E` `S` staging, `E` `D` development.
 - **The only single-key shortcut is `?`**, which opens the list of shortcuts. No other
   plain letter is bound, so shortcuts never collide with the quick keys of screen
@@ -70,8 +71,8 @@ that turns off the sequences and `?`. The shortcuts with Command or Control stay
 
 Rules for choosing keys:
 
-- `G` then ... is for navigation to a place. `E` then ... is for the environment. Do not
-  use them for anything else.
+- `G` then ... is for navigation to a place, `D` then ... for a page of the current database, `E` then ...
+  for the environment. Do not use them for anything else.
 - Prefer a short sequence a person can remember over a modifier chord.
 - Keep away from keys the browser, the system and the editor already use: copy, paste,
   save, find, print, the developer tools.
