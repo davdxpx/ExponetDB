@@ -921,6 +921,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M969TV2ZSQF76DTK1NA6PF2X',
         // The history of activity and growth.
         '01MAGQGQJSWR2F9KKC4CTSXXH2',
+        // The daily aggregates of statements leave after their retention.
+        '01MAH97Q0TYRRB0WDXVN3MH714',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

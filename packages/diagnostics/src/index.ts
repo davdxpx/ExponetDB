@@ -359,6 +359,7 @@ export {
 export {
   evaluateRegressions,
   maintainStatementPartitions,
+  pruneStatementDaily,
   QUERY_STATS_DEFAULT_WINDOW_MS,
   QUERY_STATS_MAX_LIMIT,
   QUERY_STATS_MAX_WINDOW_MS,
