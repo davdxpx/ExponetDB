@@ -70,8 +70,8 @@ about 6 s after the gateway.
    period above it, for example 130 s; Docker's default 10 s cuts any step).
    A step cut short is reconciled after the restart. The heartbeat is marked
    stopped also when the window ran out, but not when the container was killed
-   before that: then the next process logs `process.predecessor_lost` within
-   about two minutes. Read `StopTimeout` of the running container
+   before that: then the next process of the role logs
+   `process.predecessor_lost` in its first minutes (up to a day later). Read `StopTimeout` of the running container
    (`docker inspect`), not only the platform's setting.
 5. **Backup.** Dump the Control Store (`pg_dumpall` of the resource, or the
    provider's dump), copy it off the host, check it (`gzip -t`) and restore it

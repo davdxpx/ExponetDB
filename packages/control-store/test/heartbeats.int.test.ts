@@ -63,30 +63,37 @@ describe('process heartbeats', () => {
       })
       return processId
     }
-    const [killed, longGone, stopped, alive] = [
-      await start('worker'),
-      await start('worker'),
-      await start('worker'),
-      await start('worker'),
-    ]
-    const otherRole = await start('serve')
-    await markStopped(worker, stopped)
-    const me = await start('worker')
-    const later = await start('worker')
-    const silentFor = (id: string, seconds: number) =>
+    const at = (id: string, started: string, silent: string) =>
       db.asSuperuser((c) =>
         c.query(
           `UPDATE control.process_heartbeats
-              SET heartbeat_at = clock_timestamp() - make_interval(secs => $2) WHERE process_id = $1`,
-          [id, seconds],
+              SET started_at = clock_timestamp() - $2::interval,
+                  heartbeat_at = clock_timestamp() - $3::interval WHERE process_id = $1`,
+          [id, started, silent],
         ),
       )
-    for (const id of [killed, stopped, otherRole, later]) await silentFor(id, 60)
-    await silentFor(longGone, 600)
-    const lost = await lostPredecessors(worker, me)
-    expect(lost).toEqual([killed])
-    expect(lost).not.toContain(alive)
-    for (const id of [killed, longGone, alive, me, later]) await markStopped(worker, id)
+    const followed = await start('worker')
+    const killed = await start('worker')
+    const stopped = await start('worker')
+    const alive = await start('worker')
+    const otherRole = await start('serve')
+    const me = await start('worker')
+    const later = await start('worker')
+    await markStopped(worker, stopped)
+    // The next process may come hours after the kill: an upgrade has a dump in between.
+    await at(followed, '9 hours', '8 hours')
+    await at(killed, '7 hours', '3 hours')
+    await at(stopped, '7 hours', '3 hours')
+    await at(alive, '7 hours', '1 second')
+    await at(otherRole, '7 hours', '3 hours')
+    await at(me, '10 minutes', '1 second')
+    await at(later, '5 minutes', '60 seconds')
+    expect(await lostPredecessors(worker, me)).toEqual([killed])
+    // A process killed while it still drained beside its successor.
+    await at(alive, '7 hours', '8 minutes')
+    expect(await lostPredecessors(worker, me)).toEqual(expect.arrayContaining([killed, alive]))
+    for (const id of [followed, killed, alive, me, later]) await markStopped(worker, id)
+    await markStopped(db.store('exdb_serve'), otherRole)
   })
 
   it('row-level security: a login cannot write heartbeats of another role', async () => {

@@ -93,9 +93,10 @@ export async function liveProcesses(
 }
 
 /**
- * Earlier processes of this process's role that fell silent around or after its start without
- * having been marked stopped: killed before their stop was complete, crashed, or cut off from the
- * Control Store. By database time, from two minutes before the start of `processId`.
+ * Earlier processes of this process's role that fell silent within the day before its start, or
+ * after it, without having been marked stopped: killed before their stop was complete, crashed, or
+ * cut off from the Control Store. One that another process of the role already followed is not
+ * named again. By database time, the newest first.
  */
 export async function lostPredecessors(
   q: Queryable,
@@ -108,9 +109,12 @@ export async function lostPredecessors(
        JOIN control.process_heartbeats p
          ON p.role = me.role AND p.started_at < me.started_at AND p.stopped_at IS NULL
       WHERE me.process_id = $1
-        AND p.heartbeat_at > me.started_at - interval '2 minutes'
+        AND p.heartbeat_at > me.started_at - interval '1 day'
         AND p.heartbeat_at < clock_timestamp() - make_interval(secs => $2)
-      ORDER BY p.process_id
+        AND NOT EXISTS (
+          SELECT 1 FROM control.process_heartbeats f
+           WHERE f.role = me.role AND f.started_at > p.heartbeat_at AND f.started_at < me.started_at)
+      ORDER BY p.started_at DESC
       LIMIT 10`,
     [processId, HEARTBEAT_STALE_SECONDS],
   )

@@ -111,7 +111,7 @@ export async function runRole(run: RoleRun): Promise<number> {
   })
 
   const stopWindow = stopWindowMs(config.shutdownTimeoutMs)
-  if (stopWindow > DEFAULT_STOP_GRACE_MS) {
+  if (stopWindow >= DEFAULT_STOP_GRACE_MS) {
     // The process cannot see how long its container waits before it kills it.
     log.warn('process.stop_window_long', {
       durationMs: stopWindow,

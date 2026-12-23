@@ -32,6 +32,7 @@ import { type Keyring, keyringStatus, loadKeyring } from '@exponetdb/secrets'
 import { BUILD } from '../config/build-info.ts'
 import { controlStoreTransportFinding, type RoleConfig } from '../config/env.ts'
 import { openStore, type Runtime } from './runtime.ts'
+import { secondLook } from './second-look.ts'
 
 /**
  * What every process role is built from: its own Control Store login, the
@@ -236,7 +237,8 @@ export async function composeRole(
     readiness.register(check)
   }
 
-  async function heartbeat(): Promise<void> {
+  /** True when this beat was written. */
+  async function heartbeat(): Promise<boolean> {
     try {
       if (!registered) {
         await registerProcess(store, {
@@ -248,32 +250,33 @@ export async function composeRole(
         registered = true
       } else if (!(await beat(store, processId))) {
         registered = false
-        return
+        return false
       }
       lastBeat = runtime.clock.nowMs()
+      return true
     } catch (error) {
       runtime.logger.warn('heartbeat.failed', {
         processId,
         code: error instanceof ControlStoreError ? error.code : 'heartbeat_failed',
       })
+      return false
     }
   }
 
   // An earlier process that never finished its stop is told once. The usual cause after an update
-  // is a container that is killed before its drain window is over (deployment.md §3).
-  // Told at the second look, because after an outage of the Control Store this process may write
-  // its heartbeat before a healthy one of the same role does.
-  const lostLooks = new Map<string, number>()
+  // is a container that is killed before its drain window is over (deployment.md §3). Told at the
+  // second look, because after an outage of the Control Store this process may write its heartbeat
+  // before a healthy one of the same role does.
+  const confirmLost = secondLook(HEARTBEAT_INTERVAL_MS / 2)
   const startedAt = performance.now()
   async function tellLostPredecessors(): Promise<void> {
-    if (!registered || performance.now() - startedAt > PREDECESSOR_WATCH_MS) return
-    for (const id of await lostPredecessors(store, processId).catch(() => [])) {
-      const looks = (lostLooks.get(id) ?? 0) + 1
-      lostLooks.set(id, looks)
-      if (looks !== 2) continue
+    if (performance.now() - startedAt > PREDECESSOR_WATCH_MS) return
+    const lost = await lostPredecessors(store, processId).catch(() => undefined)
+    if (lost === undefined) return
+    for (const id of confirmLost(lost, performance.now())) {
       runtime.logger.warn('process.predecessor_lost', {
         processId: id,
-        reason: 'ended_without_a_complete_stop',
+        reason: 'silent_without_a_complete_stop',
         remedy: 'compare_the_stop_grace_period_with_the_stop_window',
       })
     }
@@ -328,7 +331,10 @@ export async function composeRole(
       await heartbeat()
       await readiness.evaluate()
       timers = [
-        setInterval(() => void heartbeat().then(tellLostPredecessors), HEARTBEAT_INTERVAL_MS),
+        setInterval(
+          () => void heartbeat().then((beaten) => (beaten ? tellLostPredecessors() : undefined)),
+          HEARTBEAT_INTERVAL_MS,
+        ),
         setInterval(() => void readiness.evaluate(), options.readinessIntervalMs ?? 5000),
       ]
     },
