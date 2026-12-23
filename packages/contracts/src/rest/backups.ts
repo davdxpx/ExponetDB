@@ -6,6 +6,7 @@ import {
   ClusterIdSchema,
   DrillIdSchema,
   EngineRunIdSchema,
+  MigrationIdSchema,
   NodeIdSchema,
   OperationIdSchema,
   PlanIdSchema,
@@ -475,6 +476,7 @@ export const ProtectionReasonSchema = z
       'checked_logical_only',
       'checked_not_listed',
       'checked_catalog_stale',
+      'checked_before_timeline_change',
       'wal_archive_failing',
       'wal_gap',
       'rpo_above_objective',
@@ -483,6 +485,8 @@ export const ProtectionReasonSchema = z
       'drill_overdue',
       // A counted drill passed, and no backup policy says when the next one is due.
       'drill_cadence_missing',
+      // The last counted drill restored a backup older than a promotion or a switch of the server.
+      'drill_before_timeline_change',
       'drill_failed',
       // Drills passed, but none counted what it restored.
       'drill_not_counted',
@@ -625,7 +629,160 @@ export const RestorePlanRequestSchema = z
   .meta({
     id: 'RestorePlanRequest',
     description:
-      'Plan a recovery of a target into a new cluster directory on a node (never in place, ADR-0038 §3). The switch of the target is a separate critical placement plan. Agents may plan; the plan is denied for them (restore.human-only) and keeps the analysis.',
+      'Plan a recovery of a target into a new cluster directory on a node (never in place, ADR-0038 §3). The target keeps its running cluster: the plan leaves a checked, stopped copy on the node, and switching to it is not built. Agents may plan; the plan is denied for them (restore.human-only) and keeps the analysis.',
+  })
+
+/** At most one of `backup` and `at`; neither: the latest recoverable point. */
+export const RestorePreviewQuerySchema = z.strictObject({
+  repository: BackupRepositoryIdSchema,
+  backup: BackupIdSchema.optional().meta({ description: 'Restore this backup.' }),
+  at: TimestampSchema.optional().meta({
+    description: 'Restore to this point in time. Neither backup nor at: the latest point.',
+  }),
+})
+
+/** Codes of what ExponetDB cannot say about a recovery (C-30). */
+export const RESTORE_NOT_KNOWN = [
+  // Which rows were added, changed or deleted: ExponetDB reads no data.
+  'changed_rows',
+  // Anything done to the database without ExponetDB: tables, extensions, roles, databases.
+  'changes_outside_exponetdb',
+  // Known is when the last WAL file the node reported was copied; after a backlog its data is older.
+  'archive_backlog',
+  // No copy the node reported could be matched to the listing of this repository.
+  'archive_end_time',
+  // WAL is missing after the backup began: how far the replay gets is open.
+  'replay_past_gap',
+  // The node could not list whether WAL is missing.
+  'archive_gaps',
+  // The ledgers of some other databases of the cluster were never read.
+  'other_ledgers',
+] as const
+
+export const RestorePreviewSchema = z
+  .object({
+    targetId: TargetIdSchema,
+    clusterId: ClusterIdSchema,
+    repositoryId: BackupRepositoryIdSchema,
+    backup: z.object({
+      id: BackupIdSchema,
+      finishedAt: TimestampSchema,
+      sizeBytes: z.int().min(0).nullable(),
+      verification: z.enum(['pending', 'passed', 'failed']),
+    }),
+    reaches: z
+      .object({
+        at: TimestampSchema,
+        basis: z.string().meta({
+          'x-extensible-enum': ['requested_time', 'last_known_copy', 'backup_end'],
+        }),
+        bound: z.string().meta({ 'x-extensible-enum': ['exact', 'last_known', 'at_least'] }),
+      })
+      .meta({
+        description:
+          'The point the copy reaches. exact: the requested time (a recovery that cannot reach it fails and leaves no usable copy). last_known: the archive to its end, given as the time of the last WAL copy the node reported; its data can be older and the repository can hold later WAL, so it bounds nothing. at_least: the end of the backup, when nothing measured says how far the archive leads beyond it.',
+      }),
+    missing: z.object({
+      seconds: z.int().min(0).meta({
+        description:
+          'From reaches.at to calculatedAt: with last_known the time since that copy and no bound, with at_least the most. It grows for as long as the running database is written to.',
+      }),
+      uncertaintySeconds: z.int().min(0).nullable().meta({
+        description:
+          'The clock difference the node last reported; null when it was never measured.',
+      }),
+    }),
+    archive: z.object({
+      lastCopyAt: TimestampSchema.nullable().meta({
+        description:
+          'When the last WAL copy the node reported was made; the repository can hold later WAL. Null when no reported copy matches the listing of this repository.',
+      }),
+      listedAt: TimestampSchema.nullable(),
+      continuous: z.boolean().nullable().meta({
+        description:
+          'Whether no WAL is missing since the backup began, by the last listing; null when that could not be listed.',
+      }),
+      failing: z.boolean().nullable().meta({
+        description: 'Whether archiving was failing when the node last looked; null when unknown.',
+      }),
+      checkedAt: TimestampSchema.nullable(),
+    }),
+    window: z.object({ from: TimestampSchema, to: TimestampSchema }).nullable().meta({
+      description:
+        'The points in time a plan accepts, going by the last reading. The end is a copy time: a recovery to a point near it can still fail.',
+    }),
+    recorded: z
+      .object({
+        since: TimestampSchema.meta({
+          description:
+            'The requested time; otherwise the end of the backup, the last point surely in the copy.',
+        }),
+        migrations: z.object({
+          items: z
+            .array(
+              z.object({
+                migrationId: MigrationIdSchema,
+                name: untrustedText(200, 'Migration name.'),
+                change: z.enum(['applied', 'reverted']),
+                at: TimestampSchema,
+              }),
+            )
+            .max(50),
+          total: z.int().min(0),
+          observedAt: TimestampSchema.nullable().meta({
+            description: "When the target's ledger was last read; null when never.",
+          }),
+        }),
+        otherMigrations: z
+          .object({
+            total: z.int().min(0),
+            unread: z.int().min(0).meta({
+              description: 'Other registered databases whose ledger was never read.',
+            }),
+          })
+          .meta({
+            description: 'Migrations applied or reverted in the other databases of the cluster.',
+          }),
+        changes: z.object({
+          items: z
+            .array(
+              z.object({
+                kind: z.string().max(64),
+                operationId: OperationIdSchema,
+                outcome: z.string().meta({
+                  'x-extensible-enum': ['applied', 'partially_applied', 'unknown', 'running'],
+                }),
+                at: TimestampSchema.meta({
+                  description:
+                    "When its run ended, or, while it runs, its last sign (ExponetDB's clock).",
+                }),
+              }),
+            )
+            .max(50),
+          total: z.int().min(0),
+        }),
+      })
+      .meta({
+        description:
+          'What ExponetDB itself changed after `since` (newest first): migrations, roles and passwords, extensions. Unless reaches.bound is exact, the copy may hold some of it.',
+      }),
+    otherDatabases: z.int().min(0).meta({
+      description:
+        'Other registered databases of the same cluster: a physical backup restores all of them to the same point.',
+    }),
+    duration: z
+      .object({ seconds: z.int().min(0), drillAt: TimestampSchema.nullable() })
+      .nullable()
+      .meta({
+        description: 'Measured by the last passed, counted drill; null when there is none.',
+      }),
+    notKnown: z.array(z.string().meta({ 'x-extensible-enum': RESTORE_NOT_KNOWN })).max(16),
+    calculatedAt: TimestampSchema,
+  })
+  .meta({
+    id: 'RestorePreview',
+    description:
+      'What a recovery would leave out, from measured and recorded facts only (C-30). Reading it changes nothing and plans nothing.',
   })
 
 export const DrillSelectionSchema = z
@@ -861,6 +1018,7 @@ export const BackupDependencySchema = z
 export type BackupRepositoryAdoptRequest = z.infer<typeof BackupRepositoryAdoptRequestSchema>
 export type BackupPolicyBody = z.infer<typeof BackupPolicyBodySchema>
 export type RestorePlanRequest = z.infer<typeof RestorePlanRequestSchema>
+export type RestorePreview = z.infer<typeof RestorePreviewSchema>
 export type DrillPlanRequest = z.infer<typeof DrillPlanRequestSchema>
 export type BackupProtection = z.infer<typeof BackupProtectionSchema>
 export type RestoreCounts = z.infer<typeof RestoreCountsSchema>

@@ -2445,6 +2445,17 @@ export const ACTIONS = {
     wave: '9',
     basis: 'restore.md §3, §6; ADR-0038',
   }),
+  'restore.preview': read(
+    'What a recovery of a target would leave out (no plan is stored)',
+    'target',
+    'restore.plan',
+    {
+      clientKinds: REST_ONLY,
+      scope: scopeNamed('restore.plan'),
+      wave: '9',
+      basis: 'restore.md §2; C-30',
+    },
+  ),
   'restore.runbook.get': read(
     'The generated offline restore runbook of a repository (no secrets)',
     'cluster',

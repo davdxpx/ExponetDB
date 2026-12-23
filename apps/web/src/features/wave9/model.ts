@@ -36,6 +36,7 @@ export type RestoreList = ResponseOf<'listRestores'>
 export type Restore = RestoreList['restores'][number]
 export type BackupOverview = ResponseOf<'getBackupOverview'>
 export type OverviewItem = BackupOverview['clusters'][number]
+export type RestorePreview = ResponseOf<'previewRestore'>
 export type Runbook = ResponseOf<'getRestoreRunbook'>
 
 // ----- statements -----
@@ -233,6 +234,8 @@ const REASON_KEYS: Readonly<Record<string, MessageKey>> = {
   checked_logical_only: 'wave9.reason.checkedLogicalOnly',
   checked_not_listed: 'wave9.reason.checkedNotListed',
   checked_catalog_stale: 'wave9.reason.checkedCatalogStale',
+  checked_before_timeline_change: 'wave9.reason.checkedBeforeTimelineChange',
+  drill_before_timeline_change: 'wave9.reason.drillBeforeTimelineChange',
   drill_cadence_missing: 'wave9.reason.drillCadenceMissing',
   drill_failed: 'wave9.reason.drillFailed',
   lock_not_proven: 'wave9.reason.lockNotProven',

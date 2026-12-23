@@ -1,3 +1,5 @@
+import type { FailureKind } from '@exponetdb/contracts'
+
 /**
  * What to do after an operation that is not a migration did not pass its
  * verification, or stopped before it. The catalog's texts for these codes
@@ -64,4 +66,89 @@ export function verificationAdvice(
         'It ran, but the check afterwards could not finish, so the result is not confirmed. Nothing runs again by itself: a person looks at what the operation changed and decides how it ends (Web App or CLI).')
     : (ENDED_UNCHECKED[kind] ??
         'It ran, but the check afterwards could not finish, so the result is not confirmed. The operation has ended. Look at what it changed before you plan it again.')
+}
+
+/** The statement a migration stopped at outside a transaction, as `migrations[]` of the operation shows it. */
+export interface StoppedStatement {
+  readonly statementIndex: number | null
+  /** The condition name of its SQLSTATE (`unique_violation`), never PostgreSQL's message. */
+  readonly condition?: string | undefined
+  readonly failureKind?: FailureKind | undefined
+}
+
+/** Conditions whose way forward is another than the one of their kind. */
+const BEFORE_RESUME_OF: Readonly<Record<string, string>> = {
+  unique_violation:
+    'Some rows share a value that must be unique: a resume fails until they are corrected, and no other migration can be planned here. Find them with GROUP BY over the columns of the index; the application or a person corrects them.',
+  query_canceled:
+    'It ran longer than the time limit of its migration. A resume has the same limit, so it helps only when the server has less to do then; otherwise report it to your human.',
+  insufficient_privilege:
+    'The execution role lacks a right. A person with the rights of the owner grants it first.',
+}
+
+/** What has to happen before a resume can succeed, by the kind of the failure. */
+const BEFORE_RESUME: Readonly<Record<FailureKind, string>> = {
+  data: 'The rows that are there do not allow the change, so a resume fails again until they are corrected. No other migration can be planned here until this one is finished, so the application or a person corrects the rows.',
+  definition:
+    'The statement does not fit the database as it is, so a resume without another change fails the same way. Its text is fixed now: report it to your human.',
+  environment:
+    'The server could not do it (space, memory or another limit). An administrator settles that first.',
+  transient: 'It met a lock, a conflict or a lost connection, so a resume can succeed.',
+  unknown: 'Find out from the condition and the statement why it failed, and settle that first.',
+}
+
+/**
+ * A migration outside a transaction stopped at a failed statement. The catalog's text of
+ * `VERIFICATION_FAILED` says that the change is applied, which is wrong here: the failed
+ * statement is the finding, not verify.sql.
+ */
+export function stoppedAdvice(stopped: StoppedStatement): { message: string; remediation: string } {
+  const which =
+    stopped.statementIndex === null
+      ? 'It stopped'
+      : `It stopped at statement ${stopped.statementIndex} (counted from 0)`
+  // A lock timeout reports the condition of a time limit too, but its kind is transient.
+  const before =
+    stopped.condition !== undefined &&
+    stopped.failureKind !== 'transient' &&
+    Object.hasOwn(BEFORE_RESUME_OF, stopped.condition)
+      ? BEFORE_RESUME_OF[stopped.condition]
+      : BEFORE_RESUME[stopped.failureKind ?? 'unknown']
+  return {
+    message: `${which}, outside a transaction${stopped.condition === undefined ? '' : ` (${stopped.condition})`}. What ran before that stays applied; the change is not complete.`,
+    remediation: `${before} Then plan the rest with migration_resume_plan; cleanup: true removes the INVALID index a failed concurrent index build leaves and builds it again. migration_status shows whether it was finished since. If no resume can be planned, report the operation id to your human.`,
+  }
+}
+
+/**
+ * A plan of several migrations that ended between two of them: some are applied, the others took
+ * no effect or never started. Nothing is half done, so there is nothing to resume.
+ */
+export const ENDED_BETWEEN_MIGRATIONS = {
+  message:
+    'The plan ended between two migrations: the applied ones stay, the others took no effect.',
+  remediation:
+    'migrations[] shows how each ended (errorCode; condition, gate and nextSteps where there are any). Settle that cause first. An applied one whose verification failed needs a corrected verify.sql (a verify revision, then migration_verify) or a forward fix. Then plan the ones that were not applied; the applied ones are not planned again.',
+} as const
+
+/** The next step for a finding that blocks a resume plan (`migration.resume`). */
+const RESUME_FINDING_REMEDIATION: Readonly<Record<string, string>> = {
+  resume_cleanup_required:
+    'Call migration_resume_plan again with cleanup: true: it removes the INVALID index and builds it again. Correct the cause of the first failure before you apply it.',
+  resume_readback_ambiguous:
+    'Do not plan it again: a person looks at the target and decides whether the statement took effect.',
+  statement_forbidden:
+    'The rest of the migration holds a statement that may not run. Report it to your human.',
+}
+
+/** What to do about a finding that blocks a resume plan, and whose move it is. */
+export function resumeFindingStep(
+  rule: string,
+): { readonly kind: 'replan' | 'ask_human'; readonly remediation: string } | undefined {
+  const remediation = Object.hasOwn(RESUME_FINDING_REMEDIATION, rule)
+    ? RESUME_FINDING_REMEDIATION[rule]
+    : undefined
+  return remediation === undefined
+    ? undefined
+    : { kind: rule === 'resume_cleanup_required' ? 'replan' : 'ask_human', remediation }
 }
