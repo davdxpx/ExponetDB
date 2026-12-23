@@ -26,6 +26,54 @@ function key(schema: string | null, name: string): string {
   return schema === null ? name : `${schema}.${name}`
 }
 
+/**
+ * What a statement drops, as the plan names it: `table public.accounts`,
+ * `column public.accounts.email`. A part of a table carries the table's name; `column
+ * public.email` would name nothing that exists.
+ */
+export function droppedObjects(statements: readonly StatementFacts[]): string[] {
+  return statements
+    .flatMap((s) => s.objects.filter((o) => o.action === 'drop'))
+    .map((o) => {
+      const name = o.table === undefined ? o.name : `${o.table.name}.${o.name}`
+      return `${o.kind} ${key(o.schema, name)}`.slice(0, 300)
+    })
+}
+
+/** The longest `kind` the contract of a plan's analysis takes. */
+const KIND_LENGTH = 64
+
+/**
+ * The readable kind, with what a person must not miss and the bare kind does not say: that a drop
+ * takes everything along that depends on it, that a compound statement deletes or overwrites rows
+ * its verb does not name, that a partition leaves, that the owner or the security of an object
+ * changes.
+ */
+export function statementKind(s: StatementFacts): string {
+  const security = s.expectations.flatMap((e) => {
+    if (e.kind !== 'row_security') return []
+    if (e.enabled !== undefined) return [`ROW SECURITY ${e.enabled ? 'ON' : 'OFF'}`]
+    return e.forced === undefined ? [] : [`${e.forced ? '' : 'NO '}FORCE ROW SECURITY`]
+  })
+  const words = [
+    ...(s.cascade ? ['CASCADE'] : []),
+    ...(s.details.alsoChanges === 'delete' ? ['WITH DELETE'] : []),
+    ...(s.details.detachesPartition === true ? ['DETACH PARTITION'] : []),
+    ...security,
+    ...(s.details.ownerChange === true ? ['OWNER'] : []),
+    ...(s.details.securityDefiner === true ? ['SECURITY DEFINER'] : []),
+    ...(s.details.viewSecurity === true ? ['VIEW SECURITY'] : []),
+    ...(s.details.alsoChanges === 'update' ? ['WITH UPDATE'] : []),
+    ...(s.details.callsFunctions === true ? ['WITH FUNCTION CALL'] : []),
+  ]
+  // The most important words come first; one that does not fit is left out, never cut in half.
+  let kind = s.kind.slice(0, KIND_LENGTH)
+  for (const word of words) {
+    if (kind.length + 1 + word.length <= KIND_LENGTH) kind += ` ${word}`
+  }
+  return kind
+}
+
 export function statementAnalysis(
   s: StatementFacts,
   /** Whether a lock is on a table the same transactional bundle created (maturation F-12). */
@@ -35,7 +83,7 @@ export function statementAnalysis(
   return {
     index: s.index,
     line: s.line,
-    kind: s.kind.slice(0, 64),
+    kind: statementKind(s),
     transactional: !s.autocommitOnly,
     compatibility: worst(s.compatibility),
     lock:
@@ -209,13 +257,7 @@ export function migrationAnalysis(
       observed,
       agreement: observed !== 'unknown' && order.indexOf(declared) >= order.indexOf(observed),
     },
-    destructive: statements
-      .flatMap((s) =>
-        s.objects
-          .filter((o) => o.action === 'drop')
-          .map((o) => `${o.kind} ${key(o.schema, o.name)}`),
-      )
-      .map((d) => d.slice(0, 300)),
+    destructive: droppedObjects(statements),
     lockSeverity: report.lockSeverity,
     rewriteRisk,
     rollback: {
