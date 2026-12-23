@@ -266,7 +266,7 @@ export async function planView(q: Queryable, plan: PlanRecord): Promise<PlanView
               },
         }
       : {}),
-    ...(kind.startsWith('migration.') || kind.startsWith('drift.')
+    ...(kind.startsWith('migration.') || kind.startsWith('drift.') || kind.startsWith('restore.')
       ? { policyRules: policyRulesOf(policy) }
       : {}),
   }
@@ -1386,43 +1386,47 @@ export function explainPlan(
     read.kind === 'migration.resume' && read.decision === 'deny' && findings[0] !== undefined
       ? resumeFindingStep(findings[0].rule)
       : undefined
+  // No change of the plan lets an agent pass this rule: the step is a person's.
+  const humanOnly = denials.find((d) => d.rule === 'restore.human-only')
   const consumed = read.state !== 'active'
   const resolution: PlanExplanation['resolution'] =
     resume !== undefined
       ? { kind: resume.kind, reason: resume.remediation }
-      : read.decision === 'deny'
-        ? denials.some((d) => d.result === 'unknown') &&
-          denials.every((d) => d.result === 'unknown')
-          ? {
-              kind: 'retry',
-              pollAfterSeconds: 60,
-              reason: 'A rule could not be evaluated (unknown); plan again later.',
-            }
-          : {
-              kind: 'fix_input',
-              reason:
-                'The policy denies the plan; it never becomes appliable. Change the change or the order of work so the denying rules pass, then plan again.',
-            }
-        : consumed
-          ? {
-              kind: 'none',
-              reason: `The plan is ${read.state}${read.operationId == null ? '' : `; its operation is ${read.operationId}`}.`,
-            }
-          : requirements.some((q) => q.satisfiedBy !== 'agent' && q.kind !== 'approval')
+      : humanOnly
+        ? { kind: 'ask_human', reason: humanOnly.remediation ?? humanOnly.message }
+        : read.decision === 'deny'
+          ? denials.some((d) => d.result === 'unknown') &&
+            denials.every((d) => d.result === 'unknown')
             ? {
-                kind: requirements.some((q) => q.satisfiedBy === 'admin')
-                  ? 'ask_admin'
-                  : 'ask_human',
-                reason:
-                  'A requirement only a person or an administrator can satisfy must be met before applying.',
+                kind: 'retry',
+                pollAfterSeconds: 60,
+                reason: 'A rule could not be evaluated (unknown); plan again later.',
               }
             : {
-                kind: 'none',
+                kind: 'fix_input',
                 reason:
-                  read.decision === 'require'
-                    ? 'Apply it with plan_apply; it then waits for the approval, and you give the approval link to your human.'
-                    : 'Apply it with plan_apply before it expires.',
+                  'The policy denies the plan; it never becomes appliable. Change the change or the order of work so the denying rules pass, then plan again.',
               }
+          : consumed
+            ? {
+                kind: 'none',
+                reason: `The plan is ${read.state}${read.operationId == null ? '' : `; its operation is ${read.operationId}`}.`,
+              }
+            : requirements.some((q) => q.satisfiedBy !== 'agent' && q.kind !== 'approval')
+              ? {
+                  kind: requirements.some((q) => q.satisfiedBy === 'admin')
+                    ? 'ask_admin'
+                    : 'ask_human',
+                  reason:
+                    'A requirement only a person or an administrator can satisfy must be met before applying.',
+                }
+              : {
+                  kind: 'none',
+                  reason:
+                    read.decision === 'require'
+                      ? 'Apply it with plan_apply; it then waits for the approval, and you give the approval link to your human.'
+                      : 'Apply it with plan_apply before it expires.',
+                }
   return {
     planId: read.id,
     kind: read.kind,

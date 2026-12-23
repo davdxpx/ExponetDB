@@ -26,14 +26,15 @@ export function isHealthKey(value: unknown): value is HealthKey {
 
 type ChipState = HealthKey | 'none'
 
+/** Loudness follows need: what works is a quiet tint, what is broken is a solid mark. */
 const COLORS: Readonly<Record<ChipState, string>> = {
-  healthy: 'border-state-healthy bg-state-healthy text-state-healthy-foreground',
-  degraded: 'border-state-degraded bg-state-degraded text-state-degraded-foreground',
-  unhealthy: 'border-state-unhealthy bg-state-unhealthy text-state-unhealthy-foreground',
-  unreachable: 'border-state-unhealthy bg-state-unhealthy text-state-unhealthy-foreground',
-  unknown: 'border-state-unknown bg-state-unknown text-state-unknown-foreground',
-  suspended: 'border-state-stale bg-state-stale text-state-stale-foreground',
-  none: 'border-state-unknown bg-state-unknown text-state-unknown-foreground',
+  healthy: 'bg-success/10 text-success-600',
+  degraded: 'bg-warning/10 text-warning-600',
+  unhealthy: 'bg-state-unhealthy text-state-unhealthy-foreground',
+  unreachable: 'bg-state-unhealthy text-state-unhealthy-foreground',
+  unknown: 'bg-surface-200 text-foreground-light',
+  suspended: 'bg-surface-200 text-foreground-light',
+  none: 'bg-surface-200 text-foreground-light',
 }
 
 const LABELS: Readonly<Record<ChipState, MessageKey>> = {
@@ -77,7 +78,7 @@ export function HealthChip(props: {
     <span
       data-health={state}
       className={cn(
-        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs leading-4 font-medium whitespace-nowrap',
+        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs leading-4 font-medium whitespace-nowrap',
         COLORS[state],
         props.className,
       )}
