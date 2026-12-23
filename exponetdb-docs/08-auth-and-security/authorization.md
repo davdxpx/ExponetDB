@@ -171,6 +171,14 @@ engine decides; the delegation can only take away.
   lints through `migration_plan` on a target it covers. Tests:
   `apps/server/test/mcp.int.test.ts` ("lists nodes and audit events of what
   a restricted grant covers").
+- **The audit of some databases** **[DECIDED]** (2026-12-23, under the
+  owner's delegation): a person or grant that holds `audit.read` for a
+  product, project, environment or target and not for the installation gets
+  the same filtered list from `audit.search` without a target. It was
+  refused before, so somebody with a role in one product had to ask for each
+  database by its id. Events of the installation, the chain
+  (`audit.chain.get`) and the export stay for the global permission. Test:
+  `apps/server/test/http-audit-scope.int.test.ts`.
 - **No presence.** A delegated principal never has a fresh
   re-authentication, never reaches `self` actions (own sessions, factors,
   grants, consent) and never satisfies a policy `reauth` requirement;
