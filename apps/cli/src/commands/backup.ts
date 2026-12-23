@@ -277,6 +277,27 @@ function runbookFacts(rb: RestoreRunbook, where: string): Block[] {
   ]
 }
 
+/** How many checks passed, and what the failed ones found (a drill fails because of these). */
+function checksOf(
+  checks: readonly {
+    readonly check: string
+    readonly outcome: string
+    readonly detail: string | null
+  }[],
+): string {
+  if (checks.length === 0) return '-'
+  const skipped = checks.filter((c) => c.outcome === 'not_run').length
+  const run = checks.length - skipped
+  // A check that did not run is said so: "5/8 passed" alone reads like three failures.
+  const passed = `${checks.filter((c) => c.outcome === 'passed').length}/${run} passed${skipped === 0 ? '' : `, ${skipped} not run`}`
+  const failed = checks.filter((c) => c.outcome === 'failed' || c.outcome === 'error')
+
+  if (failed.length === 0) return passed
+  // The names first: a narrow terminal cuts the end of the line.
+  const details = failed.flatMap((c) => (c.detail === null ? [] : [`${c.check}: ${c.detail}`]))
+  return `${passed}; failed: ${failed.map((c) => c.check).join(', ')}${details.length === 0 ? '' : ` (${details.join('; ')})`}`
+}
+
 export const backupCommands: readonly CommandSpec[] = [
   // ----- reads -----
   fieldListCommand({
@@ -919,9 +940,7 @@ export const backupCommands: readonly CommandSpec[] = [
       dash(r.targetId),
       `${r.source.repositoryId} ${r.source.backupId ?? r.source.pointInTime ?? 'latest'}`,
       `${r.destination.kind} on ${r.destination.nodeId}`,
-      r.checks.length === 0
-        ? '-'
-        : `${r.checks.filter((c) => c.outcome === 'passed').length}/${r.checks.length} passed`,
+      checksOf(r.checks),
       ago(r.createdAt, now),
     ],
     empty: 'No restores.',

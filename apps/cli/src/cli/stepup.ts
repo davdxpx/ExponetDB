@@ -56,7 +56,7 @@ export async function stepUpHeader(
   ctx.io.stderr(`This needs a fresh confirmation in your browser.\n`)
   ctx.io.stderr(`Open ${created.verificationUri}\n`)
   ctx.io.stderr(
-    `Code: ${created.userCode ?? '(see the browser)'} (check that the page shows this code; confirm only commands you started)\n`,
+    `Code: ${created.userCode ?? '(see the browser)'} (type it on that page; confirm only commands you started)\n`,
   )
   ctx.io.openBrowser(created.verificationUri)
   return waitForConfirmation(ctx, remote, created)
