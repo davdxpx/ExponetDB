@@ -263,6 +263,12 @@ signed-in session, so a first visit is not told that a session ended. When
 production target with a compact mark, named for a reader, instead of the full
 chip (REV-WEB1 R2-4).
 
+**[OBSERVED]** An open page belongs to the person it was opened for. When
+somebody else signs in in the same browser (another tab), it notices with its
+next request or when it comes back into view or gets the focus, sends nothing more, disappears
+and opens the start page for the person who is signed in
+([ADR-0032](../01-architecture/adr/0032-web-app-browser-transport.md) item 4).
+
 **[DECIDED]** (owner, 2026-10-21) The account pages are laid out as Studio's:
 the pages are listed in the account's column (§2), not as tabs on the page;
 each section is a title above a card, each setting a row of the card with its
