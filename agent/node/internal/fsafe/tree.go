@@ -218,6 +218,17 @@ func (d *Dir) Mkdir(name string, o Owner) error {
 	return d.syncFor(name)
 }
 
+// RemoveDir removes the directory name, which has to be empty.
+func (d *Dir) RemoveDir(name string) error {
+	if err := validName(name); err != nil {
+		return err
+	}
+	if err := unlinkatFlags(d.fd, name, atRemoveDir); err != nil {
+		return err
+	}
+	return d.syncFor(name)
+}
+
 // OpenDir opens the subdirectory name of d without following a symlink.
 func (d *Dir) OpenDir(name string) (*Dir, error) {
 	if err := validName(name); err != nil {

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Accepted for development** (2026-12-22, decided under the owner's delegation). Nothing is built yet (§9) |
+| Status | **Accepted for development** (2026-12-22, decided under the owner's delegation). Built: the host-side steps and their lab (§9, piece 2). Nothing uses them yet |
 | Date | 2026-12-22 |
 | Builds on | [ADR-0043](./0043-second-server-and-switchover.md) (fence, epochs, copies beside a data directory), [ADR-0037](./0037-durable-long-running-node-capabilities.md) (supervised engine runs) |
 | Related | [`upgrades.md` §4](../../12-operations/upgrades.md#4-postgresql-major-upgrades), [`registry.md` §3](../../02-control-plane/registry.md#3-changing-where-a-target-lives) |
@@ -86,7 +86,7 @@ ends the operation, also when the copy's host is lost.
 | 2 | — | **fence the primary** (ADR-0043 §2). Writes stop, reads go on |
 | 3 | stop following where it is, drop the slot | wait until the copy has everything up to the fence's end |
 | 4 | promote the copy, count, stop it | the same, without counting the rows |
-| 5 | `initdb` with the old cluster's settings, `pg_upgrade --check`, `pg_upgrade --link` | the same |
+| 5 | `initdb` with the old cluster's settings, `pg_upgrade --link`, which makes all its checks before it changes anything | the same |
 | 6 | start the new cluster in private, make the missing statistics, compare | the same, without counting the rows; write the new generation into the markers (§6) |
 | 7 | write `standby.signal`, start it with the instance's **real** configuration, but without network and archiving | write `standby.signal`, put it into its place, let the service manager start it: **read-only** |
 | 8 | report, remove everything | **open**: promote it |
@@ -103,7 +103,11 @@ The private server of step 6 runs with the real configuration's values for
 `max_connections`, `max_worker_processes`, `max_wal_senders`,
 `max_prepared_transactions` and `max_locks_per_transaction`: a standby refuses to
 start with lower ones than the server before it had. The copy needs at least the
-primary's.
+primary's. The new instance's `postgresql.conf` and `pg_hba.conf` have to lie
+outside its data directory: a new cluster takes that place with files of its own.
+
+In the rehearsal's step 7 clients on the same host can reach the server through
+its socket and read from it. It listens on no network address.
 
 The rehearsal is the same code. It adds the count of every table's rows on both
 sides of `pg_upgrade`, on the copy. The real change compares databases, tables,
@@ -134,7 +138,8 @@ followed (principle 7).
 **Giving up** is ADR-0043 §5, with the new server in the place of the standby:
 
 1. the host of the new version records durably that this epoch is given up and
-   refuses to open from then on. If the new cluster is in its place, it stays
+   refuses to open from then on. Once the opening was asked for, a data directory
+   that is missing or empty is no answer: its volume may not be mounted. If the new cluster is in its place, it stays
    there with `standby.signal`, until it is removed;
 2. only when that host has confirmed that nothing was opened, the old primary is
    fenced in the same epoch, because the order to fence may never have arrived,
@@ -155,8 +160,11 @@ new server: it is marked as not fenced, its agent fences it first, and
 decides what it does until then. Rows it had accepted are not on the released
 primary.
 
-Once files were linked, the copy cannot be used again. A change that was given up
-needs a new copy.
+From the start of step 5 on the copy belongs to its epoch: a change that was given
+up needs a new copy. Within the epoch the step can be repeated wherever it ended.
+Until the new cluster is started for itself, the linked files are as they were:
+what was made of them is removed, the copy's control file gets its name back, and
+the step begins again.
 
 After the opening there is only the way forward. The copy's own directory is
 removed by the operation: its files are the new server's, under a second name, and
@@ -174,18 +182,32 @@ Refused, each finding named, in the plan and again right before the fence:
   not make;
 - an **unlogged table** that a person did not accept to lose the content of.
   A standby holds none of it, and the fence empties it on the old primary too;
+- an **index whose building failed**, until a person accepts that it is not there
+  afterwards: `pg_upgrade` leaves it out. A unique index that was never finished is better noticed
+  before;
+- in the new instance's configuration: `archive_mode = always`, which would archive
+  before the opening; a `restore_command`, because the old cluster's archive can
+  hold a timeline that the new one takes for its own (it is set after the opening);
+  a `data_directory` that is not the mapped one;
 - an extension or a library that the new version does not have on that host;
 - another processor architecture, or another version of the C library or ICU than
   the primary's: text would sort differently, and indexes on it, also unique
-  ones, would be wrong without an error;
+  ones, would be wrong without an error. The old and the new programs on one host
+  can use two versions too, so the versions both see are compared again after
+  `pg_upgrade`;
 - not enough space: the data, what it grows by, the WAL kept for the copy, and on
   the primary's own disk a reserve for the primary;
 - a copy that does not stream, is far behind, or whose slot lost WAL, and a
   second server that does not answer: writes would wait for them;
 - a migration, a backup, a drill or a switchover in progress.
 
-`pg_upgrade --check` runs on the copy in the rehearsal and finds the rest, for
-example columns of types that cannot be carried over.
+`pg_upgrade`'s own checks run on the copy in the rehearsal and find the rest, for
+example columns of types that cannot be carried over, or an extension whose
+library only loads when a server starts and is not on the list of §2. A database
+with a job scheduler such as pg_cron was not tried.
+
+The steps of §9, piece 2, look at the configuration and at the sorting themselves,
+but in the real change only after the fence. The check before it comes with piece 3.
 
 Said, without refusing:
 
@@ -274,8 +296,8 @@ stopped at the same position.
 | # | Piece | State |
 |---|---|---|
 | 1 | This decision | built |
-| 2 | The host-side steps and their lab: rehearsal, change, giving up, each cut short at every point | planned |
-| 3 | Capabilities, supervised runs, the pre-check | planned |
+| 2 | The host-side steps and their lab: rehearsal, change, giving up, each cut short at every point (`agent/node/internal/replica/major.go`) | built |
+| 3 | Capabilities, the pre-check, and supervised runs, of which only one at a time works on a copy, also when its agent ended | planned |
 | 4 | Operations and plans: the rehearsal, the change; registry, baseline, backups | planned |
 | 5 | Web App and CLI; the runbook for real servers | planned |
 
@@ -302,6 +324,43 @@ use.
   when a rehearsal shows that the files are what takes the time.
 - **Upgrade the standby and let the primary go on.** The changes made meanwhile
   can then only come by logical replication, with its limits (§1).
+
+## Evidence
+
+The lab of ADR-0043 has a second part (`lab_major_pglab_test.go`, build tag
+`pglab`). It takes a pair of real PostgreSQL 16 or 17 servers to a new PostgreSQL
+18 server while clients write to **all three** the whole time, with the same lost,
+late and repeated orders, cut lines and crashes, and with failures of the new
+server's host. At random it rehearses before, and gives the change up. After every
+attempt exactly one of the three accepts writes, also after a restart of all, and
+it has every row that was confirmed.
+
+On 2026-12-23 a run of 60 changes (seed 1797990859888546802) passed: 38 rehearsals,
+77 changes given up and then made again, 171 failures of the new host, and none of
+about 267,000 confirmed rows lost. It ran without the right to trace other
+processes, which the packaged helper does not have either. Once the old
+standby did not start any more after a change was given up, which is PostgreSQL's
+own doing (ADR-0043 §7), and the lab built it again; more than a few would fail
+the run. CI
+makes four changes and the directed tests.
+
+Directed tests end the conversion and the placing at each of more than a hundred
+points, around every written file and every program that runs, and once more by time
+in the middle of `pg_upgrade`. Each time the step is repeated. As soon as the new
+cluster is in its place, its service starts it after each end, and nothing accepts
+a write before the opening. Others cover the refusals of these steps, a sequence
+and rows that are missing afterwards, a real configuration that does not start, a
+process number that belongs to another server after the host failed, and late
+orders after giving up.
+
+The lab was checked against 36 broken versions of the steps, and fails with each of
+them. Among them: no `standby.signal`, the copy of another epoch, a comparison that
+finds nothing, the control file left renamed, no check of the collations.
+
+**Not proven**: two machines, a service manager, a loss of power, archiving, two
+versions of the sorting library on one host (all versions here use the same one;
+the test changes the new cluster's catalog instead), and how long a real
+database takes. The lab's databases are small.
 
 ## Sources
 

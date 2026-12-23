@@ -598,13 +598,16 @@ func installSignal(dir *fsafe.Dir) error {
 
 // ----- promote -----
 
+// NoFollower is the slot of a promotion after which no standby follows.
+const NoFollower = "-"
+
 // Promote makes the standby the primary, once it has replayed everything up to
 // the fenced primary's end. This is the point of no return of a switchover.
 // Without that proof it is not promoted (ErrBehind), and nothing changed.
 //
 // slot is the one the old primary will read through. It exists before the
 // promotion, so the new primary keeps the WAL the old one needs from its first
-// moment on.
+// moment on. When nobody will follow, NoFollower says so.
 //
 // To give a switchover up, the fenced server itself is promoted: Hold first
 // proves in a later epoch that the standby was not and will not be promoted,
@@ -615,7 +618,7 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 		return Promotion{}, err
 	}
 	defer unlock()
-	if !slotRE.MatchString(slot) {
+	if slot != NoFollower && !slotRE.MatchString(slot) {
 		return Promotion{}, fmt.Errorf("replica: %q is not a slot name of ExponetDB", slot)
 	}
 	rec, err := m.readEpoch()
@@ -1024,6 +1027,9 @@ func (m *Member) EnsureSlot(ctx context.Context, epoch int64, slot string) error
 // WAL (max_slot_wal_keep_size) never works again and is replaced; whether its
 // reader still gets everything it needs shows when it follows.
 func ensureSlot(ctx context.Context, c *pgwire.Conn, slot string) error {
+	if slot == NoFollower {
+		return nil
+	}
 	rows, err := c.Query(ctx, `SELECT slot_type = 'physical' AS physical,
 		(restart_lsn IS NOT NULL AND wal_status IS DISTINCT FROM 'lost') AS usable
 		FROM pg_catalog.pg_replication_slots WHERE slot_name = $1`, slot)
