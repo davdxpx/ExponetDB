@@ -1009,6 +1009,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -14347,6 +14348,10 @@
           "cleanup": {
             "description": "Plan a cleanup of the failed statement’s leftovers (an invalid concurrent index) before continuing.",
             "type": "boolean"
+          },
+          "giveUp": {
+            "description": "Plan giving the migration up instead (migration.give_up): it stays not applied, an invalid index that the stopped statement made is dropped (cleanup: false keeps it), what finished stays, and the target takes migrations again. Not with cleanup: true or a break-glass grant.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -14483,7 +14488,7 @@
             "type": "array"
           },
           "incompleteNontransactional": {
-            "description": "Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.",
+            "description": "Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.",
             "items": {
               "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
@@ -17962,6 +17967,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -19044,6 +19050,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -20323,6 +20330,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -20858,6 +20866,7 @@
                     "migration.baseline",
                     "migration.import.replay",
                     "migration.resume",
+                    "migration.give_up",
                     "migration.rebaseline",
                     "ledger.reconcile",
                     "drift.accept",
@@ -21340,6 +21349,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -21921,6 +21931,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -51558,7 +51569,7 @@
             "session": []
           }
         ],
-        "summary": "Plan resuming a non-transactional bundle that stopped part-way (migration.resume), bound to its event log and partial state.",
+        "summary": "Plan resuming a non-transactional bundle that stopped part-way (migration.resume), or giving it up (migration.give_up, `giveUp`), bound to its event log and partial state.",
         "tags": [
           "targets"
         ],

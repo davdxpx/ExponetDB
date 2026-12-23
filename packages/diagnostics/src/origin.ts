@@ -206,7 +206,7 @@ const SCHEMA_OPERATIONS = `
              o.state IN ('succeeded', 'verification_failed', 'failed', 'canceled') AS done
         FROM operations.operation_events e WHERE e.operation_id = o.operation_id) t ON true
    WHERE t.started IS NOT NULL
-     AND (p.target_id = $1 AND o.kind IN ('migration.apply', 'migration.resume', 'migration.rollback')
+     AND (p.target_id = $1 AND o.kind IN ('migration.apply', 'migration.resume', 'migration.rollback', 'migration.give_up')
           OR o.kind IN ('migration.import.replay', 'postgres.extensions.apply'))`
 
 /** Says of each change made outside whether an operation ran after it began. */

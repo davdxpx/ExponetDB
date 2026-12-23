@@ -30,6 +30,8 @@ export interface TargetState {
   readonly meta: LedgerMeta
   readonly ledger: readonly LedgerRecord[]
   readonly ledgerStateHash: string
+  /** The event that last gave up a migration here ({@link lastGivenUp}). */
+  readonly givenUpSeq: string | null
   readonly fingerprint: string
   readonly snapshotComplete: boolean
   readonly extensions: Readonly<Record<string, string>>
@@ -147,6 +149,7 @@ export async function readTargetState(
     meta,
     ledger,
     ledgerStateHash: ledgerHashOf(ledger, meta.baselineId),
+    givenUpSeq: await lastGivenUp(tx),
     fingerprint: snapshot.fingerprint,
     snapshotComplete: snapshot.complete,
     extensions,
@@ -203,6 +206,7 @@ export async function readObservedState(
   return {
     ledger: [],
     ledgerStateHash: ledgerHashOf([], null),
+    givenUpSeq: null,
     fingerprint: snapshot.fingerprint,
     snapshotComplete: snapshot.complete,
     extensions: await installedExtensions(tx),
@@ -219,6 +223,19 @@ export async function readObservedState(
 /** A driver error of a target read, as the engine reports it (never the driver's text). */
 export function targetRefusal(error: unknown): MigrationError | TargetError | unknown {
   return error
+}
+
+const LAST_GIVEN_UP = sql`SELECT max(e.event_seq)::text AS seq FROM exponetdb.migration_events e
+ WHERE e.event = 'ledger_reconciled' AND e.detail ->> 'resolution' = 'given_up'`
+
+/**
+ * The event that last gave up a migration on the target, or null. What the migration had done to
+ * the rows shows neither in the ledger nor in the fingerprint, so a plan from before it is void.
+ */
+export async function lastGivenUp(
+  tx: Parameters<typeof readLedgerRows>[0],
+): Promise<string | null> {
+  return (await tx.query(LAST_GIVEN_UP))[0]?.textOrNull('seq') ?? null
 }
 
 const INCOMPLETE_NONTX = sql`SELECT DISTINCT e.migration_id FROM exponetdb.migration_events e

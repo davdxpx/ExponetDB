@@ -1951,7 +1951,7 @@
       },
       "subject": "target",
       "tierSemantics": "none",
-      "title": "Plan resuming a non-transactional bundle",
+      "title": "Plan resuming or giving up a non-transactional bundle",
       "verification": "none",
       "wave": "6"
     },
@@ -2802,6 +2802,41 @@
       "subject": "target",
       "tierSemantics": "subject",
       "title": "Resume a non-transactional bundle",
+      "verification": "required",
+      "wave": "6"
+    },
+    {
+      "basis": "operations-engine.md §2, failure-and-recovery.md §2: closes the stopped run and drops at most the invalid index it left; the same permission and scope as migration.resume",
+      "class": {
+        "class": "high",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "consequential",
+      "exclusivity": [
+        "target.schema"
+      ],
+      "humanOnly": false,
+      "id": "migration.give_up",
+      "mechanism": "stored_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "migrations.apply"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "tiered",
+        "permission": "migrations.apply"
+      },
+      "subject": "target",
+      "tierSemantics": "subject",
+      "title": "Give up a non-transactional bundle that stopped part-way",
       "verification": "required",
       "wave": "6"
     },
@@ -11402,7 +11437,7 @@
       },
       "group": "migrations",
       "message": "A non-transactional migration on this target stopped part-way; no other schema change is planned until it is resolved.",
-      "remediation": "Look at its operation (operation_list for the target, then operation_get). Still running: wait for its end. Ended: it says why it stopped; correct that cause first, then resume the migration in details.migrationId (migration_resume_plan; CLI: migration resume), with cleanup when a failed index build left an INVALID index. If no resume can be planned, report it to your human.",
+      "remediation": "Look at its operation (operation_list for the target, then operation_get). Still running: wait for its end. Ended: it says why it stopped; correct that cause first, then resume the migration in details.migrationId (migration_resume_plan; CLI: migration resume), with cleanup when a failed index build left an INVALID index. If it shall not be completed, or no resume can be planned, plan giving it up (giveUp; CLI: --give-up): what finished stays, and the target takes migrations again.",
       "retryable": false,
       "status": 409,
       "title": "Migration incomplete",
@@ -11529,7 +11564,7 @@
       },
       "group": "migrations",
       "message": "The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.",
-      "remediation": "applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or clean it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.",
+      "remediation": "applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or give it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.",
       "retryable": false,
       "status": 409,
       "title": "Bundle cannot be discarded",

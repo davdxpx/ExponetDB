@@ -582,7 +582,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_status',
-    toolVersion: 4,
+    toolVersion: 5,
     title: 'Migration status',
     description:
       'Applied and pending migrations of a target with their verification status, read live from the target ledger; applied and verified are separate.' +
@@ -1120,10 +1120,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_resume_plan',
-    toolVersion: 6,
+    toolVersion: 7,
     title: 'Plan resuming a migration',
     description:
-      'Plans continuing a non-transactional migration that stopped part-way, optionally cleaning an invalid concurrent index. Creates a plan; changes no database; apply with plan_apply.',
+      'Plans continuing a non-transactional migration that stopped part-way, or giving it up. Creates a plan; changes no database; apply with plan_apply.',
     action: 'migration.resume.plan',
     restOperationId: 'planMigrationResume',
     annotations: RECORDS,
@@ -1132,7 +1132,11 @@ export const MCP_TOOLS = [
       migrationId,
       cleanup: z.boolean().optional().meta({
         description:
-          'true: first remove the INVALID index a failed concurrent build left, then build it again.',
+          'true: first remove the INVALID index a failed concurrent build left, then build it again. false with giveUp: keep it.',
+      }),
+      giveUp: z.boolean().optional().meta({
+        description:
+          'true: end the migration instead; it stays not applied, what finished stays, the INVALID index goes.',
       }),
       idempotencyKey,
     }),

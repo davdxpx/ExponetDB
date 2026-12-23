@@ -1109,7 +1109,7 @@ const MigrationStatusCoreSchema = z.object({
   mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
   incompleteNontransactional: z.array(MigrationIdSchema).optional().meta({
     description:
-      'Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.',
+      'Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.',
   }),
   source: ObservationSourceSchema,
   observedAt: TimestampSchema,
@@ -1143,7 +1143,7 @@ export const MigrationStatusSchema = z
     mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
     incompleteNontransactional: z.array(MigrationIdSchema).optional().meta({
       description:
-        'Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.',
+        'Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.',
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,

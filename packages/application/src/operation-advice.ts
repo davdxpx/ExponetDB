@@ -13,6 +13,12 @@ export function isMigrationKind(kind: string): boolean {
   return kind.startsWith('migration.') || kind.startsWith('ledger.')
 }
 
+/** Giving a stopped migration up runs nothing of the bundle: a resume and a forward fix do not fit it. */
+export const GIVE_UP_KIND = 'migration.give_up'
+
+const GIVE_UP_AGAIN =
+  'Look at the state of the migration (migration_status). If it still counts as stopped part-way, plan giving it up again.'
+
 const FAILED: Readonly<Record<string, string>> = {
   'restore.drill':
     'The restore drill did not pass: the restore did not finish, its end was not seen, a check of the copy failed, or the copy could not be discarded. The running databases and the backup were not changed. The restores of the cluster show the checks (Web App, or CLI: restore list --json). Correct the cause; discard the copy if it is still there (CLI: restore discard); then plan a new drill.',
@@ -44,6 +50,14 @@ const ENDED_UNCHECKED: Readonly<Record<string, string>> = {
     'The check of the new backup did not finish: do not count on it. Refresh the backup list and verify the backup, or plan a new backup run.',
 }
 
+/** The only thing a give-up executes is dropping the index; it waits for a lock like nothing else. */
+const GIVE_UP_NOT_DONE: Readonly<Record<string, string>> = {
+  MIGRATION_EXECUTION_FAILED:
+    'The INVALID index could not be dropped, and nothing else was changed: the migration still counts as stopped part-way. Settle the cause and plan giving it up again, or plan it with cleanup: false to leave the index.',
+  MIGRATION_LOCK_TIMEOUT:
+    'Another session held a lock, and nothing was changed: the migration still counts as stopped part-way. Plan giving it up again at a quieter time, or with cleanup: false to leave the INVALID index.',
+}
+
 /**
  * The next step after `VERIFICATION_FAILED` or `VERIFICATION_ERROR`, or
  * undefined where the catalog's own text fits: a migration, or another code.
@@ -54,6 +68,14 @@ export function verificationAdvice(
   errorCode: string | null,
   state: string,
 ): string | undefined {
+  if (kind === GIVE_UP_KIND && errorCode !== null && Object.hasOwn(GIVE_UP_NOT_DONE, errorCode))
+    return GIVE_UP_NOT_DONE[errorCode]
+  if (kind === GIVE_UP_KIND && errorCode === 'VERIFICATION_FAILED')
+    return `The check afterwards did not confirm that the migration is given up. ${GIVE_UP_AGAIN}`
+  if (kind === GIVE_UP_KIND && errorCode === 'VERIFICATION_ERROR')
+    return state === 'needs_attention'
+      ? 'The check afterwards could not finish. A person retries the verification of the operation (Web App or CLI): it only reads.'
+      : `The check afterwards could not finish and the operation has ended. ${GIVE_UP_AGAIN}`
   if (isMigrationKind(kind)) return undefined
   if (errorCode === 'VERIFICATION_FAILED')
     return (
@@ -79,7 +101,7 @@ export interface StoppedStatement {
 /** Conditions whose way forward is another than the one of their kind. */
 const BEFORE_RESUME_OF: Readonly<Record<string, string>> = {
   unique_violation:
-    'Some rows share a value that must be unique: a resume fails until they are corrected, and no other migration can be planned here. Find them with GROUP BY over the columns of the index; the application or a person corrects them.',
+    'Some rows share a value that must be unique: a resume fails until they are corrected, and no other migration can be planned here until it is finished or given up. Find them with GROUP BY over the columns of the index; the application or a person corrects them.',
   query_canceled:
     'It ran longer than the time limit of its migration. A resume has the same limit, so it helps only when the server has less to do then; otherwise report it to your human.',
   insufficient_privilege:
@@ -88,9 +110,9 @@ const BEFORE_RESUME_OF: Readonly<Record<string, string>> = {
 
 /** What has to happen before a resume can succeed, by the kind of the failure. */
 const BEFORE_RESUME: Readonly<Record<FailureKind, string>> = {
-  data: 'The rows that are there do not allow the change, so a resume fails again until they are corrected. No other migration can be planned here until this one is finished, so the application or a person corrects the rows.',
+  data: 'The rows that are there do not allow the change, so a resume fails again until they are corrected. No other migration can be planned here until this one is finished or given up, so the application or a person corrects the rows.',
   definition:
-    'The statement does not fit the database as it is, so a resume without another change fails the same way. Its text is fixed now: report it to your human.',
+    'The statement does not fit the database as it is, so a resume without another change fails the same way. Its text is fixed now: give it up and bring the change in a new migration, or report it to your human.',
   environment:
     'The server could not do it (space, memory or another limit). An administrator settles that first.',
   transient: 'It met a lock, a conflict or a lost connection, so a resume can succeed.',
@@ -116,7 +138,7 @@ export function stoppedAdvice(stopped: StoppedStatement): { message: string; rem
       : BEFORE_RESUME[stopped.failureKind ?? 'unknown']
   return {
     message: `${which}, outside a transaction${stopped.condition === undefined ? '' : ` (${stopped.condition})`}. What ran before that stays applied; the change is not complete.`,
-    remediation: `${before} Then plan the rest with migration_resume_plan; cleanup: true removes the INVALID index a failed concurrent index build leaves and builds it again. migration_status shows whether it was finished since. If no resume can be planned, report the operation id to your human.`,
+    remediation: `${before} Then plan the rest with migration_resume_plan (cleanup: true rebuilds the INVALID index a failed concurrent build leaves), or end it with giveUp: true (not applied; what finished stays). migration_status shows where it stands.`,
   }
 }
 
@@ -136,7 +158,7 @@ const RESUME_FINDING_REMEDIATION: Readonly<Record<string, string>> = {
   resume_cleanup_required:
     'Call migration_resume_plan again with cleanup: true: it removes the INVALID index and builds it again. Correct the cause of the first failure before you apply it.',
   resume_readback_ambiguous:
-    'Do not plan it again: a person looks at the target and decides whether the statement took effect.',
+    'Do not plan it again: a person looks at the target and decides whether the statement took effect. An index of that name that is not proven to come from the statement is in the way: once it is dropped or renamed, the resume can be planned. Giving the migration up (giveUp: true) stays possible.',
   statement_forbidden:
     'The rest of the migration holds a statement that may not run. Report it to your human.',
 }

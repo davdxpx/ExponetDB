@@ -622,6 +622,67 @@ export async function readIndexState(
   return row === undefined ? null : indexState(row)
 }
 
+// The first table of that name along the path; an index always lives in the schema of its table.
+const INDEX_ON = sql`WITH tab AS (
+  SELECT t.oid, t.relnamespace
+    FROM pg_catalog.jsonb_array_elements_text($3::jsonb) WITH ORDINALITY AS p(nsp, pos)
+    JOIN pg_catalog.pg_namespace n ON n.nspname = p.nsp
+    JOIN pg_catalog.pg_class t ON t.relnamespace = n.oid AND t.relname = $2
+   ORDER BY p.pos
+   LIMIT 1)
+SELECT c.oid::text AS oid, n.nspname::text AS schema, c.relname::text AS name,
+       i.indisvalid AS valid, i.indisready AS ready
+  FROM tab
+  JOIN pg_catalog.pg_class c ON c.relnamespace = tab.relnamespace AND c.relname = $1
+  JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid AND i.indrelid = tab.oid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace`
+
+/** The index a `CREATE INDEX` names, on exactly the table it names; null: none. */
+export async function readIndexOn(
+  reader: CatalogReader,
+  index: {
+    readonly name: string
+    readonly table?: { readonly schema: string | null; readonly name: string }
+  },
+  searchPath: readonly string[],
+): Promise<IndexState | null> {
+  if (index.table === undefined) return null
+  const path = index.table.schema === null ? [...searchPath] : [index.table.schema]
+  const rows = await reader.query(INDEX_ON, [index.name, index.table.name, JSON.stringify(path)])
+  const row = rows[0]
+  return row === undefined ? null : indexState(row)
+}
+
+const INDEX_DEFINITION = sql`SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+         pg_catalog.pg_get_indexdef($1::oid), 'UTF8')), 'hex') AS digest`
+
+/**
+ * A digest of what an index is defined as, under the session's search path; null: it is gone.
+ * `REINDEX CONCURRENTLY` keeps it and changes the OID.
+ */
+export async function readIndexDefinition(
+  reader: CatalogReader,
+  indexOid: string,
+): Promise<string | null> {
+  return (await reader.query(INDEX_DEFINITION, [indexOid]))[0]?.textOrNull('digest') ?? null
+}
+
+// A materialized view cannot be locked by name.
+const TABLE_OF_INDEX = sql`SELECT n.nspname::text AS schema, t.relname::text AS name
+  FROM pg_catalog.pg_index i
+  JOIN pg_catalog.pg_class t ON t.oid = i.indrelid AND t.relkind = 'r'
+  JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+ WHERE i.indexrelid = $1::oid`
+
+/** The table of an index; null when the index is gone or belongs to a materialized view. */
+export async function readTableOfIndex(
+  reader: CatalogReader,
+  indexOid: string,
+): Promise<{ readonly schema: string; readonly name: string } | null> {
+  const row = (await reader.query(TABLE_OF_INDEX, [indexOid]))[0]
+  return row === undefined ? null : { schema: row.text('schema'), name: row.text('name') }
+}
+
 /** The same index again by its OID (a cleanup acts on exactly what the plan saw). */
 export async function readIndexByOid(
   reader: CatalogReader,

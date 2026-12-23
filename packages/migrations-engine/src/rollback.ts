@@ -302,6 +302,7 @@ export async function planMigrationRollback(
     expectedState: {
       schemaFingerprint: state.fingerprint,
       ledgerStateHash: state.ledgerStateHash,
+      ...(state.givenUpSeq === null ? {} : { givenUpSeq: state.givenUpSeq }),
       extensions: { ...state.extensions },
       executionRoles: role === undefined ? {} : { [execution.role ?? '']: role },
       ...(roleCheck.binding === null || role === undefined
@@ -476,6 +477,8 @@ export class MigrationRollbackKind implements OperationKind {
         changed.push({ binding: 'ledger', actual: 'changed' })
       if (state.fingerprint !== c.expectedState.schemaFingerprint)
         changed.push({ binding: 'fingerprint', actual: 'changed' })
+      if (state.givenUpSeq !== (c.expectedState.givenUpSeq ?? null))
+        changed.push({ binding: 'event_log', actual: 'given_up' })
       const resolved = await executionRolesFor(this.#deps.store, target)
       for (const [alias, role] of Object.entries(c.expectedState.executionRoles)) {
         if (resolved.roles[alias] !== role)
@@ -577,7 +580,10 @@ export class MigrationRollbackKind implements OperationKind {
           detail: { changedBindings: ['ledger'] },
         }
       }
-      if ((await session.readOnly(incompleteStarts)).length > 0) {
+      if (
+        state.givenUpSeq !== (c.expectedState.givenUpSeq ?? null) ||
+        (await session.readOnly(incompleteStarts)).length > 0
+      ) {
         return {
           outcome: 'not_applied',
           errorCode: 'PLAN_STALE',

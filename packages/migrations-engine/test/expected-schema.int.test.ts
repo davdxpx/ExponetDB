@@ -13,6 +13,7 @@ import { runAsSuperuser, serverFor, superuserClient } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   ingestBundles,
+  planMigrationGiveUp,
   planMigrationResume,
   planMigrationRollback,
   planMigrationVerify,
@@ -48,6 +49,7 @@ beforeAll(async () => {
     pg17,
     {
       record: (input) => new MigrationBaselineStore(deps()).record(input),
+      recordGivenUp: (input) => new MigrationBaselineStore(deps()).recordGivenUp(input),
       observe: async (input) =>
         keep ? new MigrationBaselineStore(deps()).observe(input) : undefined,
     },
@@ -661,9 +663,9 @@ describe('an expected schema that is not known', () => {
 
 describe('a migration that stopped part-way and was resumed', () => {
   /** A table and a concurrent index whose build runs into a lock timeout: an invalid index is left. */
-  async function stopped(slug: string, name: string, verified = true) {
+  async function stopped(slug: string, name: string, verified = true, more = '') {
     const t = await w.registerTarget(slug, 'nonprod')
-    await apply(t, name)
+    await apply(t, name, { up: `${table(name)}${more}` })
     const id = w.ulid()
     const plan = await w.plan(t, {
       bundles: [
@@ -688,6 +690,68 @@ describe('a migration that stopped part-way and was resumed', () => {
     }
     return { t, id, name }
   }
+  it.each([
+    ['exp-ga', 'ga', 'clean'],
+    ['exp-gb', 'gb', 'drifted'],
+  ])(
+    'leaves nothing unexpected when it is given up, unless somebody changed more (%s, %s)',
+    async (slug, name, status) => {
+      const { t, id } = await stopped(slug, name)
+      if (status === 'drifted') await byHand(t, `CREATE TABLE public.${name}_hand (id int)`)
+      const plan = await w.h.serve.transaction('test.expected.give_up', (tx) =>
+        planMigrationGiveUp(tx, w.ctx, w.a, t.record.targetId, id),
+      )
+      expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+      const r = await check(t)
+      expect(r.check.status).toBe(status)
+      // What stays of the migration is not accepted together with a change nobody approved.
+      expect(drifted(r)).toEqual(
+        status === 'clean' ? [] : [`public.${name}_hand`, `public.${name}_side`],
+      )
+      await apply(t, `${name}_next`)
+      expect((await check(t)).check.status).toBe(status)
+    },
+  )
+
+  it('leaves nothing accepted when another index went while it removed its own', async () => {
+    const { t, id } = await stopped(
+      'exp-gc',
+      'gc',
+      true,
+      'CREATE TABLE public.gc_more (id int);\nCREATE INDEX gc_other ON public.gc_more (id);\n',
+    )
+    const plan = await w.h.serve.transaction('test.expected.give_up', (tx) =>
+      planMigrationGiveUp(tx, w.ctx, w.a, t.record.targetId, id),
+    )
+    const holder = await superuserClient(pg17, t.database)
+    // Within a transaction the view keeps showing what it showed first.
+    const watcher = await superuserClient(pg17, t.database)
+    try {
+      // The removal waits for this lock, and somebody drops another index meanwhile.
+      await holder.query('BEGIN')
+      await holder.query('LOCK TABLE public.gc IN SHARE UPDATE EXCLUSIVE MODE')
+      const running = w.apply(plan)
+      await expect
+        .poll(
+          async () =>
+            (
+              await watcher.query(
+                "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'LOCK TABLE ONLY%'",
+              )
+            ).rows[0]?.n,
+          { timeout: 20_000 },
+        )
+        .toBe(1)
+      await byHand(t, 'DROP INDEX public.gc_other')
+      await holder.query('ROLLBACK')
+      expect(await running).toMatchObject({ state: 'succeeded' })
+    } finally {
+      await holder.end()
+      await watcher.end()
+    }
+    expect((await check(t)).check.status).toBe('drifted')
+  })
+
   async function resume(t: Target, id: string, state = 'succeeded') {
     const plan = await w.h.serve.transaction('test.expected.resume', (tx) =>
       planMigrationResume(tx, w.ctx, w.a, t.record.targetId, id, { cleanup: true }),

@@ -1241,6 +1241,7 @@ export async function planMigrationApply(
     expectedState: {
       schemaFingerprint: state.fingerprint,
       ledgerStateHash: state.ledgerStateHash,
+      ...(state.givenUpSeq === null ? {} : { givenUpSeq: state.givenUpSeq }),
       extensions: { ...state.extensions },
       executionRoles,
       ...(exceptionsUsed.length === 0 ? {} : { executionRoleExceptions }),

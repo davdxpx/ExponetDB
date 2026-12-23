@@ -6,6 +6,7 @@ import {
   checkExpectations,
   type EngineGuards,
   executionRoleFacts,
+  type IndexState,
   ident,
   insertLedgerRow,
   insertMigrationEvent,
@@ -17,7 +18,11 @@ import {
   ReviewRefused,
   readEngineGuards,
   readIndexByOid,
+  readIndexDefinition,
+  readIndexOn,
+  readIndexState,
   readLedgerGuard,
+  readTableOfIndex,
   reviewedStatements,
   snapshotWithin,
   sql,
@@ -25,7 +30,7 @@ import {
   type TargetSession,
 } from '@exponetdb/postgres'
 import { analyzeMigrationSql, loadParser, survivingExpectations } from '@exponetdb/postgres/parser'
-import type { PlanContent, PlanItem } from './content.ts'
+import type { PlanContent, PlanItem, ResumeBinding } from './content.ts'
 import {
   boundExceptionsHold,
   type ResolvedExecutionRoles,
@@ -549,7 +554,93 @@ export type NontxResult =
     }
   | { readonly result: 'unknown'; readonly statementIndex: number | null }
 
+/** SQLSTATE `duplicate_table`, which PostgreSQL also reports for the name of an index. */
+export const DUPLICATE_RELATION = '42P07'
+
 const ARTIFACT = /\bCONCURRENTLY\b/i
+
+/**
+ * Drops exactly the index a plan saw, by OID and only while it is INVALID, as its owner (the
+ * execution role). The session's timeouts are the caller's, from the item. `dropped` without a
+ * name: it was gone, and nothing else bears its name; `changed`: it is valid, or another one does.
+ *
+ * Somebody may be repairing it (`REINDEX`): the table is locked first, so that this ends, and the
+ * index is read again under the lock. `DROP INDEX CONCURRENTLY` refuses a transaction, so the lock
+ * goes right before it: a repair that begins in that instant is not seen.
+ */
+export async function dropInvalidIndex(
+  session: TargetSession,
+  item: Pick<PlanItem, 'executionRole' | 'statementTimeoutMs'>,
+  {
+    indexOid,
+    schema,
+    name,
+  }: { readonly indexOid: string; readonly schema: string; readonly name: string },
+): Promise<
+  | { readonly result: 'dropped'; readonly name: string | null }
+  | { readonly result: 'changed' }
+  | { readonly result: 'failed'; readonly errorCode: string; readonly sqlstate: string | null }
+  | { readonly result: 'unknown' }
+> {
+  await session.query(sql`SET ROLE ${ident(item.executionRole)}`)
+  // The server's own timeouts come first: a client that gives up does not know what it did.
+  const waiting = { timeoutMs: item.statementTimeoutMs + 5000, lockPath: 'migration' } as const
+  const failed = async (error: unknown) => {
+    if (!session.usable) return { result: 'unknown' } as const
+    await session.query(sql`RESET ROLE`).catch(() => undefined)
+    return {
+      result: 'failed',
+      errorCode:
+        error instanceof TargetError && error.code === 'MIGRATION_LOCK_TIMEOUT'
+          ? 'MIGRATION_LOCK_TIMEOUT'
+          : 'MIGRATION_EXECUTION_FAILED',
+      sqlstate: sqlstateOf(error),
+    } as const
+  }
+  let index: IndexState | null
+  let replaced = false
+  try {
+    index = await session.transaction(async () => {
+      const table = await readTableOfIndex(session.reader(), indexOid)
+      if (table !== null) {
+        await session.query(
+          sql`LOCK TABLE ONLY ${ident(table.schema)}.${ident(table.name)} IN SHARE UPDATE EXCLUSIVE MODE`,
+          [],
+          waiting,
+        )
+      }
+      const now = await readIndexByOid(session.reader(), indexOid)
+      // Renamed, or another one in its place (`REINDEX CONCURRENTLY` makes a new one).
+      replaced =
+        now === null
+          ? (await readIndexState(session.reader(), schema, name, [])) !== null
+          : now.schema !== schema || now.name !== name
+      return now
+    })
+  } catch (error) {
+    return failed(error)
+  }
+  if (replaced || index?.valid === true) {
+    await session.query(sql`RESET ROLE`)
+    return { result: 'changed' }
+  }
+  if (index !== null) {
+    try {
+      await session.query(
+        sql`DROP INDEX CONCURRENTLY IF EXISTS ${ident(index.schema)}.${ident(index.name)}`,
+        [],
+        waiting,
+      )
+    } catch (error) {
+      return failed(error)
+    }
+  }
+  await session.query(sql`RESET ROLE`)
+  return {
+    result: 'dropped',
+    name: index === null ? null : `${index.schema}.${index.name}`.slice(0, 200),
+  }
+}
 
 /** What a `migration.resume` plan adds before the statements continue. */
 export interface ResumeStep {
@@ -558,7 +649,7 @@ export interface ResumeStep {
   /** The statement the readback proved done (recorded as done, not run). */
   readonly doneByReadback: number | null
   /** The INVALID index the plan saw, dropped by OID before the failed statement runs again. */
-  readonly cleanup: { readonly indexOid: string } | null
+  readonly cleanup: ResumeBinding['cleanup']
 }
 
 export async function runNontransactional(
@@ -609,6 +700,40 @@ export async function runNontransactional(
       })
     })
   }
+  const reader = session.reader()
+  /** The index that statement `k` builds concurrently and names; undefined for any other one. */
+  const indexOf = async (k: number): Promise<IndexState | null | undefined> => {
+    const { analysis } = reviewed
+    const s = analysis.ok ? analysis.statements.find((x) => x.index === k) : undefined
+    const named = s?.expectations.find((e) => e.kind === 'index')
+    if (s?.type !== 'IndexStmt' || !s.autocommitOnly || named?.kind !== 'index') return undefined
+    return readIndexOn(reader, named, item.searchPath)
+  }
+  /** Which index already bears the name that statement `k` will use: that one is never its own. */
+  const name: { before: { readonly statement: number; readonly oid: string | null } | null } = {
+    before: null,
+  }
+  const indexBefore = async (k: number): Promise<JsonObject> => {
+    // Not read is not recorded: the event itself must not fail over it.
+    const index = await indexOf(k).catch(() => undefined)
+    name.before = index === undefined ? null : { statement: k, oid: index?.oid ?? null }
+    return name.before === null ? {} : { indexBefore: name.before.oid }
+  }
+  /** The index is what the statement left, and how it is defined, to know it after a repair. */
+  const leftIs = async (oid: string): Promise<JsonObject> => {
+    const definition = await readIndexDefinition(reader, oid).catch(() => null)
+    return { indexLeft: oid, ...(definition === null ? {} : { indexLeftAs: definition }) }
+  }
+  /** The INVALID index that statement `k` left when it failed; nothing when that cannot be read. */
+  const indexLeft = async (k: number, sqlstate: string | null): Promise<JsonObject> => {
+    const { before } = name
+    if (before?.statement !== k) return {}
+    if (sqlstate === DUPLICATE_RELATION) return { indexLeft: null }
+    const index = await indexOf(k).catch(() => undefined)
+    if (index === undefined) return {}
+    const own = index !== null && !(index.valid && index.ready) && index.oid !== before.oid
+    return own ? leftIs(index.oid) : { indexLeft: null }
+  }
   const fail = async (
     k: number,
     errorCode: string,
@@ -616,6 +741,7 @@ export async function runNontransactional(
     position: number | null,
     gate: JsonObject | null,
     leftArtifact: boolean,
+    index?: JsonObject,
   ): Promise<NontxResult> => {
     const partial = k > from || from > 0 || leftArtifact
     // Without a session nothing can be recorded, so nothing is claimed either.
@@ -625,6 +751,7 @@ export async function runNontransactional(
       statementIndex: k,
       ...(sqlstate === null ? {} : { sqlstate }),
       ...(gate === null ? {} : { gate }),
+      ...(index ?? (await indexLeft(k, sqlstate))),
     })
     if (!partial) {
       await event('ledger_reconciled', { resolution: 'not_applied', statementIndex: k })
@@ -639,10 +766,17 @@ export async function runNontransactional(
       gate,
     }
   }
+  const cleanup = input.resume?.cleanup ?? null
   if (from === 0) {
     await event('nontx_started', {
       revision: item.revision,
       statements: reviewed.statements.length,
+      // One to be cleaned up is the statement's own, not one from before it (if that is known).
+      ...(cleanup === null
+        ? await indexBefore(0)
+        : cleanup.unproven === true
+          ? {}
+          : { indexBefore: null }),
     })
   }
   await session.query(sql`SELECT pg_catalog.set_config('lock_timeout', $1, false)`, [
@@ -656,53 +790,38 @@ export async function runNontransactional(
       ? ''
       : item.searchPath.map((p) => `"${p.replaceAll('"', '""')}"`).join(', ')
   await session.query(sql`SELECT pg_catalog.set_config('search_path', $1, false)`, [searchPath])
-  const reader = session.reader()
-  const cleanup = input.resume?.cleanup ?? null
   if (cleanup !== null) {
-    // Exactly the index the plan saw, still INVALID; dropped as its owner (the execution role).
-    await session.query(sql`SET ROLE ${ident(item.executionRole)}`)
-    const index = await readIndexByOid(reader, cleanup.indexOid)
-    if (index?.valid === true) {
-      await session.query(sql`RESET ROLE`)
-      return fail(from, 'PLAN_STALE', null, null, { cleanup: 'index_changed' }, true)
+    // What the plan saw is the statement's own, unless the plan could not tell.
+    const left = cleanup.unproven === true ? {} : await leftIs(cleanup.indexOid)
+    const dropped = await dropInvalidIndex(session, item, cleanup)
+    if (dropped.result === 'unknown') return { result: 'unknown', statementIndex: from }
+    if (dropped.result === 'changed') {
+      return fail(from, 'PLAN_STALE', null, null, { cleanup: 'index_changed' }, true, left)
     }
-    if (index !== null) {
-      try {
-        await session.query(
-          sql`DROP INDEX CONCURRENTLY IF EXISTS ${ident(index.schema)}.${ident(index.name)}`,
-        )
-      } catch (error) {
-        if (error instanceof TargetError && error.code === 'TARGET_UNAVAILABLE') {
-          return { result: 'unknown', statementIndex: from }
-        }
-        await session.query(sql`RESET ROLE`).catch(() => undefined)
-        return fail(
-          from,
-          error instanceof TargetError && error.code === 'MIGRATION_LOCK_TIMEOUT'
-            ? 'MIGRATION_LOCK_TIMEOUT'
-            : 'MIGRATION_EXECUTION_FAILED',
-          sqlstateOf(error),
-          null,
-          { cleanup: 'drop_invalid_index' },
-          true,
-        )
-      }
-      note = { ...(note ?? {}), cleanup: `${index.schema}.${index.name}`.slice(0, 200) }
+    if (dropped.result === 'failed') {
+      const gate = { cleanup: 'drop_invalid_index' }
+      return fail(from, dropped.errorCode, dropped.sqlstate, null, gate, true, left)
     }
-    await session.query(sql`RESET ROLE`)
+    if (dropped.name !== null) note = { ...(note ?? {}), cleanup: dropped.name }
   }
   const proven = input.resume?.doneByReadback ?? null
   if (proven !== null) {
-    await event('nontx_statement_done', { statementIndex: proven, readback: 'present' })
+    await event('nontx_statement_done', {
+      statementIndex: proven,
+      readback: 'present',
+      ...(await indexBefore(proven + 1)),
+    })
   }
   for (const statement of reviewed.statements) {
     if (statement.index < from) continue
     if (!(await input.stillHolds())) {
       return fail(statement.index, 'OPERATION_CANCELLED', null, null, null, false)
     }
+    // A resume writes nothing before its first statement, so it looks here.
+    if (name.before?.statement !== statement.index) await indexBefore(statement.index)
     await session.query(sql`SET ROLE ${ident(item.executionRole)}`)
-    const before = await readEngineGuards(reader)
-    if (before.currentUser !== item.executionRole) {
+    const guards = await readEngineGuards(reader)
+    if (guards.currentUser !== item.executionRole) {
       return fail(
         statement.index,
         'MIGRATION_EXECUTION_FAILED',
@@ -729,7 +848,7 @@ export async function runNontransactional(
         statement.autocommitOnly && ARTIFACT.test(statement.text),
       )
     }
-    const changed = changedGuards(before, await readEngineGuards(reader))
+    const changed = changedGuards(guards, await readEngineGuards(reader))
     await session.query(sql`RESET ROLE`)
     if (changed.length > 0) {
       // The statement took effect; the guard change makes the rest untrustworthy.
@@ -742,7 +861,10 @@ export async function runNontransactional(
         true,
       )
     }
-    await event('nontx_statement_done', { statementIndex: statement.index })
+    await event('nontx_statement_done', {
+      statementIndex: statement.index,
+      ...(await indexBefore(statement.index + 1)),
+    })
   }
   // The record: L0, fingerprint, ledger row and applied, in one transaction.
   await session.query(sql`BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE`)
@@ -844,7 +966,12 @@ export async function runNontransactional(
  */
 export async function executionRolesChanged(
   session: TargetSession,
-  content: PlanContent,
+  content: Pick<PlanContent, 'migrations'> & {
+    readonly expectedState: Pick<
+      PlanContent['expectedState'],
+      'executionRoles' | 'executionRoleExceptions'
+    >
+  },
   current: ResolvedExecutionRoles,
 ): Promise<'execution_roles' | 'execution_role_exception' | null> {
   for (const [alias, role] of Object.entries(content.expectedState.executionRoles)) {

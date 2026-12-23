@@ -1,12 +1,13 @@
 import { diffDocuments, type Snapshot } from '@exponetdb/postgres'
 import { findTarget, type TargetRecord } from '@exponetdb/registry'
-import { documentHead } from './documents.ts'
+import { documentHead, loadDocument } from './documents.ts'
 import { DocumentCorrupt } from './errors.ts'
 import {
   type ExpectedChain,
   expectedChain,
   expectedDocument,
   expectedState,
+  provenStop,
 } from './expected-schema.ts'
 import {
   insertBaseline,
@@ -100,6 +101,67 @@ export class MigrationBaselineStore {
       await insertBaseline(tx, stored, 'migration', input.operationId)
       return 'recorded' as const
     })
+  }
+
+  /**
+   * What a migration that was given up left (`migration.give_up`). The person who approved the plan
+   * saw which statements stay, so they are expected from then on, when nothing else can have
+   * changed the target: the expected schema was the one the migration began with, the give-up
+   * found what the last attempt left, and nothing is gone but the index it removed. Otherwise the
+   * deviations stay open until somebody accepts them.
+   */
+  async recordGivenUp(input: {
+    readonly targetId: string
+    readonly generation: number
+    readonly operationId: string
+    readonly lastAttempt: string
+    readonly removed: { readonly schema: string; readonly name: string } | null
+    readonly beforeMigration: string | null
+    readonly stoppedAt: string
+    readonly fingerprint: string
+  }): Promise<MigrationBaselineOutcome> {
+    const target = await findTarget(this.#deps.store, input.targetId)
+    if (target === undefined || target.generation !== input.generation) return 'stale'
+    const scope = await projectScope(this.#deps.store, target)
+    const snapshot = await observeSchema(this.#deps, target, 'migration', scope)
+    if (!snapshot.complete) return 'incomplete'
+    if (snapshot.fingerprint !== input.fingerprint) return 'differs'
+    const nothingElse = await this.#onlyGone(input.removed, input.stoppedAt, snapshot)
+    return this.#deps.store.transaction('observation.given_up_baseline', async (tx) => {
+      const stored = await persistSnapshot(tx, target, snapshot, 'migration', input.operationId)
+      const chain = await expectedChain(tx, target)
+      if (chain === undefined) return 'drift_open' as const
+      const proven =
+        nothingElse &&
+        chain.behind.length === 0 &&
+        !chain.unknown &&
+        expectedState(chain).fingerprint === input.beforeMigration &&
+        (await provenStop(tx, target, input.lastAttempt, input.stoppedAt))
+      if (!proven) return 'drift_open' as const
+      await insertBaseline(tx, stored, 'migration', input.operationId)
+      return 'recorded' as const
+    })
+  }
+
+  /** Whether the schema differs from `before` by the removed index at most. */
+  async #onlyGone(
+    index: { readonly schema: string; readonly name: string } | null,
+    before: string,
+    now: Snapshot,
+  ): Promise<boolean> {
+    if (before === now.fingerprint) return true
+    if (index === null) return false
+    if ((await documentHead(this.#deps.store, before)) === undefined) return false
+    const diff = diffDocuments(await loadDocument(this.#deps.store, before), now.document)
+    return (
+      diff.comparable &&
+      diff.added.length + diff.changed.length === 0 &&
+      diff.removed.length === 1 &&
+      diff.removed.every(
+        ({ class: kind, key }) =>
+          kind === 'index' && key[0] === index.schema && key.at(-1) === index.name,
+      )
+    )
   }
 
   /**
