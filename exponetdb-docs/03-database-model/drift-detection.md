@@ -423,7 +423,9 @@ when something else deviates, or when the operation it names has no unverified
 migration any more.
 
 - Made **outside ExponetDB**: no operation that changes schemas was at work in
-  that time. Accept it, or undo it.
+  that time. Accept it, or undo it. When one ran since, the summary says so
+  instead of advising to undo it (`operationsSince`): the object can be that
+  operation's by now, for example removed by hand and created by a migration.
 - Left by an **operation**: only that one ran, its ledger rows lead from the one
   schema to the other, and a migration of it did not pass its verification.
   `explainedByOperationId` names it. Verify it again, roll it back, or accept it.

@@ -461,10 +461,45 @@ describe('where a deviation comes from', () => {
     expect((origin?.after ?? '~') < before && before < (origin?.by ?? '')).toBe(true)
     const [finding] = await openFindings(w.h.worker, t.record.targetId, 'drift')
     expect(finding?.summary).toMatch(
-      /^table public\.oa_one changed: \w+\. Made outside ExponetDB, between .* UTC\. Accept it, or change it back\.$/,
+      /^table public\.oa_one changed: \w+\. (Made|Began) outside ExponetDB, between .* UTC\. /,
     )
     await apply(t, 'oa_two')
-    expect(origins(await check(t))['oa_one']).toEqual(origin)
+    expect(origins(await check(t))['oa_one']).toEqual({ ...origin, operationsSince: true })
+    // A finding from before origins were kept is dated by the stored schemas, too.
+    await w.h.db.asSuperuser((c) =>
+      c.query(
+        `UPDATE observation.findings SET details = details - 'origin', occurrences = occurrences + 1 WHERE target_id = '${t.record.targetId}'`,
+      ),
+    )
+    expect(origins(await check(t))['oa_one']).toMatchObject({
+      cause: 'outside',
+      after: origin?.after,
+    })
+  })
+
+  it('does not say to undo what an operation made or changed after the change by hand', async () => {
+    const t = await w.registerTarget('org-g', 'nonprod')
+    await apply(t, 'og_one')
+    await byHand(
+      t,
+      'CREATE TABLE public.og_two (id int)',
+      'CREATE TABLE public.og_three (id int)',
+      `ALTER TABLE public.og_three OWNER TO ${OWNER}`,
+    )
+    expect(origins(await check(t))['og_two']?.cause).toBe('outside')
+    // Removed as the finding says, and made again by a migration that does not pass.
+    await byHand(t, 'DROP TABLE public.og_two')
+    await apply(t, 'og_two', { verified: false, up: 'CREATE TABLE public.og_two (id int);\n' })
+    // And a verified migration that builds on what was made by hand.
+    await apply(t, 'og_three', { up: 'ALTER TABLE public.og_three ADD COLUMN note text;\n' })
+    const r = await check(t)
+    for (const name of ['og_two', 'og_three']) {
+      const origin = origins(r)[name]
+      expect(origin?.cause !== 'outside' || origin.operationsSince).toBe(true)
+    }
+    for (const f of await openFindings(w.h.worker, t.record.targetId, 'drift')) {
+      expect(f.summary).not.toMatch(/Made outside/)
+    }
   })
 
   it('is told from what a migration did before the first check saw it', async () => {
@@ -557,6 +592,27 @@ describe('where a deviation comes from', () => {
     await correct(t, id, 'oc_two')
     await byHand(t, 'GRANT SELECT ON public.oc_two TO PUBLIC')
     expect(origins(await check(t))['oc_two']).toMatchObject({ operationId: null })
+  })
+
+  it('counts an operation on extensions, whose plan names a cluster', async () => {
+    // Last here: from now on it counts for the other targets of this file, too.
+    const t = await w.registerTarget('org-h', 'nonprod')
+    await apply(t, 'oh_one')
+    expect((await check(t)).check.status).toBe('clean')
+    const other = await w.registerTarget('org-i', 'nonprod')
+    await apply(other, 'oi_one')
+    // Stands for the node's operation: only its kind and its other target matter here,
+    // and a kind cannot be changed otherwise.
+    await w.h.db.asSuperuser((c) =>
+      c.query(`SET session_replication_role = replica;
+         UPDATE operations.operations o SET kind = 'postgres.extensions.apply' FROM operations.plans p
+        WHERE p.plan_id = o.plan_id AND p.target_id = '${other.record.targetId}'`),
+    )
+    await byHand(t, 'CREATE TABLE public.oh_hand (id int)')
+    expect(origins(await check(t))['oh_hand']).toMatchObject({
+      cause: 'unclear',
+      operationId: null,
+    })
   })
 })
 

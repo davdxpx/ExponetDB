@@ -53,6 +53,7 @@ import {
   originDetails,
   originsOf,
   originText,
+  storeTime,
 } from './origin.ts'
 import { observeSchema, persistSnapshot, type SnapshotDeps, scopeOfHeader } from './snapshots.ts'
 
@@ -427,7 +428,7 @@ export async function recordDriftFailure(
 
 /**
  * Where the deviations come from: what open findings keep, and the rest dated now. It only explains
- * them, so when that takes too long they are recorded without, and the next check dates them.
+ * them, so when that takes too long the rest is recorded without, and the next check dates them.
  */
 async function originsOfItems(
   deps: DriftDeps,
@@ -437,13 +438,14 @@ async function originsOfItems(
   open: ReadonlyMap<string, JsonObject>,
   items: readonly DriftItem[],
 ): Promise<ReadonlyMap<string, ChangeOrigin>> {
+  let kept: ReadonlyMap<string, ChangeOrigin> = new Map()
   try {
-    const kept = await keptOrigins(deps.store, target, open, items)
+    kept = await keptOrigins(deps.store, target, open, items)
     const undated = items.filter((i) => !kept.has(i.dedupKey))
     return new Map([...kept, ...(await originsOf(deps.store, target, snapshot, readAt, undated))])
   } catch (error) {
     if (!(error instanceof ControlStoreError && error.code === 'control_store_timeout')) throw error
-    return new Map()
+    return kept
   }
 }
 
@@ -473,7 +475,7 @@ export async function runDriftCheck(
       errorCode,
     })
   let snapshot: Snapshot
-  let readAt = startedAt
+  let readAt: string
   for (let attempt = 1; ; attempt++) {
     let scope: ManagedScope
     try {
@@ -482,7 +484,7 @@ export async function runDriftCheck(
       if (!(error instanceof DocumentCorrupt)) throw error
       return failedCheck(chain.baseline.fingerprint, 'INTERNAL')
     }
-    readAt = new Date().toISOString()
+    readAt = await storeTime(deps.store)
     try {
       snapshot = await observeSchema(deps, target, 'drift_check', scope)
     } catch (error) {
