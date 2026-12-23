@@ -294,7 +294,17 @@ otherwise).
 Every remote string (names, notes, messages, error details, SQL, catalog
 text) is untrusted. The renderer removes C0/C1 controls, ANSI CSI/OSC/DCS
 sequences and bidirectional overrides before printing, measures display
-width by grapheme, and marks truncation with `…`. Raw bundle bytes are
+width by grapheme, and marks truncation with `…`. SQL that a person reads to
+judge it (statements, definitions, expressions, stored files, scripts on a
+terminal) is the exception: there nothing is removed, because a removed
+sequence could take a statement with it. What cannot be seen is shown by its
+code point, `⟨U+200B⟩`, and so are the characters of these marks themselves,
+so SQL cannot imitate one. In a table a long run of hidden characters or
+spaces is shortened to its number, and `⏎` marks the line end that closes a
+`--` comment. `schema show` prints an expression that does not fit its
+table whole below it. The scripts of `cluster bootstrap-sql` and `migration
+import scratch-reset-sql` are the exact text in a pipe; every other output keeps
+the marks there, and `--json` holds the exact text. Raw bundle bytes are
 never printed unescaped; an export writes them to an explicit new file.
 Without a TTY there is no spinner, cursor movement or color.
 

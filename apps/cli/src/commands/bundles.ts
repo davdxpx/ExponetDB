@@ -6,7 +6,7 @@ import type { CommandSpec, FlagSpec } from '../cli/types.ts'
 import { UsageError } from '../cli/usage.ts'
 import { ago, dash, header } from '../output/format.ts'
 import { type Block, result } from '../output/model.ts'
-import { reveal } from '../output/text.ts'
+import { hiddenWarning, reveal } from '../output/text.ts'
 import { projectRef } from './registry.ts'
 
 /**
@@ -394,10 +394,7 @@ export const bundleCommands: readonly CommandSpec[] = [
                 {
                   kind: 'text' as const,
                   tone: 'warn' as const,
-                  lines: [
-                    `Careful: ${text.hidden} invisible characters, shown as ⟨U+…⟩.`,
-                    'This text may not be what it seems.',
-                  ],
+                  lines: hiddenWarning(text.hidden),
                 },
               ]
             : []),

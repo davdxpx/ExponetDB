@@ -91,22 +91,19 @@ describe('scratch-reset-sql (TC-065)', () => {
     })
   }
 
-  beforeEach(() => {
-    api.on(
-      'GET',
-      `/projects/${PRJ}`,
-      ok('getProject', {
-        id: PRJ,
-        productId: ulid('prd', 2),
-        slug: 'platform',
-        path: 'reosa/platform',
-        displayName: 'Platform',
-        evidenceOverride: {},
-        managedScope: { includeSchemas: null, excludeSchemas: [] },
-        revision: 1,
-      }),
-    )
-  })
+  const project = (includeSchemas: string[] | null) =>
+    ok('getProject', {
+      id: PRJ,
+      productId: ulid('prd', 2),
+      slug: 'platform',
+      path: 'reosa/platform',
+      displayName: 'Platform',
+      evidenceOverride: {},
+      managedScope: { includeSchemas, excludeSchemas: [] },
+      revision: 1,
+    })
+
+  beforeEach(() => api.on('GET', `/projects/${PRJ}`, project(null)))
 
   it('refuses a target whose environment is not a scratch environment, and prints no script', async () => {
     api.on('GET', `/targets/${encodeURIComponent('reosa/platform/staging')}`, target('staging'))
@@ -133,6 +130,19 @@ describe('scratch-reset-sql (TC-065)', () => {
     ])
     expect(r.code, r.stderr).toBe(0)
     expect(r.stdout).toContain('CREATE SCHEMA')
+    // A pipe feeds the script to psql: the next step stands beside it.
+    expect(r.stdout).not.toContain('Next:')
+    expect(r.stderr).toContain('Next: exponetdb migration import scratch-check')
+  })
+
+  it('shows a hidden character of a schema name on a terminal and pipes the exact script', async () => {
+    api.on('GET', `/targets/${encodeURIComponent('reosa/platform/scratch')}`, target('scratch'))
+    api.on('GET', `/projects/${PRJ}`, () => project(['a\u202eb']))
+    const argv = ['migration', 'import', 'scratch-reset-sql', '--scratch', 'reosa/platform/scratch']
+    const tty = await api.cli(argv, { tty: true, env: { NO_COLOR: '1' } })
+    expect(tty.stdout).toContain('a⟨U+202E⟩b')
+    expect(tty.stderr).toContain('write it to a file')
+    expect((await api.cli(argv)).stdout).toContain('a\u202eb')
   })
 })
 

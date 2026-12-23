@@ -4,6 +4,7 @@ import { EXIT } from '../cli/exit.ts'
 import { pairs, planCommand } from '../cli/planning.ts'
 import { arg, flag, listCommand, showCommand } from '../cli/reads.ts'
 import { must } from '../cli/remote.ts'
+import { printScript } from '../cli/script.ts'
 import type { CommandInput, CommandSpec, Remote } from '../cli/types.ts'
 import { UsageError } from '../cli/usage.ts'
 import { WAIT_FLAGS, waits } from '../cli/watch.ts'
@@ -1210,12 +1211,7 @@ export const registryCommands: readonly CommandSpec[] = [
         })
       }
       if (ctx.format === 'table') {
-        // Plain SQL for a pipe or a file redirect, cleaned of terminal controls on a terminal.
-        ctx.io.stdout(
-          ctx.io.tty.stdout
-            ? `${(await import('../output/text.ts')).clean(v.script)}\n`
-            : `${v.script}\n`,
-        )
+        printScript(ctx, v.script)
         return result({ command: 'cluster bootstrap-sql' })
       }
       return result({ command: 'cluster bootstrap-sql', data: v })

@@ -14789,7 +14789,7 @@
                           "type": "boolean"
                         },
                         "entriesOutsideStream": {
-                          "description": "Mirrored ledger rows that are no bundle of this stream (a baseline, an imported legacy entry, a bundle never ingested).",
+                          "description": "Mirrored ledger rows whose bundle is not stored in this project (a baseline, an imported legacy entry, a bundle never ingested).",
                           "maximum": 9007199254740991,
                           "minimum": 0,
                           "type": "integer"

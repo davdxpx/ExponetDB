@@ -1272,7 +1272,7 @@ export const MigrationStreamSchema = z
                 .nullable(),
               entriesOutsideStream: z.int().min(0).meta({
                 description:
-                  'Mirrored ledger rows that are no bundle of this stream (a baseline, an imported legacy entry, a bundle never ingested).',
+                  'Mirrored ledger rows whose bundle is not stored in this project (a baseline, an imported legacy entry, a bundle never ingested).',
               }),
             })
             .nullable()

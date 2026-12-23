@@ -379,8 +379,8 @@ describe('discarded bundles', () => {
     const applied = await read(f.projectId)
     expect(ids(applied)).toContain(d)
     expect(ids(applied)).not.toContain(c)
-    // Its reverted row is a row of no bundle in this stream.
-    expect(applied.environments[0]?.mirror?.entriesOutsideStream).toBe(1)
+    // It is left out of the list, not unknown: the number counts only what is not stored.
+    expect(applied.environments[0]?.mirror?.entriesOutsideStream).toBe(0)
     await mirror(f.targets.staging, [], {
       divergent: { missing: [], checksumDiffers: [], unrecorded: [c] },
     })

@@ -9,7 +9,9 @@ import { UsageError } from '../cli/usage.ts'
 import { inlineResult, WAIT_FLAGS } from '../cli/watch.ts'
 import { ago, dash, header } from '../output/format.ts'
 import { type Block, result } from '../output/model.ts'
+import { revealCell } from '../output/text.ts'
 import { bytes } from './backup.ts'
+import { schemaObjectBlocks } from './schema-object.ts'
 
 /**
  * Diagnostics ([`10-observability/`](../../../../exponetdb-docs/10-observability/README.md)):
@@ -377,9 +379,9 @@ export const diagnoseCommands: readonly CommandSpec[] = [
     ],
     row: (o) => [
       o.kind,
-      o.schema,
-      o.signature === null ? o.name : `${o.name}${o.signature}`,
-      dash(o.parent),
+      revealCell(o.schema),
+      revealCell(o.signature === null ? o.name : `${o.name}${o.signature}`),
+      o.parent === null ? '-' : revealCell(o.parent),
     ],
     empty: 'Nothing matches.',
   }),
@@ -403,51 +405,7 @@ export const diagnoseCommands: readonly CommandSpec[] = [
       kind: arg(i, 'kind'),
       qualifiedName: arg(i, 'name'),
     }),
-    view: (o, now) => [
-      {
-        kind: 'fields',
-        rows: [
-          ['Owner', o.owner],
-          ['Comment', o.comment],
-          ['Observed', ago(o.observedAt, now)],
-        ],
-      },
-      ...(o.columns === null
-        ? []
-        : [
-            {
-              kind: 'table' as const,
-              columns: [
-                { title: 'COLUMN' },
-                { title: 'TYPE', flexible: true },
-                { title: 'NULL' },
-                { title: 'DEFAULT', flexible: true },
-              ],
-              rows: o.columns.map((c) => [
-                c.name,
-                c.type,
-                c.nullable ? 'yes' : 'no',
-                dash(c.default),
-              ]),
-            },
-          ]),
-      ...(o.indexes === null || o.indexes.length === 0
-        ? []
-        : [
-            {
-              kind: 'table' as const,
-              columns: [
-                { title: 'INDEX' },
-                { title: 'VALID' },
-                { title: 'DEFINITION', flexible: true },
-              ],
-              rows: o.indexes.map((x) => [x.name, x.valid ? 'yes' : 'NO', x.definition]),
-            },
-          ]),
-      ...(o.definition === null
-        ? []
-        : [{ kind: 'text' as const, lines: o.definition.split('\n') }]),
-    ],
+    view: schemaObjectBlocks,
   }),
   showCommand({
     path: ['schema', 'fingerprint'],
@@ -500,12 +458,12 @@ export const diagnoseCommands: readonly CommandSpec[] = [
       const remote = await ctx.remote()
       const d = must(await remote.sdk.call('createSchemaDiff', { body: body as never }))
       const rows = d.groups.flatMap((g) => [
-        ...g.added.map((o) => ['+', g.objectClass, `${o.schema}.${o.name}`, '']),
-        ...g.removed.map((o) => ['-', g.objectClass, `${o.schema}.${o.name}`, '']),
+        ...g.added.map((o) => ['+', g.objectClass, revealCell(`${o.schema}.${o.name}`), '']),
+        ...g.removed.map((o) => ['-', g.objectClass, revealCell(`${o.schema}.${o.name}`), '']),
         ...g.changed.map((c) => [
           '~',
           g.objectClass,
-          `${c.ref.schema}.${c.ref.name}`,
+          revealCell(`${c.ref.schema}.${c.ref.name}`),
           c.attributes.join(', '),
         ]),
       ])
@@ -668,7 +626,7 @@ export const diagnoseCommands: readonly CommandSpec[] = [
             : st.regression.state === 'regressed'
               ? `x${st.regression.factor?.toFixed(1) ?? '?'}`
               : st.regression.state.replaceAll('_', ' '),
-          `${st.textRedacted === true ? '(redacted) ' : ''}${st.normalizedText}`,
+          `${st.textRedacted === true ? '(redacted) ' : ''}${revealCell(st.normalizedText)}`,
         ]),
         empty: 'No statements in this window.',
       },
@@ -916,7 +874,9 @@ export const diagnoseCommands: readonly CommandSpec[] = [
           x.backendStart,
           dash(x.queryStart),
           x.waitEvent === null ? '-' : `${x.waitEvent.type}:${x.waitEvent.event}`,
-          x.statement === null ? '-' : x.statement.redacted,
+          x.statement === null
+            ? '-'
+            : `${x.statement.truncated ? '(cut) ' : ''}${revealCell(x.statement.redacted)}`,
         ]),
         empty: 'No sessions visible.',
       },

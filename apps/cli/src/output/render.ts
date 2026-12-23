@@ -225,16 +225,21 @@ function detailLines(details: unknown): string[] {
   ]
 }
 
+function blockLines(t: Terminal, b: Block): string[] {
+  if (b.kind === 'header') return header(t, b)
+  if (b.kind === 'fields') return fields(t, b)
+  if (b.kind === 'table') return table(t, b)
+  if (b.kind === 'text') return text(t, b)
+  return status(t, b)
+}
+
 /** The human view of a result: stdout lines and stderr lines (the error goes to stderr). */
 export function renderHuman(r: CommandResult, t: Terminal): { out: string[]; err: string[] } {
   const out: string[] = []
   for (const b of r.blocks) {
     if (t.quiet && (b.kind === 'header' || (b.kind === 'text' && b.tone === 'muted'))) continue
-    if (b.kind === 'header') out.push(...header(t, b))
-    else if (b.kind === 'fields') out.push(...fields(t, b))
-    else if (b.kind === 'table') out.push(...table(t, b))
-    else if (b.kind === 'text') out.push(...text(t, b))
-    else out.push(...status(t, b))
+    // One line at a time: a stored text may hold more lines than a call takes arguments.
+    for (const line of blockLines(t, b)) out.push(line)
   }
   const err: string[] = []
   if (r.error !== undefined) {

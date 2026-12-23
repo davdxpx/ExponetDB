@@ -15,6 +15,7 @@ import { EXIT } from '../cli/exit.ts'
 import { bodyFromFile, checkedBody } from '../cli/planning.ts'
 import { arg, flag, showCommand, TARGET_FLAG } from '../cli/reads.ts'
 import { must } from '../cli/remote.ts'
+import { printScript } from '../cli/script.ts'
 import type { CommandInput, CommandSpec, FlagSpec, RunContext } from '../cli/types.ts'
 import { UsageError } from '../cli/usage.ts'
 import { PLAN_WAIT_FLAGS, WAIT_FLAGS, waits, watchOperation } from '../cli/watch.ts'
@@ -1306,13 +1307,17 @@ const remoteCommands: readonly CommandSpec[] = [
         includeSchemas: scope.includeSchemas ?? null,
         excludeSchemas: scope.excludeSchemas ?? null,
       })
+      const next = `exponetdb migration import scratch-check --target <imported target> --scratch ${scratch.id}`
+      if (ctx.format === 'table') {
+        printScript(ctx, text.trimEnd())
+        // Beside the script, never in it: a pipe feeds it to psql.
+        if (!ctx.global.quiet) ctx.io.stderr(`Next: ${next}\n`)
+        return result({ command: 'migration import scratch-reset-sql' })
+      }
       return result({
         command: 'migration import scratch-reset-sql',
         data: { targetId: scratch.id, sql: text },
-        blocks: [{ kind: 'text', lines: text.trimEnd().split('\n') }],
-        next: [
-          `exponetdb migration import scratch-check --target <imported target> --scratch ${scratch.id}`,
-        ],
+        next: [next],
       })
     },
   },
