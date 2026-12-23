@@ -236,12 +236,15 @@ whether it runs, the system identifier), each refined by the heartbeat's entry o
 the same local name (service state, pending restart, server certificate expiry), and
 `clusterId` is the live registry cluster whose `system_identifier` the node
 reported (`null` when the registry does not know it). The view read only the
-heartbeat's list, and the agent sends an empty list by construction, so it was
-always empty and `clusterId` was hard-coded `null`. **Open limit:** the agent does
-not yet send clusters in its heartbeat, so for every cluster `pendingRestart` reads
-`false` and the certificate expiry `null` because they are not reported (the REST
-shape has no "unknown"; a nullable `pendingRestart` and an agent that reports
-state in the heartbeat are a later, additive protocol and contract change).
+heartbeat's list, and the agent sent an empty list by construction, so it was
+always empty and `clusterId` was hard-coded `null`. Agents after 0.9.0 report the
+state of every configured instance and whether a restart is pending with each
+heartbeat ([`protocol.md` §3](./protocol.md#3-heartbeat)). **Open limit:** the
+REST shape has no "unknown", so with an older agent `running` keeps the state of
+the hello and `pendingRestart` reads `false`, and an instance whose state the
+agent could not tell reads as not running; the certificate expiry is not
+reported yet and reads `null` (a nullable shape is a later, additive contract
+change).
 Revocation and decommissioning cancel waiting
 jobs; running ones are left to their lease and reconciled (§6), never assumed
 undone.

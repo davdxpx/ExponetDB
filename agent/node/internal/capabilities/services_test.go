@@ -42,6 +42,58 @@ func listen(t *testing.T, reply []byte) string {
 	return dir
 }
 
+// A server that hangs gets one connection, however many heartbeats pass, and
+// its state is reported again as soon as it answers.
+func TestAHangingInstanceIsAskedOnce(t *testing.T) {
+	dir := t.TempDir()
+	l, err := net.Listen("unix", filepath.Join(dir, ".s.PGSQL.5432"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	taken := make(chan net.Conn, 16)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			taken <- c
+		}
+	}()
+	look := Services(&Env{Config: &config.Config{Instances: []config.Instance{
+		{LocalName: "17/main", Port: 5432, SocketDirectory: dir}}}})
+	for range 5 {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		got := look(ctx)
+		cancel()
+		if got[0].ServiceState != "unknown" {
+			t.Fatalf("%+v", got)
+		}
+	}
+	first := <-taken
+	if n := len(taken); n != 0 {
+		t.Fatalf("%d more connections to a server that hangs", n)
+	}
+	// It comes back: the waiting look ends, and the next one asks anew.
+	_, _ = first.Write(refusal("53300"))
+	_ = first.Close()
+	go func() {
+		for c := range taken {
+			_, _ = c.Write(refusal("53300"))
+			_ = c.Close()
+		}
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if look(context.Background())[0].ServiceState == "running" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the server answers again and is still unknown")
+		}
+	}
+}
+
 func wire(kind byte, body string) []byte {
 	return append(binary.BigEndian.AppendUint32([]byte{kind}, uint32(len(body)+4)), body...)
 }
