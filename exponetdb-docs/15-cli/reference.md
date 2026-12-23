@@ -134,6 +134,9 @@ exit codes are in [`README.md`](./README.md).
 | [`operation show`](#operation-show) | remote | read | Show an operation: state, apply and verification outcomes, steps and migrations. |
 | [`operation watch`](#operation-watch) | remote | read | Watch an operation until it is final (exit 0 only when applied and verified). |
 | [`operation cancel`](#operation-cancel) | remote | mutation | Cancel an operation that has not started (awaiting approval or queued). |
+| [`operation pause`](#operation-pause) | remote | mutation | Pause a data change that runs in pieces, after the piece at work. |
+| [`operation continue`](#operation-continue) | remote | mutation | Continue a paused data change with its next piece. |
+| [`operation stop`](#operation-stop) | remote | mutation | Stop a data change that runs in pieces for good, after the piece at work. |
 | [`operation retry-verification`](#operation-retry-verification) | remote | mutation | Verify again an operation that needs attention after an applied change. |
 | [`operation force-release`](#operation-force-release) | remote | plan | Plan releasing an operation that needs attention, of any kind. |
 | [`approval list`](#approval-list) | remote | read | List operations awaiting approval that you may read. |
@@ -2449,6 +2452,54 @@ exponetdb operation cancel <operation>
 ```
 
 Runs: against the server; effect: mutation; action: `operation.cancel`; output: `Operation`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `operation` (required) | The operation id (op_…). |
+
+### operation pause
+
+Pause a data change that runs in pieces, after the piece at work.
+
+Finished pieces stay committed. While it is paused no other change of this database starts, and after 24 hours without `operation continue` it is stopped.
+
+```text
+exponetdb operation pause <operation>
+```
+
+Runs: against the server; effect: mutation; action: `operation.pause`; output: `Operation`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `operation` (required) | The operation id (op_…). |
+
+### operation continue
+
+Continue a paused data change with its next piece.
+
+It goes on with the plan that was approved; nothing is planned again. On production a person continues it in the Web App.
+
+```text
+exponetdb operation continue <operation>
+```
+
+Runs: against the server; effect: mutation; action: `operation.continue`; output: `Operation`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `operation` (required) | The operation id (op_…). |
+
+### operation stop
+
+Stop a data change that runs in pieces for good, after the piece at work.
+
+Finished pieces stay committed. `migration resume` plans the rest, `migration resume --give-up` ends the migration; until one of them is applied, no other migration of this database can be planned. When no piece had finished, nothing is left to do.
+
+```text
+exponetdb operation stop <operation>
+```
+
+Runs: against the server; effect: mutation; action: `operation.stop`; output: `Operation`.
 
 | Argument or flag | Meaning |
 |---|---|

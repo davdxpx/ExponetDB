@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Accepted for development** (2026-12-23, decided under the owner's delegation); built is piece 1 of [the work](#pieces-of-work): the form, the refusals and the plan |
+| Status | **Accepted for development** (2026-12-23, decided under the owner's delegation); built are all three [pieces of work](#pieces-of-work) |
 | Date | 2026-12-23 |
 | Builds on | [ADR-0007](./0007-migration-bundles.md) (bundles), [ADR-0009](./0009-checksum-semantics.md) (checksum `c1`), [ADR-0011](./0011-plan-apply-operations-engine.md) (operations), [ADR-0013](./0013-in-target-ledger.md) (ledger in the target) |
 | Related | [`failure-and-recovery.md` §2](../../04-migrations/failure-and-recovery.md#2-non-transactional-migrations), E30, [OD-83](../../00-product/open-decisions.md#od-83-worker-concurrency-lanes) |
@@ -177,7 +177,8 @@ In the target: the event `nontx_started`, repeated per piece with
 exists in every ledger, so no target needs a change. The log is kept for ever and
 every later migration reads it, so one run writes **at most 20,000 events**: the smallest
 piece grows with the estimated size of the table, up to the largest of 10,000 rows, which is why one run covers at most
-200 million. At the limit the run stops for a person. A new query reads only the latest event of a run; the readers of today, which load every
+200 million. Where rows take so long that even this size is too much, the pieces are
+smaller. At the limit the run stops for a person, who resumes it. A new query reads only the latest event of a run; the readers of today, which load every
 event of a migration (status, resume, give up, reconcile), learn to pass over the pieces in between.
 
 A run that stopped never writes `nontx_failed` or the closing
@@ -195,7 +196,9 @@ the copy only shows, and stops the run when it is ahead of the target.
 
 The operation runs in **slices** of about 10 seconds. After a slice it stays
 `running`, gives the worker back and says when it wants to go on. The worker
-prefers operations that wait to start over the next slice of a run.
+prefers operations that wait to start over the next slice of a run. Several runs on different
+databases take turns: the one that had the worker longest ago goes next, and one that is to stop goes first.
+A later slice tries for the schema lock for a second only, then gives the worker back.
 
 "Given back on purpose" is a mark in the Control Store row. The transaction that
 ends the lease writes it, and the transaction that takes the next lease **removes it**.
@@ -216,7 +219,10 @@ What this changes in the engine:
   no "changed binding". It goes on only if the latest event in the target belongs to this
   operation, is no stop, and neither a ledger row nor a `ledger_reconciled` follows it. A Control
   Store that was restored to an earlier point can therefore not wake a run that has ended. After the first piece a refusal ends as
-  `partially_applied`, never as `not_applied`.
+  `partially_applied`, never as `not_applied`. A build with a newer version of this kind of operation ends an
+  old plan there too.
+- The schema is compared again before the ledger row is written: a data change alters none, so what somebody
+  else changed during the last slice ends the run as `partially_applied` and is not recorded as its own.
 
 - Marked operations do not count as expired leases in the metrics and alerts, and the
   claim passes over a paused run.
@@ -232,7 +238,7 @@ means one of these measurements, read by the observer login:
 | a standby that streams, by what it has **written**, not replayed (a standby may replay late on purpose) | it is more than 10 s behind | below 5 s |
 | archiving of the write-ahead log, if it is switched on | the last attempt failed, or more than 100 files wait | the next one succeeded and fewer than 50 wait |
 | connections | more than 80 % are in use | below 70 % |
-| time per key covered, over the last pieces | three times the median of the first ten pieces, and the piece took more than 250 ms | after 30 s, with a quarter of the size |
+| time per key covered, over the last pieces, without what every piece costs (the time of the fastest one) | three times the median of the first ten pieces, and the piece took more than 250 ms | after 30 s, with a quarter of the size; the first ten are measured anew, or rows that needed no change at the start would make it rest to its end |
 
 A value that cannot be read does not count as "calm": the run goes on with
 the smallest size and the screen names what is not known. If the waiting sessions themselves
@@ -241,10 +247,14 @@ without a piece the run pauses itself** and says why. Only time in which the run
 waiting for the brake counts, not the work of other operations and not an update of the server. So
 no measurement can hold it silently for ever.
 
-The size adapts: it starts with 500 rows, doubles while a piece takes less
-than 250 ms and is halved above 1 s, between 50 rows (more on a large table, §4) and 10,000. After each piece the
+The size adapts: it starts with one row, because how long a row takes is not known before, doubles while a
+piece takes less than 250 ms and is halved above 1 s, between 50 rows (more on a large table, §4) and 10,000. Up to that
+smallest size it grows as long as the next piece should take less than 2 s; only a piece above 2 s makes it smaller than that.
+Only when a piece takes more than 2 s does it go below the 50, down to one row: the next one could otherwise reach
+the time limit. After each piece the
 run rests at least as long as the piece took. A piece has a lock timeout of 1 s
-for each wait and a statement timeout of 5 s for each of its statements. What happens
+for each wait and a statement timeout of 5 s for each of its statements; the timeouts of the bundle do not
+count for it. What happens
 when a piece does not go through depends on how far it came:
 
 - **The locks were refused.** Nothing of the reviewed statement has run. The run waits 1, 2, 4 … up to 60
@@ -267,10 +277,14 @@ row stays locked and how much is written at a time.
   continues, for 24 hours at most. Pausing needs no plan: it only makes things safer.
 - **Continue**: the same approved plan goes on with the next piece. It exists only for a run that
   paused **between** pieces, never after a statement that failed or an outcome that is unknown. Who may apply may continue.
-  On production it is offered to persons only. After 24 hours of pause the
-  worker stops the run and frees the database for other migrations. What is left needs a resume plan with its own
+  On production it is offered to persons only, in the Web App and with a fresh proof of presence: it lets writes
+  go on, and a signed-in command line may be driven by a program (authorization.md §6.3). After 24 hours of pause the
+  worker stops the run. Other migrations can be planned again once the rest is resumed or given up. What is left needs a resume plan with its own
   approval, because the approval was given for the state of that day.
-- **Stop**: ends the operation at the last bound as `partially_applied`,
+- **Stop**: when the target does not answer, is suspended, or another session holds its schema lock, the stop (also the
+  one after 24 hours of pause) is tried for five minutes from the first failed try. Then the
+  outcome is unknown to ExponetDB (`needs_attention`), and a person can release the database from there. Otherwise it
+  ends the operation at the last bound as `partially_applied`,
   which is the state a non-transactional migration has today when it breaks
   off: a resume plan completes it, `migration.give_up` ends it.
 
@@ -286,7 +300,7 @@ not affected. Reads, diagnostics and backups go on; a restore into this database
 **What a person sees.** The plan says before the approval: "While this runs or is paused, no other
 migration of this database starts", with the expected duration. An operation that waits
 names the run, its migration, since when it runs or who paused it and why, how
-far it is, and the two ways to free the database (let it finish, or stop it) with a link to
+far it is, and the two ways to free the database (let it finish, or stop it and then resume or give up its migration) with a link to
 each. The page of the run lists what waits for it.
 
 This is strict on purpose. A schema change between two pieces could drop the
@@ -375,6 +389,19 @@ brake measurement made to happen and to end; an older build that meets a
 running and a paused run; a target restored to an earlier point in the
 middle of a run. One run over several million rows, with the waiting times of a
 second client measured with and without the brake.
+
+[OBSERVED] That run, 2026-12-23, PostgreSQL 17 in a small container, 3,000,000 rows, two clients that each change
+one random row again and again:
+
+| Beside them | It took | 99 % of their writes took at most | The slowest |
+|---|---|---|---|
+| nothing | | 3 ms | 40 ms |
+| one `UPDATE` of all rows | 11 s | 10.9 s | 10.9 s |
+| the run in pieces without its brake and its rests | 24 s | 8 ms | 133 ms |
+| the run in pieces | 44 s | 5 ms | 236 ms |
+
+Every row was changed exactly once, in 315 events. No standby and no archiving took part. The slowest single writes of the two
+runs in pieces do not differ in a way that one run each could show.
 
 ## Pieces of work
 

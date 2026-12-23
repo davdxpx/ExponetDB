@@ -1,6 +1,6 @@
 import { LEDGER_TABLES } from './ledger.ts'
 import { type CatalogReader, LEDGER_OWNER_ROLE, type TargetSession } from './session.ts'
-import { ident, join, sql } from './sql.ts'
+import { ident, join, sql, type TrustedSql } from './sql.ts'
 
 /**
  * The ledger guard (OD-55 (d), [planning-and-apply.md §4.3](../../../exponetdb-docs/04-migrations/planning-and-apply.md#43-transactional-migration),
@@ -57,14 +57,14 @@ const ORDER: Readonly<Record<(typeof LEDGER_TABLES)[number], string>> = {
 }
 
 /** `<rows>:<sha256 hex>` of one ledger table: every row's `xmin` and text, in key order. */
-function rowsOf(table: (typeof LEDGER_TABLES)[number]) {
+function rowsOf(table: (typeof LEDGER_TABLES)[number], only = sql``) {
   return sql`(SELECT pg_catalog.concat_ws(':', pg_catalog.count(*), pg_catalog.encode(pg_catalog.sha256(
       pg_catalog.convert_to(pg_catalog.string_agg(pg_catalog.concat_ws(' ', t.xmin, t::text), pg_catalog.chr(10)
         ORDER BY t.${ident(ORDER[table])}), 'UTF8')), 'hex'))
-     FROM exponetdb.${ident(table)} t) AS ${ident(table)}`
+     FROM exponetdb.${ident(table)} t${only}) AS ${ident(table)}`
 }
 
-const GUARD = sql`WITH ns AS (
+const guard = (events: TrustedSql) => sql`WITH ns AS (
   SELECT n.oid, pg_catalog.concat_ws(' ', n.oid, n.xmin, n.nspowner, n.nspacl) AS line
     FROM pg_catalog.pg_namespace n WHERE n.nspname OPERATOR(pg_catalog.=) 'exponetdb'
 ), rels AS (
@@ -109,8 +109,15 @@ const GUARD = sql`WITH ns AS (
          OR f.oid OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT tgfoid FROM triggers)))
   ) AS text
 )
-SELECT ${join(LEDGER_TABLES.map(rowsOf), sql`, `)},
+SELECT ${join(
+  LEDGER_TABLES.map((t) => (t === 'migration_events' ? rowsOf(t, events) : rowsOf(t))),
+  sql`, `,
+)},
        (SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(text, 'UTF8')), 'hex') FROM shape) AS shape`
+
+const GUARD = guard(sql``)
+const GUARD_AFTER = guard(sql` WHERE t.event_seq OPERATOR(pg_catalog.>) $1::pg_catalog.int8`)
+const GUARD_UP_TO = guard(sql` WHERE t.event_seq OPERATOR(pg_catalog.<=) $1::pg_catalog.int8`)
 
 /** The guard could not be read (a privilege, a missing table): the caller fails closed. */
 export class LedgerGuardUnreadable extends Error {
@@ -125,9 +132,21 @@ export class LedgerGuardUnreadable extends Error {
  * migrator (the ledger is readable by it; an execution role cannot read
  * the schema). A read that fails, or a schema without the ledger, throws:
  * the caller fails closed.
+ *
+ * `events` leaves out a part of the event log, which grows for ever: a change in pieces reads it
+ * once for each piece (ADR-0049 §3).
  */
-export async function readLedgerGuard(reader: CatalogReader): Promise<LedgerGuardState> {
-  const row = (await reader.query(GUARD))[0]
+export async function readLedgerGuard(
+  reader: CatalogReader,
+  events?: { readonly after: string } | { readonly upTo: string },
+): Promise<LedgerGuardState> {
+  const [text, params] =
+    events === undefined
+      ? [GUARD, []]
+      : 'after' in events
+        ? [GUARD_AFTER, [events.after]]
+        : [GUARD_UP_TO, [events.upTo]]
+  const row = (await reader.query(text, params))[0]
   if (row === undefined) throw new LedgerGuardUnreadable()
   const parts: Record<string, string> = {}
   for (const name of [...LEDGER_TABLES, 'shape'] as const) {

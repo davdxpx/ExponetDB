@@ -148,6 +148,94 @@ export function CancelOperationAction({
   )
 }
 
+const STEER = {
+  pause: {
+    operation: 'pauseOperation',
+    button: 'changes.pause.button',
+    title: 'changes.pause.title',
+    description: 'changes.pause.description',
+    action: 'changes.pause.action',
+    done: 'changes.pause.done',
+  },
+  continue: {
+    operation: 'continueOperation',
+    button: 'changes.continue.button',
+    title: 'changes.continue.title',
+    description: 'changes.continue.description',
+    action: 'changes.continue.action',
+    done: 'changes.continue.done',
+  },
+  stop: {
+    operation: 'stopOperation',
+    button: 'changes.stop.button',
+    title: 'changes.stop.title',
+    description: 'changes.stop.description',
+    action: 'changes.stop.action',
+    done: 'changes.stop.done',
+  },
+} as const
+export type SteerWish = keyof typeof STEER
+
+/** What the page offers for a data change in pieces: nothing once it is stopping. */
+export function steerOffered(operation: OperationRead): readonly SteerWish[] {
+  if (operation.state !== 'running') return []
+  switch (operation.run?.state) {
+    case 'running':
+    case 'waiting':
+      return ['pause', 'stop']
+    case 'pausing':
+    case 'paused':
+      return ['continue', 'stop']
+    default:
+      return []
+  }
+}
+
+/**
+ * Pause, continue or stop a data change that runs in pieces (ADR-0049 §7).
+ * Each takes effect after the piece at work; the server decides who may, and
+ * a refusal shows in the dialog.
+ */
+export function SteerOperationAction({
+  operation,
+  wish,
+  onMessage,
+}: {
+  readonly operation: OperationRead
+  readonly wish: SteerWish
+  readonly onMessage: PageMessage
+}): ReactNode {
+  const { client, confirmIdentity } = useApi()
+  const refresh = useRefreshOperation(operation.id)
+  const words = STEER[wish]
+  const run = async (): Promise<void> => {
+    try {
+      await withReauth(client, confirmIdentity, () =>
+        client.operation(words.operation, { params: { operationId: operation.id }, body: {} }),
+      )
+    } catch (error) {
+      throw actionError(error)
+    }
+    onMessage('status', t(words.done, { id: operation.id }))
+    void refresh()
+  }
+  return (
+    <ConfirmDialog
+      trigger={
+        <Button type="button" variant="default" size="small" data-action={wish}>
+          {t(words.button)}
+        </Button>
+      }
+      title={t(words.title)}
+      description={t(words.description)}
+      actionLabel={t(words.action)}
+      destructive={wish === 'stop'}
+      tier={operation.subject.tier === 'nonprod' ? 'nonprod' : 'prod'}
+      onConfirm={run}
+    />
+  )
+}
+
 const RELEASE_OUTCOMES = [
   ['not_applied', 'changes.release.notApplied'],
   ['applied', 'changes.release.applied'],

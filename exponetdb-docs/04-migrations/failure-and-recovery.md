@@ -44,7 +44,7 @@ automatically, nothing in the ledger is edited
 | E27 | Grant of the applying client revoked mid-operation | authorization re-check at dispatch, at execution start and before each further migration | remaining migrations not started (`GRANT_REVOKED` in their progress); operation `failed` with `GRANT_REVOKED` when nothing ran, else `verification_failed` (`partially_applied`) with what ran verified | Re-plan by an authorized actor |
 | E28 | Plan approved after the target changed | bindings re-checked at execution start | `PLAN_STALE`, nothing executed | Re-plan, re-approve |
 | E29 | `ALTER TYPE … ADD VALUE` and use of the new value in one migration | lint `enum_value_used_in_same_tx` | n/a | Split into two migrations |
-| E30 | Data migration too large for one transaction | statement timeout / lock contention | E1 | Use a data change in pieces ([§2.1](#21-a-data-change-in-pieces); it can be planned today, not run yet), a non-transactional bundle whose statements each process a bounded batch, or an application-side backfill job; ExponetDB does not run unbounded backfills in a schema transaction |
+| E30 | Data migration too large for one transaction | statement timeout / lock contention | E1 | Use a data change in pieces ([§2.1](#21-a-data-change-in-pieces)), a non-transactional bundle whose statements each process a bounded batch, or an application-side backfill job; ExponetDB does not run unbounded backfills in a schema transaction |
 | E31 | The start of a queued operation cannot finish (the binding read of a slow or unreachable target outlasts its deadline, the read throws, the worker dies between its claim and its start) | start deadline (`bindings_timeout`), a thrown start, an expired lease | nothing executed; each failed start is an event, the lease is given back, the claim backs off (5 s, doubling); after five failed starts `failed` / `not_started` (`TARGET_UNAVAILABLE` or `INTERNAL`, detail `start_attempts_exhausted`); a person may cancel it meanwhile, also after a worker died (STB-01, STB-02) | Re-plan once the target answers; see [`../02-control-plane/operations-engine.md` §4.2](../02-control-plane/operations-engine.md#42-workers-and-leases) |
 
 ### 1.1 A failed statement, explained (E1)
@@ -300,10 +300,16 @@ For `transactional: false`:
 
 **[DECIDED]** ([ADR-0049](../01-architecture/adr/0049-long-data-changes-in-pieces.md), 2026-12-23)
 A bundle whose only statement is `PREPARE exponetdb_pieces …` runs one `UPDATE` or `DELETE` in
-pieces cut by the primary key, each in a transaction of its own. Built is the first part: the form
-is recognized, the plan says why a change cannot run in pieces or what it means, and it is
-denied by the rule `pieces_not_built`. Nothing can run it yet; outside of `up.sql` at planning,
-`PREPARE` stays a forbidden statement, also for the executor. [PLANNED] is what follows.
+pieces cut by the primary key, each in a transaction of its own. The plan says why a change cannot run
+in pieces or what it means. Outside of such a bundle, `PREPARE` stays a forbidden statement.
+
+**Steering a run.** The operation shows how many rows are done, why it rests, and which operations wait for it.
+Whoever may apply the plan can pause it (`exponetdb operation pause`), continue it (`operation continue`; on
+production a person in the Web App only, with a fresh proof of presence) and stop it for good (`operation stop`), also in the Web App and over REST. Each takes
+effect after the piece at work. A pause keeps the database reserved, for 24 hours at most. A stop ends the operation, but
+a migration that is applied in part still keeps others from being planned (`MIGRATION_INCOMPLETE`, as for every
+non-transactional migration) until it is resumed or given up. When no piece had finished, nothing was changed and nothing is left to resume. Once the
+last piece is finished, only the result is checked, and there is nothing left to pause or to stop. MCP shows the operation without the progress and does not steer it: its list of tools has no room.
 
 **A run is not one transaction.** Until its end every reader sees a mixture of rows in the old and
 in the new form, and a stop leaves exactly that behind:
@@ -314,6 +320,29 @@ in the new form, and a stop leaves exactly that behind:
   there; giving the migration up ends it, and the same change planned anew passes over the rows that are done.
 - Nothing goes back by itself. The way back is to keep the old value: fill a new column, switch the reads, and
   drop the old column in a later migration.
+
+**What stops a run, and what then** (`packages/migrations-engine/src/piece-runner.ts`):
+
+| What happened | Outcome | Way on |
+|---|---|---|
+| Locks refused before the statement of a piece ran | the run goes on: it waits 1, 2, 4 … 60 s and asks for a smaller range | none needed |
+| The database is busy (a session waits for a lock, a standby or the archive is behind, connections run out, pieces became slow); or at the start of a slice it does not answer, is suspended, or another session holds its schema lock | the run goes on after a wait; after 30 minutes without a piece it pauses itself | continue, or stop |
+| The statement of a piece failed, whatever the reason; it changes a row again when it runs twice; a deferred trigger failed; a guard changed | `partially_applied` at the last bound (`not_applied` when no piece had finished) | repair the cause, then a resume plan; or give it up |
+| A person stopped it, or a pause lasted more than 24 hours | `partially_applied` at the last bound (`not_applied` when no piece had finished) | a resume plan with its own approval, or give it up |
+| A person stopped it, or a pause lasted more than 24 hours, and for 5 minutes since the first try the database does not answer, is suspended, or another session holds its schema lock | `needs_attention`, outcome unknown | a resume plan when the database is there again; or release the operation |
+| It reached the largest number of pieces of one run (20,000; a very large table whose rows take long) | `partially_applied` at the last bound | a resume plan goes on from there |
+| The approval, a role, the ledger or the schema changed between two slices, or the schema during the last one | `partially_applied`, with the code of the refusal (`GRANT_REVOKED`, `PLAN_STALE`) | the same |
+| The worker vanished, or the connection broke during a slice (a restart of the database too) | `needs_attention`, outcome unknown | a resume plan: the event log says which piece was the last |
+| The log of the target does not end with the event the last slice wrote (the target or the Control Store was set back) | `needs_attention`, outcome unknown | look first which of the two is right, then the same |
+| A row has the smallest value of the key's type, or a transaction that writes the table does not end within the lock wait | `not_applied`, nothing ran | change that row, or plan it again |
+
+A piece has 5 s for each of its statements; the `statementTimeout` of the bundle does not count for it. A
+run starts with one row and grows, so a resume plan also gets through a stretch of rows that take long.
+
+The end of the run, `last` and the number of rows stand in the latest `nontx_started` event of the migration
+(`detail.pieces`), with `stop` when it ended early. A finished piece and its event are one transaction, so this is
+what the table holds. Proven by `packages/migrations-engine/test/pieces-run.int.test.ts` on real PostgreSQL, where every row counts
+how often it was changed.
 
 ## 3. `down.sql`
 

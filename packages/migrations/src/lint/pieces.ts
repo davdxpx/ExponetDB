@@ -239,7 +239,7 @@ function effects(
   )
   tell(
     'While this runs or is paused, no other migration of this database starts. A stop leaves the finished pieces as they are.',
-    'Plan urgent migrations before it. A run that is in the way can be stopped and planned again later: the rows that are done are passed over.',
+    'Plan urgent migrations before it. A run that is in the way can be stopped and given up, then planned again later: the rows that are done are passed over.',
   )
   if (form.verb === 'update') {
     tell(
@@ -273,11 +273,11 @@ function effects(
   return out
 }
 
-/** The fewest pieces: they start with 500 rows and double up to the largest. */
+/** The fewest pieces: they start with one row and double up to the largest. */
 function piecesFor(rows: number): number {
   let pieces = 0
   let left = rows
-  for (let size = 500; left > 0 && size < PIECE_ROWS; size *= 2) {
+  for (let size = 1; left > 0 && size < PIECE_ROWS; size *= 2) {
     pieces++
     left -= size
   }
@@ -317,12 +317,6 @@ export function pieceFindings(input: {
     })
   }
   if (out.some((f) => f.rule === 'pieces_refused')) return out
-  out.push({
-    rule: 'pieces_not_built',
-    message:
-      'This version can plan a data change in pieces, but not run it yet. The plan shows what it would do.',
-    file: 'up.sql',
-  })
   out.push(...effects(form, rows, input.code))
   if (form.overwrites.length > 0) {
     out.push({

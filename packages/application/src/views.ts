@@ -5,6 +5,7 @@ import {
   isActionId,
   isErrorCode,
   type OperationRead,
+  OperationRunSchema,
   type OperationView,
   type PlanExplanation,
   type PlanRead,
@@ -20,6 +21,7 @@ import {
   isId,
   isJsonArray,
   isJsonObject,
+  type JsonObject,
   type JsonValue,
   type MigrationId,
 } from '@exponetdb/kernel'
@@ -34,14 +36,18 @@ import {
   APPROVAL_WINDOW_SECONDS,
   approvalWindowStart,
   LEDGER_SETTLED_KINDS,
+  PAUSE_LIMIT_SECONDS,
   type PlanRecord,
 } from '@exponetdb/operations'
 import { planBreakGlass, planGrantStatus } from '@exponetdb/registry'
 
 import {
   ENDED_BETWEEN_MIGRATIONS,
+  type EndedPieces,
+  endedPiecesAdvice,
   GIVE_UP_KIND,
   isMigrationKind,
+  PIECES_ENDED_BY,
   resumeFindingStep,
   type StoppedStatement,
   stoppedAdvice,
@@ -504,6 +510,11 @@ export async function operationView(
   }
   const runs = kind.startsWith('migration.') ? await operationVerifications(q, id) : []
   const progress = await operationProgress(q, id)
+  const run = kind.startsWith('migration.') ? await operationRun(q, id, operationState) : undefined
+  const endedPieces =
+    operationState === 'failed' || operationState === 'verification_failed'
+      ? await endedPiecesOf(q, id)
+      : undefined
   // UXT-5 N6 (REV-AGT R2 P2-1): only the cancel event naming the plan's own actor is the
   // requester's own cancel; another person canceling it is not.
   const canceledByRequester =
@@ -524,6 +535,12 @@ export async function operationView(
       : null
   const blocking = waitingFor === null ? undefined : await blockingOf(q, waitingFor.operationId)
   const blockedBy = blocking?.blockedBy
+  const pausedRun =
+    run?.state === 'paused' && run.pause !== null
+      ? { operationId: null, endsAt: run.pause.endsAt }
+      : blocking?.pausedUntil == null
+        ? undefined
+        : { operationId: waitingFor?.operationId ?? null, endsAt: blocking.pausedUntil }
   const stopped = migrations?.find(
     (m) =>
       m.applyOutcome === 'partially_applied' &&
@@ -551,6 +568,8 @@ export async function operationView(
     waitingFor,
     canceledByRequester,
     leftIndex: row.textOrNull('left_index'),
+    pausedRun,
+    endedPieces,
   }
   return {
     id,
@@ -607,11 +626,140 @@ export async function operationView(
         canceledByRequester,
         stopped,
         endedBetween,
+        endedPieces,
       },
     ),
     ...(approval === undefined ? {} : { approval }),
     ...(blockedBy === undefined ? {} : { blockedBy }),
     resolution: resolutionOfOperation(facts),
+    ...(run === undefined ? {} : { run }),
+  }
+}
+
+const iso = (at: string) => `to_char(${at} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+
+type OperationRun = NonNullable<OperationView['run']>
+
+/** Whether every piece is finished, by the run's own copy: what follows only records and checks it. */
+export function piecesDone(progress: JsonValue): boolean {
+  const pieces = isJsonObject(progress) ? progress['pieces'] : undefined
+  return isJsonObject(pieces) && pieces['last'] === pieces['end']
+}
+
+const STATEMENT_FAILED: ReadonlySet<string> = new Set([
+  'MIGRATION_EXECUTION_FAILED',
+  'MIGRATION_LOCK_TIMEOUT',
+  'VERIFICATION_FAILED',
+])
+
+/** Why a data change in pieces ended before its last piece; undefined for everything else. */
+async function endedPiecesOf(q: Queryable, operationId: string): Promise<EndedPieces | undefined> {
+  const { rows } = await q.query(
+    'application.operation.ended_pieces',
+    `SELECT m.apply_outcome = 'partially_applied' AS partial, m.error_code, m.gate->>'pieces' AS why
+       FROM migrations.operation_migrations m
+      WHERE m.operation_id = $1 AND m.apply_outcome IN ('partially_applied', 'not_applied')
+        AND EXISTS (SELECT 1 FROM operations.operation_slices s WHERE s.operation_id = $1)`,
+    [operationId],
+  )
+  const row = rows[0]
+  const code = row?.textOrNull('error_code') ?? null
+  if (row === undefined || code === null || !isErrorCode(code)) return undefined
+  const said = row.textOrNull('why')
+  const why = PIECES_ENDED_BY.find((w) => w === said)
+  const partial = row.bool('partial')
+  // A statement that failed has its own advice, and so has whatever took no effect.
+  if (why === undefined && (!partial || STATEMENT_FAILED.has(code))) return undefined
+  return { why: why ?? 'other', code, partial }
+}
+
+const PIECE_WAITS = OperationRunSchema.shape.waitsFor.element
+const NOT_MEASURED = OperationRunSchema.shape.notMeasured.element
+
+/**
+ * How far a data change in pieces is (ADR-0049): the Control Store's copy of what the target's event
+ * log says. Absent for every other operation, and once the last piece of this one is finished.
+ */
+async function operationRun(
+  q: Queryable,
+  operationId: string,
+  state: OperationView['state'],
+): Promise<OperationRun | undefined> {
+  if (state !== 'running') return undefined
+  const { rows } = await q.query(
+    'application.operation.run',
+    `SELECT s.progress, s.pause_reason, i.kind || ' #' || i.label_number AS paused_by,
+            s.returned_at IS NOT NULL AS rests,
+            ${iso('s.paused_at')} AS paused_at,
+            ${iso('(s.paused_at + make_interval(secs => $2::double precision))')} AS pause_ends_at,
+            ${iso('s.stop_requested_at')} AS stop_requested_at,
+            ${iso('s.updated_at')} AS updated_at,
+            (SELECT coalesce(jsonb_agg(jsonb_build_object('operationId', w.operation_id, 'since', ${iso('w.at')}) ORDER BY w.at), '[]')
+               FROM (SELECT o.operation_id, e.at
+                       FROM operations.operations o
+                       JOIN LATERAL (SELECT x.kind, x.at, x.detail->>'blockingOperationId' AS blocking
+                                       FROM operations.operation_events x
+                                      WHERE x.operation_id = o.operation_id
+                                        AND x.kind IN ('locks_waiting', 'locks_acquired', 'transition')
+                                      ORDER BY x.event_id DESC LIMIT 1) e ON true
+                      WHERE o.state = 'queued' AND e.kind = 'locks_waiting' AND e.blocking = $1
+                      ORDER BY e.at LIMIT 20) w) AS waiting
+       FROM operations.operation_slices s
+       LEFT JOIN auth.identities i ON i.identity_id = s.paused_by
+      WHERE s.operation_id = $1`,
+    [operationId, PAUSE_LIMIT_SECONDS],
+  )
+  const row = rows[0]
+  if (row === undefined) return undefined
+  const progress = row.json('progress') as JsonValue
+  if (piecesDone(progress)) return undefined
+  const part = (key: string): JsonObject => {
+    const value = isJsonObject(progress) ? progress[key] : undefined
+    return isJsonObject(value) ? value : {}
+  }
+  const count = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+  const known = <T extends string>(
+    value: unknown,
+    one: { safeParse(v: unknown): { data?: T | undefined } },
+  ): T[] =>
+    (Array.isArray(value) ? value : []).flatMap((v) => {
+      const { data } = one.safeParse(v)
+      return data === undefined ? [] : [data]
+    })
+  const pausedAt = row.textOrNull('paused_at')
+  const stopRequestedAt = row.textOrNull('stop_requested_at')
+  const rests = row.bool('rests')
+  // While a worker has it, what held it back before is over or is being measured again.
+  const waitsFor = rests ? known(part('pace')['holds'], PIECE_WAITS) : []
+  const waiting = row.json('waiting')
+  return {
+    state:
+      stopRequestedAt !== null
+        ? 'stopping'
+        : pausedAt !== null
+          ? rests
+            ? 'paused'
+            : 'pausing'
+          : waitsFor.length > 0
+            ? 'waiting'
+            : 'running',
+    rows: count(part('pieces')['rows']),
+    estimatedRows: count(part('pieces')['estimate']),
+    waitsFor,
+    notMeasured: known(part('pace')['unknown'], NOT_MEASURED),
+    pause:
+      pausedAt === null
+        ? null
+        : {
+            since: pausedAt,
+            endsAt: row.text('pause_ends_at'),
+            reason: row.text('pause_reason') === 'person' ? 'person' : 'no_progress',
+            by: row.textOrNull('paused_by'),
+          },
+    stopRequestedAt,
+    updatedAt: row.text('updated_at'),
+    waiting: (Array.isArray(waiting) ? waiting : []) as OperationRun['waiting'],
   }
 }
 
@@ -1051,16 +1199,24 @@ export function decisionsOf(value: unknown): OperationApproval['decisions'] {
 async function blockingOf(
   q: Queryable,
   operationId: string,
-): Promise<{ blockedBy: OperationBlockedBy; checkedAgain: boolean } | undefined> {
+): Promise<
+  { blockedBy?: OperationBlockedBy; checkedAgain: boolean; pausedUntil?: string | null } | undefined
+> {
   const { rows } = await q.query(
     'application.operation.blocking',
     `SELECT o.state,
             o.kind = ANY($2) AND o.apply_outcome = 'unknown' AND NOT EXISTS (
               SELECT 1 FROM migrations.operation_migrations m
                WHERE m.operation_id = o.operation_id AND m.error_code = 'MIGRATION_INCOMPLETE'
-            ) AS checked_again
+            ) AS checked_again,
+            (SELECT ${iso('(s.paused_at + make_interval(secs => $3::double precision))')}
+               FROM operations.operation_slices s
+              WHERE s.operation_id = o.operation_id AND s.stop_requested_at IS NULL
+                AND s.returned_at IS NOT NULL) AS paused_until,
+            (SELECT s.progress FROM operations.operation_slices s
+              WHERE s.operation_id = o.operation_id) AS progress
        FROM operations.operations o WHERE o.operation_id = $1`,
-    [operationId, LEDGER_SETTLED_KINDS],
+    [operationId, LEDGER_SETTLED_KINDS, PAUSE_LIMIT_SECONDS],
   )
   const state = rows[0]?.text('state')
   if (!isId('op', operationId)) return undefined
@@ -1073,6 +1229,12 @@ async function blockingOf(
   }
   if (state === 'needs_reconciliation') {
     return { blockedBy: { operationId, state, actor: 'operator' }, checkedAgain: true }
+  }
+  if (state === 'running') {
+    // As `run.state` says it: not while a piece is at work, nor once every piece is done.
+    const until = rows[0]?.textOrNull('paused_until') ?? null
+    const rests = until !== null && !piecesDone(rows[0]?.json('progress') as JsonValue)
+    return { checkedAgain: false, pausedUntil: rests ? until : null }
   }
   return undefined
 }
@@ -1121,7 +1283,22 @@ export function resolutionOfOperation(o: {
   readonly canceledByRequester?: boolean
   /** What giving a migration up did with the INVALID index it had left (a key of `LEFT_INDEX`). */
   readonly leftIndex?: string | null
+  /** A data change in pieces that is paused: this one (`operationId` null) or the one it waits for. */
+  readonly pausedRun?: { readonly operationId: string | null; readonly endsAt: string } | undefined
+  readonly endedPieces?: EndedPieces | undefined
 }): OperationResolution {
+  if (o.pausedRun !== undefined && (o.state === 'queued' || o.state === 'running')) {
+    const { operationId, endsAt } = o.pausedRun
+    return {
+      kind: 'ask_human',
+      pollAfterSeconds: 300,
+      reason: `${operationId === null ? 'It is paused' : `It waits for operation ${operationId}, a data change in pieces that is paused`}. Waiting alone does not help: a person continues it in the Web App (outside production in the command line too) or stops it in either. Unless continued by ${endsAt}, it is stopped. Tell your human.`,
+    }
+  }
+  if (o.endedPieces !== undefined && (o.state === 'failed' || o.state === 'verification_failed')) {
+    const { message, remediation } = endedPiecesAdvice(o.endedPieces)
+    return { kind: 'replan', reason: `${message} ${remediation}` }
+  }
   switch (o.state) {
     case 'awaiting_approval':
       return {
@@ -1591,6 +1768,7 @@ export function failureOf(
     readonly canceledByRequester?: boolean
     readonly stopped?: StoppedStatement | undefined
     readonly endedBetween?: boolean
+    readonly endedPieces?: EndedPieces | undefined
   } = {},
 ): { failure?: NonNullable<OperationView['failure']> } {
   if (
@@ -1617,14 +1795,18 @@ export function failureOf(
       ? verificationAdvice(context.kind, errorCode, state)
       : undefined) ??
     named
+  const pieces =
+    context.endedPieces === undefined ? undefined : endedPiecesAdvice(context.endedPieces)
   const stopped =
-    errorCode !== 'VERIFICATION_FAILED'
-      ? undefined
-      : context.stopped !== undefined
-        ? stoppedAdvice(context.stopped)
-        : context.endedBetween === true
-          ? ENDED_BETWEEN_MIGRATIONS
-          : undefined
+    pieces !== undefined
+      ? pieces
+      : errorCode !== 'VERIFICATION_FAILED'
+        ? undefined
+        : context.stopped !== undefined
+          ? stoppedAdvice(context.stopped)
+          : context.endedBetween === true
+            ? ENDED_BETWEEN_MIGRATIONS
+            : undefined
   const bindings = Array.isArray(changed)
     ? changed
         .filter((b): b is string => typeof b === 'string' && /^[a-zA-Z][a-zA-Z0-9.]{0,63}$/.test(b))
@@ -1635,7 +1817,7 @@ export function failureOf(
       code: errorCode,
       message: stopped?.message ?? def.message,
       ...(remediation === undefined ? {} : { remediation: stopped?.remediation ?? remediation }),
-      ...(reason === undefined ? {} : { reason }),
+      ...((pieces?.reason ?? reason) === undefined ? {} : { reason: pieces?.reason ?? reason }),
       ...(bindings.length === 0 ? {} : { changedBindings: bindings }),
     },
   }

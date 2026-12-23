@@ -113,6 +113,15 @@ const body = (value: unknown): JsonNode => (nodeType(value)?.body ?? {}) as Json
 const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : [])
 const str = (value: unknown): string | null => (typeof value === 'string' ? value : null)
 
+/** The constant of a test `column IS DISTINCT FROM <constant>`, as far as it can be written again. */
+export interface PieceConstant {
+  readonly text: string
+  /** A number or a truth value, which is written without quotes. */
+  readonly bare: boolean
+  /** The types it is cast to, the innermost first. */
+  readonly casts: readonly { readonly schema: string | null; readonly name: string }[]
+}
+
 /** The change inside a prepared statement of that name; undefined for every other statement. */
 export function piecesOf(statement: ParsedStatement): ParsedStatement | undefined {
   if (statement.type !== 'PrepareStmt' || statement.node['name'] !== PIECES_NAME) return undefined
@@ -415,4 +424,56 @@ export function looksOnlyForNulls(
     },
   )
   return named && !compared
+}
+
+function constantOf(tree: unknown): PieceConstant | null {
+  const node = nodeType(tree)
+  if (node?.type === 'TypeCast') {
+    const inner = constantOf(node.body['arg'])
+    const type = (nodeType(node.body['typeName'])?.body ?? node.body['typeName']) as JsonNode
+    const parts = names(type?.['names']) ?? []
+    const [name, schema, ...more] = [...parts].reverse()
+    if (
+      inner === null ||
+      name === undefined ||
+      more.length > 0 ||
+      list(type['typmods']).length > 0 ||
+      list(type['arrayBounds']).length > 0
+    ) {
+      return null
+    }
+    return { ...inner, casts: [...inner.casts, { schema: schema ?? null, name }] }
+  }
+  if (node?.type !== 'A_Const') return null
+  const part = (kind: string) => node.body[kind] as JsonNode | undefined
+  if (part('sval') !== undefined) {
+    return { text: str(part('sval')?.['sval']) ?? '', bare: false, casts: [] }
+  }
+  const bare =
+    part('ival') !== undefined
+      ? String(part('ival')?.['ival'] ?? 0)
+      : part('fval') !== undefined
+        ? String(part('fval')?.['fval'] ?? '')
+        : part('boolval') !== undefined
+          ? String(part('boolval')?.['boolval'] === true)
+          : ''
+  return /^(?:true|false|-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)$/.test(bare)
+    ? { text: bare, bare: true, casts: [] }
+    : null
+}
+
+/**
+ * The constant with which `text` (an `up.sql` with a change in pieces) leaves out the rows that are
+ * done; null when there is none, or it is written in a form that is not taken apart here.
+ */
+export function pieceConstant(major: SupportedMajor, text: string): PieceConstant | null {
+  const parsed = parseWith(major, text)
+  const [statement] = parsed.ok ? parsed.statements : []
+  const form = statement === undefined ? undefined : pieceForm(statement)
+  const change = statement === undefined ? undefined : piecesOf(statement)
+  if (form?.test?.kind !== 'distinct' || change === undefined) return null
+  const target = list(change.node['targetList'])
+    .map(body)
+    .find((t) => t['name'] === form.test?.column)
+  return constantOf(target?.['val'])
 }

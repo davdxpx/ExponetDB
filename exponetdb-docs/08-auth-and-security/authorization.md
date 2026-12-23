@@ -659,7 +659,9 @@ operation and needs nothing. `PlanRead.confirmation` names the source
 **Scope** (review REV-APR P3-1): the rule covers applies of stored plans;
 an inline production action such as `connections.cancel` (class `low`, one
 running statement) is outside it, a known limit proposed to the owner in
-the APR report. A window step-up from the CLI shows the person the plans it
+the APR report. Continuing a paused data change on production
+([ADR-0049 §7](../01-architecture/adr/0049-long-data-changes-in-pieces.md#7-pause-continue-stop)) lets writes go on, so it takes a
+Web App session with a fresh proof; the CLI can pause and stop it. A window step-up from the CLI shows the person the plans it
 authorizes in the browser (§6.2, ADR-0026 addendum), and a policy change
 is never covered by a window. This closes the gap where a coding agent driving a
 person's logged-in CLI counted as the person (approval-ux §5.1).

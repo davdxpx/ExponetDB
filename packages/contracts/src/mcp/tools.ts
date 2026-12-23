@@ -287,7 +287,7 @@ export const McpVerificationResultsSchema = z
  */
 const McpOperationApprovalSchema = OperationApprovalSchema.omit({ decisions: true })
 
-const McpOperationSchema = OperationSchema.omit({ verifications: true })
+const McpOperationSchema = OperationSchema.omit({ verifications: true, run: true })
   .extend({ approval: McpOperationApprovalSchema.optional() })
   .meta({
     description: 'Apply and verification outcomes are separate fields.',

@@ -75,8 +75,11 @@ import {
   cancelOffered,
   ForceReleaseAction,
   releaseOffered,
+  SteerOperationAction,
+  steerOffered,
   VerifyAgainAction,
 } from './operation-actions.tsx'
+import { RunBlock, WaitsForBlock } from './run-block.tsx'
 
 /**
  * The operation page `/changes/operations/<id>` (information-architecture.md
@@ -85,7 +88,8 @@ import {
  * header says what happens (the kind in words and its subject), the state and
  * who started it, with the production chip beside the title and the actions
  * on the right ("Verify again" when the server says it is retryable, cancel
- * while the operation has not started, the plan it applies). In the
+ * while the operation has not started, pause, continue and stop of a change
+ * that runs in pieces, the plan it applies). In the
  * production frame, said once: the apply outcome and the verification
  * outcome as two separate indicators, the next action and the reconciliation
  * checklist of an operation that needs attention, the error code with its
@@ -354,6 +358,7 @@ function OperationHeader({
   const verifyAgain = attention && operation?.retryable === true && !stale
   const cancel = operation !== undefined && cancelOffered(operation) && !stale
   const release = operation !== undefined && releaseOffered(operation) && !stale
+  const steer = operation === undefined || stale ? [] : steerOffered(operation)
   const planHref = operation === undefined ? undefined : planPath(operation.planId)
   return (
     <PageHeader size="large">
@@ -403,7 +408,11 @@ function OperationHeader({
           </PageHeaderDescription>
         </PageHeaderSummary>
         {operation === undefined ||
-        (!verifyAgain && !cancel && !release && planHref === undefined) ? null : (
+        (!verifyAgain &&
+          !cancel &&
+          !release &&
+          steer.length === 0 &&
+          planHref === undefined) ? null : (
           <PageHeaderAside className="flex-wrap items-start">
             <div data-operation-actions="" className="flex flex-wrap items-start gap-2">
               {verifyAgain ? (
@@ -416,6 +425,14 @@ function OperationHeader({
               {cancel ? (
                 <CancelOperationAction operation={operation} onMessage={onMessage} />
               ) : null}
+              {steer.map((wish) => (
+                <SteerOperationAction
+                  key={wish}
+                  operation={operation}
+                  wish={wish}
+                  onMessage={onMessage}
+                />
+              ))}
               {release ? (
                 <ForceReleaseAction
                   operation={operation}
@@ -450,6 +467,8 @@ function OperationView({
   const attention =
     operation.state === 'needs_attention' || operation.state === 'needs_reconciliation'
   const retryable = operation.retryable ?? null
+  // Paused between two pieces: nothing runs on the target, so the page does not say "Applying".
+  const paused = operation.run?.state === 'paused'
   const reconcileId = useId()
   return (
     <PlanFrame
@@ -464,10 +483,14 @@ function OperationView({
       ) : null}
       <ApplyVerifyIndicators
         headingLevel={2}
-        applyOutcome={operation.applyOutcome}
+        applyOutcome={paused ? 'paused' : operation.applyOutcome}
         verificationOutcome={operation.verificationOutcome}
-        operationState={operation.state}
+        operationState={paused ? null : operation.state}
       />
+      <RunBlock operation={operation} />
+      {operation.waitingFor === null ? null : (
+        <WaitsForBlock operationId={operation.waitingFor.operationId} />
+      )}
       {operation.kind === 'migration.give_up' && operation.state === 'succeeded' ? (
         // "Applied" above is about giving up; the migration itself is not applied.
         <p role="note" className="m-0 text-sm" data-given-up="">

@@ -1,6 +1,7 @@
 import type { ControlStore, Queryable } from '@exponetdb/control-store'
 import type { Clock, ProcessInstanceId } from '@exponetdb/kernel'
 import { WORKER_ACTOR } from './actors.ts'
+import { PAUSE_LIMIT_SECONDS, type SliceRun, sliceDue, takeSliceUp } from './slices.ts'
 import {
   OPERATION_COLUMNS,
   type OperationRecord,
@@ -15,7 +16,8 @@ import {
  * another worker, which **never continues blindly**: a `running` operation
  * whose worker vanished goes to `needs_reconciliation` (outcome unknown) in
  * the same transaction as the takeover, and the kind's `reconcile` decides
- * what happened. A worker that loses its lease can no longer make any
+ * what happened. The exception is an operation whose worker gave it back
+ * between two slices and left a mark that says so (slices.ts). A worker that loses its lease can no longer make any
  * transition (`operation_lease_lost`).
  */
 export const LEASE_MS = 30_000
@@ -45,7 +47,7 @@ export const LEDGER_SETTLED_KINDS: readonly string[] = [
 ]
 export const LEASE_RENEW_MS = 10_000
 
-export type NextStep = 'start' | 'reconcile' | 'verify'
+export type NextStep = 'start' | 'continue' | 'reconcile' | 'verify'
 
 export interface Claim {
   readonly operation: OperationRecord
@@ -54,6 +56,8 @@ export interface Claim {
   readonly takenOver: boolean
   /** An operator's request moved the operation from needs_attention to verifying. */
   readonly retried: boolean
+  /** The next slice of an operation whose worker gave it back on purpose. */
+  readonly slice?: SliceRun
 }
 
 export interface ClaimOptions {
@@ -98,6 +102,11 @@ export async function claimNextOperation(
                                       * power(2, least(greatest(attempt - 1, 0), 10))))))
           AND (lease_expires_at IS NULL OR lease_expires_at < clock_timestamp())
           AND kind = ANY($1::text[])
+          -- One that runs in slices is taken up again when it is due, never while it is paused.
+          AND NOT (state = 'running' AND EXISTS (
+                SELECT 1 FROM operations.operation_slices s
+                 WHERE s.operation_id = operations.operation_id AND s.returned_at IS NOT NULL
+                   AND s.returned_by = lease_owner AND NOT ${sliceDue('$6')}))
           -- VC-008: a queued operation whose last attempt waited for a domain is not claimed again
           -- while the operation it waited for still holds that domain, so it neither starves the
           -- younger ones nor writes two events every poll.
@@ -120,7 +129,15 @@ export async function claimNextOperation(
                  WHERE s.n > 0
                    AND s.last > clock_timestamp() - make_interval(secs =>
                          $3::double precision / 1000 * power(2, least(s.n - 1, 10)))))
-        ORDER BY created_at, operation_id
+        -- An operation that waits for its start goes before the next slice of a long one; of those, one
+        -- that is to stop goes first, then the one that had the worker longest ago.
+        ORDER BY (SELECT CASE WHEN s.stop_requested_at IS NULL THEN 2 ELSE 1 END
+                    FROM operations.operation_slices s
+                   WHERE s.operation_id = operations.operation_id AND state = 'running'
+                     AND s.returned_at IS NOT NULL) NULLS FIRST,
+                 (SELECT s.returned_at FROM operations.operation_slices s
+                   WHERE s.operation_id = operations.operation_id AND state = 'running') NULLS FIRST,
+                 created_at, operation_id
         LIMIT 1
           FOR UPDATE SKIP LOCKED`,
       [
@@ -129,6 +146,7 @@ export async function claimNextOperation(
         options.startRetryMs ?? START_RETRY_MS,
         LEDGER_SETTLED_KINDS,
         LEDGER_RECONCILE_RETRY_SECONDS,
+        PAUSE_LIMIT_SECONDS,
       ],
     )
     const row = rows[0]
@@ -136,6 +154,36 @@ export async function claimNextOperation(
       return undefined
     }
     const before = operationFromRow(row)
+    if (before.state === 'running') {
+      const given = await tx.query(
+        'operations.slices.given_back',
+        `SELECT 1 FROM operations.operation_slices
+          WHERE operation_id = $1 AND returned_by = $2 FOR UPDATE`,
+        [before.operationId, before.leaseOwner],
+      )
+      if (given.rows.length > 0) {
+        // Not a new attempt: `attempt` says how long an unknown outcome waits for its next look.
+        const taken = await tx.query(
+          'operations.lease.next_slice',
+          `UPDATE operations.operations
+              SET lease_owner = $2, lease_expires_at = clock_timestamp() + make_interval(secs => $3::double precision / 1000)
+            WHERE operation_id = $1
+            RETURNING ${OPERATION_COLUMNS}`,
+          [before.operationId, options.workerId, leaseMs],
+        )
+        const slice = await takeSliceUp(tx, before.operationId)
+        const next = taken.rows[0]
+        return next === undefined || slice === undefined
+          ? undefined
+          : {
+              operation: operationFromRow(next),
+              next: 'continue',
+              takenOver: false,
+              retried: false,
+              slice,
+            }
+      }
+    }
     const takenOver = before.leaseOwner !== null
     const leased = await tx.query(
       'operations.lease.acquire',

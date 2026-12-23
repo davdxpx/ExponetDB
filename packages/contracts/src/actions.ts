@@ -932,6 +932,38 @@ export const ACTIONS = {
         'operations-engine.md §4.1 (queued or awaiting_approval to canceled); only the actor that applied the plan, before the operation runs',
     },
   ),
+  // ADR-0049 §7: a data change in pieces is steered by whoever may apply its plan.
+  'operation.pause': record(
+    'Pause a data change that runs in pieces',
+    'plan',
+    { kind: 'of_plan_kind' },
+    { kind: 'of_plan_kind' },
+    {
+      wave: '9',
+      basis: 'ADR-0049 §7: takes effect after the running piece, for 24 hours at most',
+    },
+  ),
+  'operation.continue': record(
+    'Continue a paused data change with its approved plan',
+    'plan',
+    { kind: 'of_plan_kind' },
+    { kind: 'of_plan_kind' },
+    {
+      wave: '9',
+      basis:
+        'ADR-0049 §7: only a run that paused between two pieces; on production by a person in the Web App with a fresh proof of presence',
+    },
+  ),
+  'operation.stop': record(
+    'Stop a data change that runs in pieces, for good',
+    'plan',
+    { kind: 'of_plan_kind' },
+    { kind: 'of_plan_kind' },
+    {
+      wave: '9',
+      basis: 'ADR-0049 §7: ends the operation at the last finished piece as partially applied',
+    },
+  ),
   'operation.retry_verification': record(
     'Verify an operation that needs attention again',
     'plan',

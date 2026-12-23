@@ -44,6 +44,7 @@ import {
 } from '../../registry/test/harness.ts'
 import {
   type ExpectedSchema,
+  type MigrationKindDeps,
   type MigrationPlanContext,
   migrationKinds,
   planMigrationApply,
@@ -110,6 +111,10 @@ export interface DriveOptions {
    * bounds the loop instead of expecting the worker to become idle.
    */
   readonly polls?: number
+  /** Shorter slices and smaller pieces of a data change in pieces. */
+  readonly pace?: MigrationKindDeps['pace']
+  /** The worker is about to stop. */
+  readonly stopping?: () => boolean
 }
 
 export interface BundleSpec {
@@ -155,7 +160,7 @@ export async function migrationWorld(
     installationId: h.db.installationId,
     connector: h.serveConnector,
   }
-  const kindsWith = (connector: Connector) =>
+  const kindsWith = (connector: Connector, pace?: MigrationKindDeps['pace']) =>
     new KindRegistry([
       ...registryKinds({
         store: h.worker,
@@ -174,6 +179,7 @@ export async function migrationWorld(
         installationId: h.db.installationId,
         engineVersion: '0.1.0+test',
         ...(expected === undefined ? {} : { expected }),
+        ...(pace === undefined ? {} : { pace }),
       }),
     ])
   const kinds = kindsWith(h.workerConnector)
@@ -278,7 +284,9 @@ export async function migrationWorld(
     },
     async drive(options = {}) {
       const registry =
-        options.wrap === undefined ? kinds : kindsWith(options.wrap(h.workerConnector))
+        options.wrap === undefined && options.pace === undefined
+          ? kinds
+          : kindsWith((options.wrap ?? ((c) => c))(h.workerConnector), options.pace)
       const workerId = newId('prc', Date.now())
       for (let i = 0; i < (options.polls ?? 50); i++) {
         const r = await processNextOperation(h.worker, {
@@ -286,6 +294,7 @@ export async function migrationWorld(
           kinds: registry,
           clock: systemClock,
           ...(options.admit === undefined ? {} : { admit: options.admit }),
+          ...(options.stopping === undefined ? {} : { stopping: options.stopping }),
         })
         if (r.status === 'idle') return
       }

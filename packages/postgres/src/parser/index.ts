@@ -119,9 +119,11 @@ export {
   looksOnlyForNulls,
   PIECE_KEY_TYPES,
   PIECES_NAME,
+  type PieceConstant,
   type PieceForm,
   type PieceProblem,
   type PieceTable,
+  pieceConstant,
 } from './pieces.ts'
 export {
   mergeProceduralReasons,

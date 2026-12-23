@@ -921,6 +921,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M969TV2ZSQF76DTK1NA6PF2X',
         // The numbers a project gives its migrations (2026-12-23).
         '01MAH87Q2JKX0156FZZGN353N3',
+        // Operations that run in slices (ADR-0049, 2026-12-23).
+        '01MAHPSMX1WHKC8RT8AGXV2NE8',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

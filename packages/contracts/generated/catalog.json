@@ -2211,6 +2211,99 @@
       "wave": "6"
     },
     {
+      "basis": "ADR-0049 §7: takes effect after the running piece, for 24 hours at most",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "operation.pause",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "of_plan_kind"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "of_plan_kind"
+      },
+      "subject": "plan",
+      "tierSemantics": "none",
+      "title": "Pause a data change that runs in pieces",
+      "verification": "none",
+      "wave": "9"
+    },
+    {
+      "basis": "ADR-0049 §7: only a run that paused between two pieces; on production by a person in the Web App with a fresh proof of presence",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "operation.continue",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "of_plan_kind"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "of_plan_kind"
+      },
+      "subject": "plan",
+      "tierSemantics": "none",
+      "title": "Continue a paused data change with its approved plan",
+      "verification": "none",
+      "wave": "9"
+    },
+    {
+      "basis": "ADR-0049 §7: ends the operation at the last finished piece as partially applied",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "operation.stop",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "of_plan_kind"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "of_plan_kind"
+      },
+      "subject": "plan",
+      "tierSemantics": "none",
+      "title": "Stop a data change that runs in pieces, for good",
+      "verification": "none",
+      "wave": "9"
+    },
+    {
       "basis": "operations-engine.md §4.1 (needs_attention to verifying: an operator retries verification); verification is read-only and never runs the change again; anyone with the plan kind's permission on its subject",
       "class": {
         "class": "read",
@@ -10715,6 +10808,37 @@
       "status": 409,
       "title": "Operation cannot be canceled",
       "type": "https://db.exponet.cloud/errors/operation-not-cancelable"
+    },
+    {
+      "code": "OPERATION_NOT_STEERABLE",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/OPERATION_NOT_STEERABLE",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "not_in_pieces",
+              "finishing",
+              "ended",
+              "stopping",
+              "paused_too_long"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "group": "plans_and_operations",
+      "message": "Only a data change that runs in pieces can be paused, continued or stopped, and only while it is open.",
+      "retryable": false,
+      "status": 409,
+      "title": "Operation cannot be paused, continued or stopped",
+      "type": "https://db.exponet.cloud/errors/operation-not-steerable"
     },
     {
       "code": "OPERATION_NOT_RETRYABLE",

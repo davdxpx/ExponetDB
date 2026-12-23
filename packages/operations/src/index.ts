@@ -54,6 +54,7 @@ export {
   type NotApplied,
   type OperationKind,
   type ReconcileOutcome,
+  type SliceOutcome,
   type VerificationResult,
 } from './kinds.ts'
 export {
@@ -86,6 +87,14 @@ export {
   withdrawPlan,
 } from './plans.ts'
 export { type RecordedSetting, readPolicySettings, readRecordedSettings } from './settings.ts'
+export {
+  noteSliceProgress,
+  openSliceRun,
+  PAUSE_LIMIT_SECONDS,
+  readSliceRun,
+  type SliceRun,
+  steerSlices,
+} from './slices.ts'
 export {
   APPLY_OUTCOMES,
   type ApplyOutcome,

@@ -18,11 +18,11 @@ import {
 import {
   createPlan,
   type ExecutionContext,
-  type ExecutionOutcome,
   KindRegistry,
   type OperationActor,
   type OperationKind,
   type PlanRecord,
+  type SliceOutcome,
 } from '../src/index.ts'
 
 export const human: OperationActor = {
@@ -76,7 +76,7 @@ export interface SyntheticCalls {
 }
 
 export interface SyntheticBehavior {
-  readonly execute?: (ctx: ExecutionContext) => Promise<ExecutionOutcome>
+  readonly execute?: (ctx: ExecutionContext) => Promise<SliceOutcome>
   readonly verify?: () => Promise<'passed' | 'failed' | 'partial' | 'error'>
   readonly reconcile?: () => Promise<'applied' | 'partially_applied' | 'not_applied' | 'unknown'>
   readonly bindings?: (signal?: AbortSignal) => Promise<readonly { binding: string }[]>

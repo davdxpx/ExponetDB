@@ -544,6 +544,17 @@ export const ERRORS = {
       ]),
     }),
   },
+  OPERATION_NOT_STEERABLE: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Operation cannot be paused, continued or stopped',
+    message:
+      'Only a data change that runs in pieces can be paused, continued or stopped, and only while it is open.',
+    details: z.strictObject({
+      reason: z.enum(['not_in_pieces', 'finishing', 'ended', 'stopping', 'paused_too_long']),
+    }),
+  },
   OPERATION_NOT_RETRYABLE: {
     group: 'plans_and_operations',
     status: 409,

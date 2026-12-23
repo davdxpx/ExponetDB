@@ -309,6 +309,8 @@ const GIVEN_UP_STARTS = sql`SELECT DISTINCT ON (e.migration_id) e.migration_id, 
  WHERE e.event = 'ledger_reconciled' AND e.detail ->> 'resolution' = 'given_up'
    AND NOT EXISTS (SELECT 1 FROM exponetdb.migration_events s
                     WHERE s.migration_id = e.migration_id AND s.event = 'nontx_started'
+                      -- A data change in pieces repeats its start for each piece (ADR-0049 §4).
+                      AND (s.detail -> 'pieces' IS NULL OR s.detail -> 'pieces' ? 'begins')
                       AND s.event_seq > e.event_seq
                       AND (SELECT r.detail ->> 'resolution' FROM exponetdb.migration_events r
                             WHERE r.migration_id = s.migration_id AND r.event = 'ledger_reconciled'

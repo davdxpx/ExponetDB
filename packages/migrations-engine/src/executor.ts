@@ -27,7 +27,6 @@ import {
   readLedgerGuard,
   readTableOfIndex,
   reviewedStatements,
-  type Snapshot,
   snapshotWithin,
   sql,
   TargetError,
@@ -40,115 +39,16 @@ import {
   type ResolvedExecutionRoles,
   rolesStillUsable,
 } from './execution-roles.ts'
+import { endBetweenSlices, type PieceHost, type PieceResult, runPieces } from './piece-runner.ts'
+import {
+  drainDeferredTriggers,
+  failed,
+  type NontxResult,
+  type StepInput,
+  type StepResult,
+  sqlstateOf,
+} from './step.ts'
 import type { StoredRevision } from './store.ts'
-import type { ManagedScope } from './target.ts'
-
-/**
- * One transactional migration on the operation's dedicated migrator
- * session ([planning-and-apply.md §4.3](../../../exponetdb-docs/04-migrations/planning-and-apply.md#43-transactional-migration)):
- *
- * ```text
- * BEGIN; SET LOCAL timeouts and search_path; identity marker FOR SHARE;
- * ledger tables in SHARE mode and the ledger guard read (OD-55 (d));
- * SET LOCAL ROLE <execution role>; statement 0 … n, one message each,
- * engine guards read around each and the ledger guard after each (as the
- * migrator); SET CONSTRAINTS ALL IMMEDIATE and both guards once more;
- * RESET ROLE; L0 (engine catalog assertions); fingerprint after (in the
- * transaction); ledger row and `applied` event; the committed schema read
- * once more on another session; the lease checked; COMMIT
- * ```
- *
- * DDL, ledger row and event commit together. Anything before `COMMIT`
- * rolls back (`not_applied`). `COMMIT` sent without an answer is `unknown`:
- * nothing is executed again; reconciliation reads the ledger.
- */
-export type StepResult =
-  | {
-      readonly result: 'applied'
-      readonly fingerprintAfter: string
-      readonly durationMs: number
-      /** What the transaction left, read inside it; absent on a replay. */
-      readonly snapshot?: Snapshot
-      /** What the other sessions see once it is committed, when another migration follows. */
-      readonly committed?: CommittedSchema
-    }
-  | {
-      readonly result: 'failed'
-      readonly errorCode: string
-      readonly statementIndex: number | null
-      readonly sqlstate: string | null
-      readonly position: number | null
-      /** L0: the gate's summary (never target data). */
-      readonly gate: JsonObject | null
-    }
-  | { readonly result: 'unknown' }
-
-export interface StepInput {
-  readonly session: TargetSession
-  readonly content: PlanContent
-  readonly item: PlanItem
-  readonly revision: StoredRevision
-  readonly operationId: string
-  readonly planId: string
-  readonly actorRef: string | null
-  readonly clientRef: string | null
-  readonly installationId: string
-  readonly engineVersion: string
-  readonly scope: ManagedScope
-  readonly trustedExtensions: readonly string[]
-  readonly fingerprintBefore: string | null
-  /** Checked right before COMMIT: a worker that lost its lease rolls back instead. */
-  readonly stillHolds: () => Promise<boolean>
-  /**
-   * The schema as every other session sees it: `before` from before the schema this migration
-   * starts from was compared with the expected one, `read` reads it again right before COMMIT.
-   * Another session that changed it in between ends the migration: its change would be recorded
-   * as this migration's.
-   */
-  readonly others?: {
-    readonly before: CommittedSchema
-    readonly read: () => Promise<CommittedSchema>
-    /** Another migration of the plan follows: it needs to know what this one left. */
-    readonly followed?: boolean
-  }
-  /** Which file runs: `up.sql` (apply, the default) or `down.sql` (an explicit rollback plan). */
-  readonly file?: 'up.sql' | 'down.sql'
-  /**
-   * The ledger write in the migration's own transaction, after L0 and the
-   * fingerprint: the ledger row and its `applied` event by default; a
-   * rollback marks the row reverted (once) and appends `reverted`.
-   */
-  readonly record?: (
-    fingerprintAfter: string,
-    durationMs: number,
-    statements: number,
-  ) => Promise<void>
-  /**
-   * A legacy replay on a scratch target (legacy-import.md §2): the same
-   * admission, role and guards, but no L0 gate (a legacy chain may rely on
-   * later files), no fingerprint per file and no ledger write.
-   */
-  readonly replay?: true
-}
-
-function failed(
-  errorCode: string,
-  options: {
-    readonly statementIndex?: number | null
-    readonly sqlstate?: string | null
-    readonly position?: number | null
-    readonly gate?: JsonObject | null
-  } = {},
-): StepResult {
-  return {
-    result: 'failed',
-    errorCode,
-    statementIndex: options.statementIndex ?? null,
-    sqlstate: options.sqlstate ?? null,
-    position: options.position ?? null,
-    gate: options.gate ?? null,
-  }
-}
 
 /** The reviewed statements of a stored revision for the session's major (the analyzer is the only door). */
 export function statementsOf(
@@ -156,6 +56,8 @@ export function statementsOf(
   revision: StoredRevision,
   trustedExtensions: readonly string[],
   file: 'up.sql' | 'down.sql' = 'up.sql',
+  /** Whether the form of a data change in pieces is read (ADR-0049); everyone else refuses it. */
+  options: { readonly pieces?: boolean } = {},
 ): {
   readonly statements: ReviewedStatement[]
   readonly analysis: ReturnType<typeof analyzeMigrationSql>
@@ -164,12 +66,11 @@ export function statementsOf(
   if (bytes === null) throw new ReviewRefused('no_statements')
   const text = normalizeSqlSource(bytes)
   if (!text.ok) throw new ReviewRefused('parse_failed')
-  const analysis = analyzeMigrationSql(session.facts.major, text.value, { trustedExtensions })
+  const analysis = analyzeMigrationSql(session.facts.major, text.value, {
+    trustedExtensions,
+    ...options,
+  })
   return { statements: reviewedStatements(text.value, analysis), analysis }
-}
-
-function sqlstateOf(error: unknown): string | null {
-  return error instanceof TargetError && error.sqlstate !== undefined ? error.sqlstate : null
 }
 
 /**
@@ -210,43 +111,25 @@ async function ledgerGuarded<T>(
   }
 }
 
-/** Rounds of deferred triggers before a chain counts as unbounded (review E-1). */
-export const DEFERRED_TRIGGER_ROUNDS = 16
-
-/** Rows inserted, updated or deleted in this transaction, in every table (`pg_stat_xact_all_tables`). */
-const XACT_ROW_CHANGES = sql`SELECT COALESCE(pg_catalog.sum(
-    s.n_tup_ins OPERATOR(pg_catalog.+) s.n_tup_upd OPERATOR(pg_catalog.+) s.n_tup_del), 0)::pg_catalog.text AS changes
-  FROM pg_catalog.pg_stat_xact_all_tables s`
-
 /**
- * Fires every deferred trigger event now, as the execution role: `SET
- * CONSTRAINTS ALL IMMEDIATE` until a round changes no row (no new event
- * can then be queued for COMMIT), at most {@link DEFERRED_TRIGGER_ROUNDS}
- * rounds; a longer chain, or a failing trigger, fails the migration.
- * Null when nothing is left for COMMIT.
+ * One transactional migration on the operation's dedicated migrator
+ * session ([planning-and-apply.md §4.3](../../../exponetdb-docs/04-migrations/planning-and-apply.md#43-transactional-migration)):
+ *
+ * ```text
+ * BEGIN; SET LOCAL timeouts and search_path; identity marker FOR SHARE;
+ * ledger tables in SHARE mode and the ledger guard read (OD-55 (d));
+ * SET LOCAL ROLE <execution role>; statement 0 … n, one message each,
+ * engine guards read around each and the ledger guard after each (as the
+ * migrator); SET CONSTRAINTS ALL IMMEDIATE and both guards once more;
+ * RESET ROLE; L0 (engine catalog assertions); fingerprint after (in the
+ * transaction); ledger row and `applied` event; the committed schema read
+ * once more on another session; the lease checked; COMMIT
+ * ```
+ *
+ * DDL, ledger row and event commit together. Anything before `COMMIT`
+ * rolls back (`not_applied`). `COMMIT` sent without an answer is `unknown`:
+ * nothing is executed again; reconciliation reads the ledger.
  */
-async function drainDeferredTriggers(
-  session: TargetSession,
-  reader: ReturnType<TargetSession['reader']>,
-): Promise<StepResult | null> {
-  const changes = async () => (await reader.query(XACT_ROW_CHANGES))[0]?.text('changes') ?? ''
-  try {
-    let seen = await changes()
-    for (let round = 0; round < DEFERRED_TRIGGER_ROUNDS; round++) {
-      await session.query(sql`SET CONSTRAINTS ALL IMMEDIATE`)
-      const now = await changes()
-      if (now === seen && now !== '') return null
-      seen = now
-    }
-  } catch (error) {
-    if (error instanceof TargetError && error.code === 'TARGET_UNAVAILABLE') throw error
-    return failed('MIGRATION_EXECUTION_FAILED', { sqlstate: sqlstateOf(error) })
-  }
-  return failed('MIGRATION_EXECUTION_FAILED', {
-    gate: { guard: 'exponetdb_ledger', check: 'deferred_trigger_chain' },
-  })
-}
-
 export async function runTransactional(input: StepInput): Promise<StepResult> {
   const { session, item } = input
   // The worker is its own process: it loads the grammar of this server's major itself.
@@ -573,40 +456,6 @@ export async function runReplayAutocommit(input: StepInput): Promise<StepResult>
   }
 }
 
-/**
- * One non-transactional migration ([planning-and-apply.md §4.4](../../../exponetdb-docs/04-migrations/planning-and-apply.md#44-non-transactional-migration),
- * G6 order §27), alone in its plan, on the operation's dedicated migrator
- * session:
- *
- * 1. `nontx_started`, committed (in a transaction that checks the marker);
- * 2. per statement `k`: session-level timeouts and search path, an
- *    engine-controlled `SET ROLE` to the execution role, the statement in
- *    autocommit, the engine guards read around it, `RESET ROLE`, then
- *    `nontx_statement_done(k)` as the migrator;
- * 3. one transaction with the marker, L0, the fingerprint, the ledger row
- *    (`transactional = false`) and `applied`.
- *
- * A failure at `k` records `nontx_failed(k)`; it is `partially_applied`
- * when an earlier statement took effect or the failed one can leave an
- * artifact (an INVALID index of `CONCURRENTLY`), and blocks further schema
- * plans until an explicit `migration.resume`. Otherwise nothing took
- * effect: the start is closed with `ledger_reconciled` (`not_applied`) so it
- * blocks nothing. A lost connection during a statement is `unknown`: a
- * missing done event never proves a missing effect.
- */
-export type NontxResult =
-  | { readonly result: 'applied'; readonly fingerprintAfter: string }
-  | {
-      readonly result: 'failed'
-      readonly errorCode: string
-      readonly statementIndex: number | null
-      readonly sqlstate: string | null
-      readonly position: number | null
-      readonly partial: boolean
-      readonly gate: JsonObject | null
-    }
-  | { readonly result: 'unknown'; readonly statementIndex: number | null }
-
 /** SQLSTATE `duplicate_table`, which PostgreSQL also reports for the name of an index. */
 export const DUPLICATE_RELATION = '42P07'
 
@@ -705,25 +554,76 @@ export interface ResumeStep {
   readonly cleanup: ResumeBinding['cleanup']
 }
 
+/**
+ * One non-transactional migration ([planning-and-apply.md §4.4](../../../exponetdb-docs/04-migrations/planning-and-apply.md#44-non-transactional-migration),
+ * G6 order §27), alone in its plan, on the operation's dedicated migrator
+ * session:
+ *
+ * 1. `nontx_started`, committed (in a transaction that checks the marker);
+ * 2. per statement `k`: session-level timeouts and search path, an
+ *    engine-controlled `SET ROLE` to the execution role, the statement in
+ *    autocommit, the engine guards read around it, `RESET ROLE`, then
+ *    `nontx_statement_done(k)` as the migrator;
+ * 3. one transaction with the marker, L0, the fingerprint, the ledger row
+ *    (`transactional = false`) and `applied`.
+ *
+ * A failure at `k` records `nontx_failed(k)`; it is `partially_applied`
+ * when an earlier statement took effect or the failed one can leave an
+ * artifact (an INVALID index of `CONCURRENTLY`), and blocks further schema
+ * plans until an explicit `migration.resume`. Otherwise nothing took
+ * effect: the start is closed with `ledger_reconciled` (`not_applied`) so it
+ * blocks nothing. A lost connection during a statement is `unknown`: a
+ * missing done event never proves a missing effect.
+ */
 export async function runNontransactional(
-  input: StepInput & { readonly fromStatement?: number; readonly resume?: ResumeStep },
-): Promise<NontxResult> {
+  input: StepInput & {
+    readonly fromStatement?: number
+    readonly resume?: ResumeStep
+    /** For a data change in pieces: what it needs from its operation. */
+    readonly pieces?: PieceHost
+  },
+): Promise<PieceResult> {
   const { session, item } = input
   const from = input.fromStatement ?? 0
   await loadParser(session.facts.major)
   let reviewed: ReturnType<typeof statementsOf>
   try {
-    reviewed = statementsOf(session, input.revision, input.trustedExtensions)
+    reviewed = statementsOf(session, input.revision, input.trustedExtensions, 'up.sql', {
+      pieces: input.pieces !== undefined,
+    })
   } catch (error) {
     if (error instanceof ReviewRefused) {
+      const slice = input.pieces?.slice
+      // A run that is under way ends in the target too, or it would block every other migration.
+      const ended =
+        slice === undefined
+          ? null
+          : await endBetweenSlices(
+              session,
+              {
+                installationId: input.installationId,
+                targetId: input.content.target.targetId,
+                generation: input.content.target.generation,
+                systemIdentifier: input.content.target.clusterSystemIdentifier,
+              },
+              {
+                migrationId: item.migrationId,
+                operationId: input.operationId,
+                revision: item.revision,
+                resumes: input.resume?.of,
+              },
+              slice,
+              'MIGRATION_STATEMENT_FORBIDDEN',
+            )
+      if (ended === 'unknown') return { result: 'unknown', statementIndex: 0 }
       return {
         result: 'failed',
         errorCode: 'MIGRATION_STATEMENT_FORBIDDEN',
         statementIndex: error.statementIndex,
         sqlstate: null,
         position: null,
-        // What an earlier attempt did still stands when a resume is refused.
-        partial: input.resume !== undefined,
+        // What an earlier attempt or an earlier slice did still stands.
+        partial: ended === null ? input.resume !== undefined : ended === 'partially_applied',
         gate: null,
       }
     }
@@ -819,6 +719,130 @@ export async function runNontransactional(
       gate,
     }
   }
+  /** L0, fingerprint, ledger row and applied, in one transaction. */
+  const record = async (
+    schema: 'may_change' | 'unchanged' = 'may_change',
+  ): Promise<NontxResult> => {
+    await session.query(sql`BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE`)
+    let commitSent = false
+    let committed = false
+    try {
+      await lockMarker(session, marker)
+      await pinSearchPath(reader, item.searchPath)
+      if (reviewed.analysis.ok) {
+        const results = await checkExpectations(
+          reader,
+          survivingExpectations(reviewed.analysis.statements),
+        )
+        const failing = results.filter((r) => !r.ok)
+        if (failing.length > 0) {
+          await session.query(sql`ROLLBACK`)
+          return fail(
+            reviewed.statements.length,
+            'VERIFICATION_FAILED',
+            null,
+            null,
+            {
+              layer: 'L0',
+              checks: results.length,
+              failed: failing.length,
+              first: (failing[0]?.description ?? '').slice(0, 200),
+            },
+            true,
+          )
+        }
+      }
+      const snapshot = await snapshotWithin(reader, {
+        ...(input.scope.includeSchemas === undefined
+          ? {}
+          : { includeSchemas: [...input.scope.includeSchemas] }),
+        excludeSchemas: [...(input.scope.excludeSchemas ?? [])],
+      })
+      // A data change alters no schema: a difference is somebody else's, and is not recorded as its own.
+      if (
+        schema === 'unchanged' &&
+        snapshot.fingerprint !== input.content.expectedState.schemaFingerprint
+      ) {
+        await session.query(sql`ROLLBACK`)
+        return {
+          result: 'failed',
+          errorCode: 'PLAN_STALE',
+          statementIndex: 0,
+          sqlstate: null,
+          position: null,
+          partial: true,
+          gate: { pieces: 'schema_changed' },
+        }
+      }
+      await insertLedgerRow(session, {
+        migrationId: item.migrationId,
+        origin: 'exponetdb',
+        name: item.name,
+        checksum: item.checksum,
+        checksumProvenance: 'computed_at_apply',
+        sourceDigest: item.sourceDigest,
+        verifyDigest: item.verifyDigest,
+        rollbackDigest: item.rollbackDigest,
+        manifest: input.revision.manifest,
+        dependencies: item.dependsOn,
+        transactional: false,
+        source: item.source === null ? null : { ...item.source },
+        applyDurationMs: null,
+        planId: input.planId,
+        operationId: input.operationId,
+        actorRef: input.actorRef,
+        clientRef: input.clientRef,
+        engineVersion: input.engineVersion,
+        pgVersionNum: session.facts.serverVersionNum,
+        fingerprintBefore: input.fingerprintBefore,
+        fingerprintAfter: snapshot.fingerprint,
+      })
+      await insertMigrationEvent(session, {
+        migrationId: item.migrationId,
+        operationId: input.operationId,
+        event: 'applied',
+        detail: {
+          revision: item.revision,
+          statements: reviewed.statements.length,
+          transactional: false,
+        },
+      })
+      if (!(await input.stillHolds())) {
+        await session.query(sql`ROLLBACK`)
+        return { result: 'unknown', statementIndex: null }
+      }
+      commitSent = true
+      await session.query(sql`COMMIT`)
+      committed = true
+      return { result: 'applied', fingerprintAfter: snapshot.fingerprint }
+    } catch (error) {
+      if (commitSent && !committed) return { result: 'unknown', statementIndex: null }
+      if (error instanceof TargetError && error.code === 'TARGET_UNAVAILABLE') {
+        return { result: 'unknown', statementIndex: null }
+      }
+      throw error
+    } finally {
+      if (!committed && !commitSent && session.usable) {
+        await session.query(sql`ROLLBACK`).catch(() => undefined)
+      }
+    }
+  }
+  const limits = async () => {
+    await session.query(sql`SELECT pg_catalog.set_config('lock_timeout', $1, false)`, [
+      `${item.lockTimeoutMs}ms`,
+    ])
+    await session.query(sql`SELECT pg_catalog.set_config('statement_timeout', $1, false)`, [
+      `${item.statementTimeoutMs}ms`,
+    ])
+  }
+  const [only] = reviewed.statements
+  const form = reviewed.analysis.ok ? reviewed.analysis.statements[0]?.details.pieces : undefined
+  if (form !== undefined && only !== undefined && input.pieces !== undefined) {
+    return runPieces(input, form, only, input.pieces, async () => {
+      await limits()
+      return record('unchanged')
+    })
+  }
   const cleanup = input.resume?.cleanup ?? null
   if (from === 0) {
     await event('nontx_started', {
@@ -832,12 +856,7 @@ export async function runNontransactional(
           : { indexBefore: null }),
     })
   }
-  await session.query(sql`SELECT pg_catalog.set_config('lock_timeout', $1, false)`, [
-    `${item.lockTimeoutMs}ms`,
-  ])
-  await session.query(sql`SELECT pg_catalog.set_config('statement_timeout', $1, false)`, [
-    `${item.statementTimeoutMs}ms`,
-  ])
+  await limits()
   const searchPath =
     item.searchPath.length === 0
       ? ''
@@ -919,94 +938,7 @@ export async function runNontransactional(
       ...(await indexBefore(statement.index + 1)),
     })
   }
-  // The record: L0, fingerprint, ledger row and applied, in one transaction.
-  await session.query(sql`BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE`)
-  let commitSent = false
-  let committed = false
-  try {
-    await lockMarker(session, marker)
-    await pinSearchPath(reader, item.searchPath)
-    if (reviewed.analysis.ok) {
-      const results = await checkExpectations(
-        reader,
-        survivingExpectations(reviewed.analysis.statements),
-      )
-      const failing = results.filter((r) => !r.ok)
-      if (failing.length > 0) {
-        await session.query(sql`ROLLBACK`)
-        return fail(
-          reviewed.statements.length,
-          'VERIFICATION_FAILED',
-          null,
-          null,
-          {
-            layer: 'L0',
-            checks: results.length,
-            failed: failing.length,
-            first: (failing[0]?.description ?? '').slice(0, 200),
-          },
-          true,
-        )
-      }
-    }
-    const snapshot = await snapshotWithin(reader, {
-      ...(input.scope.includeSchemas === undefined
-        ? {}
-        : { includeSchemas: [...input.scope.includeSchemas] }),
-      excludeSchemas: [...(input.scope.excludeSchemas ?? [])],
-    })
-    await insertLedgerRow(session, {
-      migrationId: item.migrationId,
-      origin: 'exponetdb',
-      name: item.name,
-      checksum: item.checksum,
-      checksumProvenance: 'computed_at_apply',
-      sourceDigest: item.sourceDigest,
-      verifyDigest: item.verifyDigest,
-      rollbackDigest: item.rollbackDigest,
-      manifest: input.revision.manifest,
-      dependencies: item.dependsOn,
-      transactional: false,
-      source: item.source === null ? null : { ...item.source },
-      applyDurationMs: null,
-      planId: input.planId,
-      operationId: input.operationId,
-      actorRef: input.actorRef,
-      clientRef: input.clientRef,
-      engineVersion: input.engineVersion,
-      pgVersionNum: session.facts.serverVersionNum,
-      fingerprintBefore: input.fingerprintBefore,
-      fingerprintAfter: snapshot.fingerprint,
-    })
-    await insertMigrationEvent(session, {
-      migrationId: item.migrationId,
-      operationId: input.operationId,
-      event: 'applied',
-      detail: {
-        revision: item.revision,
-        statements: reviewed.statements.length,
-        transactional: false,
-      },
-    })
-    if (!(await input.stillHolds())) {
-      await session.query(sql`ROLLBACK`)
-      return { result: 'unknown', statementIndex: null }
-    }
-    commitSent = true
-    await session.query(sql`COMMIT`)
-    committed = true
-    return { result: 'applied', fingerprintAfter: snapshot.fingerprint }
-  } catch (error) {
-    if (commitSent && !committed) return { result: 'unknown', statementIndex: null }
-    if (error instanceof TargetError && error.code === 'TARGET_UNAVAILABLE') {
-      return { result: 'unknown', statementIndex: null }
-    }
-    throw error
-  } finally {
-    if (!committed && !commitSent && session.usable) {
-      await session.query(sql`ROLLBACK`).catch(() => undefined)
-    }
-  }
+  return record()
 }
 
 /**

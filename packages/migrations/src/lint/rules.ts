@@ -256,7 +256,7 @@ export const LINT_RULES = {
     'warn',
     'prod_large',
     'ADD COLUMN with a volatile default rewrites the table under ACCESS EXCLUSIVE.',
-    'Add the column without a default (or a constant one), then backfill in bounded batches.',
+    'Add the column without a default (or a constant one), then fill it with a data change in pieces (PREPARE exponetdb_pieces) in a migration of its own.',
   ),
   unique_needs_distinct_rows: rule(
     'unique_needs_distinct_rows',
@@ -284,7 +284,7 @@ export const LINT_RULES = {
     'warn',
     'prod',
     'UPDATE or DELETE without a WHERE clause.',
-    'Bound the change, or run a batched data migration; the plan shows it as data_rewrite or destructive.',
+    'Bound the change, or run it as a data change in pieces (PREPARE exponetdb_pieces); the plan shows it as data_rewrite or destructive.',
   ),
   // ----- data changes in pieces (ADR-0049) -----
   pieces_refused: rule(
@@ -293,14 +293,6 @@ export const LINT_RULES = {
     'always',
     'A data change in pieces (PREPARE exponetdb_pieces) whose result would depend on how the table is cut, or that cannot be cut.',
     'Follow the way the finding names; the accepted form is in ADR-0049.',
-    true,
-  ),
-  pieces_not_built: rule(
-    'pieces_not_built',
-    'error',
-    'always',
-    'A data change in pieces can be planned, not run: this version has no engine for it.',
-    'Keep the bundle until a version that runs it, or change the rows from the application.',
     true,
   ),
   pieces_effect: rule(

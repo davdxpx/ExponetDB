@@ -386,6 +386,37 @@ export const ERROR_GUIDANCE = {
     remediation:
       'Another operation holds the same exclusivity domain (details.blockingOperationId). Observe it with operation_get and send the request again once it finished.',
   },
+  OPERATION_NOT_STEERABLE: {
+    resolution: 'none',
+    remediation: 'Look at the operation again: its state says what is possible now.',
+    byReason: {
+      not_in_pieces: {
+        resolution: 'none',
+        remediation:
+          'Only a data change that runs in pieces can be paused or stopped, once its first piece is under way. Every other operation runs to its end.',
+      },
+      finishing: {
+        resolution: 'none',
+        remediation:
+          'Every piece is finished; only its result is checked now. There is nothing left to pause or to stop.',
+      },
+      ended: {
+        resolution: 'none',
+        remediation:
+          'It has ended. If it was stopped part-way, plan a resume to complete it, or give the migration up.',
+      },
+      stopping: {
+        resolution: 'none',
+        remediation:
+          'It was asked to stop and ends after the piece that is under way. Plan a resume to complete it afterwards.',
+      },
+      paused_too_long: {
+        resolution: 'none',
+        remediation:
+          'It was paused for more than 24 hours, so it ends where it is. Plan a resume, with its own approval, to complete it.',
+      },
+    },
+  },
   OPERATION_NOT_CANCELABLE: {
     resolution: 'none',
     remediation:

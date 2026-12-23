@@ -2,7 +2,7 @@ import type { Operation } from '@exponetdb/sdk'
 import { CliError } from '../errors.ts'
 import { header } from '../output/format.ts'
 import type { CommandResult, SafeError, Status } from '../output/model.ts'
-import { operationBlocks, operationNext } from '../output/views.ts'
+import { operationBlocks, operationNext, runLine } from '../output/views.ts'
 import { EXIT, exitFor } from './exit.ts'
 import type { FlagSpec, Remote, RunContext } from './types.ts'
 
@@ -119,6 +119,7 @@ function progressLine(o: Operation, stale: boolean): string {
     ...(migration === undefined || migration.statementIndex === null
       ? []
       : [`${migration.name} statement ${migration.statementIndex}`]),
+    ...(o.run === undefined ? [] : [runLine(o.run)]),
     ...(o.waitingFor === null ? [] : [`waiting for ${o.waitingFor.operationId}`]),
     ...(stale ? ['(stale: the server did not answer)'] : []),
   ]
@@ -139,10 +140,14 @@ export async function watchOperation(
   let stale = false
   let toldApproval = false
   for (;;) {
-    const key = `${current.state}|${current.lastEventId ?? current.updatedAt}|${stale}`
+    const { run } = current
+    // A data change in pieces writes no event for each of them: its own numbers tell that it moved.
+    const pieces = run === undefined ? '' : `${run.state} ${run.rows} ${run.waitsFor.join()}`
+    const key = `${current.state}|${current.lastEventId ?? current.updatedAt}|${stale}|${pieces}`
     if (key !== seen) {
       seen = key
-      interval = 1000
+      // Pieces come many times a second: they are told as they are read, not read more often.
+      if (run === undefined) interval = 1000
       ctx.progress(progressLine(current, stale), {
         operationId: current.id,
         state: current.state,
@@ -166,9 +171,15 @@ export async function watchOperation(
         exitCode: EXIT.unresolved,
         error: {
           code: 'WATCH_TIMEOUT',
-          message: `The operation is ${current.state.replaceAll('_', ' ')} after the wait; it continues on the server.`,
+          message:
+            run?.state === 'paused'
+              ? `The operation is paused after the wait; it goes on only when it is continued, until ${run.pause?.endsAt ?? 'its pause ends'}.`
+              : `The operation is ${current.state.replaceAll('_', ' ')} after the wait; it continues on the server.`,
         },
-        next: [`exponetdb operation watch ${current.id}`],
+        next:
+          run?.state === 'paused'
+            ? operationNext(current)
+            : [`exponetdb operation watch ${current.id}`],
       })
     }
     try {

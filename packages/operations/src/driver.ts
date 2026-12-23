@@ -16,6 +16,7 @@ import {
 } from './leases.ts'
 import { acquireLocks, recordLockWait } from './locks.ts'
 import { type PlanRecord, readPlan } from './plans.ts'
+import { giveSliceBack } from './slices.ts'
 import { closeSuperseded } from './supersede.ts'
 import {
   appendDeferredAudit,
@@ -31,6 +32,7 @@ import {
  * - `queued`: take the exclusivity locks (or give the lease back and wait),
  *   re-check the plan's bindings under the locks (stale → `failed`, nothing
  *   executed), `running`, execute once, record the reported outcome;
+ * - `running`, given back between two slices (slices.ts): execute the next one;
  * - `needs_reconciliation`: ask the kind what happened, never re-execute;
  * - `verifying`: verify (read-only, so a takeover may verify again).
  *
@@ -84,6 +86,8 @@ export interface DriverOptions {
   readonly startAttempts?: number
   /** The first backoff after a failed start; it doubles per failure (default {@link START_RETRY_MS}). */
   readonly startRetryMs?: number
+  /** Whether this worker is about to stop: an operation that runs in slices then ends its slice. */
+  readonly stopping?: () => boolean
 }
 
 /**
@@ -124,6 +128,8 @@ export type DriverResult =
       readonly failures: number
       readonly ended: boolean
     }
+  /** One slice ended; the operation stays `running` and goes on later. */
+  | { readonly status: 'continued'; readonly operationId: string }
   | { readonly status: 'done'; readonly operation: OperationRecord; readonly takenOver: boolean }
 
 /** Exported for its test. */
@@ -459,28 +465,48 @@ async function drive(
     if (operation.state === 'failed' || operation.state === 'canceled') {
       return { status: 'done', operation, takenOver: claim.takenOver }
     }
+  }
+  if (operation.state === 'running') {
     const executeStep = /^[a-z][a-z0-9_.]{0,63}$/.test(kind.executeStep ?? '')
       ? (kind.executeStep as string)
       : 'execute'
-    await step(store, id, executeStep, 'step_started')
+    if (claim.next === 'start') await step(store, id, executeStep, 'step_started')
+    const { admit } = options
+    // STB-11 between two slices too: a newer version of the kind does not go on with an old plan.
+    const outdated: readonly ChangedBinding[] =
+      kind.version === plan.kindVersion
+        ? []
+        : [{ binding: 'kindVersion', actual: String(kind.version) }]
+    const readmit =
+      outdated.length > 0
+        ? () => Promise.resolve(outdated)
+        : admit === undefined
+          ? undefined
+          : (tx: Tx) => admit(tx, plan, operation)
     const reported = await withLease(store, claim, options, (signal) =>
       kind
-        .execute(
-          context(
-            plan,
-            id,
-            signal,
-            options.workerId,
-            options.admit === undefined
-              ? undefined
-              : (tx) => (options.admit as DispatchAdmission)(tx, plan, operation),
-          ),
-        )
+        .execute({
+          ...context(plan, id, signal, options.workerId, readmit),
+          ...(claim.slice === undefined ? {} : { slice: claim.slice }),
+          ...(options.stopping === undefined ? {} : { stopping: options.stopping }),
+        })
         .catch((error: unknown) => {
           report(options, operation, 'execute', error)
           return 'unknown' as const
         }),
     )
+    if (typeof reported === 'object' && reported.outcome === 'continue') {
+      await store.transaction('operations.driver.slice_ended', (tx) =>
+        giveSliceBack(tx, {
+          operationId: id,
+          workerId: options.workerId,
+          afterMs: reported.afterMs,
+          progress: reported.progress,
+          pause: reported.pause === true,
+        }),
+      )
+      return { status: 'continued', operationId: id }
+    }
     const outcome = typeof reported === 'string' ? reported : reported.outcome
     const refusal =
       typeof reported === 'string' || !ERROR_CODE.test(reported.errorCode)

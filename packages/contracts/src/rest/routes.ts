@@ -877,6 +877,42 @@ export const ROUTES = [
     ],
   },
   {
+    operationId: 'pauseOperation',
+    method: 'post',
+    path: '/operations/{operationId}/pause',
+    summary:
+      'Pause a data change that runs in pieces after the piece that is under way (ADR-0049). It keeps the database reserved, so other migrations wait, and is stopped after 24 hours.',
+    action: 'operation.pause',
+    pathParams: z.strictObject({ operationId: OperationIdSchema }),
+    body: z.strictObject({}),
+    response: { status: 200, schema: OperationSchema },
+    errors: ['CSRF_FAILED', 'OPERATION_NOT_FOUND', 'OPERATION_NOT_STEERABLE'],
+  },
+  {
+    operationId: 'continueOperation',
+    method: 'post',
+    path: '/operations/{operationId}/continue',
+    summary:
+      'Continue a paused data change with the next piece of its approved plan (ADR-0049); on production by a person in the Web App only, with a fresh proof of presence.',
+    action: 'operation.continue',
+    pathParams: z.strictObject({ operationId: OperationIdSchema }),
+    body: z.strictObject({}),
+    response: { status: 200, schema: OperationSchema },
+    errors: ['REAUTH_REQUIRED', 'CSRF_FAILED', 'OPERATION_NOT_FOUND', 'OPERATION_NOT_STEERABLE'],
+  },
+  {
+    operationId: 'stopOperation',
+    method: 'post',
+    path: '/operations/{operationId}/stop',
+    summary:
+      'Stop a data change that runs in pieces for good, after the piece that is under way (ADR-0049). Finished pieces stay; a resume plan completes it, a give-up ends it.',
+    action: 'operation.stop',
+    pathParams: z.strictObject({ operationId: OperationIdSchema }),
+    body: z.strictObject({}),
+    response: { status: 200, schema: OperationSchema },
+    errors: ['CSRF_FAILED', 'OPERATION_NOT_FOUND', 'OPERATION_NOT_STEERABLE'],
+  },
+  {
     operationId: 'retryOperationVerification',
     method: 'post',
     path: '/operations/{operationId}/retry-verification',

@@ -346,6 +346,8 @@ function bundle(spec: {
   readonly up: string
   readonly verify?: string
   readonly dependsOn?: readonly string[]
+  /** A data change that runs in pieces (ADR-0049). */
+  readonly pieces?: boolean
 }) {
   const yaml = [
     'schema: exponetdb.migration/v1',
@@ -354,9 +356,10 @@ function bundle(spec: {
     'description: "Adds what the lead inbox needs, tested on staging first."',
     `dependsOn: ${JSON.stringify(spec.dependsOn ?? [])}`,
     'execution:',
-    '  transactional: true',
+    `  transactional: ${spec.pieces !== true}`,
     'compatibility:',
-    '  declared: additive',
+    `  declared: ${spec.pieces === true ? 'data_rewrite' : 'additive'}`,
+    ...(spec.pieces === true ? ['  notes: "Fills a new column."'] : []),
     'verification:',
     '  expectations: auto',
     `  runtimeChecks: ${spec.verify === undefined ? 'none' : 'verify.sql'}`,
@@ -2359,5 +2362,316 @@ describe('the CLI as a process', () => {
     expect(usage.code).toBe(2)
     expect(usage.stderr).toContain('Did you mean: exponetdb target list')
     expect((await readdir(join(home, 'config'))).sort()).toEqual(['profiles.json'])
+  })
+})
+
+describe('a data change in pieces over REST (ADR-0049 §7)', () => {
+  const steer = (id: string, wish: string, headers?: never) =>
+    owner.browser.call('POST', `/api/v1/operations/${id}/${wish}`, {}, headers)
+  let database = ''
+  const count = () =>
+    superuserClient(pg17, database).then(async (c) => {
+      try {
+        const { rows } = await c.query(
+          'SELECT count(*) FILTER (WHERE cents IS NOT NULL)::int AS done, count(*)::int AS all FROM public.prices',
+        )
+        return rows[0] as { done: number; all: number }
+      } finally {
+        await c.end()
+      }
+    })
+  const until = async (id: string, ready: (o: { run?: { rows: number | null } }) => boolean) => {
+    for (let i = 0; i < 600; i++) {
+      const o = await operation(id)
+      if (ready(o)) return o
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    throw new Error(`the operation did not get there: ${JSON.stringify(await operation(id))}`)
+  }
+  const planOf = async (migrationId: string) => {
+    const plan = await owner.browser.call(
+      'POST',
+      `/api/v1/targets/${ids.stagingTarget}/migrations/plans`,
+      { migrationIds: [migrationId], defaults: DEFAULTS },
+    )
+    expect([plan.status, plan.body.decision], plan.text).toEqual([201, 'allow'])
+    return plan.body.id as string
+  }
+  const applied = async (planId: string) => {
+    const r = await owner.browser.call('POST', `/api/v1/plans/${planId}/apply`, {})
+    expect(r.status, r.text).toBe(202)
+    return r.body.id as string
+  }
+  /** The API key of a new service account that may read and apply migrations there. */
+  const robot = async (
+    displayName: string,
+    tiers: readonly string[],
+    targets: object = { kind: 'all' },
+  ) => {
+    const account = await owner.browser.call('POST', '/api/v1/service-accounts', {
+      displayName,
+    })
+    const binding = await owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: account.body.id,
+      roleId: 'operator',
+      scope: { kind: 'global' },
+    })
+    expect(binding.status, binding.text).toBe(201)
+    await reauth()
+    await owner.browser.call('POST', `/api/v1/plans/${binding.body.id}/apply`, {})
+    await drive()
+    await reauth()
+    const key = await owner.browser.call(
+      'POST',
+      `/api/v1/service-accounts/${account.body.id}/api-keys`,
+      {
+        scopes: [
+          'targets.read',
+          'migrations.read',
+          ...tiers.map((tier) => `migrations.apply:${tier}`),
+        ],
+        restrictions: { tiers, targets },
+        lifetimeDays: 30,
+        ...(tiers.includes('prod') ? { acknowledgeProductionWrite: true } : {}),
+      },
+    )
+    expect(key.status, key.text).toBe(201)
+    return key.body.secret as string
+  }
+
+  /** An operation of a target that has ended. */
+  const ended = async (target: string) => {
+    const all = await owner.browser.call(
+      'GET',
+      '/api/v1/operations?kind=migration.apply&state=succeeded&limit=100',
+    )
+    return all.body.items.find(
+      (o: { subject: { targetId: string } }) => o.subject.targetId === target,
+    ).id as string
+  }
+  /** Runs `run` while the store says that an ended operation is in `state`, after `sql` for it. */
+  const pretend = async (
+    operationId: string,
+    state: string,
+    as: { sql: string; args?: string[]; run: () => Promise<void> },
+  ) => {
+    const set = (to: string, sql?: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query(
+          `UPDATE operations.operations SET state = $2,
+                  lease_owner = CASE WHEN $2 = 'running' THEN 'prc_01M61X63D5HKCSD5HSRY5JH14P' END,
+                  lease_expires_at = CASE WHEN $2 = 'running' THEN clock_timestamp() END
+            WHERE operation_id = $1`,
+          [operationId, to],
+        )
+        if (sql !== undefined) await c.query(sql, [operationId, ...(as.args ?? [])])
+      })
+    await set(state, as.sql)
+    try {
+      await as.run()
+    } finally {
+      await set('succeeded')
+    }
+  }
+
+  it('shows the run, pauses, continues and stops it, and tells who waits for it', async () => {
+    const dbs = await owner.browser.call('GET', `/api/v1/clusters/${ids.cluster}/databases`)
+    database = dbs.body.items.find(
+      (d: { placement: { targetId: string } | null }) =>
+        d.placement?.targetId === ids.stagingTarget,
+    ).name
+    const [table, fill, other] = [ulid(), ulid(), ulid()]
+    const ingested = await owner.browser.call('POST', `/api/v1/projects/${ids.project}/bundles`, {
+      bundles: [
+        bundle({
+          id: table,
+          name: 'prices',
+          up: 'CREATE TABLE public.prices (id bigint PRIMARY KEY, total numeric, cents bigint);\n',
+        }),
+        bundle({
+          id: fill,
+          name: 'fill-cents',
+          up: 'PREPARE exponetdb_pieces (bigint, bigint) AS UPDATE public.prices SET cents = round(total * 100) WHERE id > $1 AND id <= $2 AND cents IS NULL AND total IS NOT NULL;\n',
+          verify:
+            '-- check: every row has its cents\nSELECT count(*) = 0 AS ok FROM public.prices WHERE cents IS DISTINCT FROM round(total * 100);\n',
+          dependsOn: [table],
+          pieces: true,
+        }),
+        bundle({
+          id: other,
+          name: 'notes',
+          up: 'CREATE TABLE public.price_notes (id bigint PRIMARY KEY);\n',
+        }),
+      ],
+      defaults: DEFAULTS,
+    })
+    expect(ingested.status, ingested.text).toBe(200)
+    const created = await applied(await planOf(table))
+    await drive()
+    expect(await operation(created)).toMatchObject({ state: 'succeeded' })
+    expect((await steer(created, 'pause')).body).toMatchObject({
+      code: 'OPERATION_NOT_STEERABLE',
+      details: { reason: 'not_in_pieces' },
+    })
+    await runAsSuperuser(pg17, database, [
+      'INSERT INTO public.prices SELECT g, g / 100.0 FROM generate_series(1, 300000) g',
+      'ANALYZE public.prices',
+    ])
+
+    const otherPlan = await planOf(other)
+    const id = await applied(await planOf(fill))
+    expect((await steer(id, 'pause')).body).toMatchObject({
+      code: 'OPERATION_NOT_STEERABLE',
+      details: { reason: 'not_in_pieces' },
+    })
+    let working = drive()
+    const running = await until(id, (o) => (o.run?.rows ?? 0) > 0)
+    expect(running).toMatchObject({
+      state: 'running',
+      run: { state: 'running', estimatedRows: 300_000, pause: null, waiting: [] },
+    })
+    const paused = await steer(id, 'pause')
+    // The worker is at a piece, which finishes first.
+    expect([paused.status, paused.body.run.state], paused.text).toEqual([200, 'pausing'])
+    expect(paused.body.run.pause).toMatchObject({ reason: 'person', by: 'human #1' })
+    expect(Date.parse(paused.body.run.pause.endsAt) - Date.parse(paused.body.run.pause.since)).toBe(
+      24 * 3600_000,
+    )
+    await working
+    const half = await count()
+    expect(half.done).toBeGreaterThan(0)
+    expect(half.done).toBeLessThan(half.all)
+
+    // Another change of the database waits, and both sides say so.
+    const unplanned = await owner.browser.call(
+      'POST',
+      `/api/v1/targets/${ids.stagingTarget}/migrations/plans`,
+      { migrationIds: [other], defaults: DEFAULTS },
+    )
+    expect(unplanned.body.code).toBe('MIGRATION_INCOMPLETE')
+    const waits = await applied(otherPlan)
+    await drive()
+    expect(await operation(waits)).toMatchObject({
+      state: 'queued',
+      waitingFor: { operationId: id },
+    })
+    const resting = await operation(id)
+    expect(resting.run).toMatchObject({
+      state: 'paused',
+      rows: half.done,
+      waiting: [{ operationId: waits }],
+    })
+    // Whoever only waits for it learns that waiting does not help.
+    for (const o of [resting, await operation(waits)]) {
+      expect(o.resolution).toMatchObject({ kind: 'ask_human', pollAfterSeconds: 300 })
+    }
+    expect(await count()).toEqual(half)
+
+    working = (async () => {
+      expect((await steer(id, 'continue')).body.run).toMatchObject({ pause: null })
+      await drive()
+    })()
+    await until(id, (o) => (o.run?.rows ?? 0) > half.done)
+    const stopped = await steer(id, 'stop')
+    expect([stopped.status, stopped.body.run?.state], stopped.text).toEqual([200, 'stopping'])
+    expect((await steer(id, 'continue')).body).toMatchObject({
+      code: 'OPERATION_NOT_STEERABLE',
+      details: { reason: 'stopping' },
+    })
+    await working
+    await drive()
+    const ended = await operation(id)
+    expect(ended).toMatchObject({
+      applyOutcome: 'partially_applied',
+      nextAction: 'resume',
+      failure: {
+        reason: 'stopped_on_request',
+        message: 'It was stopped on request, between two pieces.',
+      },
+      resolution: { kind: 'replan' },
+    })
+    expect(ended.run).toBeUndefined()
+    expect((await steer(id, 'stop')).body).toMatchObject({
+      code: 'OPERATION_NOT_STEERABLE',
+      details: { reason: 'ended' },
+    })
+    // The operation that waited starts now, and refuses: the first migration is applied in part, so
+    // the state its plan is bound to is gone.
+    const refused = await operation(waits)
+    expect(refused).toMatchObject({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+      errorCode: 'PLAN_STALE',
+    })
+
+    const resume = await owner.browser.call(
+      'POST',
+      `/api/v1/targets/${ids.stagingTarget}/migrations/${fill}/resume-plans`,
+      {},
+    )
+    expect(resume.status, resume.text).toBe(201)
+    const again = await owner.browser.call('POST', `/api/v1/plans/${resume.body.id}/apply`, {})
+    expect(again.status, again.text).toBe(202)
+    const end = Date.now() + 60_000
+    while (Date.now() < end && (await operation(again.body.id)).state !== 'succeeded') await drive()
+    expect(await operation(again.body.id)).toMatchObject({
+      state: 'succeeded',
+      verificationOutcome: 'passed',
+    })
+    expect(await count()).toEqual({ done: 300_000, all: 300_000 })
+
+    const audit = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT action FROM audit.audit_events
+          WHERE action IN ('operation.pause', 'operation.continue', 'operation.stop') ORDER BY seq`,
+      ),
+    )
+    expect(audit.rows.map((x: { action: string }) => x.action)).toEqual([
+      'operation.pause',
+      'operation.continue',
+      'operation.stop',
+    ])
+  }, 180_000)
+
+  it('lets a program pause and stop on production, never continue', async () => {
+    const secret = await robot('Release robot', ['nonprod', 'prod'])
+    const ask = async (id: string, wish: string) => {
+      const r = await app.request(`/api/v1/operations/${id}/${wish}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${secret}`,
+          'content-type': 'application/json',
+          'user-agent': UA,
+        },
+        body: '{}',
+      })
+      return ((await r.json()) as { code: string }).code
+    }
+    // Both runs have ended: what counts here is who may ask, before what the run says.
+    const production = await ended(ids.productionTarget)
+    expect(await ask(production, 'continue')).toBe('PERMISSION_DENIED')
+    expect(await ask(production, 'pause')).toBe('OPERATION_NOT_STEERABLE')
+    expect(await ask(production, 'stop')).toBe('OPERATION_NOT_STEERABLE')
+    expect(await ask(await ended(ids.stagingTarget), 'continue')).toBe('OPERATION_NOT_STEERABLE')
+    expect((await steer(production, 'continue')).body.code).toBe('OPERATION_NOT_STEERABLE')
+    // While one is open, a program may still not continue it, and a person proves their presence.
+    await pretend(production, 'running', {
+      sql: 'INSERT INTO operations.operation_slices (operation_id) VALUES ($1)',
+      run: async () => {
+        expect(await ask(production, 'pause')).toBeUndefined()
+        expect((await operation(production)).run.pause).toMatchObject({ reason: 'person' })
+        expect(await ask(production, 'continue')).toBe('PERMISSION_DENIED')
+        await ageReauth()
+        expect((await steer(production, 'continue')).body.code).toBe('REAUTH_REQUIRED')
+        await reauth()
+        expect((await steer(production, 'continue')).body.run).toMatchObject({ pause: null })
+      },
+    })
+  }, 60_000)
+
+  it('is not found for an operation that does not exist', async () => {
+    const r = await steer(`op_${newUlid(Date.now())}`, 'pause')
+    expect([r.status, r.body.code]).toEqual([404, 'OPERATION_NOT_FOUND'])
   })
 })

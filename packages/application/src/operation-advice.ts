@@ -149,6 +149,66 @@ export function stoppedAdvice(stopped: StoppedStatement): { message: string; rem
   }
 }
 
+/** What a run itself says about its end (`gate.pieces`), where that has words of its own. */
+export const PIECES_ENDED_BY = ['stopped', 'paused_too_long', 'too_many', 'schema_changed'] as const
+
+/** Why a data change in pieces ended early (ADR-0049); `other` names the code its migration carries. */
+export interface EndedPieces {
+  readonly why: (typeof PIECES_ENDED_BY)[number] | 'other'
+  readonly code: string
+  /** Whether a piece had finished: then a rest is left. */
+  readonly partial: boolean
+}
+
+const REASON = {
+  stopped: 'stopped_on_request',
+  paused_too_long: 'paused_too_long',
+  too_many: 'too_many_pieces',
+} as const
+
+/** A data change in pieces that ended before its last piece: what is true now, and what next. */
+export function endedPiecesAdvice(e: EndedPieces): {
+  message: string
+  remediation: string
+  reason?: string
+} {
+  const where = e.partial ? 'between two pieces' : 'before its first piece'
+  if (e.why === 'schema_changed' && !e.partial) {
+    return {
+      message:
+        'The table had no rows, and the schema of the database was changed meanwhile, so the migration is not recorded as applied.',
+      remediation:
+        'Find out who changed the schema (drift_check), then plan the migration again. Nothing is left to resume.',
+      reason: 'schema_changed',
+    }
+  }
+  if (e.why === 'schema_changed') {
+    return {
+      message:
+        'Every row is done, but the schema of the database was changed meanwhile, so the migration is not recorded as applied.',
+      remediation:
+        'Find out who changed the schema (drift_check) and settle it. Then plan a resume (migration_resume_plan): it has no row left to change and records the migration. Until then no other migration of this database can be planned.',
+      reason: 'schema_changed',
+    }
+  }
+  return {
+    message:
+      e.why === 'stopped'
+        ? `It was stopped on request, ${where}.`
+        : e.why === 'paused_too_long'
+          ? `It was paused for more than 24 hours, so it ended ${where}.`
+          : e.why === 'too_many'
+            ? 'It reached the largest number of pieces of one run, and ended between two pieces. Nothing is wrong with the change.'
+            : `It could not go on (${e.code}) and ended ${where}.`,
+    remediation: !e.partial
+      ? 'Nothing was changed, and nothing is left to resume. Plan it again if it is still wanted.'
+      : e.code === 'MIGRATION_STATEMENT_FORBIDDEN'
+        ? 'The finished pieces stay and are not undone. This text may no longer run, so it cannot be resumed: give the migration up (migration_resume_plan with giveUp: true), then write a new one for the rest. Until then no other migration of this database can be planned.'
+        : 'The finished pieces stay and are not undone. Plan a resume to change the rest (migration_resume_plan), or give the migration up (giveUp: true). Until then no other migration of this database can be planned.',
+    ...(e.why === 'other' ? {} : { reason: REASON[e.why] }),
+  }
+}
+
 /**
  * A plan of several migrations that ended between two of them: some are applied, the others took
  * no effect or never started. Nothing is half done, so there is nothing to resume.

@@ -161,6 +161,8 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       'cancelSessionQuery',
       'checkScratchTarget',
       'checkScratchTargetForFiles',
+      // ADR-0049: steering a data change that runs in pieces.
+      'continueOperation',
       'getBackupOverview',
       'getBackupPolicy',
       'getClusterRetirement',
@@ -177,6 +179,7 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       'listClusterFindings',
       'listDrills',
       'listRestores',
+      'pauseOperation',
       'planBackupPolicy',
       'planBackupRepositoryAdoption',
       'planBackupRepositoryOfflineKeyAttestation',
@@ -205,6 +208,7 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       'recordOfflineDrill',
       'refreshBackupCatalog',
       'runAdvisors',
+      'stopOperation',
       'verifyBackup',
     ])
     for (const id of served) expect(HANDLERS[id], id).toBeDefined()

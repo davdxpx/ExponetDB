@@ -168,14 +168,14 @@ const remove = (table: string) =>
   `PREPARE exponetdb_pieces (bigint, bigint) AS DELETE FROM ${table} WHERE id > $1 AND id <= $2 AND cents = 1`
 
 describe('the plan of a data change in pieces', () => {
-  it('is denied only because nothing runs it yet, and says how many pieces it takes', async () => {
+  it('says how many pieces it takes', async () => {
     const p = await plan(update('public.plain'), 'data_rewrite')
     const lint = lintOf(p)
-    expect(p.decision).toBe('deny')
-    expect(lint.filter((l) => l.blocking).map((l) => l.rule)).toEqual(['pieces_not_built'])
+    expect(p.decision).toBe('allow')
+    expect(lint.filter((l) => l.blocking).map((l) => l.rule)).toEqual([])
     const told = lint.filter((l) => l.rule === 'pieces_effect').map((l) => l.message)
     expect(told[0]).toMatch(
-      /at least about 7 for about 30,000 rows .* about 14 seconds; load, locks/,
+      /at least about 16 for about 30,000 rows .* about 32 seconds; load, locks/,
     )
     expect(p.body['analysis']).toMatchObject({
       perMigration: [
@@ -224,9 +224,7 @@ describe('the plan of a data change in pieces', () => {
     ['the trigger moddatetime', update('timed')],
   ])('accepts %s', async (_, up) => {
     const lint = lintOf(await plan(up))
-    expect(lint.filter((l) => l.blocking).map((l) => [l.rule, l.message])).toEqual([
-      ['pieces_not_built', expect.any(String)],
-    ])
+    expect(lint.filter((l) => l.blocking).map((l) => [l.rule, l.message])).toEqual([])
   })
 
   it.each([
