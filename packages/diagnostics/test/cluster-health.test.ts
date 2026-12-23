@@ -24,6 +24,11 @@ describe('the health of a cluster from its targets (health.md §1)', () => {
       at('degraded', 5),
     ],
     ['the worst one', [at('unhealthy', 1), at('unreachable', 5)], at('unreachable', 5)],
+    [
+      'a failed identity check, whichever sample is older',
+      [at('suspended', 5), at('healthy', 1)],
+      at('suspended', 5),
+    ],
     ['one is not known', [at('healthy', 1), at('unknown', 5)], at('unknown', 5)],
     ['one was never sampled', [at('healthy', 4), null], at('unknown', 4)],
   ] as const)('%s', (_name, targets, expected) => {

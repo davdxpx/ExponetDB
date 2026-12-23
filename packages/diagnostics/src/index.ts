@@ -28,6 +28,7 @@ export {
   SETTINGS_CAP,
   WITHHELD_SETTING,
 } from './cluster-config.ts'
+export { clusterHealth, worstHealth } from './cluster-health.ts'
 export {
   CANCEL_KIND,
   CancelKind,
@@ -176,7 +177,6 @@ export {
   fleetTargetCounts,
 } from './fleet.ts'
 export {
-  clusterHealth,
   type HealthDeps,
   type HealthObservation,
   healthSummary,
@@ -190,7 +190,6 @@ export {
   takeHealthSample,
   targetHealthView,
   targetsToSample,
-  worstHealth,
 } from './health.ts'
 export {
   type AliveInterval,
