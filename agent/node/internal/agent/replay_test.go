@@ -36,7 +36,12 @@ func (e *env) options(boundary func(capability, point string), caps ...Capabilit
 // launch runs an agent with a boundary; stop ends its loop and waits for it.
 func (e *env) launch(boundary func(capability, point string), caps ...Capability) (*Agent, func()) {
 	e.t.Helper()
-	a, err := New(e.options(boundary, caps...))
+	return e.launchWith(e.options(boundary, caps...))
+}
+
+func (e *env) launchWith(o Options) (*Agent, func()) {
+	e.t.Helper()
+	a, err := New(o)
 	if err != nil {
 		e.t.Fatal(err)
 	}

@@ -1,3 +1,4 @@
+import { MigrationPlanAnalysisSchema } from '@exponetdb/contracts'
 import {
   type DriftResult,
   driftCheckView,
@@ -9,10 +10,14 @@ import {
   RegistrationSnapshotStore,
   runDriftCheck,
 } from '@exponetdb/diagnostics'
+import type { JsonObject } from '@exponetdb/kernel'
+import type { PlanRecord } from '@exponetdb/operations'
+import type { Connector } from '@exponetdb/registry'
 import { runAsSuperuser, serverFor, superuserClient } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   ingestBundles,
+  planMigrationGiveUp,
   planMigrationResume,
   planMigrationRollback,
   planMigrationVerify,
@@ -48,6 +53,7 @@ beforeAll(async () => {
     pg17,
     {
       record: (input) => new MigrationBaselineStore(deps()).record(input),
+      recordGivenUp: (input) => new MigrationBaselineStore(deps()).recordGivenUp(input),
       observe: async (input) =>
         keep ? new MigrationBaselineStore(deps()).observe(input) : undefined,
     },
@@ -630,6 +636,136 @@ describe('where a deviation comes from', () => {
   })
 })
 
+describe('a change another session commits while an operation runs', () => {
+  /** Changes the target by hand when the operation opens its session for `role` the `nth` time. */
+  const when = (role: string, nth: number, change: () => Promise<void>) => {
+    let seen = 0
+    return (inner: Connector): Connector =>
+      new Proxy(inner, {
+        get(target, name) {
+          if (name !== 'forTarget') {
+            const value = Reflect.get(target, name, target)
+            return typeof value === 'function' ? value.bind(target) : value
+          }
+          return async (...args: Parameters<Connector['forTarget']>) => {
+            if (args[1] === role && args[3]?.endpointId !== undefined && ++seen === nth) {
+              await change()
+            }
+            return target.forTarget(...args)
+          }
+        },
+      })
+  }
+
+  it('ends the migration, which can be planned again, and stays visible', async () => {
+    const t = await w.registerTarget('dur-a', 'nonprod')
+    await apply(t, 'da_one')
+    const plan = await w.plan(t, {
+      bundles: [w.bundle({ name: 'da-two', up: table('da_two'), verify: checks('da_two', true) })],
+    })
+    // The first read is before the statements, the second right before COMMIT.
+    const op = await w.apply(plan, {
+      wrap: when('observer', 2, () => byHand(t, 'CREATE TABLE public.da_hand (id int)')),
+    })
+    expect(op).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    const { rows } = await w.h.worker.query(
+      'test.during.failure',
+      `SELECT count(*)::int AS n FROM operations.operation_events
+        WHERE operation_id = $1 AND detail->>'errorCode' = 'PLAN_STALE'
+          AND detail->'changedBindings' ? 'fingerprint'`,
+      [op.operationId],
+    )
+    expect(rows[0]?.int('n')).toBeGreaterThan(0)
+    expect(drifted(await check(t))).toEqual(['public.da_hand'])
+    await apply(t, 'da_two')
+    expect(drifted(await check(t))).toEqual(['public.da_hand'])
+  })
+
+  it('stops before the next migration of the plan, and what ran stays applied', async () => {
+    const t = await w.registerTarget('dur-b', 'nonprod')
+    await apply(t, 'db_one')
+    const plan = await w.plan(t, {
+      bundles: ['db_two', 'db_three'].map((name) =>
+        w.bundle({ name: name.replace('_', '-'), up: table(name), verify: checks(name, true) }),
+      ),
+    })
+    // The third read is the one before the second migration.
+    const op = await w.apply(plan, {
+      wrap: when('observer', 3, () => byHand(t, 'CREATE TABLE public.db_hand (id int)')),
+    })
+    expect(op.applyOutcome).toBe('partially_applied')
+    expect(drifted(await check(t))).toEqual(['public.db_hand'])
+    await apply(t, 'db_three')
+    expect(drifted(await check(t))).toEqual(['public.db_hand'])
+  })
+
+  it('is not suspected when the migrations of a plan change many kinds of objects', async () => {
+    const t = await w.registerTarget('dur-e', 'nonprod')
+    const up = [
+      "CREATE TYPE public.de_kind AS ENUM ('a', 'b')",
+      "CREATE TABLE public.de_one (id bigint GENERATED ALWAYS AS IDENTITY, k public.de_kind DEFAULT 'a', at date NOT NULL) PARTITION BY RANGE (at)",
+      "CREATE TABLE public.de_part PARTITION OF public.de_one FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+      'CREATE INDEX de_ix ON public.de_one (k)',
+      'CREATE VIEW public.de_view AS SELECT k FROM public.de_one',
+      "CREATE FUNCTION public.de_fn() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+      'ALTER TABLE public.de_one ENABLE ROW LEVEL SECURITY',
+      'CREATE POLICY de_policy ON public.de_one USING (true)',
+      'GRANT SELECT ON public.de_one TO pg_monitor',
+    ]
+    const plan = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          name: 'de-one',
+          declared: 'potentially_breaking',
+          up: `${up.join(';\n')};\n`,
+          verify: checks('de_one', true),
+        }),
+        ...['de_two', 'de_three'].map((name) =>
+          w.bundle({ name: name.replace('_', '-'), up: table(name), verify: checks(name, true) }),
+        ),
+      ],
+    })
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded', applyOutcome: 'applied' })
+    expect((await check(t)).check.status).toBe('clean')
+  })
+
+  it('is a deviation of its own when it comes right after the last migration', async () => {
+    const t = await w.registerTarget('dur-d', 'nonprod')
+    await apply(t, 'dd_one')
+    const plan = await w.plan(t, {
+      bundles: [w.bundle({ name: 'dd-two', up: table('dd_two'), verify: checks('dd_two', true) })],
+    })
+    let done = false
+    const wrap = (inner: Connector): Connector =>
+      Object.assign(Object.create(inner) as Connector, {
+        forTarget: async (...args: Parameters<Connector['forTarget']>) => {
+          if (args[1] === 'verifier' && !done) {
+            done = true
+            await byHand(t, 'CREATE TABLE public.dd_hand (id int)')
+          }
+          return inner.forTarget(...args)
+        },
+      })
+    await w.apply(plan, { wrap })
+    expect(done).toBe(true)
+    expect(drifted(await check(t))).toContain('public.dd_hand')
+  })
+
+  it('ends a rollback too', async () => {
+    const t = await w.registerTarget('dur-c', 'nonprod')
+    await apply(t, 'dc_one')
+    const id = await apply(t, 'dc_two', { down: true })
+    const plan = await w.h.serve.transaction('test.expected.rollback', (tx) =>
+      planMigrationRollback(tx, w.ctx, w.a, t.record.targetId, id, {}),
+    )
+    const op = await w.apply(plan, {
+      wrap: when('observer', 2, () => byHand(t, 'CREATE TABLE public.dc_hand (id int)')),
+    })
+    expect(op).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    expect(drifted(await check(t))).toEqual(['public.dc_hand'])
+  })
+})
+
 describe('a verified migration that somebody undid by hand', () => {
   it('stays expected when it is verified again and fails', async () => {
     const t = await w.registerTarget('exp-aa', 'nonprod')
@@ -661,9 +797,9 @@ describe('an expected schema that is not known', () => {
 
 describe('a migration that stopped part-way and was resumed', () => {
   /** A table and a concurrent index whose build runs into a lock timeout: an invalid index is left. */
-  async function stopped(slug: string, name: string, verified = true) {
+  async function stopped(slug: string, name: string, verified = true, more = '') {
     const t = await w.registerTarget(slug, 'nonprod')
-    await apply(t, name)
+    await apply(t, name, { up: `${table(name)}${more}` })
     const id = w.ulid()
     const plan = await w.plan(t, {
       bundles: [
@@ -688,6 +824,68 @@ describe('a migration that stopped part-way and was resumed', () => {
     }
     return { t, id, name }
   }
+  it.each([
+    ['exp-ga', 'ga', 'clean'],
+    ['exp-gb', 'gb', 'drifted'],
+  ])(
+    'leaves nothing unexpected when it is given up, unless somebody changed more (%s, %s)',
+    async (slug, name, status) => {
+      const { t, id } = await stopped(slug, name)
+      if (status === 'drifted') await byHand(t, `CREATE TABLE public.${name}_hand (id int)`)
+      const plan = await w.h.serve.transaction('test.expected.give_up', (tx) =>
+        planMigrationGiveUp(tx, w.ctx, w.a, t.record.targetId, id),
+      )
+      expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+      const r = await check(t)
+      expect(r.check.status).toBe(status)
+      // What stays of the migration is not accepted together with a change nobody approved.
+      expect(drifted(r)).toEqual(
+        status === 'clean' ? [] : [`public.${name}_hand`, `public.${name}_side`],
+      )
+      await apply(t, `${name}_next`)
+      expect((await check(t)).check.status).toBe(status)
+    },
+  )
+
+  it('leaves nothing accepted when another index went while it removed its own', async () => {
+    const { t, id } = await stopped(
+      'exp-gc',
+      'gc',
+      true,
+      'CREATE TABLE public.gc_more (id int);\nCREATE INDEX gc_other ON public.gc_more (id);\n',
+    )
+    const plan = await w.h.serve.transaction('test.expected.give_up', (tx) =>
+      planMigrationGiveUp(tx, w.ctx, w.a, t.record.targetId, id),
+    )
+    const holder = await superuserClient(pg17, t.database)
+    // Within a transaction the view keeps showing what it showed first.
+    const watcher = await superuserClient(pg17, t.database)
+    try {
+      // The removal waits for this lock, and somebody drops another index meanwhile.
+      await holder.query('BEGIN')
+      await holder.query('LOCK TABLE public.gc IN SHARE UPDATE EXCLUSIVE MODE')
+      const running = w.apply(plan)
+      await expect
+        .poll(
+          async () =>
+            (
+              await watcher.query(
+                "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'LOCK TABLE ONLY%'",
+              )
+            ).rows[0]?.n,
+          { timeout: 20_000 },
+        )
+        .toBe(1)
+      await byHand(t, 'DROP INDEX public.gc_other')
+      await holder.query('ROLLBACK')
+      expect(await running).toMatchObject({ state: 'succeeded' })
+    } finally {
+      await holder.end()
+      await watcher.end()
+    }
+    expect((await check(t)).check.status).toBe('drifted')
+  })
+
   async function resume(t: Target, id: string, state = 'succeeded') {
     const plan = await w.h.serve.transaction('test.expected.resume', (tx) =>
       planMigrationResume(tx, w.ctx, w.a, t.record.targetId, id, { cleanup: true }),
@@ -984,4 +1182,93 @@ describe('a target that collected thousands of findings', () => {
     expect(await open(t)).toBe(0)
     expect(took).toBeLessThan(60_000)
   }, 240_000)
+})
+
+describe('a production plan after a change by hand', () => {
+  const rule = (plan: PlanRecord) =>
+    (plan.body['policy'] as { rules: { id: string; message: string }[] }).rules.find(
+      (r) => r.id === 'migration.fingerprint-lineage',
+    )?.message
+
+  it('tells the work on the rows there, and how long the evidence target took', async () => {
+    const staging = await w.registerTarget('exp-w-stg', 'nonprod')
+    const production = await w.registerTarget('exp-w-prd', 'prod', 'exp-w-stg')
+    await apply(staging, 'w_one')
+    await byHand(
+      production,
+      'CREATE TABLE public.w_one (id int)',
+      'INSERT INTO public.w_one SELECT generate_series(1, 50000)',
+      'ANALYZE public.w_one',
+    )
+    const second = w.ulid()
+    const plan = await w.plan(staging, {
+      bundles: [
+        w.bundle({
+          id: second,
+          name: 'w-two',
+          up: 'ALTER TABLE public.w_one ADD COLUMN n bigserial;\n',
+          declared: 'data_rewrite',
+          verify: checks('w_one', true),
+        }),
+      ],
+    })
+    expect(plan.body['analysis']).toMatchObject({
+      perMigration: [{ rowWork: { items: [{ work: 'rewrite', extraBytes: 0 }], more: 0 } }],
+    })
+    expect(JSON.stringify(plan.body['analysis'])).not.toContain('evidenceRun')
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+
+    const analysis = MigrationPlanAnalysisSchema.parse(
+      (await w.plan(production, { migrationIds: [second] })).body['analysis'],
+    )
+    const [migration] = analysis.perMigration
+    const [work] = migration?.rowWork?.items ?? []
+    expect(work).toMatchObject({
+      statement: 1,
+      relation: 'public.w_one',
+      work: 'rewrite',
+      rows: 50_000,
+      blocks: 'everything',
+    })
+    expect(work?.bytes).toBeGreaterThan(1_000_000)
+    expect(work?.extraBytes).toBe(work?.bytes)
+    expect(migration?.evidenceRun?.durationMs).toBeGreaterThan(0)
+    // The table is empty there: the time says little about this one, and the sizes show it.
+    expect(migration?.evidenceRun?.bytes).toBeLessThan(100_000)
+  })
+
+  it('names the changed objects of production, and how many the evidence target has', async () => {
+    const staging = await w.registerTarget('exp-l-stg', 'nonprod')
+    const production = await w.registerTarget('exp-l-prd', 'prod', 'exp-l-stg')
+    const id = await apply(staging, 'l_one')
+    const plan = () => w.plan(production, { migrationIds: [id] })
+    await check(production)
+
+    // Known to nobody yet: the plan says how to find out.
+    await byHand(production, 'CREATE TABLE public.extra (id int)')
+    const unknown = await plan()
+    expect(rule(unknown)).toMatch(/something changed outside of migrations \(drift\)\.$/)
+
+    await check(production)
+    const known = await plan()
+    expect(rule(known)).toContain(
+      'production had 2 open drift findings: table public.extra, column public.extra.id.',
+    )
+    expect(rule(known)).not.toContain('The evidence target had')
+    expect(
+      (known.body['content'] as { facts: JsonObject }).facts['lineageDifference'],
+    ).toMatchObject({
+      openDrift: {
+        here: 2,
+        objects: ['table public.extra', 'column public.extra.id'],
+        evidence: 0,
+      },
+    })
+
+    await byHand(staging, 'CREATE TABLE public.secret_try (id int)')
+    await check(staging)
+    const both = rule(await plan())
+    expect(both).toContain('The evidence target had 2 open drift findings at its last check.')
+    expect(both).not.toContain('secret_try')
+  })
 })

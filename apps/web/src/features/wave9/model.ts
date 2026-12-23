@@ -239,8 +239,8 @@ const DRILL_STATE_KEYS: Readonly<Record<Protection['drill']['state'], MessageKey
 }
 
 /** The drill state in words. Nothing is overdue where no policy says when a drill is due. */
-export function drillStateKey(drill: Protection['drill']): MessageKey {
-  return drill.state === 'overdue' && drill.cadenceDays === null
+export function drillStateKey({ drill, reasons }: Protection): MessageKey {
+  return drill.state === 'overdue' && reasons.includes('drill_cadence_missing')
     ? 'wave9.protection.drill.cadenceMissing'
     : DRILL_STATE_KEYS[drill.state]
 }

@@ -347,6 +347,18 @@ describe('ExponetDB itself', () => {
     expect(area('exponetdb', { controlPlane: health({ unobserved }) }).level).toBe('ok')
   })
 
+  it('is not all right while somebody left a service account behind', () => {
+    const controlPlane = health({ accountsLeftBehind: 2 })
+    expect(answer({ controlPlane }).level).toBe('attention')
+    expect(area('exponetdb', { controlPlane }).lines).toMatchObject([
+      { level: 'attention', count: 2, href: '/access/review' },
+    ])
+    expect(area('exponetdb', { controlPlane: health({ accountsLeftBehind: 0 }) }).level).toBe('ok')
+    // A server that does not report the number is not the same as none.
+    const { accountsLeftBehind: _, ...older } = healthFixture({})
+    expect(area('exponetdb', { controlPlane: ready(older) }).level).toBe('unknown')
+  })
+
   it('shows a word it does not know as it came, marked, never as a property of Object', () => {
     expect(componentName('new_part')).toBe('new_part')
     expect(reasonText(`odd${BIDI}`)).toContain('⟨U+202E⟩')

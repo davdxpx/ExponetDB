@@ -3,6 +3,7 @@ import {
   type BrowseRequest,
   buildBrowse,
   editorSql,
+  filterFromCell,
   isKeysetType,
   isTextType,
   MAX_LOADED_ROWS,
@@ -440,5 +441,34 @@ describe('types', () => {
     expect(isTextType('character varying(40)')).toBe(true)
     expect(isTextType('integer')).toBe(false)
     expect(isTextType('uuid')).toBe(false)
+  })
+})
+
+describe('filterFromCell: a filter from one cell', () => {
+  const column = (type: string, masked = false) => ({ name: 'c', type, masked })
+
+  it('takes the value as text, and NULL as "is null"', () => {
+    expect(filterFromCell(column('text'), "O'Brien")).toEqual(['c', '=', "O'Brien"])
+    expect(filterFromCell(column('int4'), 42)).toEqual(['c', '=', '42'])
+    expect(filterFromCell(column('bool'), false)).toEqual(['c', '=', 'false'])
+    expect(filterFromCell(column('text'), '')).toEqual(['c', '=', ''])
+    expect(filterFromCell(column('timestamptz'), '2026-10-13T08:00:00.123456Z')).toEqual([
+      'c',
+      '=',
+      '2026-10-13T08:00:00.123456Z',
+    ])
+    expect(filterFromCell(column('jsonb'), null)).toEqual(['c', 'IS NULL', ''])
+  })
+
+  it('makes none from a cell that does not hold a whole, comparable value', () => {
+    expect(filterFromCell(column('text', true), null)).toBeUndefined()
+    expect(
+      filterFromCell(column('text'), { truncated: true, preview: 'abc', bytes: 20_000 }),
+    ).toBeUndefined()
+    for (const type of ['jsonb', 'json', 'text[]', '_int4', 'bytea', 'point', 'xml', 'vector(3)']) {
+      expect(filterFromCell(column(type), 'x'), type).toBeUndefined()
+    }
+    expect(filterFromCell(column('text'), 'x'.repeat(1_001))).toBeUndefined()
+    expect(filterFromCell(column('text'), 'a\u0000b')).toBeUndefined()
   })
 })

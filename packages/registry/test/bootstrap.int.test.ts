@@ -434,6 +434,86 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
       ])
     }, 180_000)
 
+    it('runs no event trigger of a database it connects to', async () => {
+      const name = await createDatabase(s, 'bs_events')
+      created.push({ server: s, database: name })
+      await runAsSuperuser(s, name, [
+        'CREATE SCHEMA supabase_migrations',
+        'CREATE TABLE supabase_migrations.schema_migrations (version text PRIMARY KEY)',
+        'CREATE TABLE public.ran (at text)',
+        `CREATE FUNCTION public.note() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.ran VALUES (tg_event || ' ' || pg_catalog.current_setting('application_name')); END $$`,
+        'CREATE EVENT TRIGGER note_ddl ON ddl_command_start EXECUTE FUNCTION public.note()',
+        ...(s.major < 17
+          ? []
+          : ['CREATE EVENT TRIGGER note_login ON login EXECUTE FUNCTION public.note()']),
+      ])
+      const bootstrap = () =>
+        runBootstrap(s, bootstrapScript([name], { legacyLedgers: ['supabase'] }))
+      const first = await bootstrap()
+      if (s.major < 17) {
+        expect(first.status).not.toBe(0)
+        expect(first.stderr).toMatch(/enabled event triggers \(note_ddl\)/)
+        await runAsSuperuser(s, name, ['ALTER EVENT TRIGGER note_ddl DISABLE'])
+        expect((await bootstrap()).status).toBe(0)
+      } else {
+        expect(first.status, first.stderr).toBe(0)
+      }
+      // The test's own connections log in too; psql's leaves nothing.
+      const ran = await withSuperuser(s, name, (c) =>
+        c.query(`SELECT at FROM public.ran WHERE at LIKE '%psql%'`),
+      )
+      expect(ran.rows).toEqual([])
+      expect(String((await ledgerAcl(s, name))?.ledger)).toContain('exponetdb_observer')
+    }, 120_000)
+
+    it('lets an administrator without superuser rights work beside the event triggers of the provider', async () => {
+      const admin = role(`evadmin${s.major}`)
+      const other = role(`evother${s.major}`)
+      const name = await createDatabase(s, 'bs_evadmin')
+      created.push({ server: s, database: name })
+      await runAsSuperuser(s, 'postgres', [
+        `CREATE ROLE ${admin} NOLOGIN CREATEROLE`,
+        `CREATE ROLE ${other} NOLOGIN`,
+        `GRANT pg_monitor TO ${admin} WITH ADMIN OPTION`,
+        `GRANT exponetdb_observer TO ${admin} WITH ADMIN OPTION`,
+        `GRANT CONNECT ON DATABASE ${name} TO ${admin} WITH GRANT OPTION`,
+      ])
+      try {
+        await runAsSuperuser(s, name, [
+          `CREATE SCHEMA supabase_migrations AUTHORIZATION ${admin}`,
+          'CREATE TABLE supabase_migrations.schema_migrations (version text PRIMARY KEY)',
+          `ALTER TABLE supabase_migrations.schema_migrations OWNER TO ${admin}`,
+          'CREATE FUNCTION public.note() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$',
+          'CREATE EVENT TRIGGER note_ddl ON ddl_command_start EXECUTE FUNCTION public.note()',
+        ])
+        // The block that grants, as the script has it, in a session of the administrator.
+        const script = bootstrapScript([name], { legacyLedgers: ['supabase'], roles: 'observer' })
+        const block = script.slice(script.lastIndexOf('DO $exdb$'), script.lastIndexOf('\\else'))
+        const grant = () =>
+          runPsql(
+            s,
+            `\\set ON_ERROR_STOP on\n\\connect ${name}\nSET SESSION AUTHORIZATION ${admin};\n${block}`,
+          )
+        const own = await grant()
+        expect(own.status, own.stderr).toBe(0)
+        // A function of a third role stops the script.
+        await runAsSuperuser(s, name, [`ALTER FUNCTION public.note() OWNER TO ${other}`])
+        const foreign = await grant()
+        expect(foreign.status).not.toBe(0)
+        expect(foreign.stderr).toMatch(/enabled event triggers \(note_ddl\)/)
+      } finally {
+        await runAsSuperuser(s, name, [
+          `REASSIGN OWNED BY ${admin}, ${other} TO postgres`,
+          `DROP OWNED BY ${admin}, ${other} CASCADE`,
+        ])
+        await runAsSuperuser(s, 'postgres', [
+          `DROP OWNED BY ${admin}, ${other} CASCADE`,
+          `DROP ROLE ${admin}`,
+          `DROP ROLE ${other}`,
+        ])
+      }
+    }, 120_000)
+
     it('never grants the ledger read in another database than the one named', async () => {
       // psql drops double quotes from a \connect argument: a \connect to exdb"_t_… would
       // reach exdb_t_…, which holds a ledger table.

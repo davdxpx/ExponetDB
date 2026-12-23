@@ -58,6 +58,7 @@ import {
   RevokeRequestSchema,
   RevokeResultSchema,
   ServiceAccountCreateRequestSchema,
+  ServiceAccountResponsibleRequestSchema,
   ServiceAccountViewSchema,
   ServiceClientKeysRequestSchema,
 } from '../oauth/views.ts'
@@ -84,6 +85,7 @@ import {
   PolicySettingsViewSchema,
   ProfileUpdateRequestSchema,
   ProfileViewSchema,
+  ResponsibilitiesSchema,
   RoleBindingIdSchema,
   RoleBindingPlanRequestSchema,
   RoleBindingViewSchema,
@@ -1479,9 +1481,25 @@ export const ROUTES = [
       'CSRF_FAILED',
       'NOT_FOUND',
       'CONFLICT',
+      'VALIDATION_FAILED',
+      'IDENTITY_STATE_INVALID',
       'OWNER_INVARIANT',
       'POLICY_DENIED',
+      'CONTROL_PLANE_DEGRADED',
+      'RESPONSIBILITIES_OPEN',
+      'RESPONSIBLE_NOT_ELIGIBLE',
     ],
+  },
+  {
+    operationId: 'getIdentityResponsibilities',
+    method: 'get',
+    path: '/identities/{identityId}/responsibilities',
+    summary:
+      'What a person would leave behind: the service accounts they are responsible for and the live keys and grants they set up.',
+    action: 'access.identity.responsibilities.get',
+    pathParams: z.strictObject({ identityId: IdentityIdSchema }),
+    response: { status: 200, schema: ResponsibilitiesSchema },
+    errors: ['NOT_FOUND'],
   },
   {
     operationId: 'planIdentityEnable',
@@ -1492,7 +1510,13 @@ export const ROUTES = [
     pathParams: z.strictObject({ identityId: IdentityIdSchema }),
     body: z.strictObject({}),
     response: { status: 201, schema: PlanViewSchema },
-    errors: ['CSRF_FAILED', 'NOT_FOUND', 'CONFLICT', 'IDEMPOTENCY_KEY_REUSED'],
+    errors: [
+      'CSRF_FAILED',
+      'NOT_FOUND',
+      'CONFLICT',
+      'IDEMPOTENCY_KEY_REUSED',
+      'RESPONSIBLE_NOT_ELIGIBLE',
+    ],
   },
   {
     operationId: 'planIdentityErasure',
@@ -1503,7 +1527,13 @@ export const ROUTES = [
     pathParams: z.strictObject({ identityId: IdentityIdSchema }),
     body: z.strictObject({}),
     response: { status: 201, schema: PlanViewSchema },
-    errors: ['CSRF_FAILED', 'NOT_FOUND', 'CONFLICT', 'IDEMPOTENCY_KEY_REUSED'],
+    errors: [
+      'CSRF_FAILED',
+      'NOT_FOUND',
+      'CONFLICT',
+      'IDEMPOTENCY_KEY_REUSED',
+      'RESPONSIBILITIES_OPEN',
+    ],
   },
   {
     operationId: 'listRoles',
@@ -1880,7 +1910,15 @@ export const ROUTES = [
     pathParams: z.strictObject({ oauthClientId: OAuthClientIdSchema }),
     body: ClientApprovalRequestSchema,
     response: { status: 200, schema: OAuthClientViewSchema },
-    errors: ['REAUTH_REQUIRED', 'CSRF_FAILED', 'NOT_FOUND', 'CONFLICT', 'PLAN_STALE'],
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'NOT_FOUND',
+      'CONFLICT',
+      'PLAN_STALE',
+      'IDENTITY_STATE_INVALID',
+      'RESPONSIBILITIES_OPEN',
+    ],
   },
   {
     operationId: 'rejectOAuthClient',
@@ -1912,7 +1950,13 @@ export const ROUTES = [
     summary: 'Service accounts with their client, API keys and machine grants (metadata only).',
     action: 'service_account.list',
     pathParams: noParams,
-    query: z.strictObject({ ...page(200, 50) }),
+    query: z.strictObject({
+      leftBehind: z.enum(['only']).optional().meta({
+        description:
+          '`only`: active accounts whose responsible person is no longer active, or with a live key or grant of a person who left that nobody decided to keep (additive).',
+      }),
+      ...page(200, 50),
+    }),
     response: { status: 200, schema: pageSchema(ServiceAccountViewSchema) },
     errors: [],
   },
@@ -1936,7 +1980,33 @@ export const ROUTES = [
     pathParams: noParams,
     body: ServiceAccountCreateRequestSchema,
     response: { status: 201, schema: ServiceAccountViewSchema },
-    errors: ['REAUTH_REQUIRED', 'CSRF_FAILED', 'VALIDATION_FAILED', 'NOT_FOUND'],
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'VALIDATION_FAILED',
+      'NOT_FOUND',
+      'IDENTITY_STATE_INVALID',
+    ],
+  },
+  {
+    operationId: 'changeServiceAccountResponsible',
+    method: 'post',
+    path: '/service-accounts/{identityId}/responsible',
+    summary:
+      'Name another person responsible for a service account (inline plan, re-authentication).',
+    action: 'service_account.responsible.change',
+    pathParams: z.strictObject({ identityId: IdentityIdSchema }),
+    body: ServiceAccountResponsibleRequestSchema,
+    response: { status: 200, schema: ServiceAccountViewSchema },
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'VALIDATION_FAILED',
+      'NOT_FOUND',
+      'IDENTITY_STATE_INVALID',
+      'RESPONSIBLE_NOT_ELIGIBLE',
+      'CONTROL_PLANE_DEGRADED',
+    ],
   },
   {
     operationId: 'registerServiceAccountClient',
@@ -1980,6 +2050,7 @@ export const ROUTES = [
       'SCOPE_NOT_DELEGABLE',
       'PRODUCTION_CONFIRMATION_REQUIRED',
       'POLICY_DENIED',
+      'RESPONSIBILITIES_OPEN',
     ],
   },
   {
@@ -2597,6 +2668,7 @@ export const NODE_ROUTES = [
       'NODE_OBSERVATION_STALE',
       'REGISTRY_CONFLICT',
       'HBA_WOULD_LOCK_OUT',
+      'EVENT_TRIGGERS_ENABLED',
     ],
   },
   {
@@ -2841,7 +2913,7 @@ export const MIGRATION_ROUTES = [
     method: 'post',
     path: '/targets/{target}/migrations/{migrationId}/resume-plans',
     summary:
-      'Plan resuming a non-transactional bundle that stopped part-way (migration.resume), bound to its event log and partial state.',
+      'Plan resuming a non-transactional bundle that stopped part-way (migration.resume), or giving it up (migration.give_up, `giveUp`), bound to its event log and partial state.',
     action: 'migration.resume.plan',
     pathParams: migrationParams,
     body: MigrationResumeRequestSchema,

@@ -12,6 +12,8 @@ import {
   WORKER_ACTOR,
 } from '@exponetdb/operations'
 import {
+  type CommittedSchema,
+  changedCatalogs,
   insertVerification,
   LockUnavailable,
   readLedgerMeta,
@@ -21,7 +23,6 @@ import {
   type TargetSession,
   takeTargetLock,
 } from '@exponetdb/postgres'
-import { loadParser } from '@exponetdb/postgres/parser'
 import { type Connector, findTarget, isObserved, type TargetRecord } from '@exponetdb/registry'
 import {
   type PlanContent,
@@ -42,7 +43,6 @@ import {
   runTransactional,
   type StepInput,
   type StepResult,
-  statementsOf,
 } from './executor.ts'
 import {
   type Fence,
@@ -54,11 +54,11 @@ import {
   writeProgress,
   writeVerificationMirror,
 } from './records.ts'
-import { lastAttemptOf, NOTHING_RAN } from './recovery.ts'
-import { readBack, resumeLog } from './resume.ts'
+import { NOTHING_RAN } from './recovery.ts'
+import { resumeLog, stoppedRunChanges } from './resume.ts'
 import { conditionOf } from './sqlstate.ts'
 import { appliedElsewhere, readRevision, type StoredRevision } from './store.ts'
-import { incompleteStarts, ledgerHashOf, readTargetState } from './target.ts'
+import { incompleteStarts, ledgerHashOf, readTargetState, schemaOfOthers } from './target.ts'
 import { type VerificationRun, verifyMigration } from './verification.ts'
 
 /**
@@ -424,6 +424,14 @@ export class MigrationApplyKind implements OperationKind {
           fingerprint: content.expectedState.schemaFingerprint,
         })
         .catch(() => undefined)
+      const readOthers = () =>
+        schemaOfOthers(this.#deps.connector, target, opened, ctx.operationId, project.scope)
+      let others: CommittedSchema
+      try {
+        others = await readOthers()
+      } catch (error) {
+        return { outcome: 'not_applied', errorCode: errorCodeOf(error) }
+      }
       // Bindings again, on this session, under the lock (planning-and-apply.md §4.2 step 5).
       const state = await session.readOnly(
         (tx) =>
@@ -466,12 +474,13 @@ export class MigrationApplyKind implements OperationKind {
       }
       if (changed.length === 0 && content.resume !== undefined) {
         changed.push(
-          ...(await this.#resumeChanges(
+          ...(await stoppedRunChanges(
+            this.#deps.store,
             ctx.operationId,
             session,
             content,
             content.resume,
-            project,
+            project.trustedExtensions,
           )),
         )
       }
@@ -493,7 +502,10 @@ export class MigrationApplyKind implements OperationKind {
           detail: { changedBindings: changed.map((b) => b.binding) },
         }
       }
-      return await this.#run(ctx, fence, content, target, project, session, state.ledgerStateHash)
+      return await this.#run(ctx, fence, content, target, project, session, {
+        before: others,
+        read: readOthers,
+      })
     } catch (error) {
       if (error instanceof LeaseLost) return 'unknown'
       throw error
@@ -527,51 +539,6 @@ export class MigrationApplyKind implements OperationKind {
         }
   }
 
-  /** The event log and the readback again, on the migrator session under the lock. */
-  async #resumeChanges(
-    operationId: string,
-    session: TargetSession,
-    content: PlanContent,
-    resume: ResumeBinding,
-    project: Awaited<ReturnType<typeof projectRegistry>>,
-  ): Promise<ChangedBinding[]> {
-    const item = content.migrations[0]
-    if (item === undefined) return [{ binding: 'content', actual: 'invalid' }]
-    const revision = await readRevision(
-      this.#deps.store,
-      content.projectId,
-      item.migrationId,
-      item.revision,
-    )
-    if (revision === undefined) return [{ binding: 'content', actual: 'invalid' }]
-    await loadParser(session.facts.major)
-    const reviewed = statementsOf(session, revision, project.trustedExtensions)
-    if (!reviewed.analysis.ok) return [{ binding: 'content', actual: 'invalid' }]
-    const statements = reviewed.analysis.statements
-    return session.readOnly(async (tx) => {
-      const events = await readMigrationEvents(tx, { migrationId: item.migrationId })
-      const log = resumeLog(events)
-      if (log === null || log.digest !== resume.eventLogDigest) {
-        return [{ binding: 'event_log', actual: 'changed' }]
-      }
-      // Another resume may have run since and left no event: what this plan read back is void.
-      const last =
-        (await lastAttemptOf(this.#deps.store, content.target, item.migrationId, operationId)) ??
-        log.originalOperationId
-      if (last !== resume.originalOperationId) {
-        return [{ binding: 'event_log', actual: 'resumed_since' }]
-      }
-      const back = await readBack(tx, statements, log, last, item.searchPath)
-      if (
-        back.state !== resume.readback ||
-        (resume.cleanup !== null && back.index?.oid !== resume.cleanup.indexOid)
-      ) {
-        return [{ binding: 'readback', actual: back.state }]
-      }
-      return []
-    })
-  }
-
   async #run(
     ctx: ExecutionContext,
     fence: Fence,
@@ -579,7 +546,7 @@ export class MigrationApplyKind implements OperationKind {
     target: TargetRecord,
     project: Awaited<ReturnType<typeof projectRegistry>>,
     session: TargetSession,
-    _ledgerHash: string,
+    others: NonNullable<StepInput['others']>,
   ): Promise<ExecutionOutcome> {
     let applied = 0
     const resume = content.resume
@@ -588,6 +555,7 @@ export class MigrationApplyKind implements OperationKind {
         ? content.expectedState.schemaFingerprint
         : resume.fingerprintBeforeMigration
     let firstError: { code: string; detail: JsonObject } | null = null
+    let committed: CommittedSchema | undefined
     for (const [position, item] of content.migrations.entries()) {
       if (
         ctx.signal.aborted ||
@@ -641,6 +609,33 @@ export class MigrationApplyKind implements OperationKind {
         firstError = { code: 'PLAN_STALE', detail: { changedBindings: ['content'] } }
         break
       }
+      let before = others.before
+      if (position > 0 && item.transactional) {
+        // What somebody changed since the one before it is not this one's.
+        let errorCode: string | undefined
+        try {
+          before = await others.read()
+          if (committed === undefined || changedCatalogs(committed, before).length > 0) {
+            errorCode = 'PLAN_STALE'
+          }
+        } catch (error) {
+          errorCode = errorCodeOf(error)
+        }
+        if (errorCode !== undefined) {
+          const code = errorCode
+          await fenced(fence, 'migrations.kind.progress', (tx) =>
+            writeProgress(tx, ctx.operationId, {
+              ...initial(position, item),
+              errorCode: code,
+            }),
+          )
+          firstError = {
+            code,
+            detail: code === 'PLAN_STALE' ? { changedBindings: ['fingerprint'] } : {},
+          }
+          break
+        }
+      }
       const input: StepInput = {
         session,
         content,
@@ -656,6 +651,11 @@ export class MigrationApplyKind implements OperationKind {
         trustedExtensions: project.trustedExtensions,
         fingerprintBefore: fingerprint,
         stillHolds: () => leaseHeld(this.#deps.store, ctx.operationId, ctx.leaseOwner),
+        others: {
+          before,
+          read: others.read,
+          followed: position + 1 < content.migrations.length,
+        },
       }
       if (resume !== undefined) {
         // From here on the resume may have done something to the target ({@link NOTHING_RAN}).
@@ -674,7 +674,7 @@ export class MigrationApplyKind implements OperationKind {
                   resume: {
                     of: resume.originalOperationId,
                     doneByReadback: resume.readback === 'present' ? resume.nextStatement : null,
-                    cleanup: resume.cleanup === null ? null : { indexOid: resume.cleanup.indexOid },
+                    cleanup: resume.cleanup,
                   },
                 },
           )
@@ -725,12 +725,28 @@ export class MigrationApplyKind implements OperationKind {
             migrationId: item.migrationId,
             ...(step.statementIndex === null ? {} : { statementIndex: step.statementIndex }),
             ...(step.sqlstate === null ? {} : { sqlstate: step.sqlstate }),
+            ...(step.errorCode === 'PLAN_STALE' ? { changedBindings: ['fingerprint'] } : {}),
           },
         }
         break
       }
       applied += 1
       fingerprint = step.fingerprintAfter
+      const { snapshot, committed: seen } = step as Extract<StepResult, { result: 'applied' }>
+      committed = seen
+      if (snapshot !== undefined) {
+        // As its own transaction saw it: when somebody changes the schema right after, no later
+        // read shows it any more.
+        await this.#deps.expected
+          ?.observe?.({
+            targetId: target.targetId,
+            generation: content.target.generation,
+            operationId: ctx.operationId,
+            fingerprint: snapshot.fingerprint,
+            snapshot,
+          })
+          .catch(() => undefined)
+      }
       // Mirror the ledger as it now is (read back on the migrator session).
       const rows = await session.readOnly((tx) => readLedgerRows(tx))
       const baseline = (await session.readOnly((tx) => readLedgerMeta(tx)))?.baselineId ?? null
@@ -1211,6 +1227,7 @@ export function stateChanges(
   content: PlanContent,
   state: {
     readonly ledgerStateHash: string
+    readonly givenUpSeq: string | null
     readonly fingerprint: string
     readonly serverVersionNum: number
     readonly extensions: Readonly<Record<string, string>>
@@ -1224,6 +1241,9 @@ export function stateChanges(
       expected: content.expectedState.ledgerStateHash,
       actual: state.ledgerStateHash,
     })
+  }
+  if (state.givenUpSeq !== (content.expectedState.givenUpSeq ?? null)) {
+    changed.push({ binding: 'event_log', actual: 'given_up' })
   }
   if (state.fingerprint !== content.expectedState.schemaFingerprint) {
     changed.push({
