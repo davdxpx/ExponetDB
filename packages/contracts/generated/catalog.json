@@ -7936,6 +7936,37 @@
       "wave": "M-BG"
     },
     {
+      "basis": "operations-engine.md §8 (OD-75 (b)): another owner ends the wait of a critical grant, both of them active owners since 24 hours before the activation; never its holder",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "breakglass.release",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "breakglass.activate"
+      },
+      "reauthWithinSeconds": 300,
+      "reauthentication": true,
+      "scope": {
+        "kind": "fixed",
+        "scope": "breakglass.activate"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "Release another owner's break-glass grant before its objection window ends",
+      "verification": "none",
+      "wave": "M-BG"
+    },
+    {
       "basis": "break-glass.md §8.9: plans, uses with operations and outcomes, deliveries, revocation, review",
       "class": {
         "class": "read",
@@ -10320,7 +10351,7 @@
       },
       "group": "plans_and_operations",
       "message": "No break-glass grant can be activated or used for this request.",
-      "remediation": "An activation needs a configured notification channel; a plan needs your own active grant on this target.",
+      "remediation": "An activation needs a configured notification channel; a plan needs your own active grant on this target, past its objection window.",
       "retryable": false,
       "status": 409,
       "title": "Break-glass unavailable",
@@ -10513,6 +10544,17 @@
       "status": 409,
       "title": "Independent review required",
       "type": "https://db.exponet.cloud/errors/break-glass-review-not-independent"
+    },
+    {
+      "code": "BREAK_GLASS_RELEASE_NOT_INDEPENDENT",
+      "details": null,
+      "group": "plans_and_operations",
+      "message": "A waiting grant is released only by another owner, and only if they and the person who asked have both been active owners, without a change, since 24 hours before it was activated.",
+      "remediation": "Wait until the objection window ends, or ask another owner who has been one for longer.",
+      "retryable": false,
+      "status": 409,
+      "title": "Release by another owner required",
+      "type": "https://db.exponet.cloud/errors/break-glass-release-not-independent"
     },
     {
       "code": "BREAK_GLASS_RULE_NOT_APPLICABLE",

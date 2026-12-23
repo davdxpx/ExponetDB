@@ -52,6 +52,8 @@ export interface NotificationSubject {
   readonly tier: string | null
   readonly rules: readonly string[]
   readonly expiresAt: string | null
+  /** When the grant can first be used, while its objection window runs; null without a window. */
+  readonly opensAt?: string | null
   readonly activatedBy: { readonly identityId: string; readonly label?: string | null } | null
   readonly riskTier: string | null
   readonly notificationMode: string | null
@@ -183,6 +185,7 @@ function subjectOf(value: unknown): NotificationSubject {
     tier: text('tier'),
     rules: Array.isArray(o['rules']) ? o['rules'].filter((r) => typeof r === 'string') : [],
     expiresAt: text('expiresAt'),
+    opensAt: text('opensAt'),
     activatedBy:
       isJsonObject(by as never) && typeof (by as JsonObject)['identityId'] === 'string'
         ? {

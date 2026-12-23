@@ -32,6 +32,7 @@ import {
   highestRisk,
   incidentProblem,
   MAX_TARGETS,
+  objectionMinutes,
   REASON_MAX,
   REASON_MIN,
   type RefusalView,
@@ -40,6 +41,7 @@ import {
   riskLabel,
   ruleProtects,
   usesProblem,
+  waitsUntil,
 } from './model.ts'
 import { RefusalList } from './refusals.tsx'
 
@@ -197,6 +199,7 @@ function ActivationForm({
   const [reason, setReason] = useState('')
   const risk = highestRisk(rules.filter((r) => chosen.has(r.id)).map((r) => r.riskTier))
   const caps = capsFor(av, risk, degraded)
+  const wait = objectionMinutes(av, risk)
   const [durationChoice, setDuration] = useState<string | undefined>()
   // A duration chosen under higher caps falls back to the default when the rules change.
   const duration =
@@ -227,6 +230,13 @@ function ActivationForm({
                   status.usesLeft === null
                     ? t('breakGlass.panel.usesUnlimited')
                     : t('breakGlass.panel.usesLeft', { n: status.usesLeft }),
+              })}
+            </p>
+          ) : status.kind === 'waiting' ? (
+            <p className="m-0 text-sm" data-waiting="">
+              {t('breakGlass.panel.waiting', {
+                grant: status.grantId,
+                opens: formatUtc(status.opensAt) ?? status.opensAt,
               })}
             </p>
           ) : (
@@ -598,6 +608,15 @@ function ActivationForm({
           )
         })}
 
+        {wait === undefined ? null : (
+          <p
+            className="m-0 rounded-md border border-warning-500 bg-warning/10 p-3 text-sm"
+            data-objection-window=""
+          >
+            {t('breakGlass.activate.wait', { n: wait })}
+          </p>
+        )}
+
         <p className="m-0 text-xs text-foreground-light" data-risk-tier={risk ?? undefined}>
           {riskLabel(risk) === undefined ? null : `${riskLabel(risk)}. `}
           {t('breakGlass.activate.proof')}
@@ -649,28 +668,44 @@ function Activated({
   const [failure, setFailure] = useState<string | undefined>()
   const first = activation.grants[0]
   const until = first === undefined ? '' : (formatUtc(first.expiresAt) ?? first.expiresAt)
+  // One activation has one objection window, so its grants wait together.
+  const opensAt = first === undefined ? undefined : waitsUntil(first)
   const targetPaths = activation.grants
     .map((grant) => paths.get(grant.targetId) ?? grant.targetId)
     .join(', ')
   return (
     <div data-activated={activation.activationId}>
       <DialogHeader>
-        <DialogTitle>{t('breakGlass.activate.done.title')}</DialogTitle>
+        <DialogTitle>
+          {opensAt === undefined
+            ? t('breakGlass.activate.done.title')
+            : t('breakGlass.activate.done.titleWaiting')}
+        </DialogTitle>
         <DialogDescription>
-          {t('breakGlass.activate.done.body', {
-            targets: targetPaths,
-            until,
-            uses:
-              first?.maxUses === null || first === undefined
-                ? ''
-                : t('breakGlass.activate.done.uses', { n: first.maxUses }),
-            inProduct: activation.notifications.inProduct,
-            queued: activation.notifications.deliveriesQueued,
-          })}
+          {t(
+            opensAt === undefined
+              ? 'breakGlass.activate.done.body'
+              : 'breakGlass.activate.done.bodyWaiting',
+            {
+              opens: opensAt === undefined ? '' : (formatUtc(opensAt) ?? opensAt),
+              targets: targetPaths,
+              until,
+              uses:
+                first?.maxUses === null || first === undefined
+                  ? ''
+                  : t('breakGlass.activate.done.uses', { n: first.maxUses }),
+              inProduct: activation.notifications.inProduct,
+              queued: activation.notifications.deliveriesQueued,
+            },
+          )}
         </DialogDescription>
       </DialogHeader>
       <DialogSection className="flex flex-col gap-2">
-        <p className="m-0 text-sm">{t('breakGlass.activate.done.next')}</p>
+        <p className="m-0 text-sm">
+          {opensAt === undefined
+            ? t('breakGlass.activate.done.next')
+            : t('breakGlass.activate.done.nextWaiting')}
+        </p>
         <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
           {activation.grants.map((grant) => (
             <li key={grant.grantId} className="flex flex-wrap gap-x-2">
@@ -695,7 +730,7 @@ function Activated({
             {t('breakGlass.activate.close')}
           </Button>
         )}
-        {plan && first !== undefined && onReplan !== undefined ? (
+        {plan && first !== undefined && opensAt === undefined && onReplan !== undefined ? (
           <Button
             type="button"
             variant="primary"

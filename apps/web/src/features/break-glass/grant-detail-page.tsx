@@ -1,5 +1,5 @@
 import { Check, CircleHelp, X } from '@exponetdb/icons'
-import { Badge, Button, Textarea } from '@exponetdb/ui'
+import { Button, Textarea } from '@exponetdb/ui'
 import {
   ConfirmDialog,
   KeyValueList,
@@ -28,22 +28,17 @@ import { Field } from '../access/fields.tsx'
 import { actionFailed, StatusLines, useStatusLine } from '../access/status.tsx'
 import { operationPath } from '../changes/model.ts'
 import { planPath } from '../plans/plan-model.ts'
-import {
-  grantStateLabel,
-  noteProblem,
-  noteProblemText,
-  REVIEW_NOTE_MAX,
-} from '../settings/break-glass-model.ts'
-import { grantFacts } from './grants-page.tsx'
+import { noteProblem, noteProblemText, REVIEW_NOTE_MAX } from '../settings/break-glass-model.ts'
+import { GrantActions, GrantStateBadge, grantFacts } from './grants-page.tsx'
 import { breakGlassKeys, type GrantDetail, grantQuery } from './keys.ts'
 import { type CheckItem, GRANT_ID_PATTERN, independenceOf, reviewChecklist } from './model.ts'
 import { Person } from './person.tsx'
-import { RevokeGrantButton } from './revoke.tsx'
 
 /**
  * `/settings/break-glass/<bgl_…>` (break-glass.md §8.9 (3), (4); owners and
  * admins, `breakglass.read`): the grant's facts with its reason as untrusted
- * text, Revoke while it is active, the timeline (activation, plans made
+ * text, Revoke while it is active (while another person's grant waits for its
+ * objection window: Object or Release), the timeline (activation, plans made
  * under it, uses with their operations and outcomes, notifications,
  * deliveries, acknowledgements, revocation, expiry, review), and the
  * post-incident review: a checklist built from the record, the independence
@@ -107,15 +102,8 @@ function Detail({ detail }: { readonly detail: GrantDetail }): ReactNode {
             <TierChip tier={grant.target.tier} />
           </h2>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge
-              variant={grant.state === 'active' ? 'warning' : 'default'}
-              data-state={grant.state}
-            >
-              {grantStateLabel(grant.state)}
-            </Badge>
-            {grant.state === 'active' ? (
-              <RevokeGrantButton grantId={grant.grantId} target={grant.target.path} own={false} />
-            ) : null}
+            <GrantStateBadge grant={grant} />
+            <GrantActions grant={grant} own={false} />
           </div>
         </div>
         <KeyValueList items={grantFacts(grant, me.identity.id)} />

@@ -919,6 +919,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M96G9ST4PVC4CPVXT2PFJSH8',
         // Maturation round 2, UXT-5 N2 (2026-12-06): a rejection keeps its reason.
         '01M969TV2ZSQF76DTK1NA6PF2X',
+        // OD-75 (b) (2026-12-22): the objection window of critical break-glass activations.
+        '01MAG1MH4YZRPFBG41K7NNEBRP',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

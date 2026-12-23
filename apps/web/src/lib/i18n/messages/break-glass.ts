@@ -39,6 +39,8 @@ export const breakGlassMessages = {
   'breakGlass.panel.activate': 'Activate break-glass…',
   'breakGlass.panel.usable':
     'Your grant {grant} on this target is active until {until} and names these rules ({uses}).',
+  'breakGlass.panel.waiting':
+    'Your grant {grant} names these rules and waits until {opens}: until then another owner can object to it, or release it earlier. Come back then to re-plan under it.',
   'breakGlass.panel.usesLeft': '{n, plural, one {# use left} other {# uses left}}',
   'breakGlass.panel.usesUnlimited': 'No use limit',
   'breakGlass.panel.replan': 'Re-plan under my grant',
@@ -102,6 +104,8 @@ export const breakGlassMessages = {
   'breakGlass.activate.confirm.hint':
     'Break-glass on production overrides the rules that protect it. Type the target path exactly.',
   'breakGlass.activate.confirm.mismatch': 'Type the target path exactly as shown.',
+  'breakGlass.activate.wait':
+    'A critical rule is chosen and there is another owner, or was one in the last 24 hours, so the grant can be used only after {n, plural, one {# minute} other {# minutes}}. Until then another owner can object, which ends it, or, as an owner of long standing, release it. You cannot release it yourself. The duration counts from the end of the wait.',
   'breakGlass.activate.proof':
     'Next, confirm with your passkey or authenticator code. Nothing is activated before that.',
   'breakGlass.activate.submit': 'Activate break-glass',
@@ -116,6 +120,11 @@ export const breakGlassMessages = {
   'breakGlass.activate.done.uses': '{n, plural, one {# use} other {# uses}}.',
   'breakGlass.activate.done.next':
     'Re-plan the change under the grant, review the new plan and apply it. Revoke the grant as soon as the emergency is over.',
+  'breakGlass.activate.done.titleWaiting': 'Break-glass is waiting',
+  'breakGlass.activate.done.bodyWaiting':
+    'Usable on {targets} from {opens} until {until}. {uses} The owners were told: {inProduct} in the product, {queued} external deliveries queued.',
+  'breakGlass.activate.done.nextWaiting':
+    'Until then another owner can object, which ends the grant, or release it earlier. After that, re-plan the change under the grant, review the new plan and apply it.',
   'breakGlass.activate.done.replan': 'Re-plan under this grant',
   'breakGlass.activate.done.view': 'View the grant',
 
