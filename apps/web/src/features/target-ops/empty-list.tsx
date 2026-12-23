@@ -6,7 +6,7 @@ import { t } from '../../lib/i18n/i18n.ts'
 
 /**
  * A list that was read and holds nothing. The title says what there is none of; the line below it
- * says that the read succeeded, so it is never mistaken for a read that failed. The mark is
+ * says that a read succeeded (an older one under the banner of an old value), so it is never mistaken for a read that failed. The mark is
  * neutral: an empty list is a fact, not a good state. With `onReset` the filters left nothing,
  * and the way back stands below.
  */

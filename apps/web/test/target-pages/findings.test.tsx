@@ -136,7 +136,7 @@ describe('the findings page', () => {
     cleanup()
     mountOps(PAGE, world([]))
     expect(await screen.findByText('No open finding')).toBeInTheDocument()
-    expect(screen.getByText('The read succeeded and found none.')).toBeInTheDocument()
+    expect(screen.getByText('The last successful read found none.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reset filters' })).toBeNull()
     cleanup()
     mountOps(`${PAGE}?severity=info`, world([]))
@@ -144,6 +144,7 @@ describe('the findings page', () => {
     // The way back: without the filter the list says there is none at all.
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
     expect(await screen.findByText('No open finding')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Severity' })).toHaveFocus()
   })
 
   it('links a drift finding to the drift page and offers accept drift only for open drift', async () => {

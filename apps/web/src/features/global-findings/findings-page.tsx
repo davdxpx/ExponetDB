@@ -21,7 +21,7 @@ import {
   useNavigate,
 } from '@exponetdb/ui-patterns'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { type ChangeEvent, type ReactNode, useId } from 'react'
+import { type ChangeEvent, type ReactNode, useId, useRef } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { targetHref } from '../../shell/navigation.ts'
@@ -80,6 +80,12 @@ export function GlobalFindingsPage({
   const query = useInfiniteQuery(globalFindingsQuery(client, filters))
   const go = (next: GlobalFindingsSearch): void =>
     navigate(`/findings${searchString(next)}`, { replace: true })
+  const form = useRef<HTMLFormElement>(null)
+  const reset = (): void => {
+    go({})
+    // The button goes away with the empty list: the focus moves to the first filter, not the page.
+    form.current?.querySelector('select')?.focus()
+  }
   const unfiltered =
     filters.state === 'open' &&
     filters.severity === undefined &&
@@ -97,6 +103,7 @@ export function GlobalFindingsPage({
       </PageHeader>
       <PageContainer size="large" className="flex flex-col gap-4 py-6">
         <form
+          ref={form}
           className="flex flex-wrap items-end gap-4"
           aria-label={t('globalFindings.filters.label')}
           onSubmit={(event) => event.preventDefault()}
@@ -139,8 +146,9 @@ export function GlobalFindingsPage({
             content: (
               <EmptyList
                 name="findings"
+                headingLevel={2}
                 title={t(unfiltered ? 'globalFindings.empty' : 'globalFindings.emptyFiltered')}
-                {...(unfiltered ? {} : { onReset: () => go({}) })}
+                {...(unfiltered ? {} : { onReset: reset })}
               />
             ),
           }}

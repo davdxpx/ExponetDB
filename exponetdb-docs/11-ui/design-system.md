@@ -251,14 +251,16 @@ component with a demo page and states.
   UTC)"); a time that lies ahead (an expiry, a deadline, an end) as how long
   until it (`DeadlineTime`, `formatUntil`: "in 29 min (2026-12-06 20:45 UTC)"),
   never "dated in the future", which stays only for an observation stamped
-  ahead of the clock. An age with its UTC time never breaks into two lines.
+  ahead of the clock. A line breaks between the
+  age and the UTC time, never inside one of them.
 - **Empty lists** **[OBSERVED]** (`features/target-ops/empty-list.tsx`): a list
   that was read and holds nothing says what there is none of, and below it that
-  the read succeeded; its mark is neutral, because an empty list is a fact, not
+  the last successful read found none; its mark is neutral, because an empty list is a fact, not
   a good state. When filters left nothing it offers to reset them. A failed read
   never reaches it.
-- **Distance** **[OBSERVED]**: two parts of a page stand 48 px apart. A page whose
-  container has a gap of its own takes that gap off the section's space.
+- **Distance** **[OBSERVED]**: two titled parts of a page (`PageSection`) stand 48 px
+  apart. A page whose container has a gap of its own takes that gap off the
+  section's space.
 - **Verification failures** **[DECIDED, UXT-1 round 2 N-01]**: the operation
   page counts each verification layer on its own line (schema expectations,
   the checks of `verify.sql`, engine checks), so a failed `verify.sql` check

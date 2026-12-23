@@ -1,4 +1,3 @@
-import { cn } from '@exponetdb/ui'
 import type { ReactNode } from 'react'
 
 import { formatAge, formatUntil, formatUtc, type NowInput, toIso } from './format.ts'
@@ -14,6 +13,23 @@ export interface ObservedTimeProps {
   /** The time ages are measured against; without it the shared clock is used. */
   now?: NowInput
   className?: string
+}
+
+/** The words and the UTC time in brackets: a line may break between the two, never inside one. */
+function WithDate({
+  text,
+  utc,
+}: {
+  readonly text: string
+  readonly utc: string | undefined
+}): ReactNode {
+  if (utc === undefined) return text
+  return (
+    <>
+      <span className="whitespace-nowrap">{text}</span>{' '}
+      <span className="whitespace-nowrap">({utc})</span>
+    </>
+  )
 }
 
 /**
@@ -36,8 +52,8 @@ export function ObservedTime({
     return <span className={className}>time unknown</span>
   }
   return (
-    <time dateTime={iso} className={cn(withDate && 'whitespace-nowrap', className)}>
-      {withDate && utc !== undefined ? `${age} (${utc})` : age}
+    <time dateTime={iso} className={className}>
+      <WithDate text={age} utc={withDate ? utc : undefined} />
     </time>
   )
 }
@@ -71,8 +87,8 @@ export function DeadlineTime({
     return <span className={className}>time unknown</span>
   }
   return (
-    <time dateTime={iso} className={cn(withDate && 'whitespace-nowrap', className)}>
-      {withDate && utc !== undefined ? `${until} (${utc})` : until}
+    <time dateTime={iso} className={className}>
+      <WithDate text={until} utc={withDate ? utc : undefined} />
     </time>
   )
 }

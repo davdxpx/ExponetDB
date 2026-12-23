@@ -91,7 +91,10 @@ export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNo
               (UXT-3 round 2 F-15). */}
           {canRead ? <FilterForm key={auditHref(search)} search={search} /> : null}
         </div>
-        <section aria-label={t('audit.events.title')} className="flex flex-col gap-4 pt-8 pb-8">
+        <section
+          aria-label={t('audit.events.title')}
+          className="flex flex-col gap-4 pt-8 last:pb-8"
+        >
           <ListView
             readable={readable}
             error={events.error}

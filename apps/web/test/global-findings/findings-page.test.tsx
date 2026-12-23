@@ -226,7 +226,7 @@ describe('the findings list is a truthful read', () => {
     expect(await screen.findByText(/Could not read findings/)).toBeInTheDocument()
     expect(document.body.textContent).toContain('INTERNAL_ERROR')
     expect(screen.queryByRole('table')).toBeNull()
-    expect(document.body.textContent).not.toContain('no open finding')
+    expect(document.body.textContent).not.toContain('No open finding')
     world.failures.clear()
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     await table()
