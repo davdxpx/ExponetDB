@@ -35,6 +35,8 @@ const (
 	sysusers   = "/usr/bin/systemd-sysusers"
 	tmpfiles   = "/usr/bin/systemd-tmpfiles"
 	lsclusters = "/usr/bin/pg_lsclusters"
+	getent     = "/usr/bin/getent"
+	head       = "/usr/bin/head"
 	agentPath  = "/usr/bin/exponetdb-node"
 )
 

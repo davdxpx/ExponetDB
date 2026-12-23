@@ -63,28 +63,36 @@ reached ExponetDB. It needs a release that brings the command (after 0.9.0).
 | `--check` | only show what would change; works without a token |
 | `--cluster 17/main` | look after this cluster only; repeat it for more. Without it: every running one |
 | `--token-file <file>`, `--yes` | for a run without a terminal; `-` reads the token from standard input. The token never goes onto the command line |
+| `--from <directory>`, `--manifest <file>`, `--signature <file>` | where the unpacked release, its manifest and its signature lie, when not as in step 2 |
 
-What it does to PostgreSQL, without a restart: one rule at the top of
+What it does to PostgreSQL, without a restart: two rules at the top of
 `pg_hba.conf`, one line at the top of `pg_ident.conf`, the role
-`exponetdb_node`, and a reload. Both files are copied to
+`exponetdb_node`, and a reload. The first rule lets the role in locally, for the
+agent's user only; the second turns it away over the network, whatever the
+rules below say. Both files are copied to
 `/var/lib/exponetdb-node-setup/` first, PostgreSQL checks them
 (`pg_hba_file_rules`, `pg_ident_file_mappings`) before they are used, and they
 go back as they were when it finds an error. A reload also puts changes into
 effect that were already waiting in the files.
 
-**When it breaks off,** run the same command again: it goes on where it was.
-The record `/var/lib/exponetdb-node-setup/record.json` (root only) holds what
-the server lacked before; nothing secret is in it. If the enrollment itself
+**When it breaks off,** run the same command again: it goes on where it was,
+with the clusters it had begun with. A `config.json` you edited in between stays
+as it is.
+The record `/var/lib/exponetdb-node-setup/record.json` (root only) names what
+it added; nothing secret is in it. If the enrollment itself
 broke off, the token may count as used: the command then says how to look and
 how to get a new one.
 
 **It refuses,** and changes nothing, on a server that has an agent or parts of
 one which it did not install (§2.2 for those), when the clock is not
 synchronized, when the server does not reach the gateway, and when a cluster
-does not fit: older than PostgreSQL 16, files outside `/etc/postgresql`, an
-error already in one of the two files, a rule that lets `exponetdb_node` in over
+does not fit: files outside `/etc/postgresql`, a link in the place of an access
+file, an error already in one of the two files, a rule that lets `exponetdb_node` in over
 the network, the map name `exponetdb` in use for others, or a standby that does
-not have the role from its primary yet.
+not have the role from its primary yet. It also refuses a damaged package, and a
+user `exponetdb-node` that exists already and has a login shell. A cluster older
+than PostgreSQL 16, or with a name the agent does not support, is left out and
+named; it is refused only when you ask for it with `--cluster`.
 
 It does not bind backup repositories
 ([`packaging/README.md`](../../agent/node/packaging/README.md)), and a cluster

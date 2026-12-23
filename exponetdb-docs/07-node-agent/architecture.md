@@ -520,8 +520,8 @@ materials, checksums and an attestation of their origin
 helper's program, `setup` (`agent/node/internal/hostsetup`;
 [node-runbook.md §2.1](../12-operations/node-runbook.md#21-a-new-server-in-one-go)).
 A person runs it as root; no job, socket or unit reaches it, so ExponetDB still
-never installs its own agent remotely. It writes down what the host lacked
-before it changes anything (`/var/lib/exponetdb-node-setup/record.json`, root
+never installs its own agent remotely. It writes down each thing it adds
+right before it adds it (`/var/lib/exponetdb-node-setup/record.json`, root
 only, read strictly). Neither the agent nor an update reads or writes this
 record, so it is no format of ADR-0042 §6. The root helper gets the job keys
 only when they are the ones the person's token named, as with `trust

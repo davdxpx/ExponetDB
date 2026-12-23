@@ -21,11 +21,15 @@ const minMajor = 16
 const maxFile = 4 << 20
 
 // The lines a setup puts at the top of the two access files. The first line
-// tells a reader, and a later removal, where the second one comes from.
+// tells a reader, and a later removal, where the others come from. The role is
+// a superuser without a password: a rule further down that lets everybody in
+// over the network must never reach it, so the setup's own rule turns it away.
 const (
-	lineNote  = "# ExponetDB node agent: this and the next line were added by exponetdb-node-helper setup\n"
-	hbaLine   = "local all " + databaseRole + " peer map=" + identMap + "\n"
-	identLine = identMap + " " + agentUser + " " + databaseRole + "\n"
+	hbaLines = "# ExponetDB node agent: this and the next two lines were added by exponetdb-node-helper setup\n" +
+		"local all,replication " + databaseRole + " peer map=" + identMap + "\n" +
+		"host all,replication " + databaseRole + " all reject\n"
+	identLines = "# ExponetDB node agent: this and the next line were added by exponetdb-node-helper setup\n" +
+		identMap + " " + agentUser + " " + databaseRole + "\n"
 )
 
 // Cluster is a local PostgreSQL cluster of the Debian layout.
@@ -35,6 +39,10 @@ type Cluster struct {
 	Port      int
 	Online    bool
 	Owner     string
+	Data      string
+	// Unfit says why the agent cannot look after it, as far as its name and
+	// version tell; empty when they are fine.
+	Unfit string
 	// facts is what the running server says.
 	facts facts
 }
@@ -57,11 +65,11 @@ type facts struct {
 	// HbaErrors and IdentErrors name lines of the files PostgreSQL refuses.
 	HbaErrors   []string `json:"hbaErrors"`
 	IdentErrors []string `json:"identErrors"`
-	// HbaFirst: the agent's rule is the first one. IdentMapped: its user is
+	// HbaFirst: the agent's two rules are the first ones. IdentMapped: its user is
 	// mapped. Both are read from the files as they are on the disk.
 	HbaFirst    bool `json:"hbaFirst"`
 	IdentMapped bool `json:"identMapped"`
-	// HostRules counts rules that name the agent's role for the network;
+	// HostRules counts rules that let the agent's role in over the network;
 	// OtherMappings are other users in the agent's map.
 	HostRules     int `json:"hostRules"`
 	OtherMappings int `json:"otherMappings"`
@@ -83,13 +91,14 @@ const factsQuery = `SELECT pg_catalog.json_build_object(
                 FROM pg_catalog.pg_hba_file_rules WHERE error IS NOT NULL),
   'identErrors', (SELECT coalesce(pg_catalog.json_agg(file_name || ':' || line_number || ': ' || error), '[]')
                   FROM pg_catalog.pg_ident_file_mappings WHERE error IS NOT NULL),
-  'hbaFirst', coalesce((SELECT type = 'local' AND database = '{all}' AND user_name = '{exponetdb_node}'
-                 AND auth_method = 'peer' AND options = '{map=exponetdb}'
-               FROM pg_catalog.pg_hba_file_rules WHERE error IS NULL ORDER BY rule_number LIMIT 1), false),
+  'hbaFirst', (SELECT count(*) = 2 FROM pg_catalog.pg_hba_file_rules
+               WHERE database = '{all,replication}' AND user_name = '{exponetdb_node}'
+                 AND (rule_number = 1 AND type = 'local' AND auth_method = 'peer' AND options = '{map=exponetdb}'
+                   OR rule_number = 2 AND type = 'host' AND address = 'all' AND auth_method = 'reject')),
   'identMapped', EXISTS (SELECT FROM pg_catalog.pg_ident_file_mappings
                  WHERE map_name = 'exponetdb' AND sys_name = 'exponetdb-node' AND pg_username = 'exponetdb_node'),
   'hostRules', (SELECT count(*) FROM pg_catalog.pg_hba_file_rules
-                WHERE type LIKE 'host%' AND 'exponetdb_node' = ANY (user_name)),
+                WHERE type LIKE 'host%' AND auth_method <> 'reject' AND 'exponetdb_node' = ANY (user_name)),
   'otherMappings', (SELECT count(*) FROM pg_catalog.pg_ident_file_mappings
                     WHERE map_name = 'exponetdb' AND (sys_name <> 'exponetdb-node' OR pg_username <> 'exponetdb_node'))
 )`
@@ -116,22 +125,29 @@ func (h *Host) clusters(ctx context.Context) ([]Cluster, error) {
 		if len(f) < 6 {
 			return nil, fmt.Errorf("pg_lsclusters printed a line that cannot be read: %s", printable(line))
 		}
-		major, err1 := strconv.Atoi(f[0])
-		port, err2 := strconv.Atoi(f[2])
-		if err1 != nil || err2 != nil || !clusterNameRE.MatchString(f[1]) {
-			return nil, fmt.Errorf("the cluster %s/%s has a name or port the agent does not support", printable(f[0]), printable(f[1]))
+		c := Cluster{LocalName: printable(f[0] + "/" + f[1]), Owner: f[4], Data: f[5],
+			Online: f[3] == "online" || strings.HasPrefix(f[3], "online,")}
+		var err1, err2 error
+		// Before version 10 the major version had two parts.
+		major, _, _ := strings.Cut(f[0], ".")
+		c.Major, err1 = strconv.Atoi(major)
+		c.Port, err2 = strconv.Atoi(f[2])
+		switch {
+		case err1 != nil || err2 != nil || !clusterNameRE.MatchString(f[1]):
+			c.Unfit = "the agent does not support its name or port"
+		case c.Major < minMajor:
+			c.Unfit = fmt.Sprintf("version %s is too old, ExponetDB needs %d or later", f[0], minMajor)
 		}
-		list = append(list, Cluster{LocalName: f[0] + "/" + f[1], Major: major, Port: port, Owner: f[4],
-			Online: f[3] == "online" || strings.HasPrefix(f[3], "online,")})
+		list = append(list, c)
 	}
 	return list, nil
 }
 
 // psql runs one statement as an operating system user over the local socket.
 func (h *Host) psql(ctx context.Context, c *Cluster, as User, role, sql string) (string, error) {
-	sockets := "/var/run/postgresql"
-	if c.facts.Sockets != "" {
-		sockets = c.socketDirectory()
+	sockets := c.socketDirectory()
+	if sockets == "" {
+		sockets = h.runningSocket(ctx, c, as)
 	}
 	out, err := h.Run(ctx, Command{
 		Path: fmt.Sprintf("/usr/lib/postgresql/%d/bin/psql", c.Major), User: &as,
@@ -139,6 +155,16 @@ func (h *Host) psql(ctx context.Context, c *Cluster, as User, role, sql string) 
 			"-U", role, "-d", "postgres", "-c", sql},
 	})
 	return strings.TrimSpace(out), err
+}
+
+// runningSocket finds the socket directory of a server that was not asked yet:
+// the fifth line of its postmaster.pid, read as its owner.
+func (h *Host) runningSocket(ctx context.Context, c *Cluster, owner User) string {
+	out, err := h.Run(ctx, Command{Path: head, User: &owner, Args: []string{"-n", "5", "--", c.Data + "/postmaster.pid"}})
+	if lines := strings.Split(out, "\n"); err == nil && len(lines) > 4 && path.IsAbs(strings.TrimSpace(lines[4])) {
+		return strings.TrimSpace(lines[4])
+	}
+	return "/var/run/postgresql"
 }
 
 func (c *Cluster) socketDirectory() string {
@@ -182,8 +208,6 @@ func (c *Cluster) fits(r *RecordCluster) error {
 		return fmt.Errorf("PostgreSQL %s: "+format, append([]any{c.LocalName}, args...)...)
 	}
 	switch {
-	case c.Major < minMajor:
-		return refuse("version %d is too old, ExponetDB needs %d or later", c.Major, minMajor)
 	case !below(f.Hba, postgresConfig) || !below(f.Ident, postgresConfig) || !below(f.Config, postgresConfig):
 		return refuse("its configuration files are not below %s, and the agent may write nowhere else", postgresConfig)
 	case !path.IsAbs(c.socketDirectory()):
@@ -234,11 +258,11 @@ func (h *Host) readFile(file string) ([]byte, fsafe.Stat, error) {
 	return dir.ReadFile(path.Base(file), maxFile)
 }
 
-// addLine puts the agent's line at the top of an access file: the first
+// addLines puts the agent's lines at the top of an access file: the first
 // matching rule decides, and a file that only grows at its start can be
 // brought back byte for byte. The content before is kept next to the record.
 // undo puts it back, unless somebody else changed the file since.
-func (h *Host) addLine(file, line, copyName string) (undo func() error, err error) {
+func (h *Host) addLines(file, lines, copyName string) (undo func() error, err error) {
 	dir, err := fsafe.OpenDir(h.path(path.Dir(file)))
 	if err != nil {
 		return nil, err
@@ -261,9 +285,9 @@ func (h *Host) addLine(file, line, copyName string) (undo func() error, err erro
 	if err := dir.RemoveTemporaries(name); err != nil {
 		return nil, err
 	}
-	after := append([]byte(lineNote+line), before...)
-	if err := dir.Install(name, after, owner); err != nil {
-		return nil, err
+	after := append([]byte(lines), before...)
+	if err := dir.InstallOver(name, before, after, owner); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	return func() error {
 		dir, err := fsafe.OpenDir(h.path(path.Dir(file)))
@@ -271,14 +295,10 @@ func (h *Host) addLine(file, line, copyName string) (undo func() error, err erro
 			return err
 		}
 		defer dir.Close()
-		now, _, err := dir.ReadFile(name, maxFile)
-		if err != nil {
-			return err
+		if err := dir.InstallOver(name, after, before, owner); err != nil {
+			return fmt.Errorf("%s: %w; remove the lines at its top that this setup added yourself", file, err)
 		}
-		if string(now) != string(after) {
-			return fmt.Errorf("%s was changed by somebody else meanwhile; remove the line %q yourself", file, strings.TrimSpace(line))
-		}
-		return dir.Install(name, before, owner)
+		return nil
 	}, nil
 }
 
@@ -296,6 +316,14 @@ func (h *Host) letIn(ctx context.Context, c *Cluster, r *Record) error {
 		return err
 	}
 	prefix := strings.ReplaceAll(c.LocalName, "/", "-") + "-"
+	// mark notes in the record what is added next.
+	mark := func(added *bool) error {
+		if *added {
+			return nil
+		}
+		*added = true
+		return h.saveRecord(r)
+	}
 	var undo []func() error
 	back := func(cause error) error {
 		for _, u := range undo {
@@ -306,16 +334,22 @@ func (h *Host) letIn(ctx context.Context, c *Cluster, r *Record) error {
 		return cause
 	}
 	if !c.facts.IdentMapped {
+		if err := mark(&mine.IdentLine); err != nil {
+			return err
+		}
 		h.step("ident-" + c.LocalName)
-		u, err := h.addLine(c.facts.Ident, identLine, prefix+"pg_ident.conf")
+		u, err := h.addLines(c.facts.Ident, identLines, prefix+"pg_ident.conf")
 		if err != nil {
 			return err
 		}
 		undo = append(undo, u)
 	}
 	if !c.facts.HbaFirst {
+		if err := mark(&mine.HbaLine); err != nil {
+			return back(err)
+		}
 		h.step("hba-" + c.LocalName)
-		u, err := h.addLine(c.facts.Hba, hbaLine, prefix+"pg_hba.conf")
+		u, err := h.addLines(c.facts.Hba, hbaLines, prefix+"pg_hba.conf")
 		if err != nil {
 			return back(err)
 		}
@@ -332,6 +366,9 @@ func (h *Host) letIn(ctx context.Context, c *Cluster, r *Record) error {
 		return back(fmt.Errorf("PostgreSQL %s does not see the agent's lines at the top of its access files", c.LocalName))
 	}
 	if c.facts.Role == nil {
+		if err := mark(&mine.Role); err != nil {
+			return err
+		}
 		h.step("role-" + c.LocalName)
 		// One statement string is one transaction.
 		sql := "CREATE ROLE " + databaseRole + " SUPERUSER LOGIN; COMMENT ON ROLE " + databaseRole + " IS '" + roleComment(r.ID) + "'"

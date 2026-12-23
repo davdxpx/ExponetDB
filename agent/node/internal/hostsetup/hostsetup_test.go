@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/state"
 )
 
 const (
@@ -30,7 +35,7 @@ func testHost(t *testing.T) *Host {
 func testRecord() *Record {
 	id := strings.Repeat("0", 26)
 	return &Record{Schema: RecordSchema, ID: strings.Repeat("ab", 16), Version: "1.0.0", UID: -1,
-		Files:    map[string]string{configPath: digest(nil)},
+		Files:    map[string][]string{configPath: {digest(nil)}},
 		Clusters: []RecordCluster{{LocalName: "16/main", HbaFile: testHba, IdentFile: testIdent}},
 		Node:     RecordNode{InstallationID: "ins_" + id, ServerID: "srv_" + id, Gateway: "https://10.30.0.1:7443", JobKeys: []string{"sha256:x"}}}
 }
@@ -116,7 +121,7 @@ func TestRecordOfSomebodyElseIsRefused(t *testing.T) {
 	}
 }
 
-func TestAddLineAndTheWayBack(t *testing.T) {
+func TestAddLinesAndTheWayBack(t *testing.T) {
 	h := testHost(t)
 	if err := h.saveRecord(testRecord()); err != nil {
 		t.Fatal(err)
@@ -133,11 +138,11 @@ func TestAddLineAndTheWayBack(t *testing.T) {
 		}
 		return string(data)
 	}
-	undo, err := h.addLine(testHba, hbaLine, "copy")
+	undo, err := h.addLines(testHba, hbaLines, "copy")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := read(file); got != lineNote+hbaLine+before {
+	if got := read(file); got != hbaLines+before {
 		t.Fatalf("%q", got)
 	}
 	if got := read(h.path(recordDirectory + "/copy")); got != before {
@@ -150,7 +155,7 @@ func TestAddLineAndTheWayBack(t *testing.T) {
 		t.Fatalf("%v, %q", err, read(file))
 	}
 	// Somebody else's change is never overwritten.
-	if undo, err = h.addLine(testHba, hbaLine, "copy"); err != nil {
+	if undo, err = h.addLines(testHba, hbaLines, "copy"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(file, []byte("other"), 0o640); err != nil {
@@ -166,7 +171,7 @@ func TestAddLineAndTheWayBack(t *testing.T) {
 	if err := os.Symlink(file+".real", file); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.addLine(testHba, hbaLine, "copy"); err == nil {
+	if _, err := h.addLines(testHba, hbaLines, "copy"); err == nil {
 		t.Fatal("a link was followed")
 	}
 }
@@ -198,7 +203,6 @@ func TestWhichClustersFit(t *testing.T) {
 		t.Errorf("a standby that has the role: %v", err)
 	}
 	for want, change := range map[string]func(*Cluster){
-		"too old":                          func(c *Cluster) { c.Major = 15 },
 		"not below /etc/postgresql":        func(c *Cluster) { c.facts.Hba = "/srv/pg_hba.conf" },
 		"no local socket":                  func(c *Cluster) { c.facts.Sockets = "" },
 		"pg_hba.conf has an error":         func(c *Cluster) { c.facts.HbaErrors = []string{"x"} },
@@ -250,16 +254,196 @@ func TestClustersOfTheHost(t *testing.T) {
 	}
 	answer := ""
 	h.Run = func(context.Context, Command) (string, error) { return answer, nil }
-	answer = "16  main 5432 online,recovery postgres /data/16 /log\n17  two  5433 down postgres /data/17 /log\n"
+	answer = "16  main 5432 online,recovery postgres /data/16 /log\n17  two  5433 down postgres /data/17 /log\n" +
+		"9.6 old 5434 online postgres /d /l\n15 main 5435 online postgres /d /l\n16 Prod 5436 down postgres /d /l\n"
 	got, err := h.clusters(context.Background())
-	if err != nil || len(got) != 2 || !got[0].Online || got[1].Online || got[1].LocalName != "17/two" || got[1].Port != 5433 {
+	if err != nil || len(got) != 5 || !got[0].Online || got[1].Online || got[1].LocalName != "17/two" || got[1].Port != 5433 {
 		t.Errorf("%+v %v", got, err)
 	}
-	for _, bad := range []string{"16 main", "16 ../x 5432 online postgres /d /l", "16 main x online postgres /d /l"} {
-		answer = bad
-		if _, err := h.clusters(context.Background()); err == nil {
-			t.Errorf("accepted %q", bad)
+	for i, want := range []string{"", "", "version 9.6 is too old", "version 15 is too old", "does not support its name"} {
+		if unfit := got[i].Unfit; !strings.Contains(unfit, want) || (want == "") != (unfit == "") {
+			t.Errorf("%s: %q", got[i].LocalName, unfit)
 		}
+	}
+	answer = "16 main"
+	if _, err := h.clusters(context.Background()); err == nil {
+		t.Error("a line that is cut off")
+	}
+}
+
+// fakePostgres answers pg_lsclusters and psql for clusters that all look like goodCluster.
+func fakePostgres(t *testing.T, h *Host, lines string) {
+	t.Helper()
+	for path, text := range map[string]string{lsclusters: "", testHba: "", testIdent: "", "/etc/postgresql/16/main/postgresql.conf": "include_dir = 'conf.d'\n"} {
+		if err := os.MkdirAll(filepath.Dir(h.path(path)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(h.path(path), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.LookupUser = func(name string) (User, error) {
+		if name == agentUser {
+			return User{}, user.UnknownUserError(name)
+		}
+		return User{UID: 26, GID: 26}, nil
+	}
+	h.Run = func(_ context.Context, c Command) (string, error) {
+		switch filepath.Base(c.Path) {
+		case "pg_lsclusters":
+			return lines, nil
+		case "psql":
+			data, err := json.Marshal(goodCluster().facts)
+			return string(data), err
+		}
+		return "", errors.New("not here")
+	}
+}
+
+func TestWhichClustersAreChosen(t *testing.T) {
+	const two = "16 main 5432 online postgres /d /l\n16 two 5433 online postgres /d /l\n15 old 5434 online postgres /d /l\n16 Prod 5435 down postgres /d /l\n"
+	begun := &Record{Clusters: []RecordCluster{{LocalName: "16/main", HbaFile: testHba, IdentFile: testIdent}}}
+	gone := &Record{Clusters: []RecordCluster{{LocalName: "17/gone", HbaFile: testHba, IdentFile: testIdent}}}
+	for name, c := range map[string]struct {
+		record  *Record
+		names   []string
+		chosen  string
+		refusal string
+	}{
+		"every one that fits":                    {nil, nil, "16/main 16/two", ""},
+		"the named one":                          {nil, []string{"16/two"}, "16/two", ""},
+		"a named one that is too old":            {nil, []string{"15/old"}, "", "too old"},
+		"a named one without support":            {nil, []string{"16/Prod"}, "", "does not support"},
+		"those of the interrupted setup":         {begun, nil, "16/main", ""},
+		"one more than before":                   {begun, []string{"16/two"}, "16/main 16/two", ""},
+		"the interrupted setup's one is no more": {gone, nil, "16/main 16/two", ""},
+	} {
+		h := testHost(t)
+		fakePostgres(t, h, two)
+		plan := &Plan{Record: c.record}
+		err := h.choose(context.Background(), plan, c.names)
+		var chosen []string
+		for _, c := range plan.Clusters {
+			chosen = append(chosen, c.LocalName)
+		}
+		if c.refusal == "" && (err != nil || strings.Join(chosen, " ") != c.chosen) || c.refusal != "" && (err == nil || !strings.Contains(err.Error(), c.refusal)) {
+			t.Errorf("%s: %v %v", name, chosen, err)
+		}
+	}
+	// A link in the place of an access file is found before anything changes.
+	h := testHost(t)
+	fakePostgres(t, h, two)
+	if err := os.Remove(h.path(testHba)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("elsewhere", h.path(testHba)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.choose(context.Background(), &Plan{}, []string{"16/main"}); err == nil || !strings.Contains(err.Error(), "has to be a plain file") {
+		t.Errorf("a link: %v", err)
+	}
+}
+
+// What somebody wrote while the setup worked is never lost.
+func TestAddLinesSeesALateChange(t *testing.T) {
+	h := testHost(t)
+	if err := h.saveRecord(testRecord()); err != nil {
+		t.Fatal(err)
+	}
+	file := h.path(testHba)
+	if err := os.WriteFile(file, []byte("before\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	fsafe.FaultHook = func(step fsafe.Step, _, name string) error {
+		if step == fsafe.AfterFileSync && name == "pg_hba.conf" {
+			return os.WriteFile(file, []byte("late\n"), 0o640)
+		}
+		return nil
+	}
+	defer func() { fsafe.FaultHook = nil }()
+	_, err := h.addLines(testHba, hbaLines, "copy")
+	data, _ := os.ReadFile(file)
+	if !errors.Is(err, fsafe.ErrChanged) || string(data) != "late\n" {
+		t.Errorf("%v %q", err, data)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(file)); len(entries) != 1 {
+		t.Errorf("a temporary file stayed: %v", entries)
+	}
+}
+
+func TestAUserThatExistsAlready(t *testing.T) {
+	h := testHost(t)
+	h.LookupUser = func(string) (User, error) { return User{UID: 900, GID: 900}, nil }
+	for shell, fine := range map[string]bool{"/usr/sbin/nologin": true, "/bin/false": true, "/bin/bash": false, "": false} {
+		h.Run = func(context.Context, Command) (string, error) {
+			return "exponetdb-node:x:900:900::/home/x:" + shell + "\n", nil
+		}
+		if there, err := h.agentUserThere(context.Background(), nil); there != fine || (err == nil) != fine {
+			t.Errorf("%q: %v %v", shell, there, err)
+		}
+	}
+	if there, err := h.agentUserThere(context.Background(), &Record{User: true}); there || err != nil {
+		t.Errorf("the setup's own user: %v %v", there, err)
+	}
+}
+
+func TestFilesSomebodyChangedAreKept(t *testing.T) {
+	h := testHost(t)
+	if err := os.MkdirAll(h.path(configDirectory), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plan := &Plan{Record: testRecord(), Clusters: []Cluster{goodCluster()}}
+	ours, err := plan.configuration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.saveRecord(plan.Record); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.place(plan.Record, configPath, ours); err != nil {
+		t.Fatal(err)
+	}
+	// Another version's content over its own, as after an interruption.
+	if err := h.place(plan.Record, configPath, append(ours, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.unchangedSince(plan, ours); err != nil || plan.keepConfig {
+		t.Fatalf("its own file: %v %v", err, plan.keepConfig)
+	}
+	for text, want := range map[string]string{
+		strings.Replace(string(ours), `"disabledCapabilities": []`, `"disabledCapabilities": ["packages.plan_update@1"]`, 1): "",
+		strings.ReplaceAll(string(ours), "16/main", "16/other"):                                                              "lacks PostgreSQL 16/main",
+		"nonsense": "not valid",
+	} {
+		plan.keepConfig = false
+		if err := os.WriteFile(h.path(configPath), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := h.unchangedSince(plan, ours)
+		if want == "" && (err != nil || !plan.keepConfig) || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%q: %v", want, err)
+		}
+		if err := h.place(plan.Record, configPath, ours); err == nil {
+			t.Error("somebody else's file was replaced")
+		}
+	}
+}
+
+// An enrollment outlives a setup that was killed: the next one waits for it.
+func TestEnrollWaitsForTheOneStillRunning(t *testing.T) {
+	h := testHost(t)
+	h.LookupUser = func(string) (User, error) { return User{UID: os.Getuid(), GID: os.Getgid()}, nil }
+	runs := 0
+	h.Run = func(context.Context, Command) (string, error) {
+		runs++
+		if runs == 1 {
+			return "", fmt.Errorf("exponetdb-node: exit status 1: %w", state.ErrLocked)
+		}
+		return "", errors.New("the token was used")
+	}
+	err := h.enroll(context.Background(), &Plan{}, testRecord())
+	if runs != 2 || err == nil || !strings.Contains(err.Error(), "may count this token as used") {
+		t.Errorf("%d %v", runs, err)
 	}
 }
 
@@ -267,16 +451,15 @@ func TestWhatTheAgentsLogSays(t *testing.T) {
 	h := testHost(t)
 	const connected, ended = `{"level":"INFO","msg":"connected to ExponetDB"}`, `{"level":"WARN","msg":"session ended","error":"hello: refused\u001b[31m"}`
 	for _, c := range []struct {
-		log       string
-		connected bool
-		reason    string
+		log  string
+		want agentWords
 	}{
-		{"", false, ""},
-		{connected, true, ""},
-		{ended + "\n" + connected, true, ""},
-		{connected + "\n" + ended, false, "hello: refused[31m"},
-		{"configuration: bad", false, "configuration: bad"},
-		{connected + "\nnoise", true, ""},
+		{"", agentWords{}},
+		{connected, agentWords{connected: true}},
+		{ended + "\n" + connected, agentWords{connected: true}},
+		{connected + "\n" + ended, agentWords{ended: true, reason: "hello: refused[31m"}},
+		{"configuration: bad", agentWords{reason: "configuration: bad"}},
+		{connected + "\nnoise", agentWords{connected: true}},
 	} {
 		h.Run = func(_ context.Context, cmd Command) (string, error) {
 			if cmd.Args[len(cmd.Args)-1] != "_SYSTEMD_INVOCATION_ID=ab12" {
@@ -284,12 +467,11 @@ func TestWhatTheAgentsLogSays(t *testing.T) {
 			}
 			return c.log, nil
 		}
-		ok, reason, err := h.agentLog(context.Background(), "ab12")
-		if err != nil || ok != c.connected || reason != c.reason {
-			t.Errorf("%q: %v %q %v", c.log, ok, reason, err)
+		if got, err := h.agentLog(context.Background(), "ab12"); err != nil || got != c.want {
+			t.Errorf("%q: %+v %v", c.log, got, err)
 		}
 	}
-	if _, _, err := h.agentLog(context.Background(), "x --file=/etc/shadow"); err == nil {
+	if _, err := h.agentLog(context.Background(), "x --file=/etc/shadow"); err == nil {
 		t.Error("an id that is none")
 	}
 }

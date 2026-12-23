@@ -2,11 +2,14 @@ package hostsetup
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -60,8 +63,12 @@ type Plan struct {
 	Record *Record
 	// Enrolled: the node has its identity, a token is not needed again.
 	Enrolled bool
-	token    string
-	decoded  *nodecrypto.EnrollmentToken
+	// UserThere: the agent's user exists and was not made by a setup.
+	UserThere bool
+	// keepConfig: a person edited the configuration of the interrupted setup.
+	keepConfig bool
+	token      string
+	decoded    *nodecrypto.EnrollmentToken
 }
 
 // Done reports that this host was set up completely before.
@@ -113,7 +120,7 @@ func (h *Host) Look(ctx context.Context, p agentupdate.Package, names []string) 
 	if err != nil {
 		return nil, fmt.Errorf("the package: %w", err)
 	}
-	if err := h.packaged(plan.Manifest); err != nil {
+	if err := h.packaged(plan.Manifest, p); err != nil {
 		return nil, err
 	}
 	if plan.Record == nil {
@@ -123,17 +130,89 @@ func (h *Host) Look(ctx context.Context, p agentupdate.Package, names []string) 
 	} else if plan.Enrolled, err = h.enrolledAs(plan.Record); err != nil {
 		return nil, err
 	}
+	if plan.UserThere, err = h.agentUserThere(ctx, plan.Record); err != nil {
+		return nil, err
+	}
 	if err := h.choose(ctx, plan, names); err != nil {
 		return nil, err
 	}
-	if _, err := plan.configuration(); err != nil {
+	configuration, err := plan.configuration()
+	if err != nil {
 		return nil, err
+	}
+	if plan.Record != nil {
+		return plan, h.unchangedSince(plan, configuration)
 	}
 	return plan, nil
 }
 
+// agentUserThere reports whether the agent's user exists without a setup's
+// doing, and refuses one a person can sign in as: it will be a superuser of
+// the databases.
+func (h *Host) agentUserThere(ctx context.Context, r *Record) (bool, error) {
+	u, err := h.LookupUser(agentUser)
+	if isUnknownUser(err) || err == nil && r != nil && r.User {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if u.UID == 0 {
+		return false, fmt.Errorf("the user %s is root", agentUser)
+	}
+	entry, err := h.Run(ctx, Command{Path: getent, Args: []string{"passwd", agentUser}})
+	if err != nil {
+		return false, err
+	}
+	shell := entry[strings.LastIndex(entry, ":")+1:]
+	if name := path.Base(strings.TrimSpace(shell)); name != "nologin" && name != "false" {
+		return false, fmt.Errorf("the user %s exists already and has a login shell, but the agent's user becomes a superuser of the databases; "+
+			"take the shell away (`usermod --shell /usr/sbin/nologin %s`) or remove the user", agentUser, agentUser)
+	}
+	return true, nil
+}
+
+// written reads a file a setup writes; ours reports that nobody changed it
+// since. A file that is not there is ours to write.
+func (h *Host) written(r *Record, file string) (data []byte, ours bool, err error) {
+	if there, err := h.exists(file); err != nil || !there {
+		return nil, true, err
+	}
+	data, _, err = h.readFile(file)
+	return data, err == nil && slices.Contains(r.Files[file], digest(data)), err
+}
+
+// unchangedSince keeps what a person changed since the interrupted setup: a
+// configuration that still works stays, anything else is refused.
+func (h *Host) unchangedSince(plan *Plan, configuration []byte) error {
+	for file := range packagedFiles {
+		if _, ours, err := h.written(plan.Record, file); err != nil {
+			return err
+		} else if !ours {
+			return fmt.Errorf("%s is not as the interrupted setup left it; move it away first", file)
+		}
+	}
+	data, ours, err := h.written(plan.Record, configPath)
+	if err != nil || ours || string(data) == string(configuration) {
+		return err
+	}
+	c, err := config.Parse(data)
+	if err != nil {
+		return fmt.Errorf("%s was changed since the interrupted setup and is not valid: %w; repair it or move it away", configPath, err)
+	}
+	for i := range plan.Clusters {
+		if !slices.ContainsFunc(c.Instances, func(in config.Instance) bool { return in.LocalName == plan.Clusters[i].LocalName }) {
+			return fmt.Errorf("%s was changed since the interrupted setup and lacks PostgreSQL %s; add it or move the file away", configPath, plan.Clusters[i].LocalName)
+		}
+	}
+	if c.StateDirectory != agentState || c.AgentUser != agentUser {
+		return fmt.Errorf("%s was changed since the interrupted setup and names another state directory or user; move it away", configPath)
+	}
+	plan.keepConfig = true
+	return nil
+}
+
 // packaged checks that the release fits this host and brings what is copied.
-func (h *Host) packaged(m *agentrelease.Manifest) error {
+func (h *Host) packaged(m *agentrelease.Manifest, p agentupdate.Package) error {
 	a, ok := m.Architectures[h.Updater.Arch]
 	if !ok {
 		return fmt.Errorf("the package has nothing for this server's architecture (%s)", h.Updater.Arch)
@@ -145,6 +224,30 @@ func (h *Host) packaged(m *agentrelease.Manifest) error {
 		if !slices.ContainsFunc(a.Files, func(f agentrelease.File) bool { return f.Path == name }) {
 			return fmt.Errorf("the package lacks %s", name)
 		}
+	}
+	// The installation checks its own copies again; this look only keeps a
+	// damaged package from leaving traces.
+	for _, f := range a.Files {
+		if err := checkFile(f, p.Open); err != nil {
+			return fmt.Errorf("the package: %s: %w; download it again", f.Path, err)
+		}
+	}
+	return nil
+}
+
+func checkFile(f agentrelease.File, open func(string) (io.ReadCloser, error)) error {
+	in, err := open(f.Path)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	sum := sha256.New()
+	n, err := io.Copy(sum, io.LimitReader(in, f.Size+1))
+	if err != nil {
+		return err
+	}
+	if n != f.Size || hex.EncodeToString(sum.Sum(nil)) != f.SHA256 {
+		return errors.New("it is not the file the manifest names")
 	}
 	return nil
 }
@@ -209,27 +312,62 @@ func (h *Host) choose(ctx context.Context, plan *Plan, names []string) error {
 			return fmt.Errorf("there is no PostgreSQL cluster %s here; pg_lsclusters lists them", name)
 		}
 	}
+	recorded := func(c Cluster) bool { return plan.Record != nil && plan.Record.cluster(c.LocalName) != nil }
+	goOn := slices.ContainsFunc(all, recorded)
+	if plan.Record != nil {
+		for _, r := range plan.Record.Clusters {
+			if !slices.ContainsFunc(all, func(c Cluster) bool { return c.LocalName == r.LocalName }) {
+				plan.Notes = append(plan.Notes, "PostgreSQL "+r.LocalName+", which the interrupted setup had begun with, is gone and is left out.")
+			}
+		}
+	}
+	agent, err := h.LookupUser(agentUser)
+	if err != nil && !isUnknownUser(err) {
+		return err
+	}
+	agentThere := err == nil
 	for _, c := range all {
 		var mine *RecordCluster
-		if plan.Record != nil {
+		if recorded(c) {
 			mine = plan.Record.cluster(c.LocalName)
 		}
 		wanted := mine != nil || slices.Contains(names, c.LocalName)
+		skip := ""
 		switch {
-		case !wanted && len(names) > 0:
-			plan.Skipped = append(plan.Skipped, c.LocalName+" (not named)")
-			continue
-		case !wanted && !c.Online:
-			plan.Skipped = append(plan.Skipped, c.LocalName+" (not running)")
-			continue
-		case !c.Online:
+		case wanted && c.Unfit != "":
+			return fmt.Errorf("PostgreSQL %s: %s", c.LocalName, c.Unfit)
+		case wanted && !c.Online:
 			return fmt.Errorf("PostgreSQL %s is not running; start it first", c.LocalName)
+		case wanted:
+		case c.Unfit != "":
+			skip = c.Unfit
+		case len(names) > 0:
+			skip = "not named"
+		case goOn:
+			skip = "not part of the interrupted setup; --cluster " + c.LocalName + " adds it"
+		case !c.Online:
+			skip = "not running"
+		}
+		if skip != "" {
+			plan.Skipped = append(plan.Skipped, c.LocalName+" ("+skip+")")
+			continue
+		}
+		if owner, err := h.LookupUser(c.Owner); err != nil {
+			return fmt.Errorf("PostgreSQL %s: %w", c.LocalName, err)
+		} else if agentThere && owner.UID == agent.UID {
+			return fmt.Errorf("the user %s owns PostgreSQL %s; the agent must not", agentUser, c.LocalName)
 		}
 		if err := h.readFacts(ctx, &c); err != nil {
-			return err
+			return h.orLeaveOut(err, names, all)
 		}
 		if err := c.fits(mine); err != nil {
-			return err
+			return h.orLeaveOut(err, names, all)
+		}
+		// A link in the place of one of them would only be found halfway.
+		for _, file := range []string{c.facts.Hba, c.facts.Ident} {
+			if _, _, err := h.readFile(file); err != nil {
+				return fmt.Errorf("PostgreSQL %s: %s has to be a plain file of at most %d MiB: %w", c.LocalName, file, maxFile>>20, err)
+			}
 		}
 		if c.instance().TLSCertificateFile == "" {
 			plan.Notes = append(plan.Notes, c.name()+" uses a certificate outside its own directory, so ExponetDB will not renew it. "+
@@ -243,17 +381,22 @@ func (h *Host) choose(ctx context.Context, plan *Plan, names []string) error {
 		}
 		plan.Clusters = append(plan.Clusters, c)
 	}
-	if plan.Record != nil {
-		for _, r := range plan.Record.Clusters {
-			if !slices.ContainsFunc(plan.Clusters, func(c Cluster) bool { return c.LocalName == r.LocalName }) {
-				return fmt.Errorf("PostgreSQL %s, which the interrupted setup had begun with, is gone", r.LocalName)
-			}
-		}
-	}
 	if len(plan.Clusters) == 0 {
-		return errors.New("no running PostgreSQL cluster was found on this server; pg_lsclusters lists them")
+		why := ""
+		if len(plan.Skipped) > 0 {
+			why = " (" + strings.Join(plan.Skipped, ", ") + ")"
+		}
+		return fmt.Errorf("no running PostgreSQL cluster that the agent can look after was found on this server%s; pg_lsclusters lists them", why)
 	}
 	return nil
+}
+
+// orLeaveOut names the way around a cluster that does not fit.
+func (h *Host) orLeaveOut(err error, names []string, all []Cluster) error {
+	if len(names) > 0 || len(all) < 2 {
+		return err
+	}
+	return fmt.Errorf("%w. To leave this cluster out, name the others with --cluster", err)
 }
 
 // configuration is the operator configuration this setup writes.
@@ -312,8 +455,15 @@ func (p *Plan) Describe() []string {
 	}
 	say("")
 	say("On the system:")
-	say("  the user %s, without a login shell", agentUser)
+	if p.UserThere {
+		say("  the user %s is there already and stays as it is", agentUser)
+	} else {
+		say("  the user %s, without a login shell", agentUser)
+	}
 	say("  the agent's programs in %s, with links in /usr/bin, /usr/sbin and /etc/systemd/system", agentupdate.DefaultLib)
+	if p.keepConfig {
+		say("  %s was changed by hand since the interruption and stays as it is", configPath)
+	}
 	say("  its configuration in %s and its data in %s*", configDirectory, agentState)
 	say("  services that start with the server: %s, its root helper, and the update guard", agentUser)
 	for i := range p.Clusters {
@@ -326,7 +476,7 @@ func (p *Plan) Describe() []string {
 			say("  the role %s is there already and stays as it is", databaseRole)
 		}
 		if !c.facts.HbaFirst {
-			say("  one rule at the top of %s", c.facts.Hba)
+			say("  two rules at the top of %s: the role may sign in locally, and never over the network", c.facts.Hba)
 		}
 		if !c.facts.IdentMapped {
 			say("  one line at the top of %s", c.facts.Ident)
@@ -346,7 +496,7 @@ func (p *Plan) Describe() []string {
 	return out
 }
 
-// begin writes down what this host lacks, before anything changes.
+// begin opens the record before anything changes.
 func (h *Host) begin(p *Plan) (*Record, error) {
 	r := p.Record
 	if r == nil {
@@ -354,38 +504,20 @@ func (h *Host) begin(p *Plan) (*Record, error) {
 		if err != nil {
 			return nil, err
 		}
-		r = &Record{Schema: RecordSchema, ID: id, StartedAt: h.Clock.Now().UTC().Format(time.RFC3339), UID: -1}
-		if _, err := h.LookupUser(agentUser); isUnknownUser(err) {
-			r.User = true
-		} else if err != nil {
-			return nil, err
-		}
-		there, err := h.exists(configDirectory)
-		if err != nil {
-			return nil, err
-		}
-		r.ConfigDirectory = !there
+		r = &Record{Schema: RecordSchema, ID: id, StartedAt: h.Clock.Now().UTC().Format(time.RFC3339), UID: -1, Files: map[string][]string{}}
 	}
+	// The plan has every recorded cluster that still exists.
+	var clusters []RecordCluster
 	for i := range p.Clusters {
 		c := &p.Clusters[i]
-		if r.cluster(c.LocalName) == nil {
-			r.Clusters = append(r.Clusters, RecordCluster{LocalName: c.LocalName, HbaFile: c.facts.Hba, IdentFile: c.facts.Ident,
-				HbaLine: !c.facts.HbaFirst, IdentLine: !c.facts.IdentMapped, Role: c.facts.Role == nil})
+		if mine := r.cluster(c.LocalName); mine != nil {
+			clusters = append(clusters, *mine)
+		} else {
+			clusters = append(clusters, RecordCluster{LocalName: c.LocalName, HbaFile: c.facts.Hba, IdentFile: c.facts.Ident})
 		}
 	}
-	configuration, err := p.configuration()
-	if err != nil {
-		return nil, err
-	}
+	r.Clusters = clusters
 	r.Version = p.Manifest.Version
-	r.Files = map[string]string{configPath: digest(configuration)}
-	for _, f := range p.Manifest.Architectures[h.Updater.Arch].Files {
-		for to, from := range packagedFiles {
-			if f.Path == from {
-				r.Files[to] = f.SHA256
-			}
-		}
-	}
 	if p.decoded != nil {
 		r.Node = RecordNode{InstallationID: p.decoded.InstallationID, ServerID: p.decoded.ServerID, Gateway: p.decoded.Gateway}
 		for _, k := range p.decoded.JobKeys {
@@ -448,6 +580,28 @@ func (h *Host) install(p *Plan, enable bool) error {
 	return err
 }
 
+// place writes one file of the setup. What it is about to write is recorded
+// first; a file somebody else changed or made is left alone.
+func (h *Host) place(r *Record, file string, data []byte) error {
+	now, ours, err := h.written(r, file)
+	if err != nil {
+		return err
+	}
+	if !ours {
+		if string(now) == string(data) {
+			return nil
+		}
+		return fmt.Errorf("%s was written by somebody else; move it away", file)
+	}
+	if d := digest(data); !slices.Contains(r.Files[file], d) {
+		r.Files[file] = append(r.Files[file], d)
+		if err := h.saveRecord(r); err != nil {
+			return err
+		}
+	}
+	return fsutil.WriteAtomic(h.path(file), data, 0o644)
+}
+
 // files copies what systemd reads itself, makes the user and the directories
 // from it, and writes the configuration.
 func (h *Host) files(ctx context.Context, p *Plan, r *Record) error {
@@ -457,12 +611,17 @@ func (h *Host) files(ctx context.Context, p *Plan, r *Record) error {
 		if err != nil {
 			return err
 		}
-		if digest(data) != r.Files[to] {
-			return fmt.Errorf("%s is not the file the manifest names", from)
-		}
-		if err := fsutil.WriteAtomic(h.path(to), data, 0o644); err != nil {
+		if err := h.place(r, to, data); err != nil {
 			return err
 		}
+	}
+	if _, err := h.LookupUser(agentUser); isUnknownUser(err) {
+		r.User = true
+		if err := h.saveRecord(r); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
 	}
 	h.step("user")
 	if _, err := h.Run(ctx, Command{Path: sysusers, Args: []string{"/usr/lib/sysusers.d/exponetdb-node.conf"}}); err != nil {
@@ -475,13 +634,6 @@ func (h *Host) files(ctx context.Context, p *Plan, r *Record) error {
 	if u.UID == 0 {
 		return fmt.Errorf("the user %s is root", agentUser)
 	}
-	for i := range p.Clusters {
-		if owner, err := h.LookupUser(p.Clusters[i].Owner); err != nil {
-			return err
-		} else if owner.UID == u.UID {
-			return fmt.Errorf("the user %s owns PostgreSQL %s; the agent must not", agentUser, p.Clusters[i].LocalName)
-		}
-	}
 	r.UID = u.UID
 	if err := h.saveRecord(r); err != nil {
 		return err
@@ -492,21 +644,34 @@ func (h *Host) files(ctx context.Context, p *Plan, r *Record) error {
 	}
 	h.step("configuration")
 	dir := h.path(configDirectory)
-	if err := os.Mkdir(dir, 0o755); err == nil {
-		if err := os.Chmod(dir, 0o755); err != nil {
+	if there, err := h.exists(configDirectory); err != nil {
+		return err
+	} else if !there {
+		r.ConfigDirectory = true
+		if err := h.saveRecord(r); err != nil {
 			return err
 		}
-	} else if !errors.Is(err, os.ErrExist) {
-		return err
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			return err
+		}
 	}
 	if err := fsutil.CheckParent(h.path(configPath), h.OwnerUID); err != nil {
 		return err
+	}
+	if r.ConfigDirectory {
+		// Whatever the umask was; an interrupted run may have stopped before.
+		if err := os.Chmod(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	if p.keepConfig {
+		return nil
 	}
 	configuration, err := p.configuration()
 	if err != nil {
 		return err
 	}
-	return fsutil.WriteAtomic(h.path(configPath), configuration, 0o644)
+	return h.place(r, configPath, configuration)
 }
 
 func (h *Host) enroll(ctx context.Context, p *Plan, r *Record) error {
@@ -517,9 +682,28 @@ func (h *Host) enroll(ctx context.Context, p *Plan, r *Record) error {
 	if err != nil {
 		return err
 	}
-	_, err = h.Run(ctx, Command{Path: agentPath, User: &u, Timeout: enrollLimit, Stdin: []byte(p.token + "\n"),
-		Args: []string{"enroll", "--config", configPath, "--token-file", "-"}})
-	if err != nil {
+	// An enrollment outlives a setup that was killed, and may finish by itself.
+	for until := time.Now().Add(enrollLimit); ; {
+		if there, err := h.enrolledAs(r); err != nil {
+			return err
+		} else if there {
+			return nil
+		}
+		_, err = h.Run(ctx, Command{Path: agentPath, User: &u, Timeout: enrollLimit, Stdin: []byte(p.token + "\n"),
+			Args: []string{"enroll", "--config", configPath, "--token-file", "-"}})
+		if err == nil || !strings.Contains(err.Error(), state.ErrLocked.Error()) {
+			break
+		}
+		if time.Now().After(until) {
+			return errors.New("the enrollment of the interrupted setup still runs; wait until it ended (`pgrep -a exponetdb-node`) and run this command again")
+		}
+		if err := pause(ctx, second); err != nil {
+			return errors.New("interrupted")
+		}
+	}
+	if there, lookErr := h.enrolledAs(r); err != nil && lookErr == nil && there {
+		return nil
+	} else if err != nil {
 		return fmt.Errorf("%w\nExponetDB may count this token as used now. On your computer, look at `exponetdb node enrollment status %s`: "+
 			"if it lists a node, retire it (`exponetdb node decommission <node> --apply`). "+
 			"Then create a new token (`exponetdb node enrollment create %s --token-file <new file>`) and run this command again with it",
@@ -574,13 +758,14 @@ func (h *Host) Connected(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		connected, reason := false, ""
+		var log agentWords
 		if look.AgentStart != "" {
-			if connected, reason, err = h.agentLog(ctx, look.AgentStart); err != nil {
+			if log, err = h.agentLog(ctx, look.AgentStart); err != nil {
 				return err
 			}
 		}
-		if connected && look.AgentRunning && look.HelperRunning && !look.HelperFailed {
+		reason := log.reason
+		if log.connected && look.AgentRunning && look.HelperRunning && !look.HelperFailed {
 			return nil
 		}
 		if time.Now().After(until) {
@@ -600,15 +785,46 @@ func (h *Host) Connected(ctx context.Context) error {
 	}
 }
 
-// agentLog reads the log of one start of the agent: whether its last word on
-// the connection was a good one, and the last reason it gave otherwise.
-func (h *Host) agentLog(ctx context.Context, start string) (connected bool, reason string, err error) {
-	if _, err := hex.DecodeString(start); err != nil {
-		return false, "", errors.New("systemd names the agent's start in a way that cannot be read")
-	}
-	out, err := h.Run(ctx, Command{Path: journalctl, Args: []string{"-q", "--no-pager", "-o", "cat", "-n", "200", "_SYSTEMD_INVOCATION_ID=" + start}})
+// Standing looks at a host that was set up before. The helper runs only while
+// it has work, so its socket counts. known is false when the log does not say
+// any more whether the agent reached ExponetDB.
+func (h *Host) Standing(ctx context.Context) (known bool, err error) {
+	look, err := h.Updater.Units.Look()
 	if err != nil {
-		return false, "", err
+		return false, err
+	}
+	switch {
+	case !look.AgentRunning:
+		return false, errors.New("the agent does not run; journalctl -u exponetdb-node says why, `systemctl start exponetdb-node` starts it")
+	case look.HelperFailed || !look.SocketListening:
+		return false, errors.New("the root helper cannot be reached; journalctl -u exponetdb-node-helper says why, " +
+			"`systemctl restart exponetdb-node-helper.socket` opens its socket again")
+	}
+	log, err := h.agentLog(ctx, look.AgentStart)
+	if err != nil {
+		return false, err
+	}
+	if log.ended {
+		return false, fmt.Errorf("the agent runs, but has no connection to ExponetDB: %s", log.reason)
+	}
+	return log.connected, nil
+}
+
+// agentWords is what the log of one start of the agent says: its last word on
+// the connection, and the last reason for having none.
+type agentWords struct {
+	connected, ended bool
+	reason           string
+}
+
+func (h *Host) agentLog(ctx context.Context, start string) (agentWords, error) {
+	var words agentWords
+	if _, err := hex.DecodeString(start); err != nil || start == "" {
+		return words, errors.New("systemd names the agent's start in a way that cannot be read")
+	}
+	out, err := h.Run(ctx, Command{Path: journalctl, Args: []string{"-q", "--no-pager", "-o", "cat", "-n", "2000", "_SYSTEMD_INVOCATION_ID=" + start}})
+	if err != nil {
+		return words, err
 	}
 	for _, line := range strings.Split(out, "\n") {
 		var entry struct {
@@ -616,19 +832,19 @@ func (h *Host) agentLog(ctx context.Context, start string) (connected bool, reas
 			Error string `json:"error"`
 		}
 		if json.Unmarshal([]byte(line), &entry) != nil {
-			if words := printable(line); words != "" && !connected {
-				reason = words
+			if text := printable(line); text != "" && !words.connected {
+				words.reason = text
 			}
 			continue
 		}
 		switch entry.Msg {
 		case agentlog.Connected:
-			connected, reason = true, ""
+			words = agentWords{connected: true}
 		case agentlog.SessionEnded:
-			connected, reason = false, printable(entry.Error)
+			words = agentWords{ended: true, reason: printable(entry.Error)}
 		}
 	}
-	return connected, reason, nil
+	return words, nil
 }
 
 // ServerID is the server's id at ExponetDB.

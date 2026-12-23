@@ -24,8 +24,10 @@ import (
 // helper's service or an update, so it is no format of ADR-0042 §6.
 const RecordSchema = "exponetdb.node-setup/v1"
 
-// Record says what a setup added to the host. It is written as a whole before
-// the first change, from what the host lacked then.
+// Record says what a setup added to the host. Each entry is written right
+// before its change, when the thing was found missing: the record may name
+// something that was not added after all, never hide something that was. So
+// a removal has to look at the thing itself, too.
 type Record struct {
 	Schema string `json:"schema"`
 	// ID marks what has room for a mark (the database role's comment).
@@ -39,9 +41,10 @@ type Record struct {
 	UID  int  `json:"uid"`
 	// ConfigDirectory: /etc/exponetdb-node was not there.
 	ConfigDirectory bool `json:"configDirectory"`
-	// Files maps every copied or written file to its SHA-256.
-	Files    map[string]string `json:"files"`
-	Clusters []RecordCluster   `json:"clusters"`
+	// Files maps every copied or written file to the SHA-256 of each content
+	// the setup gave it; a file with another content was changed since.
+	Files    map[string][]string `json:"files"`
+	Clusters []RecordCluster     `json:"clusters"`
 	// Node is what the token names; nothing of it is secret.
 	Node RecordNode `json:"node"`
 }
@@ -51,7 +54,7 @@ type RecordCluster struct {
 	LocalName string `json:"localName"`
 	HbaFile   string `json:"hbaFile"`
 	IdentFile string `json:"identFile"`
-	// HbaLine, IdentLine and Role: it was not there.
+	// HbaLine, IdentLine and Role: it was not there, and the setup added it.
 	HbaLine   bool `json:"hbaLine"`
 	IdentLine bool `json:"identLine"`
 	Role      bool `json:"role"`

@@ -41,9 +41,12 @@ nothing else. No Docker, Node.js or Bun on a database host.
   a simulated host.
 - `setup-lab/run.sh` proves `exponetdb-node-helper setup` (node-runbook.md
   §2.1) on containers with a real systemd and a real PostgreSQL 16: a new
-  server, a person at a terminal, everything it refuses, a file that breaks in
-  the middle, and a process killed at each of 16 steps and run again. The
-  gateway is a stand-in, a killed process is not a power cut.
+  server and its restart, a person at a terminal, most of what it refuses, a file
+  that breaks in the middle, changes a person made between two runs, an
+  enrollment that outlives the setup, several clusters, and a process killed at
+  each of 16 steps and run again. The gateway is a stand-in, a killed process is
+  not a power cut. Not in it: a standby, an unsynchronized clock, a gateway out
+  of reach, a signed package.
 - `verify-units.sh` checks the units with `systemd-analyze verify` in a
   scratch root, and that the agent unit names the helper socket only in
   `Wants=`/`After=` (a stopped helper must not stop the agent). Their

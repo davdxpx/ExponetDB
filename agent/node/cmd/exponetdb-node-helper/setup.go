@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -34,6 +35,9 @@ the same command again: it goes on where it was.
 
 // setupCommand sets this host up (node-runbook.md §2).
 func setupCommand(ctx context.Context, args []string, stdin *os.File, d deps) int {
+	// A lost terminal ends the setup between two steps, like Ctrl-C.
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP)
+	defer stop()
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.SetOutput(d.stderr)
 	fs.Usage = func() { fmt.Fprint(d.stderr, setupHelp); fs.PrintDefaults() }
@@ -112,11 +116,16 @@ func setup(ctx context.Context, o setupOptions, stdin *os.File, d deps) error {
 	}
 	if plan.Done() {
 		fmt.Fprintf(d.stdout, "This server was set up on %s, as %s.\n", plan.Record.CompletedAt, plan.Record.Node.ServerID)
-		host.ConnectWithin = 5 * time.Second
-		if err := host.Connected(ctx); err != nil {
+		known, err := host.Standing(ctx)
+		if err != nil {
 			return err
 		}
-		fmt.Fprintln(d.stdout, "The agent runs and reached ExponetDB. Nothing to do.")
+		if known {
+			fmt.Fprintln(d.stdout, "The agent runs and reached ExponetDB. Nothing to do.")
+		} else {
+			fmt.Fprintf(d.stdout, "The agent runs. Its log does not say whether it reached ExponetDB; on your computer, "+
+				"`exponetdb node enrollment status %s` does. Nothing to do here.\n", plan.Record.Node.ServerID)
+		}
 		return nil
 	}
 	in := &prompt{file: stdin, out: d.stdout}
@@ -198,10 +207,10 @@ func reach(ctx context.Context, gateway string) error {
 }
 
 func readSetupToken(ctx context.Context, path string, in *prompt) (string, error) {
-	switch path {
-	case "":
+	switch {
+	case path == "", path == "-" && isTerminal(in.file):
 		return in.ask(ctx, "Paste the enrollment token (it is not shown) and press Enter: ", true)
-	case "-":
+	case path == "-":
 		return in.line()
 	}
 	f, err := os.Open(path)
