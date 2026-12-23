@@ -4,6 +4,7 @@ import { useLinkComponent } from '@exponetdb/ui-patterns'
 import { type ReactNode, useState } from 'react'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import type { TargetRoute } from '../target/params.ts'
+import { DatabaseAccessLink } from './access-link.tsx'
 import { queryTableSql } from './browse-sql.ts'
 import { draftHref, LINK_MAX_CHARS, sqlHref } from './links.ts'
 import { isBrowsableKind, objectKeyOfRef, qualifiedName } from './schema-model.ts'
@@ -87,6 +88,9 @@ export function ObjectActions(props: {
           <Link href={definitionHref} className="text-sm underline">
             {t('schema.actions.openDefinition')}
           </Link>
+        )}
+        {queryLabel === undefined ? null : (
+          <DatabaseAccessLink target={target} relation={object.ref} />
         )}
         <Link href={draftHref(target)} className="text-sm underline">
           {t('schema.actions.draft')}

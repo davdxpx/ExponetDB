@@ -157,8 +157,6 @@ export const schemaMessages = {
   'schema.kind.publications': 'Publications',
   'schema.kind.roles': 'Roles',
   'schema.kind.visualizer': 'Visualizer',
-  'schema.roles.requires':
-    'A cluster-level read of roles; the schema inventory of a database does not hold them',
 
   // The classes in the counts.
   'schema.class.schema': 'Schemas',

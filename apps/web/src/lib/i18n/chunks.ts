@@ -20,6 +20,7 @@ export const CHUNK_NAMES = [
   'admin',
   'break-glass',
   'performance',
+  'database-access',
 ] as const
 export type ChunkName = (typeof CHUNK_NAMES)[number]
 
@@ -86,6 +87,8 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
   'break-glass': ['breakGlass'],
   // The Performance pages of a target: statements, tables and indexes, one statement's history.
   performance: ['performance'],
+  // Who may do what in a database: its own page only.
+  'database-access': ['databaseAccess'],
 }
 
 type ChunkModule = { readonly messages: Readonly<Record<string, string>> }
@@ -101,6 +104,7 @@ export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule
   admin: () => import('./chunks/catalog-admin.ts'),
   'break-glass': () => import('./chunks/catalog-break-glass.ts'),
   performance: () => import('./chunks/catalog-performance.ts'),
+  'database-access': () => import('./chunks/catalog-database-access.ts'),
 }
 
 /** The pages that work without a session: no shell, only the sign-in and enrollment words. */
@@ -159,6 +163,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
     chunks.add('break-glass')
   }
   if (PERFORMANCE.test(path)) chunks.add('performance')
+  if (/^\/t\/[^/]+\/[^/]+\/[^/]+\/access$/.test(path)) chunks.add('database-access')
   return [...chunks]
 }
 

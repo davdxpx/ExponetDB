@@ -31,8 +31,8 @@ const STANDOUT: Readonly<Record<Standout['kind'], string>> = {
   replication: 'can copy the whole cluster',
   bypass_rls: 'ignores every row policy',
   owns_tables_with_policies: 'owns tables whose policies do not hold the owner',
-  writes_all_data: 'may write every table',
-  reads_all_data: 'may read every table',
+  writes_all_data: 'may write every table, unless a row policy holds it back',
+  reads_all_data: 'may read every table, unless a row policy holds it back',
   reads_query_texts: 'sees the statements of every role',
 }
 
@@ -59,8 +59,11 @@ const standout = (s: Standout): string =>
     ...(s.through.length === 0 ? [] : [`through ${s.through.join(', ')}`]),
   ].join(', ')
 
-const relation = (r: { readonly schema: string; readonly name: string }): string =>
-  `${r.schema}.${r.name}`
+/** Quoted when a dot or a quote in a name would make two tables look alike. */
+const relation = ({ schema, name }: { readonly schema: string; readonly name: string }): string =>
+  /[."]/.test(schema + name)
+    ? [schema, name].map((part) => `"${part.replaceAll('"', '""')}"`).join('.')
+    : `${schema}.${name}`
 
 const held = (reach: Reach): string =>
   [
@@ -145,7 +148,8 @@ function whichInShort(reach: Reach, r: Reach['rows']): string {
   ].join('; ')
 }
 
-const because = (reach: Reach): string => reach.ways.map(way).join('; ') || 'owner'
+const because = (reach: Reach): string =>
+  reach.ways.map(way).join('; ') || 'has the rights of the owner'
 
 /** The role as itself, then each role it can take on that reaches further. */
 const acting = (r: Reaches): { readonly as: string; readonly reach: Reach }[] => [
@@ -222,10 +226,11 @@ function switchesNotShown(items: OneRole['relations']['items']): Block[] {
   return lines.length === 0 ? [] : [text(lines)]
 }
 
-/** The ways around the policies of a table: the most important lines of the answer, never cut. */
-function pastPolicies(items: OneRole['relations']['items']): Block[] {
+/** The ways around the policies of a table; an answer that was cut can miss some, and says so. */
+function pastPolicies({ total, items }: OneRole['relations'], ways: number): Block[] {
   const lines = items.flatMap(({ leadsPast: l, ...r }) =>
-    l.items.length === 0
+    // A view the role cannot name today is not a way.
+    !r.usableByName || l.items.length === 0
       ? []
       : [
           `- ${relation(r)} shows rows of ${l.items.map(relation).join(', ')}${
@@ -233,9 +238,21 @@ function pastPolicies(items: OneRole['relations']['items']): Block[] {
           }`,
         ],
   )
-  return lines.length === 0
+  const cut =
+    total > items.length
+      ? [
+          `Looked for in ${items.length} of the ${total} tables and views it reaches: further ways can be missing here.`,
+        ]
+      : []
+  return lines.length === 0 && (cut.length === 0 || ways === 0)
     ? []
-    : [text(['Past the row policies by another way, no policy of that table applies:', ...lines])]
+    : [
+        text([
+          'Past the row policies by another way, no policy of that table applies:',
+          ...lines,
+          ...cut,
+        ]),
+      ]
 }
 
 const functionRows = (items: OneRole['functions']['items']): string[][] =>
@@ -366,7 +383,7 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
       },
       ...shown('tables and views', a.relations.total, a.relations.items.length),
       ...switchesNotShown(a.relations.items),
-      ...pastPolicies(a.relations.items),
+      ...pastPolicies(a.relations, a.role.readsPastPoliciesElsewhere),
       ...(a.functions.total === 0
         ? []
         : [
@@ -395,7 +412,10 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
               ],
               rows: a.newTables.map((n) => [
                 n.createdBy,
-                n.schema ?? 'any other',
+                n.schema ??
+                  (a.newTables.some((o) => o.createdBy === n.createdBy && o.schema !== null)
+                    ? 'any other'
+                    : 'any'),
                 n.privileges.join(', '),
               ]),
             },
