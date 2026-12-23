@@ -77,7 +77,11 @@ worker's Control Store login:
 **[DECIDED]** (Phase 3) The gateway's TLS identity is not part of the
 ceremony: the gateway generates a key in memory at start and issues itself a
 72-hour certificate from the server CA for the configured server name, and
-mints a new one daily. Nothing about it is stored, so it needs no rotation
+mints a new one daily. **[DECIDED]** (2026-12-23) It checks every minute
+against its clock and also replaces an identity that is not valid yet, which
+happens when it was minted while the clock was ahead. While the clock of the
+gateway itself runs ahead, new connections of agents can fail; they work
+again within a minute after it was put right. Nothing about it is stored, so it needs no rotation
 ceremony; the server CA key it uses is a gateway-consumer secret anyway.
 Rotation of the issuing CA or the server CA uses the offline root again (a
 later ceremony; documented with the runbooks).

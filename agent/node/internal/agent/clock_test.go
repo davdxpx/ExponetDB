@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"os"
 	"testing"
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/enroll"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/state"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/verify"
 )
 
@@ -66,6 +68,52 @@ func TestARenewalThatFailsIsNotRepeatedAtEveryTurn(t *testing.T) {
 	e.gw.Enqueue(e.job(job1, nonce(1), "agent.diagnostics", noArgs()))
 	if c := e.gw.WaitCompletion(t, job1, 5*time.Second); c.Request.Outcome != "succeeded" {
 		t.Fatalf("%+v", c.Request)
+	}
+}
+
+// A certificate that cannot be stored is not used: the agent goes on with the
+// old one, does its jobs, and does not ask for another at every turn.
+func TestARenewalThatCannotBeStoredIsSpacedToo(t *testing.T) {
+	e := enrolled(t)
+	clk := &movingClock{t: e.clk.T}
+	identity := e.store.Path(state.IdentityDir)
+	aside := identity + ".aside"
+	a, stop := e.startWith(clk)
+	defer stop()
+	waitFor(t, "the first heartbeat", func() bool { return e.gw.Heartbeats() > 0 })
+	if err := os.Rename(identity, aside); err != nil {
+		t.Fatal(err)
+	}
+	clk.Set(e.clk.T.Add(49 * time.Hour))
+	waitFor(t, "a renewal", func() bool { return e.gw.Renewals() > 0 })
+	clk.Set(e.clk.T)
+	e.gw.Enqueue(e.job(job1, nonce(1), "agent.diagnostics", noArgs()))
+	if c := e.gw.WaitCompletion(t, job1, 5*time.Second); c.Request.Outcome != "succeeded" {
+		t.Fatalf("%+v", c.Request)
+	}
+	clk.Set(e.clk.T.Add(49 * time.Hour))
+	time.Sleep(3 * time.Second)
+	if n, h := e.gw.Renewals(), len(e.gw.Hellos()); n != 1 || h != 1 {
+		t.Fatalf("%d renewals, %d hellos", n, h)
+	}
+	a.mu.Lock()
+	kept := a.id.TLSSeed
+	a.mu.Unlock()
+	if err := os.Rename(aside, identity); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := e.store.LoadIdentity(); err != nil || stored.TLSSeed != kept {
+		t.Fatalf("the agent uses a certificate it did not store: %v", err)
+	}
+}
+
+func TestTheRestAfterARenewalFitsTheCertificate(t *testing.T) {
+	for left, want := range map[time.Duration]time.Duration{
+		72 * time.Hour: time.Hour, 23 * time.Hour: time.Hour, 30 * time.Minute: 10 * time.Minute, time.Minute: time.Minute,
+	} {
+		if got := renewalRest(left); got != want {
+			t.Errorf("%v left: rest %v, want %v", left, got, want)
+		}
 	}
 }
 

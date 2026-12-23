@@ -131,9 +131,15 @@ func TestASecondAgentOnTheSameStateRefusesToStart(t *testing.T) {
 	if code := <-first; code != 0 {
 		t.Fatalf("first agent: %d %s", code, firstErrs.String())
 	}
-	short, end := context.WithTimeout(context.Background(), 2*time.Second)
+	next, end := context.WithTimeout(context.Background(), 20*time.Second)
 	defer end()
-	if code := run(short, []string{"run", "--config", configPath}, d(&thirdErrs)); code != 0 || len(gw.Hellos()) < 2 {
+	go func() {
+		for len(gw.Hellos()) < 2 && next.Err() == nil {
+			time.Sleep(10 * time.Millisecond)
+		}
+		end()
+	}()
+	if code := run(next, []string{"run", "--config", configPath}, d(&thirdErrs)); code != 0 || len(gw.Hellos()) < 2 {
 		t.Fatalf("the next agent: %d %s", code, thirdErrs.String())
 	}
 }

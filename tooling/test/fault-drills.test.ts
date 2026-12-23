@@ -81,7 +81,9 @@ describe('the fault drills', () => {
       names('apps/server/test/host/', '.host.test.ts').sort(),
     )
     expect(nightly).toContain("-tags pglab -count=1 -timeout 20m -run '^TestDrill'")
-    expect(nightly).toContain('go test -count=1 ./internal/agent ./internal/journal ./cmd/exponetdb-node')
+    expect(nightly).toContain(
+      'go test -count=1 ./internal/agent ./internal/journal ./cmd/exponetdb-node',
+    )
     expect(nightly).toContain("-run '^TestAFullDiskHealsTheLedger$' ./internal/helper")
     expect([...listed.keys()].filter((f) => f.startsWith('agent/')).sort()).toEqual([
       'agent/node/cmd/exponetdb-node/main_test.go',

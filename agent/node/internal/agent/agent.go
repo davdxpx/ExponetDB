@@ -558,6 +558,12 @@ const (
 	renewRetryMax   = 10 * time.Minute
 )
 
+// renewalRest is renewedRest, or less when the new certificate has little time
+// left: one issued by a gateway whose clock was behind must be replaced in time.
+func renewalRest(left time.Duration) time.Duration {
+	return max(renewRetryFirst, min(renewedRest, left/3))
+}
+
 // maybeRenew renews the certificate when it is due or the gateway asks.
 // Every renewal is a write and an audit event on the control plane, so a
 // host whose clock runs days ahead must not renew at every turn.
@@ -579,25 +585,30 @@ func (a *Agent) maybeRenew(ctx context.Context) error {
 		}
 		return nil
 	}
+	// A failure until everything is done, so no way out of here goes unspaced.
+	if a.renewFailed {
+		a.renewWait = min(a.renewWait*2, renewRetryMax)
+	} else {
+		a.renewFailed, a.renewWait = true, renewRetryFirst
+	}
 	a.renewedAt = time.Now()
 	next, err := enroll.Renew(ctx, a.conn(), st, id, a.now(), nil)
 	if err != nil {
-		if a.renewFailed {
-			a.renewWait = min(a.renewWait*2, renewRetryMax)
-		} else {
-			a.renewFailed, a.renewWait = true, renewRetryFirst
-		}
 		a.note(err)
 		return nil // retried after renewWait; the node turns degraded on the control plane if it keeps failing
 	}
-	if err := a.o.Store.SaveIdentity(next); err != nil {
-		return err
-	}
 	cert, err := enroll.TLSCertificate(next)
 	if err != nil {
-		return err
+		a.note(err)
+		return nil
 	}
-	a.renewFailed, a.renewWait = false, renewedRest
+	// Not stored, not used: the gateway accepts the replaced certificate until
+	// the new one is presented, so the session and its jobs go on with it.
+	if err := a.o.Store.SaveIdentity(next); err != nil {
+		a.note(err)
+		return nil
+	}
+	a.renewFailed, a.renewWait = false, renewalRest(cert.Leaf.NotAfter.Sub(a.now()))
 	a.mu.Lock()
 	a.id, a.renew = next, false
 	a.mu.Unlock()
