@@ -326,7 +326,7 @@ describe('table statistics, advisors and findings (PostgreSQL 17)', () => {
       ['security', 'performance', 'operations', 'change_safety'],
       { kind: 'identity', identityId: a.identityId },
     )
-    expect(first.catalogVersion).toBe(1)
+    expect(first.catalogVersion).toBe(2)
     expect(first.id).toMatch(/^adv_/)
     const rules = new Set(first.findings.map((f) => f.rule))
     for (const rule of [

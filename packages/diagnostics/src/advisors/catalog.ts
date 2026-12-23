@@ -9,10 +9,11 @@ import { getEnvironment, liveTargetOf, type TargetRecord } from '@exponetdb/regi
 import { clip } from '../findings.ts'
 import { arrayParam, isoOf, msOf, statsVisible } from '../live.ts'
 import { displayIdent } from '../objects.ts'
+import { tenantColumnWithoutRls } from './tenant-column.ts'
 
 /**
  * The advisor catalog ([performance.md §4](../../../../exponetdb-docs/10-observability/performance.md#4-advisors)),
- * version 1: a clean-room set of rules written from the PostgreSQL
+ * version 2 (`tenant_column_without_rls` added): a clean-room set of rules written from the PostgreSQL
  * documentation of the catalogs and statistics views they read (no
  * third-party lint SQL is copied; ADR-0017). Each rule reads its facts with
  * one engine-authored, read-only query on the observer session (or from the
@@ -26,7 +27,7 @@ import { displayIdent } from '../objects.ts'
  * Catalog text (names, arguments, settings' names) is untrusted data: it is
  * quoted for display, bounded and never interpreted.
  */
-export const ADVISOR_CATALOG_VERSION = 1
+export const ADVISOR_CATALOG_VERSION = 2
 
 export type AdvisorCategory = 'security' | 'performance' | 'operations' | 'change_safety'
 export type AdvisorLevel = 'info' | 'warning' | 'critical'
@@ -920,4 +921,10 @@ export const ADVISOR_RULES: readonly AdvisorRule<never>[] = [
   settingsPendingRestart,
   driftOpen,
   stagingBehindProduction,
+  tenantColumnWithoutRls({
+    scope: SCOPE,
+    scopeParams,
+    grantsToOthers: GRANTS_TO_OTHERS,
+    label: qualifiedLabel,
+  }),
 ] as unknown as readonly AdvisorRule<never>[]
