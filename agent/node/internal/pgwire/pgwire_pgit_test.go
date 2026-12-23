@@ -5,6 +5,7 @@ package pgwire_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,66 @@ func TestQueriesOnEveryMajor(t *testing.T) {
 			cancel()
 			if err == nil || time.Since(start) > 10*time.Second {
 				t.Fatalf("not canceled: %v", err)
+			}
+		})
+	}
+}
+
+// What a database's owner or administrator configures for the database never
+// reaches a session of the node: not its role, not its libraries, not its
+// event triggers (a login trigger would run before the first statement).
+func TestASessionTakesNothingFromTheDatabase(t *testing.T) {
+	for _, in := range pgtest.Instances(t) {
+		t.Run(in.LocalName, func(t *testing.T) {
+			ctx := context.Background()
+			c := connect(t, in.Port, in.SocketDirectory)
+			do := func(q string) {
+				t.Helper()
+				if err := c.Exec(ctx, q); err != nil {
+					t.Fatalf("%s: %v", q, err)
+				}
+			}
+			drop := func() {
+				do(`DROP DATABASE IF EXISTS exdb_session_settings WITH (FORCE)`)
+				do(`DROP ROLE IF EXISTS exdb_session_owner`)
+			}
+			drop()
+			do(`CREATE ROLE exdb_session_owner`)
+			do(`CREATE DATABASE exdb_session_settings OWNER exdb_session_owner`)
+			defer drop()
+			do(`ALTER DATABASE exdb_session_settings SET role = 'exdb_session_owner'`)
+			do(`ALTER DATABASE exdb_session_settings SET search_path = 'public'`)
+			do(`ALTER DATABASE exdb_session_settings SET local_preload_libraries = 'missing_library'`)
+			s, err := pgwire.Connect(ctx, pgwire.Options{SocketDirectory: in.SocketDirectory, Port: in.Port,
+				User: "exponetdb_node", Database: "exdb_session_settings"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			rows, err := s.Query(ctx, `SELECT current_user AS u, current_setting('search_path') AS sp, current_setting('local_preload_libraries') AS l,
+				current_setting('event_triggers', true) AS e`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := rows.Each()[0]
+			events := "off"
+			if in.LocalName[:2] == "16" {
+				events = ""
+			}
+			if r.Text("u") != "exponetdb_node" || r.Text("sp") != "pg_catalog" || r.Text("l") != "" || r.Text("e") != events {
+				t.Fatalf("%q %q %q %q", r.Text("u"), r.Text("sp"), r.Text("l"), r.Text("e"))
+			}
+			want := pgwire.ProgramSettings
+			if events == "off" {
+				want = "-c event_triggers=off " + pgwire.ProgramSettings
+			}
+			major, _ := strconv.Atoi(in.LocalName[:2])
+			if got := pgwire.ProgramOptions(ctx, pgwire.Options{SocketDirectory: in.SocketDirectory, Port: in.Port,
+				User: "exponetdb_node", Database: "exdb_session_settings"}, major); got != want {
+				t.Fatalf("a program gets %q", got)
+			}
+			if held, err := s.EventTriggersHeld(ctx); err != nil || held != (events == "off") {
+				t.Fatalf("held %v %v", held, err)
 			}
 		})
 	}

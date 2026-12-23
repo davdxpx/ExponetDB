@@ -1170,6 +1170,9 @@ describe('an observed target over REST (ADR-0039)', () => {
       [409, 'TARGET_OBSERVED_ONLY'],
       [409, 'TARGET_OBSERVED_ONLY'],
     ])
+    // Of the three only the recovery has another way, and a person takes it.
+    expect(refused.map((r) => r.body.resolution?.kind)).toEqual(['none', 'none', 'ask_human'])
+    expect(refused[2]?.body.remediation).toContain('exponetdb restore runbook')
     // The catalog reads stay open.
     const schema = await owner.browser.call('GET', `/api/v1/targets/${path}/schema`)
     expect(schema.status).toBe(200)

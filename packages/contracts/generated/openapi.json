@@ -1009,6 +1009,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -5315,6 +5316,35 @@
                 "type": "null"
               }
             ]
+          },
+          "recoverable": {
+            "anyOf": [
+              {
+                "properties": {
+                  "from": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Times a recovery can reach, also where nothing counts as protection."
           },
           "state": {
             "$ref": "#/components/schemas/BackupRepositoryState"
@@ -12284,6 +12314,7 @@
           "postgres.roles.inspect@2",
           "postgres.roles.plan@2",
           "postgres.extensions.inspect@1",
+          "postgres.extensions.inspect@2",
           "system.health@1",
           "system.reboot_required@1",
           "disk.stats@1",
@@ -14378,6 +14409,10 @@
           "cleanup": {
             "description": "Plan a cleanup of the failed statement’s leftovers (an invalid concurrent index) before continuing.",
             "type": "boolean"
+          },
+          "giveUp": {
+            "description": "Plan giving the migration up instead (migration.give_up): it stays not applied, an invalid index that the stopped statement made is dropped (cleanup: false keeps it), what finished stays, and the target takes migrations again. Not with cleanup: true or a break-glass grant.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -14514,7 +14549,7 @@
             "type": "array"
           },
           "incompleteNontransactional": {
-            "description": "Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.",
+            "description": "Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.",
             "items": {
               "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
@@ -14564,6 +14599,34 @@
                   "description": "Apply checksum sha256:c1:<hex>.",
                   "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                   "type": "string"
+                },
+                "givenUp": {
+                  "description": "It stopped part-way here and was given up: not applied, what had finished stays. It can be planned again (from its first statement); revised or discarded only if no other target has it applied.",
+                  "properties": {
+                    "at": {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    "operationId": {
+                      "anyOf": [
+                        {
+                          "description": "op_ id (ULID).",
+                          "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "operationId"
+                  ],
+                  "type": "object"
                 },
                 "migrationId": {
                   "description": "Migration ULID.",
@@ -18041,6 +18104,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -19123,6 +19187,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -20402,6 +20467,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -20937,6 +21003,7 @@
                     "migration.baseline",
                     "migration.import.replay",
                     "migration.resume",
+                    "migration.give_up",
                     "migration.rebaseline",
                     "ledger.reconcile",
                     "drift.accept",
@@ -21419,6 +21486,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -22000,6 +22068,7 @@
               "migration.baseline",
               "migration.import.replay",
               "migration.resume",
+              "migration.give_up",
               "migration.rebaseline",
               "ledger.reconcile",
               "drift.accept",
@@ -22800,6 +22869,7 @@
               "NODE_CERTIFICATE_REFUSED",
               "NODE_CAPABILITY_FAILED",
               "HBA_WOULD_LOCK_OUT",
+              "EVENT_TRIGGERS_ENABLED",
               "NODE_OBSERVATION_STALE",
               "BACKUP_FAILED",
               "BACKUP_REPOSITORY_UNAVAILABLE",
@@ -41179,7 +41249,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CAPABILITY_UNAVAILABLE, HBA_WOULD_LOCK_OUT, NODE_OBSERVATION_STALE, NODE_REVOKED, REGISTRY_CONFLICT."
+            "description": "Error codes: CAPABILITY_UNAVAILABLE, EVENT_TRIGGERS_ENABLED, HBA_WOULD_LOCK_OUT, NODE_OBSERVATION_STALE, NODE_REVOKED, REGISTRY_CONFLICT."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -41221,6 +41291,7 @@
           "CAPABILITY_UNAVAILABLE",
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",
+          "EVENT_TRIGGERS_ENABLED",
           "GRANT_REVOKED",
           "HBA_WOULD_LOCK_OUT",
           "IDEMPOTENCY_KEY_REUSED",
@@ -52071,7 +52142,7 @@
             "session": []
           }
         ],
-        "summary": "Plan resuming a non-transactional bundle that stopped part-way (migration.resume), bound to its event log and partial state.",
+        "summary": "Plan resuming a non-transactional bundle that stopped part-way (migration.resume), or giving it up (migration.give_up, `giveUp`), bound to its event log and partial state.",
         "tags": [
           "targets"
         ],

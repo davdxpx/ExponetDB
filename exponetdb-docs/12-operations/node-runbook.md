@@ -29,6 +29,87 @@ host. Never install them on a host whose PostgreSQL another tool manages.
 
 ## 2. Install
 
+### 2.1 A new server in one go
+
+**[DECIDED]** (2026-12-23) For a server that has PostgreSQL and no node agent
+yet. One command does the steps of §2.2 and §3 on the host: it installs the
+agent, creates its user and configuration, gives it access to every running
+PostgreSQL cluster, enrolls the server, starts the agent and waits until it
+reached ExponetDB. It needs a release that brings the command (after 0.9.0).
+
+1. On your computer, register the server and its cluster and create a token
+   (§3, steps 1 and 2). It lasts 30 minutes.
+2. On the server, download the archive of its architecture,
+   `exponetdb-node-<version>.manifest.json`, its `.sig` if the release has one,
+   and `exponetdb-node-<version>.SHA256SUMS` from the release
+   `node-agent@<version>` into an empty directory of root's own. **Check before
+   you run anything of it**, then start the setup from the unpacked archive:
+
+   ```sh
+   sha256sum -c exponetdb-node-<version>.SHA256SUMS --ignore-missing &&
+   tar -xzf exponetdb-node-<version>-linux-amd64.tar.gz --no-same-owner &&
+   sudo exponetdb-node-<version>-linux-amd64/exponetdb-node-helper-<version>-linux-amd64 setup
+   ```
+
+   The checksums show a damaged download, not a forged one; §2.2 step 1 says
+   how to check the origin.
+3. It asks for the token, which is not shown while you paste it. Then it lists
+   every change and goes on only when you type `yes`.
+4. On your computer: `exponetdb node enrollment status <server> --wait` ends
+   with `active`.
+
+| Option | Meaning |
+|---|---|
+| `--check` | only show what would change; works without a token |
+| `--cluster 17/main` | look after this cluster only; repeat it for more. Without it: every running one |
+| `--token-file <file>`, `--yes` | for a run without a terminal; `-` reads the token from standard input. The token never goes onto the command line |
+| `--from <directory>`, `--manifest <file>`, `--signature <file>` | where the unpacked release, its manifest and its signature lie, when not as in step 2 |
+
+What it does to PostgreSQL, without a restart: two rules at the top of
+`pg_hba.conf`, one line at the top of `pg_ident.conf`, a reload, and then the
+role `exponetdb_node`. The first rule lets the role in locally, for the agent's
+user only; the second turns it away over the network, whatever the
+rules below say. Both files are copied to
+`/var/lib/exponetdb-node-setup/` first, PostgreSQL checks them
+(`pg_hba_file_rules`, `pg_ident_file_mappings`) before they are used, and they
+go back as they were when it finds an error. A reload also puts changes into
+effect that were already waiting in the files.
+
+**When it breaks off,** run the same command again: it goes on where it was,
+with the clusters it had begun with. A `config.json` you edited in between stays
+as it is.
+The record `/var/lib/exponetdb-node-setup/record.json` (root only) names what
+it added; nothing secret is in it. If the enrollment itself
+broke off, the token may count as used: the command then says how to look and
+how to get a new one.
+
+**It refuses,** and changes nothing, on a server that has an agent or parts of
+one which it did not install (§2.2 for those), when the clock is not
+synchronized, when the server does not reach the gateway, and when a cluster
+does not fit: files outside `/etc/postgresql`, a link in the place of an access
+file, an error already in one of the two files, a rule that lets `exponetdb_node` in over
+the network, the map name `exponetdb` in use for others, or a standby that does
+not have the role from its primary yet. It also refuses a damaged package, and a
+user `exponetdb-node` that exists already and has a login shell. A cluster older
+than PostgreSQL 16, or with a name the agent does not support, is left out and
+named; it is refused only when you ask for it with `--cluster`.
+
+**A standby gets the role** from its primary, but not the rules. When a
+standby is connected or has a slot, the plan says so; one that reads only from an
+archive is not seen. Put
+`host all,replication exponetdb_node all reject` at the top of their
+`pg_hba.conf` and reload it before you type `yes`.
+
+Before it creates the role, the setup waits until no connection goes by the old
+rules any more: usually a moment, at most `authentication_timeout` (one minute)
+and five seconds.
+
+It does not bind backup repositories
+([`packaging/README.md`](../../agent/node/packaging/README.md)), and a cluster
+created later is added by hand (§2.2, steps 2 and 3).
+
+### 2.2 By hand
+
 As root on the host:
 
 1. Download the archive of the host's architecture and
@@ -99,19 +180,35 @@ As root on the host:
    over the links: that breaks them. **[PLANNED]** ExponetDB does not order updates
    yet; until it does, the layout changes nothing else.
 
-2. PostgreSQL, for each cluster the agent manages (as `postgres`):
+2. PostgreSQL, for each cluster the agent manages. The rules come first and
+   the role last: it is a superuser without a password, and before the rules
+   are in use another rule could let anybody in as it. At the top of
+   `/etc/postgresql/<major>/<cluster>/pg_hba.conf`:
 
-   ```sql
-   CREATE ROLE exponetdb_node SUPERUSER LOGIN;   -- local socket only, see pg_hba below
+   ```text
+   local all,replication exponetdb_node peer map=exponetdb
+   host all,replication exponetdb_node all reject
    ```
 
-   In `/etc/postgresql/<major>/<cluster>/pg_ident.conf`:
-   `exponetdb exponetdb-node exponetdb_node`; as the **first** line of
-   `pg_hba.conf`: `local all exponetdb_node peer map=exponetdb`. No `host`
-   rule may name `exponetdb_node`. Keep `include_dir = 'conf.d'` in
+   No other `host` rule may name `exponetdb_node`. In `pg_ident.conf`:
+   `exponetdb exponetdb-node exponetdb_node`. Keep `include_dir = 'conf.d'` in
    `postgresql.conf` (the Debian default): it is the managed include of
    OD-20, and configuration changes are refused without it. Reload
-   PostgreSQL.
+   PostgreSQL. A file with an error keeps the old rules in use, and a connection
+   that was open already goes by them until it signed in, so make sure (as
+   `postgres`) that the first two queries return nothing and the third a time
+   after the reload, wait a minute (`authentication_timeout`), and only then
+   create the role:
+
+   ```sql
+   SELECT * FROM pg_hba_file_rules WHERE error IS NOT NULL;
+   SELECT * FROM pg_ident_file_mappings WHERE error IS NOT NULL;
+   SELECT pg_conf_load_time();
+   CREATE ROLE exponetdb_node SUPERUSER LOGIN;
+   ```
+
+   A standby gets the role from its primary, but not the rules: put them there
+   before the role exists.
 
 3. The operator configuration `/etc/exponetdb-node/config.json`, owned by
    root, mode `0644` (the agent refuses a configuration anyone else can
@@ -162,6 +259,7 @@ As root on the host:
    reveal the token in the Web App (the identity that applied the plan,
    within 30 minutes, once). Copy it to the host into a file of mode `0600`,
    never onto a command line.
+   With the setup in one go (§2.1) the host is done now; steps 3 to 5 are what it does.
 3. Enroll as the agent's user, then remove the file:
 
    ```sh
@@ -622,3 +720,40 @@ installation.
 3. **Verify:** the census reads zero, `exponetdb control-store migrate`
    reports the store current, and the audit chain verifies. Start the
    worker and the server again.
+
+## 11. A newer node agent after a server update
+
+A server release can need a newer agent for single capabilities. Until the
+agent is updated they are refused with `CAPABILITY_UNAVAILABLE`
+(`capability_unsupported`). That is no fault, and nothing was changed; everything
+else keeps working. The same refusal comes from a current agent whose operator
+turned the capability off (`disabledCapabilities`, §2).
+
+**Update the agent**, as root on the database host:
+
+1. Install the files of the new release (§2 step 1).
+2. `systemctl restart exponetdb-node-helper.service exponetdb-node.service`.
+   Until then the old agent keeps running.
+3. The node's page and `exponetdb node list` show the version that runs.
+
+### 11.1 Extensions
+
+**[DECIDED]** (2026-12-23) The server inspects and changes extensions only
+through `postgres.extensions.inspect@2` and `postgres.extensions.apply@2`,
+which node agents up to 0.9.0 do not have. With such an agent, extensions can
+be neither inspected nor changed through ExponetDB after the server update.
+Backups, restores, roles, configuration and every other capability keep
+working.
+
+- Where the new agent is released already, update the agents first and the
+  server after them: the new agent still answers an earlier server, and there
+  is no time without extension changes. The other order is safe too.
+- Finish extension operations before the server update. One planned before it
+  is stale afterwards (`PLAN_STALE`) with an old agent: update the agent, then
+  plan again. One that was applied but not yet verified needs the new agent
+  for the check: update it, then verify again.
+- Update the `exponetdb` CLI where it is used. An older one asks for the
+  earlier inspection and is told so.
+
+**Verify:** `exponetdb node inspect` with `postgres.extensions.inspect@2`
+succeeds.

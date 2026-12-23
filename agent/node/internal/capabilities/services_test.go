@@ -64,6 +64,13 @@ func TestAHangingInstanceIsAskedOnce(t *testing.T) {
 	env := &Env{Config: &config.Config{Instances: []config.Instance{
 		{LocalName: "17/main", Port: 5432, SocketDirectory: dir}}}}
 	look := Services(env)
+	// Asked without waiting, as for the first heartbeat of a session.
+	over, stop := context.WithCancel(context.Background())
+	stop()
+	asked := time.Now()
+	if got := look(over); got[0].ServiceState != "unknown" || time.Since(asked) > time.Second {
+		t.Fatalf("%+v after %v", got, time.Since(asked))
+	}
 	for range 5 {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		got := look(ctx)

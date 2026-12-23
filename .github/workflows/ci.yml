@@ -713,6 +713,9 @@ jobs:
       - name: Every scenario
         run: bash agent/node/packaging/update-lab/run.sh
 
+      - name: Setup of a new server, every scenario
+        run: bash agent/node/packaging/setup-lab/run.sh
+
   node-pg:
     needs: changes
     if: needs.changes.outputs.heavy == 'true'

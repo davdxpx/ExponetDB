@@ -535,6 +535,17 @@ published release carries them as one archive per architecture with a bill of
 materials, checksums and an attestation of their origin
 ([versioning.md §8](../12-operations/versioning.md#8-images-and-deployment)).
 
+**[DECIDED]** (2026-12-23) A new server is set up by one command of the root
+helper's program, `setup` (`agent/node/internal/hostsetup`;
+[node-runbook.md §2.1](../12-operations/node-runbook.md#21-a-new-server-in-one-go)).
+A person runs it as root; no job, socket or unit reaches it, so ExponetDB still
+never installs its own agent remotely. It writes down each thing it adds
+right before it adds it (`/var/lib/exponetdb-node-setup/record.json`, root
+only, read strictly). Neither the agent nor an update reads or writes this
+record, so it is no format of ADR-0042 §6. The root helper gets the job keys
+only when they are the ones the person's token named, as with `trust
+--expect-key`.
+
 **[PLANNED]** (after Wave 5; no release PKI yet, a residual in the
 [G5 record](../14-roadmap/gates/5.md#9-open-for-the-owner))
 
