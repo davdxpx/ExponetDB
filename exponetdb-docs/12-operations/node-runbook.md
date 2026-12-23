@@ -513,8 +513,8 @@ cluster is **not staged**:
 2. In the Web App, the credentials page of the cluster and role (the CLI
    opens it: `exponetdb cluster credential submit <cluster> <role>`):
    "Is the cluster's node agent offline? Hand a password over by hand",
-   then enter the same password (re-authentication). The worker verifies it
-   within 30 s; a wrong one fails at once and the old version stays active,
+   then enter the same password (re-authentication). The worker verifies it,
+   usually within 10 s; a wrong one fails at once and the old version stays active,
    so repeat step 1 and 2 with care.
 3. When the node is back (§6), rotate through the node so ExponetDB again
    generates the password.
