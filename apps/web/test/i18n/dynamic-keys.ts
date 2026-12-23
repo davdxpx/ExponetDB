@@ -80,9 +80,18 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason:
       'a MessageKey parameter or field; the key literals are at its callers, which the analysis reaches',
   },
-  'src/features/fleet/attention.tsx': {
+  'src/features/fleet/operation-words.ts': {
+    calls: 2,
+    reason: 'a key looked up in the literal key maps of this module (KINDS, FAMILIES)',
+  },
+  'src/features/fleet/recent-changes.tsx': {
     calls: 1,
-    reason: 'a key looked up in a literal key map of this module (HEALTH_WORD)',
+    reason: 'a key returned by a helper whose literal keys the analysis reaches (stateTextKey)',
+  },
+  'src/features/fleet/verdict.ts': {
+    calls: 4,
+    reason:
+      'key literals of this module: the maps COMPONENTS and REASONS, and MessageKey parameters whose callers are here',
   },
   'src/features/fleet/work-queue.tsx': {
     calls: 1,
@@ -203,5 +212,9 @@ export const DYNAMIC_KEY_CALLS: Readonly<
   'src/features/wave9/protection.tsx': {
     calls: 1,
     reason: 'a key returned by a helper whose literal keys the analysis reaches (reasonKey)',
+  },
+  'src/features/wave9/restore-preview.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (keyOf)',
   },
 }

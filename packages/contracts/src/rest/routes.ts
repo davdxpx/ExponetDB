@@ -124,6 +124,8 @@ import {
   OfflineDrillRecordRequestSchema,
   RestoreListSchema,
   RestorePlanRequestSchema,
+  RestorePreviewQuerySchema,
+  RestorePreviewSchema,
   RestoreRunbookSchema,
 } from './backups.ts'
 import {
@@ -840,6 +842,8 @@ export const ROUTES = [
       kind: z.string().max(64).optional(),
       state: OperationStateSchema.optional(),
       actor: z.enum(['self', 'any']).optional(),
+      // Additive: without the backup list reads the system starts by itself every few minutes.
+      routine: z.enum(['exclude']).optional(),
       // Maturation AGT, additive: the operation of one plan (at most one).
       planId: PlanIdSchema.optional(),
       // Maturation AGT (UXT-5 F7), additive: the operations requested through one client.
@@ -3240,6 +3244,24 @@ const BACKUP_ROUTES: readonly RouteContract[] = [
     query: listQuery.extend({ state: z.enum(['open', 'resolved', 'all']).optional() }),
     response: { status: 200, schema: pageSchema(FindingSchema) },
     errors: ['NOT_FOUND'],
+  },
+  {
+    operationId: 'previewRestore',
+    method: 'get',
+    path: '/targets/{target}/restore-preview',
+    summary:
+      'What a recovery would leave out: the point the copy reaches, the span missing since then, what ExponetDB recorded in it and what cannot be known. Changes and plans nothing.',
+    action: 'restore.preview',
+    pathParams: targetParams,
+    query: RestorePreviewQuerySchema,
+    response: { status: 200, schema: RestorePreviewSchema },
+    errors: [
+      'NOT_FOUND',
+      'VALIDATION_FAILED',
+      'REGISTRY_CONFLICT',
+      'CAPABILITY_UNAVAILABLE',
+      'TARGET_OBSERVED_ONLY',
+    ],
   },
   {
     operationId: 'planRestore',

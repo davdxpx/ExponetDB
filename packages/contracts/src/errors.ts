@@ -798,7 +798,7 @@ export const ERRORS = {
     message:
       'A non-transactional migration on this target stopped part-way; no other schema change is planned until it is resolved.',
     remediation:
-      'Plan migration.resume for it, or a cleanup migration and a fresh plan when it never recorded applied.',
+      'Look at its operation (operation_list for the target, then operation_get). Still running: wait for its end. Ended: it says why it stopped; correct that cause first, then resume the migration in details.migrationId (migration_resume_plan; CLI: migration resume), with cleanup when a failed index build left an INVALID index. If no resume can be planned, report it to your human.',
     details: z.strictObject({ migrationId: MigrationIdSchema }),
   },
   MIGRATION_REVERTED: {
@@ -1463,6 +1463,8 @@ export const ERRORS = {
             'repository_unencrypted',
             // VC-062: no wal.archive_status@1 time for the archive yet; a catalog refresh records it.
             'archive_time_unknown',
+            // ADR-0047 §6: to the end of the archive only a backup of the newest timeline leads.
+            'backup_before_timeline_change',
             // OD-70 (d): no revision of the project is unreferenced and older than 90 days.
             'nothing_to_purge',
             // OD-54 (a), registry.cluster.adopt_agent: only an external cluster is adopted, by

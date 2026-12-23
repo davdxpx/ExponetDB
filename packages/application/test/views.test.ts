@@ -14,22 +14,44 @@ import {
  */
 describe('nextActionOf', () => {
   it('names the action for every state and outcome that matters', () => {
-    expect(nextActionOf('awaiting_approval', 'not_started', 'pending', null)).toBe('approve')
-    for (const state of ['queued', 'running', 'verifying', 'needs_reconciliation'] as const) {
-      expect(nextActionOf(state, 'not_started', 'pending', null)).toBe('wait')
-    }
-    expect(nextActionOf('needs_attention', 'unknown', 'pending', null)).toBe('inspect')
-    expect(nextActionOf('succeeded', 'applied', 'passed', null)).toBe('none')
-    expect(nextActionOf('canceled', 'not_started', 'not_applicable', null)).toBe('none')
-    expect(nextActionOf('verification_failed', 'applied', 'failed', null)).toBe('forward_fix')
     expect(
-      nextActionOf('verification_failed', 'partially_applied', 'partial', 'MIGRATION_INCOMPLETE'),
-    ).toBe('resume')
-    expect(nextActionOf('failed', 'not_applied', 'not_applicable', 'MIGRATION_SQL_FAILED')).toBe(
-      'replan',
+      nextActionOf('awaiting_approval', 'not_started', 'pending', null, 'migration.apply'),
+    ).toBe('approve')
+    for (const state of ['queued', 'running', 'verifying', 'needs_reconciliation'] as const) {
+      expect(nextActionOf(state, 'not_started', 'pending', null, 'migration.apply')).toBe('wait')
+    }
+    expect(nextActionOf('needs_attention', 'unknown', 'pending', null, 'migration.apply')).toBe(
+      'inspect',
     )
-    expect(nextActionOf('failed', 'partially_applied', 'partial', null)).toBe('resume')
-    expect(nextActionOf('failed', 'unknown', 'pending', null)).toBe('inspect')
+    expect(nextActionOf('succeeded', 'applied', 'passed', null, 'migration.apply')).toBe('none')
+    expect(nextActionOf('canceled', 'not_started', 'not_applicable', null, 'migration.apply')).toBe(
+      'none',
+    )
+    expect(nextActionOf('verification_failed', 'applied', 'failed', null, 'migration.apply')).toBe(
+      'forward_fix',
+    )
+    expect(
+      nextActionOf(
+        'verification_failed',
+        'partially_applied',
+        'partial',
+        'MIGRATION_INCOMPLETE',
+        'migration.apply',
+      ),
+    ).toBe('resume')
+    expect(
+      nextActionOf(
+        'failed',
+        'not_applied',
+        'not_applicable',
+        'MIGRATION_SQL_FAILED',
+        'migration.apply',
+      ),
+    ).toBe('replan')
+    expect(nextActionOf('failed', 'partially_applied', 'partial', null, 'migration.apply')).toBe(
+      'resume',
+    )
+    expect(nextActionOf('failed', 'unknown', 'pending', null, 'migration.apply')).toBe('inspect')
   })
 })
 

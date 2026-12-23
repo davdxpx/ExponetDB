@@ -1,5 +1,6 @@
 import type { Scope } from '@exponetdb/contracts'
 import { newUlid } from '@exponetdb/kernel'
+import { runAsSuperuser, serverFor } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { bundle, DEFAULTS, McpCaller, type McpWorld, mcpWorld } from './support/mcp-int-world.ts'
 
@@ -246,8 +247,15 @@ describe('agent orientation tools', () => {
       bundles: [columnBundle(id, 'waiting_col')],
       defaults: DEFAULTS,
     })
+    const columns = { target: w.ids.stagingTarget, kinds: ['column'], limit: 1 }
+    const cursor = (await agent.call('schema_search', columns)).structuredContent?.['nextCursor']
+    expect(cursor).toEqual(expect.any(String))
     await agent.call('plan_apply', { planId: staged.structuredContent?.['id'] })
     await w.drive()
+    // A page belongs to one state of the schema: the list starts again, it is not a drift.
+    const later = await agent.call('schema_search', { ...columns, cursor })
+    expect(later.content[0]?.text).toMatch(/^Refused: VALIDATION_FAILED/)
+    expect(later.content[0]?.text).toContain('list again without cursor')
     const prod = await prodAgent.call('migration_plan', {
       target: w.ids.productionTarget,
       migrationIds: [id],
@@ -255,6 +263,15 @@ describe('agent orientation tools', () => {
     })
     const waiting = await prodAgent.call('plan_apply', { planId: prod.structuredContent?.['id'] })
     expect(waiting.structuredContent?.['state']).toBe('awaiting_approval')
+    // Nothing ran yet: the list names what it will run, so two waiting operations differ.
+    const listed = await prodAgent.call('operation_list', {
+      state: 'awaiting_approval',
+      actor: 'self',
+    })
+    const items = (listed.structuredContent?.['items'] ?? []) as Record<string, unknown>[]
+    expect(items.find((o) => o['id'] === waiting.structuredContent?.['id'])).toMatchObject({
+      migrations: [{ migrationId: id, name: expect.any(String), applyOutcome: 'not_started' }],
+    })
     const after = await prodAgent.call('whoami', {})
     expect(after.structuredContent?.['awaitingApproval']).toBe(Number(before) + 1)
     // The CLI's view of the same use case.
@@ -360,6 +377,73 @@ describe('agent orientation tools', () => {
       }),
     ])
   })
+
+  it('plan_explain and the approval read the same setting: never that of the target', async () => {
+    const set = (kind: string, id: string, revision: number, allowed: boolean, cooling = 600) =>
+      w.db.asSuperuser((c) =>
+        c.query(
+          `INSERT INTO policy.rule_settings (scope_kind, scope_id, rule_id, revision, params, created_by)
+           VALUES ($1, $2, 'approval.self-approval', $3, 
+             jsonb_build_object('allowed', $4::boolean, 'criticalCoolingSeconds', $5::int), 'test')`,
+          [kind, id, revision, allowed, cooling],
+        ),
+      )
+    /**
+     * What the explanation says, and whether the person's own approval is then taken: for a plan
+     * the agent made for them, and for one they made themselves.
+     */
+    const both = async (column: string, by: 'agent' | 'person') => {
+      const id = newUlid(Date.now())
+      const staged = await agent.call('migration_plan', {
+        target: w.ids.stagingTarget,
+        bundles: [columnBundle(id, column)],
+        defaults: DEFAULTS,
+      })
+      await agent.call('plan_apply', { planId: staged.structuredContent?.['id'] })
+      await w.drive()
+      const request = { migrationIds: [id], defaults: DEFAULTS }
+      const target = w.ids.productionTarget
+      const call = w.owner.browser
+      const plan =
+        by === 'agent'
+          ? (await prodAgent.call('migration_plan', { target, ...request })).structuredContent
+          : (await call.call('POST', `/api/v1/targets/${target}/migrations/plans`, request)).body
+      const planId = String(plan?.['id'])
+      const explained = await prodAgent.call('plan_explain', { planId })
+      const requirements = explained.structuredContent?.['requirements'] as {
+        kind: string
+        selfApproval?: boolean
+      }[]
+      await w.owner.reauth()
+      const applied =
+        by === 'agent'
+          ? (await prodAgent.call('plan_apply', { planId })).structuredContent
+          : (await call.call('POST', `/api/v1/plans/${planId}/apply`, {})).body
+      expect(applied?.['state']).toBe('awaiting_approval')
+      const decided = await call.call('POST', `/api/v1/approvals/${applied?.['id']}/approve`, {
+        planHash: plan?.['planHash'],
+        acknowledgeSelfApproval: true,
+      })
+      if (decided.status === 200) await w.drive()
+      else {
+        expect(decided.body.code).toBe('POLICY_DENIED')
+        await call.call('POST', `/api/v1/operations/${applied?.['id']}/cancel`, {})
+      }
+      return [requirements.find((r) => r.kind === 'approval')?.selfApproval, decided.status === 200]
+    }
+    // An old setting of the target, as one could be planned before: it forbids, the installation allows.
+    await set('target', w.ids.productionTarget, 1, false)
+    expect(await both('own_allowed', 'person')).toEqual([true, true])
+    await set('target', w.ids.productionTarget, 2, true)
+    await set('installation', 'installation', 1, false)
+    expect(await both('own_refused', 'person')).toEqual([false, false])
+    // What an agent made for a person is no self-approval: the person decides it.
+    expect(await both('agent_made', 'agent')).toEqual([true, true])
+    // A stored value the rule does not understand refuses every approval, and the explanation says so.
+    await set('installation', 'installation', 2, true, 172_800)
+    expect(await both('not_readable', 'agent')).toEqual([false, false])
+    await set('installation', 'installation', 3, true)
+  })
 })
 
 describe('UXT-5 round 2 (F13, F4, F8, F16, N5, N6, N9, N11)', () => {
@@ -413,7 +497,7 @@ describe('UXT-5 round 2 (F13, F4, F8, F16, N5, N6, N9, N11)', () => {
     expect(refusalBody(hidden)['remediation']).toBe(refusalBody(unknown)['remediation'])
   })
 
-  it('plans and operations say whether an agent acted (F8); lists carry no migration detail (F16)', async () => {
+  it('plans and operations say whether an agent acted (F8); lists name the migrations without their detail (F16)', async () => {
     const planned = await agent.call('migration_plan', {
       target: w.ids.stagingTarget,
       bundles: [columnBundle(newUlid(Date.now()), 'agent_flag_col')],
@@ -430,10 +514,22 @@ describe('UXT-5 round 2 (F13, F4, F8, F16, N5, N6, N9, N11)', () => {
       operationId: applied.structuredContent?.['id'],
     })
     expect(one.structuredContent?.['migrations']).toBeDefined()
+    const plans = await agent.call('plan_list', { target: w.ids.stagingTarget, actor: 'self' })
+    const listedPlan = (
+      (plans.structuredContent?.['items'] ?? []) as { id: string; migrations?: unknown }[]
+    ).find((p) => p.id === planned.structuredContent?.['id'])
+    expect(listedPlan?.migrations).toEqual([
+      { migrationId: expect.any(String), name: 'add-agent-flag-col' },
+    ])
     const list = await agent.call('operation_list', { planId: planned.structuredContent?.['id'] })
     const [item] = (list.structuredContent?.['items'] ?? []) as Record<string, unknown>[]
     expect(item?.['id']).toBe(applied.structuredContent?.['id'])
-    expect(item).not.toHaveProperty('migrations')
+    // What the operation changes is named in the list; gates and next steps stay on operation_get.
+    expect(item?.['migrations']).toEqual([
+      expect.objectContaining({ migrationId: expect.any(String), name: expect.any(String) }),
+    ])
+    expect(JSON.stringify(item?.['migrations'])).not.toMatch(/"(gate|nextSteps)"/)
+    expect(item).not.toHaveProperty('verifications')
     expect(item?.['actor']).toMatchObject({ agent: true })
     // A person through the CLI is not an agent: the same use case over REST.
     const cli = await w.apiToken(
@@ -602,5 +698,91 @@ describe('UXT-5 round 2 (F13, F4, F8, F16, N5, N6, N9, N11)', () => {
     expect(
       ((expired.structuredContent?.['items'] ?? []) as { id: string }[]).map((p) => p.id),
     ).toContain(planId)
+  })
+})
+
+/** The way an agent finishes a concurrent index build that the rows did not allow. */
+describe('a unique index on rows with duplicates', () => {
+  it('names the failed statement, asks for the rows, then for the cleanup, and ends', async () => {
+    const pg17 = serverFor(17)
+    const onStaging = (sql: string) => runAsSuperuser(pg17, w.ids.stagingDatabase, [sql])
+    await onStaging(
+      "INSERT INTO public.accounts (id, note) VALUES (9001, 'twice'), (9002, 'twice')",
+    )
+    const id = newUlid(Date.now())
+    const made = bundle({
+      id,
+      name: 'accounts-note-key',
+      up: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS accounts_note_key ON public.accounts (note);\n',
+      verify:
+        "-- check: the index is valid\nSELECT indisvalid AND indisready AS ok FROM pg_catalog.pg_index WHERE indexrelid = to_regclass('public.accounts_note_key');\n",
+    })
+    const yaml = made.files['migration.yaml']
+      .replace('transactional: true', 'transactional: false')
+      .replace(
+        'declared: additive',
+        'declared: potentially_breaking\n  notes: "A second account with the same note is refused from now on."',
+      )
+    const planned = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [{ ...made, files: { ...made.files, 'migration.yaml': yaml } }],
+      defaults: DEFAULTS,
+    })
+    expect(planned.isError, planned.content[0]?.text.slice(0, 900)).toBeUndefined()
+    const run = async (planId: unknown) => {
+      const applied = await agent.call('plan_apply', { planId })
+      expect(applied.isError, applied.content[0]?.text.slice(0, 600)).toBeUndefined()
+      await w.drive()
+      return agent.call('operation_get', { operationId: applied.structuredContent?.['id'] })
+    }
+
+    const stopped = await run(planned.structuredContent?.['id'])
+    const text = stopped.content[0]?.text ?? ''
+    expect(text).toContain(
+      `Migration ${id}: MIGRATION_EXECUTION_FAILED at statement 0 (counted from 0), unique_violation.`,
+    )
+    expect(text).toMatch(/Next step: Some rows share a value that must be unique/)
+    expect(stopped.structuredContent).toMatchObject({
+      applyOutcome: 'partially_applied',
+      failure: { message: expect.stringMatching(/^It stopped at statement 0 .*unique_violation/) },
+      resolution: { kind: 'ask_human' },
+    })
+
+    const status = await agent.call('migration_status', { target: w.ids.stagingTarget })
+    expect(status.content[0]?.text).toContain(
+      `Migration ${id} started outside a transaction and is not finished`,
+    )
+    const other = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(newUlid(Date.now() + 1), 'while_stopped_col')],
+      defaults: DEFAULTS,
+    })
+    expect(other.content[0]?.text).toMatch(
+      /^Refused: MIGRATION_INCOMPLETE\. Next step: .*migration_resume_plan/,
+    )
+
+    const resume = (cleanup?: boolean) =>
+      agent.call('migration_resume_plan', {
+        target: w.ids.stagingTarget,
+        migrationId: id,
+        ...(cleanup === undefined ? {} : { cleanup }),
+      })
+    const denied = await resume()
+    expect(denied.content[0]?.text).toMatch(
+      /^Refused: PLAN_DENIED\. Next step: Call migration_resume_plan again with cleanup: true/,
+    )
+    expect(refusalBody(denied)['resolution']).toMatchObject({ kind: 'replan' })
+    const why = await agent.call('plan_explain', { planId: refusalBody(denied)['planId'] })
+    expect(why.structuredContent).toMatchObject({
+      findings: [{ rule: 'resume_cleanup_required', migrationId: id }],
+      resolution: { kind: 'replan', reason: expect.stringContaining('cleanup: true') },
+    })
+
+    await onStaging('DELETE FROM public.accounts WHERE id = 9002')
+    const cleaned = await resume(true)
+    expect(cleaned.isError, cleaned.content[0]?.text.slice(0, 900)).toBeUndefined()
+    const done = await run(cleaned.structuredContent?.['id'])
+    expect(done.structuredContent).toMatchObject({ state: 'succeeded' })
+    expect(done.content[0]?.text.split('\n')[0]).not.toContain('Applied is not verified')
   })
 })

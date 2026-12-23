@@ -153,3 +153,51 @@ describe('operation show: the approval round (maturation round 2, UXT-5 N2 and N
     expect(fieldsOf(canceled(undefined)).some(([k]) => k === 'Approvals')).toBe(false)
   })
 })
+
+describe('operation show: a drill that did not pass', () => {
+  it('shows the server’s next step and nothing about a migration', () => {
+    const op: Operation = {
+      ...failedByGate(),
+      kind: 'restore.drill',
+      state: 'verification_failed',
+      applyOutcome: 'applied',
+      verificationOutcome: 'failed',
+      errorCode: 'VERIFICATION_FAILED',
+      migrations: [],
+      nextAction: 'inspect',
+      failure: {
+        code: 'VERIFICATION_FAILED',
+        message: 'Verification ran and failed.',
+        remediation: 'Correct the cause; then plan a new drill.',
+      },
+    }
+    const text = JSON.stringify([operationBlocks(op), operationNext(op)])
+    expect(text).toContain('then plan a new drill')
+    expect(text).not.toMatch(/migration|forward|committed/)
+    // A server of an earlier release still sends the text for migrations.
+    const older: Operation = {
+      ...op,
+      nextAction: 'forward_fix',
+      failure: {
+        code: 'VERIFICATION_FAILED',
+        message: 'Verification ran and failed.',
+        remediation: 'Correct verify.sql or write a forward-fix migration.',
+      },
+    }
+    const stuck: Operation = {
+      ...op,
+      state: 'needs_attention',
+      verificationOutcome: 'error',
+      errorCode: 'VERIFICATION_ERROR',
+      failure: {
+        code: 'VERIFICATION_ERROR',
+        message: 'Verification could not run.',
+        remediation: 'Verification could not run. Run migration_verify again later.',
+      },
+    }
+    for (const o of [older, stuck])
+      expect(JSON.stringify([operationBlocks(o), operationNext(o)])).not.toMatch(
+        /migration|forward|verify\.sql/,
+      )
+  })
+})

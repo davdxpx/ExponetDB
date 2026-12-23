@@ -3,6 +3,40 @@
 Written by the release train (exponetdb-docs/12-operations/versioning.md); newest first.
 Every entry is the title of a merged pull request.
 
+## 0.10.20.2 (2026-12-23)
+
+### Features
+
+- **mcp:** answers name the cause and the next step first ([#178](https://github.com/davdxpx/ExponetDB/pull/178))
+- **backups:** show what a recovery would leave out before anyone plans it ([#177](https://github.com/davdxpx/ExponetDB/pull/177))
+- **web:** answer "is everything all right?" on the start page ([#171](https://github.com/davdxpx/ExponetDB/pull/171))
+- **diagnostics:** a deviation says when it was made, by what, and the way back ([#163](https://github.com/davdxpx/ExponetDB/pull/163))
+- **web:** the overview leads to the first database while none is connected ([#162](https://github.com/davdxpx/ExponetDB/pull/162))
+- **secrets:** a master key changes in three steps, without a role that stops being ready ([#150](https://github.com/davdxpx/ExponetDB/pull/150))
+- **backups:** verify a logical backup, file by file and row by row ([#149](https://github.com/davdxpx/ExponetDB/pull/149))
+- **audit:** the chain is compared with its exported checkpoint copies ([#146](https://github.com/davdxpx/ExponetDB/pull/146))
+- **control-store:** prove a dump of the Control Store and rehearse its loss ([#145](https://github.com/davdxpx/ExponetDB/pull/145))
+- **backups:** a backup is proven only once it was restored and counted ([#124](https://github.com/davdxpx/ExponetDB/pull/124))
+
+### Fixes
+
+- **backups:** keep one WAL range for every timeline ([#180](https://github.com/davdxpx/ExponetDB/pull/180))
+- **backups:** refuse a restore that would follow the wrong history ([#179](https://github.com/davdxpx/ExponetDB/pull/179))
+- **web:** keep row filter values out of the address and open a selected object ([#172](https://github.com/davdxpx/ExponetDB/pull/172))
+- **migrations:** class a statement by everything it deletes ([#170](https://github.com/davdxpx/ExponetDB/pull/170))
+- **web:** ordinary line ends of a certificate are no hidden characters in a confirmation ([#168](https://github.com/davdxpx/ExponetDB/pull/168))
+- **migrations:** a resume that stops again can be resumed ([#166](https://github.com/davdxpx/ExponetDB/pull/166))
+- **backups:** say what is missing instead of overdue, never checked and a forward fix ([#165](https://github.com/davdxpx/ExponetDB/pull/165))
+- **diagnostics:** one change made outside shows as one deviation ([#152](https://github.com/davdxpx/ExponetDB/pull/152))
+- **nodes:** reading a cluster through a node asks for the cluster's own authority ([#144](https://github.com/davdxpx/ExponetDB/pull/144))
+- **diagnostics:** drift findings no longer pile up after a corrected verification ([#142](https://github.com/davdxpx/ExponetDB/pull/142))
+- **deps:** es-toolkit and hono without their known vulnerabilities ([#141](https://github.com/davdxpx/ExponetDB/pull/141))
+- **operations:** a database that cannot be reached at the start of a change is named as the cause ([#138](https://github.com/davdxpx/ExponetDB/pull/138))
+- **operations:** the unknown outcome of a migration is looked into after 30 seconds ([#134](https://github.com/davdxpx/ExponetDB/pull/134))
+- **control-store:** requests at the same moment no longer wait for each other until a timeout ([#131](https://github.com/davdxpx/ExponetDB/pull/131))
+- **backups:** a released run never holds back later backups ([#126](https://github.com/davdxpx/ExponetDB/pull/126))
+- **backups:** read the whole backup list and say why when it is incomplete ([#121](https://github.com/davdxpx/ExponetDB/pull/121))
+
 ## 0.10.10.0 (2026-12-22)
 
 ### Features

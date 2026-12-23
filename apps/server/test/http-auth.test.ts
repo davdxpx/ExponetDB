@@ -198,6 +198,7 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       'planRevisionPurge',
       'planServerRetirement',
       'planSessionTermination',
+      'previewRestore',
       'recordOfflineDrill',
       'refreshBackupCatalog',
       'runAdvisors',
