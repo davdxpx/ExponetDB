@@ -1,7 +1,7 @@
 import { defaultStringifySearch } from '@tanstack/react-router'
 import { targetHref } from '../../shell/navigation.ts'
 import type { SchemaKind } from '../target/params.ts'
-import type { ObjectKey } from './schema-model.ts'
+import type { ObjectKey } from './object-key.ts'
 
 /**
  * The validated search of `/t/…/schema/<kind>`: what a link carries so that a

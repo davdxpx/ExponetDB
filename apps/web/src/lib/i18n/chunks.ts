@@ -33,6 +33,7 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'executionRoles',
     'fleet',
     'fleetAnswer',
+    'search',
     'infrastructure',
     'refusals',
     'target',

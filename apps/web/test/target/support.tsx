@@ -46,6 +46,8 @@ export class World {
   installation: unknown
   /** What `GET /findings` answers with for a request; unset, the path is a 404. */
   globalFindings: ((url: URL) => unknown) | undefined
+  /** Answers of further reads, by the exact path of the request. */
+  readonly answers = new Map<string, (url: URL) => unknown>()
   /** The requests received, as `path?query`. */
   readonly requests: string[] = []
   private nextId = 1
@@ -165,6 +167,8 @@ export function answer(world: World, input: string | URL | Request): Response {
     }
   }
   if (url.pathname === '/api/v1/me') return json(200, me(world))
+  const own = world.answers.get(url.pathname)
+  if (own !== undefined) return json(200, own(url))
   if (url.pathname === '/api/v1/installation' && world.installation !== undefined) {
     return json(200, world.installation)
   }

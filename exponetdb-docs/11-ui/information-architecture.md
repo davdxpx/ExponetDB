@@ -666,6 +666,40 @@ yet"; a permission the person lacks; target unreachable or "cannot tell"; node
 offline, absent or "cannot tell". Target, health and environments are read
 every 30 seconds; the target outlet is keyed by the target id.
 
+### 3.1 Search over everything
+
+**[OBSERVED]** (`apps/web/src/features/search/`) `Mod+K`, or the search field in
+the header, searches the installation and not only the commands. Results stand
+above the commands in the same list, so arrow keys and Enter work alike.
+
+| Found | By | From | Needs |
+|---|---|---|---|
+| databases, projects | product, project, environment | 2 characters | `targets.read` |
+| servers, clusters | name | 2 characters | `nodes.read` |
+| people, service accounts | name, address | 2 characters | `access.read` |
+| open findings (the newest 200) | summary, object, code, database | 2 characters | `diagnostics.read` |
+| tables and every other object with a page | name, or `schema.name` | 3 characters | `schema.read` on the database |
+| an operation, plan, server, cluster, node or client | its pasted id | the whole id | nothing is read; the page answers |
+
+- Every word must occur. The exact name comes first, then names that begin with
+  it. A product, project or environment typed beside another word narrows the
+  search for tables to such databases (`staging orders`).
+- Nothing is read before a person types. Tables are read through `GET
+  /targets/{target}/schema/search` once the typing rests for a quarter of a
+  second, in at most eight active databases: the one the person is on first,
+  then the ones opened lately. The server answers from the snapshot of the
+  last 30 seconds, else it takes a new one.
+- **The search says what it did not look at**: what still loads, what failed
+  (with "Try again"), which list was cut, and how many databases were left out.
+  "Nothing matches your search." appears only when every part answered in full;
+  otherwise it says "Nothing found so far."
+- Names come from databases and people: they are shown as text with hidden
+  characters marked, and travel to a page only as an encoded query value or a
+  validated id.
+- Commands match by whole words or parts of them; letters scattered over a name
+  no longer match. An entry a person sees selected stays selected when more
+  results arrive.
+
 ## 4. SQL
 
 **[DECIDED]** The SQL section has two modes and no third.
