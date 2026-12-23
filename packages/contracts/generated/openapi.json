@@ -1873,7 +1873,7 @@
                   "type": "string"
                 },
                 "targetOverrides": {
-                  "description": "Targets with their own setting of this rule (may require more or fewer).",
+                  "description": "Targets with their own setting of this rule (may require more or fewer); 0 for a rule that takes none.",
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
@@ -23105,6 +23105,10 @@
               "warn"
             ],
             "type": "string"
+          },
+          "takesTargetSettings": {
+            "description": "Whether a setting of one target can change what this rule decides. When false, a plan for such a setting is refused and an existing one has no effect.",
+            "type": "boolean"
           },
           "version": {
             "maximum": 9007199254740991,
