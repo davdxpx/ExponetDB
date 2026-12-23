@@ -718,7 +718,7 @@ func majorCutShort(t *testing.T, part, parts int) {
 		}
 		at, err = convert(tryCtx)
 		// A query can end by the deadline a moment before the context does.
-		cancelled := tryCtx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded)
+		cancelled := tryCtx.Err() != nil || timeUp(err)
 		cancel()
 		if err == nil {
 			break
