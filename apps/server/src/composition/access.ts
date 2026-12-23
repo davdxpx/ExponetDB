@@ -20,7 +20,12 @@ import { backupRequirementMet } from '@exponetdb/backups'
 import type { ControlStore } from '@exponetdb/control-store'
 import { diagnosticsKinds, MigrationBaselineStore } from '@exponetdb/diagnostics'
 import { migrationKinds } from '@exponetdb/migrations-engine'
-import { capabilityKinds, livePolicySubject, nodeKinds } from '@exponetdb/nodes'
+import {
+  capabilityKinds,
+  livePolicySubject,
+  nodeKinds,
+  type OfferedAgentRelease,
+} from '@exponetdb/nodes'
 import {
   describeError,
   fail,
@@ -50,6 +55,7 @@ import { registryChains } from '@exponetdb/registry'
 import { keyringStatus } from '@exponetdb/secrets'
 import { BUILD } from '../config/build-info.ts'
 import type { AuthOperatorConfig, ServeConfig } from '../config/env.ts'
+import { imageAgentPackage } from './agent-release.ts'
 import {
   BACKUP_BINDINGS,
   backupKindsFor,
@@ -120,10 +126,14 @@ export function composeAccess(
   config: ServeConfig,
   services: Pick<RoleServices, 'store' | 'keyring'> & { readonly readiness?: Readiness },
   runtime: Pick<Runtime, 'clock'> & { readonly logger?: Runtime['logger'] },
-  /** Tests only: a notification channel (no channel is configured in production, OD-21). */
-  testing: { readonly channel?: NotificationChannel } = {},
+  /** Tests only: a notification channel (no channel is configured in production, OD-21), another agent release. */
+  testing: {
+    readonly channel?: NotificationChannel
+    readonly agentRelease?: OfferedAgentRelease
+  } = {},
 ): AccessComposition {
   const rules = new RuleRegistry(POLICY_RULES)
+  const agentRelease = testing.agentRelease ?? imageAgentPackage
   const rt = {
     store: services.store,
     keyring: services.keyring,
@@ -137,7 +147,7 @@ export function composeAccess(
     ...registryKindsFor(rt, connector),
     ...nodeKinds({ store: services.store, clock: runtime.clock }),
     // Acceptance checks only: serve signs no job.
-    ...capabilityKinds(rt),
+    ...capabilityKinds({ ...rt, agentRelease }),
     // Acceptance checks only (observer reads): serve holds no migrator secret.
     ...migrationKinds({ ...rt, connector, engineVersion: codeVersion() }),
     // Wave 8: drift acceptance; serve checks its bindings live when a person applies it.
@@ -181,6 +191,7 @@ export function composeAccess(
         connector,
         controlStoreSystemIdentifier: controlStoreSystemIdentifier(services.store),
         egressAddresses: config.egressAddresses,
+        agentRelease,
       },
       observation: { store: services.store, connector, installationId: config.installationId },
       // The same backup bindings as the registry kinds (registryKindsFor).
@@ -271,6 +282,8 @@ export function workerKinds(
     readonly backups: 'disabled' | 'nonprod' | 'all'
     readonly restores: 'disabled' | 'scratch' | 'all'
   },
+  /** The agent release of the image; tests name another one. */
+  agentRelease: OfferedAgentRelease = imageAgentPackage,
 ) {
   const rt = {
     store: services.store,
@@ -283,7 +296,7 @@ export function workerKinds(
     ...accessKinds(services.store, runtime.clock),
     ...registryKindsFor(rt, connector),
     ...nodeKinds({ store: services.store, clock: runtime.clock }),
-    ...capabilityKinds({ ...rt, connector }),
+    ...capabilityKinds({ ...rt, connector, agentRelease }),
     ...migrationKinds({
       ...rt,
       connector,

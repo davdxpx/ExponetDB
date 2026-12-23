@@ -413,12 +413,10 @@ describe('one change across the Web App, MCP and the audit trail', () => {
 
     // 6. The target's Activity page: the operation (applied and verified) and its audit events.
     await page.goto(`${ORIGIN}/t/${w.ids.slug}/${project.slug}/production/activity`)
-    const operationRow = page.locator(`tr[data-operation="${operationId}"]`)
+    const operationRow = page.locator(`#timeline li[data-operation="${operationId}"]`)
     await operationRow.waitFor()
-    const cells = (await operationRow.locator('td').allTextContents()).join(' | ')
-    expect(cells).toContain('succeeded')
-    expect(cells).toContain('applied')
-    expect(cells).toContain('passed')
+    expect(await operationRow.getAttribute('data-state')).toBe('succeeded')
+    expect(await operationRow.textContent()).toContain('Applied and verified')
     const auditItems = page.locator('li[data-audit]')
     await auditItems.first().waitFor()
     const auditText = (await auditItems.allTextContents()).join('\n')
