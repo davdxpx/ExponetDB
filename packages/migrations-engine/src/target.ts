@@ -13,12 +13,13 @@ import {
   RowShapeError,
   readLedgerMeta,
   readLedgerRows,
+  relationLinks,
   relationSizes,
   snapshotWithin,
   sql,
   TargetError,
 } from '@exponetdb/postgres'
-import type { StoredCodeCatalog } from '@exponetdb/postgres/parser'
+import type { RelationLinks, StoredCodeCatalog } from '@exponetdb/postgres/parser'
 import {
   type Connector,
   type OpenedSession,
@@ -48,6 +49,8 @@ export interface TargetState {
   readonly relations: ReadonlyMap<string, RelationSize>
   /** `schema.table.column` with a validated CHECK (column IS NOT NULL) (VC-030). */
   readonly provenNotNull: ReadonlySet<string>
+  /** What a statement locks beside what it names; null when not read, or too much to read. */
+  readonly links: RelationLinks | null
   readonly systemIdentifier: string
   readonly databaseOid: string
   readonly serverVersionNum: number
@@ -154,6 +157,7 @@ export async function readTargetState(
   const extensions = await installedExtensions(tx)
   const relations = options.sizes === false ? new Map() : await relationSizes(tx)
   const provenNotNull = options.sizes === false ? new Set<string>() : await provenNotNullColumns(tx)
+  const links = options.sizes === false ? null : await relationLinks(tx)
   return {
     marker: marker.marker,
     meta,
@@ -165,6 +169,7 @@ export async function readTargetState(
     extensions,
     relations,
     provenNotNull,
+    links,
     systemIdentifier: tx.facts.systemIdentifier,
     databaseOid: tx.facts.databaseOid,
     serverVersionNum: tx.facts.serverVersionNum,
@@ -222,6 +227,7 @@ export async function readObservedState(
     extensions: await installedExtensions(tx),
     relations: await relationSizes(tx),
     provenNotNull: await provenNotNullColumns(tx),
+    links: await relationLinks(tx),
     systemIdentifier: tx.facts.systemIdentifier,
     databaseOid: tx.facts.databaseOid,
     serverVersionNum: tx.facts.serverVersionNum,

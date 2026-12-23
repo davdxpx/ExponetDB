@@ -1231,7 +1231,7 @@ describe('partition attach and detach lock the partition (review REV-MIG round 4
       expect(['high', 'critical']).not.toContain(r.bundles[0]?.lockSeverity)
     })
 
-    it(`locks parent and partition on DETACH, both lightly with CONCURRENTLY (PostgreSQL ${major})`, () => {
+    it(`locks parent and partition on DETACH, the parent lightly with CONCURRENTLY (PostgreSQL ${major})`, () => {
       const plain = lint(
         [
           bundle({
@@ -1257,8 +1257,94 @@ describe('partition attach and detach lock the partition (review REV-MIG round 4
       )
       expect(concurrent.bundles[0]?.statements[0]?.locks).toEqual([
         expect.objectContaining({ on: 'public.p', mode: 'SHARE UPDATE EXCLUSIVE' }),
-        expect.objectContaining({ on: 'public.big', mode: 'SHARE UPDATE EXCLUSIVE' }),
+        expect.objectContaining({ on: 'public.big', mode: 'ACCESS EXCLUSIVE', severity: 'high' }),
       ])
     })
   }
+})
+
+describe('locks known only with the catalog', () => {
+  const catalog: CatalogFacts = {
+    source: 'live',
+    observedAt: '2026-12-23T00:00:00Z',
+    relations: new Map(),
+    links: { foreignKeys: [], partitions: [], inheritors: [], views: new Set(['public.there']) },
+  }
+  const replace = (name: string) => `CREATE OR REPLACE VIEW public.${name} AS SELECT 1 AS a;\n`
+  const severities = (ups: string[], ctx: Partial<LintContext> = { catalog }) =>
+    lint(
+      ups.map((up) => bundle({ up, id: ulid() })),
+      ctx,
+    ).bundles.map((b) => b.lockSeverity)
+
+  it('locks a replaced view only when it can be there', () => {
+    expect(severities([replace('there')])).toEqual(['high'])
+    expect(severities([replace('new_one')])).toEqual(['none'])
+    // Without a catalog, after a bundle that made it, and after code nobody can read.
+    expect(severities([replace('new_one')], {})).toEqual(['high'])
+    expect(severities([replace('new_one'), replace('new_one')])).toEqual(['none', 'high'])
+    expect(severities(['DO $$ BEGIN END $$;\n', replace('new_one')])).toEqual(['none', 'high'])
+    for (const maker of [
+      'ALTER SCHEMA old RENAME TO public;\n',
+      'CREATE EXTENSION pg_stat_statements SCHEMA public;\n',
+      'CREATE SCHEMA s CREATE VIEW new_one AS SELECT 1 AS a;\n',
+      'ALTER EXTENSION pg_stat_statements SET SCHEMA public;\n',
+      'ALTER VIEW s.new_one SET SCHEMA public;\n',
+    ]) {
+      expect(severities([maker, replace('new_one')])[1], maker).toBe('high')
+    }
+    expect(severities(['CREATE TABLE public.a (id int);\n', replace('new_one')])[1]).toBe('none')
+  })
+
+  it('does not count what depends on a table of the same transaction', () => {
+    const made = 'CREATE TABLE public.nn (id int, b int);\n'
+    for (const sql of [
+      'ALTER TABLE public.nn DROP COLUMN b CASCADE;',
+      'DROP TABLE public.nn CASCADE;',
+    ]) {
+      expect(severities([`${made}${sql}\n`])).toEqual(['none'])
+      expect(severities([`${sql}\n`])).toEqual(['high'])
+      // An older table that references it by now loses its foreign key.
+      const tied = 'ALTER TABLE public.old ADD FOREIGN KEY (x) REFERENCES public.nn NOT VALID;\n'
+      expect(severities([`${made}${tied}${sql}\n`])).toEqual(['high'])
+    }
+    // A function or schema of that name is something else.
+    expect(severities([`${made}DROP FUNCTION public.nn() CASCADE;\n`])).toEqual(['high'])
+    expect(severities([`${made}DROP SCHEMA nn CASCADE;\n`])).toEqual(['high'])
+  })
+
+  it('keeps the strongest of two locks on one table', () => {
+    const statements = (sql: string, links: Partial<NonNullable<CatalogFacts['links']>>) => {
+      const r = lint([bundle({ up: sql })], {
+        catalog: {
+          ...catalog,
+          links: { foreignKeys: [], partitions: [], inheritors: [], views: new Set(), ...links },
+        },
+      })
+      return r.bundles[0]?.statements[0]?.locks.map((l) => [l.on, l.mode, l.severity])
+    }
+    const key = (n: number) => ({
+      from: 'public.a',
+      to: `public.b${n}`,
+      name: `k${n}`,
+      inherited: false,
+      key: '',
+      columns: ['b'],
+      referenced: ['id'],
+    })
+    expect(
+      statements(
+        'ALTER TABLE public.a DROP CONSTRAINT k1, ADD FOREIGN KEY (c) REFERENCES public.b1 (id);\n',
+        { foreignKeys: [key(1)] },
+      ),
+    ).toEqual([
+      ['public.a', 'ACCESS EXCLUSIVE', 'high'],
+      ['public.b1', 'ACCESS EXCLUSIVE', 'high'],
+    ])
+    const many = statements('DROP TABLE public.a;\n', {
+      foreignKeys: Array.from({ length: 250 }, (_, i) => key(i)),
+    })
+    expect(many).toHaveLength(102)
+    expect(many?.at(-1)?.[0]).toBe('150 more locks on linked tables')
+  })
 })
