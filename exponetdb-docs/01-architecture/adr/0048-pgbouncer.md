@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (2026-12-23). Nothing is built. Revised twice the same day after two independent reviews that tried it in containers |
+| Status | **Accepted for development** (2026-12-23, decided under the owner's delegation: an administrator sees a full pool and can change its size without a reload that would load somebody else's edits). Nothing is built. Revised twice the same day after two independent reviews that tried it in containers |
 | Date | 2026-12-23 |
 | Builds on | [C-1](../../00-product/constitution.md) (ExponetDB is never in the data path), OD-20 (ExponetDB owns a managed include, not the file), [ADR-0014](./0014-node-agent-outbound-mtls.md) (typed capabilities), [ADR-0037](./0037-durable-long-running-node-capabilities.md) (transient units) |
 | Related | [`capabilities.md`](../../07-node-agent/capabilities.md), [`performance.md`](../../10-observability/performance.md) (limits per role), [`vision-and-scope.md`](../../00-product/vision-and-scope.md#non-goals) |
@@ -290,6 +290,6 @@ that need a reload, other poolers.
 
 | Piece | Contains | State |
 |---|---|---|
-| 1 | configuration entry, console mode, `pooler.inspect@1`, the test against three versions | planned |
+| 1 | first the test that repeats the tables above against three versions, because this record rests on them; then configuration entry, console mode, `pooler.inspect@1` | planned |
 | 2 | REST, command line, section on the cluster's page, runbook | planned |
 | 3 | `pooler.apply@1`, plan kind, form, lab with running clients | planned |
