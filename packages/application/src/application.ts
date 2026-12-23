@@ -239,6 +239,7 @@ import { ProfileUseCases, profileView, readProfiles } from './profiles.ts'
 import { QueryUseCases, type ReadParties } from './queries.ts'
 import { RawStatementUseCases } from './raw-statements.ts'
 import {
+  type OpenOperation,
   type RegistryHost,
   type RegistryServices,
   RegistryUseCases,
@@ -3403,13 +3404,15 @@ export class Application {
    * and accepted in one transaction, executed by the worker. A refusal at
    * acceptance commits nothing but the plan and, when it is stale, its
    * invalidation; a plan refused because the target could not be read expires.
+   * `create` may name an open operation that already does the same: nothing new
+   * is planned then, and that operation is the answer.
    */
   async #inline(
     caller: Caller,
     action: string,
     idempotency: { readonly key: string; readonly requestHash: string } | undefined,
     subject: (tx: Tx) => Promise<SubjectRef>,
-    create: (tx: Tx, actor: RegistryActor) => Promise<PlanRecord>,
+    create: (tx: Tx, actor: RegistryActor) => Promise<PlanRecord | OpenOperation>,
   ): Promise<OperationView> {
     const registry = this.#d.registry
     if (registry === undefined) {
@@ -3428,20 +3431,36 @@ export class Application {
         }
       }
       const actor = actorFor(caller, action)
-      const plan = await create(tx, actor)
-      const result = await applyRegistryPlan(tx, registry.accept, actor, plan.planId)
-      if (result.status === 'refused') {
-        if (idempotency !== undefined) {
-          await releaseIdempotent(tx, {
-            principal: idempotencyPrincipal(caller),
-            key: idempotency.key,
-          })
+      const made = await create(tx, actor)
+      let operationId: string
+      if ('openOperationId' in made) {
+        operationId = made.openOperationId
+        const plan = await readPlan(tx, made.openPlanId)
+        if (
+          plan === undefined ||
+          !(await this.#mayRead(tx, caller, 'operation.get', plan.kind, {
+            kind: 'plan',
+            subject: subjectOf(plan),
+          }))
+        ) {
+          throw new RegistryError('OPERATION_CONFLICT', { blockingOperationId: operationId })
         }
-        // The plan an inline refusal invalidated: `PLAN_STALE` names it in its details.
-        Object.defineProperty(result.error, 'planId', { value: plan.planId, enumerable: false })
-        return { error: result.error }
+      } else {
+        const result = await applyRegistryPlan(tx, registry.accept, actor, made.planId)
+        if (result.status === 'refused') {
+          if (idempotency !== undefined) {
+            await releaseIdempotent(tx, {
+              principal: idempotencyPrincipal(caller),
+              key: idempotency.key,
+            })
+          }
+          // The plan an inline refusal invalidated: `PLAN_STALE` names it in its details.
+          Object.defineProperty(result.error, 'planId', { value: made.planId, enumerable: false })
+          return { error: result.error }
+        }
+        operationId = result.operation.operationId
       }
-      const view = await this.#operationFor(tx, caller, result.operation.operationId)
+      const view = await this.#operationFor(tx, caller, operationId)
       if (idempotency !== undefined) {
         await completeIdempotent(tx, {
           principal: idempotencyPrincipal(caller),

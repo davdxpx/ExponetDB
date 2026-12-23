@@ -406,6 +406,35 @@ describe('backup reads', () => {
     expect(await shown({ lastVerifiedBackupAt: null })).toContain('checked: never')
   })
 
+  it('says that a check waits or runs, and that the last one gave no answer', async () => {
+    const shown = async (check: Record<string, unknown>) => {
+      on('GET', `/clusters/${CLS}/backups`, () =>
+        catalog(
+          [
+            {
+              ...backupEntry(1),
+              latestCheck: {
+                operationId: id('op', 9),
+                reason: null,
+                requestedAt: T,
+                startedAt: null,
+                finishedAt: null,
+                ...check,
+              },
+            },
+          ],
+          null,
+        ),
+      )
+      return (await cli(['backup', 'list', CLS])).stdout.replace(/\s+/g, ' ')
+    }
+    expect(await shown({ state: 'waiting' })).toContain('passed; check waits, ')
+    expect(await shown({ state: 'running', startedAt: T })).toContain('passed; being checked, ')
+    const lost = await shown({ state: 'not_finished', reason: 'repository_missing', finishedAt: T })
+    expect(lost).toContain('passed')
+    expect(lost).toContain(`last check gave no answer: ${id('op', 9)}`)
+  })
+
   it('shows the times that can be restored where nothing counts as protection', async () => {
     on('GET', `/clusters/${CLS}/backups`, (): Answer => {
       const [status, body, operation] = catalog([backupEntry(1)], null) as [number, never, string]
