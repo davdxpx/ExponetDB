@@ -64,9 +64,17 @@ function sourceOf(
     throw new UsageError('Give --at or --backup, not both.')
   if (backup !== undefined) return { backupId: backup }
   if (at === undefined) return { latest: true }
-  // A time without a zone would silently mean the zone of this machine.
-  const ms = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(at) ? Date.parse(at) : Number.NaN
-  if (Number.isNaN(ms))
+  // Strict: Date.parse alone takes a time without a zone as this machine's, and 30 February as 2 March.
+  const day =
+    /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.exec(at)?.[1]
+  const midnight = new Date(`${day}T00:00:00Z`)
+  const ms = Date.parse(at)
+  if (
+    day === undefined ||
+    Number.isNaN(ms) ||
+    Number.isNaN(midnight.getTime()) ||
+    midnight.toISOString().slice(0, 10) !== day
+  )
     throw new UsageError(
       `--at needs a time with its zone, like 2026-11-04T21:15:00Z, not ${JSON.stringify(at)}.`,
     )

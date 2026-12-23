@@ -107,9 +107,9 @@ proven window; it does not check the node or the policy, which the plan does.
 
 | Said | From |
 |---|---|
-| the point the copy reaches. `exact`: the requested time; PostgreSQL ends a recovery that cannot reach it with an error. `at_most`, for the latest point or a named backup: when the newest listed WAL file was **copied** (`last_archived_time`). After an archive backlog its data is older, and WAL archived since leads further. `at_least`: the end of the backup, when WAL is missing after it, could not be listed or has no measured time | the catalog mirror and the WAL coverage |
+| the point the copy reaches. `exact`: the requested time; PostgreSQL ends a recovery that cannot reach it with an error. `as_listed`, for the latest point or a named backup: when the newest listed WAL file was **copied** (`last_archived_time`). It bounds nothing: after an archive backlog its data is older, and WAL archived since leads further. `at_least`: the end of the backup, when WAL is missing after it, could not be listed or has no measured time | the catalog mirror and the WAL coverage |
 | the span missing since then, with the clock difference the node last reported | the same, and the heartbeat |
-| from when on nothing is known to be in this repository, when the archive was listed, and whether archiving was failing | the WAL coverage and `wal.archive_status` |
+| from when on the last listing shows nothing in this repository, when the archive was listed, and whether archiving was failing | the WAL coverage and `wal.archive_status` |
 | migrations applied or reverted, and roles, passwords and extensions changed by ExponetDB: after the requested time, otherwise since the end of the backup, the last point surely in the copy (then marked as possibly in it) | the ledger mirror with the time it was read, and the operations with the time their run ended |
 | how many other registered databases go back to the same point (a physical backup restores the whole cluster), the migrations recorded in them and how many ledgers were never read | the registry and the ledger mirror |
 | how long the last passed, counted drill took | the drill record |

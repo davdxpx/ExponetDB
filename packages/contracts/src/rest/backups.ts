@@ -665,16 +665,16 @@ export const RestorePreviewSchema = z
         basis: z.string().meta({
           'x-extensible-enum': ['requested_time', 'archive_end', 'backup_end'],
         }),
-        bound: z.string().meta({ 'x-extensible-enum': ['exact', 'at_most', 'at_least'] }),
+        bound: z.string().meta({ 'x-extensible-enum': ['exact', 'as_listed', 'at_least'] }),
       })
       .meta({
         description:
-          'The point the copy reaches. exact: the requested time (a recovery that cannot reach it fails and leaves no usable copy). at_most: when the newest WAL file listed was copied to the archive; the data in it can be older, and WAL archived since leads further. at_least: the end of the backup, when nothing measured says how far the archive leads beyond it.',
+          'The point the copy reaches. exact: the requested time (a recovery that cannot reach it fails and leaves no usable copy). as_listed: about where the archive ended at the last listing (when its newest WAL file was copied); data in that file can be older, and WAL archived since leads further, so it bounds nothing. at_least: the end of the backup, when nothing measured says how far the archive leads beyond it.',
       }),
     missing: z.object({
       seconds: z.int().min(0).meta({
         description:
-          'From reaches.at to calculatedAt: with at_most the least that is missing going by the last listing, with at_least the most. It grows for as long as the running database is written to.',
+          'From reaches.at to calculatedAt: with as_listed only what the last listing shows, with at_least the most. It grows for as long as the running database is written to.',
       }),
       uncertaintySeconds: z.int().min(0).nullable().meta({
         description:
@@ -700,7 +700,7 @@ export const RestorePreviewSchema = z
       .nullable()
       .meta({
         description:
-          'This repository is not known to hold anything written after this time. Null when unknown.',
+          'As far as the last listing shows, this repository holds nothing written after this time. Null when unknown.',
       }),
     window: z.object({ from: TimestampSchema, to: TimestampSchema }).nullable().meta({
       description: 'The points in time this repository can restore to, going by the last reading.',

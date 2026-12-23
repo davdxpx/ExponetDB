@@ -762,7 +762,7 @@ describe('the plan review page', () => {
     const block = await screen.findByText('What would be missing')
     const section = block.closest('[data-plan-block="restore-preview"]') as HTMLElement
     expect(section).toHaveTextContent('Measured when this plan was made.')
-    expect(section).toHaveTextContent('1 h 30 min, and growing')
+    expect(section).toHaveTextContent('1 h 30 min by the last listing, and growing')
     expect(section).toHaveTextContent('Anything done without ExponetDB')
     cleanup()
     for (const analysis of [
@@ -770,6 +770,8 @@ describe('the plan review page', () => {
       { preview: null },
       { preview: { reaches: {} } },
       { preview: { ...restorePreview(), recorded: {} } },
+      { preview: { ...restorePreview(), window: undefined } },
+      { preview: { ...restorePreview(), missing: {} } },
     ]) {
       world.plans.set(PLAN, recovery(analysis))
       mountApp(`/changes/plans/${PLAN}`, world)

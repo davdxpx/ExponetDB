@@ -509,10 +509,12 @@ describe('backups of a target', () => {
     await user.click(within(action('recovery')).getByRole('button', { name: 'Plan a recovery' }))
     const dialog = await screen.findByRole('dialog')
     const shown = await within(dialog).findByRole('region', { name: 'What would be missing' })
-    await waitFor(() => expect(shown).toHaveTextContent('At least 1 h 30 min, and growing'))
+    await waitFor(() =>
+      expect(shown).toHaveTextContent('1 h 30 min by the last listing, and growing'),
+    )
     for (const text of [
-      'Its data can be older, and WAL archived since leads further.',
-      'this repository cannot bring back what was written later',
+      'Its newest data can be older, and WAL archived since leads further.',
+      'this repository cannot bring back what it does not hold by then',
       'the copy may hold some of it',
       'Whether archiving was behind.',
       'Migration applied: add-order-index',

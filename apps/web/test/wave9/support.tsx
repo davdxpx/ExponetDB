@@ -385,7 +385,7 @@ export function restorePreview(over: Record<string, unknown> = {}): Record<strin
       sizeBytes: 1_000_000,
       verification: 'passed',
     },
-    reaches: { at: at(90), basis: 'archive_end', bound: 'at_most' },
+    reaches: { at: at(90), basis: 'archive_end', bound: 'as_listed' },
     missing: { seconds: 5_400, uncertaintySeconds: 2 },
     archive: {
       newestAt: at(90),

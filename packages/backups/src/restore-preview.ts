@@ -63,7 +63,7 @@ export function reachOf(
   }
   return request.kind === 'pitr'
     ? { atMs: request.atMs, basis: 'requested_time', bound: 'exact' }
-    : { atMs: newestMs, basis: 'archive_end', bound: 'at_most' }
+    : { atMs: newestMs, basis: 'archive_end', bound: 'as_listed' }
 }
 
 /** The points in time a repository can restore to: its oldest verified, unbroken base to the archive's end. */
@@ -94,6 +94,8 @@ export async function previewRestore(
   repositoryId: string,
   request: SourceRequest,
   nowMs: number,
+  /** What the planner chose from, so its preview describes the same backup. */
+  read?: { readonly backups: SelectableBackup[]; readonly coverage: CoverageRecord[] },
 ): Promise<RestorePreview> {
   const repository = await getRepository(q, repositoryId)
   if (repository === undefined || repository.clusterId !== target.clusterId) {
@@ -101,8 +103,8 @@ export async function previewRestore(
   }
   if (repository.state === 'retired') throw conflict('repository_retired')
   if (repository.engine !== 'pgbackrest') throw new BackupError('CAPABILITY_UNAVAILABLE')
-  const backups = await selectable(q, repositoryId)
-  const coverage = await listCoverage(q, target.clusterId)
+  const backups = read?.backups ?? (await selectable(q, repositoryId))
+  const coverage = read?.coverage ?? (await listCoverage(q, target.clusterId))
   const selection = selectSource(backups, coverage, request)
   if (!selection.ok) throw conflict(selection.reason)
   const backup = backups.find((b) => b.view.id === selection.source.backupId)

@@ -764,6 +764,8 @@ describe('restores and drills', () => {
     for (const wrong of [
       [...base, '--at', '2026-11-04T21:15:00'],
       [...base, '--at', 'yesterday'],
+      [...base, '--at', '2026-02-30T10:00:00Z'],
+      [...base, '--at', '04-11-2026'],
       [...base, '--at', T, '--backup', BKP],
       ['restore', 'plan', TGT, '--repository', BKR, '--node', NOD],
     ]) {
@@ -778,7 +780,7 @@ describe('restores and drills', () => {
       clusterId: CLS,
       repositoryId: BKR,
       backup: { id: BKP, finishedAt: T, sizeBytes: 1024, verification: 'passed' },
-      reaches: { at: '2026-11-04T21:15:00.000Z', basis: 'archive_end', bound: 'at_most' },
+      reaches: { at: '2026-11-04T21:15:00.000Z', basis: 'archive_end', bound: 'as_listed' },
       missing: { seconds: 5400, uncertaintySeconds: null },
       archive: {
         newestAt: '2026-11-04T21:15:00.000Z',
@@ -817,12 +819,12 @@ describe('restores and drills', () => {
     const [request] = sent('GET', `/targets/${TGT}/restore-preview`)
     expect(request?.query.get('at')).toBe(new Date(T).toISOString())
     for (const text of [
-      'its data can be older',
-      'at least 1h 30m',
+      'its newest data can be older, WAL archived since leads further',
+      'by the last listing 1h 30m',
       'FAILING when checked',
       '1 never read',
-      'the copy may hold some of it',
-      'clock difference not measured',
+      'It may hold some of the changes listed here.',
+      'Clock difference:     not measured',
       'migration applied',
       'not measured (no counted drill passed)',
       'which rows were added, changed or deleted',
@@ -838,7 +840,9 @@ describe('restores and drills', () => {
       plan('getPlan', 'restore.execute', { change: { content: {}, analysis: { preview } } }),
     )
     const shown = await cli(['plan', 'show', id('pln', 8)])
-    expect(shown.stdout, shown.stderr).toContain('its data can be older')
+    expect(shown.stdout, shown.stderr).toContain(
+      'its newest data can be older, WAL archived since leads further',
+    )
     for (const odd of [null, { reaches: {} }]) {
       on(
         'GET',

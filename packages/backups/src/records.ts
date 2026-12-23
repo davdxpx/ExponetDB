@@ -345,7 +345,10 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
       maxArchivedAt: row.dateOrNull('max_archived_at'),
       gapEnds: gaps.map((g) => g.to),
       gapStarts: gaps.map((g) => g.from),
-      unlistedEnds: gaps.filter((g) => g.unlisted).map((g) => g.to),
+      // An end that is also a listed gap's stays a gap.
+      unlistedEnds: gaps
+        .filter((g) => g.unlisted && !gaps.some((x) => !x.unlisted && x.to === g.to))
+        .map((g) => g.to),
       observedAt: row.date('observed_at'),
     }
   })

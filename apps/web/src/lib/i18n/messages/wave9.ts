@@ -310,24 +310,27 @@ export const wave9Messages = {
   'wave9.preview.planned': 'Measured when this plan was made. The span keeps growing.',
   'wave9.preview.reaches': 'The copy reaches',
   'wave9.preview.bound.exact': 'The time you chose. A recovery that cannot reach it fails.',
-  'wave9.preview.bound.atMost':
-    'When the newest listed WAL file was copied. Its data can be older, and WAL archived since leads further.',
+  'wave9.preview.bound.asListed':
+    'About where the archive ended when last listed. Its newest data can be older, and WAL archived since leads further.',
   'wave9.preview.bound.atLeast':
     'The end of the backup. How far the archive leads beyond it is not measured.',
   'wave9.preview.missing': 'Missing since then',
   'wave9.preview.missing.at': '{value}, and growing',
-  'wave9.preview.missing.atLeast': 'At least {value}, and growing',
+  'wave9.preview.missing.asListed': '{value} by the last listing, and growing',
   'wave9.preview.missing.atMost': 'At most {value}, and growing',
   'wave9.preview.calculated': 'Calculated',
   'wave9.preview.clock': 'The clocks differ by up to {value}.',
   'wave9.preview.clock.unknown': 'The clock difference is not measured.',
   'wave9.preview.notArchived': 'Not in this repository yet',
-  'wave9.preview.notArchived.since': 'Nothing is known to be archived from after',
+  'wave9.preview.notArchived.since': 'The last listing shows nothing from after',
   'wave9.preview.notArchived.note':
-    'If the running cluster is lost, this repository cannot bring back what was written later.',
+    'If the running cluster is lost, this repository cannot bring back what it does not hold by then.',
   'wave9.preview.notArchived.unknown': 'Unknown: the newest archived WAL has no measured time',
   'wave9.preview.archiveRead': 'Archive listed',
   'wave9.preview.archiveFailing': 'Archiving was failing when the node last checked:',
+  'wave9.preview.archiveUnknown': 'Whether archiving works is not known.',
+  'wave9.preview.fromBackup': 'Built from the backup that finished',
+  'wave9.preview.others.unread': 'The migration lists of {count} of them were never read.',
   'wave9.preview.unverified':
     'The files of this backup are not checked yet. A recovery from it is denied until they are.',
   'wave9.preview.window': 'Times you can choose',
@@ -335,7 +338,7 @@ export const wave9Messages = {
   'wave9.preview.others': 'Other databases of the cluster',
   'wave9.preview.others.count': '{count} registered',
   'wave9.preview.others.note':
-    'The whole cluster goes back to the same point. Migrations recorded in them since then: {count}.',
+    'The whole cluster goes back to the same point, also databases ExponetDB does not know. Migrations recorded in them since then: {count}.',
   'wave9.preview.duration': 'How long it took last time',
   'wave9.preview.recorded': 'Changed through ExponetDB after that time',
   'wave9.preview.recorded.maybe':

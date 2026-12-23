@@ -170,29 +170,31 @@ without ExponetDB (§3.2) is the recovery path.
    COPY=/var/lib/exponetdb-node-engine/scratch/<run id>
    PGBIN=/usr/lib/postgresql/<major>/bin
    export PGHOST="$COPY" PGPORT=55999
-   export PGOPTIONS="-c session_preload_libraries= -c local_preload_libraries= -c role=none"
-   # PostgreSQL 17 and later only: no login trigger of the copy runs.
-   # export PGOPTIONS="$PGOPTIONS -c event_triggers=off"
+   export PGOPTIONS="-c session_preload_libraries= -c local_preload_libraries= \
+     -c role=none -c default_transaction_read_only=on -c row_security=off \
+     -c zero_damaged_pages=off -c ignore_checksum_failure=off"
+   # PostgreSQL 17 and later: no login trigger of the copy runs.
+   [ "$(cat "$COPY/PG_VERSION")" -ge 17 ] && PGOPTIONS="$PGOPTIONS -c event_triggers=off"
    "$PGBIN/pg_ctl" -D "$COPY" -w -l "$COPY/exponetdb-manual.log" start -o "\
      -c config_file=$COPY/exponetdb-scratch.conf -c port=55999 \
      -c unix_socket_permissions=0700 -c autovacuum=off -c jit=off \
      -c max_logical_replication_workers=0 -c max_worker_processes=0"
-   "$PGBIN/psql" -d <database>
+   "$PGBIN/psql" -d <database>                       # look
+   "$PGBIN/pg_dump" -d <database> -t <table> >rows.sql  # take single tables out
    "$PGBIN/pg_ctl" -D "$COPY" -m fast stop
    ```
 
    Keep these settings: without them, restored subscriptions, scheduled jobs
    and triggers can start and reach the systems of the running database. Even
-   so, code stored in the copy (functions, triggers, views) runs when it is
-   called: read, do not write. Single tables or rows that were lost can be
-   taken out with `"$PGBIN/pg_dump" -d <database> -t <table>` in the same
-   shell and brought back by a person, without replacing the running database.
+   so, a function or view stored in the copy runs when it is called. A person
+   can bring lost rows back into the running database this way, without
+   replacing it.
 7. Switch the applications to the copy: **[PLANNED]**, ExponetDB has no
    operation for it (a placement move with a new target generation and
    identity marker, and the old cluster kept from writing). Until it exists, a
    full replacement follows the path without ExponetDB (§3.2).
-8. Keep the old cluster stopped; discard it only by an explicit plan after
-   the incident review.
+8. Discard the copy when nobody needs it any more
+   (`exponetdb restore discard`), after the incident review.
 
 ### 3.2 Without ExponetDB (C-35)
 

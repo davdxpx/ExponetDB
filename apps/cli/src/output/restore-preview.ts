@@ -11,11 +11,14 @@ import { clean } from './text.ts'
  */
 const REACHES: Readonly<Record<string, string>> = {
   exact: 'the time asked for; a recovery that cannot reach it fails',
-  at_most:
-    'when the newest listed WAL file was copied; its data can be older, and WAL archived since leads further',
+  as_listed:
+    'about where the archive ended when last listed: its newest data can be older, WAL archived since leads further',
   at_least: 'the end of the backup; how far the archive leads beyond it is not measured',
 }
-const SPAN: Readonly<Record<string, string>> = { at_most: 'at least ', at_least: 'at most ' }
+const SPAN: Readonly<Record<string, string>> = {
+  as_listed: 'by the last listing ',
+  at_least: 'at most ',
+}
 
 const NOT_KNOWN: Readonly<Record<string, string>> = {
   changed_rows: 'which rows were added, changed or deleted since then (ExponetDB reads no data)',
@@ -30,63 +33,67 @@ const NOT_KNOWN: Readonly<Record<string, string>> = {
   other_ledgers: 'the migrations of other databases of the cluster whose ledger was never read',
 }
 
+/** A time without fractions: a field is cut at the width of the terminal. */
+const at = (iso: string | null) => (iso === null ? 'never' : iso.replace(/\.\d+Z$/, 'Z'))
+
 export function restorePreviewBlocks(p: RestorePreview): Block[] {
-  const { migrations, changes, otherMigrations } = p.recorded
-  const uncertain =
-    p.missing.uncertaintySeconds === null
-      ? 'clock difference not measured'
-      : `clocks differ by up to ${seconds(p.missing.uncertaintySeconds)}`
+  const { migrations, changes, otherMigrations, since } = p.recorded
+  const { reaches, missing, archive, backup } = p
   const more = (shown: number, total: number) => (total > shown ? ` (newest ${shown} shown)` : '')
   return [
     {
       kind: 'fields',
       rows: [
-        ['Copy reaches', `${p.reaches.at} (${REACHES[p.reaches.bound] ?? p.reaches.bound})`],
+        ['Copy reaches', at(reaches.at)],
         [
           'Missing since then',
-          `${SPAN[p.reaches.bound] ?? ''}${seconds(p.missing.seconds)} at ${p.calculatedAt}, growing (${uncertain})`,
+          `${SPAN[reaches.bound] ?? ''}${seconds(missing.seconds)}, growing (at ${at(p.calculatedAt)})`,
         ],
         [
-          'Not in this repository',
-          p.notArchived === null
-            ? 'unknown (the time of the newest archived WAL was never measured)'
-            : `anything known to be written after ${p.notArchived.since} (${seconds(p.notArchived.seconds)}); listed ${p.archive.listedAt ?? 'never'}`,
+          'Clock difference',
+          missing.uncertaintySeconds === null
+            ? 'not measured'
+            : `up to ${seconds(missing.uncertaintySeconds)}`,
         ],
+        ['Archive ends', p.notArchived === null ? 'not measured' : at(p.notArchived.since)],
+        ['Archive listed', at(archive.listedAt)],
         [
           'Archiving',
-          p.archive.failing === null
+          archive.failing === null
             ? 'not known'
-            : `${p.archive.failing ? 'FAILING' : 'working'} when checked ${p.archive.checkedAt ?? 'at an unknown time'}`,
+            : `${archive.failing ? 'FAILING' : 'working'} when checked ${at(archive.checkedAt)}`,
         ],
         [
           'Selectable times',
-          p.window === null ? 'none proven' : `${p.window.from} to ${p.window.to}`,
+          p.window === null ? 'none proven' : `${at(p.window.from)} to ${at(p.window.to)}`,
         ],
-        [
-          'From backup',
-          `${p.backup.id}, finished ${p.backup.finishedAt}, ${p.backup.verification === 'passed' ? 'files checked' : 'files NOT checked: a recovery from it is denied until they are'}`,
-        ],
-        [
-          p.reaches.bound === 'exact' ? 'Recorded after it' : 'Recorded since the backup',
-          p.reaches.bound === 'exact'
-            ? `since ${p.recorded.since}`
-            : `since ${p.recorded.since}; the copy may hold some of it`,
-        ],
-        [
-          'Migrations',
-          `${migrations.total}${more(migrations.items.length, migrations.total)}; ledger read ${migrations.observedAt ?? 'never'}`,
-        ],
+        ['From backup', `${backup.id}, ${at(backup.finishedAt)}`],
+        ['Changes listed since', at(since)],
+        ['Migrations', `${migrations.total}${more(migrations.items.length, migrations.total)}`],
+        ['Ledger read', at(migrations.observedAt)],
         ['Other changes', `${changes.total}${more(changes.items.length, changes.total)}`],
+        ['Other databases', `${p.otherDatabases} registered in the same cluster`],
         [
-          'Other databases',
-          `${p.otherDatabases} registered in the same cluster go back too; migrations in them: ${otherMigrations.total}${otherMigrations.unread > 0 ? `, ${otherMigrations.unread} never read` : ''}`,
+          'Their migrations',
+          `${otherMigrations.total}${otherMigrations.unread > 0 ? `, ${otherMigrations.unread} never read` : ''}`,
         ],
         [
           'Duration',
           p.duration === null
             ? 'not measured (no counted drill passed)'
-            : `${seconds(p.duration.seconds)} in the drill of ${p.duration.drillAt ?? 'an unknown time'}`,
+            : `${seconds(p.duration.seconds)} in the drill of ${at(p.duration.drillAt)}`,
         ],
+      ],
+    },
+    {
+      kind: 'text',
+      lines: [
+        `The copy reaches ${REACHES[reaches.bound] ?? clean(reaches.bound)}.`,
+        ...(reaches.bound === 'exact' ? [] : ['It may hold some of the changes listed here.']),
+        ...(backup.verification === 'passed'
+          ? []
+          : ['The files of the backup are not checked: a recovery is denied until they are.']),
+        'The whole cluster goes back, also databases ExponetDB does not know.',
       ],
     },
     ...(migrations.items.length === 0 && changes.items.length === 0
@@ -120,5 +127,13 @@ export function storedPreviewBlocks(p: PlanView): Block[] {
   const analysis = p.kind === 'restore.execute' ? p.change?.analysis : undefined
   if (typeof analysis !== 'object' || analysis === null || !('preview' in analysis)) return []
   const stored = RestorePreviewSchema.safeParse(analysis['preview'])
-  return stored.success ? restorePreviewBlocks(stored.data) : []
+  return stored.success
+    ? restorePreviewBlocks(stored.data)
+    : [
+        {
+          kind: 'text',
+          lines: ['The stored preview of what would be missing cannot be read.'],
+          tone: 'warn',
+        },
+      ]
 }

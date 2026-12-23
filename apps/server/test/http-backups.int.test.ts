@@ -1161,7 +1161,7 @@ describe('backups through REST, the worker and a simulated node', () => {
     expect(await plans(), 'a preview plans nothing').toBe(before)
 
     const end = await read('')
-    expect(end.body.reaches).toMatchObject({ basis: 'archive_end', bound: 'at_most' })
+    expect(end.body.reaches).toMatchObject({ basis: 'archive_end', bound: 'as_listed' })
     // The end of the archive is no certain point, so the list starts at the backup.
     expect(end.body.recorded.since).toBe(backup.finishedAt)
     const both = await read(`&at=${encodeURIComponent(at)}&backup=${backup.id}`)
@@ -1201,6 +1201,15 @@ describe('backups through REST, the worker and a simulated node', () => {
       409,
       'point_in_time_outside_window',
     ])
+    const denied = await owner.browser.call('POST', `/api/v1/targets/${targetId}/restore-plans`, {
+      purpose: 'recovery',
+      repositoryId,
+      source: { pointInTime: at },
+      destination: { kind: 'new_cluster', nodeId: node.nodeId },
+      reason: 'incident test',
+    })
+    expect([denied.status, denied.body.decision]).toEqual([201, 'deny'])
+    expect(denied.body.change.analysis).not.toHaveProperty('preview')
     const broken = await read('')
     expect(broken.body).toMatchObject({
       reaches: { at: backup.finishedAt, bound: 'at_least' },

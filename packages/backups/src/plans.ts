@@ -527,12 +527,9 @@ async function planRestoreLike(
     RUN_CAPABILITIES[kind] ?? [],
     d.nodeId,
   )
-  const selection = selectSource(
-    await selectable(tx, r.repositoryId),
-    await listCoverage(tx, d.clusterId),
-    d.request,
-    context.random,
-  )
+  const backups = await selectable(tx, r.repositoryId)
+  const coverage = await listCoverage(tx, d.clusterId)
+  const selection = selectSource(backups, coverage, d.request, context.random)
   if (!selection.ok) throw conflict(selection.reason)
   const s = selection.source
   // The node restores the label it is told; a label it cannot take never becomes "the engine's latest".
@@ -630,6 +627,7 @@ async function planRestoreLike(
               r.repositoryId,
               d.request,
               nowOf(context),
+              { backups, coverage },
             )) as unknown as JsonObject,
           }),
       activation:

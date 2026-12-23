@@ -527,7 +527,8 @@ export function PlanRecovery(props: ClusterActionProps): ReactNode {
                 />
               </div>
             ) : null}
-            {source === 'pointInTime' && atIso === undefined ? null : (
+            {(source === 'pointInTime' && atIso === undefined) ||
+            (source === 'backup' && backup === undefined) ? null : (
               <RecoveryPreview
                 targetPath={props.targetPath}
                 clusterId={props.clusterId}

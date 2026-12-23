@@ -16,7 +16,7 @@ import { Fact, Facts, Missing } from './parts.tsx'
  */
 const BOUND_KEYS: Readonly<Record<string, MessageKey>> = {
   exact: 'wave9.preview.bound.exact',
-  at_most: 'wave9.preview.bound.atMost',
+  as_listed: 'wave9.preview.bound.asListed',
   at_least: 'wave9.preview.bound.atLeast',
 }
 
@@ -37,14 +37,14 @@ const CHANGE_KEYS: Readonly<Record<string, MessageKey>> = {
   'postgres.extensions.apply': 'wave9.preview.change.extensions',
 }
 
-/** The span is a bound of its own: the later the copy ends, the less is missing. */
+/** How sure the span is: the end of a backup bounds it, the last listing of the archive does not. */
 const SPAN_KEYS = {
   exact: 'wave9.preview.missing.at',
-  at_most: 'wave9.preview.missing.atLeast',
+  as_listed: 'wave9.preview.missing.asListed',
   at_least: 'wave9.preview.missing.atMost',
 } as const
 const spanKey = (bound: string) =>
-  bound === 'exact' || bound === 'at_least' ? SPAN_KEYS[bound] : SPAN_KEYS.at_most
+  bound === 'exact' || bound === 'at_least' ? SPAN_KEYS[bound] : SPAN_KEYS.as_listed
 
 const keyOf = (keys: Readonly<Record<string, MessageKey>>, code: string) =>
   Object.hasOwn(keys, code) ? keys[code] : undefined
@@ -75,7 +75,8 @@ export function RestorePreviewView({
         <Fact label={t('wave9.preview.reaches')} data-fact="reaches">
           <ObservedTime observedAt={reaches.at} withDate />
           <span className="block text-xs text-foreground-light">
-            <Words keys={BOUND_KEYS} code={reaches.bound} />
+            <Words keys={BOUND_KEYS} code={reaches.bound} /> {t('wave9.preview.fromBackup')}{' '}
+            <ObservedTime observedAt={preview.backup.finishedAt} withDate />
           </span>
         </Fact>
         <Fact label={t('wave9.preview.missing')} data-fact="missing">
@@ -121,6 +122,9 @@ export function RestorePreviewView({
           {t('wave9.preview.others.count', { count: preview.otherDatabases })}
           <span className="block text-xs text-foreground-light">
             {t('wave9.preview.others.note', { count: otherMigrations.total })}
+            {otherMigrations.unread === 0
+              ? null
+              : ` ${t('wave9.preview.others.unread', { count: otherMigrations.unread })}`}
           </span>
         </Fact>
         <Fact label={t('wave9.preview.duration')} data-fact="duration">
@@ -146,6 +150,8 @@ export function RestorePreviewView({
             <ObservedTime observedAt={archive.checkedAt} withDate />
           )}
         </p>
+      ) : archive.failing === null ? (
+        <p className="m-0 text-sm text-foreground-light">{t('wave9.preview.archiveUnknown')}</p>
       ) : null}
       {preview.backup.verification === 'passed' ? null : (
         <p className="m-0 text-sm text-warning-600" data-slot="unverified">
@@ -246,16 +252,45 @@ export function storedPreviewOf(kind: string, analysis: unknown): RestorePreview
   }
   const stored = (analysis as Readonly<Record<string, unknown>>)['preview']
   if (typeof stored !== 'object' || stored === null) return undefined
-  const has = stored as Readonly<Record<string, unknown>>
-  const object = (value: unknown) => typeof value === 'object' && value !== null
-  if (!['backup', 'reaches', 'missing', 'archive', 'recorded'].every((f) => object(has[f]))) {
-    return undefined
-  }
-  const recorded = has['recorded'] as Readonly<Record<string, Record<string, unknown> | undefined>>
-  return Array.isArray(has['notKnown']) &&
-    Array.isArray(recorded['migrations']?.['items']) &&
-    Array.isArray(recorded['changes']?.['items']) &&
-    object(recorded['otherMigrations'])
-    ? (stored as RestorePreview)
+  return readable(stored as Readonly<Record<string, unknown>>)
+    ? (stored as unknown as RestorePreview)
     : undefined
+}
+
+type Fields = Readonly<Record<string, unknown>>
+const fieldsOf = (value: unknown): Fields =>
+  typeof value === 'object' && value !== null ? (value as Fields) : {}
+const texts = (value: unknown, ...names: string[]) =>
+  names.every((name) => typeof fieldsOf(value)[name] === 'string')
+const numbers = (value: unknown, ...names: string[]) =>
+  names.every((name) => typeof fieldsOf(value)[name] === 'number')
+const listOf = (value: unknown, ...names: string[]) => {
+  const items = fieldsOf(value)['items']
+  return Array.isArray(items) && items.every((item) => texts(item, ...names))
+}
+
+/** Every field the view reads, so an odd stored preview is left out instead of breaking the page. */
+function readable(p: Fields): boolean {
+  const recorded = fieldsOf(p['recorded'])
+  const orNull = (name: string, valid: (value: unknown) => boolean) =>
+    p[name] === null || valid(p[name])
+  return (
+    texts(p, 'calculatedAt') &&
+    numbers(p, 'otherDatabases') &&
+    texts(p['backup'], 'finishedAt', 'verification') &&
+    texts(p['reaches'], 'at', 'bound') &&
+    numbers(p['missing'], 'seconds') &&
+    typeof p['archive'] === 'object' &&
+    p['archive'] !== null &&
+    orNull('notArchived', (v) => texts(v, 'since')) &&
+    orNull('window', (v) => texts(v, 'from', 'to')) &&
+    orNull('duration', (v) => numbers(v, 'seconds')) &&
+    numbers(recorded['otherMigrations'], 'total', 'unread') &&
+    numbers(recorded['migrations'], 'total') &&
+    listOf(recorded['migrations'], 'migrationId', 'name', 'change', 'at') &&
+    numbers(recorded['changes'], 'total') &&
+    listOf(recorded['changes'], 'kind', 'operationId', 'outcome', 'at') &&
+    Array.isArray(p['notKnown']) &&
+    p['notKnown'].every((code) => typeof code === 'string')
+  )
 }
