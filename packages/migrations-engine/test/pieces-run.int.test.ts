@@ -5,6 +5,7 @@ import {
   sql,
   TargetError,
   type TrustedSql,
+  takeTargetLock,
 } from '@exponetdb/postgres'
 import type { Connector } from '@exponetdb/registry'
 import { serverFor, superuserClient } from '@exponetdb/testkit'
@@ -198,6 +199,7 @@ describe('a data change in pieces', () => {
     )
     expect(shown.rows[0]?.json('progress')).toMatchObject({
       pieces: { end: '3000', estimate: 3000, rows: 3000 - (await state('orders')).old },
+      pace: { size: expect.any(Number) },
     })
     expect(await toEnd(id, { pace: SMALL })).toMatchObject({
       state: 'succeeded',
@@ -215,7 +217,8 @@ describe('a data change in pieces', () => {
         idOf(b),
       ]),
     )
-    expect(kept.rows[0].n).toBe(32)
+    // 1, 2, 4 … 64 rows, then a hundred at a time.
+    expect(kept.rows[0].n).toBe(38)
     expect(log).toHaveLength(2)
   })
 
@@ -309,8 +312,8 @@ describe('a piece that fails', () => {
       errorCode: 'MIGRATION_EXECUTION_FAILED',
       sqlstate: '23514',
     })
-    expect(await last(idOf(b))).toMatchObject({ last: '500', rows: 500, stop: 'failed' })
-    expect((await state('fails')).touched).toBe(500)
+    expect(await last(idOf(b))).toMatchObject({ last: '527', rows: 527, stop: 'failed' })
+    expect((await state('fails')).touched).toBe(527)
     // The same again: it stops at the same place, and says so.
     expect(await resumed(idOf(b))).toMatchObject({ applyOutcome: 'partially_applied' })
     // Given up, and planned anew once the row fits: finished rows are passed over.
@@ -453,6 +456,139 @@ describe('between two slices', () => {
     expect(await toEnd(id)).toMatchObject({ state: 'succeeded' })
     await holder.end()
   })
+})
+
+describe('a run that cannot go on where it is', () => {
+  const begun = async (name: string, rows = 1000) => {
+    await table(name, rows)
+    const b = bundle(name)
+    const id = await start(b)
+    await toEnd(id, { pace: SMALL }, async () => (await state(name)).old < rows)
+    return { id, migrationId: idOf(b) }
+  }
+  const stopped = (ago: string) =>
+    `stop_requested_at = clock_timestamp() - interval '${ago}', stop_requested_by = '${w.a.identityId}'`
+  const due = (id: string) =>
+    w.h.worker.query(
+      'test.pieces.due',
+      'UPDATE operations.operation_slices SET next_at = clock_timestamp() WHERE operation_id = $1',
+      [id],
+    )
+  const shown = async (id: string) => {
+    const { rows } = await w.h.worker.query(
+      'test.pieces.pace',
+      `SELECT progress -> 'pace' AS pace FROM operations.operation_slices WHERE operation_id = $1`,
+      [id],
+    )
+    return rows[0]?.json('pace') as { holds: string[]; idleMs: number }
+  }
+
+  it('waits for a suspended target; a stop that cannot reach it is not tried for ever', async () => {
+    const { id, migrationId } = await begun('suspended')
+    const suspend = (state: string, reason: string | null) =>
+      w.h.db.asSuperuser(async (c) => {
+        // Past the guard that ties the state to its own operation.
+        await c.query('SET session_replication_role = replica')
+        await c.query(
+          'UPDATE registry.targets SET state = $2, state_reason = $3 WHERE target_id = $1',
+          [t.record.targetId, state, reason],
+        )
+      })
+    await suspend('suspended', 'administrator')
+    try {
+      await w.drive({ polls: 1 })
+      expect((await shown(id)).holds).toEqual(['target_suspended'])
+      await slices(id, stopped('1 minute'))
+      await due(id)
+      await w.drive({ polls: 1 })
+      expect(await w.operation(id)).toMatchObject({ state: 'running' })
+      await slices(id, stopped('6 minutes'))
+      await due(id)
+      await w.drive({ polls: 1 })
+      expect(await w.operation(id)).toMatchObject({
+        state: 'needs_attention',
+        applyOutcome: 'unknown',
+      })
+    } finally {
+      await suspend('active', null)
+    }
+    expect(await resumed(migrationId)).toMatchObject({ state: 'succeeded' })
+    expect(await state('suspended')).toMatchObject({ old: 0, most: 1 })
+  })
+
+  it('gives the worker back soon while another session holds the lock of the target', async () => {
+    const { id } = await begun('locked')
+    const holder = await w.h.workerConnector.forTarget(t.record, 'migrator', 'test')
+    const release = await takeTargetLock(holder.session, t.record.targetId, 'schema')
+    const began = performance.now()
+    await w.drive({ polls: 1 })
+    expect(performance.now() - began).toBeLessThan(10_000)
+    const { holds, idleMs } = await shown(id)
+    expect(holds).toEqual(['schema_locked'])
+    expect(idleMs).toBeGreaterThan(30_000)
+    await release()
+    await holder.session.close()
+    await due(id)
+    expect(await toEnd(id)).toMatchObject({ state: 'succeeded' })
+  })
+
+  it('does not record as its own what somebody else changed in the schema meanwhile', async () => {
+    await table('meanwhile', 300)
+    const b = bundle('meanwhile')
+    const op = await toEnd(await start(b), {
+      wrap: instead(
+        (text) => /^EXECUTE/.test(text),
+        3,
+        async (run) => {
+          await admin((c) => c.query('CREATE TABLE made_by_somebody (id int)'))
+          return run()
+        },
+      ),
+    })
+    expect(op).toMatchObject({ applyOutcome: 'partially_applied' })
+    expect(await last(idOf(b))).toMatchObject({ stop: 'PLAN_STALE', rows: 300 })
+    expect(await inLedger(idOf(b))).toBe(false)
+    // Planned again with the schema as it is now, only the end is missing.
+    expect(await resumed(idOf(b))).toMatchObject({ state: 'succeeded' })
+    expect(await state('meanwhile')).toMatchObject({ old: 0, most: 1 })
+  })
+
+  it('is stopped before its first piece: nothing ran, and that is what it says', async () => {
+    await table('never', 300)
+    const b = bundle('never')
+    const id = await start(b)
+    await w.drive({ polls: 1, stopping: () => true })
+    expect(await w.operation(id)).toMatchObject({ state: 'running' })
+    await slices(id, stopped('0 seconds'))
+    expect(await toEnd(id)).toMatchObject({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+    })
+    const { rows } = await w.h.worker.query(
+      'test.pieces.end',
+      `SELECT to_state, detail FROM operations.operation_events
+        WHERE operation_id = $1 AND to_state IS NOT NULL ORDER BY event_id DESC LIMIT 2`,
+      [id],
+    )
+    // It went there straight, not by way of an unknown outcome.
+    expect(rows.map((r) => r.text('to_state'))).toEqual(['failed', 'running'])
+    expect(JSON.stringify(rows[0]?.json('detail'))).toContain('OPERATION_CANCELLED')
+    expect((await events(idOf(b))).at(-1)?.event).toBe('ledger_reconciled')
+    expect(await toEnd(await start(bundle('never')))).toMatchObject({ state: 'succeeded' })
+  })
+
+  it('changes rows that take long, a few at a time', async () => {
+    await table(
+      'slow',
+      60,
+      `CREATE FUNCTION slow_row() RETURNS trigger LANGUAGE plpgsql AS
+         $$ DECLARE t timestamptz := clock_timestamp() + interval '120 ms';
+            BEGIN WHILE clock_timestamp() < t LOOP END LOOP; RETURN NEW; END $$;
+       CREATE TRIGGER b_slow BEFORE UPDATE ON slow FOR EACH ROW EXECUTE FUNCTION slow_row();`,
+    )
+    expect(await toEnd(await start(bundle('slow')))).toMatchObject({ state: 'succeeded' })
+    expect(await state('slow')).toMatchObject({ old: 0, most: 1 })
+  }, 90_000)
 })
 
 describe('the brake on a real database', () => {

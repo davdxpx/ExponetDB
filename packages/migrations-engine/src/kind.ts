@@ -27,7 +27,13 @@ import {
   type TargetSession,
   takeTargetLock,
 } from '@exponetdb/postgres'
-import { type Connector, findTarget, isObserved, type TargetRecord } from '@exponetdb/registry'
+import {
+  type Connector,
+  findTarget,
+  isObserved,
+  RegistryError,
+  type TargetRecord,
+} from '@exponetdb/registry'
 import {
   type PlanContent,
   PlanContentInvalid,
@@ -84,9 +90,18 @@ import { type VerificationRun, verifyMigration } from './verification.ts'
  *   executed again.
  */
 function errorCodeOf(error: unknown): string {
-  if (error instanceof MigrationError || error instanceof TargetError) return error.code
+  if (
+    error instanceof MigrationError ||
+    error instanceof TargetError ||
+    error instanceof RegistryError
+  ) {
+    return error.code
+  }
   return 'TARGET_UNAVAILABLE'
 }
+
+/** How long a later slice of a run tries for the schema lock of its target. */
+const SLICE_LOCK_WAIT_MS = 1000
 
 export class MigrationApplyKind implements OperationKind {
   readonly kind: 'migration.apply' | 'migration.resume'
@@ -316,10 +331,15 @@ export class MigrationApplyKind implements OperationKind {
   // ----- execution -----
 
   async execute(ctx: ExecutionContext): Promise<SliceOutcome> {
+    const startedAt = performance.now()
+    // The next slice of a data change in pieces (ADR-0049 §5): the operation is under way, so what
+    // belongs to its start is not repeated, and what cannot begin is never "not applied".
+    const { slice } = ctx
     let content: PlanContent
     try {
       content = this.#content(ctx.plan)
     } catch {
+      if (slice !== undefined) return 'unknown'
       return {
         outcome: 'not_applied',
         errorCode: 'PLAN_STALE',
@@ -333,18 +353,24 @@ export class MigrationApplyKind implements OperationKind {
     }
     const target = await findTarget(this.#deps.store, content.target.targetId)
     if (target === undefined) {
+      if (slice !== undefined) return 'unknown'
       return { outcome: 'not_applied', errorCode: 'TARGET_NOT_FOUND' }
     }
     // W10-4: nothing of an observed target's plan runs, not even its progress rows.
     if (isObserved(target)) {
+      if (slice !== undefined) return 'unknown'
       return { outcome: 'not_applied', errorCode: 'TARGET_OBSERVED_ONLY' }
     }
     const project = await projectRegistry(this.#deps.store, content.projectId)
-    // The next slice of a data change in pieces (ADR-0049 §5): the operation is under way, so what
-    // belongs to its start is not repeated, and what cannot begin is never "not applied".
-    const { slice } = ctx
-    const later = (reason: 'target_unavailable' | 'schema_locked', of: SliceRun) =>
-      continued(laterSlice(of, reason))
+    // A run that is to end but cannot write so into the target ends as unknown after a while: from
+    // there a person can release the database, also when the target never comes back.
+    const later = (
+      reason: 'target_unavailable' | 'target_suspended' | 'schema_locked',
+      of: SliceRun,
+    ): SliceOutcome =>
+      of.stopRequested?.overdue === true || of.paused?.tooLong === true
+        ? 'unknown'
+        : continued(laterSlice(of, reason, performance.now() - startedAt))
     // Progress rows first: the operation shows every planned migration from the start.
     // VC-080: the immutability of an applied id is checked here too, not only when the bundle was
     // stored. One id at a time (a Control Store lock held to the end of this transaction), so two
@@ -396,6 +422,7 @@ export class MigrationApplyKind implements OperationKind {
     } catch (error) {
       const errorCode = errorCodeOf(error)
       if (slice === undefined) return { outcome: 'not_applied', errorCode }
+      if (errorCode === 'TARGET_SUSPENDED') return later('target_suspended', slice)
       return errorCode === 'TARGET_UNAVAILABLE' ? later('target_unavailable', slice) : 'unknown'
     }
     const session = opened.session
@@ -403,7 +430,9 @@ export class MigrationApplyKind implements OperationKind {
     try {
       try {
         release = await takeTargetLock(session, target.targetId, 'schema', {
-          deadlineMs: content.execution.lockWaitSeconds * 1000,
+          // A later slice looks briefly and gives the worker back: others wait for it.
+          deadlineMs:
+            slice === undefined ? content.execution.lockWaitSeconds * 1000 : SLICE_LOCK_WAIT_MS,
           signal: ctx.signal,
           onWait: (holders) => {
             void this.#deps.store
@@ -634,6 +663,8 @@ export class MigrationApplyKind implements OperationKind {
         ? content.expectedState.schemaFingerprint
         : resume.fingerprintBeforeMigration
     let firstError: { code: string; detail: JsonObject } | null = null
+    /** The target's own log says that nothing took effect. */
+    let nothingRan = false
     let committed: CommittedSchema | undefined
     for (const [position, item] of content.migrations.entries()) {
       if (
@@ -806,6 +837,7 @@ export class MigrationApplyKind implements OperationKind {
             .catch(() => undefined)
           return 'partially_applied'
         }
+        nothingRan = true
         firstError = {
           code: step.errorCode,
           detail: {
@@ -875,7 +907,7 @@ export class MigrationApplyKind implements OperationKind {
     if (applied === content.migrations.length) return 'applied'
     if (applied > 0) return 'partially_applied'
     // Some of the rows may be changed: a slice that did not run is no proof that nothing did.
-    if (ctx.slice !== undefined) return 'unknown'
+    if (ctx.slice !== undefined && !nothingRan) return 'unknown'
     return {
       outcome: 'not_applied',
       errorCode: firstError?.code ?? 'OPERATION_CANCELLED',

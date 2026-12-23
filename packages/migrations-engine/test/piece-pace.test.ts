@@ -87,11 +87,38 @@ describe('the brake', () => {
 
 describe('the size of a piece', () => {
   it('grows while a piece is fast and shrinks when it is slow, between its limits', () => {
-    expect(afterPiece(START, 100, 50, 0).size).toBe(1000)
-    expect(afterPiece(START, 500, 50, 0).size).toBe(500)
-    expect(afterPiece(START, 1500, 50, 0).size).toBe(250)
-    expect(afterPiece({ ...START, size: 8000 }, 100, 50, 0).size).toBe(10_000)
-    expect(afterPiece({ ...START, size: 60 }, 1500, 50, 0).size).toBe(50)
+    const after = (size: number, ms: number) => afterPiece(START, size, ms, 50, 0).size
+    expect(after(500, 100)).toBe(1000)
+    expect(after(500, 500)).toBe(500)
+    expect(after(500, 1500)).toBe(250)
+    expect(after(8000, 100)).toBe(10_000)
+    expect(after(60, 1500)).toBe(50)
+    // Even the smallest one is close to the time limit: then below it, down to one row.
+    expect(after(60, 2500)).toBe(30)
+    expect(after(1, 4000)).toBe(1)
+  })
+
+  it('feels its way up from one row, whatever the smallest piece of the table is', () => {
+    let state = START
+    const sizes: number[] = []
+    for (let i = 0; i < 15; i++) {
+      const size = nextSize(state, 5000)
+      sizes.push(size)
+      state = afterPiece(state, size, 5, 5000, 0)
+    }
+    expect(sizes.slice(0, 4)).toEqual([1, 2, 4, 8])
+    expect(sizes.at(-1)).toBe(10_000)
+    // What so few rows cost says nothing about a row: only the last ones count.
+    expect(state.first).toHaveLength(6)
+  })
+
+  it('grows from what really ran, not from what it could have taken', () => {
+    let state: PaceState = { ...START, size: 400, unknown: ['standbys'] }
+    for (let i = 0; i < 10; i++) {
+      expect(nextSize(state, 50)).toBeLessThanOrEqual(50)
+      state = afterPiece(state, nextSize(state, 50), 10, 50, 0)
+    }
+    expect(nextSize({ ...state, unknown: [] }, 50)).toBe(100)
   })
 
   it('is at least so large that one run stays below the limit of events', () => {
@@ -103,10 +130,10 @@ describe('the size of a piece', () => {
 
   it('rests once the pieces became three times as slow, then measures anew', () => {
     let state: PaceState = { ...START, size: 1000 }
-    for (let i = 0; i < 10; i++) state = { ...afterPiece(state, 300, 50, 0), size: 1000 }
-    state = { ...afterPiece(state, 1000, 50, 0), size: 1000 }
+    for (let i = 0; i < 10; i++) state = { ...afterPiece(state, 1000, 300, 50, 0), size: 1000 }
+    state = { ...afterPiece(state, 1000, 1000, 50, 0), size: 1000 }
     expect(state.slowUntil).toBeNull()
-    state = afterPiece(state, 1000, 50, 5000)
+    state = afterPiece(state, 1000, 1000, 50, 5000)
     expect(state).toMatchObject({ slowUntil: 35_000, size: 250, recent: [] })
     expect(held({}, state, 20_000).holds).toEqual(['slower_than_before'])
     expect(held({}, state, 35_000).holds).toEqual([])
@@ -114,7 +141,7 @@ describe('the size of a piece', () => {
 
   it('halves after refused locks and waits longer each time, a minute at most', () => {
     const waits: number[] = []
-    let state = START
+    let state: PaceState = { ...START, size: 500 }
     for (let i = 0; i < 8; i++) {
       const next = afterRefusal(state, 50)
       waits.push(next.waitMs)
@@ -122,13 +149,13 @@ describe('the size of a piece', () => {
     }
     expect(waits).toEqual([1000, 2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000])
     expect(state.size).toBe(50)
-    expect(afterPiece(state, 100, 50, 0).refused).toBe(0)
+    expect(afterPiece(state, 50, 100, 50, 0).refused).toBe(0)
   })
 })
 
 describe('the state between two slices', () => {
   it('comes back as it was written', () => {
-    const state = afterPiece(held({ connections: 90 }, START, 7), 300, 50, 1)
+    const state = afterPiece(held({ connections: 90 }, START, 7), 1, 300, 50, 1)
     expect(paceFrom(JSON.parse(JSON.stringify(state)))).toEqual(state)
   })
 

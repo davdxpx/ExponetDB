@@ -8,12 +8,18 @@ import type { TargetLoad } from '@exponetdb/postgres'
  * runner (piece-runner.ts) reads the target and the time.
  */
 export const PACE = {
-  start: 500,
+  /** A run feels its way up from one row: how long a row takes is not known before. */
+  start: 1,
   smallest: 50,
   largest: 10_000,
   /** A piece faster than this lets the next one double, one slower than `slowMs` halves it. */
   fastMs: 250,
   slowMs: 1000,
+  /** A piece slower than this may shrink below the smallest one: the next could reach the time limit. */
+  tooSlowMs: 2000,
+  /** From this size or time on a piece says how long a row takes, and not what each piece costs. */
+  tellingSize: 500,
+  tellingMs: 50,
   /** One run writes at most this many events into the target's log. */
   events: 20_000,
   sliceMs: 10_000,
@@ -35,6 +41,7 @@ export const HOLD_REASONS = [
   /** Whether somebody waits cannot be read: the one measurement the run does not go on without. */
   'waiting_unknown',
   'target_unavailable',
+  'target_suspended',
   'schema_locked',
 ] as const
 export type HoldReason = (typeof HOLD_REASONS)[number]
@@ -42,7 +49,7 @@ export type HoldReason = (typeof HOLD_REASONS)[number]
 /** What the run keeps from one piece and one slice to the next. */
 export interface PaceState {
   readonly size: number
-  /** Milliseconds for each row of the first ten pieces, and of the last three. */
+  /** Milliseconds for each row of the first ten pieces that tell it, and of the last three. */
   readonly first: readonly number[]
   readonly recent: readonly number[]
   readonly refused: number
@@ -87,23 +94,25 @@ function median(values: readonly number[]): number {
     : ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2
 }
 
-/** After a piece of `size` rows that took `ms`. */
-export function afterPiece(state: PaceState, ms: number, smallest: number, now: number): PaceState {
-  const each = ms / Math.max(1, state.size)
-  const first = state.first.length < 10 ? [...state.first, each] : state.first
-  const recent = [...state.recent, each].slice(-3)
+/** After a piece of `size` rows (what really ran, not what the state would have allowed) that took `ms`. */
+export function afterPiece(
+  state: PaceState,
+  size: number,
+  ms: number,
+  smallest: number,
+  now: number,
+): PaceState {
+  const each = ms / Math.max(1, size)
+  const tells = size >= PACE.tellingSize || ms >= PACE.tellingMs
+  const first = tells && state.first.length < 10 ? [...state.first, each] : state.first
+  const recent = tells ? [...state.recent, each].slice(-3) : state.recent
   const slower =
     first.length === 10 && ms > PACE.fastMs && median(recent) > 3 * median(first.slice(0, 10))
-  const size = slower
-    ? state.size / 4
-    : ms < PACE.fastMs
-      ? state.size * 2
-      : ms > PACE.slowMs
-        ? state.size / 2
-        : state.size
+  const next = slower ? size / 4 : ms < PACE.fastMs ? size * 2 : ms > PACE.slowMs ? size / 2 : size
   return {
     ...state,
-    size: clamp(size, smallest),
+    // Below the smallest piece only on the way up, or when even that one is too slow.
+    size: clamp(next, ms > PACE.tooSlowMs ? 1 : Math.min(size, smallest)),
     first,
     // Measured anew after the rest, or one slow moment would hold it for ever.
     recent: slower ? [] : recent,
@@ -120,7 +129,11 @@ export function afterRefusal(
   smallest: number,
 ): { readonly state: PaceState; readonly waitMs: number } {
   return {
-    state: { ...state, size: clamp(state.size / 2, smallest), refused: state.refused + 1 },
+    state: {
+      ...state,
+      size: clamp(state.size / 2, Math.min(state.size, smallest)),
+      refused: state.refused + 1,
+    },
     waitMs: Math.min(60_000, 1000 * 2 ** Math.min(state.refused, 6)),
   }
 }
@@ -196,7 +209,7 @@ export const holdFor = (state: PaceState): number =>
 
 /** With something unknown the run goes on in its smallest pieces. */
 export const nextSize = (state: PaceState, smallest: number): number =>
-  state.unknown.length > 0 ? smallest : clamp(state.size, smallest)
+  clamp(state.unknown.length > 0 ? Math.min(state.size, smallest) : state.size, 1)
 
 const numbers = (value: JsonValue | undefined): number[] =>
   Array.isArray(value) ? value.filter((v): v is number => typeof v === 'number') : []

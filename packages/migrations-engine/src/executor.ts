@@ -599,8 +599,8 @@ export async function runNontransactional(
         statementIndex: error.statementIndex,
         sqlstate: null,
         position: null,
-        // What an earlier attempt did still stands when a resume is refused.
-        partial: input.resume !== undefined,
+        // What an earlier attempt or an earlier slice did still stands.
+        partial: input.resume !== undefined || input.pieces?.slice !== undefined,
         gate: null,
       }
     }
@@ -697,7 +697,9 @@ export async function runNontransactional(
     }
   }
   /** L0, fingerprint, ledger row and applied, in one transaction. */
-  const record = async (): Promise<NontxResult> => {
+  const record = async (
+    schema: 'may_change' | 'unchanged' = 'may_change',
+  ): Promise<NontxResult> => {
     await session.query(sql`BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE`)
     let commitSent = false
     let committed = false
@@ -733,6 +735,22 @@ export async function runNontransactional(
           : { includeSchemas: [...input.scope.includeSchemas] }),
         excludeSchemas: [...(input.scope.excludeSchemas ?? [])],
       })
+      // A data change alters no schema: a difference is somebody else's, and is not recorded as its own.
+      if (
+        schema === 'unchanged' &&
+        snapshot.fingerprint !== input.content.expectedState.schemaFingerprint
+      ) {
+        await session.query(sql`ROLLBACK`)
+        return {
+          result: 'failed',
+          errorCode: 'PLAN_STALE',
+          statementIndex: 0,
+          sqlstate: null,
+          position: null,
+          partial: true,
+          gate: { pieces: 'schema_changed' },
+        }
+      }
       await insertLedgerRow(session, {
         migrationId: item.migrationId,
         origin: 'exponetdb',
@@ -799,7 +817,7 @@ export async function runNontransactional(
   if (form !== undefined && only !== undefined && input.pieces !== undefined) {
     return runPieces(input, form, only, input.pieces, async () => {
       await limits()
-      return record()
+      return record('unchanged')
     })
   }
   const cleanup = input.resume?.cleanup ?? null

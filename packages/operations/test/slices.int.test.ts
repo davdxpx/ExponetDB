@@ -121,6 +121,41 @@ describe('an operation in slices', () => {
     expect(await run(long, short)).toMatchObject({ operation: { operationId: id } })
   })
 
+  it('shares the worker between two of them, and one that is to stop goes first', async () => {
+    const order: string[] = []
+    const kind = (name: string) =>
+      syntheticKind(name, {
+        execute: async (ctx) => {
+          order.push(name.at(-1) as string)
+          return ctx.slice?.stopRequested == null
+            ? { outcome: 'continue', afterMs: 0, progress: {} }
+            : 'applied'
+        },
+      })
+    const kinds = [kind('synthetic.a'), kind('synthetic.b'), kind('synthetic.c')]
+    const ids: OperationId[] = []
+    for (const k of kinds) ids.push(await queue(k))
+    for (let i = 0; i < 9; i++) await run(...kinds)
+    expect(order.join('')).toBe('abcabcabc')
+    const stop = `stop_requested_at = clock_timestamp(), stop_requested_by = '${human.identityId}'`
+    await set(ids[2] as string, stop)
+    await run(...kinds)
+    expect(order.at(-1)).toBe('c')
+    for (const id of ids.slice(0, 2)) await set(id, stop)
+    for (let i = 0; i < 2; i++) await run(...kinds)
+  })
+
+  it('tells a newer version of its kind that the plan is an old one', async () => {
+    const kind = sliced('synthetic.newer', 2)
+    await queue(kind)
+    await run(kind)
+    await run(Object.assign(Object.create(kind), { version: kind.version + 1 }))
+    const asked = await as('exdb_worker').transaction('test.readmit', async (tx) =>
+      kind.seen[1]?.readmit?.(tx),
+    )
+    expect(asked).toEqual([{ binding: 'kindVersion', actual: String(kind.version + 1) }])
+  })
+
   it('a worker that vanished in a slice leaves no mark: reconciled, never executed again', async () => {
     const kind = syntheticKind('synthetic.vanished', {
       execute: async () => ({ outcome: 'continue', afterMs: 0, progress: {} }),

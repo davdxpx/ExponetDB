@@ -195,7 +195,9 @@ the copy only shows, and stops the run when it is ahead of the target.
 
 The operation runs in **slices** of about 10 seconds. After a slice it stays
 `running`, gives the worker back and says when it wants to go on. The worker
-prefers operations that wait to start over the next slice of a run.
+prefers operations that wait to start over the next slice of a run. Several runs on different
+databases take turns: the one that had the worker longest ago goes next, and one that is to stop goes first.
+A later slice tries for the schema lock for a second only, then gives the worker back.
 
 "Given back on purpose" is a mark in the Control Store row. The transaction that
 ends the lease writes it, and the transaction that takes the next lease **removes it**.
@@ -216,7 +218,10 @@ What this changes in the engine:
   no "changed binding". It goes on only if the latest event in the target belongs to this
   operation, is no stop, and neither a ledger row nor a `ledger_reconciled` follows it. A Control
   Store that was restored to an earlier point can therefore not wake a run that has ended. After the first piece a refusal ends as
-  `partially_applied`, never as `not_applied`.
+  `partially_applied`, never as `not_applied`. A build with a newer version of this kind of operation ends an
+  old plan there too.
+- The schema is compared again before the ledger row is written: a data change alters none, so what somebody
+  else changed during the last slice ends the run as `partially_applied` and is not recorded as its own.
 
 - Marked operations do not count as expired leases in the metrics and alerts, and the
   claim passes over a paused run.
@@ -241,10 +246,13 @@ without a piece the run pauses itself** and says why. Only time in which the run
 waiting for the brake counts, not the work of other operations and not an update of the server. So
 no measurement can hold it silently for ever.
 
-The size adapts: it starts with 500 rows, doubles while a piece takes less
-than 250 ms and is halved above 1 s, between 50 rows (more on a large table, §4) and 10,000. After each piece the
+The size adapts: it starts with one row, because how long a row takes is not known before, doubles while a
+piece takes less than 250 ms and is halved above 1 s, between 50 rows (more on a large table, §4) and 10,000.
+Only when a piece takes more than 2 s does it go below the 50, down to one row: the next one could otherwise reach
+the time limit. After each piece the
 run rests at least as long as the piece took. A piece has a lock timeout of 1 s
-for each wait and a statement timeout of 5 s for each of its statements. What happens
+for each wait and a statement timeout of 5 s for each of its statements; the timeouts of the bundle do not
+count for it. What happens
 when a piece does not go through depends on how far it came:
 
 - **The locks were refused.** Nothing of the reviewed statement has run. The run waits 1, 2, 4 … up to 60
@@ -270,7 +278,9 @@ row stays locked and how much is written at a time.
   On production it is offered to persons only. After 24 hours of pause the
   worker stops the run. Other migrations can be planned again once the rest is resumed or given up. What is left needs a resume plan with its own
   approval, because the approval was given for the state of that day.
-- **Stop**: ends the operation at the last bound as `partially_applied`,
+- **Stop**: when the target does not answer or is suspended, the stop is tried for five minutes. Then the
+  outcome is unknown to ExponetDB (`needs_attention`), and a person can release the database from there. Otherwise it
+  ends the operation at the last bound as `partially_applied`,
   which is the state a non-transactional migration has today when it breaks
   off: a resume plan completes it, `migration.give_up` ends it.
 
