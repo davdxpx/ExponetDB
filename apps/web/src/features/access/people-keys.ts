@@ -2,7 +2,10 @@ import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import type { ApiClient, ResponseOf } from '../../lib/api/client.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { ACCESS_PAGE_LIMIT, ACCESS_POLL_MS, accessKeys, isIdentityId } from './keys.ts'
-import type { Identity } from './people-model.ts'
+
+// Written out, not imported from people-model.ts: the search uses this file, and the check of
+// the text chunks follows type imports too, so it would count every people text as reachable.
+type Identity = ResponseOf<'listIdentities'>['items'][number]
 
 /**
  * Query keys and options of People, Roles and Connected applications. The
