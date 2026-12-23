@@ -14,8 +14,8 @@ import { clip } from './findings.ts'
  * whether ExponetDB did it.
  *
  * - `operation`: one operation of ExponetDB leads from the one schema to the
- *   other by the ledger, no other ran, and a migration of it did not pass its
- *   verification.
+ *   other by the ledger, no other ran, a migration of it did not pass its
+ *   verification, and the object is still as it left it.
  * - `outside`: no operation that changes schemas ran in that time. When one ran
  *   since, `operationsSince` says so: the object may be that operation's by now.
  * - `unclear`: everything else. Neither of the two is ever a guess: a person
@@ -38,6 +38,8 @@ export interface Deviation {
   readonly code: 'object_added' | 'object_removed' | 'object_changed'
   readonly entry: Pick<CanonicalEntry, 'class' | 'key'>
   readonly expected: Pick<CanonicalEntry, 'attributes'> | null
+  /** As it is now; `null` when it is gone. */
+  readonly actual: Pick<CanonicalEntry, 'hash'> | null
   readonly attributes: readonly string[]
 }
 
@@ -54,7 +56,10 @@ const STORED_LATER = '2 minutes'
 interface Seen {
   readonly fingerprint: string
   readonly earliest: string
+  /** When it was certainly still there: before the read of its last snapshot. */
   readonly latest: string
+  /** When its last snapshot was stored. */
+  readonly stored: string
 }
 
 /** Whether an object was as expected in what deviates now. */
@@ -84,6 +89,8 @@ export async function originsOf(
   let pending = deviations
   let by = now
   let shows = live.fingerprint
+  /** The objects of `shows`; `undefined` stands for the live schema. */
+  let showsEntries: ReadonlyMap<string, CanonicalEntry> | undefined
   let read = 0
   for (const schema of seen) {
     if (pending.length === 0) break
@@ -100,21 +107,31 @@ export async function originsOf(
       const found = pending.filter((d) => asExpected(d, was.get(entryId(d.entry))))
       if (found.length > 0) {
         const cause = await causeOf(q, target, schema, { fingerprint: shows, at: by })
-        for (const d of found) out.set(d.dedupKey, { after: schema.latest, by, ...cause })
+        for (const d of found) {
+          // Changed again since the operation: what it is now is not that operation's.
+          const asLeft =
+            showsEntries === undefined ||
+            showsEntries.get(entryId(d.entry))?.hash === d.actual?.hash
+          const certain = cause.cause !== 'operation' || asLeft
+          out.set(d.dedupKey, { after: schema.latest, by, ...(certain ? cause : UNCLEAR) })
+        }
         pending = pending.filter((d) => !out.has(d.dedupKey))
       }
       shows = schema.fingerprint
+      showsEntries = was
     }
     by = schema.earliest
   }
   for (const d of pending) {
-    out.set(d.dedupKey, { after: null, by, cause: 'unclear', operationId: null })
+    out.set(d.dedupKey, { after: null, by, ...UNCLEAR })
   }
   return withOperationsSince(q, target, out)
 }
 
 /** Where a change began, before what came after it is looked at. */
 type Began = Omit<ChangeOrigin, 'operationsSince'>
+
+const UNCLEAR = { cause: 'unclear', operationId: null } as const
 
 /** The Control Store's time, which its snapshots and events carry too. */
 export async function storeTime(q: Queryable): Promise<string> {
@@ -139,7 +156,8 @@ async function schemasSeen(
   const { rows } = await q.query(
     'observation.origin.schemas',
     `SELECT ${ts('clock_timestamp()')} AS now, g.fingerprint, ${ts('min(g.taken_at)')} AS earliest,
-            ${ts(`max(g.taken_at - g.duration_ms * interval '1 millisecond' - interval '${STORED_LATER}')`)} AS latest
+            ${ts(`max(g.taken_at - g.duration_ms * interval '1 millisecond' - interval '${STORED_LATER}')`)} AS latest,
+            ${ts('max(g.taken_at)')} AS stored
        FROM (SELECT s.*, count(*) FILTER (WHERE s.changed) OVER (ORDER BY s.n) AS run
                FROM (SELECT x.*, row_number() OVER w AS n,
                             x.fingerprint IS DISTINCT FROM lag(x.fingerprint) OVER w AS changed
@@ -158,6 +176,7 @@ async function schemasSeen(
       fingerprint: r.text('fingerprint'),
       earliest: r.text('earliest'),
       latest: r.text('latest'),
+      stored: r.text('stored'),
     })),
   }
 }
@@ -166,7 +185,10 @@ async function schemasSeen(
 const UNVERIFIED = `l.reverted_at IS NULL AND NOT EXISTS (
   SELECT FROM migrations.verification_mirror v
    WHERE v.target_id = l.target_id AND v.migration_id = l.migration_id
-     AND v.generation = l.generation AND v.status = 'passed')`
+     AND v.generation = l.generation AND v.status = 'passed'
+     -- Not one from before a rollback, when it was applied again.
+     AND v.mirrored_at >= COALESCE((SELECT min(e.at) FROM operations.operation_events e
+           WHERE e.operation_id = l.operation_id AND e.to_state = 'running'), '-infinity'))`
 
 /**
  * The operations that can have changed the schema of target `$1`, with their time. An operation
@@ -224,8 +246,9 @@ async function causeOf(
 ): Promise<Pick<ChangeOrigin, 'cause' | 'operationId'>> {
   const { rows } = await q.query(
     'observation.origin.operations',
+    // One that ended before the first schema was stored last did not lead away from it for good.
     `SELECT o.operation_id,
-            COALESCE(o.done AND m.before = $5 AND m.after = $6 AND m.unverified, false) AS explains
+            COALESCE(o.done AND o.ended >= $7::timestamptz AND m.before = $5 AND m.after = $6 AND m.unverified, false) AS explains
        FROM (${SCHEMA_OPERATIONS}) o
        LEFT JOIN LATERAL (
          SELECT (array_agg(l.fingerprint_before ORDER BY l.applied_seq))[1] AS before,
@@ -239,7 +262,15 @@ async function causeOf(
         -- Not the one that left the first schema, nor the one that started from the second.
         AND NOT (o.done AND (m.after IS NOT DISTINCT FROM $5 OR m.before IS NOT DISTINCT FROM $6))
       ORDER BY o.operation_id LIMIT 2`,
-    [target.targetId, target.generation, from.latest, to.at, from.fingerprint, to.fingerprint],
+    [
+      target.targetId,
+      target.generation,
+      from.latest,
+      to.at,
+      from.fingerprint,
+      to.fingerprint,
+      from.stored,
+    ],
   )
   if (rows.length === 0) return { cause: 'outside', operationId: null }
   const only = rows.length === 1 ? rows[0] : undefined
@@ -250,23 +281,32 @@ async function causeOf(
 
 /**
  * The origins open findings keep, by their key: a deviation began when it began, whatever happened
- * to the object since; whether operations ran since is looked up each time. One is dated anew when something else deviates now, or when the operation it
- * names has no unverified migration any more.
+ * to the object since. One is dated anew when something else deviates now, or when it names an
+ * operation and the object is not as that one left it any more. As long as nobody looked, an
+ * operation may have run since.
  */
-export async function keptOrigins(
-  q: Queryable,
-  target: Pick<TargetRecord, 'targetId' | 'generation'>,
+export function keptOrigins(
   open: ReadonlyMap<string, JsonObject>,
   deviations: readonly Deviation[],
-): Promise<ReadonlyMap<string, ChangeOrigin>> {
-  const kept = new Map<string, Began>()
+): ReadonlyMap<string, ChangeOrigin> {
+  const kept = new Map<string, ChangeOrigin>()
   for (const d of deviations) {
     const details = open.get(d.dedupKey)
     const origin = details === undefined ? undefined : originOf(details)
-    if (origin !== undefined && sameValue(details?.['attributes'], keptAttributes(d.attributes))) {
-      kept.set(d.dedupKey, origin)
-    }
+    if (details === undefined || origin === undefined) continue
+    if (!sameValue(details['attributes'], keptAttributes(d.attributes))) continue
+    if (origin.cause === 'operation' && details['actualHash'] !== (d.actual?.hash ?? null)) continue
+    kept.set(d.dedupKey, { ...origin, operationsSince: origin.cause === 'outside' })
   }
+  return kept
+}
+
+/** The kept origins that still hold: an operation they name has an unverified migration. */
+export async function confirmOrigins(
+  q: Queryable,
+  target: Pick<TargetRecord, 'targetId' | 'generation'>,
+  kept: ReadonlyMap<string, ChangeOrigin>,
+): Promise<ReadonlyMap<string, ChangeOrigin>> {
   const named = new Set([...kept.values()].flatMap((o) => o.operationId ?? []))
   if (named.size === 0) return withOperationsSince(q, target, kept)
   const { rows } = await q.query(
@@ -276,10 +316,8 @@ export async function keptOrigins(
     [target.targetId, target.generation, [...named]],
   )
   const unverified = new Set(rows.map((r) => r.text('operation_id')))
-  for (const [key, o] of kept) {
-    if (o.operationId !== null && !unverified.has(o.operationId)) kept.delete(key)
-  }
-  return withOperationsSince(q, target, kept)
+  const holds = [...kept].filter(([, o]) => o.operationId === null || unverified.has(o.operationId))
+  return withOperationsSince(q, target, new Map(holds))
 }
 
 /** The names of deviating attributes as a finding keeps them. */
@@ -340,11 +378,11 @@ export function originText(
         object_removed: 'create it again as it was',
         object_changed: 'change it back',
       }[code]
-      return `Made outside ExponetDB, ${when}. Accept it, or ${back}.`
+      return `Made outside ExponetDB, ${when}. Look at what it is now, then accept it or ${back}.`
     }
     case 'unclear':
       return origin.after === null
         ? `Made ${when}; no stored schema was found that shows it as expected.`
-        : `Made ${when}, while an ExponetDB operation may have run; the stored schemas do not show who did it.`
+        : `Made ${when}, while an ExponetDB operation may have run; or changed again after one: the stored schemas do not show who did it.`
   }
 }

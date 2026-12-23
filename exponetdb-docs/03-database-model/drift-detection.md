@@ -419,19 +419,21 @@ most five different schemas) to the newest one in which the object was as
 expected, and says between which two the deviation began, what made it and what
 can be done. The finding's summary carries this in words, so every interface
 shows it. `details.origin` keeps it while the finding is open; it is dated anew
-when something else deviates, or when the operation it names has no unverified
-migration any more.
+when something else deviates, or when it names an operation and the object is
+not as that one left it any more, or none of its migrations is unverified.
 
 - Made **outside ExponetDB**: no operation that changes schemas was at work in
-  that time. Accept it, or undo it. When one ran since, the summary says so
+  that time. Look at what it is now, then accept or undo it. When one ran since, the summary says so
   instead of advising to undo it (`operationsSince`): the object can be that
   operation's by now, for example removed by hand and created by a migration.
 - Left by an **operation**: only that one ran, its ledger rows lead from the one
-  schema to the other, and a migration of it did not pass its verification.
+  schema to the other, a migration of it did not pass its verification, and the
+  object is still as it left it.
   `explainedByOperationId` names it. Verify it again, roll it back, or accept it.
 - **Unclear**: anything else, for example an operation that has not ended, that
   ended within two minutes before (a snapshot is stored a little after its
-  read), or whose rows do not fit; or no stored schema shows the object as
+  read), or whose rows do not fit; or the object was changed again after the
+  operation; or no stored schema shows the object as
   expected. Neither of the other two is ever guessed.
 
 Which person or login made a change outside ExponetDB is not known: PostgreSQL

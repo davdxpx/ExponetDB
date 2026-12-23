@@ -524,9 +524,23 @@ describe('where a deviation comes from', () => {
     const t = await w.registerTarget('org-d', 'nonprod')
     await apply(t, 'od_one')
     await apply(t, 'od_two', { verified: false })
-    // Changed by hand on top of what the migration made: it is still the migration's.
-    await byHand(t, 'GRANT SELECT ON public.od_two TO PUBLIC')
     expect(origins(await check(t))['od_two']?.cause).toBe('operation')
+    // Changed by hand on top of what the migration made: not the migration's alone, nor made outside.
+    await byHand(t, 'GRANT SELECT ON public.od_two TO PUBLIC')
+    expect(origins(await check(t))['od_two']?.cause).toBe('unclear')
+    // The same without a check in between.
+    await apply(t, 'od_three', { verified: false })
+    await byHand(t, 'GRANT SELECT ON public.od_three TO PUBLIC')
+    expect(origins(await check(t))['od_three']?.cause).toBe('unclear')
+    // Removed by hand, seen so, and made again by hand just as it was.
+    await byHand(t, 'DROP TABLE public.od_two, public.od_three')
+    await check(t)
+    await byHand(
+      t,
+      'CREATE TABLE public.od_three (id int)',
+      `ALTER TABLE public.od_three OWNER TO ${OWNER}`,
+    )
+    expect(origins(await check(t))['od_three']?.cause).not.toBe('operation')
 
     // Changed by hand before a migration that touches it and does not pass.
     const u = await w.registerTarget('org-f', 'nonprod')

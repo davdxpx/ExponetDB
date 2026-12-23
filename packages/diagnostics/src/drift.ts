@@ -48,6 +48,7 @@ import {
 import { objectLabel } from './objects.ts'
 import {
   type ChangeOrigin,
+  confirmOrigins,
   keptAttributes,
   keptOrigins,
   originDetails,
@@ -438,9 +439,9 @@ async function originsOfItems(
   open: ReadonlyMap<string, JsonObject>,
   items: readonly DriftItem[],
 ): Promise<ReadonlyMap<string, ChangeOrigin>> {
-  let kept: ReadonlyMap<string, ChangeOrigin> = new Map()
+  let kept = keptOrigins(open, items)
   try {
-    kept = await keptOrigins(deps.store, target, open, items)
+    kept = await confirmOrigins(deps.store, target, kept)
     const undated = items.filter((i) => !kept.has(i.dedupKey))
     return new Map([...kept, ...(await originsOf(deps.store, target, snapshot, readAt, undated))])
   } catch (error) {
