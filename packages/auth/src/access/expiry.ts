@@ -88,7 +88,8 @@ export async function expireLapsedBindings(
     ],
   )
   // One lock order for every path that changes a person's access (REV-BG N-5, N-7): the identities
-  // first, all of them before any binding row or the audit chain, in identity order, then the
+  // first, all of them before any binding row or the audit chain, in identity order
+  // (people before service accounts, like the disabling of a person), then the
   // bindings. The frozen revision trigger updates the identity after a binding changes, and an
   // activation or an erase locks the identity before the bindings; marking a binding first and
   // locking its identity after it, or locking a second identity while holding the audit chain,
@@ -98,7 +99,7 @@ export async function expireLapsedBindings(
     await tx.query(
       'auth.binding.expire.lock_identities',
       `SELECT 1 FROM auth.identities WHERE identity_id = ANY ($1::text[])
-        ORDER BY identity_id FOR UPDATE`,
+        ORDER BY kind = 'service', identity_id FOR UPDATE`,
       [identities],
     )
   }

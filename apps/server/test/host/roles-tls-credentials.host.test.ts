@@ -139,7 +139,7 @@ describe('roles, extensions, TLS and credentials (host scenario)', () => {
   it('creates an extension in a fresh database', async () => {
     const database = `e2e_${randomBytes(4).toString('hex')}`
     await w.psql(`CREATE DATABASE ${database}`)
-    await w.inspect('postgres.extensions.inspect@1', { database })
+    await w.inspect('postgres.extensions.inspect@2', { database })
     const version = await w.psql(
       `SELECT default_version FROM pg_available_extensions WHERE name = 'pg_trgm'`,
       database,

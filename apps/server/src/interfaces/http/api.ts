@@ -166,6 +166,7 @@ import {
   ServerIdSchema,
   ServerRetireRequestSchema,
   ServiceAccountCreateRequestSchema,
+  ServiceAccountResponsibleRequestSchema,
   ServiceClientKeysRequestSchema,
   SessionIdSchema,
   Sha256DigestSchema,
@@ -581,7 +582,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     return value(
       await app.identities(caller(call), {
         state: state === undefined ? undefined : IdentityStateSchema.parse(state),
-        limit: limitOf(call.query),
+        ...pageOf(call.query),
       }),
     )
   },
@@ -630,7 +631,14 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         call.meta,
         caller(call),
         IdentityIdSchema.parse(field(call.params, 'identityId')),
-        DisableIdentityRequestSchema.parse(call.body).reason,
+        DisableIdentityRequestSchema.parse(call.body),
+      ),
+    ),
+  getIdentityResponsibilities: async (app, call) =>
+    value(
+      await app.responsibilities(
+        caller(call),
+        IdentityIdSchema.parse(field(call.params, 'identityId')),
       ),
     ),
   planIdentityEnable: async (app, call) =>
@@ -981,7 +989,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.grants(caller(call), {
         identity: identity === undefined ? undefined : IdentityIdSchema.parse(identity),
         state: state === undefined ? undefined : GrantStateSchema.parse(state),
-        limit: limitOf(call.query),
+        ...pageOf(call.query),
       }),
     )
   },
@@ -999,9 +1007,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     if (state !== undefined && parsed === undefined) {
       throw new HttpRefusal('VALIDATION_FAILED')
     }
-    return value(
-      await app.oauthClients(caller(call), { state: parsed, limit: limitOf(call.query) }),
-    )
+    return value(await app.oauthClients(caller(call), { state: parsed, ...pageOf(call.query) }))
   },
   getOAuthClient: async (app, call) =>
     value(
@@ -1046,7 +1052,12 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     ),
   // ----- /api/v1: service accounts and API keys (Wave 3B) -----
   listServiceAccounts: async (app, call) =>
-    value(await app.serviceAccounts(caller(call), { limit: limitOf(call.query) })),
+    value(
+      await app.serviceAccounts(caller(call), {
+        ...pageOf(call.query),
+        ...(field(call.query, 'leftBehind') === 'only' ? { leftBehind: true } : {}),
+      }),
+    ),
   getServiceAccount: async (app, call) =>
     value(
       await app.serviceAccount(
@@ -1063,6 +1074,15 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       }),
     )
   },
+  changeServiceAccountResponsible: async (app, call) =>
+    value(
+      await app.changeServiceAccountResponsible(
+        call.meta,
+        caller(call),
+        IdentityIdSchema.parse(field(call.params, 'identityId')),
+        ServiceAccountResponsibleRequestSchema.parse(call.body),
+      ),
+    ),
   registerServiceAccountClient: async (app, call) =>
     value(
       await app.registerServiceAccountClient(
@@ -1103,7 +1123,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.apiKeys(caller(call), {
         serviceAccount:
           serviceAccount === undefined ? undefined : IdentityIdSchema.parse(serviceAccount),
-        limit: limitOf(call.query),
+        ...pageOf(call.query),
       }),
     )
   },

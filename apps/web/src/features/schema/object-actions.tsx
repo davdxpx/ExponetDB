@@ -13,7 +13,6 @@ type CopyState = 'idle' | 'name' | 'link' | 'failed'
 
 const QUERY_LABEL: Readonly<Record<string, MessageKey>> = {
   table: 'schema.actions.queryTable',
-  view: 'schema.actions.queryView',
   materialized_view: 'schema.actions.queryMaterializedView',
 }
 

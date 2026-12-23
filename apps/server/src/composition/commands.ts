@@ -3,6 +3,7 @@ import { open, unlink } from 'node:fs/promises'
 import {
   appendAuditEvent,
   CheckpointExportError,
+  firstCheckpointMismatch,
   pruneAuditPartitions,
   verifyAgainstArchive,
   verifyAuditChain,
@@ -480,7 +481,20 @@ export async function auditVerify(
     await store.verifyLogin()
     return await store.transaction(
       'audit.verify.command',
-      (tx) => verifyAuditChain(tx, fromCheckpointSeq === undefined ? {} : { fromCheckpointSeq }),
+      async (tx) => {
+        const result = await verifyAuditChain(
+          tx,
+          fromCheckpointSeq === undefined ? {} : { fromCheckpointSeq },
+        )
+        // Like the worker's full check: the walk itself reads no stored checkpoint.
+        const seq =
+          result.ok && fromCheckpointSeq === undefined
+            ? await firstCheckpointMismatch(tx)
+            : undefined
+        return seq === undefined
+          ? result
+          : { ok: false as const, firstFailingSeq: seq, reason: 'checkpoint_mismatch' as const }
+      },
       { readOnly: true, isolation: 'repeatable read' },
     )
   } finally {
