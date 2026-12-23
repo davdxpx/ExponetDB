@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import type { Operation } from '@exponetdb/sdk'
 import { applyPlan, planResult } from '../cli/apply.ts'
 import { EXIT } from '../cli/exit.ts'
-import { collect, LIST_FLAGS, listingFailure } from '../cli/lists.ts'
+import { collect, LIST_FLAGS, listingFailure, nextPage } from '../cli/lists.ts'
 import { must } from '../cli/remote.ts'
 import { stepUpHeader } from '../cli/stepup.ts'
 import type { CommandSpec } from '../cli/types.ts'
@@ -152,7 +152,7 @@ export const planCommands: readonly CommandSpec[] = [
           next:
             listing.nextCursor === null
               ? []
-              : [`exponetdb plan list --cursor ${listing.nextCursor}`],
+              : [nextPage(['plan', 'list'], [], input, listing.nextCursor)],
         })
       )
     },
@@ -399,7 +399,7 @@ export const planCommands: readonly CommandSpec[] = [
           next:
             listing.nextCursor === null
               ? []
-              : [`exponetdb operation list --cursor ${listing.nextCursor}`],
+              : [nextPage(['operation', 'list'], [], input, listing.nextCursor)],
         })
       )
     },

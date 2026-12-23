@@ -300,7 +300,10 @@ export function parse(commands: readonly CommandSpec[], argv: readonly string[])
     } else {
       const raw = inline ?? tokens[i + 1]
       if (inline === undefined) i++
-      if (raw === undefined || (raw.startsWith('-') && !/^-\d/.test(raw) && raw !== '-')) {
+      // `--name=-x` says which value it is; `--name -x` may be a forgotten value and a next flag.
+      const looksLikeFlag =
+        inline === undefined && raw?.startsWith('-') && !/^-\d/.test(raw) && raw !== '-'
+      if (raw === undefined || looksLikeFlag) {
         throw new UsageError(`--${flag.name} needs a value.`, undefined, spec)
       }
       try {

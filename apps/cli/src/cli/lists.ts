@@ -1,7 +1,8 @@
+import { err, type Result } from '@exponetdb/kernel'
 import type { ApiError, Operations } from '@exponetdb/sdk'
 import type { CommandResult } from '../output/model.ts'
 import { exitFor } from './exit.ts'
-import type { FlagSpec, Remote } from './types.ts'
+import type { CommandInput, FlagSpec, Remote } from './types.ts'
 import { UsageError } from './usage.ts'
 
 /**
@@ -12,10 +13,13 @@ import { UsageError } from './usage.ts'
  * the error is reported and the exit code is not 0.
  */
 const MAX_ITEMS = 10_000
+const DEFAULT_LIMIT = 50
+/** Pages of one listing at most: a server that never ends is an error. */
+const MAX_PAGES = 10_000
 
 /** `--limit`: a whole number from 1 to 10000, never clamped silently (TC-064). */
 export function limitOf(flags: Readonly<Record<string, unknown>>): number {
-  const limit = Number(flags['limit'] ?? 50)
+  const limit = Number(flags['limit'] ?? DEFAULT_LIMIT)
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ITEMS) {
     throw new UsageError(`--limit is a whole number from 1 to ${MAX_ITEMS}.`)
   }
@@ -23,7 +27,12 @@ export function limitOf(flags: Readonly<Record<string, unknown>>): number {
 }
 
 export const LIST_FLAGS: readonly FlagSpec[] = [
-  { name: 'limit', type: 'number', description: 'Items to show (1 to 10000).', default: 50 },
+  {
+    name: 'limit',
+    type: 'number',
+    description: 'Items to show (1 to 10000).',
+    default: DEFAULT_LIMIT,
+  },
   { name: 'all', type: 'boolean', description: 'Every page (at most 10000 items).' },
   {
     name: 'cursor',
@@ -52,6 +61,64 @@ export interface Listing<T> {
   readonly nextCursor: string | null
 }
 
+/**
+ * The pages for up to `max` items. The last page asks for no more than is still missing, so the
+ * cursor it returns continues with the item after the last one shown. A server that repeats a
+ * cursor, or does not end within {@link MAX_PAGES} pages, is an error, never an endless loop.
+ */
+async function* pagesUpTo<Id extends keyof Operations>(
+  remote: Remote,
+  id: Id,
+  params: Operations[Id]['params'] | undefined,
+  query: Readonly<Record<string, unknown>>,
+  start: string | undefined,
+  limit: () => number,
+): AsyncGenerator<Result<Operations[Id]['response'], ApiError>> {
+  const seen = new Set(start === undefined ? [] : [start])
+  let cursor = start
+  for (let pages = 1; ; pages++) {
+    const page = await remote.sdk.call(id, {
+      ...(params === undefined ? {} : { params }),
+      query: { ...query, limit: limit(), ...(cursor === undefined ? {} : { cursor }) },
+    } as never)
+    yield page as Result<Operations[Id]['response'], ApiError>
+    if (!page.ok) return
+    const next = (page.value as { readonly nextCursor?: string | null }).nextCursor
+    if (next === null || next === undefined) return
+    if (seen.has(next) || pages >= MAX_PAGES) {
+      yield err({ code: 'RESPONSE_INVALID', status: null, requestId: null, retryable: false })
+      return
+    }
+    seen.add(next)
+    cursor = next
+  }
+}
+
+/** A word as a POSIX shell reads it back. */
+const shellWord = (v: string): string =>
+  /^[A-Za-z0-9_.,:/@=+-]+$/.test(v) ? v : `'${v.replaceAll("'", `'\\''`)}'`
+
+/** The command that shows the next page: the same arguments and filters, with the cursor. */
+export function nextPage(
+  path: readonly string[],
+  args: readonly { readonly name: string }[],
+  input: CommandInput,
+  cursor: string,
+): string {
+  const words = args.flatMap((a) => {
+    const v = input.args[a.name]
+    return typeof v === 'string' ? [shellWord(v)] : []
+  })
+  const flags = Object.entries(input.flags).flatMap(([name, v]) => {
+    if (name === 'cursor' || v === undefined || v === false) return []
+    if (name === 'limit' && v === DEFAULT_LIMIT) return []
+    return v === true
+      ? [`--${name}`]
+      : [`--${name}=${shellWord(Array.isArray(v) ? v.join(',') : String(v))}`]
+  })
+  return ['exponetdb', ...path, ...words, ...flags, '--cursor', shellWord(cursor)].join(' ')
+}
+
 export async function collect<Id extends ListId>(
   remote: Remote,
   id: Id,
@@ -66,21 +133,34 @@ export async function collect<Id extends ListId>(
   const cursor = typeof flags['cursor'] === 'string' ? flags['cursor'] : undefined
   const items: ItemOf<Id>[] = []
   let nextCursor: string | null = null
-  const q = {
-    ...query,
-    limit: Math.min(pageMax, max),
-    ...(cursor === undefined ? {} : { cursor }),
-  } as unknown as Operations[Id]['query']
-  for await (const page of remote.sdk.pages(id, params, q)) {
+  // With a filter of the CLI's own the items still missing do not say how many must be read.
+  const limit = () => (keep === undefined ? Math.min(pageMax, max - items.length) : pageMax)
+  let start = cursor
+  for await (const page of pagesUpTo(remote, id, params, query, cursor, limit)) {
     if (!page.ok) {
       return { items, partial: items.length > 0, error: page.error, nextCursor }
     }
     const value = page.value as unknown as { items: ItemOf<Id>[]; nextCursor: string | null }
+    let used = 0
     for (const item of value.items) {
-      if (items.length < max && (keep === undefined || keep(item))) items.push(item)
+      if (items.length >= max) break
+      used++
+      if (keep === undefined || keep(item)) items.push(item)
     }
     nextCursor = value.nextCursor
-    if (items.length >= max) break
+    if (items.length >= max) {
+      if (used < value.items.length) {
+        // The page holds more than is shown: ask for the cursor behind the last item used.
+        const exact = await remote.sdk.call(id, {
+          ...(params === undefined ? {} : { params }),
+          query: { ...query, limit: used, ...(start === undefined ? {} : { cursor: start }) },
+        } as never)
+        if (!exact.ok) return { items, partial: true, error: exact.error, nextCursor: null }
+        nextCursor = (exact.value as unknown as { nextCursor: string | null }).nextCursor
+      }
+      break
+    }
+    start = nextCursor ?? undefined
   }
   return { items, partial: false, nextCursor: items.length >= max ? nextCursor : null }
 }
@@ -151,12 +231,8 @@ export async function collectField<
   const items: Item[] = []
   let first: ResponseOf<Id> | undefined
   let nextCursor: string | null = null
-  const q = {
-    ...query,
-    limit: Math.min(pageMax, max),
-    ...(cursor === undefined ? {} : { cursor }),
-  } as unknown as Operations[Id]['query']
-  for await (const page of remote.sdk.pages(id, params, q)) {
+  const limit = () => Math.min(pageMax, max - items.length)
+  for await (const page of pagesUpTo(remote, id, params, query, cursor, limit)) {
     if (!page.ok) {
       return { items, partial: items.length > 0, error: page.error, nextCursor, first }
     }

@@ -422,7 +422,7 @@ describe('backup reads', () => {
     requests = []
     const one = await json(['backup', 'list', CLS, '--limit', '1'])
     expect(one.doc.data.backups).toHaveLength(1)
-    expect(one.doc.next).toEqual([`exponetdb backup list ${CLS} --cursor c2`])
+    expect(one.doc.next).toEqual([`exponetdb backup list ${CLS} --limit=1 --cursor c2`])
   })
 
   it('prints untrusted engine text inert in the table', async () => {
