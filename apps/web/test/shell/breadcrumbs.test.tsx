@@ -9,6 +9,13 @@ afterEach(cleanup)
 
 const ULID = `01M4S9${'0'.repeat(19)}A`
 
+/** A person who may read the nodes: the infrastructure pages are offered to them. */
+function reader(): World {
+  const world = new World()
+  world.permissions = ['nodes.read']
+  return world
+}
+
 const crumbs = (): Promise<HTMLElement> => screen.findByRole('navigation', { name: 'Breadcrumb' })
 
 function names(nav: HTMLElement): string[] {
@@ -45,7 +52,7 @@ describe('the breadcrumbs of detail pages', () => {
       ['/', '/infrastructure/servers', '/infrastructure/nodes'],
     ],
   ] as const)('shows the trail of %s, linking only the parents', async (path, labels, hrefs) => {
-    mountApp(path, new World())
+    mountApp(path, reader())
     const nav = await crumbs()
     expect(names(nav)).toEqual([...labels])
     expect(
@@ -117,6 +124,8 @@ describe('the breadcrumbs of detail pages', () => {
     ['/infrastructure/servers', ['ExponetDB', 'Infrastructure', 'Servers'], ['/']],
     ['/targets', ['ExponetDB', 'Databases'], ['/']],
     ['/settings/projects', ['ExponetDB', 'Settings', 'Projects'], ['/', '/settings/products']],
+    ['/changes/plans/', ['ExponetDB', 'Changes', 'Plans'], ['/', '/changes']],
+    ['/targets/register', ['ExponetDB', 'Databases', 'Register target'], ['/', '/targets']],
     ['/account', ['ExponetDB', 'Account', 'Profile'], ['/']],
     ['/account/security', ['ExponetDB', 'Account', 'Security'], ['/', '/account']],
   ] as const)('says where %s is, and links the steps above it', async (path, labels, hrefs) => {
@@ -151,7 +160,7 @@ describe('the breadcrumbs of detail pages', () => {
   ])(
     'ends at the list above %s, whose id fails its grammar, and shows nothing of the address',
     async (path, list) => {
-      mountApp(path, new World())
+      mountApp(path, reader())
       await screen.findByRole('heading', { name: 'Page not found' })
       const nav = await crumbs()
       expect(names(nav).at(-1)).toBe(list)

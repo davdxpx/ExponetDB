@@ -19,6 +19,7 @@ export function ShellBreadcrumbs(): ReactNode {
     return (
       <p
         data-slot="page-id"
+        aria-current="page"
         className="border-b border-default px-4 py-2 font-mono text-xs text-foreground-light md:hidden"
       >
         {id}

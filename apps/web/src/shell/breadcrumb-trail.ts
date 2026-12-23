@@ -6,9 +6,10 @@ import {
   GLOBAL_NAV,
   isCurrent,
   NAV_SECTIONS,
-  type NavSection,
+  navItemShown,
   projectHref,
   sectionOf,
+  shownSections,
   TARGET_NAV,
   targetHref,
 } from './navigation.ts'
@@ -92,6 +93,12 @@ const ID_TRAILS: ReadonlyMap<string, IdTrail> = new Map<string, IdTrail>(
       section: { label: sectionLabel('infrastructure'), href: '/infrastructure/servers' },
       list: { label: pageLabel('nodes'), href: '/infrastructure/nodes' },
     },
+    '/_app/settings/break-glass/$grantId': {
+      param: 'grantId',
+      prefix: 'bgl',
+      section: { label: sectionLabel('settings'), href: '/settings/products' },
+      list: { label: pageLabel('break-glass'), href: '/settings/break-glass' },
+    },
   }),
 )
 
@@ -105,6 +112,7 @@ export function pageId(
 }
 
 const TARGET_KIND_ROUTE = '/_app/t/$product/$project/$environment/schema/$kind'
+const REGISTER_ROUTE = '/_app/targets/register'
 const PROJECT_ROUTE = '/_app/p/$product/$project/'
 const EXECUTION_ROLES_ROUTE = '/_app/p/$product/$project/execution-roles'
 
@@ -138,6 +146,9 @@ export function breadcrumbTrail(
     const id = idOf(idTrail.prefix, params[idTrail.param])
     if (id === undefined) return undefined
     return withoutRepeatedLinks([idTrail.section, idTrail.list, { label: id }])
+  }
+  if (routeId === REGISTER_ROUTE) {
+    return [{ label: sectionLabel('targets'), href: '/targets' }, { label: 'Register target' }]
   }
   if (routeId === PROJECT_ROUTE || routeId === EXECUTION_ROLES_ROUTE) {
     const product = params['product']
@@ -178,20 +189,30 @@ function strOrUndefined(value: unknown): string | undefined {
  * whole of its trail. Every step above the page links to its page. The overview has no step of its
  * own, and a section whose only page carries its name is one step. What the address has below a
  * known page and its grammar does not accept is never shown: the path ends at the page above it,
- * as a link. `sections` are the rail sections the person is offered, so a section leads where the
- * rail leads; one that is not offered stays as text.
+ * as a link. `held` are the person's permissions: a section leads where the rail leads for them,
+ * and a section or a page the navigation does not offer them stays as text.
  */
 export function fleetPath(
   pathname: string,
   detail: readonly PageBreadcrumbItem[] | undefined,
-  sections: readonly NavSection[],
+  held: ReadonlySet<string> | undefined,
 ): readonly PageBreadcrumbItem[] {
-  if (detail !== undefined) return detail
   const section = sectionOf(pathname)
-  if (section === undefined || pathname === '/') return []
+  if (section === undefined || pathname === '/') return detail ?? []
   const step = (label: string, href: string | undefined): PageBreadcrumbItem =>
     href === undefined || href === pathname ? { label } : { label, href }
-  const first = step(section.label, sections.find((entry) => entry.id === section.id)?.path)
+  const first = step(
+    section.label,
+    shownSections(held).find((entry) => entry.id === section.id)?.path,
+  )
+  const offered = (href: string | undefined): string | undefined => {
+    const item = GLOBAL_NAV.find((entry) => entry.path === href)
+    return item === undefined || navItemShown(item, held) ? href : undefined
+  }
+  if (detail !== undefined) {
+    const [, ...below] = detail
+    return withoutRepeatedLinks([first, ...below.map((c) => step(c.label, offered(c.href)))])
+  }
   // The longest match is the page (`/changes` and `/changes/plans`).
   const page = GLOBAL_NAV.filter(
     (item) => item.section === section.id && isCurrent(item.path, pathname),
@@ -202,5 +223,5 @@ export function fleetPath(
     (item) => item.path !== page.path && isCurrent(page.path, item.path),
   )
   if (holdsPages && page.path !== pathname) return [first]
-  return withoutRepeatedLinks([first, step(page.label, page.path)])
+  return withoutRepeatedLinks([first, step(page.label, offered(page.path))])
 }

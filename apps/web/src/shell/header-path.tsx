@@ -16,7 +16,6 @@ import { t } from '../lib/i18n/i18n.ts'
 import { useMe } from '../lib/session/guard.tsx'
 import { heldPermissions } from '../lib/session/holds-at.ts'
 import { breadcrumbTrail, fleetPath, pageId } from './breadcrumb-trail.ts'
-import { shownSections } from './navigation.ts'
 import { PathSeparator } from './path-separator.tsx'
 
 /**
@@ -37,14 +36,16 @@ export function HeaderPath({
   const Link = useLinkComponent()
   const me = useMe()
   const match = useRouterState({ select: (state) => state.matches.at(-1) })
-  const sections = useMemo(() => shownSections(heldPermissions(me)), [me])
+  const held = useMemo(() => heldPermissions(me), [me])
+  // The router serves an address with a slash at its end as the same page.
+  const path = pathname.replace(/(?<=.)\/+$/, '')
   const steps =
     level === 'account'
-      ? accountPath(pathname, isRecoverySession(me))
+      ? accountPath(path, isRecoverySession(me))
       : fleetPath(
-          pathname,
+          path,
           match === undefined ? undefined : breadcrumbTrail(match.routeId, match.params),
-          sections,
+          held,
         )
   const last = steps.length - 1
   const phoneLast =
@@ -65,7 +66,10 @@ export function HeaderPath({
               <Separator className={cn(hidden)} />
               {/* The way back stays readable: a long name at the end gives way before it. */}
               <BreadcrumbItem
-                className={cn(index === last ? 'min-w-0' : 'max-w-32 shrink-0', hidden)}
+                className={cn(
+                  index === last ? 'min-w-0' : 'min-w-0 max-md:max-w-32 max-md:shrink-0',
+                  hidden,
+                )}
               >
                 <Step step={step} current={index === last} />
               </BreadcrumbItem>
