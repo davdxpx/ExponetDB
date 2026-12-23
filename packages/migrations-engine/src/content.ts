@@ -41,6 +41,7 @@ export type Readback =
   | 'unreadable'
 
 export interface ResumeBinding {
+  /** The operation this resume continues: the last one that ran for the bundle. */
   readonly originalOperationId: string
   readonly startedSeq: string
   readonly eventLogDigest: string

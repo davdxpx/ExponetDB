@@ -215,6 +215,10 @@ export const authCommands: readonly CommandSpec[] = [
         }
       }
       ctx.hint(`Asking for: ${scopes.join(' ')}${source === 'flags' ? '' : ` (${source})`}.`)
+      if (scopes.some((s) => s === 'registry.manage' || s.endsWith(':prod')))
+        ctx.hint(
+          'On the consent page tick "Production targets" and its confirmation too if this sign-in is to create products and projects, register servers or work on production: without it the registry refuses you (TIER_NOT_PERMITTED) and production databases are reported as not found.',
+        )
       const server = await discover(ctx.io.fetch, origin)
       const browser = input.flags['no-browser'] !== true && !ctx.global.noInput
       const credentials = device
