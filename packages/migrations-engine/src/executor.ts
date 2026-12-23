@@ -549,11 +549,11 @@ export type NontxResult =
     }
   | { readonly result: 'unknown'; readonly statementIndex: number | null }
 
-const ARTIFACT = /\bCONCURRENTLY\b/
+const ARTIFACT = /\bCONCURRENTLY\b/i
 
 /** What a `migration.resume` plan adds before the statements continue. */
 export interface ResumeStep {
-  /** The operation that started the bundle. */
+  /** The operation this one continues: the last that ran for the bundle. */
   readonly of: string
   /** The statement the readback proved done (recorded as done, not run). */
   readonly doneByReadback: number | null
@@ -578,7 +578,8 @@ export async function runNontransactional(
         statementIndex: error.statementIndex,
         sqlstate: null,
         position: null,
-        partial: false,
+        // What an earlier attempt did still stands when a resume is refused.
+        partial: input.resume !== undefined,
         gate: null,
       }
     }
@@ -617,16 +618,16 @@ export async function runNontransactional(
     leftArtifact: boolean,
   ): Promise<NontxResult> => {
     const partial = k > from || from > 0 || leftArtifact
-    if (session.usable) {
-      await session.query(sql`RESET ROLE`).catch(() => undefined)
-      await event('nontx_failed', {
-        statementIndex: k,
-        ...(sqlstate === null ? {} : { sqlstate }),
-        ...(gate === null ? {} : { gate }),
-      })
-      if (!partial) {
-        await event('ledger_reconciled', { resolution: 'not_applied', statementIndex: k })
-      }
+    // Without a session nothing can be recorded, so nothing is claimed either.
+    if (!session.usable) return { result: 'unknown', statementIndex: k }
+    await session.query(sql`RESET ROLE`).catch(() => undefined)
+    await event('nontx_failed', {
+      statementIndex: k,
+      ...(sqlstate === null ? {} : { sqlstate }),
+      ...(gate === null ? {} : { gate }),
+    })
+    if (!partial) {
+      await event('ledger_reconciled', { resolution: 'not_applied', statementIndex: k })
     }
     return {
       result: 'failed',

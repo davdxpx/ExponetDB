@@ -824,6 +824,46 @@ describe('a migration that was resumed twice', () => {
     )
 
   it.each([
+    ['exp-ra', 'ra', 0, 'clean'],
+    ['exp-rb', 'rb', 0, 'drifted'],
+    // With a statement before it: the later resumes write no start of their own.
+    ['exp-rc', 'rc', 1, 'clean'],
+    ['exp-rd', 'rd', 1, 'drifted'],
+  ])(
+    'is expected only when nothing was changed between its attempts (%s, %s, after %i statements)',
+    async (slug, x, before, status) => {
+      const t = await w.registerTarget(slug, 'nonprod')
+      await apply(t, `${x}_one`)
+      const id = w.ulid()
+      await byHand(t, `INSERT INTO public.${x}_one VALUES (1), (1)`)
+      const plan = await w.plan(t, {
+        bundles: [
+          w.bundle({
+            id,
+            name: 'unique',
+            transactional: false,
+            declared: 'potentially_breaking',
+            verify: checks(`${x}_one`, true),
+            up: `${before === 0 ? '' : `CREATE TABLE public.${x}_side (id int);\n`}CREATE UNIQUE INDEX CONCURRENTLY ${x}_key ON public.${x}_one (id);\n`,
+          }),
+        ],
+      })
+      expect(await w.apply(plan)).toMatchObject({ applyOutcome: 'partially_applied' })
+      expect(await resumeAt(t, id, true)).toMatchObject({ applyOutcome: 'partially_applied' })
+      if (status === 'drifted') await byHand(t, `CREATE TABLE public.${x}_hand (id int)`)
+      expect(await resumeAt(t, id, true)).toMatchObject({ applyOutcome: 'partially_applied' })
+      await byHand(
+        t,
+        `DELETE FROM public.${x}_one a USING public.${x}_one b WHERE a.id = b.id AND a.ctid > b.ctid`,
+      )
+      expect(await resumeAt(t, id, true)).toMatchObject({ state: 'succeeded' })
+      const r = await check(t)
+      expect(r.check.status).toBe(status)
+      if (status === 'drifted') expect(drifted(r)).toContain(`public.${x}_hand`)
+    },
+  )
+
+  it.each([
     ['exp-n', 'n', 'partially_applied'],
     // What a person who releases a stuck operation may state about it (operation.force_release).
     ['exp-r', 'r', 'not_applied'],
