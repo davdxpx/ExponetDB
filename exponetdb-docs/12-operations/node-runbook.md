@@ -484,6 +484,22 @@ file refuses every job as `journal_corrupt` (§8).
 **Verify:** `exponetdb-node status` shows far fewer journal bytes, and an
 inspection succeeds (§4).
 
+### 8.2 The disk of the state directory was full
+
+**Symptom:** jobs are refused as in §8.1, and the agent's heartbeats and its
+log name "no space left on device".
+
+**Fix:** free space on the disk that holds `/var/lib/exponetdb-node`; never
+delete files inside that directory. The agent accepts jobs again within about
+a minute, without a restart (its log says "writing works again"); within the
+hour if its journal was full as well (§8.1). Agents up
+to 0.9.0 stay refusing until `exponetdb-node-helper.service` and
+`exponetdb-node.service` are restarted.
+
+**What it means for a job that ran at that moment:** its result could not be
+stored, so it is reported as interrupted and the Control Plane looks at the
+host to find out what happened. It is never run again.
+
 ## 9. Upgrading to the Wave 5 correction
 
 **[DECIDED]** (Wave 5 corrections F1 and F8, 2026-10-08;

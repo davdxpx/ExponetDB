@@ -318,7 +318,30 @@ func (j *Journal) replay(r canon.Object) error {
 }
 
 // Err reports a broken journal (journal_corrupt).
-func (j *Journal) Err() error { return j.chain.err() }
+func (j *Journal) Err() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.chain.err()
+}
+
+// Reopen takes the journal back into use after a failed write (a full disk,
+// for example), as a restart would: what it knows afterwards is what the file
+// holds. Nothing happens to a journal that is not broken. ErrCorrupt: the
+// file is damaged or lost; any other error: the disk still refuses.
+func (j *Journal) Reopen() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.chain.err() == nil {
+		return nil
+	}
+	fresh := &Journal{jobs: map[string]*job{}, now: j.now}
+	c, err := j.chain.reopen(fresh.replay)
+	if err != nil {
+		return err
+	}
+	j.chain, j.jobs = c, fresh.jobs
+	return nil
+}
 
 // Known reports whether the journal has any record of the job (job_replayed).
 func (j *Journal) Known(jobID string) bool {
@@ -653,17 +676,12 @@ func (j *Journal) Compact(retention func(capability string) time.Duration, highe
 		return err
 	}
 	// Replay the rewritten file so every job holds its re-chained records.
-	path := j.chain.path
-	if err := j.chain.close(); err != nil {
-		j.chain = &chain{path: path, broken: fmt.Errorf("%w: close after compaction: %v", ErrCorrupt, err)}
-		return j.chain.broken
-	}
 	fresh := &Journal{jobs: map[string]*job{}, now: j.now}
-	c, err := openChain(path, fresh.replay, existing)
+	c, err := openChain(j.chain.path, fresh.replay, existing)
 	if err != nil {
-		j.chain = &chain{path: path, broken: fmt.Errorf("%w: reopen after compaction: %v", ErrCorrupt, err)}
-		return j.chain.broken
+		return j.chain.failedReadBack(err)
 	}
+	_ = j.chain.close()
 	j.chain, j.jobs = c, fresh.jobs
 	return nil
 }

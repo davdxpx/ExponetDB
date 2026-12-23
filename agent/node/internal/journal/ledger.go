@@ -2,7 +2,6 @@ package journal
 
 import (
 	"errors"
-	"fmt"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -199,18 +198,16 @@ func (l *Ledger) Compact(retention time.Duration) error {
 	if err := l.chain.rewrite(keep, stamp(l.now())); err != nil {
 		return err
 	}
-	path := l.chain.path
 	highest, kept := l.highest, l.effects
-	_ = l.chain.close()
 	l.effects, l.highest = map[string]*effects{}, time.Time{}
-	c, err := openChain(path, l.replay, existing)
+	c, err := openChain(l.chain.path, l.replay, existing)
 	if err != nil {
 		// Fail closed: the ledger stays broken, every effect is refused, and
 		// what was known stays known (Phase 4 review).
-		l.chain = &chain{path: path, broken: fmt.Errorf("%w: reopen after compaction: %v", ErrCorrupt, err)}
 		l.effects, l.highest = kept, highest
-		return err
+		return l.chain.failedReadBack(err)
 	}
+	_ = l.chain.close()
 	l.chain = c
 	// The rollback rule keeps the highest issuedAt even when its record is gone.
 	if highest.After(l.highest) {
@@ -224,6 +221,27 @@ func (l *Ledger) Err() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.chain.err()
+}
+
+// Reopen takes the ledger back into use after a failed write (see
+// Journal.Reopen). The effect whose record failed did not happen; if its
+// record reached the disk all the same, the job counts as having had it.
+func (l *Ledger) Reopen() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.chain.err() == nil {
+		return nil
+	}
+	fresh := &Ledger{effects: map[string]*effects{}, now: l.now}
+	c, err := l.chain.reopen(fresh.replay)
+	if err != nil {
+		return err
+	}
+	l.chain, l.effects = c, fresh.effects
+	if fresh.highest.After(l.highest) {
+		l.highest = fresh.highest
+	}
+	return nil
 }
 
 // Close closes the ledger file.

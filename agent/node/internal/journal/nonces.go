@@ -2,7 +2,6 @@ package journal
 
 import (
 	"errors"
-	"fmt"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -53,7 +52,28 @@ func (n *Nonces) replay(r canon.Object) error {
 }
 
 // Err reports a broken cache (journal_corrupt).
-func (n *Nonces) Err() error { return n.chain.err() }
+func (n *Nonces) Err() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.chain.err()
+}
+
+// Reopen takes the cache back into use after a failed write (see
+// Journal.Reopen).
+func (n *Nonces) Reopen() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.chain.err() == nil {
+		return nil
+	}
+	fresh := &Nonces{seen: map[string]canon.Object{}, at: map[string]time.Time{}, now: n.now}
+	c, err := n.chain.reopen(fresh.replay)
+	if err != nil {
+		return err
+	}
+	n.chain, n.seen, n.at = c, fresh.seen, fresh.at
+	return nil
+}
 
 // Seen reports whether the nonce is remembered. A nonce is forgotten only by
 // compaction, never by reading the host clock.
@@ -121,17 +141,12 @@ func (n *Nonces) Compact(highestIssuedAt time.Time) error {
 	}
 	// Replay the rewritten file; if it cannot be read back the cache is
 	// broken (every job is refused) and keeps what it knew.
-	path := n.chain.path
-	if err := n.chain.close(); err != nil {
-		n.chain = &chain{path: path, broken: fmt.Errorf("%w: close after compaction: %v", ErrCorrupt, err)}
-		return n.chain.broken
-	}
 	fresh := &Nonces{seen: map[string]canon.Object{}, at: map[string]time.Time{}, now: n.now}
-	c, err := openChain(path, fresh.replay, existing)
+	c, err := openChain(n.chain.path, fresh.replay, existing)
 	if err != nil {
-		n.chain = &chain{path: path, broken: fmt.Errorf("%w: reopen after compaction: %v", ErrCorrupt, err)}
-		return n.chain.broken
+		return n.chain.failedReadBack(err)
 	}
+	_ = n.chain.close()
 	n.chain, n.seen, n.at = c, fresh.seen, fresh.at
 	return nil
 }

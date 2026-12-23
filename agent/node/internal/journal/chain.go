@@ -52,6 +52,13 @@ var ErrExists = errors.New("replay file already exists")
 // can observe it.
 var syncDir = fsutil.SyncDir
 
+// syncRecord and replaceFile are variables only so that tests can make them
+// fail as a disk does.
+var (
+	syncRecord  = (*os.File).Sync
+	replaceFile = fsutil.WriteAtomicFrom
+)
+
 // createFile creates an empty replay file durably: exclusively (never over an
 // existing one, never through a symbolic link), synced, and its directory
 // synced, so that a crash right after initialization cannot leave an
@@ -98,6 +105,14 @@ const (
 // that tests can reach it.
 var maxFileBytes int64 = 64 * 1024 * 1024
 
+// LimitForTest sets the limit of each file until restore is called. Tests of
+// other packages only, and only while no other goroutine writes.
+func LimitForTest(n int64) (restore func()) {
+	old := maxFileBytes
+	maxFileBytes = n
+	return func() { maxFileBytes = old }
+}
+
 // chain is one append-only file of canonical JSON lines. Each record carries
 // seq (1, 2, ...), prev (the previous record's hash; the genesis value or a
 // checkpoint for the first) and hash (sha256 over the record's JCS without
@@ -111,6 +126,21 @@ type chain struct {
 	size     int64
 	broken   error
 	readOnly bool
+	// repairable: broken is a write that failed (Reopen), never damage found
+	// in the file. unsynced: a sync of the file failed, so what the kernel
+	// shows of it may not be on the disk.
+	repairable, unsynced bool
+	// ends are the records the file must still hold when it is opened again:
+	// the last acknowledged one, or that of a rewrite whose rename may have
+	// happened. met tells that a replay came past one of them.
+	ends []chainEnd
+	met  bool
+}
+
+// chainEnd names a record by its sequence number and hash.
+type chainEnd struct {
+	seq  int64
+	hash string
 }
 
 func recordHash(withoutHash canon.Object) (string, error) {
@@ -145,6 +175,12 @@ func member(o canon.Object, name string) string {
 // ErrCorrupt. A read-only chain (the status command, next to a running agent)
 // never creates, cuts or writes the file: it reads what is complete.
 func openChain(path string, visit func(canon.Object) error, mode openMode) (*chain, error) {
+	return openChainPast(path, visit, mode, nil)
+}
+
+// openChainPast is openChain for a file that must hold one of ends (nil: no
+// such condition).
+func openChainPast(path string, visit func(canon.Object) error, mode openMode, ends []chainEnd) (*chain, error) {
 	if mode == orCreate {
 		if err := createFile(path); err != nil && !errors.Is(err, ErrExists) {
 			return nil, err
@@ -161,7 +197,8 @@ func openChain(path string, visit func(canon.Object) error, mode openMode) (*cha
 		}
 		return nil, err
 	}
-	c := &chain{path: path, f: f, last: genesis, readOnly: mode == readOnly}
+	c := &chain{path: path, f: f, last: genesis, readOnly: mode == readOnly, ends: ends}
+	c.pass()
 	if c.readOnly {
 		c.broken = errors.New("journal: opened read-only")
 	}
@@ -169,7 +206,21 @@ func openChain(path string, visit func(canon.Object) error, mode openMode) (*cha
 		_ = f.Close()
 		return nil, err
 	}
+	if len(ends) > 0 && !c.met {
+		_ = f.Close()
+		return nil, fmt.Errorf("%w: %s no longer holds its last acknowledged record", ErrCorrupt, path)
+	}
+	c.ends = nil
 	return c, nil
+}
+
+// pass notes that the replay stands at one of the ends.
+func (c *chain) pass() {
+	for _, e := range c.ends {
+		if e.seq == c.seq && e.hash == c.last {
+			c.met = true
+		}
+	}
 }
 
 func (c *chain) replay(visit func(canon.Object) error) error {
@@ -191,7 +242,7 @@ func (c *chain) replay(visit func(canon.Object) error) error {
 			if err := c.f.Truncate(int64(cut)); err != nil {
 				return err
 			}
-			if err := c.f.Sync(); err != nil {
+			if err := syncRecord(c.f); err != nil {
 				return err
 			}
 		}
@@ -257,11 +308,13 @@ func (c *chain) check(line []byte) (canon.Object, error) {
 	}
 	c.seq = int64(seq)
 	c.last = member(record, "hash")
+	c.pass()
 	return record, nil
 }
 
 // append writes one record durably and returns it as written. Once a write
-// fails the chain is broken for good: its state on disk is unknown.
+// fails its state on disk is unknown: the chain is broken until the file is
+// opened again, by a new process or by reopen.
 func (c *chain) append(fields canon.Object) (canon.Object, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -288,11 +341,11 @@ func (c *chain) append(fields canon.Object) (canon.Object, error) {
 		return nil, ErrFull
 	}
 	if _, err := c.f.Write(append(line, '\n')); err != nil {
-		c.broken = fmt.Errorf("%w: write: %v", ErrCorrupt, err)
+		c.broken, c.repairable = fmt.Errorf("%w: write: %v", ErrCorrupt, err), true
 		return nil, fmt.Errorf("%w (%w)", c.broken, ErrUncertain)
 	}
-	if err := c.f.Sync(); err != nil {
-		c.broken = fmt.Errorf("%w: sync: %v", ErrCorrupt, err)
+	if err := syncRecord(c.f); err != nil {
+		c.broken, c.repairable, c.unsynced = fmt.Errorf("%w: sync: %v", ErrCorrupt, err), true, true
 		return nil, fmt.Errorf("%w (%w)", c.broken, ErrUncertain)
 	}
 	c.seq++
@@ -307,7 +360,9 @@ func (c *chain) append(fields canon.Object) (canon.Object, error) {
 // one step, and the directory is synced (fsutil.WriteAtomic). The path is
 // never unlinked first, so a crash leaves the old or the new file under its
 // name, never none (which would read as lost replay state); a temporary file
-// a crash leaves behind is ignored.
+// a crash leaves behind is ignored. When the replacement fails before the
+// rename (no room for the new file), the old file is untouched and stays in
+// use.
 func (c *chain) rewrite(keep []canon.Object, at string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -348,28 +403,58 @@ func (c *chain) rewrite(keep []canon.Object, at string) error {
 			return err
 		}
 	}
-	if int64(buf.Len()) > maxFileBytes {
+	size := int64(buf.Len())
+	if size > maxFileBytes {
 		// Too little was dropped: the checkpoint would push the file past
 		// its limit, and the next open would refuse it as corrupt. The file
 		// stays as it is.
 		return ErrFull
 	}
-	if err := fsutil.WriteAtomic(c.path, buf.Bytes(), 0o600); err != nil {
-		c.broken = fmt.Errorf("%w: compaction: %v", ErrCorrupt, err)
+	if err := replaceFile(c.path, &buf, 0o600); err != nil {
+		if c.inPlace() {
+			return fmt.Errorf("journal: compaction: %w", err)
+		}
+		// The new file is under the name, its directory entry perhaps not on
+		// the disk.
+		c.broken, c.repairable, c.unsynced = fmt.Errorf("%w: compaction: %v", ErrCorrupt, err), true, true
+		c.ends = []chainEnd{{seq, last}}
 		return c.broken
 	}
 	f, err := os.OpenFile(c.path, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if err == nil {
+		if _, err = f.Seek(0, io.SeekEnd); err != nil {
+			_ = f.Close()
+		}
+	}
 	if err != nil {
-		c.broken = fmt.Errorf("%w: reopen: %v", ErrCorrupt, err)
+		// The new file is whole and durable; only this process cannot use it.
+		c.broken, c.repairable = fmt.Errorf("%w: reopen: %v", ErrCorrupt, err), true
+		c.ends = []chainEnd{{seq, last}}
 		return c.broken
 	}
-	if _, err := f.Seek(0, io.SeekEnd); err != nil {
-		_ = f.Close()
-		return err
-	}
 	_ = c.f.Close()
-	c.f, c.seq, c.last, c.size = f, seq, last, int64(buf.Len())
+	c.f, c.seq, c.last, c.size = f, seq, last, size
 	return nil
+}
+
+// inPlace reports whether the open file is still the one under the path.
+func (c *chain) inPlace() bool {
+	open, err := c.f.Stat()
+	if err != nil {
+		return false
+	}
+	named, err := os.Lstat(c.path)
+	return err == nil && os.SameFile(open, named)
+}
+
+// failedReadBack breaks the chain because its file, just rewritten, could not
+// be read back: damage stays, any other error may pass (Reopen).
+func (c *chain) failedReadBack(err error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.broken = fmt.Errorf("%w: reopen after compaction: %v", ErrCorrupt, err)
+	c.repairable = !errors.Is(err, ErrCorrupt)
+	return c.broken
 }
 
 func (c *chain) close() error {
@@ -382,4 +467,51 @@ func (c *chain) err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.broken
+}
+
+// ErrNotRepairable: the file itself is damaged or lost; only a local
+// operator repairs it.
+var ErrNotRepairable = errors.New("journal: not a failed write")
+
+// reopen opens the file of a chain again that a failed write broke, as a new
+// process would: it replays the file through visit, cuts off a torn final
+// record and returns a chain that takes records. The file must still hold
+// every record that was acknowledged. After a failed sync the file is written
+// anew first, because the kernel may show content that never reached the disk
+// and report the next sync as successful. An error that is ErrCorrupt is
+// damage; any other means the disk still refuses, and the caller may try
+// again later. c stays as it is unless the new chain is returned.
+func (c *chain) reopen(visit func(canon.Object) error) (*chain, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.repairable || c.f == nil {
+		return nil, fmt.Errorf("%w: %w", ErrNotRepairable, c.broken)
+	}
+	if c.unsynced {
+		if err := copyAnew(c.path); err != nil {
+			return nil, err
+		}
+		c.unsynced = false
+	}
+	next, err := openChainPast(c.path, visit, existing, append([]chainEnd{{c.seq, c.last}}, c.ends...))
+	if err != nil {
+		// Perhaps the sync after a torn record was cut off.
+		c.unsynced = true
+		return nil, err
+	}
+	_ = c.f.Close()
+	return next, nil
+}
+
+// copyAnew replaces the file by a synced copy of itself, atomically.
+func copyAnew(path string) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: %w: %s", ErrCorrupt, ErrMissing, path)
+		}
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return replaceFile(path, f, 0o600)
 }
