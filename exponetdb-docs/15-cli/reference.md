@@ -214,6 +214,15 @@ exit codes are in [`README.md`](./README.md).
 | [`access service-account`](#access-service-account) | remote | read | One service account with its client, machine grants and API keys. |
 | [`access api-keys`](#access-api-keys) | remote | read | API keys of service accounts, newest first (never the key itself). |
 | [`access oauth-client`](#access-oauth-client) | remote | read | One OAuth client: where it may send people, its metadata and its approval. |
+| [`access bind-role`](#access-bind-role) | remote | plan | Plan to give a person or service account a role, for all databases or a part of them. |
+| [`access remove-role`](#access-remove-role) | remote | plan | Plan to remove a role binding. |
+| [`access enable-identity`](#access-enable-identity) | remote | plan | Plan to enable a disabled person or service account again. |
+| [`access erase-identity`](#access-erase-identity) | remote | plan | Plan to erase a person or service account for good (critical: needs an approval). |
+| [`access add-oauth-client`](#access-add-oauth-client) | remote | mutation | Add a client by its metadata document: the server fetches it for review. |
+| [`access refresh-oauth-client`](#access-refresh-oauth-client) | remote | mutation | Fetch the metadata of a client again; a changed one goes back to review. |
+| [`policy change`](#policy-change) | remote | plan | Plan to change the setting of a rule, for the installation or one target. |
+| [`notification add-channel`](#notification-add-channel) | remote | plan | Plan a webhook channel that tells the owners about break-glass. |
+| [`notification change-channel`](#notification-change-channel) | remote | plan | Plan to enable or disable a channel, or to give it a new endpoint and secret. |
 | [`policy list`](#policy-list) | remote | read | The rules for changes: what each refuses, requires or warns about, and who approves. |
 | [`policy show`](#policy-show) | remote | read | One rule: its defaults, what is in effect and which targets have their own setting. |
 | [`notification list`](#notification-list) | remote | read | Your notifications inside ExponetDB about break-glass, by default the open ones. |
@@ -3943,6 +3952,167 @@ Runs: against the server; effect: read; action: `oauth.client.get`; scopes: `acc
 | Argument or flag | Meaning |
 |---|---|
 | `client` (required) | The client id (cli_…). |
+
+### access bind-role
+
+Plan to give a person or service account a role, for all databases or a part of them.
+
+Prints the roles before and after and whether production is covered. Nothing changes until `plan apply`, which asks for a confirmation in the browser.
+
+```text
+exponetdb access bind-role <identity> [flags]
+```
+
+Runs: against the server; effect: plan; action: `access.role_binding.create.plan`; scopes: `access.read`, `access.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `identity` (required) | The identity id (idn_…), see `access identities`. |
+| `--role <owner\|admin\|operator\|developer\|viewer\|auditor>` | The role, see `access roles`. (required) |
+| `--everywhere` | Applies to everything, production included. |
+| `--product <product>` | Applies to one product (id or slug). |
+| `--project <project>` | Applies to one project (id or product/project). |
+| `--environment <env>` | Applies to one environment (id or product/environment). |
+| `--target <target>` | Applies to one database (id or path). |
+| `--ends-in <time>` | Access ends this long after planning: 30m, 4h or 30d (30 minutes to 365 days). Without it the role stays until removed; the owner role never ends. |
+| `--incident` | Incident access: one target, viewer, operator or developer, at most 24 hours, with --reason. |
+| `--reason <text>` | Why, kept in the plan and the audit log. No personal data, no secret. |
+
+```sh
+exponetdb access bind-role idn_… --role viewer --project shop/app --ends-in 30d
+exponetdb access bind-role idn_… --role operator --target shop/app/production --incident --ends-in 4h --reason "Slow checkout"
+```
+
+### access remove-role
+
+Plan to remove a role binding.
+
+```text
+exponetdb access remove-role <binding>
+```
+
+Runs: against the server; effect: plan; action: `access.role_binding.delete.plan`; scopes: `access.read`, `access.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `binding` (required) | The binding id (rlb_…), see `access bindings`. |
+
+### access enable-identity
+
+Plan to enable a disabled person or service account again.
+
+```text
+exponetdb access enable-identity <identity>
+```
+
+Runs: against the server; effect: plan; action: `access.identity.enable.plan`; scopes: `access.read`, `access.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `identity` (required) | The identity id (idn_…), see `access identities`. |
+
+### access erase-identity
+
+Plan to erase a person or service account for good (critical: needs an approval).
+
+Name, e-mail address, sign-in factors and roles go for good; the audit log keeps the ID and a pseudonym. Look first with `access identity`, `access bindings --identity` and `access grants --identity`.
+
+```text
+exponetdb access erase-identity <identity>
+```
+
+Runs: against the server; effect: plan; action: `access.identity.erase.plan`; scopes: `access.read`, `access.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `identity` (required) | The identity id (idn_…), see `access identities`. |
+
+### access add-oauth-client
+
+Add a client by its metadata document: the server fetches it for review.
+
+ExponetDB fetches the Client ID Metadata Document from this exact address and records the client. Nothing else on that host is trusted.
+
+```text
+exponetdb access add-oauth-client <url>
+```
+
+Runs: against the server; effect: mutation; action: `oauth.client.register_cimd`; scopes: `access.manage`; output: `OAuthClient`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `url` (required) | The exact https address of the document, which is also the client_id. |
+
+### access refresh-oauth-client
+
+Fetch the metadata of a client again; a changed one goes back to review.
+
+```text
+exponetdb access refresh-oauth-client <client>
+```
+
+Runs: against the server; effect: mutation; action: `oauth.client.refresh_metadata`; scopes: `access.manage`; output: `OAuthClient`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `client` (required) | The client id (cli_…), see `access oauth-clients`. |
+
+### policy change
+
+Plan to change the setting of a rule, for the installation or one target.
+
+Only the parameters you name change; the others stay. The plan shows each value now and after. Loosening a rule needs an owner.
+
+```text
+exponetdb policy change <rule> [flags]
+```
+
+Runs: against the server; effect: plan; action: `access.policy_settings.update.plan`; scopes: `policy.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `rule` (required) | The rule id, see `policy list`. |
+| `--set <name=value>` | A parameter and its new value as JSON (a bare word is a text); give it again for the next one. (required) |
+| `--target <target>` | Only for this target (id or path); its own setting wins there. |
+
+```sh
+exponetdb policy change data.read --set mode=humans_only
+exponetdb policy change data.read --target shop/app/production --set 'sensitiveColumns=["public.customers.email"]'
+```
+
+### notification add-channel
+
+Plan a webhook channel that tells the owners about break-glass.
+
+Asks for the endpoint and the signing secret, or reads them with --stdin: they are never taken from the command line. The server seals both; nobody can read them again.
+
+```text
+exponetdb notification add-channel <name> [flags]
+```
+
+Runs: against the server; effect: plan; action: `notify.channel.create.plan`; scopes: `targets.read`, `policy.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `name` (required) | The name of the channel. |
+| `--stdin` | Read the endpoint and the signing secret from stdin, one line each. |
+
+### notification change-channel
+
+Plan to enable or disable a channel, or to give it a new endpoint and secret.
+
+```text
+exponetdb notification change-channel <channel> [flags]
+```
+
+Runs: against the server; effect: plan; action: `notify.channel.change.plan`; scopes: `targets.read`, `policy.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `channel` (required) | The channel id (nch_…), see `notification channels`. |
+| `--state <enabled\|disabled>` | Whether it sends. |
+| `--new-endpoint` | Replace the endpoint and the signing secret (both; asked for, or --stdin). |
+| `--stdin` | Read the endpoint and the signing secret from stdin, one line each. |
 
 ### policy list
 

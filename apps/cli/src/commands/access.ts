@@ -9,8 +9,8 @@ import { revealCell } from '../output/text.ts'
 /**
  * Access and audit reads ([`08-auth-and-security/`](../../../../exponetdb-docs/08-auth-and-security/authorization.md)):
  * the audit trail (pseudonymous) and the lists of identities, roles, bindings
- * and OAuth clients as the server shows them (`access-detail.ts` has the rest). Changes to access are plans the
- * Web App makes with a fresh re-authentication; the CLI only reads here.
+ * and OAuth clients as the server shows them (`access-detail.ts` has the rest,
+ * `access-change.ts` the plans that change it).
  */
 const AUDIT = ['audit.read']
 const ACCESS = ['access.read']

@@ -9,7 +9,7 @@
  *   that does not exist.
  *
  * So a new page or command either gets its counterpart in the same change or says here, in one
- * line, why not. `intended` differences stay; `open` ones are gaps somebody may close.
+ * line, why not. `intended` differences stay; an `open` one is a gap somebody may close (none today).
  *
  * Operations whose action the server refuses to the CLI (`clientKinds` in `packages/contracts`)
  * need no entry: they belong to the browser session by contract (approving, passkeys, your own
@@ -21,7 +21,6 @@ export interface Difference {
 }
 
 const intended = (reason: string): Difference => ({ kind: 'intended', reason })
-const open = (reason: string): Difference => ({ kind: 'open', reason })
 
 const FRESH_PROOF = intended(
   'The server asks for a passkey or authenticator proof made moments ago, and the server’s step-up hand-off (ADR-0026) is not built for this action, so a person does it in the browser.',
@@ -32,7 +31,6 @@ const NO_REMOTE_SQL = intended(
 const NO_SQL_EDITOR = intended(
   'Belongs to the SQL editor, and the CLI has none (README §8); reading it alone would help nobody.',
 )
-const NOT_BUILT = open('Not built in the CLI yet.')
 
 /** Operations the Web App uses and the CLI does not. */
 export const WEB_APP_ONLY: Readonly<Record<string, Difference>> = {
@@ -59,12 +57,6 @@ export const WEB_APP_ONLY: Readonly<Record<string, Difference>> = {
   ),
 
   // Access.
-  planRoleBinding: NOT_BUILT,
-  planRoleBindingRemoval: NOT_BUILT,
-  planIdentityEnable: NOT_BUILT,
-  planIdentityErasure: NOT_BUILT,
-  registerCimdClient: NOT_BUILT,
-  refreshOAuthClientMetadata: NOT_BUILT,
   inviteIdentity: FRESH_PROOF,
   reissueInvitation: FRESH_PROOF,
   disableIdentity: FRESH_PROOF,
@@ -78,11 +70,6 @@ export const WEB_APP_ONLY: Readonly<Record<string, Difference>> = {
   createMachineGrant: FRESH_PROOF,
   createApiKey: FRESH_PROOF,
   revokeApiKey: FRESH_PROOF,
-
-  // Settings, notifications, authorizations.
-  planPolicySettings: NOT_BUILT,
-  planNotificationChannel: NOT_BUILT,
-  planNotificationChannelChange: NOT_BUILT,
 }
 
 /** Operations the CLI uses and the Web App does not. */

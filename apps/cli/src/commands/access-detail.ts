@@ -149,7 +149,7 @@ function approval(c: OAuthClient): string {
   return `${c.approvedAt} ${by}${same ? '' : `, for other metadata: ${dash(c.approvedFingerprint)}`}`
 }
 
-function oauthClient(c: OAuthClient): Block[] {
+export function oauthClient(c: OAuthClient): Block[] {
   return [
     { kind: 'status', word: c.state, tone: toneOf(c.state), text: c.id },
     wholeFacts([
