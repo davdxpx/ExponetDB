@@ -217,6 +217,8 @@ beforeAll(async () => {
     'migrations.apply:nonprod',
     'registry.manage',
     'audit.read',
+    'access.read',
+    'policy.manage',
   ] as const
   const tokens = await w.apiTokens(scope, ['nonprod', 'prod'])
   const now = Date.now()
@@ -607,6 +609,30 @@ describe('the CLI for an external cluster and a legacy import', () => {
       'public.acme_after_registration',
     )
     expect(shown).toMatch(/Row level security:/)
+  }, 60_000)
+
+  it('reads who may do what: people, the review, grants, a client, the rules, notifications', async () => {
+    const read = async (...args: string[]) => {
+      const r = await cli(args)
+      expect(r.code, args.join(' ') + r.stdout + r.stderr).toBe(0)
+      return r.stdout
+    }
+    const people = json(await cli(['access', 'identities', '--json'])).data.items
+    expect(await read('access', 'identity', people[0].id)).toMatch(/Passkeys:\s+\d/)
+    expect(await read('access', 'review')).toMatch(/owner .*\n\s+Who:\s+idn_/)
+    const grants = json(await cli(['access', 'grants', '--state', 'active', '--json'])).data.items
+    expect(grants.length).toBeGreaterThan(0)
+    expect(await read('access', 'grants')).toMatch(/Scopes:\s+\S+/)
+    const client = await read('access', 'oauth-client', grants[0].client.id)
+    expect(client).toMatch(/Name chosen by:\s+ExponetDB/)
+    expect(client).toMatch(/Approved:\s+not needed: part of ExponetDB/)
+    expect(await read('access', 'service-accounts')).toContain('No service accounts yet.')
+    expect(await read('access', 'api-keys')).toContain('No API keys match.')
+    expect(await read('policy', 'list')).toMatch(/data\.read\s+refuses/)
+    expect(await read('policy', 'show', 'data.read')).toMatch(/mode: "/)
+    expect(await read('notification', 'list')).toContain('0 not acknowledged')
+    expect(await read('notification', 'channels')).toContain('degraded mode')
+    expect(await read('plan', 'authorizations')).toContain('authorization window')
   }, 60_000)
 
   it('accepts a change made outside ExponetDB: a plan, applied only when it is asked for', async () => {

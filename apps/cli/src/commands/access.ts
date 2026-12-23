@@ -2,13 +2,14 @@ import { EXIT } from '../cli/exit.ts'
 import { arg, flag, listCommand } from '../cli/reads.ts'
 import { must } from '../cli/remote.ts'
 import type { CommandSpec } from '../cli/types.ts'
-import { dash, header } from '../output/format.ts'
+import { header } from '../output/format.ts'
 import { result } from '../output/model.ts'
+import { revealCell } from '../output/text.ts'
 
 /**
  * Access and audit reads ([`08-auth-and-security/`](../../../../exponetdb-docs/08-auth-and-security/authorization.md)):
- * the audit trail (pseudonymous), identities, roles, bindings, grants and
- * OAuth clients as the server shows them. Changes to access are plans the
+ * the audit trail (pseudonymous) and the lists of identities, roles, bindings
+ * and OAuth clients as the server shows them (`access-detail.ts` has the rest). Changes to access are plans the
  * Web App makes with a fresh re-authentication; the CLI only reads here.
  */
 const AUDIT = ['audit.read']
@@ -193,7 +194,13 @@ export const accessCommands: readonly CommandSpec[] = [
       { title: 'STATE' },
       { title: 'NAME', flexible: true },
     ],
-    row: (i) => [i.id, i.kind, i.label, i.state, dash(i.displayName)],
+    row: (i) => [
+      i.id,
+      i.kind,
+      i.label,
+      i.state,
+      i.displayName === null ? '-' : revealCell(i.displayName),
+    ],
   }),
   {
     path: ['access', 'roles'],
@@ -280,6 +287,6 @@ export const accessCommands: readonly CommandSpec[] = [
       { title: 'STATE' },
       { title: 'NAME', flexible: true },
     ],
-    row: (c) => [c.id, c.kind, c.registration, (c as { state?: string }).state ?? '-', c.name],
+    row: (c) => [c.id, c.kind, c.registration, c.state, revealCell(c.name)],
   }),
 ]

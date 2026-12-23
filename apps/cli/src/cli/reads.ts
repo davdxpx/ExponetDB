@@ -25,7 +25,43 @@ interface ReadBase extends Omit<CommandSpec, 'run' | 'locality' | 'effect'> {
   readonly title: string
 }
 
-export interface ListSpec<Id extends ListId> extends ReadBase {
+/**
+ * How each item is shown: as a table row, or as blocks of its own where a row would cut facts a
+ * person must read whole.
+ */
+type Shown<T> =
+  | {
+      readonly columns: readonly Column[]
+      readonly row: (item: T, now: number) => readonly string[]
+    }
+  | { readonly detail: (item: T, now: number) => readonly Block[] }
+
+function itemBlocks<T>(
+  items: readonly T[],
+  now: number,
+  shown: Shown<T>,
+  empty: string,
+): readonly Block[] {
+  if (!('detail' in shown)) {
+    return [
+      {
+        kind: 'table',
+        columns: shown.columns,
+        rows: items.map((i) => shown.row(i, now)),
+        empty,
+      },
+    ]
+  }
+  return items.length === 0
+    ? [{ kind: 'table', columns: [], rows: [], empty }]
+    : items.flatMap((i) => shown.detail(i, now))
+}
+
+type ItemOf<Id extends ListId> = Operations[Id]['response']['items'][number]
+
+export type ListSpec<Id extends ListId> = ListBase<Id> & Shown<ItemOf<Id>>
+
+interface ListBase<Id extends ListId> extends ReadBase {
   readonly operation: Id
   readonly noun: string
   /** Path parameters; may resolve a reference (a slug) through the server. */
@@ -35,20 +71,12 @@ export interface ListSpec<Id extends ListId> extends ReadBase {
   ) => Operations[Id]['params'] | Promise<Operations[Id]['params']>
   readonly query?: (input: CommandInput) => Record<string, unknown>
   /** A filter the route does not have: applied to every page before the limit counts. */
-  readonly keep?: (
-    item: Operations[Id]['response']['items'][number],
-    input: CommandInput,
-  ) => boolean
-  readonly columns: readonly Column[]
-  readonly row: (
-    item: Operations[Id]['response']['items'][number],
-    now: number,
-  ) => readonly string[]
+  readonly keep?: (item: ItemOf<Id>, input: CommandInput) => boolean
   readonly empty?: string
 }
 
 export function listCommand<Id extends ListId>(spec: ListSpec<Id>): CommandSpec {
-  const { operation, noun, params, query, keep, columns, row, empty, title, ...rest } = spec
+  const { operation, noun, params, query, keep, empty, title, ...rest } = spec
   return {
     ...rest,
     flags: [...(rest.flags ?? []), ...LIST_FLAGS],
@@ -69,12 +97,7 @@ export function listCommand<Id extends ListId>(spec: ListSpec<Id>): CommandSpec 
       const name = rest.path.join(' ')
       const blocks: Block[] = [
         header(title, remote.context),
-        {
-          kind: 'table',
-          columns,
-          rows: listing.items.map((i) => row(i, now)),
-          empty: empty ?? `No ${plural(noun)} you may read.`,
-        },
+        ...itemBlocks(listing.items, now, spec, empty ?? `No ${plural(noun)} you may read.`),
         countLine(listing.items.length, noun, listing.partial),
       ]
       return (
@@ -99,7 +122,12 @@ export function listCommand<Id extends ListId>(spec: ListSpec<Id>): CommandSpec 
  * catalog, `runs`, `drills`, `restores`): the facts of the first page come
  * before the table, the JSON output carries them with every item asked for.
  */
-export interface FieldListSpec<
+export type FieldListSpec<
+  Id extends keyof Operations,
+  K extends ArrayField<Operations[Id]['response']>,
+> = FieldListBase<Id, K> & Shown<ElementOf<Operations[Id]['response'], K>>
+
+interface FieldListBase<
   Id extends keyof Operations,
   K extends ArrayField<Operations[Id]['response']>,
 > extends ReadBase {
@@ -108,8 +136,6 @@ export interface FieldListSpec<
   readonly noun: string
   readonly params?: (input: CommandInput) => Operations[Id]['params']
   readonly query?: (input: CommandInput) => Record<string, unknown>
-  readonly columns: readonly Column[]
-  readonly row: (item: ElementOf<Operations[Id]['response'], K>, now: number) => readonly string[]
   readonly empty?: string
   /** The largest page the route serves (default 200). */
   readonly pageMax?: number
@@ -121,20 +147,7 @@ export function fieldListCommand<
   Id extends keyof Operations,
   K extends ArrayField<Operations[Id]['response']>,
 >(spec: FieldListSpec<Id, K>): CommandSpec {
-  const {
-    operation,
-    field,
-    noun,
-    params,
-    query,
-    columns,
-    row,
-    empty,
-    pageMax,
-    facts,
-    title,
-    ...rest
-  } = spec
+  const { operation, field, noun, params, query, empty, pageMax, facts, title, ...rest } = spec
   return {
     ...rest,
     flags: [...(rest.flags ?? []), ...LIST_FLAGS],
@@ -156,12 +169,7 @@ export function fieldListCommand<
       const blocks: Block[] = [
         header(title, remote.context),
         ...(listing.first === undefined || facts === undefined ? [] : facts(listing.first, now)),
-        {
-          kind: 'table',
-          columns,
-          rows: listing.items.map((i) => row(i, now)),
-          empty: empty ?? `No ${plural(noun)} you may read.`,
-        },
+        ...itemBlocks(listing.items, now, spec, empty ?? `No ${plural(noun)} you may read.`),
         countLine(listing.items.length, noun, listing.partial),
       ]
       const data =

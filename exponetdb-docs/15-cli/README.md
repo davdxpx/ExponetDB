@@ -496,6 +496,23 @@ checkpoint, so it proves nothing about what lies before it. `server remove-check
 `cluster remove-check` list what blocks a removal, as the Web App does before it
 offers the plan; `server remove` and `cluster remove` plan it.
 
+**Who may do what.** **[OBSERVED]** (`apps/cli/src/commands/access-detail.ts`,
+`apps/cli/src/commands/settings.ts`, `apps/cli/test/access-detail.test.ts`,
+`apps/server/test/cli-import.int.test.ts`)
+`access review` shows every live role binding that reaches production, those
+without an end first; `--reach all` shows every live one. `access identity` and
+`access service-account` show one person or program, `access grants` and
+`access api-keys` what programs may do, with every scope and database.
+`access oauth-client` shows where a client may send people and whether the
+approval was for the metadata it has now. These reads need `access.read` for the
+whole installation: without it they are refused, never shortened to a part.
+`policy list` and `policy show` print the rules for changes and what is in
+effect, `notification list`, `notification acknowledge` and
+`notification channels` the notifications about break-glass.
+`plan authorizations` lists the windows `plan authorize` made, and
+`plan revoke-authorization` ends one. A use nobody recorded reads as "no use
+recorded", which does not prove that there was none.
+
 **Stored migrations.** **[OBSERVED]** (`apps/cli/src/commands/bundles.ts`,
 `apps/cli/test/bundles.test.ts`, `apps/server/test/cli-import.int.test.ts`)
 `migration promotion <project>` shows how far every stored migration is in each

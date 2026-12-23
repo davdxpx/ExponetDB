@@ -1,5 +1,6 @@
 import type { CommandSpec } from '../cli/spec.ts'
 import { accessCommands } from './access.ts'
+import { accessDetailCommands } from './access-detail.ts'
 import { authCommands } from './auth.ts'
 import { backupCommands } from './backup.ts'
 import { breakGlassCommands } from './breakglass.ts'
@@ -14,6 +15,7 @@ import { nodeCommands } from './node.ts'
 import { planCommands } from './plan.ts'
 import { profileCommands } from './profile.ts'
 import { registryCommands } from './registry.ts'
+import { settingsCommands } from './settings.ts'
 import { toolCommands } from './tools.ts'
 
 /** The command registry: the only list of commands (help, completion and the reference come from it). */
@@ -33,5 +35,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   ...databaseCommands,
   ...backupCommands,
   ...accessCommands,
+  ...accessDetailCommands,
+  ...settingsCommands,
   ...devCommands,
 ]
