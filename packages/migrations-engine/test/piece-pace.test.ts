@@ -117,6 +117,7 @@ describe('the size of a piece', () => {
     ['fast rows', 0.02],
     ['rows that take a tenth of a millisecond', 0.1],
     ['rows that take twice as long', 0.2],
+    ['rows whose smallest piece takes more than a second', 0.35],
   ])('finishes a large table of %s below the limit of events', (_, each) => {
     const rows = 90_000_000
     const smallest = smallestPiece(rows)
@@ -130,6 +131,23 @@ describe('the size of a piece', () => {
     expect(state.slowUntil).toBeNull()
     expect(pieces).toBeLessThan(PACE.events - 3)
   })
+
+  it.each([0.05, 0.1])(
+    'does not rest again and again where the rows at the start were done: %s ms',
+    (each) => {
+      const rows = 10_000_000
+      const smallest = smallestPiece(rows)
+      let state = START
+      let rests = 0
+      for (let left = rows; left > 0; ) {
+        const size = nextSize(state, smallest)
+        state = afterPiece(state, size, 10 + (left > rows * 0.99 ? 0 : size * each), smallest, 0)
+        if (state.slowUntil !== null) rests++
+        left -= size
+      }
+      expect(rests).toBeLessThanOrEqual(1)
+    },
+  )
 
   it('climbs back to the smallest piece after one that was too slow', () => {
     const slow = afterPiece({ ...START, size: 5000 }, 5000, 2500, 5000, 0)
@@ -173,7 +191,7 @@ describe('the size of a piece', () => {
     state = { ...afterPiece(state, 1000, 1000, 50, 0), size: 1000 }
     expect(state.slowUntil).toBeNull()
     state = afterPiece(state, 1000, 1000, 50, 5000)
-    expect(state).toMatchObject({ slowUntil: 35_000, size: 250, recent: [] })
+    expect(state).toMatchObject({ slowUntil: 35_000, size: 250, recent: [], first: [] })
     expect(held({}, state, 20_000).holds).toEqual(['slower_than_before'])
     expect(held({}, state, 35_000).holds).toEqual([])
   })

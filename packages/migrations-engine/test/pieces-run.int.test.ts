@@ -506,6 +506,12 @@ describe('a run that cannot go on where it is', () => {
     try {
       await w.drive({ polls: 1 })
       expect((await shown(id)).holds).toEqual(['target_suspended'])
+      // What failed before this stop was asked for does not count.
+      await slices(id, stopped('0 seconds'))
+      await failingForSixMinutes(id)
+      await due(id)
+      await w.drive({ polls: 1 })
+      expect(await w.operation(id)).toMatchObject({ state: 'running' })
       // Asked for long ago, but this is the first try to carry it out.
       await slices(id, stopped('6 minutes'))
       await due(id)

@@ -149,10 +149,14 @@ export function pieceProgress(
 const isToEnd = (slice: SliceRun): boolean =>
   slice.stopRequested !== null || slice.paused?.tooLong === true
 
-/** Since when the target could not be told so; the copy of a slice that reached it says nothing. */
+/**
+ * Since when the target could not be told so; the copy of a slice that reached it says nothing. A time
+ * before this stop or this pause belongs to an earlier one, which somebody continued.
+ */
 const endFailing = (slice: SliceRun): number | null => {
   const since = slice.progress['endFailsSince']
-  return typeof since === 'number' ? since : null
+  const asked = (slice.stopRequested ?? slice.paused)?.at.getTime()
+  return typeof since === 'number' && asked !== undefined && since >= asked ? since : null
 }
 
 /** How long a run that is to end tries to reach its target. */

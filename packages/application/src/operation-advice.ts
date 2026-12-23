@@ -173,6 +173,15 @@ export function endedPiecesAdvice(e: EndedPieces): {
   reason?: string
 } {
   const where = e.partial ? 'between two pieces' : 'before its first piece'
+  if (e.why === 'schema_changed' && !e.partial) {
+    return {
+      message:
+        'The table had no rows, and the schema of the database was changed meanwhile, so the migration is not recorded as applied.',
+      remediation:
+        'Find out who changed the schema (drift_check), then plan the migration again. Nothing is left to resume.',
+      reason: 'schema_changed',
+    }
+  }
   if (e.why === 'schema_changed') {
     return {
       message:
@@ -191,9 +200,11 @@ export function endedPiecesAdvice(e: EndedPieces): {
           : e.why === 'too_many'
             ? 'It reached the largest number of pieces of one run, and ended between two pieces. Nothing is wrong with the change.'
             : `It could not go on (${e.code}) and ended ${where}.`,
-    remediation: e.partial
-      ? 'The finished pieces stay and are not undone. Plan a resume to change the rest (migration_resume_plan), or give the migration up (giveUp: true). Until then no other migration of this database can be planned.'
-      : 'Nothing was changed, and nothing is left to resume. Plan it again if it is still wanted.',
+    remediation: !e.partial
+      ? 'Nothing was changed, and nothing is left to resume. Plan it again if it is still wanted.'
+      : e.code === 'MIGRATION_STATEMENT_FORBIDDEN'
+        ? 'The finished pieces stay and are not undone. This text may no longer run, so it cannot be resumed: give the migration up (migration_resume_plan with giveUp: true), then write a new one for the rest. Until then no other migration of this database can be planned.'
+        : 'The finished pieces stay and are not undone. Plan a resume to change the rest (migration_resume_plan), or give the migration up (giveUp: true). Until then no other migration of this database can be planned.',
     ...(e.why === 'other' ? {} : { reason: REASON[e.why] }),
   }
 }

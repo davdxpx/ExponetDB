@@ -24,6 +24,15 @@ describe('the end of a data change in pieces before its last piece', () => {
     })
   })
 
+  it('does not send to a resume what cannot be resumed', () => {
+    const told = (why: 'other' | 'schema_changed', code: string, partial: boolean) =>
+      endedPiecesAdvice({ why, code, partial }).remediation
+    expect(told('other', 'MIGRATION_STATEMENT_FORBIDDEN', true)).toMatch(
+      /cannot be resumed.*giveUp/,
+    )
+    expect(told('schema_changed', 'PLAN_STALE', false)).toMatch(/plan the migration again/)
+  })
+
   it('says that only the record is missing when the schema was changed', () => {
     const { message } = endedPiecesAdvice({
       why: 'schema_changed',
