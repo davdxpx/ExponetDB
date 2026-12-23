@@ -217,7 +217,7 @@ jobs:
 
       - name: Run record
         if: always()
-        run: sudo cat "$RUNNER_TEMP"/lab-runs/*.json || echo "no run record written"
+        run: sudo sh -c 'cat "$1"/*.json' _ "$RUNNER_TEMP/lab-runs" || echo "no run record written"
 
   slow-servers:
     # The switchover lab of ci.yml, with every PostgreSQL server up 3 s later than usual: a time limit
@@ -339,4 +339,4 @@ jobs:
 
       - name: Run record
         if: always()
-        run: sudo cat "$RUNNER_TEMP"/lab-runs/*.json || echo "no run record written"
+        run: sudo sh -c 'cat "$1"/*.json' _ "$RUNNER_TEMP/lab-runs" || echo "no run record written"
