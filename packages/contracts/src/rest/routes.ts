@@ -2529,6 +2529,7 @@ export const NODE_ROUTES = [
       'NODE_OBSERVATION_STALE',
       'REGISTRY_CONFLICT',
       'HBA_WOULD_LOCK_OUT',
+      'EVENT_TRIGGERS_ENABLED',
     ],
   },
   {
@@ -3247,12 +3248,16 @@ const BACKUP_ROUTES: readonly RouteContract[] = [
     method: 'post',
     path: '/clusters/{clusterId}/backups/{backupId}/verify',
     summary:
-      "Verify one backup with the engine's verify command (inline plan, low); the backup is not counted as verified before the run passed.",
+      "Verify one backup with the engine's verify command (inline plan, low); the backup is not counted as verified before the run passed. While a check of this backup is open, nothing new starts and that operation is the answer, also when somebody else asked for it.",
     action: 'backup.verify',
     pathParams: z.strictObject({ clusterId: ClusterIdSchema, backupId: BackupIdSchema }),
     body: z.strictObject({}),
     response: { status: 202, schema: OperationSchema },
-    errors: [...BACKUP_RUN_ERRORS.filter((c) => c !== 'REGISTRY_CONFLICT'), 'CSRF_FAILED'],
+    errors: [
+      ...BACKUP_RUN_ERRORS.filter((c) => c !== 'REGISTRY_CONFLICT'),
+      'OPERATION_CONFLICT',
+      'CSRF_FAILED',
+    ],
   },
   {
     operationId: 'listClusterFindings',

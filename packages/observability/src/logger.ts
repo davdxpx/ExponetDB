@@ -109,6 +109,9 @@ export const LOG_FIELDS: Readonly<Record<string, Validator>> = {
   code: token,
   reason: token,
   outcome: token,
+  /** What the operator does about it, as a fixed token. */
+  remedy: token,
+  expectedNodeFlag: token,
   state: token,
   fromState: token,
   toState: token,

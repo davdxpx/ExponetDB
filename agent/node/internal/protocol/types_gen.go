@@ -554,6 +554,15 @@ type CapExtensionsApplyResult struct {
 	Installed        []InstalledExtension `json:"installed"`
 }
 
+// CapExtensionsApplyResult2 is part of an exponetdb.node/v1 message.
+type CapExtensionsApplyResult2 struct {
+	// The enabled event triggers that did not run for this change, the first 64.
+	EventTriggersNotRun []string `json:"eventTriggersNotRun"`
+	// Pattern: ^sha256:[0-9a-f]{64}$
+	ExtensionsDigest string               `json:"extensionsDigest"`
+	Installed        []InstalledExtension `json:"installed"`
+}
+
 // CapExtensionsInspectArgs is part of an exponetdb.node/v1 message.
 type CapExtensionsInspectArgs struct {
 	Cluster ClusterRef `json:"cluster"`
@@ -567,6 +576,29 @@ type CapExtensionsInspectResult struct {
 	// Pattern: ^sha256:[0-9a-f]{64}$
 	ExtensionsDigest string               `json:"extensionsDigest"`
 	Installed        []InstalledExtension `json:"installed"`
+}
+
+// CapExtensionsInspectResult2 is part of an exponetdb.node/v1 message.
+type CapExtensionsInspectResult2 struct {
+	Available []CapExtensionsInspectResult2AvailableItem `json:"available"`
+	// The enabled event triggers of the database by name, the first 64.
+	EnabledEventTriggers []string `json:"enabledEventTriggers"`
+	// Whether the server keeps event triggers from running in the session of the
+	// agent (PostgreSQL 17 and later).
+	EventTriggersHeld bool `json:"eventTriggersHeld"`
+	// Pattern: ^sha256:[0-9a-f]{64}$
+	ExtensionsDigest string               `json:"extensionsDigest"`
+	Installed        []InstalledExtension `json:"installed"`
+}
+
+// CapExtensionsInspectResult2AvailableItem is part of an exponetdb.node/v1
+// message.
+type CapExtensionsInspectResult2AvailableItem struct {
+	// A name read from PostgreSQL or the host.
+	DefaultVersion *string `json:"defaultVersion"`
+	// A name read from PostgreSQL or the host.
+	Name     string   `json:"name"`
+	Versions []string `json:"versions"`
 }
 
 // CapExtensionsInspectResultAvailableItem is part of an exponetdb.node/v1
@@ -2106,7 +2138,9 @@ var CapabilityKeys = []string{
 	"postgres.config.inspect@2",
 	"postgres.config.plan@2",
 	"postgres.extensions.apply@1",
+	"postgres.extensions.apply@2",
 	"postgres.extensions.inspect@1",
+	"postgres.extensions.inspect@2",
 	"postgres.hba.apply@2",
 	"postgres.hba.inspect@2",
 	"postgres.reload@2",
@@ -2178,7 +2212,11 @@ func NewCapabilityArgs(key string) (any, bool) {
 		return &CapConfigPlanArgs{}, true
 	case "postgres.extensions.apply@1":
 		return &CapExtensionsApplyArgs{}, true
+	case "postgres.extensions.apply@2":
+		return &CapExtensionsApplyArgs{}, true
 	case "postgres.extensions.inspect@1":
+		return &CapExtensionsInspectArgs{}, true
+	case "postgres.extensions.inspect@2":
 		return &CapExtensionsInspectArgs{}, true
 	case "postgres.hba.apply@2":
 		return &CapHbaApplyArgs2{}, true
@@ -2278,8 +2316,12 @@ func NewCapabilityResult(key string) (any, bool) {
 		return &CapConfigPlanResult2{}, true
 	case "postgres.extensions.apply@1":
 		return &CapExtensionsApplyResult{}, true
+	case "postgres.extensions.apply@2":
+		return &CapExtensionsApplyResult2{}, true
 	case "postgres.extensions.inspect@1":
 		return &CapExtensionsInspectResult{}, true
+	case "postgres.extensions.inspect@2":
+		return &CapExtensionsInspectResult2{}, true
 	case "postgres.hba.apply@2":
 		return &CapHbaApplyResult2{}, true
 	case "postgres.hba.inspect@2":

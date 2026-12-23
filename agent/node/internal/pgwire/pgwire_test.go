@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -120,5 +121,108 @@ func TestDataRowBounds(t *testing.T) {
 	}
 	if _, err := encodeArg("a\x00b"); err == nil {
 		t.Fatal("a NUL argument was accepted")
+	}
+}
+
+// versionedServer refuses the first startup when it names event_triggers, as
+// a server without the setting does, and answers the next one with version.
+func versionedServer(t *testing.T, code, version string) (Options, chan string) {
+	t.Helper()
+	dir := t.TempDir()
+	l, err := net.Listen("unix", filepath.Join(dir, ".s.PGSQL.5432"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	seen := make(chan string, 4)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			var n [4]byte
+			if _, err := io.ReadFull(c, n[:]); err != nil {
+				_ = c.Close()
+				continue
+			}
+			startup := make([]byte, binary.BigEndian.Uint32(n[:])-4)
+			_, _ = io.ReadFull(c, startup)
+			seen <- string(startup)
+			if strings.Contains(string(startup), "event_triggers=off") {
+				_, _ = c.Write(message('E', []byte("SFATAL\x00VFATAL\x00C"+code+"\x00\x00")))
+			} else {
+				_, _ = c.Write(message('R', []byte{0, 0, 0, 0}))
+				_, _ = c.Write(message('S', []byte("server_version\x00"+version+"\x00")))
+				_, _ = c.Write(message('Z', []byte("I")))
+			}
+			go func() {
+				time.Sleep(200 * time.Millisecond)
+				_ = c.Close()
+			}()
+		}
+	}()
+	return Options{SocketDirectory: dir, Port: 5432, User: "exponetdb_node", Database: "postgres"}, seen
+}
+
+// A program gets the setting unless the server is too old for it or the role
+// may not change it; a server that does not answer changes nothing.
+func TestProgramOptions(t *testing.T) {
+	const held = "-c event_triggers=off " + ProgramSettings
+	for _, c := range []struct {
+		code  string
+		major int
+		want  string
+	}{{"42501", 17, ProgramSettings}, {"53300", 17, held}, {"53300", 16, ProgramSettings}} {
+		o, _ := versionedServer(t, c.code, "17.6")
+		if got := ProgramOptions(t.Context(), o, c.major); got != c.want {
+			t.Errorf("%s %d: %q", c.code, c.major, got)
+		}
+	}
+	if got := ProgramOptions(t.Context(), Options{SocketDirectory: t.TempDir(), Port: 5432}, 18); got != held {
+		t.Errorf("without a server: %q", got)
+	}
+}
+
+// Only a server older than PostgreSQL 17 gets a session that does not keep
+// event triggers off; any other refusal of the setting ends the connection.
+func TestASessionWithoutTheEventTriggerSettingNeedsAnOlderServer(t *testing.T) {
+	for _, c := range []struct {
+		code, version string
+		attempts      int
+		ok            bool
+	}{
+		{"42704", "16.10 (Debian 16.10-1.pgdg13+1)", 2, true},
+		{"42704", "17.6", 2, false},
+		{"42704", "18beta1", 2, false},
+		{"42704", "", 2, false},
+		{"42501", "17.6", 1, false},
+		{"53300", "16.10", 1, false},
+	} {
+		o, seen := versionedServer(t, c.code, c.version)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		conn, err := Connect(ctx, o)
+		cancel()
+		if (err == nil) != c.ok || (conn != nil) != c.ok {
+			t.Errorf("%s %q: %v", c.code, c.version, err)
+		}
+		if conn != nil {
+			_ = conn.Close()
+			// The answer is kept for this server: the next session asks once.
+			again, err := Connect(t.Context(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = again.Close()
+			c.attempts++
+		}
+		if len(seen) != c.attempts {
+			t.Errorf("%s %q: %d attempts", c.code, c.version, len(seen))
+		}
+		for range len(seen) {
+			if s := <-seen; !strings.Contains(s, "-c role=none") || !strings.Contains(s, "-c local_preload_libraries=") {
+				t.Errorf("startup without the settings of every session: %q", s)
+			}
+		}
 	}
 }

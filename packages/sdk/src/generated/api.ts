@@ -254,6 +254,14 @@ export type AuditChain = {
     readonly incremental: AuditChainRun | null
     readonly resultPersisted: false
     readonly runsIn: "worker"
+    readonly standingBreaks?: ReadonlyArray<{
+      readonly confirmedAt: string
+      readonly foundAt: string
+      readonly foundBy: string
+      readonly reason: string
+      readonly scope: string
+      readonly seq: number | null
+    }>
   }
 }
 
@@ -509,6 +517,14 @@ export type BackupEntry = {
   readonly id: string
   readonly kind: "full" | "differential" | "incremental" | "logical"
   readonly lastSeenAt: string
+  readonly latestCheck?: {
+    readonly finishedAt: string | null
+    readonly operationId: string
+    readonly reason: string | null
+    readonly requestedAt: string
+    readonly startedAt: string | null
+    readonly state: string
+  }
   readonly lsnStart: string | null
   readonly lsnStop: string | null
   readonly postgresMajor: number | null
@@ -1838,7 +1854,7 @@ export type ImportReport = {
   readonly unresolved: number
 }
 
-export type InspectableCapability = "postgres.status@1" | "postgres.restart.plan@2" | "postgres.config.inspect@2" | "postgres.config.plan@2" | "postgres.hba.inspect@2" | "postgres.tls.inspect@1" | "postgres.roles.inspect@2" | "postgres.roles.plan@2" | "postgres.extensions.inspect@1" | "postgres.census@1" | "system.health@1" | "system.reboot_required@1" | "disk.stats@1" | "memory.stats@1" | "cpu.stats@1" | "service.status@1" | "log.inspect@2" | "wal.status@1" | "wal.archive_status@1" | "packages.audit@1" | "packages.plan_update@1" | "agent.diagnostics@2" | "backup.list@1" | "backup.list@2" | "backup.timers@1" | "run.status@1" | "run.status@2" | "restore.prepare@1"
+export type InspectableCapability = "postgres.status@1" | "postgres.restart.plan@2" | "postgres.config.inspect@2" | "postgres.config.plan@2" | "postgres.hba.inspect@2" | "postgres.tls.inspect@1" | "postgres.roles.inspect@2" | "postgres.roles.plan@2" | "postgres.extensions.inspect@1" | "postgres.census@1" | "postgres.extensions.inspect@2" | "system.health@1" | "system.reboot_required@1" | "disk.stats@1" | "memory.stats@1" | "cpu.stats@1" | "service.status@1" | "log.inspect@2" | "wal.status@1" | "wal.archive_status@1" | "packages.audit@1" | "packages.plan_update@1" | "agent.diagnostics@2" | "backup.list@1" | "backup.list@2" | "backup.timers@1" | "run.status@1" | "run.status@2" | "restore.prepare@1"
 
 export type Installation = {
   readonly contracts: {
@@ -3127,6 +3143,7 @@ export type PolicyRule = {
     readonly scopeKind: "installation" | "product" | "project" | "environment" | "target"
   }>
   readonly severity: "deny" | "require" | "warn"
+  readonly takesTargetSettings?: boolean
   readonly version: number
 }
 

@@ -42,6 +42,7 @@ Something pretends to be a node, the gateway or the Control Plane.
 | A gateway in the wrong hands reports results itself | its word is no proof once the job was handed out | `packages/nodes/test/nodes.int.test.ts` "takes a job state the gateway wrote as proof only before the hand-out, and settles a job before its host is judged" |
 | A job that the Control Plane did not sign | the agent refuses it and records nothing as done | `agent/node/internal/agent/agent_test.go` "TestForgedJobIsRefusedAndNotJournaled" |
 | A signed job that was changed, is for another node or carries an unknown member | each has its own refusal | `agent/node/internal/verify/verify_test.go` "TestEveryRejectionReason" |
+| A database carries event triggers of its own when the agent changes an extension or only connects | none of them runs, on every supported version | `agent/node/internal/capabilities/extensions_pgit_test.go` "TestExtensionChangesRunNoEventTrigger" |
 | Another program on the host talks to the privileged helper | refused before its request is read | `agent/node/internal/helper/server_test.go` "TestAnotherUIDIsRefusedBeforeReading" |
 
 ## 3. Repeated order
@@ -73,6 +74,7 @@ Someone changes what happened: the audit chain or the ledger of a target.
 | A superuser rewrites the whole chain so that it fits again | the copies outside the database tell | `packages/audit/test/archive.int.test.ts` "finds a rewritten chain, also after newer copies of it were exported" |
 | A superuser removes the newest events, or all | the copies tell | `packages/audit/test/archive.int.test.ts` "finds a chain whose newest events were removed, and one that was emptied" |
 | The finding is to disappear with the next passing check or a restart | it stays until it is settled | `apps/server/test/server.int.test.ts` "a rewritten chain stays reported, in the task, the readiness and the command" |
+| The next check fails to finish, or starts behind the finding | it stays until a full check passes | `apps/server/test/server.int.test.ts` "stays when the next check fails to finish or starts behind it, until a full check passes" |
 | A change is to happen without its event | both or none | `packages/audit/test/chain.int.test.ts` "fails the audited change when the audit append fails (same transaction)" |
 | A migration forges a ledger row | rolled back | `packages/migrations-engine/test/ledger-guard.int.test.ts` "refuses dynamic EXECUTE that forges an applied migration and changes the marker" |
 | Handwritten ledger rows are to pass as the proof from staging | no evidence | `packages/migrations-engine/test/ledger-integrity.int.test.ts` "does not take two hand-written rows that quote the genuine operation id as evidence" |

@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { shutdown } from '../src/roles/lifecycle.ts'
+import { DEFAULT_STOP_GRACE_MS, shutdown, stopWindowMs } from '../src/roles/lifecycle.ts'
 
 /**
  * VC-043: on SIGTERM a role stops claiming and lets the running step finish within its window
@@ -45,5 +46,12 @@ describe('a role shutdown (VC-043)', () => {
     expect(await s.run).toBe(false)
     // The heartbeat is marked stopped and the pool closed; the step is reconciled after restart.
     expect(s.done).toEqual(['stopping', 'public', 'services', 'internal'])
+  })
+
+  it('ends by default before a container that sets nothing is killed', () => {
+    const env = readFileSync(new URL('../src/config/env.ts', import.meta.url), 'utf8')
+    const drainMs = Number(/EXPONETDB_SHUTDOWN_TIMEOUT_MS'\) \?\? '(\d+)'/.exec(env)?.[1])
+    // The steps after the drain count too: 25 s of drain once needed up to 32 s in all.
+    expect(stopWindowMs(drainMs)).toBeLessThan(DEFAULT_STOP_GRACE_MS)
   })
 })

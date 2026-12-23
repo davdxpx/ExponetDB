@@ -380,7 +380,7 @@ A drill that leaves a scratch cluster behind is not `passed` until
 **[DECIDED]** (2026-12-22, [ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.md)) A cluster's drills
 can run on a server that does not hold it. Two sides have to name each other: the backup policy
 names the node (`drillNodeId`), and the operator of that host allows the cluster in a file only root can
-write ([`node-runbook.md` §11](../12-operations/node-runbook.md#11-a-machine-for-restore-drills)).
+write ([`node-runbook.md` §12](../12-operations/node-runbook.md#12-a-machine-for-restore-drills)).
 
 - Every drill of the cluster then runs there, those of the schedule and those a person starts. When that
   node cannot, the drill does not move to the cluster's own server: it is refused with the reason, and

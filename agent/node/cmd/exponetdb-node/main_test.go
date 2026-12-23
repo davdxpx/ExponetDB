@@ -98,6 +98,53 @@ func TestEnrollStatusAndVersion(t *testing.T) {
 	}
 }
 
+// Two agents on one state directory: the second refuses to start and changes
+// nothing, the first goes on; once the first has ended, another one starts.
+func TestASecondAgentOnTheSameStateRefusesToStart(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	gw := testgateway.New(t, now)
+	configPath, _ := setup(t)
+	d := func(errs *bytes.Buffer) deps {
+		return deps{stdin: strings.NewReader(gw.Token(now.Add(30*time.Minute)) + "\n"), stdout: &bytes.Buffer{}, stderr: errs,
+			configOwnerUID: os.Getuid(), clock: &clock.Fixed{T: now, Synced: true}, host: fakeHost{}, dial: gw.URL()}
+	}
+	var enrollErrs, firstErrs, secondErrs, thirdErrs bytes.Buffer
+	if code := run(context.Background(), []string{"enroll", "--config", configPath, "--token-file", "-"}, d(&enrollErrs)); code != 0 {
+		t.Fatalf("enroll: %d %s", code, enrollErrs.String())
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	first := make(chan int, 1)
+	go func() { first <- run(ctx, []string{"run", "--config", configPath}, d(&firstErrs)) }()
+	for deadline := time.Now().Add(20 * time.Second); len(gw.Hellos()) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first agent never said hello")
+		}
+	}
+	if code := run(context.Background(), []string{"run", "--config", configPath}, d(&secondErrs)); code != 1 ||
+		!strings.Contains(secondErrs.String(), state.ErrLocked.Error()) {
+		t.Fatalf("second agent: %d %q", code, secondErrs.String())
+	}
+	if n := len(gw.Hellos()); n != 1 {
+		t.Fatalf("%d hellos", n)
+	}
+	stop()
+	if code := <-first; code != 0 {
+		t.Fatalf("first agent: %d %s", code, firstErrs.String())
+	}
+	next, end := context.WithTimeout(context.Background(), 20*time.Second)
+	defer end()
+	go func() {
+		for len(gw.Hellos()) < 2 && next.Err() == nil {
+			time.Sleep(10 * time.Millisecond)
+		}
+		end()
+	}()
+	if code := run(next, []string{"run", "--config", configPath}, d(&thirdErrs)); code != 0 || len(gw.Hellos()) < 2 {
+		t.Fatalf("the next agent: %d %s", code, thirdErrs.String())
+	}
+}
+
 // Review finding F7 (replay state): enrollment initializes the journal and
 // the nonce cache, so an enrolled node whose replay files are missing has
 // lost them (never "not yet created").

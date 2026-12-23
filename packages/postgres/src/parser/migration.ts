@@ -1,6 +1,7 @@
 import { encodeUtf8 } from '@exponetdb/kernel'
 import { isAllowedType } from './allowlist.ts'
 import { lex, statementBodies } from './lexer.ts'
+import { lockedRelation, lockName, quotedForLock } from './lock-name.ts'
 import type { SupportedMajor } from './majors.ts'
 import {
   type JsonNode,
@@ -97,8 +98,13 @@ export interface ObjectRef {
 
 export interface LockFact {
   readonly mode: LockMode
-  /** `schema.name` or `name` as written. */
+  /**
+   * `schema.name` or `name` as written ({@link lockName}, read back with {@link lockedRelation}), or
+   * words for tables the statement does not name (`tables that depend on …`).
+   */
   readonly on: string
+  /** The table whose dependents `on` describes in words. */
+  readonly of?: string
   /** What the lock's duration depends on: catalog only, a scan, a rewrite. */
   readonly duration: 'brief' | 'scan' | 'rewrite' | 'query'
   /** Severity before the size threshold (analysis.md §3). */
@@ -369,6 +375,17 @@ export interface StatementDetails {
     readonly name: string
   }[]
   readonly constraintValidated?: boolean
+  /**
+   * A partition is created on, attached to or detached from `parent`, or dropped: the default
+   * partition is locked with it, and read for rows of the new range when `bound`.
+   */
+  readonly partitionOf?: {
+    readonly parent: { readonly schema: string | null; readonly name: string }
+    /** The table that is attached. */
+    readonly attached?: { readonly schema: string | null; readonly name: string }
+    readonly bound: boolean
+    readonly concurrent?: boolean
+  }
   /** An `INSERT … VALUES` (no query), which is not a slow statement. */
   readonly insertValuesOnly?: boolean
   readonly volatileDefault?: boolean
@@ -916,6 +933,67 @@ function setsViewSecurity(options: unknown): boolean {
   )
 }
 
+export const LOCK_ORDER: readonly LockMode[] = [
+  'ACCESS SHARE',
+  'ROW SHARE',
+  'ROW EXCLUSIVE',
+  'SHARE UPDATE EXCLUSIVE',
+  'SHARE',
+  'SHARE ROW EXCLUSIVE',
+  'EXCLUSIVE',
+  'ACCESS EXCLUSIVE',
+]
+export const DURATION_ORDER: readonly LockFact['duration'][] = ['brief', 'query', 'scan', 'rewrite']
+
+/** The later of two values in `order`. */
+export const stronger = <T>(order: readonly T[], a: T, b: T): T =>
+  order.indexOf(b) > order.indexOf(a) ? b : a
+
+/**
+ * The lock a foreign key takes on the table it references: writes to it wait. `scan` when
+ * the rows that are there are checked against it. None for a table that references itself.
+ */
+function referencedLock(d: Draft, on: string, constraint: JsonNode, scan: boolean): void {
+  const pk = rangeVar(constraint['pktable'])
+  if (pk === null || lockName(pk) === on) return
+  d.locks.push({
+    mode: 'SHARE ROW EXCLUSIVE',
+    on: lockName(pk),
+    duration: scan ? 'scan' : 'brief',
+    severity: scan ? 'high' : 'medium',
+  })
+}
+
+/** The locks CREATE TABLE takes on tables that exist: referenced ones, and what it is a part of. */
+function createTableLocks(
+  d: Draft,
+  body: JsonNode,
+  rel: { schema: string | null; name: string },
+): void {
+  for (const e of list(body['tableElts'])) {
+    const el = nodeType(e)
+    const constraints =
+      el?.type === 'Constraint'
+        ? [el.body]
+        : list(el?.body['constraints']).map((c) => obj(nodeType(c)?.body))
+    for (const c of constraints) {
+      if (str(c['contype']) === 'CONSTR_FOREIGN') referencedLock(d, lockName(rel), c, false)
+    }
+  }
+  const partition = body['partbound'] !== undefined
+  for (const p of list(body['inhRelations'])) {
+    const parent = rangeVar(p)
+    if (parent === null) continue
+    d.locks.push({
+      mode: partition ? 'ACCESS EXCLUSIVE' : 'SHARE UPDATE EXCLUSIVE',
+      on: lockName(parent),
+      duration: 'brief',
+      severity: partition ? 'high' : 'low',
+    })
+    if (partition) d.details.partitionOf = { parent, bound: true }
+  }
+}
+
 function alterTable(d: Draft, body: JsonNode): void {
   const rel = rangeVar(body['relation'])
   const objtype = str(body['objtype'])
@@ -924,13 +1002,15 @@ function alterTable(d: Draft, body: JsonNode): void {
     d.underivedParts = true
     return
   }
-  const on = qualified(rel)
+  const on = lockName(rel)
   if (bool(body['missing_ok'])) d.conditionalForm = true
   d.objects.push({ kind: objtype === 'OBJECT_INDEX' ? 'index' : 'table', ...rel, action: 'alter' })
-  let lock: LockMode = 'ACCESS EXCLUSIVE'
-  let severity: LockSeverity = 'high'
-  let duration: LockFact['duration'] = 'brief'
+  // Several commands share one lock: the strongest any of them needs, for the longest of them.
+  let held = null as Omit<LockFact, 'on'> | null
   for (const c of list(body['cmds'])) {
+    let lock: LockMode = 'ACCESS EXCLUSIVE'
+    let severity: LockSeverity = 'high'
+    let duration: LockFact['duration'] = 'brief'
     const cmd = nodeType(c)
     if (cmd?.type !== 'AlterTableCmd') {
       d.compatibility.push('unknown')
@@ -969,6 +1049,16 @@ function alterTable(d: Draft, body: JsonNode): void {
           // PostgreSQL makes an identity column implicitly NOT NULL (attnotnull); the structural
           // verification compared false and rolled the apply back (the review of group F).
           if (contype === 'CONSTR_IDENTITY') notNull = true
+        }
+        for (const k of list(col['constraints'])) {
+          const ck = obj(nodeType(k)?.body)
+          if (str(ck['contype']) !== 'CONSTR_FOREIGN') continue
+          // Without a default the new column is null everywhere: there is nothing to check.
+          referencedLock(d, on, ck, hasDefault)
+          if (hasDefault) {
+            duration = 'scan'
+            severity = 'critical'
+          }
         }
         if (bool(cmd.body['missing_ok'])) d.conditionalForm = true
         if (name !== null) {
@@ -1112,15 +1202,7 @@ function alterTable(d: Draft, body: JsonNode): void {
         }
         if (contype === 'CONSTR_FOREIGN') {
           lock = 'SHARE ROW EXCLUSIVE'
-          const pk = rangeVar(k['pktable'])
-          if (pk !== null) {
-            d.locks.push({
-              mode: 'SHARE ROW EXCLUSIVE',
-              on: qualified(pk),
-              duration: notValid ? 'brief' : 'scan',
-              severity: notValid ? 'medium' : 'high',
-            })
-          }
+          referencedLock(d, on, k, !notValid)
           severity = notValid ? 'medium' : 'high'
           duration = notValid ? 'brief' : 'scan'
         } else if (str(k['indexname']) !== null && contype === 'CONSTR_UNIQUE') {
@@ -1235,55 +1317,51 @@ function alterTable(d: Draft, body: JsonNode): void {
         if (part !== null) {
           d.locks.push({
             mode: 'ACCESS EXCLUSIVE',
-            on: qualified(part),
+            on: lockName(part),
             duration: 'scan',
             severity: 'high',
           })
           d.objects.push({ kind: 'table', ...part, action: 'alter' })
         }
+        d.details.partitionOf = {
+          parent: rel,
+          bound: true,
+          ...(part === null ? {} : { attached: part }),
+        }
         d.compatibility.push('potentially_breaking')
         d.underivedParts = true
         break
       }
+      // FINALIZE is the second transaction of a CONCURRENTLY that was cut off.
+      case 'AT_DetachPartitionFinalize':
       case 'AT_DetachPartition': {
         d.details.detachesPartition = true
         // CONCURRENTLY cannot run in a transaction block and takes only a SHARE UPDATE
-        // EXCLUSIVE lock on the parent (VC-033) and on the partition; without it both are
-        // locked ACCESS EXCLUSIVE (REV-MIG round 4, R4-1).
-        const concurrent = bool(obj(def?.body)['concurrent'])
+        // EXCLUSIVE lock on the parent (VC-033); without it the parent is locked ACCESS
+        // EXCLUSIVE too, like the partition always (REV-MIG round 4, R4-1).
+        const finalize = sub === 'AT_DetachPartitionFinalize'
+        const concurrent = finalize || bool(obj(def?.body)['concurrent'])
         if (concurrent) {
-          d.autocommitOnly = true
+          if (!finalize) d.autocommitOnly = true
           lock = 'SHARE UPDATE EXCLUSIVE'
           severity = 'low'
         }
+        d.details.partitionOf = { parent: rel, bound: false, concurrent }
         const part = rangeVar(obj(def?.body)['name'])
         if (part !== null) {
-          d.locks.push(
-            concurrent
-              ? {
-                  mode: 'SHARE UPDATE EXCLUSIVE',
-                  on: qualified(part),
-                  duration: 'query',
-                  severity: 'low',
-                }
-              : {
-                  mode: 'ACCESS EXCLUSIVE',
-                  on: qualified(part),
-                  duration: 'brief',
-                  severity: 'high',
-                },
-          )
+          // With CONCURRENTLY the second transaction takes it.
+          d.locks.push({
+            mode: 'ACCESS EXCLUSIVE',
+            on: lockName(part),
+            duration: 'brief',
+            severity: 'high',
+          })
           d.objects.push({ kind: 'table', ...part, action: 'alter' })
         }
         d.compatibility.push('destructive')
         d.underivedParts = true
         break
       }
-      case 'AT_DetachPartitionFinalize':
-        d.details.detachesPartition = true
-        d.compatibility.push('destructive')
-        d.underivedParts = true
-        break
       case 'AT_ChangeOwner':
         d.details.ownerChange = true
         d.compatibility.push('potentially_breaking')
@@ -1328,8 +1406,14 @@ function alterTable(d: Draft, body: JsonNode): void {
         d.underivedParts = true
         severity = 'unknown'
     }
+    held = {
+      mode: stronger(LOCK_ORDER, held?.mode ?? lock, lock),
+      duration: stronger(DURATION_ORDER, held?.duration ?? duration, duration),
+      severity: worstSeverity([held?.severity ?? severity, severity]),
+    }
   }
-  d.locks.unshift({ mode: lock, on, duration, severity })
+  d.locks.unshift({ mode: 'ACCESS EXCLUSIVE', duration: 'brief', severity: 'high', ...held, on })
+  if (d.cascade) dependentsLock(d, on, objtype === 'OBJECT_TABLE')
   if (d.rewrite === 'table' || d.rewrite === 'possible') {
     d.locks[0] = { mode: 'ACCESS EXCLUSIVE', on, duration: 'rewrite', severity: 'critical' }
   }
@@ -1368,6 +1452,17 @@ function dropObjectKind(removeType: string | null): ObjectKind {
   }
 }
 
+/** What depends on a dropped object goes, or loses a part, with it: it is locked, not named. */
+function dependentsLock(d: Draft, of: string, ofTable = false): void {
+  d.locks.push({
+    mode: 'ACCESS EXCLUSIVE',
+    on: `tables and views that depend on ${of}`,
+    ...(ofTable ? { of } : {}),
+    duration: 'brief',
+    severity: 'high',
+  })
+}
+
 function dropStmt(d: Draft, body: JsonNode): void {
   const kind = dropObjectKind(str(body['removeType']))
   const concurrent = bool(body['concurrent'])
@@ -1379,9 +1474,16 @@ function dropStmt(d: Draft, body: JsonNode): void {
     const n = nodeType(o)
     let ref: { schema: string | null; name: string } | null = null
     let table: { schema: string | null; name: string } | undefined
+    let ruleTable: { schema: string | null; name: string } | null = null
     if (n?.type === 'List') {
       const parts = names(n.body['items'])
       if (parts !== undefined && parts.length > 0) {
+        if (parts.length > 1) {
+          ruleTable = {
+            schema: parts[parts.length - 3] ?? null,
+            name: parts[parts.length - 2] as string,
+          }
+        }
         if (kind === 'policy' || kind === 'trigger') {
           // [schema.]table.name
           const name = parts[parts.length - 1] as string
@@ -1415,7 +1517,7 @@ function dropStmt(d: Draft, body: JsonNode): void {
         d.expectations.push({ kind: 'relation', ...ref, relkinds: ['r', 'p'], present: false })
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(ref),
+          on: lockName(ref),
           duration: 'brief',
           severity: 'high',
         })
@@ -1424,7 +1526,7 @@ function dropStmt(d: Draft, body: JsonNode): void {
         d.expectations.push({ kind: 'relation', ...ref, relkinds: ['v'], present: false })
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(ref),
+          on: lockName(ref),
           duration: 'brief',
           severity: 'high',
         })
@@ -1433,19 +1535,25 @@ function dropStmt(d: Draft, body: JsonNode): void {
         d.expectations.push({ kind: 'relation', ...ref, relkinds: ['m'], present: false })
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(ref),
+          on: lockName(ref),
           duration: 'brief',
           severity: 'high',
         })
         break
       case 'sequence':
         d.expectations.push({ kind: 'relation', ...ref, relkinds: ['S'], present: false })
+        d.locks.push({
+          mode: 'ACCESS EXCLUSIVE',
+          on: lockName(ref),
+          duration: 'brief',
+          severity: 'high',
+        })
         break
       case 'index':
         d.expectations.push({ kind: 'index', ...ref, present: false })
         d.locks.push({
           mode: concurrent ? 'SHARE UPDATE EXCLUSIVE' : 'ACCESS EXCLUSIVE',
-          on: `table of ${qualified(ref)}`,
+          on: `table of ${lockName(ref)}`,
           duration: 'brief',
           severity: concurrent ? 'low' : 'high',
         })
@@ -1464,7 +1572,7 @@ function dropStmt(d: Draft, body: JsonNode): void {
           })
           d.locks.push({
             mode: 'ACCESS EXCLUSIVE',
-            on: qualified(table),
+            on: lockName(table),
             duration: 'brief',
             severity: 'high',
           })
@@ -1480,10 +1588,10 @@ function dropStmt(d: Draft, body: JsonNode): void {
             present: false,
           })
           d.locks.push({
-            mode: 'SHARE ROW EXCLUSIVE',
-            on: qualified(table),
+            mode: 'ACCESS EXCLUSIVE',
+            on: lockName(table),
             duration: 'brief',
-            severity: 'medium',
+            severity: 'high',
           })
         }
         break
@@ -1494,7 +1602,38 @@ function dropStmt(d: Draft, body: JsonNode): void {
         d.expectations.push({ kind: 'extension', name: ref.name, present: false })
         break
       default:
+        if (body['removeType'] === 'OBJECT_RULE' && ruleTable !== null) {
+          d.locks.push({
+            mode: 'ACCESS EXCLUSIVE',
+            on: lockName(ruleTable),
+            duration: 'brief',
+            severity: 'high',
+          })
+        }
         d.underivedParts = true
+    }
+    if (kind === 'extension') {
+      d.locks.push({
+        mode: 'ACCESS EXCLUSIVE',
+        on: `tables and views of the extension ${quotedForLock(ref.name)}`,
+        duration: 'brief',
+        severity: 'high',
+      })
+    }
+    if (body['removeType'] === 'OBJECT_FOREIGN_TABLE') {
+      d.locks.push({
+        mode: 'ACCESS EXCLUSIVE',
+        on: lockName(ref),
+        duration: 'brief',
+        severity: 'high',
+      })
+    }
+    if (d.cascade && kind !== 'policy' && kind !== 'trigger') {
+      dependentsLock(
+        d,
+        kind === 'schema' ? quotedForLock(ref.name) : lockName(ref),
+        kind === 'table',
+      )
     }
   }
   // CASCADE takes everything along that depends on the object, a view for example.
@@ -1739,11 +1878,11 @@ function innerWrites(d: Draft, known: KnownFunctions, body: JsonNode, runs = tru
     }
     if (runs && /^(Insert|Update|Delete|Merge)Stmt$/.test(type)) {
       const rel = rangeVar(node['relation'])
-      if (rel !== null && !locked.has(qualified(rel))) {
-        locked.add(qualified(rel))
+      if (rel !== null && !locked.has(lockName(rel))) {
+        locked.add(lockName(rel))
         d.locks.push({
           mode: 'ROW EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'query',
           severity: 'low',
         })
@@ -2472,6 +2611,7 @@ function classify(
         return d
       }
       createTable(d, body, rel)
+      createTableLocks(d, body, rel)
       return d
     }
     case 'AlterTableStmt':
@@ -2530,7 +2670,7 @@ function classify(
       d.objects.push({ kind: 'table', ...rel, action: 'alter' })
       d.locks.push({
         mode: concurrent ? 'SHARE UPDATE EXCLUSIVE' : 'SHARE',
-        on: qualified(rel),
+        on: lockName(rel),
         duration: 'scan',
         severity: concurrent ? 'low' : 'high',
       })
@@ -2553,7 +2693,7 @@ function classify(
       if (rel !== null && newname !== null) {
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'brief',
           severity: 'high',
         })
@@ -2613,7 +2753,7 @@ function classify(
         d.objects.push({ kind: 'policy', schema: rel.schema, name, table: rel, action: 'create' })
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'brief',
           severity: 'high',
         })
@@ -2639,7 +2779,7 @@ function classify(
       if (rel !== null) {
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'brief',
           severity: 'high',
         })
@@ -2674,7 +2814,7 @@ function classify(
         d.objects.push({ kind: 'trigger', schema: rel.schema, name, table: rel, action: 'create' })
         d.locks.push({
           mode: 'SHARE ROW EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'brief',
           severity: 'medium',
         })
@@ -2699,6 +2839,15 @@ function classify(
       if (rel !== null) {
         d.objects.push({ kind: 'view', ...rel, action: 'create' })
         d.expectations.push({ kind: 'relation', ...rel, relkinds: ['v'], present: true })
+        // A view that is there is locked like by ALTER VIEW; one that is not, is only created.
+        if (bool(body['replace']) && !isTemporary(body['view'], rel)) {
+          d.locks.push({
+            mode: 'ACCESS EXCLUSIVE',
+            on: lockName(rel),
+            duration: 'brief',
+            severity: 'high',
+          })
+        }
       }
       d.compatibility.push(bool(body['replace']) ? 'potentially_breaking' : 'additive')
       return d
@@ -2737,7 +2886,7 @@ function classify(
       if (rel !== null) {
         d.locks.push({
           mode: concurrent ? 'EXCLUSIVE' : 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'query',
           severity: concurrent ? 'medium' : 'high',
         })
@@ -2759,6 +2908,18 @@ function classify(
     }
     case 'AlterSeqStmt':
       d.kind = 'ALTER SEQUENCE'
+      {
+        // nextval() waits for it, and with it every insert that takes a number from the sequence.
+        const rel = rangeVar(body['sequence'])
+        if (rel !== null) {
+          d.locks.push({
+            mode: 'SHARE ROW EXCLUSIVE',
+            on: lockName(rel),
+            duration: 'brief',
+            severity: 'medium',
+          })
+        }
+      }
       d.compatibility.push('potentially_breaking')
       d.underivedParts = true
       return d
@@ -2771,6 +2932,20 @@ function classify(
         d.expectations.push({ kind: 'schema', name, present: true })
       }
       if (list(body['schemaElts']).length > 0) d.underivedParts = true
+      const made = new Set<string>()
+      for (const e of withElements({ type, node: body })) {
+        const created = e.type === 'CreateStmt' ? rangeVar(e.node['relation']) : null
+        if (created === null) continue
+        made.add(created.name)
+        const before = d.locks.length
+        createTableLocks(d, e.node, created)
+        // An element sees the new schema first: the tables made so far wait for nobody.
+        const added = d.locks.splice(before).filter((l) => {
+          const on = lockedRelation(l.on)
+          return !(on !== null && made.has(on.name) && (on.schema === null || on.schema === name))
+        })
+        d.locks.push(...added)
+      }
       runsExpression(
         d,
         known,
@@ -2914,7 +3089,7 @@ function classify(
         d.objects.push({ kind: 'table', ...rel, action: 'write' })
         d.locks.push({
           mode: 'ROW EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'query',
           severity: 'low',
         })
@@ -2947,7 +3122,7 @@ function classify(
           d.objects.push({ kind: 'table', ...rel, action: 'write' })
           d.locks.push({
             mode: 'ACCESS EXCLUSIVE',
-            on: qualified(rel),
+            on: lockName(rel),
             duration: 'brief',
             severity: 'high',
           })
@@ -2966,11 +3141,19 @@ function classify(
         if (rel !== null) {
           d.locks.push({
             mode: full ? 'ACCESS EXCLUSIVE' : 'SHARE UPDATE EXCLUSIVE',
-            on: qualified(rel),
+            on: lockName(rel),
             duration: full ? 'rewrite' : 'scan',
             severity: full ? 'critical' : 'low',
           })
         }
+      }
+      if (full && list(body['rels']).length === 0) {
+        d.locks.push({
+          mode: 'ACCESS EXCLUSIVE',
+          on: 'every table of the database',
+          duration: 'rewrite',
+          severity: 'critical',
+        })
       }
       if (full) d.rewrite = 'table'
       d.compatibility.push(full ? 'data_rewrite' : 'additive')
@@ -2991,7 +3174,14 @@ function classify(
       if (rel !== null) {
         d.locks.push({
           mode: concurrent ? 'SHARE UPDATE EXCLUSIVE' : 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
+          duration: 'scan',
+          severity: concurrent ? 'low' : 'critical',
+        })
+      } else {
+        d.locks.push({
+          mode: concurrent ? 'SHARE UPDATE EXCLUSIVE' : 'ACCESS EXCLUSIVE',
+          on: 'every table of the schema or database',
           duration: 'scan',
           severity: concurrent ? 'low' : 'critical',
         })
@@ -3004,10 +3194,18 @@ function classify(
       const rel = rangeVar(body['relation'])
       d.kind = 'CLUSTER'
       d.autocommitOnly = rel === null
+      if (rel === null) {
+        d.locks.push({
+          mode: 'ACCESS EXCLUSIVE',
+          on: 'every table clustered before',
+          duration: 'rewrite',
+          severity: 'critical',
+        })
+      }
       if (rel !== null) {
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'rewrite',
           severity: 'critical',
         })
@@ -3024,7 +3222,7 @@ function classify(
         if (rel !== null) {
           d.locks.push({
             mode: 'ACCESS EXCLUSIVE',
-            on: qualified(rel),
+            on: lockName(rel),
             duration: 'query',
             severity: 'high',
           })
@@ -3043,7 +3241,7 @@ function classify(
         d.kind = 'ALTER TABLE SET SCHEMA'
         d.locks.push({
           mode: 'ACCESS EXCLUSIVE',
-          on: qualified(rel),
+          on: lockName(rel),
           duration: 'brief',
           severity: 'high',
         })
@@ -3061,6 +3259,14 @@ function classify(
         )
         d.compatibility.push('potentially_breaking')
         return d
+      }
+      if (rel !== null || objtype === 'OBJECT_EXTENSION') {
+        d.locks.push({
+          mode: 'ACCESS EXCLUSIVE',
+          on: rel === null ? 'tables and views of the extension' : lockName(rel),
+          duration: 'brief',
+          severity: 'high',
+        })
       }
       d.compatibility.push('unknown')
       d.underivedParts = true
@@ -3095,8 +3301,28 @@ function classify(
         if (rel !== null) {
           d.locks.push({
             mode: 'ACCESS EXCLUSIVE',
-            on: qualified(rel),
+            on: lockName(rel),
             duration: 'brief',
+            severity: 'high',
+          })
+        }
+      }
+      if (type === 'CreateForeignTableStmt') {
+        const base = obj(body['base'])
+        const table = rangeVar(base['relation'])
+        if (table !== null) createTableLocks(d, base, table)
+      }
+      if (type === 'AlterDomainStmt') {
+        // A new constraint or NOT NULL reads every table with a column of the domain; writes wait.
+        const domain = qualifiedName(body['typeName'])
+        const sub = str(body['subtype'])
+        const checks =
+          sub === 'O' || (sub === 'C' && !bool(obj(nodeType(body['def'])?.body)['skip_validation']))
+        if (domain !== null && (checks || sub === 'V')) {
+          d.locks.push({
+            mode: 'SHARE',
+            on: `tables that use ${lockName(domain)}`,
+            duration: 'scan',
             severity: 'high',
           })
         }
@@ -3143,7 +3369,21 @@ function classify(
       d.compatibility.push('additive')
       d.underivedParts = true
       return d
+    // Measured without a lock on a relation.
+    case 'ConstraintsSetStmt':
+    case 'AlterOperatorStmt':
+    case 'AlterTSConfigurationStmt':
+      d.compatibility.push('unknown')
+      d.underivedParts = true
+      return d
     default:
+      // No rule for it, so none for its locks either.
+      d.locks.push({
+        mode: 'ACCESS EXCLUSIVE',
+        on: 'tables the analysis cannot tell',
+        duration: 'query',
+        severity: 'unknown',
+      })
       d.compatibility.push('unknown')
       d.underivedParts = true
       return d

@@ -1005,6 +1005,23 @@ const ExtensionsApplyResult = z
   })
   .meta({ id: 'NodeCapExtensionsApplyResult' })
 
+const EventTriggerNamesSchema = z.array(NameText).max(64)
+/** @2: what the agent knows of the database's event triggers (they never run in its sessions). */
+const ExtensionsInspectResult2 = ExtensionsInspectResult.extend({
+  eventTriggersHeld: z.boolean().meta({
+    description:
+      'Whether the server keeps event triggers from running in the session of the agent (PostgreSQL 17 and later).',
+  }),
+  enabledEventTriggers: EventTriggerNamesSchema.meta({
+    description: 'The enabled event triggers of the database by name, the first 64.',
+  }),
+}).meta({ id: 'NodeCapExtensionsInspectResult2' })
+const ExtensionsApplyResult2 = ExtensionsApplyResult.extend({
+  eventTriggersNotRun: EventTriggerNamesSchema.meta({
+    description: 'The enabled event triggers that did not run for this change, the first 64.',
+  }),
+}).meta({ id: 'NodeCapExtensionsApplyResult2' })
+
 // ----- system -----
 
 const SystemHealthResult = z
@@ -1988,6 +2005,22 @@ export const NODE_CAPABILITIES = {
     PostgresCensusArgs,
     PostgresCensusResult,
     { runSeconds: 300 },
+  ),
+  'postgres.extensions.inspect@2': capability(
+    'postgres.extensions.inspect',
+    'read',
+    'agent',
+    ExtensionsInspectArgs,
+    ExtensionsInspectResult2,
+    { major: 2 },
+  ),
+  'postgres.extensions.apply@2': capability(
+    'postgres.extensions.apply',
+    'apply',
+    'agent',
+    ExtensionsApplyArgs,
+    ExtensionsApplyResult2,
+    { major: 2, reconcile: 'idempotent', effectStep: 'execute' },
   ),
   'system.health@1': capability(
     'system.health',

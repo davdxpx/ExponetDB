@@ -95,6 +95,7 @@ export {
 } from './introspection/snapshot.ts'
 export {
   controlStoreSigns,
+  eventTriggerFunctionsForeign,
   type IdentityMarker,
   isEmptyLedger,
   LEDGER_SCHEMA,
@@ -160,6 +161,7 @@ export {
   REACHES_PROTECTED_ROLE,
   type RelationSize,
   readEngineGuards,
+  relationLinks,
   relationSizes,
 } from './migration-facts.ts'
 export {

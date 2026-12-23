@@ -24,6 +24,7 @@ import { type AuditRequest, appendAudit, humanActor, labelOf, webClient } from '
 import { holds, loadGrants } from '../authorization/scope.ts'
 import type { AuthDeps } from '../deps.ts'
 import { AuthError } from '../errors.ts'
+import type { Position } from '../paging.ts'
 import type { SessionContext } from '../sessions.ts'
 import { newToken, tokenHash } from '../tokens.ts'
 import { API_KEY_TOUCH_SECONDS } from './bearer.ts'
@@ -652,11 +653,14 @@ function apiKeyFromRow(row: Row): ApiKeyView {
 const ts = (expr: string, alias: string) =>
   `to_char((${expr}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ${alias}`
 
+interface ServiceFilter {
+  readonly identityId?: IdentityId
+  readonly limit: number
+  readonly after?: Position | undefined
+}
+
 /** API keys as views, newest first; never the key or its hash. */
-export async function listApiKeys(
-  q: Queryable,
-  filter: { readonly identityId?: IdentityId; readonly limit: number },
-): Promise<ApiKeyView[]> {
+export async function listApiKeys(q: Queryable, filter: ServiceFilter): Promise<ApiKeyView[]> {
   const { rows } = await q.query(
     'oauth.api_key.list',
     `SELECT k.key_id, k.identity_id, k.label, k.scopes, k.tiers, k.target_ids, k.created_by_identity_id,
@@ -666,9 +670,15 @@ export async function listApiKeys(
                  WHEN k.expires_at <= clock_timestamp() THEN 'expired' ELSE 'active' END AS key_state
        FROM oauth.api_keys k
       WHERE ($1::text IS NULL OR k.identity_id = $1)
+        AND ($3::timestamptz IS NULL OR (k.created_at, k.key_id) < ($3, $4))
       ORDER BY k.created_at DESC, k.key_id DESC
       LIMIT $2`,
-    [filter.identityId ?? null, filter.limit],
+    [
+      filter.identityId ?? null,
+      filter.limit,
+      filter.after?.createdAt ?? null,
+      filter.after?.id ?? null,
+    ],
   )
   return rows.map(apiKeyFromRow)
 }
@@ -676,7 +686,7 @@ export async function listApiKeys(
 export async function serviceAccountViews(
   q: Queryable,
   issuer: string,
-  filter: { readonly identityId?: IdentityId; readonly limit: number },
+  filter: ServiceFilter,
 ): Promise<ServiceAccountView[]> {
   const { rows } = await q.query(
     'oauth.service.list',
@@ -684,9 +694,15 @@ export async function serviceAccountViews(
             s.created_by_identity_id, ${ts('s.created_at', 'service_created_at')}
        FROM oauth.service_accounts s JOIN auth.identities i ON i.identity_id = s.identity_id
       WHERE ($1::text IS NULL OR s.identity_id = $1)
+        AND ($3::timestamptz IS NULL OR (s.created_at, s.identity_id) < ($3, $4))
       ORDER BY s.created_at DESC, s.identity_id DESC
       LIMIT $2`,
-    [filter.identityId ?? null, filter.limit],
+    [
+      filter.identityId ?? null,
+      filter.limit,
+      filter.after?.createdAt ?? null,
+      filter.after?.id ?? null,
+    ],
   )
   const out: ServiceAccountView[] = []
   for (const row of rows) {

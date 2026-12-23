@@ -408,6 +408,27 @@ export const BackupPolicyViewSchema = z
 
 export const BackupKindSchema = z.enum(['full', 'differential', 'incremental', 'logical'])
 
+/** The newest check of a backup's files, also one that still waits or runs. */
+export const BackupCheckSchema = z.object({
+  operationId: OperationIdSchema,
+  state: z.string().meta({
+    'x-extensible-enum': [
+      'waiting',
+      'running',
+      'needs_attention',
+      'passed',
+      'failed',
+      'not_finished',
+    ],
+    description:
+      'failed: the backup was read and a problem was found. not_finished: the check ended without an answer and says nothing about the backup. needs_attention: whether it still runs is not known; a person decides.',
+  }),
+  reason: z.string().max(64).nullable().meta({ description: 'Code, for failed and not_finished.' }),
+  requestedAt: TimestampSchema,
+  startedAt: TimestampSchema.nullable(),
+  finishedAt: TimestampSchema.nullable(),
+})
+
 /** A backup as the engine's catalog lists it, mirrored with ExponetDB facts (C-32). */
 export const BackupEntrySchema = z
   .object({
@@ -443,6 +464,8 @@ export const BackupEntrySchema = z
       })
       .meta({ description: 'passed: a drill restored it and counted its rows.' })
       .optional(),
+    /** Additive: absent when no check was asked for in the last 30 days. `verification` keeps the last run that ended by itself: `failed` also when it could not read the backup; a lost or canceled run changes nothing there. */
+    latestCheck: BackupCheckSchema.optional(),
     divergence: z.enum(['none', 'missing_in_engine']).meta({
       description: 'missing_in_engine: the engine no longer lists it; never counts as protection.',
     }),
@@ -1110,6 +1133,7 @@ export const RestoreRunbookSchema = z
 
 export type BackupRepository = z.infer<typeof BackupRepositorySchema>
 export type BackupEntry = z.infer<typeof BackupEntrySchema>
+export type BackupCheck = z.infer<typeof BackupCheckSchema>
 export type WalCoverage = z.infer<typeof WalCoverageSchema>
 export type EngineRun = z.infer<typeof EngineRunSchema>
 export type Restore = z.infer<typeof RestoreSchema>

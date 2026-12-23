@@ -164,7 +164,8 @@ completion, 2026-10-20) the page names the mode this installation runs from
 says so instead of claiming a mode. **Audit** (`/audit`): the
 chain indicator over `GET /audit-events/chain` (verified through sequence N
 at time T, broken with sequence and reason, "not verified yet" with the
-reason, a failed read never shown as intact), the search with its filters as
+reason, a failed read never shown as intact; somebody who may read the audit
+of some databases only sees one sentence in its place that says so), the search with its filters as
 validated URL parameters, event details with links to plan, operation and
 migrations ledger only through the return-path allowlist, and the NDJSON
 export for `policy.manage` (re-authentication, a `Blob` download, the next
@@ -262,6 +263,12 @@ signed-in session, so a first visit is not told that a session ended. When
 "Your session ended. Sign in again." On a phone the target bar shows a
 production target with a compact mark, named for a reader, instead of the full
 chip (REV-WEB1 R2-4).
+
+**[OBSERVED]** An open page belongs to the person it was opened for. When
+somebody else signs in in the same browser (another tab), it notices with its
+next request or when it comes back into view or gets the focus, sends nothing more, disappears
+and opens the start page for the person who is signed in
+([ADR-0032](../01-architecture/adr/0032-web-app-browser-transport.md) item 4).
 
 **[DECIDED]** (owner, 2026-10-21) The account pages are laid out as Studio's:
 the pages are listed in the account's column (§2), not as tabs on the page;
@@ -603,7 +610,8 @@ else on this page still holds.
   State kept in browser storage beyond the page is also keyed by the signed-in
   person: the SQL tabs live under `exdb.sql.tabs.<identityId>.<targetId>`, and
   sign-out or an ended session removes every `exdb.sql.tabs.*` key, so unsent
-  SQL text never waits for the next person on the same browser.
+  SQL text never waits for the next person on the same browser. A sign-out the
+  server did not confirm removes the keys of its own person only.
 - Route metadata declares requirements (`requires: ['target.reachable']`,
   `requires: ['capability:backup.list']`); the shell renders a named state
   (unreachable, suspended, node offline, not supported on this version) instead
@@ -715,7 +723,8 @@ text (never a result) is kept in this browser's `localStorage` per person and
 target id (`exdb.sql.tabs.<identityId>.<targetId>`; a key of the older
 by-target shape is never read and is removed when seen); sign-out (the account
 menu) and an ended session (the client's `onSessionGone`, `leaveForSignIn` in
-`apps/web/src/lib/session/session.ts`) remove every `exdb.sql.tabs.*` key, and
+`apps/web/src/lib/session/session.ts`) remove every `exdb.sql.tabs.*` key (a
+sign-out the server did not confirm only those of its own person), and
 every storage access tolerates a storage that throws.
 Query mode sends one statement (the selection, if any) to
 `POST /targets/{t}/queries` or `/explain` with a `qry_` id the page chooses;

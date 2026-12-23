@@ -3161,7 +3161,7 @@ Runs: against the server; effect: plan; action: `backup.run.plan`; scopes: `back
 
 Verify one backup with the engine’s verify command; its files count as checked only after the run passed.
 
-An inline operation (low). Waits by default; exit 0 only when the verify passed.
+An inline operation (low). A check of this backup that is already open is followed instead of a second one. Waits by default; exit 0 only when the verify passed.
 
 ```text
 exponetdb backup verify <cluster> <backup> [flags]

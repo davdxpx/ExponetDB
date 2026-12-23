@@ -1538,7 +1538,7 @@
                   "type": "string"
                 },
                 "targetOverrides": {
-                  "description": "Targets with their own setting of this rule (may require more or fewer).",
+                  "description": "Targets with their own setting of this rule (may require more or fewer); 0 for a rule that takes none.",
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
@@ -2050,12 +2050,81 @@
               },
               "resultPersisted": {
                 "const": false,
-                "description": "A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below.",
+                "description": "A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below and the breaks that stand.",
                 "type": "boolean"
               },
               "runsIn": {
                 "const": "worker",
                 "type": "string"
+              },
+              "standingBreaks": {
+                "description": "Breaks a worker check found, oldest first, kept until a full check has looked at the place and found it whole. A later run that fails for another reason, or passes without covering the place, does not remove it.",
+                "items": {
+                  "properties": {
+                    "confirmedAt": {
+                      "description": "The last check that found it again.",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    "foundAt": {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    "foundBy": {
+                      "description": "The worker check that found it.",
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "pattern": "^[a-z][a-z0-9_.:-]*$",
+                      "type": "string",
+                      "x-extensible-enum": [
+                        "incremental",
+                        "full"
+                      ]
+                    },
+                    "reason": {
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                      "type": "string"
+                    },
+                    "scope": {
+                      "description": "The stored chain, or its exported copies.",
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "pattern": "^[a-z][a-z0-9_.:-]*$",
+                      "type": "string",
+                      "x-extensible-enum": [
+                        "chain",
+                        "copies"
+                      ]
+                    },
+                    "seq": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The sequence of the event or the exported copy; null when it is not known."
+                    }
+                  },
+                  "required": [
+                    "scope",
+                    "foundBy",
+                    "reason",
+                    "seq",
+                    "foundAt",
+                    "confirmedAt"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 16,
+                "type": "array"
               }
             },
             "required": [
@@ -3796,6 +3865,80 @@
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
+          },
+          "latestCheck": {
+            "properties": {
+              "finishedAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "operationId": {
+                "description": "op_ id (ULID).",
+                "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "maxLength": 64,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Code, for failed and not_finished."
+              },
+              "requestedAt": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "startedAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "description": "failed: the backup was read and a problem was found. not_finished: the check ended without an answer and says nothing about the backup. needs_attention: whether it still runs is not known; a person decides.",
+                "type": "string",
+                "x-extensible-enum": [
+                  "waiting",
+                  "running",
+                  "needs_attention",
+                  "passed",
+                  "failed",
+                  "not_finished"
+                ]
+              }
+            },
+            "required": [
+              "operationId",
+              "state",
+              "reason",
+              "requestedAt",
+              "startedAt",
+              "finishedAt"
+            ],
+            "type": "object"
           },
           "lsnStart": {
             "anyOf": [
@@ -12478,6 +12621,7 @@
           "postgres.roles.plan@2",
           "postgres.extensions.inspect@1",
           "postgres.census@1",
+          "postgres.extensions.inspect@2",
           "system.health@1",
           "system.reboot_required@1",
           "disk.stats@1",
@@ -22656,6 +22800,10 @@
             ],
             "type": "string"
           },
+          "takesTargetSettings": {
+            "description": "Whether a setting of one target can change what this rule decides. When false, a plan for such a setting is refused and an existing one has no effect.",
+            "type": "boolean"
+          },
           "version": {
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -22980,6 +23128,7 @@
               "NODE_CERTIFICATE_REFUSED",
               "NODE_CAPABILITY_FAILED",
               "HBA_WOULD_LOCK_OUT",
+              "EVENT_TRIGGERS_ENABLED",
               "NODE_OBSERVATION_STALE",
               "BACKUP_FAILED",
               "BACKUP_REPOSITORY_UNAVAILABLE",
@@ -34672,7 +34821,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CAPABILITY_UNAVAILABLE, FEATURE_NOT_ACTIVATED."
+            "description": "Error codes: CAPABILITY_UNAVAILABLE, FEATURE_NOT_ACTIVATED, OPERATION_CONFLICT."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -34704,7 +34853,7 @@
             "session": []
           }
         ],
-        "summary": "Verify one backup with the engine's verify command (inline plan, low); the backup is not counted as verified before the run passed.",
+        "summary": "Verify one backup with the engine's verify command (inline plan, low); the backup is not counted as verified before the run passed. While a check of this backup is open, nothing new starts and that operation is the answer, also when somebody else asked for it.",
         "tags": [
           "clusters"
         ],
@@ -34722,6 +34871,7 @@
           "INTERNAL",
           "NODE_OFFLINE",
           "NOT_FOUND",
+          "OPERATION_CONFLICT",
           "PERMISSION_DENIED",
           "RATE_LIMITED",
           "TOKEN_EXPIRED",
@@ -41360,7 +41510,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CAPABILITY_UNAVAILABLE, HBA_WOULD_LOCK_OUT, NODE_OBSERVATION_STALE, NODE_REVOKED, REGISTRY_CONFLICT."
+            "description": "Error codes: CAPABILITY_UNAVAILABLE, EVENT_TRIGGERS_ENABLED, HBA_WOULD_LOCK_OUT, NODE_OBSERVATION_STALE, NODE_REVOKED, REGISTRY_CONFLICT."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -41402,6 +41552,7 @@
           "CAPABILITY_UNAVAILABLE",
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",
+          "EVENT_TRIGGERS_ENABLED",
           "GRANT_REVOKED",
           "HBA_WOULD_LOCK_OUT",
           "IDEMPOTENCY_KEY_REUSED",

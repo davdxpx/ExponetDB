@@ -1,0 +1,210 @@
+{
+  "contract": "JSON members of the files the node agent reads strictly",
+  "specification": "exponetdb-docs/01-architecture/adr/0042-agent-updates-through-exponetdb.md",
+  "notes": "One vector per format version: member, JSON tag options and Go type. A reader refuses an unknown member, so a change is a new version.",
+  "vectors": [
+    {
+      "id": "effect-ledger-record-v1",
+      "members": [
+        "initializedAt string",
+        "ledger string",
+        "schema string"
+      ]
+    },
+    {
+      "id": "engine-outcome-v1",
+      "members": [
+        "census,omitempty *censusItem",
+        "census.databases []censusDatabase",
+        "census.databases.emptyTables int64",
+        "census.databases.grants int64",
+        "census.databases.name string",
+        "census.databases.policies int64",
+        "census.databases.rows int64",
+        "census.databases.tables int64",
+        "census.nextTransactionId int64",
+        "census.roles int64",
+        "checks []checkItem",
+        "checks.check string",
+        "checks.detail *string",
+        "checks.outcome string",
+        "excerpt string",
+        "exitCode *int",
+        "finishedAt string",
+        "label *string",
+        "phases []phaseItem",
+        "phases.finishedAt *string",
+        "phases.name string",
+        "phases.outcome string",
+        "phases.startedAt string",
+        "port *int",
+        "recoveryReachedAt *string",
+        "recoveryReachedLsn *string",
+        "schema string",
+        "state string",
+        "timeline *int64",
+        "verifyErrors *int64"
+      ]
+    },
+    {
+      "id": "engine-run-progress-v1",
+      "members": [
+        "bytes *int64",
+        "percent *float64"
+      ]
+    },
+    {
+      "id": "engine-run-v1",
+      "members": [
+        "args json.RawMessage",
+        "capability string",
+        "domain string",
+        "engine string",
+        "engineUser engineUser",
+        "engineUser.gid int",
+        "engineUser.name string",
+        "engineUser.uid int",
+        "instance *recordInstance",
+        "instance.port int",
+        "instance.socketDirectory string",
+        "operationId string",
+        "pgbackrest *recordPgbr",
+        "pgbackrest.config string",
+        "pgbackrest.include string",
+        "pgbackrest.repo int",
+        "pgbackrest.stanza string",
+        "postgresBin string",
+        "postgresMajor int",
+        "purpose string",
+        "repositoryId string",
+        "rowCounts []rowCount",
+        "rowCounts.database string",
+        "rowCounts.max int64",
+        "rowCounts.min int64",
+        "rowCounts.schema string",
+        "rowCounts.table string",
+        "runId string",
+        "schema string",
+        "scratchDirectory string",
+        "scratchRunId string",
+        "startArgsHash string",
+        "startJobId string",
+        "startedAt string",
+        "systemIdentifier string",
+        "unit string",
+        "workDirectory string"
+      ]
+    },
+    {
+      "id": "helper-trust-v1",
+      "members": [
+        "installationId string",
+        "jobKeys []state.JobKey",
+        "nodeId string",
+        "schema string"
+      ]
+    },
+    {
+      "id": "node-config-v1",
+      "members": [
+        "agentUser,omitempty string",
+        "disabledCapabilities []string",
+        "helperSocket string",
+        "instances []Instance",
+        "instances.configFile string",
+        "instances.dataDirectory string",
+        "instances.hbaFile string",
+        "instances.localName string",
+        "instances.managedInclude string",
+        "instances.port int",
+        "instances.socketDirectory string",
+        "instances.tlsCertificateFile,omitempty string",
+        "instances.tlsKeyFile,omitempty string",
+        "instances.unit string",
+        "pgbackrestConfig,omitempty string",
+        "restartIntervalSeconds,omitempty *int",
+        "schema string",
+        "stateDirectory string"
+      ]
+    },
+    {
+      "id": "node-identity-v1",
+      "members": [
+        "certificateChain []string",
+        "certificateExpiresAt string",
+        "nodeEncryptionSecret string",
+        "nodeSigningSeed string",
+        "schema string",
+        "tlsSeed string"
+      ]
+    },
+    {
+      "id": "node-state-v1",
+      "members": [
+        "enrolledAt string",
+        "gatewayServerName string",
+        "gatewayUrl string",
+        "highestIssuedAt string",
+        "installationId string",
+        "jobKeys []JobKey",
+        "jobKeys.keyId string",
+        "jobKeys.publicKey string",
+        "nodeId string",
+        "rootCertificate string",
+        "rootFingerprint string",
+        "schema string",
+        "serverId string"
+      ]
+    },
+    {
+      "id": "tls-install-v1",
+      "members": [
+        "certificate pairFile",
+        "certificate.existed bool",
+        "certificate.new pairVersion",
+        "certificate.new.digest string",
+        "certificate.new.gid int",
+        "certificate.new.mode string",
+        "certificate.new.uid int",
+        "certificate.path string",
+        "certificate.previous *pairVersion",
+        "certificate.previous.digest string",
+        "certificate.previous.gid int",
+        "certificate.previous.mode string",
+        "certificate.previous.uid int",
+        "checksum,omitempty string",
+        "cluster string",
+        "jobId string",
+        "key pairFile",
+        "key.existed bool",
+        "key.new pairVersion",
+        "key.new.digest string",
+        "key.new.gid int",
+        "key.new.mode string",
+        "key.new.uid int",
+        "key.path string",
+        "key.previous *pairVersion",
+        "key.previous.digest string",
+        "key.previous.gid int",
+        "key.previous.mode string",
+        "key.previous.uid int",
+        "schema string",
+        "state string"
+      ]
+    },
+    {
+      "id": "update-record-v1",
+      "members": [
+        "attempt int",
+        "closed bool",
+        "from string",
+        "id string",
+        "manifestSha256 string",
+        "reason string",
+        "schema string",
+        "state string",
+        "to string"
+      ]
+    }
+  ]
+}

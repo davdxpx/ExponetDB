@@ -621,11 +621,22 @@ export const MigrationPlanContentSchema = z
             // Ledger ids: a bundle ULID, `legacy:<stem>` or `baseline:<slug>`.
             missingHere: z.array(z.string().min(1).max(200)).max(32),
             onlyHere: z.array(z.string().min(1).max(200)).max(32),
+            openDrift: z
+              .object({
+                here: z.int().min(0),
+                objects: z.array(z.string().max(130)).max(5).meta({ untrusted: true }),
+                evidence: z.int().min(0),
+              })
+              .optional()
+              .meta({
+                description:
+                  'The drift findings open when the plan was made: how many on production (here) with the first objects, and how many on the evidence target. Absent on plans made before.',
+              }),
           })
           .optional()
           .meta({
             description:
-              "On a lineage mismatch (maturation F-12): the migrations the evidence target had applied before this plan's first migration that production lacks (missingHere), and those only production has (onlyHere); both empty means objects changed outside migrations. Absent otherwise and on plans made before.",
+              "On a lineage mismatch (maturation F-12): the migrations the evidence target had applied before this plan's first migration that production lacks (missingHere), and those only production has (onlyHere); both empty means objects changed outside migrations, openDrift names them. Absent otherwise and on plans made before.",
           }),
         lockDetail: z
           .object({

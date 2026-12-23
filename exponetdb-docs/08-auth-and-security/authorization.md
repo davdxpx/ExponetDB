@@ -72,8 +72,8 @@ times themselves.
   self-service actions; every other action still needs its permission at a
   covering scope, so "session has `api`" never allows anything by itself.
 - **Subject resolution** is a port (`AuthorizationSubjectResolver`): Wave 3A
-  resolves installation-wide subjects (identities, roles, policy settings,
-  the approval queue) and plans with the tier recorded at planning; targets
+  resolves installation-wide subjects (identities, roles, policy settings)
+  and plans with the tier recorded at planning; targets
   need the registry and were refused until Wave 4 supplied it (below). Coverage:
   `global` ⊇ everything; `product:P`, `project:J`, `environment:E` and
   `target:T` cover subjects whose chain contains that id; installation-wide
@@ -103,7 +103,12 @@ times themselves.
   scopes lie in; clusters and servers need a `global` binding. An approval
   counts only when its approver holds `plans.approve` at a scope covering
   the plan's **recorded** subject chain; the approval queue lists only the
-  plans the caller may decide on.
+  plans the caller may decide on. A binding at any scope opens the queue: who
+  approves for one project sees what waits there and nothing of another. A plan
+  for an execution role names an environment and no project of its own, so a
+  binding on one project does not cover it: it is neither listed there nor
+  decided from there, and needs a binding on the environment, the product or
+  the installation.
 
 ### 1.2 Delegated principals (Wave 3B)
 
@@ -166,6 +171,14 @@ engine decides; the delegation can only take away.
   lints through `migration_plan` on a target it covers. Tests:
   `apps/server/test/mcp.int.test.ts` ("lists nodes and audit events of what
   a restricted grant covers").
+- **The audit of some databases** **[DECIDED]** (2026-12-23, under the
+  owner's delegation): a person or grant that holds `audit.read` for a
+  product, project, environment or target and not for the installation gets
+  the same filtered list from `audit.search` without a target. It was
+  refused before, so somebody with a role in one product had to ask for each
+  database by its id. Events of the installation, the chain
+  (`audit.chain.get`) and the export stay for the global permission. Test:
+  `apps/server/test/http-audit-scope.int.test.ts`.
 - **No presence.** A delegated principal never has a fresh
   re-authentication, never reaches `self` actions (own sessions, factors,
   grants, consent) and never satisfies a policy `reauth` requirement;

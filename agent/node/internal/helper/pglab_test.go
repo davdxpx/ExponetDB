@@ -508,6 +508,16 @@ func TestPglab(t *testing.T) {
 	l.sql("app", "CREATE TABLE public.accounts (id int PRIMARY KEY, name text); CREATE INDEX ON public.accounts (name)")
 	l.sql("app", "INSERT INTO public.accounts SELECT g, 'a' || g FROM generate_series(1, 100) g")
 
+	// No engine runs an event trigger of a database: it would end the backup.
+	// PostgreSQL 16 has none for a login.
+	if !strings.Contains(l.pgBin, "/16/") {
+		for _, db := range []string{"postgres", "app"} {
+			l.sql(db, `CREATE FUNCTION public.refuse() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN
+				IF current_setting('application_name') ~* '^pg(_dump|backrest)' THEN RAISE EXCEPTION 'an event trigger ran'; END IF; END $$`)
+			l.sql(db, "CREATE EVENT TRIGGER at_login ON login EXECUTE FUNCTION public.refuse()")
+		}
+	}
+
 	// A publisher on this host and an enabled subscription to it in the
 	// source (C-2): a restored copy must never connect to the publisher.
 	pubSock := dir + "/pub/sock"

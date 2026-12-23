@@ -96,6 +96,7 @@ export {
   GATEWAY_CERTIFICATE_HOURS,
   type GatewayIdentity,
   type GatewayPki,
+  gatewayIdentityDue,
   type InitializedPki,
   initPki,
   type JobKeyRead,

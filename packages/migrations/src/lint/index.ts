@@ -1,3 +1,4 @@
+export { LinkedLocks } from './linked-locks.ts'
 export {
   type AppliedRecord,
   type BundleReport,

@@ -452,10 +452,21 @@ names the scope `installation` or, since Wave 7, `target` with a
 registered target's id; product, project and environment settings are not
 planned yet. For a target setting, the effective parameters before and
 after include what the target inherits from the installation, so
-`access.policy-safety` judges the change against what applies there. A
-rule may check its parameters beyond their JSON types (`checkParams`):
+`access.policy-safety` judges the change against what applies there.
+**[OBSERVED]** (`packages/policy/src/target-settings.ts`) A setting of one
+target is planned only for a rule that is decided with a target in its subject
+(reading rows, sessions, migrations, drift, a restore, an interrupted
+registration that goes on). Rules about people,
+access, approvals, break-glass, nodes and backup repositories are decided
+without one, so the plan is refused with `VALIDATION_FAILED` and the reason;
+an older setting of that kind stays readable, changes nothing and is marked
+"No effect". Whether a person may approve their own plan is read in one place
+(`selfApprovalParams`) by the approval, the plan's requirements and its
+explanation; a plan an agent made for a person is no self-approval, so the
+explanation says that this person may approve it.
+A rule may check its parameters beyond their JSON types (`checkParams`):
 `data.read` refuses an unknown mode or a malformed column pattern when the
-plan is made. `access.policy-safety` knows the direction of
+plan is made. `approval.self-approval` refuses a cooling period over a day. `access.policy-safety` knows the direction of
 `approval.self-approval` and of `data.read` (`disabled` > `humans_only` >
 `by_tier` and `agents_restricted` > `enabled`, and a change between those two
 counts as loosening, because each is looser on one tier; removing a masked

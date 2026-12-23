@@ -51,6 +51,8 @@ export const wave9Keys = {
 
 /** How often an open page reads the Control Store's mirror again. */
 export const BACKUP_POLL_MS = 30_000
+/** The same while a check of a listed backup waits or runs. */
+export const CHECK_POLL_MS = 5_000
 /** How often the sampled statements and the live table statistics are read again. */
 export const STATS_POLL_MS = 60_000
 /** One page of a backup list. */
@@ -162,7 +164,14 @@ export function catalogQuery(client: ApiClient, clusterId: string) {
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: isClusterId(clusterId),
-    refetchInterval: poll(BACKUP_POLL_MS),
+    refetchInterval: (query) => {
+      const checked = query.state.data?.pages.some((page) =>
+        page.backups.some(
+          (b) => b.latestCheck?.state === 'waiting' || b.latestCheck?.state === 'running',
+        ),
+      )
+      return poll(checked === true ? CHECK_POLL_MS : BACKUP_POLL_MS)(query)
+    },
   })
 }
 

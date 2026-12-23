@@ -89,6 +89,22 @@ function sourceOf(
   return { pointInTime: new Date(ms).toISOString() }
 }
 
+/** What the last finished check found, and that another one waits or runs now. */
+function filesChecked(b: BackupCatalog['backups'][number], now: number): string {
+  const check = b.latestCheck
+  const last = b.verification.state
+  switch (check?.state) {
+    case 'waiting':
+      return `${last}; check waits, ${ago(check.requestedAt, now)}`
+    case 'running':
+      return `${last}; being checked, ${ago(check.startedAt ?? check.requestedAt, now)}`
+    case 'needs_attention':
+      return `${last}; check needs a person: ${check.operationId}`
+    default:
+      return last
+  }
+}
+
 const KINDS = ['full', 'differential', 'incremental', 'logical']
 const PROTECTION_STATES = ['protected', 'at_risk', 'unprotected', 'unproven', 'unknown']
 
@@ -517,7 +533,7 @@ export const backupCommands: readonly CommandSpec[] = [
       b.repositoryId,
       b.kind,
       b.state,
-      b.verification.state,
+      filesChecked(b, now),
       b.restoreTest === undefined
         ? '-'
         : b.restoreTest.state === 'passed'
@@ -525,7 +541,11 @@ export const backupCommands: readonly CommandSpec[] = [
           : b.restoreTest.state,
       bytes(b.sizeBytes),
       ago(b.startedAt, now),
-      b.divergence === 'none' ? '-' : 'missing in engine',
+      b.divergence === 'missing_in_engine'
+        ? 'missing in engine'
+        : b.latestCheck?.state === 'not_finished'
+          ? `last check gave no answer: ${b.latestCheck.operationId}`
+          : '-',
       b.engineLabel,
     ],
     empty: 'No backups in the catalog mirror.',
@@ -880,7 +900,8 @@ export const backupCommands: readonly CommandSpec[] = [
     path: ['backup', 'verify'],
     summary:
       'Verify one backup with the engine’s verify command; its files count as checked only after the run passed.',
-    description: 'An inline operation (low). Waits by default; exit 0 only when the verify passed.',
+    description:
+      'An inline operation (low). A check of this backup that is already open is followed instead of a second one. Waits by default; exit 0 only when the verify passed.',
     group: 'backup',
     args: [CLUSTER_ARG, { name: 'backup', description: 'A backup id (bkp_…).', required: true }],
     flags: WAIT_FLAGS,
