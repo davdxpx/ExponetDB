@@ -160,7 +160,7 @@ function planLines(value: Json, id: string): string[] {
     const blocking = ids('deny')
     const resume = value['kind'] === 'migration.resume'
     lines.push(
-      `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. ${resume ? findingsText(value) : value['kind'] === 'restore.execute' ? 'Only a person can plan this restore again and apply it; ' : 'Resolution fix_input: change the bundle or the order of work and plan again; '}plan_explain ${id} gives each rule's remediation.`,
+      `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. ${resume ? findingsText(value) : String(value['kind']).startsWith('restore.') ? 'Only a person can plan this restore again and apply it; ' : 'Resolution fix_input: change the bundle or the order of work and plan again; '}plan_explain ${id} gives each rule's remediation.`,
     )
   } else if (decision === 'require') {
     const requirements = unique(records(value['requirements']).map((r) => token(r['kind'], WORD)))
