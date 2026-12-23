@@ -280,16 +280,12 @@ involved, so it never advises a resume or a forward fix
 
 ## 8. MCP and agents
 
-**[OBSERVED]** (2026-10-13, Wave 7; `packages/contracts/src/mcp/tools.ts`,
-[`../05-mcp/tool-catalog.md`](../05-mcp/tool-catalog.md) §8) The restore tools
-are Wave 9 work. In the Wave 7 MCP endpoint `restore_plan` has no tool
-contract yet, `backups_list` is `planned` (never listed) and `backup_run` has
-no contract; no MCP tool plans or applies a restore, and the policy rule
-`restore.human-only` is not built yet. Restore execution stays human-only in
-V1 (a restore is never agent-applicable). The text below is the Wave 9 design.
+**[DECIDED]** (2026-12-23) MCP serves `backups_list` and `restore_plan`
+([`../05-mcp/tool-catalog.md`](../05-mcp/tool-catalog.md) §8). `restore_plan` answers what the
+copy would leave out, from the same measured facts as the preview (§2.1), and what is not known.
+It never starts anything. There is no MCP tool for a drill, a discard or a switch.
 
-Agents may plan restores and drills and read results (`restore_plan`,
-`backups_list`) **[PLANNED]** (Wave 9). Applying any restore plan is human-only in V1 (policy
+Agents may plan recoveries (`restore_plan`) and read the results (`backups_list`). Applying any restore plan is human-only in V1 (policy
 `restore.human-only`, [`../02-control-plane/policy-engine.md`](../02-control-plane/policy-engine.md)).
 An agent can therefore prepare a full recovery plan during an incident: the
 agent's plan is stored with decision `deny` (rule `restore.human-only`) but

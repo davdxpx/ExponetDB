@@ -328,6 +328,32 @@ function backupsLines(value: Json): string[] {
   return lines
 }
 
+function restoreLines(value: Json, plan: string): string[] {
+  const left = record(value['leavesOut'])
+  const at = token(left['reachesAt'], TIME)
+  const bound = token(left['bound'], WORD)
+  const missing = count(left['seconds'])
+  const unknown = Array.isArray(left['notKnown'])
+    ? unique(left['notKnown'].map((c) => token(c, WORD)))
+    : []
+  const others = Array.isArray(value['deniedBy'])
+    ? unique(value['deniedBy'].map((r) => token(r, RULE))).filter((r) => r !== 'restore.human-only')
+    : []
+  const lines = [
+    `Prepared as plan ${plan}: nothing was restored or changed, and you cannot apply it. Give your human these facts and the id; a person plans the same restore again in the Web App or the CLI, where it needs an approval.`,
+    at === undefined || missing === undefined
+      ? 'What the copy would hold cannot be said: WAL is missing before the requested time.'
+      : `The copy reaches ${at} (${bound ?? 'unknown'}); ${bound === 'exact' ? `changes of the ${missing} seconds since then would be missing` : bound === 'at_least' ? `changes of at most ${missing} seconds would be missing` : `${missing} seconds have passed since then; that is no upper bound of what would be missing`}.${unknown.length === 0 ? '' : ` Not known: ${some(unknown)}. Say so, do not guess.`}`,
+  ]
+  if (others.length > 0) lines.push(`It would be refused for a person too: ${some(others)}.`)
+  if (value['activated'] === false) {
+    lines.push(
+      'Recoveries are not activated on this installation: a person cannot apply one here yet.',
+    )
+  }
+  return lines
+}
+
 function healthLines(value: Json): string[] {
   const state = token(value['state'], WORD) ?? 'unknown'
   const because = token(value['unknownBecause'], WORD)
@@ -405,6 +431,10 @@ export function serverLines(
       ]
     case 'backups_list':
       return backupsLines(value)
+    case 'restore_plan': {
+      const plan = ident(value['planId'])
+      return plan === undefined ? [`${tool.title}: done.`] : restoreLines(value, plan)
+    }
     case 'target_health':
       return healthLines(value)
     case 'drift_check':

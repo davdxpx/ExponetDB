@@ -29,6 +29,7 @@ import type * as z from 'zod'
 import { existenceFloor, isExistenceRefusal } from '../existence.ts'
 import { detailsOf, errorCodeOf, hasInternalCause } from '../http/request.ts'
 import type { CursorCodec } from './cursor.ts'
+import { preparedRestore } from './prepared-restore.ts'
 import type { RequestStateBinding, RequestStateCodec } from './request-state.ts'
 import { escapeValue, renderError, renderText, toolError } from './results.ts'
 import { blockingFindingRules, deniedPlanLines, serverLines } from './server-lines.ts'
@@ -377,6 +378,26 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
   // Wave 9 Part B: the backup catalog of a cluster (the REST route's use case).
   backups_list: async (app, caller, a) =>
     app.backups.catalog(caller, await clusterOf(app, caller, a.cluster), { limit: a.limit }),
+  restore_plan: async (app, caller, a) =>
+    preparedRestore(
+      await app.backups.planRecovery(
+        caller,
+        a.target,
+        {
+          purpose: 'recovery',
+          repositoryId: a.repositoryId,
+          source:
+            a.backupId !== undefined
+              ? { backupId: a.backupId }
+              : a.pointInTime !== undefined
+                ? { pointInTime: a.pointInTime }
+                : { latest: true },
+          destination: { kind: 'new_cluster', nodeId: a.nodeId },
+          reason: a.reason,
+        },
+        idempotency('restore_plan', a),
+      ),
+    ),
   nodes_list: (app, caller, a) => app.nodes.nodes(caller, page(a)),
   node_status: (app, caller, a) => app.nodes.node(caller, a.node),
   // Maturation AGT: where an agent stands, and the paths it lacked (tool-catalog.md §13).
