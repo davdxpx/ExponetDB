@@ -450,8 +450,16 @@ active or failed. The client kinds of `registry.credential.submit` stay
 
 **[DECIDED]** (maturation DBX, UXT-2 F6/F7; default of [OD-100](../00-product/open-decisions.md#od-100-rotation-of-exponetdbs-own-password-on-an-external-cluster) (a))
 The credentials page guides both cases without a terminal and updates
-itself (the list is read again every 10 s while a version is pending; the
-worker verifies every 30 s):
+itself (the list is read again every 10 s while a version is pending, every
+2 s in the first minute). The worker verifies every 30 s; a *first password*
+(and one handed over by hand for a node-managed cluster) gets its first login
+sooner, because the worker looks for new ones every 5 s (later while another
+of its tasks runs); a refused one fails at once and is not tried again. A
+staged rotation is left to the 30 s round, so the password the cluster still
+refuses is tried exactly as often as that round tries it. An entry
+does not wake the worker: `exdb_serve` may only read the worker's tasks, and
+a notification would need a session of its own in every worker to save less
+than 5 s. The two cases:
 
 - *First password* (no active version): set it on the cluster first
   (`\password`, at least 16 printable characters), then hand the same

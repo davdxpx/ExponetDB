@@ -1686,9 +1686,22 @@ type HeartbeatRequest struct {
 // HeartbeatRequestAgent is part of an exponetdb.node/v1 message.
 type HeartbeatRequestAgent struct {
 	BufferedResults int64 `json:"bufferedResults"`
+	// How full the job journal is; a full one accepts no job. Absent from an
+	// older agent, in the first heartbeat of a session and when the journal or
+	// its nonce cache is unusable.
+	Journal *HeartbeatRequestAgentJournal `json:"journal,omitempty"`
 	// Redacted on the host.
 	LastErrors []string `json:"lastErrors"`
 	QueueSize  int64    `json:"queueSize"`
+}
+
+// HeartbeatRequestAgentJournal is part of an exponetdb.node/v1 message. How
+// full the job journal is; a full one accepts no job. Absent from an older
+// agent, in the first heartbeat of a session and when the journal or its nonce
+// cache is unusable.
+type HeartbeatRequestAgentJournal struct {
+	LimitBytes int64 `json:"limitBytes"`
+	UsedBytes  int64 `json:"usedBytes"`
 }
 
 // HeartbeatRequestCluster is part of an exponetdb.node/v1 message.

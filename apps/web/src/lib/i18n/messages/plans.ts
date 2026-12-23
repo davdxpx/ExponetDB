@@ -486,7 +486,7 @@ export const plansMessages = {
   'credentials.mismatch': 'The two passwords differ. Nothing was sent.',
   'credentials.short': 'The password has fewer than 16 characters. Nothing was sent.',
   'credentials.done':
-    'Submitted version {version} of the {role} password. The worker checks it every 30 seconds; the state above updates by itself.',
+    'Submitted version {version} of the {role} password. The worker checks it; the state above updates by itself.',
   'credentials.state.waiting':
     'Version {version} waits for the change on the cluster; version {active} stays active until then. Run the statement below on the cluster.',
   'credentials.cluster.open': 'Open the cluster page',
@@ -496,7 +496,7 @@ export const plansMessages = {
   'credentials.first.2':
     'Enter the same password here twice and save. ExponetDB stores it encrypted.',
   'credentials.first.3':
-    'The worker signs in as {role} within 30 seconds and the state above turns active; a wrong password fails with its reason.',
+    'The worker signs in as {role}, usually within 10 seconds, and the state above turns active; a wrong password fails with its reason.',
   'credentials.rotate.title': 'Rotate the password of this role without an outage',
   'credentials.rotate.1':
     'Enter the new password here first. The current one stays active, so nothing breaks while you continue.',
