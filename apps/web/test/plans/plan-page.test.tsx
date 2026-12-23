@@ -4,6 +4,7 @@ import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
+import { restorePreview } from '../wave9/support.tsx'
 import {
   BIDI,
   CLUSTER,
@@ -746,6 +747,46 @@ describe('the plan review page', () => {
     await user.type(field, NODE)
     await user.click(action)
     await waitFor(() => expect(world.posts(`/plans/${PLAN}/apply`)).toHaveLength(1))
+  })
+
+  it('shows the approver what a recovery would leave out, and still shows a plan without it', async () => {
+    const world = new World()
+    const recovery = (analysis: Record<string, unknown>) =>
+      nodeEnrollPlan({
+        kind: 'restore.execute',
+        class: 'critical',
+        change: { content: {}, analysis: analysis as never },
+      })
+    world.plans.set(PLAN, recovery({ preview: restorePreview() }))
+    mountApp(`/changes/plans/${PLAN}`, world)
+    const block = await screen.findByText('What would be missing')
+    const section = block.closest('[data-plan-block="restore-preview"]') as HTMLElement
+    expect(section).toHaveTextContent('Measured when this plan was made.')
+    expect(section).toHaveTextContent('1 h 30 min since the last known copy, and growing')
+    expect(section).toHaveTextContent('Anything done without ExponetDB')
+    cleanup()
+    const { uncertaintySeconds: _, ...missing } = restorePreview()['missing'] as Record<
+      string,
+      unknown
+    >
+    for (const [analysis, unreadable] of [
+      [{}, false],
+      [{ preview: null }, true],
+      [{ preview: { reaches: {} } }, true],
+      [{ preview: { ...restorePreview(), recorded: {} } }, true],
+      [{ preview: { ...restorePreview(), window: undefined } }, true],
+      [{ preview: { ...restorePreview(), missing } }, true],
+    ] as const) {
+      world.plans.set(PLAN, recovery(analysis))
+      mountApp(`/changes/plans/${PLAN}`, world)
+      await pageHeader()
+      expect(await screen.findByText('Technical details: the stored change')).toBeInTheDocument()
+      expect(screen.queryByText('The copy reaches')).toBeNull()
+      expect(screen.queryAllByText(/The preview stored in this plan cannot be read/)).toHaveLength(
+        unreadable ? 1 : 0,
+      )
+      cleanup()
+    }
   })
 
   it('applies a critical role plan only after the cluster id and the effect are typed', async () => {

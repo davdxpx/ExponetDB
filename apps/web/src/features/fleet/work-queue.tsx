@@ -1,62 +1,49 @@
 import type { OperationRead } from '@exponetdb/sdk/operations'
-import { cn } from '@exponetdb/ui'
 import {
   LinkCard,
   ObservedTime,
   ReadableView,
   TierChip,
   UntrustedName,
-  useLinkComponent,
 } from '@exponetdb/ui-patterns'
-import { queryOptions, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { ApiClient } from '../../lib/api/client.ts'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { operationPath, stateTextKey } from '../changes/model.ts'
-import { FLEET_POLL_MS, fleetKeys } from './keys.ts'
+import { fleetQuery, workQueueQuery } from './keys.ts'
 import { OPERATIONS_PATH } from './links.ts'
-
-/** The operations the overview lists as stopped for a person. */
-export const WORK_LIMIT = 5
-
-export function workQueueQuery(client: ApiClient) {
-  return queryOptions({
-    queryKey: fleetKeys.work,
-    queryFn: ({ signal }) =>
-      client.operation('listOperations', {
-        query: { state: 'needs_attention', limit: WORK_LIMIT },
-        signal,
-      }),
-    refetchInterval: FLEET_POLL_MS,
-  })
-}
+import { kindWords } from './operation-words.ts'
+import { SectionHeading } from './section-heading.tsx'
+import { useSettled } from './settled.ts'
 
 /**
  * The operations that stopped and wait for a person (`needs_attention`), newest first, each a
  * whole-row link to its operation page, where the next action is. Nothing runs again by itself
- * (C-14); this list only makes the work findable. One request of five, whatever the fleet's size.
+ * (C-14); this list only makes the work findable. The section is hidden only while the
+ * fleet's counts say that none waits, which the answer at the top of the page says.
  */
-export function WorkQueue({ className }: { readonly className?: string }): ReactNode {
+export function WorkQueue(): ReactNode {
   const { client } = useApi()
-  const Link = useLinkComponent()
-  const work = useQuery(workQueueQuery(client))
+  const counts = useSettled(useQuery(fleetQuery(client)))
+  const part = counts.data?.operations
+  // Only a counted zero hides the list: while the count is missing the list says what it finds.
+  const none = part?.available === true && part.needs_attention === 0 && !part.lowerBound
+  const hidden = none || (counts.data === undefined && !counts.isError)
+  const work = useQuery({ ...workQueueQuery(client), enabled: !hidden })
+  const settled = useSettled(work)
+  if (hidden) return null
   return (
-    <section aria-labelledby="fleet-work" className={cn('flex min-w-0 flex-col gap-3', className)}>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="fleet-work" className="m-0 text-base font-medium">
-          {t('fleet.work.title')}
-        </h2>
-        <Link
-          href={`${OPERATIONS_PATH}?state=needs_attention`}
-          className="text-sm text-foreground-light hover:text-foreground focus-ring"
-        >
-          {t('fleet.operations.attention.link')}
-        </Link>
-      </div>
+    <section aria-labelledby="fleet-work" className="flex min-w-0 flex-col gap-3">
+      <SectionHeading
+        id="fleet-work"
+        title={t('fleet.work.title')}
+        href={`${OPERATIONS_PATH}?state=needs_attention`}
+        link={t('fleet.work.all')}
+      />
       <ReadableView
-        readable={toReadable(work, {
+        readable={toReadable(settled, {
           missing: (value) => (value.nextCursor === null ? undefined : [t('fleet.work.more')]),
         })}
         what={t('fleet.work.what')}
@@ -87,12 +74,7 @@ function WorkRows({ items }: { readonly items: readonly OperationRead[] }): Reac
           operation.subject.nodeId
         const body = (
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <UntrustedName
-              name={operation.kind}
-              mono
-              expandable={false}
-              label={t('changes.column.kind')}
-            />
+            <span className="font-medium">{kindWords(operation.kind)}</span>
             {subject === null ? null : (
               <UntrustedName
                 name={subject}

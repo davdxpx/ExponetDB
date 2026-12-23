@@ -9,7 +9,6 @@ import {
 } from '@exponetdb/ui'
 import {
   formatCount,
-  ObservedTime,
   PageContainer,
   PageHeader,
   PageHeaderDescription,
@@ -33,7 +32,7 @@ import { overviewQuery } from './keys.ts'
 import {
   type BackupOverview,
   backupsHref,
-  DRILL_STATE_KEYS,
+  drillStateKey,
   formatSeconds,
   type GlobalBackupsSearch,
   type OverviewItem,
@@ -43,6 +42,7 @@ import {
   reasonKey,
 } from './model.ts'
 import { flatPages, Missing, ProtectionBadge, SelectField } from './parts.tsx'
+import { LastChecked } from './protection.tsx'
 
 const COUNT_KEYS = {
   protected: 'protected',
@@ -183,7 +183,7 @@ function OverviewTable({ clusters }: { readonly clusters: readonly OverviewItem[
                 <TableCell className="align-top text-xs">
                   <ProtectionBadge state={protection.state} />
                   {protection.reasons.length === 0 ? null : (
-                    <ul className="m-0 mt-1 flex flex-col gap-0.5 pl-0 text-foreground-light">
+                    <ul className="m-0 mt-1 flex min-w-40 flex-col gap-0.5 pl-0 text-foreground-light">
                       {protection.reasons.map((code) => {
                         const key = reasonKey(code)
                         return (
@@ -210,14 +210,10 @@ function OverviewTable({ clusters }: { readonly clusters: readonly OverviewItem[
                   </div>
                 </TableCell>
                 <TableCell className="align-top text-xs">
-                  {protection.lastVerifiedBackupAt === null ? (
-                    <Missing>{t('wave9.protection.lastVerified.none')}</Missing>
-                  ) : (
-                    <ObservedTime observedAt={protection.lastVerifiedBackupAt} />
-                  )}
+                  <LastChecked protection={protection} />
                 </TableCell>
                 <TableCell className="align-top text-xs">
-                  {t(DRILL_STATE_KEYS[protection.drill.state])}
+                  {t(drillStateKey(protection.drill))}
                 </TableCell>
               </TableRow>
             )

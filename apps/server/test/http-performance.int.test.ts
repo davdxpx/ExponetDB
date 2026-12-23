@@ -196,6 +196,12 @@ describe('statement statistics, table statistics, advisors and findings', () => 
       expect(rest.status, rest.text).toBe(200)
       expect(r.structuredContent?.['clusterId']).toBe(rest.body.clusterId)
     }
+    // A target stands for the cluster it runs on, and answers what the cluster's id answers.
+    const target = await mcp.call('backups_list', { cluster: `${w.ids.slug}/platform/staging` })
+    expect(target.isError).toBe(r.isError)
+    expect(target.structuredContent?.['clusterId']).toBe(r.structuredContent?.['clusterId'])
+    const none = await mcp.call('backups_list', { cluster: `${w.ids.slug}/platform/nowhere` })
+    expect(none.isError).toBe(true)
   })
 
   it('refuses a grant without diagnostics.read', async () => {

@@ -256,15 +256,17 @@ export const wave9Messages = {
   'wave9.protection.objective': 'Objective {value}.',
   'wave9.protection.objective.none': 'No objective set.',
   'wave9.protection.rto': 'Recovery time',
-  'wave9.protection.rto.unknown': 'Not measured: no drill passed',
+  'wave9.protection.rto.unknown': 'Not measured: no counted drill passed',
   'wave9.protection.rto.fromDrill': 'From the drill that passed',
   'wave9.protection.pitr': 'Point-in-time window',
   'wave9.protection.pitr.none': 'No continuous window',
   'wave9.protection.lastVerified': 'Last physical backup checked',
   'wave9.protection.lastVerified.none': 'None checked',
+  'wave9.protection.lastVerified.noneCounts': 'None that counts',
   'wave9.protection.drill': 'Restore drills',
   'wave9.protection.drill.passed': 'Passed within the cadence',
   'wave9.protection.drill.overdue': 'Overdue',
+  'wave9.protection.drill.cadenceMissing': 'Passed, no cadence set',
   'wave9.protection.drill.failed': 'The last drill failed',
   'wave9.protection.drill.never': 'No counted drill passed',
   'wave9.protection.drill.lastPassed': 'Last passed',
@@ -272,7 +274,19 @@ export const wave9Messages = {
   'wave9.reason.noRepository': 'No backup repository is registered.',
   'wave9.reason.repositoryUnreadable': 'A repository could not be read.',
   'wave9.reason.catalogStale': 'The catalog mirror is out of date.',
-  'wave9.reason.noVerifiedBackup': 'No physical backup has checked files.',
+  'wave9.reason.checkedNotOffHost':
+    'The files of a backup were checked and passed. It does not count: its repository is a directory on a server and can be lost with it. Add a repository at a storage provider.',
+  'wave9.reason.checkedLogicalOnly':
+    'The files of a logical backup were checked and passed. It does not count: it may hold only some of the databases. Check a physical backup too.',
+  'wave9.reason.checkedBeforeTimelineChange':
+    'The files of a backup were checked and passed. It does not count: it is older than the last promotion or switch of the server, or comes from the former one, or its place in the history is not known. Take a full backup now and check it.',
+  'wave9.reason.drillBeforeTimelineChange':
+    'The last restore drill used a backup from before the last promotion or switch of the server. Run one with a new backup.',
+  'wave9.reason.checkedNotListed':
+    'The files of a backup were checked and passed. It does not count: the engine no longer lists it.',
+  'wave9.reason.checkedCatalogStale':
+    'The files of a backup were checked and passed. It does not count: the list of its repository is out of date. Refresh the catalog.',
+  'wave9.reason.noVerifiedBackup': 'No checked backup counts for the protection.',
   'wave9.reason.walArchiveFailing': 'WAL archiving is failing.',
   'wave9.reason.walGap': 'The archived WAL has a gap.',
   'wave9.reason.rpoAboveObjective': 'The recovery point is above its objective.',
@@ -281,6 +295,8 @@ export const wave9Messages = {
   'wave9.reason.drillNotCounted':
     'No restore drill counted the restored data yet. Run a new drill.',
   'wave9.reason.drillOverdue': 'The restore drill is overdue.',
+  'wave9.reason.drillCadenceMissing':
+    'No backup policy says how often a restore drill is due. Set a policy with a drill cadence.',
   'wave9.reason.drillFailed': 'The last restore drill failed.',
   'wave9.reason.lockNotProven': 'No repository lock is proven.',
   'wave9.reason.offlineKeyUnconfirmed': 'Nobody confirmed an offline copy of the key.',
@@ -337,7 +353,7 @@ export const wave9Messages = {
   'wave9.recovery.body':
     'Creates a critical plan to restore {path} into a new cluster directory on a node. It never restores in place.',
   'wave9.recovery.warning':
-    'Only a person can execute it, on the plan page, with the target path typed. Switching the target to the restored cluster is a separate plan.',
+    'Only a person can execute it, on the plan page, with the target path typed. The running database is not touched: a checked, stopped copy stays on the node, and what happens with it is for a person to do on the host.',
   'wave9.recovery.submit': 'Create recovery plan',
   'wave9.recovery.source': 'Restore from',
   'wave9.recovery.source.latest': 'The latest recoverable point',
@@ -351,6 +367,71 @@ export const wave9Messages = {
   'wave9.recovery.nodes.none': 'No node is enrolled, so there is nowhere to restore to.',
   'wave9.recovery.reason': 'Reason (incident reference)',
   'wave9.recovery.reason.required': 'Enter why the recovery is needed.',
+  'wave9.preview.title': 'What would be missing',
+  'wave9.preview.planned': 'Measured when this plan was made. The span keeps growing.',
+  'wave9.preview.reaches': 'The copy reaches',
+  'wave9.preview.bound.exact': 'The time you chose. A recovery that cannot reach it fails.',
+  'wave9.preview.bound.lastKnown':
+    'The end of the archive. The time is that of the last WAL copy the node reported: the data can be older, and the repository can hold later WAL.',
+  'wave9.preview.bound.atLeast':
+    'The end of the backup. How far the archive leads beyond it is not measured.',
+  'wave9.preview.missing': 'Missing since then',
+  'wave9.preview.missing.at': '{value}, and growing',
+  'wave9.preview.missing.lastKnown': '{value} since the last known copy, and growing',
+  'wave9.preview.missing.atMost': 'At most {value}, and growing',
+  'wave9.preview.calculated': 'Calculated',
+  'wave9.preview.clock': 'The clocks differ by up to {value}.',
+  'wave9.preview.clock.unknown': 'The clock difference is not measured.',
+  'wave9.preview.lastCopy': 'Last known copy to this repository',
+  'wave9.preview.lastCopy.note':
+    'If the running cluster is lost, this repository cannot bring back what it does not hold by then.',
+  'wave9.preview.lastCopy.unknown': 'Unknown: the last archived WAL has no measured time',
+  'wave9.preview.archiveRead': 'Archive listed',
+  'wave9.preview.archiveFailing': 'Archiving was failing when the node last checked:',
+  'wave9.preview.archiveUnknown': 'Whether archiving works is not known.',
+  'wave9.preview.fromBackup': 'Built from the backup that finished',
+  'wave9.preview.others.unread': 'The migration lists of {count} of them were never read.',
+  'wave9.preview.unverified':
+    'The files of this backup are not checked yet. A recovery from it is denied until they are.',
+  'wave9.preview.window': 'Times you can choose',
+  'wave9.preview.window.none': 'None proven',
+  'wave9.preview.others': 'Other databases of the cluster',
+  'wave9.preview.others.count': '{count} registered',
+  'wave9.preview.others.note':
+    'The whole cluster goes back to the same point, also databases ExponetDB does not know. Migrations recorded in them since then: {count}.',
+  'wave9.preview.duration': 'How long it took last time',
+  'wave9.preview.recorded': 'Changed through ExponetDB after that time',
+  'wave9.preview.recorded.maybe':
+    'Changed through ExponetDB since the backup; the copy may hold some of it',
+  'wave9.preview.recorded.none': 'Nothing recorded.',
+  'wave9.preview.recorded.more': '{count} older entries are not listed.',
+  'wave9.preview.migration.applied': 'Migration applied:',
+  'wave9.preview.migration.reverted': 'Migration reverted:',
+  'wave9.preview.change.password': 'Password of a role changed',
+  'wave9.preview.change.roles': 'Roles changed',
+  'wave9.preview.change.extensions': 'Extensions changed',
+  'wave9.preview.change.unsure': '(not certain that it took effect)',
+  'wave9.preview.ledger.read': 'Migration list of the database read',
+  'wave9.preview.ledger.never': 'The migration list of the database was never read.',
+  'wave9.preview.notKnown': 'Not known',
+  'wave9.preview.notKnown.rows':
+    'Which rows were added, changed or deleted since then. ExponetDB reads no data.',
+  'wave9.preview.notKnown.outside':
+    'Anything done without ExponetDB: tables, extensions, roles or databases created or removed.',
+  'wave9.preview.notKnown.backlog':
+    'Whether archiving was behind. Then the archive ends earlier than the time its newest file was copied.',
+  'wave9.preview.notKnown.archiveEnd':
+    'When the newest archived WAL was copied. Refresh the catalog to measure it.',
+  'wave9.preview.notKnown.gap':
+    'How far the copy gets: WAL is missing after the backup began. If the backup itself needs it, no copy can be made.',
+  'wave9.preview.notKnown.gaps':
+    'Whether WAL is missing after the backup: the node could not list it.',
+  'wave9.preview.notKnown.otherLedgers':
+    'The migrations of other databases of the cluster whose migration list was never read.',
+  'wave9.preview.unreadable':
+    'The preview stored in this plan cannot be read. Make a new plan to see it.',
+  'wave9.preview.untouched':
+    'The running database is not touched. The span is lost only if the copy is used in its place.',
   'wave9.discard': 'Discard',
   'wave9.discard.title': 'Discard this scratch restore',
   'wave9.discard.body':
@@ -636,9 +717,6 @@ export const wave9Messages = {
   'wave9.global.column.cluster': 'Cluster',
   'wave9.global.column.protection': 'Protection',
   'wave9.global.repositories': '{count} repositories',
-  'wave9.fleet.what': 'Backup protection',
-  'wave9.fleet.none': 'No cluster is visible to you.',
-  'wave9.fleet.open': 'Open backups',
   'wave9.fact.noPlacement': 'No cluster recorded',
   'wave9.fact.reading': 'Reading',
   'wave9.fact.failed': 'Could not read ({code})',

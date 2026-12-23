@@ -161,6 +161,8 @@ describe('lifecycle signals for agents', () => {
       approval: { outcome: 'withdrawn' },
       nextAction: 'none',
       resolution: { kind: 'none' },
+      // It never ran: its migrations are named, and none of them waits for a verification.
+      migrations: [{ applyOutcome: 'not_started', verificationOutcome: 'not_applicable' }],
     })
   })
 
