@@ -24,7 +24,9 @@ export function TableLink(props: {
 }): ReactNode {
   const Link = useLinkComponent()
   const may = useMayReadRows()
-  if (props.href === undefined || !may) return <UntrustedName name={props.name} mono />
+  if (props.href === undefined || !may) {
+    return <UntrustedName name={props.name} mono maxCodePoints={FULL_NAME_MAX} />
+  }
   return (
     <Link href={props.href} className="underline focus-ring">
       <UntrustedName name={props.name} mono expandable={false} maxCodePoints={FULL_NAME_MAX} />

@@ -272,7 +272,7 @@ export const schemaMessages = {
   'schema.data.noneBody': 'Its rows appear here once you choose one from the list.',
   'schema.data.structure': 'See its structure',
   'schema.data.outside':
-    'Tables of an extension and tables in schemas this project does not manage are not listed here, even when another page names them.',
+    'Tables of an extension and tables in schemas this project does not manage are not listed here, even when another page names them. A table may also have been dropped, renamed or created a moment ago.',
   'schema.data.notRows':
     'Only the rows of tables are shown here. The rows of a view are not read, because a view can run code that is not visible.',
 
