@@ -571,8 +571,9 @@ PostgreSQL, a job or a run still needs the agent
   complete. An agent that upgraded itself through its own job channel would
   create a bootstrap risk (a bad version cannot fix itself); there the installed
   version guards the new one and returns. The capabilities exist
-  ([`capabilities.md` §1](./capabilities.md#1-catalog)); no operation orders an
-  update yet. Version compatibility: the control plane
+  ([`capabilities.md` §1](./capabilities.md#1-catalog)) and so does the operation
+  that orders them ([`control-plane.md` §9.10](./control-plane.md#910-updating-the-agent-nodeagentupdate));
+  the release in the image is missing. Version compatibility: the control plane
   supports the current and previous protocol major; the agent refuses to operate
   against an unsupported control plane and reports why.
 - Downgrades: allowed within the same protocol major only while the journal

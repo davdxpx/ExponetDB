@@ -22,6 +22,8 @@ afterEach(() => rm(dir, { recursive: true, force: true }))
 const manifest = Buffer.from(
   JSON.stringify({
     version: '1.3.0',
+    commit: 'c'.repeat(40),
+    protocolMajors: [1],
     architectures: {
       amd64: {
         files: [program, empty].map((f) => ({ path: 'x', sha256: hex(f), size: f.length })),
@@ -45,7 +47,13 @@ describe('the agent release of the image', () => {
     await release()
     await rm(join(dir, 'manifest.json.sig'))
     await expect(loadAgentPackage(dir)).rejects.toThrow('signature is missing')
-    for (const damaged of ['{', '[]', '{"version":"1.3.0"}', '{"version":1,"architectures":{}}']) {
+    for (const damaged of [
+      '{',
+      '[]',
+      '{"version":"1.3.0"}',
+      '{"version":1,"commit":"c","protocolMajors":[1],"architectures":{}}',
+      '{"version":"1.3.0","commit":"c","architectures":{}}',
+    ]) {
       await writeFile(join(dir, 'manifest.json'), damaged)
       await writeFile(join(dir, 'manifest.json.sig'), 'signature')
       await expect(loadAgentPackage(dir), damaged).rejects.toThrow('agent package')

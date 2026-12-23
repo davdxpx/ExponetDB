@@ -64,6 +64,7 @@ export const KIND_TITLES: Readonly<Record<string, KindTitle>> = {
   'node.revoke': node('plans.title.node.revoke', 'plans.title.node.revoke.byId'),
   'node.decommission': node('plans.title.node.decommission', 'plans.title.node.decommission.byId'),
   'node.inspect': node('plans.title.node.inspect', 'plans.title.node.inspect.byId'),
+  'node.agent.update': node('plans.title.node.agent.update', 'plans.title.node.agent.update.byId'),
   'node.config.update': node(
     'plans.title.node.config.update',
     'plans.title.node.config.update.byId',
