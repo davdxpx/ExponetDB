@@ -206,6 +206,83 @@ without ExponetDB (§3.2) is the recovery path.
    more, after the incident review. Never discard a copy that a server runs
    from: the command removes its directory.
 
+#### 3.1.1 Bring lost rows back from the copy
+
+**[DECIDED]** (2026-12-23) For a table that was emptied or lost rows, while the
+database kept running. The Web App, the CLI and `restore_plan` name the same steps.
+ExponetDB has no operation for them; bringing back one database alone is planned
+([ADR-0046](../01-architecture/adr/0046-one-database-into-a-new-one.md)).
+Tried on PostgreSQL 16 and 18. The example is a table `public.orders` with the
+key `id` (an identity column) and the columns `customer` and `total`.
+
+1. Restore to a time just before the damage; the latest point holds the damage
+   too. Leave the running database as it is: what was written since the restored
+   time exists only there. Find out which tables lost rows; `TRUNCATE … CASCADE`
+   also empties the tables that refer to the named one.
+2. Start the copy with the commands of §3.1 step 6 (a copy of the offline script
+   runs already; use the command it printed) and take the rows out. Name
+   the columns the copy has; leave out generated ones, they are calculated again.
+   Of a partitioned table write
+   `\copy (SELECT id, customer, total FROM public.orders) TO …` instead.
+   With `INHERITS`, take the parent and each child out separately, as below, and
+   name that one table with `ONLY` in the three statements of step 3 that compare
+   (`JOIN ONLY …`, `USING ONLY …`, `LEFT JOIN ONLY …`):
+
+   ```sh
+   "$PGBIN/psql" -X -d <database> -c "\copy public.orders (id, customer, total) TO 'orders.copy'"
+   ```
+
+3. Open a **new shell** in the directory of `orders.copy`: the one of step 2 still
+   points to the copy (`PGHOST`, `PGPORT`, `PGOPTIONS`). Connect to the running
+   database with `psql`, as a role that may write the table and change its
+   sequence, and check where you are with `\conninfo`. Tables that others refer to
+   come first, each in a transaction of its own:
+
+   ```sql
+   BEGIN;
+   LOCK TABLE public.orders IN SHARE ROW EXCLUSIVE MODE;
+   CREATE TEMP TABLE back ON COMMIT DROP AS
+     SELECT id, customer, total FROM public.orders WITH NO DATA;
+   \copy back FROM 'orders.copy'
+   -- Numbers used by two different rows, or rows changed since: these are not inserted.
+   SELECT b.id, b.customer, r.customer AS customer_now, b.total, r.total AS total_now
+     FROM back b JOIN public.orders r USING (id)
+    WHERE (b.customer, b.total) IS DISTINCT FROM (r.customer, r.total);
+   -- What comes back. Rows that were deleted on purpose since then are among them.
+   DELETE FROM back b USING public.orders r WHERE r.id = b.id;
+   SELECT count(*) FROM back;
+   SELECT * FROM back ORDER BY id LIMIT 100; -- the first 100: look further when there are more
+   INSERT INTO public.orders (id, customer, total) OVERRIDING SYSTEM VALUE
+     SELECT id, customer, total FROM back;
+   -- What a trigger changed or left out.
+   SELECT b.* FROM back b LEFT JOIN public.orders r USING (id)
+    WHERE r.id IS NULL OR (b.customer, b.total) IS DISTINCT FROM (r.customer, r.total);
+   -- The next number lies behind every used one.
+   SELECT setval(pg_get_serial_sequence('public.orders', 'id'),
+                 greatest((SELECT max(id) FROM public.orders),
+                          nextval(pg_get_serial_sequence('public.orders', 'id'))));
+   ```
+
+   Look at the three lists, then type `COMMIT;`, or `ROLLBACK;` to leave everything as it
+   was (only the sequence stays moved, which does no harm). Delete rows from
+   `back` before the `INSERT` when they must not come back, for example data a
+   person asked to have erased.
+   - A column of type `json` has no comparison: write `b.data::text` and `r.data::text`.
+   - The table cannot be written until the transaction ends.
+   - Triggers of the table run for the added rows. When the third list shows
+     something, roll back; the owner of the table decides whether the
+     triggers are switched off for this transaction.
+   - An error (a second unique key, a parent row that is gone, a new
+     column that must not be empty) stops everything and changes nothing.
+   - A key of several columns goes complete into every `USING`, every comparison
+     and the `ON` or `WHERE` that replaces `id`. Without a sequence, leave the `setval` out.
+4. When counting began again (`RESTART IDENTITY`), new rows have numbers of lost
+   ones: the first list. A person decides about each: a new number for the old row
+   (then also in every table that refers to it), or the old row stays away.
+5. Rows that were changed and not deleted are in the first list too. These steps
+   do not change them back: correct them one by one.
+6. Count, let the application check, then discard the copy (step 8 above).
+
 ### 3.2 Without ExponetDB (C-35)
 
 The generated offline runbook restores without the Control Plane:

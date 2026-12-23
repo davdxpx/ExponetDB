@@ -897,7 +897,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'backups_list',
-    toolVersion: 8,
+    toolVersion: 9,
     title: 'List backups',
     description:
       'Backups of a cluster as its engine lists them, with file check, restore test, WAL coverage, measured RPO and RTO, the last drill and why it is not protected; no location, key or credential.' +
@@ -919,10 +919,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'restore_plan',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Plan a restore',
     description:
-      'Plans a recovery of a target into a new, stopped copy and says what it leaves out. Runs nothing: the stored plan is always denied, only a person can plan it again and apply it. Without backupId or pointInTime: the latest.',
+      'Plans a recovery of a target into a new, stopped copy and says what it leaves out. Runs nothing: the stored plan is always denied, only a person can plan it again and apply it. Managed targets only. repositoryId: backups_list; nodeId: nodes_list, the node of its cluster. Without backupId or pointInTime: the latest.',
     action: 'restore.plan',
     restOperationId: 'planRestore',
     annotations: RECORDS,
