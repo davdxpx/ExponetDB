@@ -42,6 +42,12 @@ export type EvidenceFact =
 export type LineageFact = 'match' | 'mismatch' | 'unknown' | 'not_required'
 
 /** `content.facts` of a `migration.apply` plan. */
+type OpenDrift = {
+  readonly here: number
+  readonly objects: readonly string[]
+  readonly evidence: number
+}
+
 export interface MigrationFacts {
   readonly compatibility: string
   readonly lockSeverity: string
@@ -63,6 +69,8 @@ export interface MigrationFacts {
   readonly lineageDifference?: {
     readonly missingHere: readonly string[]
     readonly onlyHere: readonly string[]
+    /** Open drift findings of both targets, and the first objects of this one; absent before. */
+    readonly openDrift?: OpenDrift
   }
   readonly dependenciesVerified: boolean
   /** The failed dependencies the plan is a forward fix for (owner decision 2026-11-17); absent: none. */
@@ -209,15 +217,64 @@ export function migrationFacts(content: JsonValue | undefined): MigrationFacts |
   }
 }
 
+function openDriftOf(v: JsonValue | undefined): OpenDrift | null {
+  if (!isJsonObject(v)) return null
+  const { here, evidence, objects } = v
+  if (typeof here !== 'number' || typeof evidence !== 'number') return null
+  if (!isJsonArray(objects) || !objects.every((x) => typeof x === 'string')) return null
+  return { here, evidence, objects: objects as string[] }
+}
+
 function lineageDifferenceOf(
   v: JsonValue | undefined,
-): { readonly missingHere: readonly string[]; readonly onlyHere: readonly string[] } | null {
+): NonNullable<MigrationFacts['lineageDifference']> | null {
   if (!isJsonObject(v)) return null
   const missing = v['missingHere']
   const only = v['onlyHere']
   if (!isJsonArray(missing) || !missing.every((x) => typeof x === 'string')) return null
   if (!isJsonArray(only) || !only.every((x) => typeof x === 'string')) return null
-  return { missingHere: missing as string[], onlyHere: only as string[] }
+  const openDrift = openDriftOf(v['openDrift'])
+  return {
+    missingHere: missing as string[],
+    onlyHere: only as string[],
+    ...(openDrift === null ? {} : { openDrift }),
+  }
+}
+
+/** The names that fit into `room` characters, and how many more there are. */
+function listed(names: readonly string[], total: number, room: number): string {
+  let text = ''
+  let shown = 0
+  for (const name of names) {
+    if (text.length + name.length + 2 > room) break
+    text += shown === 0 ? name : `, ${name}`
+    shown += 1
+  }
+  return total > shown ? `${text} and ${total - shown} more` : text
+}
+
+/** The facts hold at most this many ids of each ledger: a full list can have been longer. */
+const LEDGER_NAMES = 32
+
+function listedIds(ids: readonly string[], room: number): string {
+  const text = listed(ids, ids.length, room)
+  if (ids.length < LEDGER_NAMES) return text
+  return / and \d+ more$/.test(text)
+    ? text.replace(/ and (\d+ more)$/, ' and at least $1')
+    : `${text}, possibly more`
+}
+
+/** What the last drift checks know about it, as sentences; empty when they know nothing. */
+function driftText(d: OpenDrift | undefined, room: number): string {
+  if (d === undefined) return ''
+  const findings = (n: number) => `${n} open drift finding${n === 1 ? '' : 's'}`
+  const named = d.objects.length === 0 ? '' : `: ${listed(d.objects, d.here, room)}`
+  return [
+    ...(d.here > 0 ? [` At its last drift check production had ${findings(d.here)}${named}.`] : []),
+    ...(d.evidence > 0
+      ? [` The evidence target had ${findings(d.evidence)} at its last check.`]
+      : []),
+  ].join('')
 }
 
 /** The lineage mismatch in words (maturation F-12): what production lacks or has extra. */
@@ -233,22 +290,31 @@ function lineageMessage(d: MigrationFacts['lineageDifference']): {
         'Compare the two ledgers (migration status of both targets) and run a drift check on production.',
     }
   }
+  // A message has 1,024 characters; the lists share what the sentences leave.
+  const lists = [d.missingHere, d.onlyHere, d.openDrift?.objects ?? []]
+  const room = Math.floor(640 / Math.max(1, lists.filter((l) => l.length > 0).length))
   const parts: string[] = []
   if (d.missingHere.length > 0) {
-    parts.push(`applied on the evidence target but not on production: ${d.missingHere.join(', ')}`)
+    parts.push(
+      `applied on the evidence target but not on production: ${listedIds(d.missingHere, room)}`,
+    )
   }
   if (d.onlyHere.length > 0) {
-    parts.push(`applied on production only: ${d.onlyHere.join(', ')}`)
+    parts.push(`applied on production only: ${listedIds(d.onlyHere, room)}`)
   }
+  const drift = driftText(d.openDrift, room)
   if (parts.length === 0) {
     return {
-      message: `${base}: both ledgers list the same migrations, so objects changed outside migrations (drift).`,
-      remediation:
-        'Run a drift check on both targets; reconcile the change into a migration, or approve the plan knowingly.',
+      message: `${base}: up to there both had applied the same migrations, so something changed outside of migrations (drift).${drift}`,
+      remediation: `${
+        drift === ''
+          ? 'Run a drift check on both targets: open findings name the objects (accepted drift is not listed).'
+          : 'Look at the drift findings; a drift check brings them up to date.'
+      } Reconcile the change into a migration, or approve the plan knowingly.`,
     }
   }
   return {
-    message: `${base}; ${parts.join('; ')}.`,
+    message: `${base}; ${parts.join('; ')}.${drift}`,
     remediation:
       'Promote the missing migrations to production first (or include them in this plan), or discard the ones that will never reach production; otherwise an approver accepts the difference.',
   }
@@ -751,6 +817,25 @@ export const migrationRollbackProduction: Rule = {
   },
 }
 
+export const migrationGiveUpProduction: Rule = {
+  id: 'migration.give-up-production',
+  version: 1,
+  description:
+    'Giving up a non-transactional migration that stopped part-way on production leaves what finished and drops the invalid index: a human approval and a fresh re-authentication.',
+  appliesTo: ['migration.give_up'],
+  severity: 'require',
+  overridableByBreakGlass: false,
+  facts: [],
+  defaults: { approvals: 1, reauthWithinSeconds: 300 },
+  requirements: (params) => approvals(params, 'reauth'),
+  evaluate({ request }) {
+    return prodOnly(request.subject.tier, () => ({
+      result: 'fail',
+      message: 'On production a migration is given up only after a human approval.',
+    }))
+  },
+}
+
 export const migrationBaselineProduction: Rule = {
   id: 'migration.baseline-production',
   version: 1,
@@ -1041,6 +1126,7 @@ export const MIGRATION_RULES: readonly Rule[] = [
   migrationVerifySupersedesProduction,
   migrationRollbackProduction,
   migrationBaselineProduction,
+  migrationGiveUpProduction,
   migrationLedgerReconcileProduction,
   migrationImportExecutionRole,
   migrationExecutionRoleException,

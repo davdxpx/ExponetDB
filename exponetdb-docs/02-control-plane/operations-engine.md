@@ -90,6 +90,7 @@ Initial kinds (owning wave in brackets):
 | `ledger.initialize` (part of `target.register`) | standard / high | 4 |
 | `ledger.reconcile` (adopt the target's ledger as the truth after a restore or a hand change; built by the test campaign fixes, TC-007) | high | 6 |
 | `migration.resume` (continue or clean up an incomplete non-transactional bundle) | high | 6 |
+| `migration.give_up` (end an incomplete non-transactional bundle without completing it: what finished stays, only an INVALID index it left is dropped) | high | 6 |
 | `migration.rebaseline` (legacy import correction) | high | 6 |
 | `drift.accept` (adopt the target's current schema as its baseline; resolves the covered drift findings `accepted`; no DDL) | standard / high | 8 |
 | `operation.force_release` (release a lock domain held by a lost worker) | high | 6 |
@@ -380,11 +381,12 @@ re-runs only its verification. Kinds: `migration.apply` and
 `migration.baseline` and `migration.verify`, whose retry re-runs the whole
 read-only run ([`verification.md`](../04-migrations/verification.md#retrying-verification)),
 and since 2026-12-22 `backup.run`: the finished run is observed and looked up
-in the engine's list again, no second backup starts.
+in the engine's list again, no second backup starts. Since 2026-12-23 also
+`migration.give_up`, whose verification only reads the target.
 **[DECIDED]** (test campaign TC-005, MIG-01; [OD-58](../00-product/open-decisions.md#od-58-how-an-operation-in-needs_attention-is-closed))
 An operation in `needs_attention` is closed by the recovery plan that names
-it. `migration.resume` names the operation that ran last for the bundle (its
-binding already holds it); `migration.verify` names the operation in
+it. `migration.resume` and `migration.give_up` name the operation that ran last
+for the bundle (their binding already holds it); `migration.verify` names the operation in
 `needs_attention` that holds the target's schema domain and concerns the
 migration, in the plan's content (`supersedes`), so the person who accepts
 the plan sees which operation it closes. When the recovery starts, in the
@@ -468,7 +470,7 @@ it already runs finishes.
 wait of migrations shortened on 2026-12-22) An
 operation in `needs_attention` whose apply outcome is `unknown` is claimed
 again five minutes after it last changed, a `migration.apply`,
-`migration.resume` or `migration.baseline` after 30 seconds (one read of the
+`migration.resume`, `migration.give_up` or `migration.baseline` after 30 seconds (one read of the
 target's ledger settles them, after a wait of at most two minutes for the
 schema lock of an old session; a look that asks a node can hold the worker
 longer when the node does not answer). Its kind's read-only
@@ -1294,9 +1296,9 @@ call the application use cases that REST calls.
   waiting alone does not end the queue (`resolution` is `ask_human`). Behind
   `actor: operator` a worker finds the outcome out by itself, and since
   2026-12-22 `resolution` is `wait`. That includes a `migration.apply`,
-  `migration.resume` or `migration.baseline` in `needs_attention` with an
+  `migration.resume`, `migration.give_up` or `migration.baseline` in `needs_attention` with an
   unknown outcome (§4.2), except one that stopped half-way outside a
-  transaction, which needs a person (`migration.resume`). The blocking
+  transaction, which needs a person (`migration.resume` or `migration.give_up`). The blocking
   operation holds the same domain (the same target), whose id `waitingFor`
   already names; its state adds no subject the caller cannot see.
 - `resolution` (the `Resolution` of [`error-model.md` §3.1](./error-model.md)):

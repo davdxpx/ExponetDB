@@ -216,6 +216,31 @@ describe('recovery from the migration history', () => {
     expect(w.callsTo('POST', /resume-plans$/)[0]?.body).toEqual({ cleanup: true })
   })
 
+  it('plans giving a stopped migration up, saying first what stays and what goes', async () => {
+    const user = userEvent.setup()
+    const w = world({ incompleteNontransactional: [ulid(7)] })
+    const { router } = mountOps(page(), w)
+    await user.click(await screen.findByRole('button', { name: `Give up ${ulid(7)}` }))
+    const dialog = await screen.findByRole('dialog', { name: 'Plan giving the migration up' })
+    expect(within(dialog).getByText(/It stays not applied/)).toBeVisible()
+    expect(within(dialog).getByText(/nothing is undone/)).toBeVisible()
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLANNED}`))
+    expect(w.callsTo('POST', /resume-plans$/)[0]?.body).toEqual({ giveUp: true })
+  })
+
+  it('leaves the invalid index where it is when the person asks for that', async () => {
+    const user = userEvent.setup()
+    const w = world({ incompleteNontransactional: [ulid(7)] })
+    const { router } = mountOps(page(), w)
+    await user.click(await screen.findByRole('button', { name: `Give up ${ulid(7)}` }))
+    const dialog = await screen.findByRole('dialog', { name: 'Plan giving the migration up' })
+    await user.click(within(dialog).getByRole('checkbox', { name: /Leave that index/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLANNED}`))
+    expect(w.callsTo('POST', /resume-plans$/)[0]?.body).toEqual({ giveUp: true, cleanup: false })
+  })
+
   it('plans a ledger reconciliation with a note when the mirror differs', async () => {
     const user = userEvent.setup()
     const w = world({ mirror: { inSync: false, checkedAt: new Date().toISOString() } })

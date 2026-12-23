@@ -584,7 +584,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_status',
-    toolVersion: 4,
+    toolVersion: 6,
     title: 'Migration status',
     description:
       'Applied and pending migrations of a target with their verification status, read live from the target ledger; applied and verified are separate.' +
@@ -897,7 +897,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'backups_list',
-    toolVersion: 8,
+    toolVersion: 9,
     title: 'List backups',
     description:
       'Backups of a cluster as its engine lists them, with file check, restore test, WAL coverage, measured RPO and RTO, the last drill and why it is not protected; no location, key or credential.' +
@@ -919,10 +919,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'restore_plan',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Plan a restore',
     description:
-      'Plans a recovery of a target into a new, stopped copy and says what it leaves out. Runs nothing: the stored plan is always denied, only a person can plan it again and apply it. Without backupId or pointInTime: the latest.',
+      'Plans a recovery of a target into a new, stopped copy and says what it leaves out. Runs nothing: the stored plan is always denied, only a person can plan it again and apply it. Managed targets only. repositoryId: backups_list; nodeId: nodes_list, the node of its cluster. Without backupId or pointInTime: the latest.',
     action: 'restore.plan',
     restOperationId: 'planRestore',
     annotations: RECORDS,
@@ -1178,10 +1178,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_resume_plan',
-    toolVersion: 6,
+    toolVersion: 7,
     title: 'Plan resuming a migration',
     description:
-      'Plans continuing a non-transactional migration that stopped part-way, optionally cleaning an invalid concurrent index. Creates a plan; changes no database; apply with plan_apply.',
+      'Plans continuing a non-transactional migration that stopped part-way, or giving it up. Creates a plan; changes no database; apply with plan_apply.',
     action: 'migration.resume.plan',
     restOperationId: 'planMigrationResume',
     annotations: RECORDS,
@@ -1190,7 +1190,11 @@ export const MCP_TOOLS = [
       migrationId,
       cleanup: z.boolean().optional().meta({
         description:
-          'true: first remove the INVALID index a failed concurrent build left, then build it again.',
+          'true: first remove the INVALID index a failed concurrent build left, then build it again. false with giveUp: keep it.',
+      }),
+      giveUp: z.boolean().optional().meta({
+        description:
+          'true: end the migration instead; it stays not applied, what finished stays, the INVALID index goes.',
       }),
       idempotencyKey,
     }),

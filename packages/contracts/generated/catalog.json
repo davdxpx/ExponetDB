@@ -1951,7 +1951,7 @@
       },
       "subject": "target",
       "tierSemantics": "none",
-      "title": "Plan resuming a non-transactional bundle",
+      "title": "Plan resuming or giving up a non-transactional bundle",
       "verification": "none",
       "wave": "6"
     },
@@ -2802,6 +2802,41 @@
       "subject": "target",
       "tierSemantics": "subject",
       "title": "Resume a non-transactional bundle",
+      "verification": "required",
+      "wave": "6"
+    },
+    {
+      "basis": "operations-engine.md §2, failure-and-recovery.md §2: closes the stopped run and drops at most the invalid index it left; the same permission and scope as migration.resume",
+      "class": {
+        "class": "high",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "consequential",
+      "exclusivity": [
+        "target.schema"
+      ],
+      "humanOnly": false,
+      "id": "migration.give_up",
+      "mechanism": "stored_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "migrations.apply"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "tiered",
+        "permission": "migrations.apply"
+      },
+      "subject": "target",
+      "tierSemantics": "subject",
+      "title": "Give up a non-transactional bundle that stopped part-way",
       "verification": "required",
       "wave": "6"
     },
@@ -11402,7 +11437,7 @@
       },
       "group": "migrations",
       "message": "A non-transactional migration on this target stopped part-way; no other schema change is planned until it is resolved.",
-      "remediation": "Look at its operation (operation_list for the target, then operation_get). Still running: wait for its end. Ended: it says why it stopped; correct that cause first, then resume the migration in details.migrationId (migration_resume_plan; CLI: migration resume), with cleanup when a failed index build left an INVALID index. If no resume can be planned, report it to your human.",
+      "remediation": "Look at its operation (operation_list for the target, then operation_get). Still running: wait for its end. Ended: it says why it stopped; correct that cause first, then resume the migration in details.migrationId (migration_resume_plan; CLI: migration resume), with cleanup when a failed index build left an INVALID index. If it shall not be completed, or no resume can be planned, plan giving it up (giveUp; CLI: --give-up): what finished stays, and the target takes migrations again.",
       "retryable": false,
       "status": 409,
       "title": "Migration incomplete",
@@ -11529,7 +11564,7 @@
       },
       "group": "migrations",
       "message": "The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.",
-      "remediation": "applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or clean it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.",
+      "remediation": "applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or give it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.",
       "retryable": false,
       "status": 409,
       "title": "Bundle cannot be discarded",
@@ -12550,7 +12585,24 @@
     },
     {
       "code": "TARGET_OBSERVED_ONLY",
-      "details": null,
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/TARGET_OBSERVED_ONLY",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "recovery"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "group": "targets_clusters_nodes",
       "message": "This target is observed only: ExponetDB reads its catalogs and statistics as the observer and never writes to it or reads its rows.",
       "remediation": "Observed targets (ADR-0039) allow health, schema, drift, statistics and session reads. To change the database, register it as a managed target once it may be written to.",
@@ -12799,6 +12851,32 @@
               "cluster_not_external",
               "node_not_served"
             ]
+          },
+          "window": {
+            "anyOf": [
+              {
+                "properties": {
+                  "from": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "to": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -12807,7 +12885,7 @@
         "type": "object"
       },
       "group": "targets_clusters_nodes",
-      "message": "The registry does not allow this change in its current state: the name, path or address is taken, or an object is in the wrong state.",
+      "message": "This is not possible in the current state; the reason in the details says why (for example a name, path or address that is taken, or an object in the wrong state).",
       "retryable": false,
       "status": 409,
       "title": "Registry conflict",
@@ -13295,7 +13373,7 @@
       },
       "group": "backup_and_restore",
       "message": "This installation has not activated the action for this tier: backup runs and restores stay off until the evidence they need exists.",
-      "remediation": "An operator activates it with EXPONETDB_BACKUP_EXECUTION or EXPONETDB_RESTORE_EXECUTION after the pre-Wave-11 drills passed; until then plan it only.",
+      "remediation": "An operator activates it with EXPONETDB_BACKUP_EXECUTION or EXPONETDB_RESTORE_EXECUTION after the pre-Wave-11 drills passed; until then plan it only. A recovery that cannot wait runs from the offline script of the repository (exponetdb restore runbook), with RESTORE_TYPE=time and RESTORE_TARGET just before the damage.",
       "retryable": false,
       "status": 409,
       "title": "Not activated on this installation",
