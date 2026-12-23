@@ -78,6 +78,9 @@ describe('the activity page', () => {
     expect(fold.open).toBe(false)
     expect(fold.querySelector('summary')).toHaveTextContent('How this list is made')
     expect(fold).toHaveTextContent('A change stands at the time it was asked for.')
+    // Health that begins inside the 14 days is missing before it: said in sight.
+    const since = within(notes).getByText(/The first sample kept is from/)
+    expect(fold).not.toContainElement(since)
     cleanup()
     const w = world()
     w.on('GET', OPERATIONS, { items: [], nextCursor: null })
