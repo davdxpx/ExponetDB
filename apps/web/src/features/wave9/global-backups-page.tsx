@@ -40,6 +40,7 @@ import {
   PROTECTION_STATES,
   type ProtectionState,
   reasonKey,
+  splitReasons,
 } from './model.ts'
 import { flatPages, Missing, ProtectionBadge, SelectField } from './parts.tsx'
 import { LastChecked } from './protection.tsx'
@@ -161,6 +162,7 @@ function OverviewTable({ clusters }: { readonly clusters: readonly OverviewItem[
           {clusters.map((item) => {
             const href = clusterPath(item.clusterId)
             const { protection } = item
+            const reasons = splitReasons(protection.reasons)
             return (
               <TableRow key={item.clusterId} data-cluster={item.clusterId}>
                 <TableCell className="align-top text-sm">
@@ -184,10 +186,13 @@ function OverviewTable({ clusters }: { readonly clusters: readonly OverviewItem[
                   <ProtectionBadge state={protection.state} />
                   {protection.reasons.length === 0 ? null : (
                     <ul className="m-0 mt-1 flex min-w-40 flex-col gap-0.5 pl-0 text-foreground-light">
-                      {protection.reasons.map((code) => {
+                      {[...reasons.wrong, ...reasons.unproven].map((code) => {
                         const key = reasonKey(code)
                         return (
                           <li key={code} className="list-none" data-reason-code={code}>
+                            {reasons.unproven.includes(code) ? (
+                              <>{t('wave9.protection.unproven.item')} </>
+                            ) : null}
                             {key === undefined ? <UntrustedName name={code} mono /> : t(key)}
                           </li>
                         )

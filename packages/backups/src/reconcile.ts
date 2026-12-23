@@ -1,6 +1,7 @@
 import type { CatalogReadReason } from '@exponetdb/contracts'
 import type { Queryable, Tx } from '@exponetdb/control-store'
 import { type JsonObject, newId } from '@exponetdb/kernel'
+import { newestChecks } from './records.ts'
 import { databaseIdOf } from './timelines.ts'
 
 /**
@@ -113,9 +114,9 @@ function compareVersions(a: string, b: string): number {
 
 /**
  * The engine advisory of an observed repository. Upgrading the binary does
- * not replace a weak subkey of a stanza created before 2.59.3, and ExponetDB
- * records no subkey check yet: an encrypted pgBackRest stanza therefore
- * stays `subkey_check_missing` until the owner's check is recorded.
+ * not replace a weak subkey of a stanza created before 2.59.3: an encrypted
+ * pgBackRest stanza stays `subkey_check_missing` until a person's check of it is
+ * recorded (`backup.repository.record_check`).
  */
 export function engineAdvisory(
   engine: string,
@@ -200,11 +201,19 @@ export async function reconcileCatalog(tx: Tx, input: ReconcileInput): Promise<R
         outcome.missing,
       ],
     )
-    const advisory = engineAdvisory(
+    const observedAdvisory = engineAdvisory(
       input.engine,
       result.engineVersion,
       result.stanza?.cipher ?? null,
     )
+    const subkeys = (await newestChecks(tx, [repositoryId])).find(
+      (c) => c.subject === 'encryption_subkeys',
+    )
+    // An upgrade or a downgrade says nothing about the sub-keys: only that advisory ends with the check.
+    const advisory =
+      observedAdvisory === 'subkey_check_missing' && subkeys?.outcome === 'passed'
+        ? 'none'
+        : observedAdvisory
     await tx.query(
       'backups.repositories.observed',
       `UPDATE backups.repositories
@@ -238,7 +247,9 @@ export async function reconcileCatalog(tx: Tx, input: ReconcileInput): Promise<R
         advisory === 'below_floor'
           ? `The repository's engine is older than pgBackRest ${PGBACKREST_FLOOR}, which fixes weak encryption subkeys.`
           : advisory === 'subkey_check_missing'
-            ? 'The encrypted stanza may predate pgBackRest 2.59.3; its subkey check is not recorded (an upgrade does not replace a weak subkey).'
+            ? subkeys?.outcome === 'failed'
+              ? 'A recorded check found a weak encryption subkey, or could not be made: make a new stanza in a new repository and a full backup into it.'
+              : 'The encrypted stanza may predate pgBackRest 2.59.3; its subkey check is not recorded (an upgrade does not replace a weak subkey).'
             : 'The engine version of the repository was not observed.',
         { repositoryId, advisory, engineVersion: result.engineVersion },
         nowMs,

@@ -285,6 +285,58 @@ describe('catalog reconciliation', () => {
     expect(page.items.every((b) => b.view.divergence === 'none')).toBe(true)
   })
 
+  it('ends the sub-key advisory with a recorded check that passed, and with nothing else', async () => {
+    const w = await world()
+    const record = async (outcome: string, checkedAt: string) => {
+      const o = await systemOperation('backup.repository.record_check')
+      await db.asRole('exdb_worker', (c) =>
+        c.query(
+          `INSERT INTO backups.repository_checks
+             (operation_id, repository_id, subject, outcome, observed, checked_at, recorded_by)
+           VALUES ($1, $2, 'encryption_subkeys', $3, 'ran the check', $4, $5)`,
+          [o, w.repositoryId, outcome, checkedAt, newId('idn', Date.now())],
+        ),
+      )
+      return o
+    }
+    const advisory = async (over: Partial<ListResult> = {}) => {
+      await reconcile(w, listing(w, over))
+      return (await getRepository(serve, w.repositoryId))?.engineAdvisory
+    }
+    await record('failed', '2026-11-01T10:00:00Z')
+    expect(await advisory()).toBe('subkey_check_missing')
+    const passed = await record('passed', '2026-11-02T10:00:00Z')
+    expect(await advisory()).toBe('none')
+    expect((await findings(w.clusterId)).filter((f) => f.state === 'open')).toEqual([])
+    // An engine that writes weak sub-keys again is still named.
+    expect(await advisory({ engineVersion: '2.58.0' })).toBe('below_floor')
+    // The record stays as it was made.
+    for (const sql of [
+      `UPDATE backups.repository_checks SET outcome = 'failed' WHERE operation_id = $1`,
+      'DELETE FROM backups.repository_checks WHERE operation_id = $1',
+    ])
+      await expect(db.asSuperuser((c) => c.query(sql, [passed]))).rejects.toBeDefined()
+    // Only its own operation records a check, and never one that lies ahead.
+    const insert = (o: string, at: string) =>
+      db.asRole('exdb_worker', (c) =>
+        c.query(
+          `INSERT INTO backups.repository_checks
+             (operation_id, repository_id, subject, outcome, observed, checked_at, recorded_by)
+           VALUES ($1, $2, 'deletion_lock', 'passed', 'x', $3, $4)`,
+          [o, w.repositoryId, at, newId('idn', Date.now())],
+        ),
+      )
+    await expect(
+      insert(await systemOperation('backup.repository.adopt'), '2026-11-02T10:00:00Z'),
+    ).rejects.toMatchObject({ code: 'EXB01' })
+    await expect(
+      insert(
+        await systemOperation('backup.repository.record_check'),
+        new Date(Date.now() + 3_600_000).toISOString(),
+      ),
+    ).rejects.toMatchObject({ code: 'EXB01' })
+  })
+
   it('an engine below the floor is an advisory', async () => {
     const w = await world()
     await reconcile(w, listing(w, { engineVersion: '2.58.0' }))

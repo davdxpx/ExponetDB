@@ -32,6 +32,7 @@ import { Secret } from 'otpauth'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { codeVersion, composeAccess, POLICY_RULES, workerKinds } from '../src/composition/access.ts'
 import { type ObservationTasks, workerObservation } from '../src/composition/registry.ts'
+import { WORKER_TASKS } from '../src/composition/worker-tasks.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
 import { type Listener, listen } from '../src/roles/lifecycle.ts'
@@ -418,7 +419,9 @@ describe('registry over REST', () => {
       )
       expect(r.status).toBe(202)
     }
-    await observation.verifyCredentials()
+    // The worker's own task: each new first password gets its login without waiting for the round.
+    const task = WORKER_TASKS.find((t) => t.name === 'registry.credentials.verify_new')
+    expect(await task?.run({ observation } as never)).toBeUndefined()
     const credentials = await owner.browser.call(
       'GET',
       `/api/v1/clusters/${ids.cluster}/credentials`,

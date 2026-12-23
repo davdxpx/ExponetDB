@@ -564,7 +564,7 @@ function change(world: World, p: string): Response {
     return json(201, planView('postgres.roles.verifier.set'))
   }
   if (/^\/api\/v1\/nodes\/[^/]+\/plans$/.test(p)) return json(201, planView('postgres.roles.apply'))
-  if (/^\/api\/v1\/nodes\/[^/]+\/(revoke|decommission|config-updates)$/.test(p)) {
+  if (/^\/api\/v1\/nodes\/[^/]+\/(revoke|decommission|agent-updates|config-updates)$/.test(p)) {
     return json(201, planView('node.revoke'))
   }
   if (/^\/api\/v1\/nodes\/[^/]+\/inspections$/.test(p)) {

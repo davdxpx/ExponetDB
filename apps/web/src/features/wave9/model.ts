@@ -39,6 +39,17 @@ export type OverviewItem = BackupOverview['clusters'][number]
 export type RestorePreview = ResponseOf<'previewRestore'>
 export type Runbook = ResponseOf<'getRestoreRunbook'>
 
+// ----- the check of a backup -----
+
+export type BackupCheck = NonNullable<BackupEntry['latestCheck']>
+
+/** Whether a check of this backup waits, runs or needs a person: another one is not offered then. */
+export function isCheckOpen(check: BackupCheck | undefined): check is BackupCheck {
+  return (
+    check?.state === 'waiting' || check?.state === 'running' || check?.state === 'needs_attention'
+  )
+}
+
 // ----- statements -----
 
 export const WINDOWS = ['1h', '24h', '7d'] as const
@@ -210,8 +221,30 @@ const REASON_KEYS: Readonly<Record<string, MessageKey>> = {
   drill_failed: 'wave9.reason.drillFailed',
   lock_not_proven: 'wave9.reason.lockNotProven',
   offline_key_unconfirmed: 'wave9.reason.offlineKeyUnconfirmed',
+  lock_ineffective: 'wave9.reason.lockIneffective',
+  subkey_check_missing: 'wave9.reason.subkeyCheckMissing',
+  subkeys_weak: 'wave9.reason.subkeysWeak',
+  wal_continuity_unproven: 'wave9.reason.walContinuityUnproven',
   engine_advisory: 'wave9.reason.engineAdvisory',
   not_off_host: 'wave9.reason.notOffHost',
+}
+
+/** Reasons that name a proof nobody recorded yet: a note, because nothing is known to be wrong. */
+const UNPROVEN_REASONS: ReadonlySet<string> = new Set([
+  'wal_continuity_unproven',
+  'lock_not_proven',
+  'subkey_check_missing',
+])
+
+/** The reasons in two groups: what is wrong or not known, and which proof is still missing. */
+export function splitReasons(reasons: readonly string[]): {
+  readonly wrong: readonly string[]
+  readonly unproven: readonly string[]
+} {
+  return {
+    wrong: reasons.filter((code) => !UNPROVEN_REASONS.has(code)),
+    unproven: reasons.filter((code) => UNPROVEN_REASONS.has(code)),
+  }
 }
 
 /** The sentence of a protection reason, or `undefined` for a code the page does not know (shown as the code). */

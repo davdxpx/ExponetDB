@@ -10,13 +10,36 @@ import {
   RPO_BASIS_KEYS,
   reasonKey,
   rpoWithinObjective,
+  splitReasons,
   type WalCoverage,
 } from './model.ts'
 import { Fact, Facts, Missing, ProtectionBadge } from './parts.tsx'
 
+function Reasons({
+  codes,
+  label,
+}: {
+  readonly codes: readonly string[]
+  readonly label: string
+}): ReactNode {
+  if (codes.length === 0) return null
+  return (
+    <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-sm" aria-label={label}>
+      {codes.map((code) => {
+        const key = reasonKey(code)
+        return (
+          <li key={code} data-reason-code={code}>
+            {key === undefined ? <UntrustedName name={code} mono /> : t(key)}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /**
  * A cluster's protection as the server computed it from the catalog mirror
- * (C-30): the state and every reason it is not `protected`; the recovery
+ * (C-30): the state, every reason it is not `protected`, and apart from them the proofs still missing; the recovery
  * point with its basis and uncertainty against the objective (unknown when
  * it was not measured); the recovery time only from the last passed drill;
  * the point-in-time window; the last verified backup; the drill state. Only
@@ -35,6 +58,7 @@ export function ProtectionView({
   )
   const state = protectionStateOf(protection.state)
   const { rpo, rto } = protection
+  const reasons = splitReasons(protection.reasons)
   const within = rpoWithinObjective(rpo)
   return (
     <div className="flex flex-col gap-4" data-protection-view={state}>
@@ -42,20 +66,12 @@ export function ProtectionView({
         <span className="text-sm font-medium">{t('wave9.protection.state')}</span>
         <ProtectionBadge state={state} />
       </div>
-      {protection.reasons.length === 0 ? null : (
-        <ul
-          className="m-0 flex list-disc flex-col gap-1 pl-5 text-sm"
-          aria-label={t('wave9.protection.reasons')}
-        >
-          {protection.reasons.map((code) => {
-            const key = reasonKey(code)
-            return (
-              <li key={code} data-reason-code={code}>
-                {key === undefined ? <UntrustedName name={code} mono /> : t(key)}
-              </li>
-            )
-          })}
-        </ul>
+      <Reasons codes={reasons.wrong} label={t('wave9.protection.reasons')} />
+      {reasons.unproven.length === 0 ? null : (
+        <div className="flex flex-col gap-1 text-foreground-light" data-unproven="">
+          <span className="text-sm font-medium">{t('wave9.protection.unproven')}</span>
+          <Reasons codes={reasons.unproven} label={t('wave9.protection.unproven')} />
+        </div>
       )}
       <Facts>
         <Fact label={t('wave9.protection.rpo')} data-fact="rpo">

@@ -136,6 +136,15 @@ async function untilDone(done: string): Promise<void> {
   }
 }
 
+let browserFree: Promise<unknown> = Promise.resolve()
+
+/** The credential form is the one browser step of commands that run at once: one has the page. */
+function inBrowser(steps: () => Promise<void>): Promise<void> {
+  const turn = browserFree.then(steps)
+  browserFree = turn.catch(() => undefined)
+  return turn
+}
+
 /**
  * Runs the installed CLI as a process. While it runs, the browser does
  * what the CLI asks a person to do: sign in, confirm a step-up with the
@@ -219,14 +228,19 @@ async function exdb(
         stderr,
       )
     if (credential?.[2] !== undefined && !handled.has(credential[2])) {
-      handled.add(credential[2])
+      const url = credential[2]
+      handled.add(url)
       const secret = passwords.get(`${credential[3]}/${credential[1]}`) ?? ''
-      await page.goto(credential[2])
-      await page.waitForSelector('#credential-password')
-      await page.fill('#credential-password', secret)
-      await page.fill('#credential-confirm', secret)
-      await page.click('#credential-submit')
-      await untilDone('p.status:has-text("Submitted")')
+      await inBrowser(async () => {
+        // Two forms differ in the fragment only: leave the page, so that this one is the new form.
+        await page.goto('about:blank')
+        await page.goto(url)
+        await page.waitForSelector('#credential-password')
+        await page.fill('#credential-password', secret)
+        await page.fill('#credential-confirm', secret)
+        await page.click('#credential-submit')
+        await untilDone('p.status:has-text("Submitted")')
+      })
     }
     await new Promise((r) => setTimeout(r, 100))
   }
@@ -495,9 +509,12 @@ describe('the quickstart with the installed CLI', () => {
         '--yes',
       ])
       expect(data(await ok(['cluster', 'show', cluster, '--json'])).memoryLimit).toBe('cgroup')
-      for (const role of ['migrator', 'reader', 'verifier']) {
-        await ok(['cluster', 'credential', 'submit', cluster, role])
-      }
+      // At once: the worker verifies new passwords every 30 s, and one round then takes all three.
+      await Promise.all(
+        ['migrator', 'reader', 'verifier'].map((role) =>
+          ok(['cluster', 'credential', 'submit', cluster, role]),
+        ),
+      )
       const creds = data(await ok(['cluster', 'credentials', cluster, '--json'])).items as {
         state: string
       }[]

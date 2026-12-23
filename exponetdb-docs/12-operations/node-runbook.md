@@ -76,7 +76,9 @@ go back as they were when it finds an error. A reload also puts changes into
 effect that were already waiting in the files.
 
 **When it breaks off,** run the same command again: it goes on where it was,
-with the clusters it had begun with. A `config.json` you edited in between stays
+with the clusters it had begun with. It refuses while the agent is being
+updated, and when the agent was updated in between to a newer version than the
+package's: use the package of that version then. A `config.json` you edited in between stays
 as it is.
 The record `/var/lib/exponetdb-node-setup/record.json` (root only) names what
 it added; nothing secret is in it. If the enrollment itself
@@ -156,7 +158,10 @@ As root on the host:
    lines above that copy binaries, units and the runbook. The lines for
    `sysusers.d`, `tmpfiles.d` and `/etc/exponetdb-node` stay. Files copied
    earlier are replaced by links and not kept: have the package of the installed
-   version at hand before you start. In the unpacked archive:
+   version at hand before you start. Also download
+   `exponetdb-node-<version>.manifest.json`, and its `.sig` if the release has
+   one, next to the archive; the checksums of step 1 cover the manifest too. In
+   the unpacked archive:
 
    ```sh
    systemctl stop exponetdb-node.service exponetdb-node-helper.socket exponetdb-node-helper.service
@@ -177,8 +182,9 @@ As root on the host:
    does not write through it) and enable the units as in §3.
    In this layout do not use `systemctl enable` or `disable` for these units
    (use `--enable` here and plain `systemctl start` in §3) and do not copy files
-   over the links: that breaks them. **[PLANNED]** ExponetDB does not order updates
-   yet; until it does, the layout changes nothing else.
+   over the links: that breaks them. Later versions then come through ExponetDB
+   (`exponetdb node update-agent <node>`,
+   [`upgrades.md` §2](./upgrades.md)); an update that could not go back is in §8.3.
 
 2. PostgreSQL, for each cluster the agent manages. The rules come first and
    the role last: it is a superuser without a password, and before the rules
@@ -513,8 +519,8 @@ cluster is **not staged**:
 2. In the Web App, the credentials page of the cluster and role (the CLI
    opens it: `exponetdb cluster credential submit <cluster> <role>`):
    "Is the cluster's node agent offline? Hand a password over by hand",
-   then enter the same password (re-authentication). The worker verifies it
-   within 30 s; a wrong one fails at once and the old version stays active,
+   then enter the same password (re-authentication). The worker verifies it,
+   usually within 10 s; a wrong one fails at once and the old version stays active,
    so repeat step 1 and 2 with care.
 3. When the node is back (§6), rotate through the node so ExponetDB again
    generates the password.
@@ -708,6 +714,39 @@ to 0.9.0 stay refusing until `exponetdb-node-helper.service` and
 stored, so it is reported as interrupted and the Control Plane looks at the
 host to find out what happened. It is never run again.
 
+### 8.3 An update that did not come back (`agent_return_failed`)
+
+**Symptom:** the operation `node.agent.update` needs attention with
+`OUTCOME_UNKNOWN`, reason `agent_return_failed`: the new version did not stay,
+and the earlier one was not healthy within two minutes after the return.
+PostgreSQL is not affected; backups and changes of this node wait. While the
+node does not answer at all, the reason is `no_answer` or `helper_unavailable`.
+`agent_update_open` means that the host names no end yet. Look at
+`systemctl status exponetdb-node-update-guard.service` first: while it runs, read
+its log and change nothing; if it does not run, start it
+(`systemctl start exponetdb-node-update-guard.service`), because only the guard
+ends an update, and an installation by hand is refused until it did.
+
+**Fix**, on the host:
+
+1. `journalctl -u exponetdb-node-update-guard -u exponetdb-node -u exponetdb-node-helper`
+   names the cause (a full disk, a wrong file mode, a unit that does not
+   start). `readlink /usr/lib/exponetdb-node/current` names the installed
+   version; after a return it is the earlier one.
+2. Correct the cause, then
+   `systemctl reset-failed exponetdb-node.service exponetdb-node-helper.socket exponetdb-node-helper.service`
+   and `systemctl start exponetdb-node-helper.socket exponetdb-node.service`.
+3. If the earlier version does not start at all, install its package by hand
+   (§2, "The layout for updates").
+
+**Verify:** `exponetdb-node status` answers and the node is active. ExponetDB
+asks it again by itself, first after 5 to 10 minutes and then at growing
+intervals of up to six hours, and closes the operation as not applied once
+agent and helper answer with one version other than the new one. If the node
+cannot come back, or you installed the new version by hand, record what you
+found: `exponetdb operation force-release <operation> --outcome <outcome>
+--reason "<what you found>"`.
+
 ## 9. Upgrading to the Wave 5 correction
 
 **[DECIDED]** (Wave 5 corrections F1 and F8, 2026-10-08;
@@ -804,10 +843,18 @@ agent is updated they are refused with `CAPABILITY_UNAVAILABLE`
 else keeps working. The same refusal comes from a current agent whose operator
 turned the capability off (`disabledCapabilities`, §2).
 
-**Update the agent**, as root on the database host:
+**Update the agent** through ExponetDB where that is offered: the node's page or
+`exponetdb node update-agent <node>` ([`upgrades.md` §2](./upgrades.md)).
+Otherwise as root on the database host:
 
-1. Install the files of the new release (§2 step 1).
-2. `systemctl restart exponetdb-node-helper.service exponetdb-node.service`.
+1. `readlink /usr/bin/exponetdb-node` prints a path below
+   `/usr/lib/exponetdb-node` on a server made by `setup` (§2.1) or by
+   `install`. There use only the commands of §2.2, "The layout for updates"
+   (they stop and start the agent), and go on with step 3: copied files would
+   replace the links and break later updates.
+2. It prints nothing on a server whose files were copied. Copy the files of the
+   new release (§2.2 step 1), then
+   `systemctl restart exponetdb-node-helper.service exponetdb-node.service`.
    Until then the old agent keeps running.
 3. The node's page and `exponetdb node list` show the version that runs.
 
@@ -832,3 +879,34 @@ working.
 
 **Verify:** `exponetdb node inspect` with `postgres.extensions.inspect@2`
 succeeds.
+
+## 12. The record of an agent update cannot be read
+
+The root helper refuses every change with "the record of the agent's last
+update cannot be read", or the update guard says so in its log
+(`journalctl -u exponetdb-node-update-guard`). The installed agent keeps
+running; nobody replaces `/var/lib/exponetdb-node-update/record.json` by itself.
+It can also be the sign of a failing disk: look at that first. Then, as root:
+
+1. Have the unpacked package of the version you want at hand, with its manifest
+   and signature (§2.2, "The layout for updates"); `exponetdb-node version`
+   prints the installed one. `systemctl list-units 'exponetdb-run-*'` must name
+   no backup or restore: `install` refuses while one runs, and the agent would
+   stay stopped meanwhile.
+2. Stop everything and keep the damaged record beside its place:
+
+   ```sh
+   systemctl stop exponetdb-node-update-guard.service exponetdb-node.service \
+     exponetdb-node-helper.socket exponetdb-node-helper.service
+   mv /var/lib/exponetdb-node-update/record.json /var/lib/exponetdb-node-update/record.json.damaged
+   ```
+3. Run `exponetdb-node-helper-<version>-linux-amd64 install` as in §2.2 ("The
+   layout for updates"), and start the socket and the agent again.
+
+**Verify:** `exponetdb node list` shows the node online with that version.
+
+An update that was open at that moment ends without its record: the host cannot
+say any more how it went, so its operation needs attention and holds the
+backups and the configuration of the server's clusters. End it with what you
+found: `exponetdb operation force-release <operation> --outcome <outcome>
+--reason "<what you found>"`.
