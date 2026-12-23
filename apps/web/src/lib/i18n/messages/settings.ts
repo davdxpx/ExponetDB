@@ -6,7 +6,9 @@
  */
 export const settingsMessages = {
   'settings.registry.missing':
-    'You can see this. Changing it needs the permission registry.manage; every change is a plan.',
+    'You can see this. Changing something needs the permission registry.manage for it; every change is a plan.',
+  'settings.products.missing':
+    'You can see this. Changing products needs the permission registry.manage for the whole installation; every change is a plan.',
   'settings.slug': 'Slug',
   'settings.slug.hint':
     'Lower-case letters, digits and hyphens, starting with a letter; at most 39.',
@@ -133,7 +135,7 @@ export const settingsMessages = {
   'settings.policies.empty.title': 'No policy rules',
   'settings.policies.empty.body': 'The read succeeded and listed no rules.',
   'settings.policies.manage.missing':
-    'You can see the rules. Changing a setting needs the permission policy.manage.',
+    'You can see the rules. Changing a setting needs the permission policy.manage for the whole installation.',
   'settings.policies.rules': 'Other rules',
   'settings.policies.state.changed': 'Changed',
   'settings.policies.state.default': 'Default',

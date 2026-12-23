@@ -19,7 +19,7 @@ export const infrastructureMessages = {
     'Does not drop, stop or change the PostgreSQL cluster, any database on it, any backup or any secret.',
   'infra.retire.notPermitted.title': 'Removal needs registry administration',
   'infra.retire.notPermitted.body':
-    'Removing this record needs the registry.manage permission. Blocking resources may exist; ExponetDB did not read them for you.',
+    'Removing this record needs the registry.manage permission for the whole installation. Blocking resources may exist; ExponetDB did not read them for you.',
   'infra.retire.retired.server': 'This server was removed from ExponetDB',
   'infra.retire.retired.cluster': 'This cluster was removed from ExponetDB',
   'infra.retire.blockers.title': 'Before it can be removed',
@@ -370,7 +370,7 @@ export const infrastructureMessages = {
   'infra.endpoint.add.submit': 'Create endpoint plan',
   'infra.endpoint.add.pending': 'This cluster is retired, so it takes no new endpoint.',
   'infra.endpoint.manage.notPermitted':
-    'Adding or retiring an endpoint needs the permission registry.manage. Every change is a plan.',
+    'Adding or retiring an endpoint needs the permission registry.manage for the whole installation. Every change is a plan.',
   'infra.endpoint.actions': 'Actions',
   'infra.endpoint.retire': 'Retire',
   'infra.endpoint.retire.label': 'Retire the endpoint {endpoint}',
@@ -396,7 +396,7 @@ export const infrastructureMessages = {
     'Confirm the cluster first: a database is registered on a confirmed cluster.',
   'infra.database.register.retired': 'This cluster is retired, so no database is registered on it.',
   'infra.database.register.notPermitted':
-    'Registering a database needs the permission registry.manage. Every change is a plan.',
+    'Registering a database needs the permission registry.manage for the whole installation. Every change is a plan.',
   'infra.bootstrap.title': 'Role bootstrap SQL',
   'infra.bootstrap.description':
     "A person runs this once on the external cluster with the provider's administrative tools. It creates ExponetDB's roles and contains no password.",

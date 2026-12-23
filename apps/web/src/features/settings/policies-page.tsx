@@ -19,7 +19,8 @@ import { usePlanAction } from '../../lib/api/plan-action.ts'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { Field, holds, NativeSelect } from '../access/fields.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
+import { Field, NativeSelect } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
 import { type StatusLine, StatusLines, useStatusLine } from '../access/status.tsx'
 import { isTargetId } from '../target-ops/ids.ts'
@@ -61,7 +62,7 @@ import { SettingsFrame } from './settings-frame.tsx'
 export function PoliciesPage(): ReactNode {
   const { client } = useApi()
   const me = useMe()
-  const canManage = holds(me, 'policy.manage')
+  const canManage = holdsForAll(me, 'policy.manage')
   const line = useStatusLine()
   const policies = useQuery(policiesQuery(client))
   const readable = toReadable(policies)

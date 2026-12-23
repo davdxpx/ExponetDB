@@ -467,6 +467,9 @@ else on this page still holds.
     its protection.
   - Two settings are needed for "all right": the size of ExponetDB's own volume
     (`EXPONETDB_CONTROL_STORE_VOLUME_BYTES`) and a second place for the audit log.
+  - Somebody who holds no permission at all, usually right after the invitation,
+    sees one sentence, whom to ask and "Check again" in place of everything
+    below it; nothing else is read.
   - While no database is connected the first steps take the place of the answer;
     areas with a problem or something worth a look are listed below them.
   - Below it, unless the counts say there is none: the changes that stopped
@@ -652,7 +655,13 @@ else on this page still holds.
   person's own clients and "Connect a client" need `access.read`; Policies
   `access.read`; Notifications `policy.manage`; Break-glass `policy.manage` or
   `breakglass.activate`, since it also lists the person's own grants). A
-  section whose first page is left out goes to its first page that is not. It
+  section whose first page is left out goes to its first page that is not.
+  `access.read`, `nodes.read` and `policy.manage` count here only when they are
+  held for the whole installation, because people, servers and policies belong
+  to it (the page Installation goes with `nodes.read`); `audit.read` and the others count at any scope. Buttons follow the
+  same line: a new product, server, cluster or person needs the permission for
+  the installation, a project or an environment for its product, the state of
+  a database for that database (`apps/web/src/lib/session/holds-at.ts`). It
   is a reading aid: a page reached by its address still shows the server's
   refusal. On the SQL page a person without `data.read` for the target gets
   Run and Explain disabled with a note naming the permission and the tier, and
@@ -674,7 +683,7 @@ else on this page still holds.
   links to add servers, register clusters or enroll nodes (which are small
   outline buttons for those who may). Without `nodes.read` the overview says
   in one quiet line that the Control Plane's health is for people who may
-  read the infrastructure, and reads nothing; without `backups.read` the
+  read the servers of the whole installation, and reads nothing; without `backups.read` the
   target overview's Backups fact says it is not shown to the person, never
   "Could not read (PERMISSION_DENIED)".
 

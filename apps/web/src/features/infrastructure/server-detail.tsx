@@ -6,9 +6,9 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { CreateButton } from '../../lib/ui/create-button.tsx'
 import { NotFoundPage } from '../../shell/not-found.tsx'
-import { holds } from '../access/fields.tsx'
 import { EnrollmentTokens, EnrollNodeButton } from './enrollment.tsx'
 import { clustersQuery, isServerId, nodesQuery, serverQuery } from './keys.ts'
 import { clusterPath, nodePath } from './model.ts'
@@ -143,7 +143,7 @@ function ServerDetail({ serverId }: { readonly serverId: string }): ReactNode {
       <InfraSection id="server-clusters" title={t('infra.server.clusters.title')}>
         {value === undefined ||
         value.state === 'retired' ||
-        !holds(me, 'registry.manage') ? null : (
+        !holdsForAll(me, 'registry.manage') ? null : (
           <div>
             <CreateButton onClick={() => setRegistering(true)}>
               {t('infra.server.clusters.register')}

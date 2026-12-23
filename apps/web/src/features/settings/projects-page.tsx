@@ -23,8 +23,9 @@ import { useApi } from '../../lib/api/context.tsx'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsAt, holdsForSomeProduct, holdsForSomeProject } from '../../lib/session/holds-at.ts'
 import { CreateButton } from '../../lib/ui/create-button.tsx'
-import { Field, holds, NativeSelect } from '../access/fields.tsx'
+import { Field, NativeSelect } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
 import { loadedPages } from '../access/paged-list.ts'
 import { LoadMore } from '../target-ops/paged.tsx'
@@ -71,7 +72,11 @@ export function ProjectsPage({
 }): ReactNode {
   const { client } = useApi()
   const me = useMe()
-  const canManage = holds(me, 'registry.manage')
+  // A new project belongs to a product; a change of one is offered to whoever manages that project.
+  const canCreate = holdsForSomeProduct(me, 'registry.manage')
+  const managesAny = holdsForSomeProject(me, 'registry.manage')
+  const manages = (project: Project): boolean =>
+    holdsAt(me, 'registry.manage', { productId: project.productId, projectId: project.id })
   const [creating, setCreating] = useState(false)
   const projects = useInfiniteQuery(projectPagesQuery(client))
   const loaded = loadedPages(projects)
@@ -81,17 +86,19 @@ export function ProjectsPage({
         ? undefined
         : [t('settings.projects.more', { count: page.items.length || SETTINGS_PAGE_LIMIT })],
   })
-  const create = canManage ? (
+  const create = canCreate ? (
     <CreateButton onClick={() => setCreating(true)}>{t('settings.projects.new')}</CreateButton>
   ) : undefined
-  const editing = canManage ? search.edit : undefined
+  const listed = loaded.data?.items.find((item) => item.id === search.edit)
+  // One that is not listed yet is opened too: the server decides.
+  const editing = managesAny && (listed === undefined || manages(listed)) ? search.edit : undefined
   return (
     <SettingsFrame
       title={t('settings.projects.title')}
       description={t('settings.projects.description')}
       actions={create}
     >
-      {canManage ? null : (
+      {managesAny ? null : (
         <p className="text-sm text-foreground-light">{t('settings.registry.missing')}</p>
       )}
       <section aria-label={t('settings.projects.list')} className="flex flex-col gap-4">
@@ -115,7 +122,7 @@ export function ProjectsPage({
                     <ProjectRow
                       key={project.id}
                       project={project}
-                      onEdit={canManage ? () => onSearch({ edit: project.id }) : undefined}
+                      onEdit={manages(project) ? () => onSearch({ edit: project.id }) : undefined}
                     />
                   ))}
                 </ul>
@@ -135,7 +142,7 @@ export function ProjectsPage({
         <ProjectEditSheet
           key={editing}
           projectId={editing}
-          listed={loaded.data?.items.find((item) => item.id === editing)}
+          listed={listed}
           onClose={() => onSearch({})}
         />
       )}
@@ -494,6 +501,7 @@ function Diff({
 /** "New project": a new project of an existing product, as a plan. */
 function ProjectCreateSheet({ onClose }: { readonly onClose: () => void }): ReactNode {
   const { client } = useApi()
+  const me = useMe()
   const createPlan = useGuardedPlan()
   const Link = useLinkComponent()
   const id = useId()
@@ -598,7 +606,9 @@ function ProjectCreateSheet({ onClose }: { readonly onClose: () => void }): Reac
               aria-describedby={`${id}-product-description`}
               options={[
                 { value: '', label: t('settings.projects.create.product.placeholder') },
-                ...page.items.map((item) => ({ value: item.slug, label: item.slug })),
+                ...page.items
+                  .filter((item) => holdsAt(me, 'registry.manage', { productId: item.id }))
+                  .map((item) => ({ value: item.slug, label: item.slug })),
               ]}
               onChange={(event) => setProduct(event.target.value)}
             />

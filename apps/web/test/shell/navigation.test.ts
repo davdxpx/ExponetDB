@@ -271,7 +271,6 @@ describe('what the navigation offers a person (UXT-3 round 2 F-9)', () => {
       'products',
       'projects',
       'environments',
-      'installation',
     ])
   })
 })

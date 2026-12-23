@@ -340,6 +340,8 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     path: '/settings/installation',
     section: 'settings',
     requires: [],
+    // Both reads of the page are of the installation as a whole.
+    shownWith: ['nodes.read'],
   },
   {
     id: 'break-glass',
