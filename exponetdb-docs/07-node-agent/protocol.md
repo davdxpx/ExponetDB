@@ -78,6 +78,15 @@ node would be bound without a heartbeat and read `offline` until the next
 session. A node whose binding takes minutes can still read `offline` right after it: the agent
 then tries again every 30 to 90 s, and a heartbeat counts for 60 s.
 
+The mounts of `/`, the state directory and the data directories get 2 s together
+to answer. One that hangs or cannot be read is left out of the list and named in
+the last errors when that begins; asking for its use holds up neither the
+heartbeat nor a job that lists the mounts (`system.health@1`, `disk.stats@1`,
+which leave it out as well). It is not asked again before the open question ends;
+after a forced unmount that can take a restart of the agent. Work on the files of
+such a mount still waits for it, and that includes the agent's own state
+directory: when it hangs, the agent stands still and the node reads `offline`.
+
 `starting`, `stopping` and `failed` are not sent. `pendingRestart`,
 `walDirectoryBytes` and `archiver` are read from a server that runs. The message
 has no "not read" for them, so they are `false` and `0` when they were not read;
