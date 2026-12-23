@@ -168,6 +168,11 @@ describe('forbidden statements (migration-bundles.md §4)', () => {
     ['ALTER TABLE public.t SET SCHEMA exponetdb', 'ledger_schema'],
     ['DECLARE c CURSOR FOR SELECT 1', 'cursor_or_prepared'],
     ['PREPARE p AS SELECT 1', 'cursor_or_prepared'],
+    // A change in pieces too, for everyone who does not ask for that form (ADR-0049).
+    [
+      'PREPARE exponetdb_pieces (bigint, bigint) AS DELETE FROM t WHERE id > $1 AND id <= $2 AND a',
+      'cursor_or_prepared',
+    ],
     ['CHECKPOINT', 'privileged'],
     ['CREATE EVENT TRIGGER e ON ddl_command_start EXECUTE FUNCTION public.f()', 'privileged'],
   ]
