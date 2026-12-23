@@ -1,6 +1,7 @@
 import type { OperationId, Operations } from '@exponetdb/sdk'
 import { countLine, header, plural } from '../output/format.ts'
 import { type Block, type Column, type CommandResult, result } from '../output/model.ts'
+import { EXIT } from './exit.ts'
 import {
   type ArrayField,
   collect,
@@ -202,10 +203,12 @@ export interface ShowSpec<Id extends ShowId> extends ReadBase {
   readonly query?: (input: CommandInput) => Record<string, unknown>
   readonly view: (value: Operations[Id]['response'], now: number) => readonly Block[]
   readonly next?: (value: Operations[Id]['response']) => readonly string[]
+  /** Whether what was read is itself a failure (exit code 1): a broken audit chain, say. */
+  readonly failed?: (value: Operations[Id]['response']) => boolean
 }
 
 export function showCommand<Id extends ShowId>(spec: ShowSpec<Id>): CommandSpec {
-  const { operation, params, query, view, next, title, ...rest } = spec
+  const { operation, params, query, view, next, failed, title, ...rest } = spec
   return {
     ...rest,
     locality: 'remote',
@@ -223,6 +226,7 @@ export function showCommand<Id extends ShowId>(spec: ShowSpec<Id>): CommandSpec 
         data: value,
         blocks: [header(title, remote.context), ...view(value, ctx.io.now())],
         next: next?.(value) ?? [],
+        ...(failed?.(value) === true ? { status: 'failed', exitCode: EXIT.failure } : {}),
       })
     },
   }

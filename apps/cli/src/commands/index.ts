@@ -8,6 +8,7 @@ import { databaseCommands } from './database.ts'
 import { devCommands } from './dev.ts'
 import { diagnoseCommands } from './diagnose.ts'
 import { generalCommands } from './general.ts'
+import { installationCommands } from './installation.ts'
 import { migrationCommands } from './migration.ts'
 import { nodeCommands } from './node.ts'
 import { planCommands } from './plan.ts'
@@ -19,6 +20,7 @@ import { toolCommands } from './tools.ts'
 export const COMMANDS: readonly CommandSpec[] = [
   ...generalCommands,
   ...authCommands,
+  ...installationCommands,
   ...profileCommands,
   ...toolCommands,
   ...registryCommands,

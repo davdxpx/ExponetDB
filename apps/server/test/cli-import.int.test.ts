@@ -216,6 +216,7 @@ beforeAll(async () => {
     'migrations.import',
     'migrations.apply:nonprod',
     'registry.manage',
+    'audit.read',
   ] as const
   const tokens = await w.apiTokens(scope, ['nonprod', 'prod'])
   const now = Date.now()
@@ -582,6 +583,30 @@ describe('the CLI for an external cluster and a legacy import', () => {
     expect(checks.code, checks.stderr).toBe(0)
     expect(checks.stdout).toMatch(/clean/)
     expect(checks.stdout).toMatch(/drifted/)
+  }, 60_000)
+
+  it('reads the whole installation: numbers, its own health, certificates, the audit chain, what blocks a removal', async () => {
+    const read = async (...args: string[]) => {
+      const r = await cli(args)
+      expect(r.code, args.join(' ') + r.stdout + r.stderr).toBe(0)
+      return r.stdout
+    }
+    expect(await read('overview')).toMatch(/Databases:\s+all:\s+[1-9]/)
+    expect(await read('installation', 'health')).toContain('ExponetDB’s own database')
+    expect(await read('certificate', 'list')).toMatch(/Agent root CA/)
+    expect(await read('audit', 'chain')).toMatch(/verified .*sequence \d+/)
+    const clusters = json(await cli(['cluster', 'list', '--json'])).data.items
+    const blocked = await read('cluster', 'remove-check', clusters[0].id)
+    expect(blocked).toMatch(/blocked/)
+    expect(blocked).toMatch(/dbs_/)
+    const shown = await read(
+      'schema',
+      'show',
+      paths.imported,
+      'table',
+      'public.acme_after_registration',
+    )
+    expect(shown).toMatch(/Row level security:/)
   }, 60_000)
 
   it('accepts a change made outside ExponetDB: a plan, applied only when it is asked for', async () => {

@@ -54,13 +54,6 @@ export const WEB_APP_ONLY: Readonly<Record<string, Difference>> = {
   // Migrations.
 
   // The installation and its servers.
-  getFleet: NOT_BUILT,
-  getInstallationHealth: NOT_BUILT,
-  listNodeCertificates: NOT_BUILT,
-  listNodeJobs: NOT_BUILT,
-  getAuditChain: NOT_BUILT,
-  getServerRetirement: NOT_BUILT,
-  getClusterRetirement: NOT_BUILT,
   listEnrollmentTokens: intended(
     '`node enrollment create` reveals its token at once into a private file; one whose reveal was not confirmed is revealed in the Web App.',
   ),
@@ -123,7 +116,7 @@ export const CLI_ONLY: Readonly<Record<string, Difference>> = {
  * why there is none. The keys are the paths `navigation.ts` declares, each with its label.
  */
 export const PAGES: Readonly<Record<string, readonly string[] | Difference>> = {
-  '/ Overview': NOT_BUILT,
+  '/ Overview': ['overview', 'installation health'],
   '/findings Findings': ['finding list'],
   '/projects Projects': ['project list'],
   '/targets Databases': ['target list'],
@@ -135,7 +128,7 @@ export const PAGES: Readonly<Record<string, readonly string[] | Difference>> = {
   '/infrastructure/servers Servers': ['server list'],
   '/infrastructure/clusters Clusters': ['cluster list'],
   '/infrastructure/nodes Nodes': ['node list'],
-  '/infrastructure/certificates Certificates': NOT_BUILT,
+  '/infrastructure/certificates Certificates': ['certificate list'],
   '/backups Backups': ['backup overview'],
   '/access/people People': ['access identities'],
   '/access/roles Roles': ['access roles', 'access bindings'],
@@ -146,13 +139,13 @@ export const PAGES: Readonly<Record<string, readonly string[] | Difference>> = {
     'The server shows and ends your own consents only in the browser (`clientKinds`).',
   ),
   '/connect Connect a client': intended('A guide for setting up an MCP client; it reads nothing.'),
-  '/audit Audit': ['audit list'],
+  '/audit Audit': ['audit list', 'audit chain'],
   '/settings/products Products': ['product list'],
   '/settings/projects Projects': ['project list'],
   '/settings/environments Environments': ['environment list'],
   '/settings/policies Policies': NOT_BUILT,
   '/settings/notifications Notifications': NOT_BUILT,
-  '/settings/installation Installation': ['whoami'],
+  '/settings/installation Installation': ['whoami', 'installation health'],
   '/settings/break-glass Break-glass': ['break-glass list'],
 }
 

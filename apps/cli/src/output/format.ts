@@ -17,6 +17,13 @@ export function ago(iso: string | null | undefined, now: number): string {
   return `${Math.floor(s / 86_400)}d ago`
 }
 
+/** How long until a time: "in 2d 3h", or that it has passed. */
+export function until(iso: string, now: number, passed = 'EXPIRED'): string {
+  const s = Math.floor((Date.parse(iso) - now) / 1000)
+  if (Number.isNaN(s)) return '-'
+  return s > 0 ? `in ${seconds(s)}` : `${passed} ${ago(iso, now)}`
+}
+
 export const dash = (v: string | number | boolean | null | undefined): string =>
   v === null || v === undefined || v === '' ? '-' : String(v)
 
