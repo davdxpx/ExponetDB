@@ -183,7 +183,7 @@ function OverviewTable({ clusters }: { readonly clusters: readonly OverviewItem[
                 <TableCell className="align-top text-xs">
                   <ProtectionBadge state={protection.state} />
                   {protection.reasons.length === 0 ? null : (
-                    <ul className="m-0 mt-1 flex min-w-56 flex-col gap-0.5 pl-0 text-foreground-light">
+                    <ul className="m-0 mt-1 flex min-w-40 flex-col gap-0.5 pl-0 text-foreground-light">
                       {protection.reasons.map((code) => {
                         const key = reasonKey(code)
                         return (
