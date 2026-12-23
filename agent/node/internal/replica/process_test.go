@@ -38,7 +38,16 @@ func runAs(t *testing.T, at string, argv ...string) int {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	return cmd.Process.Pid
+	// Until it runs its program, a child can still show the words of its parent.
+	proc := "/proc/" + strconv.Itoa(cmd.Process.Pid) + "/cmdline"
+	for range 1000 {
+		if line, _ := os.ReadFile(proc); strings.HasPrefix(string(line), cmd.Args[0]+"\x00") {
+			return cmd.Process.Pid
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%q did not start", cmd.Args)
+	return 0
 }
 
 func TestServerProcess(t *testing.T) {
@@ -107,7 +116,7 @@ func TestServerProcess(t *testing.T) {
 	}
 	defer func() { _ = ended.Wait() }()
 	lock("ours", ended.Process.Pid)
-	for range 200 {
+	for range 1000 {
 		if stat, _ := os.ReadFile("/proc/" + strconv.Itoa(ended.Process.Pid) + "/stat"); strings.Contains(string(stat), ") Z ") {
 			break
 		}

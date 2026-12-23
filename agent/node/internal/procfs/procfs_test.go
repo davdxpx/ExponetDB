@@ -11,6 +11,8 @@ import (
 
 // For a moment while a program starts, Linux shows no command line. A server that
 // is starting must never be taken for one that has ended.
+// Whose words it shows is not asked: before it runs its program, a child shares the
+// memory of its parent and shows the parent's.
 func TestAStartingProcessHasNotEnded(t *testing.T) {
 	for i := range 300 {
 		cmd := exec.Command("/bin/sh", "-c", "read line")
@@ -24,7 +26,7 @@ func TestAStartingProcessHasNotEnded(t *testing.T) {
 		argv, err := CommandLine("/proc/" + strconv.Itoa(cmd.Process.Pid))
 		_ = in.Close()
 		_ = cmd.Wait()
-		if err != nil || !strings.Contains(string(argv), "read line") {
+		if err != nil || len(argv) == 0 {
 			t.Fatalf("start %d: %q %v", i, argv, err)
 		}
 	}
