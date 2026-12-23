@@ -135,7 +135,7 @@ describe('the host row of an agent-managed placement', () => {
     await waitFor(() => expect(row).toHaveTextContent('Could not read host values'))
     expect(row).toHaveTextContent('The node store did not answer.')
     expect(row).toHaveTextContent('INTERNAL_ERROR')
-    expect(row).toHaveTextContent('This does not mean there is no host values.')
+    expect(row).toHaveTextContent('This does not mean that nothing is there.')
     expect(row).not.toHaveTextContent(/Load 0/)
     expect(row).not.toHaveTextContent('0 %')
   })

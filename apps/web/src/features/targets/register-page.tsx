@@ -510,8 +510,7 @@ function Choice(props: {
   if (props.disabled === true) return select(true)
   const readable = toReadable(query as Parameters<typeof toReadable>[0], {
     staleAfterMs: Number.POSITIVE_INFINITY,
-    missing: () =>
-      props.partial === true ? [t('register.choices.more', { what: props.what })] : undefined,
+    missing: () => (props.partial === true ? [t('register.choices.more')] : undefined),
   })
   return (
     <ReadableView

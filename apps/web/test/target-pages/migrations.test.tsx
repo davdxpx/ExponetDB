@@ -142,7 +142,7 @@ describe('the migrations page: ledger', () => {
     mountOps(PAGE, w)
     const ledger = await section('Ledger')
     expect(await within(ledger).findByText(/Could not read ledger/)).toBeInTheDocument()
-    expect(within(ledger).getByText(/This does not mean there is no ledger/)).toBeInTheDocument()
+    expect(within(ledger).getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
     expect(within(ledger).queryByText(/No migration is applied/)).toBeNull()
   })
 

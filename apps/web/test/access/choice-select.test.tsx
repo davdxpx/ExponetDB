@@ -55,7 +55,7 @@ describe('a choice by name', () => {
   it('shows a loading read as loading and lets nothing be chosen, not as an empty list', async () => {
     const { container } = mount(query({}))
     expect(screen.getByLabelText('Target')).toBeDisabled()
-    expect(screen.getByRole('status')).toHaveTextContent('Loading Target list')
+    expect(screen.getByRole('status')).toHaveTextContent('Loading target list')
     expect(screen.queryByText(/is empty/)).toBeNull()
     expect(await axeViolations(container)).toEqual([])
   })
@@ -90,7 +90,7 @@ describe('a choice by name', () => {
       query({ error: new ApiError('INTERNAL', 500, 'The server failed.'), isError: true, refetch }),
     )
     const alert = screen.getByRole('alert')
-    expect(alert).toHaveTextContent('Could not read Target list: The server failed. (INTERNAL)')
+    expect(alert).toHaveTextContent('Could not read target list: The server failed. (INTERNAL)')
     expect(alert).toHaveTextContent(
       'This does not mean the list is empty. You can enter the ID instead.',
     )
@@ -106,7 +106,7 @@ describe('a choice by name', () => {
       query({ error: new ApiError('PERMISSION_DENIED', 403, 'Not permitted.'), isError: true }),
     )
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'You do not have access to Target list. It needs the permission targets.read.',
+      'You do not have access to target list. It needs the permission targets.read.',
     )
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     expect(await axeViolations(container)).toEqual([])
@@ -123,7 +123,7 @@ describe('a choice by name', () => {
         refetch,
       }),
     )
-    expect(screen.getByRole('status')).toHaveTextContent('Showing an earlier read of Target list.')
+    expect(screen.getByRole('status')).toHaveTextContent('Showing an earlier read of target list.')
     expect(screen.getAllByRole('option')).toHaveLength(3)
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
     expect(refetch).toHaveBeenCalledTimes(1)
@@ -137,7 +137,7 @@ describe('a choice by name', () => {
         dataUpdatedAt: Date.now() - 10 * 60_000,
       }),
     )
-    expect(screen.getByRole('status')).toHaveTextContent('Showing an earlier read of Target list.')
+    expect(screen.getByRole('status')).toHaveTextContent('Showing an earlier read of target list.')
   })
 
   it('says a partial read lists only the first part, because the server has more', async () => {
@@ -158,7 +158,7 @@ describe('a choice by name', () => {
   it('says a list is empty only after a successful read that found nothing', async () => {
     const { container } = mount(query({ data: { items: [], nextCursor: null } }))
     expect(screen.getByRole('status')).toHaveTextContent(
-      'The read succeeded and Target list is empty. You can enter an ID if you know one.',
+      'The read succeeded and the target list is empty. You can enter an ID if you know one.',
     )
     expect(await axeViolations(container)).toEqual([])
   })

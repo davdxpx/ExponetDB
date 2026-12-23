@@ -240,7 +240,7 @@ describe('the projects portfolio', () => {
     const world = new World()
     world.failures.set('GET /api/v1/projects', { status: 500, code: 'INTERNAL', message: 'Down.' })
     mountApp('/projects', world)
-    expect(await screen.findByText(/Could not read Projects/)).toBeVisible()
+    expect(await screen.findByText(/Could not read projects/)).toBeVisible()
     expect(screen.queryByText('No project is registered yet')).toBeNull()
   })
 

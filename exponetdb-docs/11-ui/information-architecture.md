@@ -1105,7 +1105,7 @@ the server added on `feat/maturation-migration-authoring`
 ## 6. States every page must render
 
 Loading (skeleton matching the final layout), **failed read** ("could not read
-X: reason; this does not mean there is no X"), empty (only after a successful
+X: reason; this does not mean that nothing is there"), empty (only after a successful
 read), stale (age shown, refresh), partial (with what is missing and why),
 not supported (PostgreSQL version or missing capability), not permitted (which
 permission or scope is missing). Render tests assert that a failed read never

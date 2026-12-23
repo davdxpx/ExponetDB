@@ -178,7 +178,7 @@ describe('query conventions', () => {
   it('never renders a failed first read as an empty list', () => {
     const { container } = renderDemo('guidance/query-conventions/readable-mapping')
     fireEvent.click(screen.getByRole('radio', { name: 'The first read failed' }))
-    expect(container).toHaveTextContent('This does not mean there is no target list.')
+    expect(container).toHaveTextContent('This does not mean that nothing is there.')
     expect(container.querySelector('ul')).toBeNull()
   })
 })
