@@ -107,8 +107,11 @@ export function routeFiles(): RouteFile[] {
         if (known.has(layout)) chain.push(resolve(ROUTES, layout))
       }
       chain.push(resolve(ROUTES, id))
+      // A dot in a file name separates segments; a trailing `_` leaves the layout, not the address.
       const segments = parts
+        .flatMap((p) => p.split('.'))
         .filter((p) => !p.startsWith('_') && p !== 'index')
+        .map((p) => p.replace(/_$/, ''))
         .map((p) => (p === '$' ? 'x' : p.startsWith('$') ? `s${p.length}` : p))
       return { id, file: resolve(ROUTES, id), samplePath: `/${segments.join('/')}`, chain }
     })
