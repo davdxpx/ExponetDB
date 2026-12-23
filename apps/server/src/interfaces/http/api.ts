@@ -40,6 +40,7 @@ import {
   BackupIdSchema,
   BackupPolicyBodySchema,
   BackupRepositoryAdoptRequestSchema,
+  BackupRepositoryCheckRequestSchema,
   BackupRepositoryIdSchema,
   BackupRepositoryOfflineKeyAttestRequestSchema,
   BackupRepositoryOwnershipRequestSchema,
@@ -1876,6 +1877,14 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         idempotency(call),
       ),
     ),
+  planNodeAgentUpdate: async (app, call) =>
+    value(
+      await app.nodes.planAgentUpdate(
+        caller(call),
+        NodeIdSchema.parse(field(call.params, 'nodeId')),
+        idempotency(call),
+      ),
+    ),
   planNodeDecommissioning: async (app, call) =>
     value(
       await app.nodes.planDecommissioning(
@@ -1940,6 +1949,15 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         BackupRepositoryIdSchema.parse(field(call.params, 'repositoryId')),
         BackupRepositoryOfflineKeyAttestRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  planBackupRepositoryCheck: async (app, call) =>
+    value(
+      await app.backups.planRepositoryCheck(
+        caller(call),
+        BackupRepositoryIdSchema.parse(field(call.params, 'repositoryId')),
+        BackupRepositoryCheckRequestSchema.parse(call.body),
         idempotency(call),
       ),
     ),

@@ -21,8 +21,18 @@ import (
 type Package struct {
 	Manifest  []byte
 	Signature []byte
-	// Open opens a file the manifest names, by its path in the archive.
-	Open func(path string) (io.ReadCloser, error)
+	// Open opens a file the manifest names.
+	Open func(f agentrelease.File) (io.ReadCloser, error)
+}
+
+// Order is what an update was ordered with.
+type Order struct {
+	ID string
+	// Version and ManifestSHA256 (hex) name the one release it is for.
+	Version, ManifestSHA256 string
+	// Begin, when set, is called once every check held and before anything
+	// on the host changes; its error ends the update there.
+	Begin func() error
 }
 
 // ManifestDigest is the digest an update is bound to.
@@ -31,19 +41,20 @@ func ManifestDigest(manifest []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// DiskReserve is what stays free on the disk beside a new version: the host's
+// database may live on the same one.
+const DiskReserve = 256 << 20
+
 // Prepare checks a signed release, copies it next to the installed version and
-// opens the record: afterwards the guard switches. The caller holds nothing;
-// digest is the one the update was ordered with.
-func (u *Updater) Prepare(id, digest string, p Package) (*Record, error) {
+// opens the record: afterwards the guard switches. The caller holds nothing.
+func (u *Updater) Prepare(o Order, p Package) (*Record, error) {
 	unlock, err := u.lock()
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	if r, err := u.Record(); err != nil {
+	if err := u.Idle(); err != nil {
 		return nil, err
-	} else if r != nil && !r.Closed {
-		return nil, errors.New("agent update: another update is in progress")
 	}
 	installed, err := u.Installed()
 	if err != nil {
@@ -54,12 +65,15 @@ func (u *Updater) Prepare(id, digest string, p Package) (*Record, error) {
 	} else if guard != installed.Version {
 		return nil, fmt.Errorf("%w: the installed version is not the confirmed one", ErrDamaged)
 	}
-	if ManifestDigest(p.Manifest) != digest {
+	if ManifestDigest(p.Manifest) != o.ManifestSHA256 {
 		return nil, errors.New("agent update: this is not the manifest the update was ordered with")
 	}
 	next, err := agentrelease.Verify(p.Manifest, p.Signature, u.Keys)
 	if err != nil {
 		return nil, err
+	}
+	if next.Version != o.Version {
+		return nil, errors.New("agent update: the release has another version than the ordered one")
 	}
 	if err := agentrelease.CheckReplace(installed, next, u.Arch); err != nil {
 		return nil, err
@@ -72,13 +86,25 @@ func (u *Updater) Prepare(id, digest string, p Package) (*Record, error) {
 	if err := u.unused(next.Version); err != nil {
 		return nil, err
 	}
+	var size int64
+	for _, f := range next.Architectures[u.Arch].Files {
+		size += f.Size
+	}
+	if err := fsutil.Room(u.Lib, size+DiskReserve); err != nil {
+		return nil, fmt.Errorf("agent update: no room for the new version: %w", err)
+	}
+	if o.Begin != nil {
+		if err := o.Begin(); err != nil {
+			return nil, err
+		}
+	}
 	if err := u.stage(next, p); err != nil {
 		return nil, err
 	}
 	var r Record
-	prepared := Record{ID: id, State: StatePrepared, From: installed.Version, To: next.Version, ManifestSHA256: digest}
+	prepared := Record{ID: o.ID, State: StatePrepared, From: installed.Version, To: next.Version, ManifestSHA256: o.ManifestSHA256}
 	if err := u.write(&r, prepared); err != nil {
-		if now, _ := u.Record(); now != nil && now.ID == id && !now.Closed {
+		if now, _ := u.Record(); now != nil && now.ID == o.ID && !now.Closed {
 			// It is there although its write was not completed.
 			err = errors.Join(err, u.end(now, StateAbandoned, ReasonGuardNotStarted))
 		}
@@ -252,8 +278,8 @@ func makeDir(path string) error {
 }
 
 // copyFile copies exactly the file the manifest names, synced, or fails.
-func copyFile(to string, f agentrelease.File, open func(string) (io.ReadCloser, error)) error {
-	in, err := open(f.Path)
+func copyFile(to string, f agentrelease.File, open func(agentrelease.File) (io.ReadCloser, error)) error {
+	in, err := open(f)
 	if err != nil {
 		return fmt.Errorf("agent update: %s: %w", f.Path, err)
 	}

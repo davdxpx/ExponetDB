@@ -452,7 +452,7 @@ closed by this session.
 | Item | State | Closed by |
 |---|---|---|
 | OD-4-storage (provider choice for L1/L3) | **OPEN — BLOCKS G9 FULL ACCEPTANCE** | the owner's decision after the W9-03 experiments |
-| Lock proven on a real bucket (T-S3-1 to T-S3-6) | **NOT PROVEN** | the owner's run on disposable buckets; until then every repository shows `lock_not_proven` |
+| Lock proven on a real bucket (T-S3-1 to T-S3-6) | **NOT PROVEN** | the owner's run on disposable buckets; until a passed run is recorded a repository shows `lock_not_proven`, or `lock_ineffective` when it was declared without a lock |
 | Real systemd run supervision (T-NODE-1, T-NODE-2) | **NOT PROVEN** | the owner's run on a disposable host (never `db-01` before the evidence) |
 | Offline restore without ExponetDB (T-C35-1) | **NOT PROVEN** | the owner's drill from the generated runbook, Control Plane stopped |
 | A passed drill per repository | **NOT EXECUTED** | a drill on a disposable cluster with activation `scratch` |
@@ -602,10 +602,10 @@ each stays until its condition is met or the owner decides.
 |---|---|---|---|
 | R-NODE-3 | an engine run's egress is not restricted beyond the host firewall (`IPAddressAllow=` needs addresses, not names) | the repository endpoint is the host's own configuration; the Control Plane never names it | a later capability pins egress by address |
 | R-BKP-1 | WAL continuity is read from the engine's listing (oldest and newest segment per archive id), not proven segment by segment; a hole inside the range is found by `backup.verify@1` or a drill, not by the listing | pgBackRest `info` does not list gaps | a verify run that records gaps into `wal_coverage.gaps` |
-| R-BKP-2 | a repository lock is never `proven`; the Control Store refuses the value | no operation records the deletion and overwrite experiment yet | T-S3-1 to T-S3-6 and an operation that records them |
+| R-BKP-2 | a repository lock is `proven` only while a recorded experiment passed and is not older than a year | the operation exists since 2026-12-23 (`backup.repository.record_check`); no experiment on a real bucket is recorded yet | T-S3-1 to T-S3-6, then recorded |
 | R-BKP-3 | the catalog is refreshed on request only | node jobs belong to operations; no worker-started operation exists | a system-actor plan path (W9-05) |
 | R-BKP-4 | drills record `fingerprint` and `ledger_head` as `not_run` | the Control Plane does not read the scratch cluster in V1 | a read path to scratch over the node |
-| R-BKP-5 | the subkey check of the 2026-10-04 advisory is the operator's; ExponetDB keeps the advisory open but cannot close it | subkeys are key material and are never read | a record field for the operator's attestation |
+| R-BKP-5 | the subkey check of the 2026-10-04 advisory is the operator's; ExponetDB keeps the advisory open until the operator records it | subkeys are key material and are never read | done (2026-12-23): the operator records the check with `backup.repository.record_check` |
 | R-NODE-4 | the scratch postmaster of a drill or recovery keeps network access: `restore_command` must reach the repository; logical replication, background workers, preload libraries and WAL senders are off (C-2), but a restored function a check session calls could still connect out | `PrivateNetwork=` would cut off the archive | a pinned-egress unit (with R-NODE-3) or WAL staged locally before start |
 | R-BKP-6 | B-3 narrowed: a full backup that finishes between pgBackRest's dry run and the expiry can still remove a label the Control Plane asked to keep; the run then fails and names it | pgBackRest has no keep-label option and no lock that spans both commands | an engine option, or expiry only while the host's own timers are stopped |
 | R-BKP-7 | a truncated listing marks no entry `missing_in_engine`; it only makes the reconciliation stale (A-5) | marking inside the listed window needs an ordered, complete page from the node | a paged `backup.list`: **resolved** (2026-12-22) by `backup.list@2`, read page by page; an incomplete read names its reason |

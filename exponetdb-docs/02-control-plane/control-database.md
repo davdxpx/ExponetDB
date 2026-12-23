@@ -787,6 +787,19 @@ declared facts stay fixed. Tests: `packages/backups/test/backups.int.test.ts`
 (the guard as `exdb_worker`), `apps/server/test/http-backups.int.test.ts`
 (plan, approval, step-up, worker, audit).
 
+**[DECIDED]** (2026-12-23; bundle
+`01MAJ3TYD9GFZKNSK19TWDBXCJ_backup-repository-checks`, additive, transactional,
+not frozen) The checks a person makes by hand
+([ADR-0036 §2 and §5](../01-architecture/adr/0036-backup-repositories-and-providers.md)):
+`backups.repository_checks`, one row for each `backup.repository.record_check`
+operation with the subject (`deletion_lock`, `encryption_subkeys`), the
+outcome, what was seen, the time of the check, who recorded it and when.
+Append-only; `exdb_worker` inserts, `exdb_serve` reads. A guard takes a row
+only from its own unfinished operation, for a repository that is not retired
+and with a time that has passed (`EXB01`). The newest `checked_at` of a
+subject counts. Tests: `packages/backups/test/backups.int.test.ts`,
+`apps/server/test/http-backups.int.test.ts`.
+
 **[DECIDED]** (2026-12-05, maturation STB-02; bundle
 `01M93WHEXTQ6JKYEVVJ236EH20_operation-expired-lease-cancel`, depending on
 `offline-key-attestation`, additive, transactional, not frozen)

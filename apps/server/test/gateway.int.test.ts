@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { connect as tlsConnect } from 'node:tls'
 import type { AgentApi } from '@exponetdb/application'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
-import { systemClock } from '@exponetdb/kernel'
+import { newId, systemClock } from '@exponetdb/kernel'
 import { certificatePem, loadGatewayPki, mintGatewayIdentity } from '@exponetdb/nodes'
 import { createLogger } from '@exponetdb/observability'
 import { generateKeyringText, parseKeyring } from '@exponetdb/secrets'
@@ -214,6 +214,13 @@ describe('node-pki init and the gateway agent listener', () => {
     expect(
       await agentRequest(port, rootPem, '/agent/v1/hello', { headers: PROTOCOL, body: '{}' }),
     ).toMatchObject({ status: 403, body: { code: 'NODE_CERTIFICATE_REFUSED', retryable: false } })
+    // A piece of the agent release needs the node's certificate too (ADR-0042 §3).
+    expect(
+      await agentRequest(port, rootPem, `/agent/v1/jobs/${newId('job', Date.now())}/package`, {
+        headers: PROTOCOL,
+        body: '{}',
+      }),
+    ).toMatchObject({ status: 403, body: { code: 'NODE_CERTIFICATE_REFUSED' } })
     expect(
       await agentRequest(port, rootPem, '/agent/v1/enroll', { headers: PROTOCOL, method: 'GET' }),
     ).toMatchObject({ status: 404, body: { code: 'NOT_FOUND' } })

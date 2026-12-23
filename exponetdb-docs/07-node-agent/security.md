@@ -120,4 +120,7 @@ only for role and extension management.
 - Writing files outside the allowlisted destinations.
 - Applying a job whose cluster `system_identifier` does not match the local
   cluster.
+- Installing a version of itself that no release key signed, that is not newer,
+  or whose files differ from its signed manifest, and running the new version
+  before the guard of the installed one watches it ([ADR-0042](../01-architecture/adr/0042-agent-updates-through-exponetdb.md)).
 - Executing when the clock skew exceeds 30 s.

@@ -11,7 +11,11 @@ import {
   TimestampSchema,
   untrustedText,
 } from './common.ts'
-import { CATALOG_READ_REASONS, NODE_FAILURE_REASONS } from './node-failures.ts'
+import {
+  AGENT_UPDATE_END_REASONS,
+  CATALOG_READ_REASONS,
+  NODE_FAILURE_REASONS,
+} from './node-failures.ts'
 import { ResolutionSchema } from './resolution.ts'
 import { ScopeSchema } from './scopes.ts'
 
@@ -609,7 +613,14 @@ export const ERRORS = {
     message: 'The operation needs reconciliation. Do not retry; wait for reconciliation.',
     // Additive: why a node could not say whether its job ran.
     details: z
-      .strictObject({ reason: z.enum([...NODE_FAILURE_REASONS, 'lease_expired']) })
+      .strictObject({
+        reason: z.enum([
+          ...NODE_FAILURE_REASONS,
+          'lease_expired',
+          'agent_return_failed',
+          'agent_update_open',
+        ]),
+      })
       .optional(),
   },
   PRECONDITION_FAILED: {
@@ -1492,6 +1503,15 @@ export const ERRORS = {
             'repository_engine_below_floor',
             // ADR-0036 §4: an unencrypted repository (declared or observed) has no key to attest.
             'repository_unencrypted',
+            // ADR-0036 §2 and §5: a directory has no provider lock, restic no pgBackRest sub-keys.
+            'check_not_applicable',
+            'check_in_future',
+            // The check of the sub-keys was published with pgBackRest 2.59.3 on 2026-10-04.
+            'check_before_advisory',
+            // Declared without a lock: only a check made after the declaration outweighs it.
+            'check_before_adoption',
+            // Nothing read the engine's version yet: refresh the catalog first.
+            'repository_engine_unknown',
             // VC-062: no wal.archive_status@1 time for the archive yet; a catalog refresh records it.
             'archive_time_unknown',
             // ADR-0047 §6: to the end of the archive only a backup of the newest timeline leads.
@@ -1502,6 +1522,10 @@ export const ERRORS = {
             // an enrolled node that is live (active or degraded, with a recent heartbeat).
             'cluster_not_external',
             'node_not_served',
+            // ADR-0042 §8, node.agent.update: the release of this Control Plane's image.
+            'agent_release_missing',
+            'agent_release_not_newer',
+            'agent_release_incompatible',
           ],
         }),
     }),
@@ -1537,8 +1561,14 @@ export const ERRORS = {
           extension: z.enum(['pg_stat_statements']),
         }),
         // Additive: the node refused the job itself.
+        // agent_update_by_hand: this agent cannot be updated through ExponetDB yet (ADR-0042 §7).
         z.strictObject({
-          reason: z.enum(['capability_unsupported', 'capability_disabled', 'capability_replaced']),
+          reason: z.enum([
+            'capability_unsupported',
+            'capability_disabled',
+            'capability_replaced',
+            'agent_update_by_hand',
+          ]),
         }),
       ])
       .optional(),
@@ -1598,7 +1628,18 @@ export const ERRORS = {
     title: 'Node capability failed',
     message:
       'The node did not carry out a step of the operation; the reason names why. This step changed nothing on the host.',
-    details: z.strictObject({ reason: z.enum(NODE_FAILURE_REASONS) }).optional(),
+    details: z
+      .strictObject({ reason: z.enum([...NODE_FAILURE_REASONS, 'agent_update_refused']) })
+      .optional(),
+  },
+  NODE_AGENT_UPDATE_NOT_KEPT: {
+    group: 'targets_clusters_nodes',
+    status: 409,
+    retryable: false,
+    title: 'Agent update not kept',
+    message:
+      'The new agent version did not stay: the host went back to the version that was installed before, or never left it.',
+    details: z.strictObject({ reason: z.enum(AGENT_UPDATE_END_REASONS) }).optional(),
   },
   HBA_WOULD_LOCK_OUT: {
     group: 'targets_clusters_nodes',
