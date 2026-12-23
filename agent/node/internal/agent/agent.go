@@ -660,12 +660,19 @@ func (a *Agent) maybeRenew(ctx context.Context) error {
 func (a *Agent) heartbeats(ctx context.Context, first chan<- struct{}) {
 	t := time.NewTicker(a.o.HeartbeatInterval)
 	defer t.Stop()
+	// An ExponetDB older than the fill level of the journal refuses a heartbeat
+	// that carries it. The first heartbeat never does, so that nothing delays
+	// it, and after a refusal the session goes on without.
+	fill := false
 	beat := func(wait bool) {
-		if err := a.heartbeat(ctx, wait); err != nil && ctx.Err() == nil {
+		refused, err := a.heartbeat(ctx, wait, fill)
+		if err != nil && ctx.Err() == nil {
 			a.note(err)
 		}
+		fill = fill && !refused
 	}
 	beat(false)
+	fill = true
 	close(first)
 	for ctx.Err() == nil {
 		beat(true)
@@ -697,8 +704,9 @@ func (a *Agent) noteUnread(asked []string, got []protocol.HeartbeatRequestHostMo
 }
 
 // heartbeat sends one; without wait it says "unknown" of every instance whose
-// look is not over at once.
-func (a *Agent) heartbeat(ctx context.Context, wait bool) error {
+// look is not over at once. With fill it says how full the journal is; when
+// ExponetDB refuses that and takes the same heartbeat without, refused is true.
+func (a *Agent) heartbeat(ctx context.Context, wait, fill bool) (refused bool, err error) {
 	st := a.currentState()
 	clusters := []protocol.HeartbeatRequestCluster{}
 	if a.o.Services != nil {
@@ -715,7 +723,7 @@ func (a *Agent) heartbeat(ctx context.Context, wait bool) error {
 	}
 	host, err := a.o.Host.Metrics(mounts)
 	if err != nil {
-		return err
+		return false, err
 	}
 	a.noteUnread(mounts, host.Mounts)
 	inFlight := []string{}
@@ -727,14 +735,29 @@ func (a *Agent) heartbeat(ctx context.Context, wait bool) error {
 	a.mu.Lock()
 	skew, expires := a.skewMs, a.id.CertificateExpiresAt
 	a.mu.Unlock()
-	errs := a.lastErrors()
-	var resp protocol.HeartbeatResponse
-	if err := a.conn().Post(ctx, transport.EndpointHeartbeat, "HeartbeatRequest", protocol.HeartbeatRequest{
+	req := protocol.HeartbeatRequest{
 		NodeID: st.NodeID, SentAt: stamp(a.now()), Host: host, Clusters: clusters,
 		NodeCertificateExpiresAt: expires, ClockSkewMs: skew, InFlightJobs: inFlight,
-		Agent: protocol.HeartbeatRequestAgent{QueueSize: 0, BufferedResults: int64(a.buffer.Len()), LastErrors: errs},
-	}, "HeartbeatResponse", &resp, transport.MaxHeartbeatBytes); err != nil {
-		return err
+		Agent: protocol.HeartbeatRequestAgent{QueueSize: 0, BufferedResults: int64(a.buffer.Len()), LastErrors: a.lastErrors()},
+	}
+	if fill && a.brokenErr() == nil && a.journal.Err() == nil {
+		used, limit := a.journal.Fill()
+		req.Agent.Journal = &protocol.HeartbeatRequestAgentJournal{UsedBytes: used, LimitBytes: limit}
+	}
+	var resp protocol.HeartbeatResponse
+	post := func() error {
+		return a.conn().Post(ctx, transport.EndpointHeartbeat, "HeartbeatRequest", req,
+			"HeartbeatResponse", &resp, transport.MaxHeartbeatBytes)
+	}
+	err = post()
+	var refusal *transport.ProtocolError
+	if req.Agent.Journal != nil && errors.As(err, &refusal) && refusal.Code == "VALIDATION_FAILED" {
+		req.Agent.Journal = nil
+		err = post()
+		refused = err == nil
+	}
+	if err != nil {
+		return false, err
 	}
 	a.observeServerTime(resp.ServerTime)
 	if resp.Instructions.RenewCertificate {
@@ -742,7 +765,7 @@ func (a *Agent) heartbeat(ctx context.Context, wait bool) error {
 		a.renew = true
 		a.mu.Unlock()
 	}
-	return nil
+	return refused, nil
 }
 
 // claim long-polls for one job and returns its envelope as received.

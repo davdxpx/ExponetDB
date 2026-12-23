@@ -6065,6 +6065,27 @@
               "minimum": 0,
               "type": "integer"
             },
+            "journal": {
+              "additionalProperties": false,
+              "description": "How full the job journal is; a full one accepts no job. Absent from an older agent, in the first heartbeat of a session and when the journal or its nonce cache is unusable.",
+              "properties": {
+                "limitBytes": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "usedBytes": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "usedBytes",
+                "limitBytes"
+              ],
+              "type": "object"
+            },
             "lastErrors": {
               "description": "Redacted on the host.",
               "items": {
