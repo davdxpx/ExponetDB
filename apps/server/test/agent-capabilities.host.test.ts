@@ -708,7 +708,7 @@ describe('capability operations through the Go agent and the helper', () => {
       ])
       return done
     }
-    const planAndApply = async (change: object) => {
+    const planAndApply = async (change: object, ms?: number) => {
       const planned = await call('POST', `/api/v1/nodes/${nodeId}/plans`, { clusterId, change })
       expect([planned.status, planned.body?.code], JSON.stringify(planned.body)).toEqual([
         201,
@@ -720,7 +720,7 @@ describe('capability operations through the Go agent and the helper', () => {
         202,
         undefined,
       ])
-      return finished(applied.body.id)
+      return finished(applied.body.id, ms)
     }
 
     // Observations: node-signed, kept with source and time; a host read too.
@@ -1357,20 +1357,48 @@ describe('capability operations through the Go agent and the helper', () => {
       ),
     ).toMatchObject({ [firstKey]: 'retired', [newKey]: 'active' })
 
-    // ----- A crash of the agent around a restart (G5 item 4; control-plane.md §9.4) -----
-    // Every other injected failure has a host scenario of its own: the job boundaries of a
-    // configuration change (crash-points), a partition with a lost lease (partition), a corrupted
-    // journal (journal) and the production approval (production). They run beside this test in the
-    // same CI job and are not repeated here.
+    // ----- Crashes of an agent with all of the above behind it (G5 item 4; control-plane.md §9.4) -----
+    // Every job boundary of a configuration change (crash-points), a partition with a lost lease
+    // (partition), a corrupted journal (journal) and the production approval (production) are host
+    // scenarios of their own, on a fresh node.
+    const faults = join(state, 'faults')
+    const crashAt = async (capability: string, point: string) => {
+      await writeFile(faults, `${capability} ${point} crash\n`, { mode: 0o600 })
+      await chown(faults, uid, gid)
+    }
+    const configChange = async (value: string | null) => {
+      const changes = [{ name: 'work_mem', value }]
+      await inspect('postgres.config.plan@2', { changes })
+      return planAndApply({ kind: 'postgres.config.apply', changes, reload: true }, 400_000)
+    }
+
+    // Killed after the effect, before the statement was stored: reconciled
+    // from the host (applied), then verified by a fresh read; never run again.
+    await crashAt('postgres.config.apply@2', 'executed')
+    const afterEffect = await configChange('9MB')
+    expect(
+      [afterEffect.state, afterEffect.applyOutcome, afterEffect.verificationOutcome],
+      logs.join(''),
+    ).toEqual(['succeeded', 'applied', 'passed'])
+    expect(await psql('SHOW work_mem')).toBe('9MB')
+    expect(existsSync(faults)).toBe(false)
+    const applyJobs = await sql(
+      `SELECT completion->>'outcome' AS outcome FROM nodes.jobs
+        WHERE operation_id = $1 AND capability = 'postgres.config.apply@2'`,
+      [afterEffect.id],
+    )
+    expect(applyJobs).toEqual([{ outcome: 'failed' }])
+    const reset = await configChange(null)
+    expect([reset.state, reset.verificationOutcome], logs.join('')).toEqual(['succeeded', 'passed'])
+    expect(await psql('SHOW work_mem')).toBe('4MB')
+
     if (SYSTEMD) {
       // Killed after the restart's statement was stored, before the journal
       // recorded it: the restarted agent completes the job from that
       // statement; PostgreSQL restarted exactly once.
       await inspect('postgres.restart.plan@2')
       const started = await psql('SELECT pg_postmaster_start_time()')
-      const faults = join(state, 'faults')
-      await writeFile(faults, 'postgres.restart@1 stored crash\n', { mode: 0o600 })
-      await chown(faults, uid, gid)
+      await crashAt('postgres.restart@1', 'stored')
       const restarted = await planAndApply({ kind: 'postgres.restart' })
       expect([restarted.state, restarted.verificationOutcome], logs.join('')).toEqual([
         'succeeded',
