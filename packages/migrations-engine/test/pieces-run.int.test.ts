@@ -516,7 +516,7 @@ describe('the brake on a real database', () => {
     await w.h.worker.query(
       'test.pieces.idle',
       `UPDATE operations.operation_slices
-          SET next_at = clock_timestamp(), progress = jsonb_set(progress, '{pace,idleMs}', '1800000')
+          SET next_at = clock_timestamp(), progress = jsonb_set(progress, '{pace,idleMs}', '1799999')
         WHERE operation_id = $1`,
       [id],
     )
