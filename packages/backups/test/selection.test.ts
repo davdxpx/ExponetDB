@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CoverageRecord } from '../src/records.ts'
+import { windowOf } from '../src/restore-preview.ts'
 import {
   PITR_MARGIN_MS,
   type SelectableBackup,
@@ -241,13 +242,27 @@ describe('after a change of timeline (ADR-0047 §6)', () => {
     expect(idOf(selectSource([...THREE, AFTER], [changed], { kind: 'older' }))).toBe(refusal)
   })
 
-  it('keeps a point the old timeline surely reached, on that timeline', () => {
-    const known = coverage({
+  it('gives no point in time from an older timeline, also of a former primary that goes on', () => {
+    const today = coverage({ timeline: 3, maxSegment: '000000030000000100000044' })
+    const former = coverage({ repositoryId: 'bkr_01M60000000000000000000099' })
+    const elsewhere = {
+      ...NEWEST,
+      view: { ...NEWEST.view, repositoryId: former.repositoryId as never },
+    }
+    const at = { kind: 'pitr', atMs: NOW - 0.5 * HOUR } as const
+    expect(idOf(selectSource([elsewhere], [today, former], at))).toBe(refusal)
+    expect(windowOf([elsewhere], [today, former])).toBeNull()
+  })
+
+  it('finds the backup of the new timeline behind a newer one of the former primary', () => {
+    const today = coverage({
+      timeline: 3,
+      minSegment: '000000030000000100000042',
       maxSegment: '000000030000000100000044',
-      maxArchivedAt: new Date(NOW - 20 * HOUR),
     })
-    const got = selectSource(THREE, [known], { kind: 'pitr', atMs: NOW - 22 * HOUR })
-    expect(got.ok && got.source).toMatchObject({ backupId: NEWEST.view.id, timeline: 1 })
+    const former = base(5, 0.5 * HOUR, '000000010000000100000050')
+    const at = { kind: 'pitr', atMs: NOW - 0.4 * HOUR } as const
+    expect(idOf(selectSource([former, AFTER], [today], at))).toBe(AFTER.view.id)
   })
 
   it('believes a higher timeline of the archiver, never a lower one', () => {
@@ -266,13 +281,7 @@ describe('after a change of timeline (ADR-0047 §6)', () => {
     }
   })
 
-  it('never takes the end of another timeline for the end of its own', () => {
-    const known = coverage({
-      maxSegment: '000000030000000100000044',
-      maxArchivedAt: new Date(NOW - 20 * HOUR),
-    })
-    const got = selectSource(THREE, [known], { kind: 'pitr', atMs: NOW - 22 * HOUR })
-    expect(got.ok && got.source.walTo).toBeNull()
+  it('names the end of the WAL of its own timeline', () => {
     const plain = selectSource(THREE, [coverage()], { kind: 'latest' })
     expect(plain.ok && plain.source.walTo).toBe('1/40000000')
   })

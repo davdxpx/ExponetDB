@@ -265,7 +265,7 @@ So these are rules:
    2026-12-23). After a switch through ExponetDB it is generated again, and names both
    histories and the first backup of the new one.
 
-**Protection** reads "at risk" from the first listing after the opening on, and says why
+**Protection** reads "at risk" (without any checked backup "unprotected", as always) from the first listing after the opening on, and says why
 (`checked_before_timeline_change`, built, 2026-12-23). It counts again when
 WAL of the new timeline arrives and a backup **taken after the opening** was checked,
 and is proven again by the next drill of such a backup. A drill from before says nothing

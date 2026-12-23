@@ -364,7 +364,7 @@ describe('archive times of a repository', () => {
 
   // VC-062 review: after a major upgrade (stanza-upgrade) the stanza keeps the old archive id; WAL
   // names restart, so the new cluster's segment lies inside the old archive's range too.
-  it("gives the archiver's time only to the current archive id, never to an older major's", async () => {
+  it("reads the current archive id only, never an older major's", async () => {
     const w = await world()
     await reconcile(
       w,
@@ -382,7 +382,7 @@ describe('archive times of a repository', () => {
         c.maxArchivedAt?.toISOString() ?? null,
       ]),
     )
-    expect(byId).toEqual({ '16-1': null, '17-2': '2026-10-21T01:00:00.000Z' })
+    expect(byId).toEqual({ '17-2': '2026-10-21T01:00:00.000Z' })
   })
 
   it('records no time when the archiver is ahead of what this repository lists (a lagging copy)', async () => {

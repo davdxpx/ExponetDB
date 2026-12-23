@@ -95,6 +95,14 @@ describe('protection after a change of timeline', () => {
     expect(verifiedBackupWithin(base({ backups: [old] }), 2 * DAY)).toBe(false)
   })
 
+  it('names the obstacle a new backup would meet too, before the change', () => {
+    const p = computeProtection(
+      base({ backups: [old], wal: [lastOld, now2], repositories: [repo({ provider: 'posix' })] }),
+    )
+    expect(p.state).toBe('unprotected')
+    expect(p.reasons).toContain('checked_not_off_host')
+  })
+
   it('takes no number from a former primary that still makes backups', () => {
     const recent = full({ finishedAtMs: NOW - 60 * MIN, beforeTimelineChange: true })
     const p = computeProtection(

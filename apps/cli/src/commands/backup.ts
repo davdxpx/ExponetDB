@@ -124,7 +124,7 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   checked_catalog_stale:
     'The files of a backup were checked and passed. It does not count for the protection: the list of its repository is out of date. Run `exponetdb backup refresh`.',
   checked_before_timeline_change:
-    'The files of a backup were checked and passed. It does not count for the protection: it is older than the last promotion or switch of the server, or comes from the former one. Take a full backup now and check it.',
+    'The files of a backup were checked and passed. It does not count for the protection: it is older than the last promotion or switch of the server, or comes from the former one, or its place in the history is not known. Take a full backup now and check it.',
   drill_before_timeline_change:
     'The last restore drill used a backup from before the last promotion or switch of the server. Run one with a new backup.',
 }

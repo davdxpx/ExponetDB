@@ -126,8 +126,8 @@ export function selectSource(
 ): Selection {
   const bases = basesOf(backups)
   const verified = bases.filter((b) => b.view.verification.state === 'passed')
-  // Only a backup of the highest timeline leads to the end of today's history. A point in time may
-  // still lie on an older one: the plan names the backup's own timeline, so it stays there.
+  // Only a backup of the highest timeline leads into today's history. Of an older one nobody knows
+  // where its WAL ends, and a former primary's says what it did after the change.
   const today = verified.filter((b) => !beforeTimelineChange(b.view.timeline, coverage))
   const refused = { ok: false, reason: 'backup_before_timeline_change' } as const
   switch (request.kind) {
@@ -154,16 +154,14 @@ export function selectSource(
       return { ok: true, source: resolved(b, coverageFor(b, coverage), null) }
     }
     case 'pitr': {
-      const b = verified.find((x) => Date.parse(x.view.finishedAt ?? '') <= request.atMs)
-      if (b === undefined) return { ok: false, reason: 'point_in_time_outside_window' }
-      const c = coverageFor(b, coverage)
-      // Behind the last known copy of its own timeline the point may lie after the change.
-      if (
-        beforeTimelineChange(b.view.timeline, coverage) &&
-        (c?.maxArchivedAt == null || c.maxArchivedAt.getTime() < request.atMs)
-      ) {
-        return refused
+      const reaches = (x: SelectableBackup) => Date.parse(x.view.finishedAt ?? '') <= request.atMs
+      const b = today.find(reaches)
+      if (b === undefined) {
+        return verified.some(reaches)
+          ? refused
+          : { ok: false, reason: 'point_in_time_outside_window' }
       }
+      const c = coverageFor(b, coverage)
       // VC-062: the archive is there but the time of its newest segment was never observed.
       if (c !== undefined && c.maxArchivedAt === null)
         return { ok: false, reason: 'archive_time_unknown' }

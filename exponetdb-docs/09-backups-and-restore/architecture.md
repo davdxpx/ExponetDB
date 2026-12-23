@@ -150,9 +150,11 @@ segment for all of them, and the node lists every gap inside a timeline, so:
 - Protection looks at the newest timeline of the cluster only, over all its repositories: the
   archive's age, its gaps, the points in time, the checked backups and the drills. A checked
   backup of an older one does not count (`checked_before_timeline_change`), however new it is:
-  a former primary can still make some. When there is no other, the cluster is at risk, and the
+  a former primary can still make some. When no other one counts, the cluster is at risk, and the
   policy hook `migration.destructive-backup` finds no backup. A drill of an older one is no
-  proof for today (`drill_before_timeline_change`).
+  proof for today (`drill_before_timeline_change`); the time it took stays as the measured RTO,
+  with its date. The drill findings do not look at the timeline: they open when the cadence
+  has run out.
 - The range of a new backup appears with the first catalog refresh after its check, which
   runs every 5 minutes.
 - Not noticed: somebody deletes the beginning of a timeline from the archive together with

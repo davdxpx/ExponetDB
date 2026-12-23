@@ -170,11 +170,11 @@ function uncountedReason(
   const newest = checked.find((b) => b.kind !== 'logical')
   if (newest === undefined) return checked.length === 0 ? undefined : 'checked_logical_only'
   if (newest.divergence !== 'none') return 'checked_not_listed'
-  if (newest.beforeTimelineChange) return 'checked_before_timeline_change'
   const repository = repositories.get(newest.repositoryId)
   if (repository === undefined) return undefined
   if (!offHost(repository)) return 'checked_not_off_host'
-  return fresh(repository, nowMs) ? undefined : 'checked_catalog_stale'
+  if (!fresh(repository, nowMs)) return 'checked_catalog_stale'
+  return newest.beforeTimelineChange ? 'checked_before_timeline_change' : undefined
 }
 
 export function computeProtection(input: ProtectionInput): BackupProtection {

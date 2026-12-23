@@ -20,7 +20,7 @@ import type {
   WalFact,
 } from './protection.ts'
 import { durationMs, verifiedBackupWithin } from './protection.ts'
-import { beforeTimelineChange, highestTimeline } from './timelines.ts'
+import { beforeTimelineChange, currentArchives, highestTimeline } from './timelines.ts'
 
 /**
  * The backup domain's records in the Control Store (schema `backups`,
@@ -317,6 +317,7 @@ export interface CoverageRecord {
   readonly archiverWal?: string | null
 }
 
+/** The WAL ranges of the live repositories' current archives. */
 export async function listCoverage(q: Queryable, clusterId: string): Promise<CoverageRecord[]> {
   const { rows } = await q.query(
     'backups.wal_coverage.list',
@@ -335,7 +336,7 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
       ORDER BY w.max_segment IS NULL, w.repository_id, w.timeline DESC LIMIT 64`,
     [clusterId],
   )
-  return rows.map((row) => {
+  const listed = rows.map((row) => {
     const stored = row.json('gaps')
     const gaps = (Array.isArray(stored) ? stored : []).flatMap((g: unknown) => {
       const { from, to, unlisted } = (g ?? {}) as {
@@ -364,6 +365,7 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
       archiverWal: row.textOrNull('archiver_wal'),
     }
   })
+  return currentArchives(listed)
 }
 
 /** A WAL segment name as an LSN at its start (`TTTTTTTTXXXXXXXXYYYYYYYY` with 16 MiB segments). */

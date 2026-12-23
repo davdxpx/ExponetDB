@@ -1381,20 +1381,19 @@ abstract class RestoreRunKind extends RunKind {
     const source = obj(c.raw('source'))
     const walTo = typeof source['walTo'] === 'string' ? source['walTo'] : null
     // The archive went on under a new timeline since: the end the plan meant is not today's.
-    if (typeof source['pointInTime'] !== 'string' && typeof source['timeline'] === 'number') {
-      const highest = highestTimeline(await listCoverage(this.d.store, c.text('clusterId')))
+    const coverage = await listCoverage(this.d.store, c.text('clusterId'))
+    if (typeof source['timeline'] === 'number') {
+      const highest = highestTimeline(coverage)
       if (highest !== null && highest > source['timeline'])
         changed.push({ binding: 'timeline', expected: source['timeline'], actual: highest })
     }
     const pit = typeof source['pointInTime'] === 'string' ? Date.parse(source['pointInTime']) : null
     if (walTo !== null || pit !== null) {
-      const { rows: cov } = await this.d.store.query(
-        'backups.kind.restore.coverage',
-        `SELECT max_segment, max_archived_at FROM backups.wal_coverage
-          WHERE repository_id = $1 AND timeline = $2 ORDER BY max_segment DESC NULLS LAST LIMIT 1`,
-        [c.text('repositoryId'), typeof source['timeline'] === 'number' ? source['timeline'] : 1],
+      const timeline = typeof source['timeline'] === 'number' ? source['timeline'] : 1
+      const range = coverage.find(
+        (r) => r.repositoryId === c.text('repositoryId') && r.timeline === timeline,
       )
-      const max = cov[0]?.textOrNull('max_segment') ?? null
+      const max = range?.maxSegment ?? null
       if (walTo !== null && (max === null || lsnValue(segmentLsn(max)) < lsnValue(walTo))) {
         changed.push({
           binding: 'walTo',
@@ -1402,7 +1401,7 @@ abstract class RestoreRunKind extends RunKind {
           actual: max === null ? null : segmentLsn(max),
         })
       }
-      const archivedAt = cov[0]?.dateOrNull('max_archived_at')?.getTime() ?? null
+      const archivedAt = range?.maxArchivedAt?.getTime() ?? null
       if (pit !== null && (archivedAt === null || archivedAt < pit)) {
         changed.push({ binding: 'pointInTime', actual: 'outside_window' })
       }
