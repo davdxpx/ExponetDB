@@ -405,6 +405,13 @@ export async function operationView(
                 WHERE b.plan_id = o.plan_id AND r->>'kind' = 'approval'
                   AND jsonb_typeof(r->'count') = 'number')
             END AS approvals_required,
+            CASE WHEN o.kind = '${GIVE_UP_KIND}' THEN
+              (SELECT CASE WHEN jsonb_typeof(b.g->'cleanup') = 'object' THEN 'dropped'
+                           WHEN jsonb_typeof(b.g->'stopped'->'invalidIndex') = 'object' THEN CASE WHEN b.g->'stopped'->'nothingElseLeft' = 'false'::jsonb THEN 'stays_unproven' ELSE 'stays' END
+                           WHEN b.g->'stopped'->'nothingElseLeft' = 'false'::jsonb THEN 'unproven' END
+                 FROM (SELECT replace(pb.body, '\\u0000', '\\ufffd')::jsonb->'content'->'giveUp' AS g
+                         FROM operations.plan_bodies pb WHERE pb.plan_id = o.plan_id) b)
+            END AS left_index,
             (SELECT count(*)::int FROM approvals.plan_approvals a
               WHERE a.operation_id = o.operation_id AND a.decision = 'approved') AS approvals_given,
             (SELECT count(*)::int FROM approvals.plan_approvals a
@@ -543,6 +550,7 @@ export async function operationView(
     endedBetween,
     waitingFor,
     canceledByRequester,
+    leftIndex: row.textOrNull('left_index'),
   }
   return {
     id,
@@ -1069,6 +1077,17 @@ async function blockingOf(
   return undefined
 }
 
+/** What giving up did with an INVALID index, in the words of the result. */
+const LEFT_INDEX: Readonly<Record<string, string>> = {
+  dropped: 'the INVALID index it left is dropped, ',
+  stays:
+    'an INVALID index stays (the plan names it): the verification of later migrations fails until it is dropped or rebuilt; ',
+  stays_unproven:
+    'an INVALID index stays (the plan names it; later verifications fail until it is gone) and perhaps more: have your human look at the target; ',
+  unproven:
+    'nothing proves that the stopped statement left nothing behind (have your human look at the target), ',
+}
+
 /** Giving up left the stopped migration as it was, or nobody could confirm that it did not. */
 const GIVE_UP_UNCONFIRMED: OperationResolution = {
   kind: 'replan',
@@ -1100,6 +1119,8 @@ export function resolutionOfOperation(o: {
   readonly waitingFor: { readonly operationId: string } | null
   /** UXT-5 N6: the operation's requester canceled it (not an approver, not the server). */
   readonly canceledByRequester?: boolean
+  /** What giving a migration up did with the INVALID index it had left (a key of `LEFT_INDEX`). */
+  readonly leftIndex?: string | null
 }): OperationResolution {
   switch (o.state) {
     case 'awaiting_approval':
@@ -1174,7 +1195,7 @@ export function resolutionOfOperation(o: {
         kind: 'none',
         reason:
           o.kind === GIVE_UP_KIND
-            ? 'The migration is given up and that is verified: it is not applied, what its finished statements created stays, and the target takes migrations again.'
+            ? `The migration is given up and that is verified: it is not applied, ${LEFT_INDEX[o.leftIndex ?? ''] ?? ''}what its finished statements created stays, and the target takes migrations again. The same migration can be planned again; it then starts at its first statement, so what stayed must be gone or allowed for.`
             : 'Applied and verified.',
       }
     case 'canceled':
@@ -1237,7 +1258,7 @@ export function resolutionOfOperation(o: {
         ? {
             kind: 'replan',
             reason:
-              'A non-transactional migration stopped part-way. Plan a resume, or giving it up (migration_resume_plan, giveUp), or report it to your human; nothing is rolled back automatically.',
+              'A non-transactional migration stopped part-way; nothing is rolled back automatically. Plan a resume (migration_resume_plan), or giving it up (giveUp: true) if the change is no longer wanted. What your human has already decided is enough to plan either.',
           }
         : {
             kind: 'ask_human',
@@ -1274,7 +1295,7 @@ export function resolutionOfOperation(o: {
         return {
           kind: 'replan',
           reason:
-            'It stopped part-way. Plan a resume, or giving it up (migration_resume_plan, giveUp), or report it to your human.',
+            'It stopped part-way. Plan a resume (migration_resume_plan), or giving it up (giveUp: true) if the change is no longer wanted. What your human has already decided is enough to plan either.',
         }
       }
       return {

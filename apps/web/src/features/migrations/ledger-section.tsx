@@ -759,6 +759,13 @@ function PendingBlock({
                           label={t('migrations.ledger.column.migration')}
                         />
                       </div>
+                      {bundle.givenUp === undefined ? null : (
+                        <p className="m-0 text-xs text-foreground-light" data-given-up="">
+                          {t('migrations.pending.givenUp')}{' '}
+                          <ObservedTime observedAt={bundle.givenUp.at} withDate />.{' '}
+                          {t('migrations.pending.givenUpNext')}
+                        </p>
+                      )}
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       <UntrustedName

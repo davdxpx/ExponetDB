@@ -3754,7 +3754,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.status.get",
-        "cloud.exponet.db/toolVersion": 5
+        "cloud.exponet.db/toolVersion": 6
       },
       "annotations": {
         "destructiveHint": false,
@@ -3964,6 +3964,33 @@
                 "checksum": {
                   "description": "Apply checksum sha256:c1:<hex>.",
                   "type": "string"
+                },
+                "givenUp": {
+                  "additionalProperties": false,
+                  "description": "It stopped part-way here and was given up: not applied, what had finished stays. It can be planned again (from its first statement); revised or discarded only if no other target has it applied.",
+                  "properties": {
+                    "at": {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "operationId": {
+                      "anyOf": [
+                        {
+                          "description": "op_ id (ULID).",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "operationId"
+                  ],
+                  "type": "object"
                 },
                 "migrationId": {
                   "description": "Migration ULID.",

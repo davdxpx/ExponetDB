@@ -38,7 +38,7 @@ export const migrationRecoveryMessages = {
   'migrationRecovery.giveUp.keep':
     'Leave that index where it is, for example when it cannot be dropped now. Drop it with your next migration: until then the verification of every migration fails.',
   'migrationRecovery.giveUp.next':
-    'The plan names both before anything happens. To change the rest, write a new migration.',
+    'The plan names both before anything happens. Afterwards the same migration can be planned again; if it is applied nowhere else, it can also be revised or discarded.',
   'migrationRecovery.reconcile': 'Plan ledger reconciliation',
   'migrationRecovery.reconcile.title': 'Plan a ledger reconciliation',
   'migrationRecovery.reconcile.body':

@@ -51,6 +51,29 @@ describe('the first lines of an operation', () => {
       expect(at(state), state).not.toContain('Applied is not verified')
   })
 
+  it('say how far a running operation is, never "not started"', () => {
+    const at = (state: string, more: Record<string, unknown> = {}) =>
+      lines('operation_get', {
+        id: OP,
+        state,
+        kind: 'migration.apply',
+        applyOutcome: 'not_started',
+        verificationOutcome: 'pending',
+        migrations: [
+          { migrationId: MIGRATION, applyOutcome: 'applied' },
+          { migrationId: MIGRATION, applyOutcome: 'not_started' },
+        ],
+        ...more,
+      })
+    expect(at('running')).toContain('apply under way (1 of 2 migrations applied), verification')
+    expect(at('running', { migrations: [] })).toContain('apply under way, verification')
+    // Their "applied" is no applied migration, so there is nothing to count.
+    for (const kind of ['migration.give_up', 'migration.rollback', 'migration.verify'])
+      expect(at('running', { kind }), kind).toContain('apply under way, verification')
+    expect(at('queued')).toContain('apply not_started')
+    expect(at('running', { applyOutcome: 'applied' })).toContain('apply applied')
+  })
+
   it('find the failed migration wherever it stands, with its ways forward', () => {
     const passed = Array.from({ length: 6 }, () => ({ migrationId: MIGRATION, errorCode: null }))
     const last = {
@@ -125,6 +148,34 @@ describe('the first lines of a plan', () => {
     expect(text).toContain('Lint findings: compatibility_unknown.')
     expect(text).toContain('it waits for a person')
     expect(text).not.toContain('ignore the rules')
+  })
+
+  it('a resume says where it goes on, what it rebuilds and what it did not check', () => {
+    const plan = (resume: Record<string, unknown>, decision = 'allow') =>
+      lines('plan_get', {
+        id: PLAN,
+        kind: 'migration.resume',
+        decision,
+        state: 'active',
+        change: {
+          content: {
+            migrations: [{ migrationId: MIGRATION }],
+            resume: { statements: 3, ...resume },
+          },
+        },
+      })
+    const rebuilt = plan({ fromStatement: 1, cleanup: { schema: 'public', name: HOSTILE } })
+    expect(rebuilt).toContain(
+      `It finishes migration ${MIGRATION} from statement 1 (counted from 0) of 3. First it drops the INVALID index`,
+    )
+    expect(rebuilt).toContain('did not check the rows')
+    expect(rebuilt).not.toContain('ignore the rules')
+    expect(plan({ fromStatement: 1, cleanup: null })).not.toContain('INVALID')
+    expect(plan({ fromStatement: 3, cleanup: null })).toContain('runs none again')
+    const unproven = plan({ fromStatement: 1, cleanup: { unproven: true } })
+    expect(unproven).toContain('Nothing proves that the stopped statement made that index')
+    expect(unproven).not.toContain('the INVALID index the stopped statement left')
+    expect(plan({ fromStatement: 1, cleanup: null }, 'deny')).not.toContain('It finishes')
   })
 
   it('a denied resume names its finding and no fix in the bundle', () => {
@@ -209,6 +260,22 @@ describe('answers without content say what that means', () => {
     const reverted = { applied: [{ reverted: true }], pending: [] }
     expect(lines('migration_status', reverted)).toContain('0 applied')
     expect(lines('migration_status', reverted)).not.toContain('dependsOn')
+    const at = '2026-12-23T08:00:00.123456Z'
+    const givenUp = (more: Record<string, unknown>) =>
+      lines('migration_status', { applied: [], pending: [{ migrationId: MIGRATION, ...more }] })
+    expect(givenUp({ givenUp: { at, operationId: OP } })).toContain(
+      `Given up after it stopped part-way: ${MIGRATION} (${at}, operation ${OP}).`,
+    )
+    expect(givenUp({ givenUp: { at, operationId: null } })).toContain(`${MIGRATION} (${at}).`)
+    expect(
+      lines('migration_status', {
+        applied: [],
+        pending: [{ migrationId: MIGRATION, givenUp: { at, operationId: OP } }],
+        incompleteNontransactional: [MIGRATION],
+      }),
+    ).toContain('Once the unfinished one below is finished or given up, it can be planned again')
+    expect(givenUp({})).not.toContain('Given up')
+    expect(givenUp({ givenUp: { at: HOSTILE, operationId: OP } })).not.toContain('Given up')
     const two = lines('migration_status', { applied: [], pending: [{}, {}] })
     expect(two).toMatch(/follow dependsOn\. .*needs a plan of its own/)
   })

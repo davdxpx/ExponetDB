@@ -714,6 +714,9 @@ describe('a unique index on rows with duplicates', () => {
     await onStaging('DELETE FROM public.accounts WHERE id = 9002')
     const cleaned = await resume(true)
     expect(cleaned.isError, cleaned.content[0]?.text.slice(0, 900)).toBeUndefined()
+    expect(cleaned.content[0]?.text).toContain(
+      `It finishes migration ${id} from statement 0 (counted from 0) of 1. First it drops the INVALID index`,
+    )
     const done = await run(cleaned.structuredContent?.['id'])
     expect(done.structuredContent).toMatchObject({ state: 'succeeded' })
     expect(done.content[0]?.text.split('\n')[0]).not.toContain('Applied is not verified')
@@ -779,7 +782,10 @@ describe('a unique index on rows with duplicates', () => {
     expect(done.structuredContent).toMatchObject({
       state: 'succeeded',
       migrations: [{ migrationId: id, applyOutcome: 'not_applied' }],
-      resolution: { kind: 'none', reason: expect.stringContaining('it is not applied') },
+      resolution: {
+        kind: 'none',
+        reason: expect.stringContaining('the INVALID index it left is dropped'),
+      },
     })
 
     expect(done.content[0]?.text.split('\n')[1]).toMatch(
@@ -794,6 +800,29 @@ describe('a unique index on rows with duplicates', () => {
     expect(next.isError, next.content[0]?.text.slice(0, 900)).toBeUndefined()
     const status = await agent.call('migration_status', { target: w.ids.stagingTarget })
     expect(status.content[0]?.text).not.toContain('is not finished')
+    const operationId = done.structuredContent?.['id']
+    expect(status.structuredContent?.['pending']).toContainEqual(
+      expect.objectContaining({
+        migrationId: id,
+        givenUp: { at: expect.any(String), operationId },
+      }),
+    )
+    expect(status.content[0]?.text).toContain(`Given up after it stopped part-way: ${id} (`)
+    // The same migration again, under its id; this time its index is left where it is.
+    const replanned = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [{ ...made, files: { ...made.files, 'migration.yaml': yaml } }],
+      defaults: DEFAULTS,
+    })
+    expect(replanned.isError, replanned.content[0]?.text.slice(0, 900)).toBeUndefined()
+    const twice = await run(replanned.structuredContent?.['id'])
+    expect(twice.structuredContent).toMatchObject({ applyOutcome: 'partially_applied' })
+    const left = await run((await giveUp({ cleanup: false })).structuredContent?.['id'])
+    expect(left.structuredContent).toMatchObject({
+      state: 'succeeded',
+      resolution: { kind: 'none', reason: expect.stringContaining('an INVALID index stays') },
+    })
+    await onStaging('DROP INDEX public.accounts_note_unique')
     await onStaging('DELETE FROM public.accounts WHERE id IN (9101, 9102)')
   })
 })

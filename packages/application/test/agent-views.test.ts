@@ -238,6 +238,21 @@ describe('giving up a stopped migration', () => {
     })
     expect(done).toMatchObject({ kind: 'none' })
     expect(done.reason).toContain('it is not applied')
+    expect(done.reason).toContain('can be planned again')
+    expect(done.reason).not.toContain('INVALID')
+    const reason = (leftIndex: string) =>
+      resolutionOfOperation({
+        ...facts,
+        state: 'succeeded',
+        applyOutcome: 'applied',
+        verificationOutcome: 'passed',
+        leftIndex,
+      }).reason ?? ''
+    expect(reason('dropped')).toContain('the INVALID index it left is dropped')
+    expect(reason('stays')).toContain('an INVALID index stays')
+    expect(reason('unproven')).toContain('have your human look at the target')
+    for (const left of ['dropped', 'stays', 'stays_unproven', 'unproven'])
+      expect(reason(left).length).toBeLessThanOrEqual(512)
     for (const applyOutcome of ['not_applied', 'partially_applied', 'unknown'] as const) {
       const failed = resolutionOfOperation({ ...facts, state: 'failed', applyOutcome })
       expect(failed.kind, applyOutcome).toBe('replan')
@@ -694,6 +709,7 @@ describe('advice after an operation that is no migration', () => {
     const conditions = [
       undefined,
       'unique_violation',
+      'duplicate_table',
       'query_canceled',
       'insufficient_privilege',
     ] as const
@@ -707,6 +723,13 @@ describe('advice after an operation that is no migration', () => {
     expect(before('query_canceled', 'environment')).toMatch(/same limit/)
     expect(before('query_canceled', 'transient')).not.toMatch(/same limit/)
     expect(before('insufficient_privilege', 'definition')).toMatch(/grants it first/)
+    // A wrong text is not finished by running it again, and its change is still wanted.
+    const wrong = before('undefined_column', 'definition')
+    expect(wrong).toMatch(
+      /Otherwise give it up .* corrected text or, if it is already applied on another/,
+    )
+    expect(wrong).not.toMatch(/Then finish it|no longer wanted/)
+    expect(before('unique_violation', 'environment')).toMatch(/Then finish it.*no longer wanted/)
   })
 
   it('a plan that ended between two migrations is planned again, never resumed', () => {

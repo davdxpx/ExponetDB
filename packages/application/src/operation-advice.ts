@@ -101,7 +101,9 @@ export interface StoppedStatement {
 /** Conditions whose way forward is another than the one of their kind. */
 const BEFORE_RESUME_OF: Readonly<Record<string, string>> = {
   unique_violation:
-    'Some rows share a value that must be unique: a resume fails until they are corrected, and no other migration can be planned here until it is finished or given up. Find them with GROUP BY over the columns of the index; the application or a person corrects them.',
+    'Some rows share a value that must be unique: a resume fails until they are corrected, and no other migration can be planned here until this one is finished or given up. Find them with GROUP BY over the columns of the index.',
+  duplicate_table:
+    'Something of that name is already there, and neither a resume nor giving up removes it. A person looks at it first and drops or renames it (an INVALID index of an earlier attempt is dropped).',
   query_canceled:
     'It ran longer than the time limit of its migration. A resume has the same limit, so it helps only when the server has less to do then; otherwise report it to your human.',
   insufficient_privilege:
@@ -112,7 +114,7 @@ const BEFORE_RESUME_OF: Readonly<Record<string, string>> = {
 const BEFORE_RESUME: Readonly<Record<FailureKind, string>> = {
   data: 'The rows that are there do not allow the change, so a resume fails again until they are corrected. No other migration can be planned here until this one is finished or given up, so the application or a person corrects the rows.',
   definition:
-    'The statement does not fit the database as it is, so a resume without another change fails the same way. Its text is fixed now: give it up and bring the change in a new migration, or report it to your human.',
+    'The statement does not fit the database as it is, so a resume without another change fails the same way.',
   environment:
     'The server could not do it (space, memory or another limit). An administrator settles that first.',
   transient: 'It met a lock, a conflict or a lost connection, so a resume can succeed.',
@@ -136,9 +138,14 @@ export function stoppedAdvice(stopped: StoppedStatement): { message: string; rem
     Object.hasOwn(BEFORE_RESUME_OF, stopped.condition)
       ? BEFORE_RESUME_OF[stopped.condition]
       : BEFORE_RESUME[stopped.failureKind ?? 'unknown']
+  // A resume runs the same text: where that text is wrong, giving up is how the change goes on.
+  const next =
+    before === BEFORE_RESUME.definition
+      ? 'If another change can make the database fit it, a person makes that change and migration_resume_plan finishes it. Otherwise give it up (migration_resume_plan with giveUp: true; what finished stays). Then plan it again with a corrected text or, if it is already applied on another target (its text is fixed then), write a new migration.'
+      : 'Then finish it: migration_resume_plan (cleanup: true rebuilds the INVALID index of a failed build). If the change is no longer wanted: giveUp: true, which removes an INVALID index it built; what finished stays. What your human has already decided is enough to plan either.'
   return {
     message: `${which}, outside a transaction${stopped.condition === undefined ? '' : ` (${stopped.condition})`}. What ran before that stays applied; the change is not complete.`,
-    remediation: `${before} Then plan the rest with migration_resume_plan (cleanup: true rebuilds the INVALID index a failed concurrent build leaves), or end it with giveUp: true (not applied; what finished stays). migration_status shows where it stands.`,
+    remediation: `${before} ${next}`,
   }
 }
 

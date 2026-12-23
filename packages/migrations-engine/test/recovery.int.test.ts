@@ -11,6 +11,7 @@ import {
   planMigrationVerify,
   readProgress,
 } from '../src/index.ts'
+import { givenUpStarts } from '../src/target.ts'
 import { DEFAULTS, migrationWorld, type Target, type World } from './world.ts'
 
 /**
@@ -964,6 +965,8 @@ const giveUpPlan = (t: Target, id: string, keepIndex = false) =>
   w.h.serve.transaction('test.recovery.give_up', (tx) =>
     planMigrationGiveUp(tx, w.ctx, w.a, t.record.targetId, id, { keepIndex }),
   )
+/** The migrations the target reports as given up and not started again. */
+const givenUpOf = async (t: Target) => [...(await observed(t, (tx) => givenUpStarts(tx))).entries()]
 const GIVEN = { state: 'succeeded', applyOutcome: 'applied', verificationOutcome: 'passed' }
 const relation = async (t: Target, name: string) =>
   (await bySuperuser(t, `SELECT to_regclass('public.${name}')::text AS found`))[0]?.['found']
@@ -1006,18 +1009,25 @@ describe('giving up a migration that stopped part-way', () => {
     expect(await readProgress(w.h.worker, op.operationId)).toMatchObject([
       { migrationId: id, applyOutcome: 'not_applied', gate: { givenUp: true, finished: 1 } },
     ])
+    expect(await givenUpOf(t)).toEqual([
+      [id, { operationId: op.operationId, at: expect.stringMatching(/^\d{4}-.*Z$/) }],
+    ])
     // Nothing is left to resume or to give up, and a resume planned earlier runs nothing.
     await expect(resumePlan(t, id)).rejects.toMatchObject({ code: 'NOT_FOUND' })
     await expect(giveUpPlan(t, id)).rejects.toMatchObject({ code: 'NOT_FOUND' })
     await expect(w.apply(earlier)).rejects.toMatchObject({ code: 'PLAN_STALE' })
-    // The target takes migrations again, and the bundle itself with a corrected text.
+    // The target takes migrations again, also the bundle itself. Unchanged it meets what stayed:
+    // nothing of that start takes effect, so the migration still shows as given up.
     const again = (up: string) =>
       w.plan(t, {
         bundles: [w.bundle({ id, name: 'nt-kill', up, transactional: false, dependsOn: [base] })],
       })
+    expect(await w.apply(await again(NT_KILL_UP))).toMatchObject({ applyOutcome: 'not_applied' })
+    expect(await givenUpOf(t)).toMatchObject([[id, { operationId: op.operationId }]])
     expect(
       await w.apply(await again('CREATE INDEX CONCURRENTLY nt_kill_idx ON public.items (id);\n')),
     ).toMatchObject({ state: 'succeeded' })
+    expect(await givenUpOf(t)).toEqual([])
     // Applied now: its text is fixed for good.
     await expect(again(NT_KILL_UP)).rejects.toMatchObject({ code: 'MIGRATION_CHECKSUM_MISMATCH' })
   })
@@ -1037,7 +1047,11 @@ describe('giving up a migration that stopped part-way', () => {
       state: 'needs_attention',
     })
     await expect(discard(t, id)).rejects.toMatchObject(HALF_APPLIED)
-    expect(await w.apply(await giveUpPlan(t, id))).toMatchObject(GIVEN)
+    // Stopped a second time: it is unfinished again, not given up.
+    expect(await givenUpOf(t)).toEqual([])
+    const second = await w.apply(await giveUpPlan(t, id))
+    expect(second).toMatchObject(GIVEN)
+    expect(await givenUpOf(t)).toMatchObject([[id, { operationId: second.operationId }]])
     expect(await discard(t, id)).toMatchObject({ status: 'discarded' })
   })
 
