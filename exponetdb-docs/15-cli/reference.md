@@ -110,7 +110,7 @@ exit codes are in [`README.md`](./README.md).
 | [`migration ingest`](#migration-ingest) | remote | mutation | Store the local bundles on the server without planning (a corrected verify.sql becomes a new revision). |
 | [`migration apply`](#migration-apply) | remote | mutation | Plan and apply migrations, then wait until applied and verified (exit 0 only then). |
 | [`migration verify`](#migration-verify) | remote | mutation | Run a migration’s verification again on a target and wait for its result. |
-| [`migration resume`](#migration-resume) | remote | plan | Plan resuming a non-transactional migration that stopped part-way (an explicit new plan). |
+| [`migration resume`](#migration-resume) | remote | plan | Plan resuming a non-transactional migration that stopped part-way, or giving it up (an explicit new plan). |
 | [`migration rollback`](#migration-rollback) | remote | plan | Plan rolling back the latest migration with its down.sql (an explicit new plan; never automatic). |
 | [`migration import analyze`](#migration-import-analyze) | remote | plan | Plan a legacy import analysis: replay the legacy files on a scratch target and classify them. |
 | [`migration import scratch-reset-sql`](#migration-import-scratch-reset-sql) | remote | read | Print the SQL that resets a used scratch target in place (run it with psql -v ON_ERROR_STOP=1 as a superuser on that database): it keeps the database and its identity marker and recreates the managed schemas with their grants and extensions. |
@@ -154,6 +154,7 @@ exit codes are in [`README.md`](./README.md).
 | [`schema diff`](#schema-diff) | remote | read | Compare two targets (or a target and a fingerprint) object by object. |
 | [`drift check`](#drift-check) | remote | plan | Run a drift check of a target now (expected vs. live schema). |
 | [`diagnose query-stats`](#diagnose-query-stats) | remote | read | Normalized statements of a target with calls, time, rows and I/O over a window (pg_stat_statements). |
+| [`diagnose query-history`](#diagnose-query-history) | remote | read | One statement over time: calls and mean time per interval, and the migrations of the same time. |
 | [`diagnose table-stats`](#diagnose-table-stats) | remote | read | Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target. |
 | [`diagnose advisors`](#diagnose-advisors) | remote | read | Run the live advisors of a target (read-only): security, performance, operations, change safety. |
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
@@ -1992,7 +1993,7 @@ Runs: against the server; effect: mutation; action: `migration.verify`; scopes: 
 
 ### migration resume
 
-Plan resuming a non-transactional migration that stopped part-way (an explicit new plan).
+Plan resuming a non-transactional migration that stopped part-way, or giving it up (an explicit new plan).
 
 ```text
 exponetdb migration resume <migration> [flags]
@@ -2005,6 +2006,8 @@ Runs: against the server; effect: plan; action: `migration.resume.plan`; scopes:
 | `migration` (required) | The migration id. |
 | `--target <target>` | A target id (tgt_…) or path (product/project/environment). (required) |
 | `--cleanup` | Drop the INVALID index the stopped statement left (by its OID). |
+| `--give-up` | Plan giving it up instead: it stays not applied, an INVALID index is dropped, what finished stays (not with --cleanup or --break-glass). |
+| `--keep-index` | With --give-up: leave the INVALID index; drop it with your next migration, until then verifications fail. |
 | `--break-glass <bgl_…>` | Plan under an active break-glass grant of yours. |
 | `--apply` | Apply the plan at once and wait. |
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
@@ -2789,6 +2792,25 @@ Runs: against the server; effect: read; action: `query_stats.list`; scopes: `dia
 | `--to <time>` | Window end (RFC 3339). |
 | `--order <total_time\|mean_time\|calls\|io>` | Order of the statements. |
 | `--limit <number>` | Statements to show (1 to 500). |
+
+### diagnose query-history
+
+One statement over time: calls and mean time per interval, and the migrations of the same time.
+
+The query id is the QUERY ID column of `diagnose query-stats`. Put `--` before an id that starts with a minus sign. An interval without a value says why (no sample, or no value of this statement recorded); it is never a zero. Migrations in the same time are a coincidence, never a proven cause.
+
+```text
+exponetdb diagnose query-history <target> <query-id> [flags]
+```
+
+Runs: against the server; effect: read; action: `query_stats.list`; scopes: `diagnostics.read`; output: `StatementHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `query-id` (required) | The query id of pg_stat_statements. |
+| `--range <24h\|7d\|30d\|1y>` | How far back (default 7d). |
+| `--role <name>` | Only the calls of this database role. |
 
 ### diagnose table-stats
 

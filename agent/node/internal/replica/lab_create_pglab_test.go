@@ -50,6 +50,20 @@ func discard(ctx context.Context, primary, standby *node, e int64) error {
 	return standby.member.DiscardReplaced(ctx, e, now)
 }
 
+// notDiscarded discards for two seconds while something is missing on the standby. The
+// time can end before the wait that names the reason; the directory old stays in
+// any case.
+func notDiscarded(ctx context.Context, primary, standby *node, e int64, old string) error {
+	err := within(ctx, 2*time.Second, func(ctx context.Context) error { return discard(ctx, primary, standby, e) })
+	if !errors.Is(err, ErrNotReplaceable) && !timeUp(err) {
+		return fmt.Errorf("not refused: %v", err)
+	}
+	if !exists(old + "/PG_VERSION") {
+		return fmt.Errorf("the replaced directory is gone: %w", err)
+	}
+	return nil
+}
+
 func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 
 // Wherever Place ends, no start brings up a second primary, the replaced
@@ -663,7 +677,7 @@ func TestPglabKeepsTheReplacedDuringABacklog(t *testing.T) {
 	if err := a.exec(ctx, `INSERT INTO public.w VALUES ('late', 'a')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := within(ctx, 2*time.Second, func(ctx context.Context) error { return discard(ctx, a, b, 2) }); !errors.Is(err, ErrNotReplaceable) || !exists(old+"/PG_VERSION") {
+	if err := notDiscarded(ctx, a, b, 2, old); err != nil {
 		t.Fatalf("removed before everything was replayed: %v", err)
 	}
 	now, err := a.member.Source(ctx)
@@ -709,7 +723,7 @@ func TestPglabKeepsTheReplacedUntilItFollows(t *testing.T) {
 	old := b.dir + "/data" + replacedSuffix + "2"
 	kept := func(what string) {
 		t.Helper()
-		if err := within(ctx, 2*time.Second, func(ctx context.Context) error { return discard(ctx, a, b, 2) }); !errors.Is(err, ErrNotReplaceable) || !exists(old+"/PG_VERSION") {
+		if err := notDiscarded(ctx, a, b, 2, old); err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
 	}

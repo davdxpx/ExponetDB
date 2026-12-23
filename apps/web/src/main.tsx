@@ -13,7 +13,7 @@ import { initLetterShortcuts } from './lib/preferences/shortcuts.ts'
 import { initSidebarMode } from './lib/preferences/sidebar.ts'
 import { initTheme } from './lib/preferences/theme.ts'
 import { createQueryClient } from './lib/query/client.ts'
-import { leaveForSignIn, SESSION_QUERY_KEY } from './lib/session/session.ts'
+import { leaveForOtherPerson, leaveForSignIn, SESSION_QUERY_KEY } from './lib/session/session.ts'
 import './styles/app.css'
 
 // A one-time link's token leaves the address bar and the history first, before the router,
@@ -34,7 +34,20 @@ const client = new ApiClient({
       clearCache: () => queryClient.clear(),
       hadSession: () => queryClient.getQueryData(SESSION_QUERY_KEY) !== undefined,
     }),
+  onPersonChanged: (person) =>
+    leaveForOtherPerson(person, {
+      location,
+      clearPage: () => {
+        page.unmount()
+        queryClient.clear()
+      },
+    }),
 })
+// Another tab or window may have signed somebody else in while this one was not in use.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void client.checkPerson()
+})
+window.addEventListener('focus', () => void client.checkPerson())
 const router = createAppRouter()
 
 declare module '@tanstack/react-router' {
@@ -59,7 +72,8 @@ const root = document.getElementById('root')
 if (root === null) {
   throw new Error('the page has no #root element')
 }
-createRoot(root).render(
+const page = createRoot(root)
+page.render(
   <StrictMode>
     <AppProviders services={services}>
       <RouterProvider router={router} />

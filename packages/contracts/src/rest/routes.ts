@@ -290,6 +290,8 @@ import {
   SessionListSchema,
   SqlClassificationRequestSchema,
   SqlClassificationSchema,
+  STATEMENT_HISTORY_RANGES,
+  StatementHistorySchema,
   TableStatsSchema,
   TargetHealthHistoryQuerySchema,
   TargetHealthHistorySchema,
@@ -1025,6 +1027,24 @@ export const ROUTES = [
     }),
     response: { status: 200, schema: QueryStatsSchema },
     errors: [...LIVE_TARGET_ERRORS, 'CAPABILITY_UNAVAILABLE'],
+  },
+  {
+    operationId: 'getStatementHistory',
+    method: 'get',
+    path: '/targets/{target}/query-stats/{pgQueryId}/history',
+    summary:
+      'One statement over time: calls, time and rows per interval, with the migrations and resets of the same time (sampled, nothing is read from the target).',
+    action: 'query_stats.list',
+    pathParams: z.strictObject({
+      target: TargetRefSchema,
+      pgQueryId: z.string().regex(/^-?[0-9]{1,20}$/),
+    }),
+    query: z.strictObject({
+      range: z.enum(STATEMENT_HISTORY_RANGES).optional(),
+      role: z.string().min(1).max(63).optional(),
+    }),
+    response: { status: 200, schema: StatementHistorySchema },
+    errors: ['TARGET_NOT_FOUND', 'NOT_FOUND'],
   },
   {
     operationId: 'getRawStatement',
@@ -2509,6 +2529,7 @@ export const NODE_ROUTES = [
       'NODE_OBSERVATION_STALE',
       'REGISTRY_CONFLICT',
       'HBA_WOULD_LOCK_OUT',
+      'EVENT_TRIGGERS_ENABLED',
     ],
   },
   {
@@ -2753,7 +2774,7 @@ export const MIGRATION_ROUTES = [
     method: 'post',
     path: '/targets/{target}/migrations/{migrationId}/resume-plans',
     summary:
-      'Plan resuming a non-transactional bundle that stopped part-way (migration.resume), bound to its event log and partial state.',
+      'Plan resuming a non-transactional bundle that stopped part-way (migration.resume), or giving it up (migration.give_up, `giveUp`), bound to its event log and partial state.',
     action: 'migration.resume.plan',
     pathParams: migrationParams,
     body: MigrationResumeRequestSchema,

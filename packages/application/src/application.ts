@@ -41,7 +41,10 @@ import {
   type Outcome,
   oauth,
   oneStepSelfApproval,
+  ownApprovalAllowed,
   ownCliGrant,
+  type Page,
+  type PageRequest,
   type PlanActor,
   type PlanSetEntry,
   type Principal,
@@ -55,6 +58,7 @@ import {
   planSetImpact,
   policySettingsView,
   type RequestMeta,
+  readPage,
   readStepUp,
   recoveryCodeLogin,
   redeemReceipt,
@@ -201,7 +205,6 @@ import {
   withdrawPlan,
 } from '@exponetdb/operations'
 import {
-  approvalSelfApproval,
   authorizationWindowLimits,
   PolicyEngine,
   principalFacts,
@@ -1448,27 +1451,9 @@ export class Application {
       }
       const operations = await operationsOfPlans(tx, [plan.planId])
       const read = planRead(await planView(tx, plan), operations.get(plan.planId))
-      // UXT-5 F10: whether the person behind this plan may approve it themselves, from the
-      // effective parameter of approval.self-approval at the plan's target (null: not knowable).
-      let selfApproval: boolean | null = null
-      const target =
-        read.subject.targetId === null ? undefined : await findTarget(tx, read.subject.targetId)
-      if (target !== undefined) {
-        const scope = {
-          productId: target.productId,
-          projectId: target.projectId,
-          environmentId: target.environmentId,
-          targetId: target.targetId,
-        }
-        const params = resolveParams(
-          approvalSelfApproval,
-          await readPolicySettings(tx, scope),
-          scope,
-        )
-        if (params.ok && typeof params.value['allowed'] === 'boolean') {
-          selfApproval = params.value['allowed']
-        }
-      }
+      // UXT-5 F10: whether the person behind this plan may approve it themselves, read as the
+      // approval reads it.
+      const selfApproval = await ownApprovalAllowed(tx, plan)
       return explainPlan(read, plan.body, principalOf(caller).client, { selfApproval })
     })
   }
@@ -1640,12 +1625,18 @@ export class Application {
 
   async identities(
     caller: Caller,
-    query: { readonly state?: IdentityView['state'] | undefined; readonly limit: number },
-  ): Promise<{ items: IdentityView[]; nextCursor: null }> {
+    query: PageRequest & { readonly state?: IdentityView['state'] | undefined },
+  ): Promise<Page<IdentityView>> {
     await this.#authorize(this.#d.auth.store, 'identity.list', caller, INSTALLATION)
-    const all = await listIdentities(this.#d.auth.store)
-    const items = all.filter((i) => query.state === undefined || i.state === query.state)
-    return { items: await this.#withProfiles(items.slice(0, query.limit)), nextCursor: null }
+    const page = await readPage(
+      'identities',
+      query,
+      (limit, after) =>
+        listIdentities(this.#d.auth.store, { state: query.state, limit, after: after?.rank }),
+      // The number in the label (`human #12`) is what the list is sorted by.
+      (identity) => Number(identity.label.split('#')[1]),
+    )
+    return { ...page, items: await this.#withProfiles(page.items) }
   }
 
   async identity(caller: Caller, identityId: IdentityId): Promise<IdentityView> {
@@ -1721,7 +1712,9 @@ export class Application {
   }
 
   async approvals(caller: Caller): Promise<{ items: ApprovalQueueItem[] }> {
-    await this.#authorize(this.#d.auth.store, 'approval.list', caller, INSTALLATION)
+    // Phase 1 only: a person who approves for one product, project or environment has a queue
+    // too. Which operations are in it is decided below, for each plan on its recorded subject.
+    await this.#admit(this.#d.auth.store, 'approval.list', caller)
     const items = await approvalQueue(this.#d.auth.store, sessionOf(caller))
     // Only what the caller may decide on: the engine on each plan's recorded subject.
     const decidable: ApprovalQueueItem[] = []
@@ -2071,7 +2064,8 @@ export class Application {
   /**
    * Audit events, newest first (`audit.search`): `audit.read` at the
    * installation for everything, or covering one target for its events
-   * only (`target`). Actors stay pseudonymous; a change description, the
+   * only (`target`). Without a target, a person or a grant that may not read
+   * everything gets the events of the targets they may. Actors stay pseudonymous; a change description, the
    * request pseudonyms and the decision are not part of the read view.
    */
   async auditEvents(
@@ -2098,7 +2092,7 @@ export class Application {
   ): Promise<{ items: AuditEventView[]; nextCursor: string | null }> {
     const limit = query.limit ?? 100
     const before = decodeAuditCursor(query.cursor)
-    if (query.target === undefined && restricted(caller)) {
+    if (query.target === undefined && !(await this.#readsWholeAudit(caller))) {
       return this.#auditEventsOfVisibleTargets(caller, query, limit, before)
     }
     return this.#d.auth.store.transaction('application.audit.search', async (tx) => {
@@ -2150,9 +2144,25 @@ export class Application {
     })
   }
 
+  /** Whether the caller may read every audit event, not only those of some targets. */
+  async #readsWholeAudit(caller: Caller): Promise<boolean> {
+    if (restricted(caller)) return false
+    const decision = await this.#d.authorizer.authorize(
+      this.#d.auth.store,
+      {
+        action: 'audit.search',
+        principal: principalOf(caller),
+        ...(caller.kind === 'bearer' ? { resource: caller.resource } : {}),
+      },
+      INSTALLATION,
+    )
+    return decision.allowed
+  }
+
   /**
    * `audit.search` without a target for a grant restricted to tiers or
-   * targets (authorization.md §1, Wave 7 decision): the events of the
+   * targets, and for a person whose `audit.read` does not cover the
+   * installation (authorization.md §1): the events of the
    * targets the grant covers and the identity may read the audit of, never
    * an installation-wide event, never a refusal of the whole list. At most
    * `SCAN_LIMIT` events are examined per call; the cursor continues the scan.
@@ -2198,10 +2208,10 @@ export class Application {
       const decided = new Map<string, boolean>()
       const items: AuditEventView[] = []
       let next: string | null = null
+      let last: string | null = null
       let scanned = 0
       for (const row of rows) {
-        if (scanned === SCAN_LIMIT || items.length === limit) break
-        scanned++
+        if (scanned === SCAN_LIMIT) break
         const targetId = row.text('target_id')
         let allowed = decided.get(targetId)
         if (allowed === undefined) {
@@ -2220,10 +2230,15 @@ export class Application {
             ).allowed
           decided.set(targetId, allowed)
         }
+        // A full page looks on for one more event the caller may read: a cursor that only stood
+        // for hidden ones would say that something happened there.
+        if (allowed && items.length === limit) return { items, nextCursor: last }
+        scanned++
+        next = encodeAuditCursor(row.text('seq'))
         if (allowed) {
           items.push(auditView(JSON.parse(row.text('event')) as Record<string, unknown>))
+          last = next
         }
-        next = encodeAuditCursor(row.text('seq'))
       }
       if (scanned === rows.length) next = null
       return { items, nextCursor: next }
@@ -4145,19 +4160,20 @@ export class Application {
 
   async grants(
     caller: Caller,
-    query: {
+    query: PageRequest & {
       readonly identity?: IdentityId | undefined
       readonly state?: 'active' | 'revoked' | 'expired' | undefined
-      readonly limit: number
     },
-  ): Promise<{ items: GrantView[]; nextCursor: null }> {
+  ): Promise<Page<GrantView>> {
     await this.#authorize(this.#d.auth.store, 'oauth.grant.list', caller, INSTALLATION)
-    const items = await oauth.listGrantViews(this.#d.auth.store, this.publicOrigin, {
-      ...(query.identity === undefined ? {} : { identityId: query.identity }),
-      ...(query.state === undefined ? {} : { state: query.state }),
-      limit: query.limit,
-    })
-    return { items, nextCursor: null }
+    return readPage('grants', query, (limit, after) =>
+      oauth.listGrantViews(this.#d.auth.store, this.publicOrigin, {
+        ...(query.identity === undefined ? {} : { identityId: query.identity }),
+        ...(query.state === undefined ? {} : { state: query.state }),
+        limit,
+        after,
+      }),
+    )
   }
 
   async revokeGrant(
@@ -4183,11 +4199,16 @@ export class Application {
 
   async oauthClients(
     caller: Caller,
-    query: { readonly state?: OAuthClientView['state'] | undefined; readonly limit: number },
-  ): Promise<{ items: OAuthClientView[]; nextCursor: null }> {
+    query: PageRequest & { readonly state?: OAuthClientView['state'] | undefined },
+  ): Promise<Page<OAuthClientView>> {
     await this.#authorize(this.#d.auth.store, 'oauth.client.list', caller, INSTALLATION)
-    const items = await oauth.listClientViews(this.#d.auth.store, query)
-    return { items, nextCursor: null }
+    return readPage(
+      'oauth_clients',
+      query,
+      (limit, after) =>
+        oauth.listClientViews(this.#d.auth.store, { state: query.state, limit, after }),
+      (client) => (client.state === 'pending' ? 1 : 0),
+    )
   }
 
   async oauthClient(caller: Caller, clientId: OAuthClientId): Promise<OAuthClientView> {
@@ -4279,13 +4300,11 @@ export class Application {
 
   // ----- service accounts and API keys (identity.md §5) -----
 
-  async serviceAccounts(
-    caller: Caller,
-    query: { readonly limit: number },
-  ): Promise<{ items: ServiceAccountView[]; nextCursor: null }> {
+  async serviceAccounts(caller: Caller, query: PageRequest): Promise<Page<ServiceAccountView>> {
     await this.#authorize(this.#d.auth.store, 'service_account.list', caller, INSTALLATION)
-    const items = await oauth.serviceAccountViews(this.#d.auth.store, this.publicOrigin, query)
-    return { items, nextCursor: null }
+    return readPage('service_accounts', query, (limit, after) =>
+      oauth.serviceAccountViews(this.#d.auth.store, this.publicOrigin, { limit, after }),
+    )
   }
 
   async serviceAccount(caller: Caller, identityId: IdentityId): Promise<ServiceAccountView> {
@@ -4393,14 +4412,16 @@ export class Application {
 
   async apiKeys(
     caller: Caller,
-    query: { readonly serviceAccount?: IdentityId | undefined; readonly limit: number },
-  ): Promise<{ items: ApiKeyView[]; nextCursor: null }> {
+    query: PageRequest & { readonly serviceAccount?: IdentityId | undefined },
+  ): Promise<Page<ApiKeyView>> {
     await this.#authorize(this.#d.auth.store, 'api_key.list', caller, INSTALLATION)
-    const items = await oauth.listApiKeys(this.#d.auth.store, {
-      ...(query.serviceAccount === undefined ? {} : { identityId: query.serviceAccount }),
-      limit: query.limit,
-    })
-    return { items, nextCursor: null }
+    return readPage('api_keys', query, (limit, after) =>
+      oauth.listApiKeys(this.#d.auth.store, {
+        ...(query.serviceAccount === undefined ? {} : { identityId: query.serviceAccount }),
+        limit,
+        after,
+      }),
+    )
   }
 
   /** The only response that carries an API key: once, at creation. */

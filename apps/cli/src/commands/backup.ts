@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import type { BackupProtection, BackupRepository, Drill, RestoreRunbook } from '@exponetdb/sdk'
+import type {
+  BackupCatalog,
+  BackupProtection,
+  BackupRepository,
+  Drill,
+  RestoreRunbook,
+} from '@exponetdb/sdk'
 import { bodyFromFile, checkedBody, FILE_FLAG, planCommand } from '../cli/planning.ts'
 import { arg, fieldListCommand, flag, showCommand } from '../cli/reads.ts'
 import { must, RemoteFailure } from '../cli/remote.ts'
@@ -104,12 +110,12 @@ function protectionTone(state: BackupProtection['state']): Tone {
 }
 
 /** A drill passed, and no backup policy says when the next one is due. */
-const cadenceMissing = (drill: BackupProtection['drill']): boolean =>
-  drill.state === 'overdue' && drill.cadenceDays === null
+const cadenceMissing = (p: BackupProtection): boolean =>
+  p.drill.state === 'overdue' && p.reasons.includes('drill_cadence_missing')
 
 /** The state of the restore drills in words. */
-const drillWords = (drill: BackupProtection['drill']): string =>
-  cadenceMissing(drill) ? 'passed, no cadence set' : drill.state.replaceAll('_', ' ')
+const drillWords = (p: BackupProtection): string =>
+  cadenceMissing(p) ? 'passed, no cadence set' : p.drill.state.replaceAll('_', ' ')
 
 /** A reason that needs more than its code: what is there, what is missing and what to do. */
 const REASON_WORDS: Readonly<Record<string, string>> = {
@@ -136,6 +142,37 @@ const lastChecked = (p: BackupProtection, now: number): string =>
     : p.reasons.some((r) => r.startsWith('checked_'))
       ? 'none that counts'
       : 'never'
+
+/** What a recovery can reach, which is not what counts as protection. */
+function recoverableBlocks(c: BackupCatalog): Block[] {
+  const known = c.repositories.filter((r) => r.recoverable !== undefined)
+  if (known.length === 0) return []
+  return [
+    {
+      kind: 'table',
+      columns: [
+        { title: 'RESTORABLE FROM' },
+        { title: 'FIRST TIME', flexible: true },
+        { title: 'LAST TIME', flexible: true },
+      ],
+      rows: known.map((r) => [
+        r.id,
+        r.recoverable == null ? 'none proven' : r.recoverable.from,
+        r.recoverable == null ? '-' : r.recoverable.to,
+      ]),
+    },
+    ...(c.protection.pitrWindow === null && known.some((r) => r.recoverable != null)
+      ? [
+          {
+            kind: 'text',
+            lines: [
+              'These times can be restored, as last listed. They do not count as protection: only a complete, recent list of a copy away from the database server does.',
+            ],
+          } as const,
+        ]
+      : []),
+  ]
+}
 
 /** The measured protection of a cluster: the state, why it is not protected, RPO, RTO, drills. */
 export function protectionBlocks(p: BackupProtection, now: number): Block[] {
@@ -166,20 +203,20 @@ export function protectionBlocks(p: BackupProtection, now: number): Block[] {
           'RTO (measured)',
           p.rto.measuredSeconds === null
             ? 'not measured (no counted drill passed)'
-            : `${seconds(p.rto.measuredSeconds)} (drill ${dash(p.rto.drillId)}, ${ago(p.rto.drillAt, now)})`,
+            : `${seconds(p.rto.measuredSeconds)} (the restore alone, drill ${dash(p.rto.drillId)}, ${ago(p.rto.drillAt, now)})`,
         ],
         [
           'RTO objective',
           p.rto.objectiveSeconds === null ? 'not set' : seconds(p.rto.objectiveSeconds),
         ],
         [
-          'PITR window',
+          'PITR window that counts',
           p.pitrWindow === null ? 'none' : `${p.pitrWindow.from} to ${p.pitrWindow.to}`,
         ],
         ['Last physical backup checked', lastChecked(p, now)],
         [
           'Drills',
-          `${drillWords(p.drill)}${p.drill.lastPassedAt === null ? '' : `, last passed ${ago(p.drill.lastPassedAt, now)}`}${p.drill.cadenceDays === null ? '' : `, every ${p.drill.cadenceDays} days`}`,
+          `${drillWords(p)}${p.drill.lastPassedAt === null ? '' : `, last passed ${ago(p.drill.lastPassedAt, now)}`}${p.drill.cadenceDays === null ? '' : `, every ${p.drill.cadenceDays} days`}`,
         ],
       ],
     },
@@ -358,7 +395,7 @@ export const backupCommands: readonly CommandSpec[] = [
       c.protection.state,
       seconds(c.protection.rpo.achievableSeconds),
       lastChecked(c.protection, now),
-      drillWords(c.protection.drill),
+      drillWords(c.protection),
       c.protection.reasons.length === 0 ? '-' : c.protection.reasons.join(', '),
     ],
     empty: 'No clusters you may read.',
@@ -387,7 +424,7 @@ export const backupCommands: readonly CommandSpec[] = [
         rows: [
           ['Catalog', `${c.state}, ${c.source}, ${ago(c.observedAt, now)}`],
           [
-            'WAL window',
+            'WAL window that counts',
             c.walWindow === null ? 'none' : `${c.walWindow.from} to ${c.walWindow.to}`,
           ],
           ['Last drill', c.lastDrillAt === null ? 'never' : ago(c.lastDrillAt, now)],
@@ -420,6 +457,7 @@ export const backupCommands: readonly CommandSpec[] = [
         ]),
         empty: 'No repositories.',
       },
+      ...recoverableBlocks(c),
       {
         kind: 'table',
         columns: [

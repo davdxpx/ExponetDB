@@ -66,8 +66,14 @@ function basesOf(backups: readonly SelectableBackup[]): SelectableBackup[] {
     .sort((a, b) => Date.parse(b.view.finishedAt ?? '') - Date.parse(a.view.finishedAt ?? ''))
 }
 
+/** The part of a backup that decides which archive carries it on. */
+export interface ArchivedBackup {
+  readonly view: Pick<SelectableBackup['view'], 'repositoryId' | 'postgresMajor'>
+  readonly walStart: string | null
+}
+
 export function coverageFor(
-  b: SelectableBackup,
+  b: ArchivedBackup,
   coverage: readonly CoverageRecord[],
 ): CoverageRecord | undefined {
   if (b.walStart === null) return undefined
@@ -84,7 +90,7 @@ export function coverageFor(
 }
 
 /** The WAL from the base's start to the coverage's end is continuous: no gap ends after the base starts. */
-export function continuousFrom(b: SelectableBackup, c: CoverageRecord | undefined): boolean {
+export function continuousFrom(b: ArchivedBackup, c: CoverageRecord | undefined): boolean {
   if (c === undefined || b.walStart === null) return false
   return c.gapEnds.every((end) => end <= (b.walStart as string))
 }
@@ -117,6 +123,26 @@ function resolved(
     systemIdentifier: b.systemIdentifier,
     engineVersion: b.view.engineVersion,
   }
+}
+
+/**
+ * The newest base that ended by then. One whose WAL start is unknown names no archive: an older one
+ * with an archive reaches the time too. A backup recorded with another system identifier is never that
+ * older one; the mirror records the cluster's present identifier for each, so only a difference there counts.
+ */
+function baseBefore(
+  bases: readonly SelectableBackup[],
+  coverage: readonly CoverageRecord[],
+  atMs: number,
+): SelectableBackup | undefined {
+  const reaching = bases.filter((b) => Date.parse(b.view.finishedAt ?? '') <= atMs)
+  const newest = reaching[0]
+  return (
+    reaching.find(
+      (b) =>
+        b.systemIdentifier === newest?.systemIdentifier && coverageFor(b, coverage) !== undefined,
+    ) ?? newest
+  )
 }
 
 export function selectSource(
@@ -156,7 +182,7 @@ export function selectSource(
     }
     case 'pitr': {
       const reaches = (x: SelectableBackup) => Date.parse(x.view.finishedAt ?? '') <= request.atMs
-      const b = today.find(reaches)
+      const b = baseBefore(today, coverage, request.atMs)
       if (b === undefined) {
         return verified.some(reaches)
           ? refused
@@ -191,7 +217,9 @@ export function selectSource(
       if (!(to > from)) return { ok: false, reason: 'point_in_time_outside_window' }
       const at = Math.floor(from + random() * (to - from))
       // The newest verified base at or before the drawn instant.
-      const base = today.find((x) => Date.parse(x.view.finishedAt ?? '') <= at) ?? oldest.b
+      const newest = baseBefore(today, coverage, at)
+      const base =
+        newest !== undefined && coverageFor(newest, coverage) !== undefined ? newest : oldest.b
       return { ok: true, source: resolved(base, coverageFor(base, coverage), at) }
     }
   }

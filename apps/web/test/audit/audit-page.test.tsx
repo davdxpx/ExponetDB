@@ -341,6 +341,35 @@ describe('the audit search', () => {
   })
 })
 
+describe('the audit of some databases', () => {
+  it('says whose events are listed, and asks for no check of the whole log', async () => {
+    const world = auditWorld()
+    world.scopes = [{ kind: 'product', productId: 'prd_01JZ0000000000000000000001' }]
+    world.on('GET', '/api/v1/audit-events', { items: [event()], nextCursor: 'older' })
+    const { container } = mountApp('/audit', world)
+    expect(await screen.findByText(/events of the databases your role covers/)).toBeVisible()
+    expect(await screen.findByText(/Older events may match too/)).toBeVisible()
+    expect(document.getElementById('audit-chain')).toBeNull()
+    expect(world.requests.some((r) => r.path === '/api/v1/audit-events/chain')).toBe(false)
+    // Not a missing permission: they hold it, for their databases.
+    expect(container.textContent).not.toContain('Missing permission')
+    expect(document.getElementById('audit-filters')).not.toBeNull()
+    // The export is of the whole log.
+    expect(screen.queryByRole('button', { name: 'Download audit export' })).toBeNull()
+    expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('claims no more than it read when nothing is found', async () => {
+    const world = auditWorld()
+    world.scopes = [{ kind: 'product', productId: 'prd_01JZ0000000000000000000001' }]
+    world.on('GET', '/api/v1/audit-events', { items: [], nextCursor: null })
+    mountApp('/audit', world)
+    expect(
+      await screen.findByText(/found no events of the databases your role covers/),
+    ).toBeVisible()
+  })
+})
+
 describe('the audit export', () => {
   const HEADER = {
     type: 'header',

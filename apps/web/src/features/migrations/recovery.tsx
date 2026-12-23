@@ -44,7 +44,8 @@ import {
  * recovery, Wave 6; ADR-0022): "Verify again" runs verify.sql of an applied
  * migration as an operation (never up.sql); "Plan rollback" plans its
  * down.sql; "Plan resume" plans the continuation of a non-transactional
- * bundle that stopped part-way; "Plan ledger reconciliation" plans an
+ * bundle that stopped part-way and "Give up" its end without completing it;
+ * "Plan ledger reconciliation" plans an
  * explicit decision when the mirror differs from the ledger; "Plan an import
  * analysis" plans the replay of legacy files on a scratch target; "Purge
  * unused revisions" plans removing bundle revisions no plan references.
@@ -352,6 +353,67 @@ export function ResumeAction({
           />
           <Label htmlFor={checkId} className="text-sm font-normal leading-snug">
             {t('migrationRecovery.resume.cleanup')}
+          </Label>
+        </div>
+      </FormDialog>
+    </>
+  )
+}
+
+/** "Give up" for one non-transactional migration that stopped part-way and shall not be completed. */
+export function GiveUpAction({
+  migrationId,
+  targetPath,
+}: {
+  readonly migrationId: string
+  readonly targetPath: string
+}): ReactNode {
+  const { client } = useApi()
+  const createPlan = useGuardedPlan()
+  const notPermitted = useNotPermitted()
+  const checkId = useId()
+  const [open, setOpen] = useState(false)
+  const [keep, setKeep] = useState(false)
+  return (
+    <>
+      <ActionButton
+        label={t('migrationRecovery.giveUp', { migration: migrationId })}
+        disabledReason={notPermitted('migrations.plan')}
+        onClick={() => {
+          setKeep(false)
+          setOpen(true)
+        }}
+        data-action="give-up"
+      />
+      <FormDialog
+        open={open}
+        onOpenChange={setOpen}
+        title={t('migrationRecovery.giveUp.title')}
+        description={t('migrationRecovery.giveUp.body')}
+        submitLabel={t('migrationRecovery.plan')}
+        onSubmit={() =>
+          createPlan(() =>
+            client.operation('planMigrationResume', {
+              params: { target: targetPath, migrationId },
+              body: keep ? { giveUp: true, cleanup: false } : { giveUp: true },
+            }),
+          )
+        }
+      >
+        <p className="m-0 font-mono text-sm">{migrationId}</p>
+        <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-sm">
+          <li>{t('migrationRecovery.giveUp.stays')}</li>
+          <li>{t('migrationRecovery.giveUp.dropped')}</li>
+          <li>{t('migrationRecovery.giveUp.next')}</li>
+        </ul>
+        <div className="flex items-start gap-2">
+          <Checkbox
+            id={checkId}
+            checked={keep}
+            onCheckedChange={(value) => setKeep(value === true)}
+          />
+          <Label htmlFor={checkId} className="text-sm font-normal leading-snug">
+            {t('migrationRecovery.giveUp.keep')}
           </Label>
         </div>
       </FormDialog>

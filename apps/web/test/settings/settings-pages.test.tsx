@@ -356,6 +356,43 @@ describe('the policies page', () => {
     expect(await axeViolations(container)).toEqual([])
   })
 
+  it.each([
+    [{ mode: 'disabled' }, null],
+    [{ sensitiveColumns: [] }, 'None. Values show to whoever may read rows.'],
+    [{ sensitiveColumns: ['public.users.email'] }, 'public.users.email'],
+  ])(
+    'shows the masked columns a target sets itself, and only those (%j)',
+    async (params, shown) => {
+      const world = settingsWorld()
+      world.on('GET', '/api/v1/policy-settings', {
+        rules: [
+          dataReadRule({
+            settings: [
+              {
+                createdAt: T0,
+                operationId: null,
+                params,
+                revision: 1,
+                scopeId: TARGET,
+                scopeKind: 'target',
+              },
+            ],
+          }),
+        ],
+      })
+      mountApp('/settings/policies', world)
+      const row = await waitFor(() => {
+        const found = [...document.querySelectorAll('#data-read-policy li')].find((li) =>
+          li.textContent?.includes(TARGET),
+        )
+        if (found === undefined) throw new Error('no target')
+        return found
+      })
+      if (shown === null) expect(row.textContent).not.toContain('Masked columns')
+      else expect(row.textContent).toContain(shown)
+    },
+  )
+
   it('plans a data-read change for one production target and refuses a malformed column', async () => {
     const user = userEvent.setup()
     const world = settingsWorld()
@@ -450,6 +487,51 @@ describe('the policies page', () => {
     await user.click(within(form).getByRole('button', { name: 'Create plan to change setting' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
   })
+
+  it.each([
+    [false, 'default', true],
+    [true, 'changed', false],
+    // An older server does not say it: nothing is claimed.
+    [undefined, 'changed', false],
+  ])(
+    'marks the setting of a target that changes nothing (rule takes target settings: %s)',
+    async (takesTargetSettings, state, marked) => {
+      const world = settingsWorld()
+      world.on('GET', '/api/v1/policy-settings', {
+        rules: [
+          {
+            appliesTo: ['approval.approve'],
+            defaults: { allowed: true },
+            description: 'Approving your own plan.',
+            id: 'approval.self-approval',
+            settings: [
+              {
+                createdAt: T0,
+                operationId: null,
+                params: { allowed: false },
+                revision: 1,
+                scopeId: TARGET,
+                scopeKind: 'target',
+              },
+            ],
+            severity: 'deny',
+            ...(takesTargetSettings === undefined ? {} : { takesTargetSettings }),
+            version: 1,
+          },
+        ],
+      })
+      mountApp('/settings/policies', world)
+      const row = await waitFor(() => {
+        const found = document.querySelector<HTMLElement>('li[data-rule="approval.self-approval"]')
+        if (found === null) throw new Error('no row')
+        return found
+      })
+      expect(row).toHaveAttribute('data-state', state)
+      expect(row.textContent).toContain(TARGET)
+      expect(row.textContent?.includes('No effect')).toBe(marked)
+      expect(row.textContent?.includes('The setting of the installation applies.')).toBe(marked)
+    },
+  )
 
   it('shows every rule but the data-read rule as a closed row that names its state', async () => {
     const world = settingsWorld()
