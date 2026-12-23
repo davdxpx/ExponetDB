@@ -934,9 +934,10 @@ Runs: against the server; effect: plan; action: `target.register.plan`; scopes: 
 
 | Argument or flag | Meaning |
 |---|---|
-| `--project <prj_…>` | The project. Required unless --file is given. |
-| `--environment <env_…>` | The environment. Required unless --file is given. |
-| `--database <dbs_…>` | The registered database. Required unless --file is given. |
+| `--project <project>` | A project id (prj_…) or path (product/project). Required unless --file is given. |
+| `--environment <env>` | An environment of the project's product (id or slug). Required unless --file is given. |
+| `--database <database>` | The registered database: its id (dbs_…), or its name with --cluster. Required unless --file is given. |
+| `--cluster <cls_…>` | The cluster of a --database given by name. |
 | `--mode <managed\|observed>` | observed: needs the observer credential only, writes nothing to the database and never activates (ADR-0039). Default managed. |
 | `--file <path>` | The request as a JSON or YAML file (checked against the contract). |
 | `--apply` | Apply the plan at once and wait until applied and verified. |
@@ -1161,8 +1162,8 @@ Runs: against the server; effect: read; action: `cluster.bootstrap_sql.get`; sco
 | `cluster` (required) | A cluster id. |
 | `--file <path>` | A new file to write (0600). |
 | `--database <names>` | Databases of the cluster not registered yet. |
-| `--project <prj_…>` | A project whose targets will be placed here: its execution roles too (needs migrations.read on it). |
-| `--environment <env_…>` | Only this environment of --project. |
+| `--project <project>` | A project (id or product/project) whose targets will be placed here: its execution roles too (needs migrations.read on it). |
+| `--environment <env>` | Only this environment (id or slug) of --project. |
 | `--ledger <supabase,drizzle,applied_migrations>` | Legacy ledgers the observer may read during an import. |
 | `--roles <all\|observer>` | observer: only the observer role, for an observed target on a hosted provider whose administrator is not a superuser (ADR-0039). |
 
