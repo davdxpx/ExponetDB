@@ -5,13 +5,19 @@ import {
   COMPATIBILITY_ORDER,
   type CompatibilityClass,
   countTokens,
+  type LockFact,
   type LockSeverity,
   loadParser,
+  lockedRelation,
   MAX_REQUEST_PARSE_TOKENS,
   mostSevere,
   type ObjectRef,
+  planCode,
+  type RelationLinks,
   type StatementFacts,
+  type StoredCodeCatalog,
   type SupportedMajor,
+  type TableReach,
   type VerifyRefusalCode,
   verifyDirectives,
   worstSeverity,
@@ -23,6 +29,8 @@ import {
   validateBundle,
 } from '../format/index.ts'
 import { buildGraph, type MigrationGraph } from '../graph/index.ts'
+import { LinkedLocks, uncertain } from './linked-locks.ts'
+import { plain } from './live-tables.ts'
 import { LINT_RULES, type LintLevel, type LintRule, type LintRuleId } from './rules.ts'
 
 /**
@@ -43,12 +51,22 @@ export interface CatalogFacts {
   /** `schema.name` → relation facts (null size: statistics missing). */
   readonly relations: ReadonlyMap<
     string,
-    { readonly relkind: string; readonly bytes: number | null; readonly rows: number | null }
+    {
+      readonly relkind: string
+      readonly bytes: number | null
+      readonly indexBytes?: number | null
+      readonly rows: number | null
+    }
   >
   /** Schema-qualified function, type or operator class name → the extension that owns it. */
   readonly extensionObjects?: ReadonlyMap<string, string>
-  /** `schema.table.column` with a validated `CHECK (column IS NOT NULL)`. */
-  readonly provenNotNull?: ReadonlySet<string>
+  /** `schema.table.column` with a validated `CHECK (column IS NOT NULL)`, and the names of these. */
+  readonly provenNotNull?: ReadonlyMap<string, readonly string[]>
+  /** The code the database runs by itself with a statement: triggers, defaults, views, … */
+  readonly storedCode?: StoredCodeCatalog
+  /** Foreign keys, partitions and views: what a statement locks beside what it names. */
+  /** Null when the target has more than can be told; absent when nobody asked. */
+  readonly links?: RelationLinks | null
 }
 
 export interface AppliedRecord {
@@ -288,6 +306,8 @@ interface Emitter {
       readonly large?: boolean | null
       readonly factsUnavailable?: boolean
       readonly code?: VerifyRefusalCode
+      /** The way out for this statement, where the rule's own does not fit. */
+      readonly remediation?: string
     },
   ): void
 }
@@ -344,7 +364,7 @@ class Rules {
           level: escalatedFrom === null ? level : 'error',
           blocking,
           message,
-          remediation: r.remediation,
+          remediation: at.remediation ?? r.remediation,
           migrationId,
           file: at.file ?? (at.statement !== undefined && at.statement !== null ? 'up.sql' : null),
           statementIndex: at.statement?.index ?? null,
@@ -380,6 +400,18 @@ function relationFacts(
   return undefined
 }
 
+/** What is known of the table behind a lock the statement names itself. */
+function reachOf(
+  s: StatementFacts,
+  ref: { readonly schema: string | null; readonly name: string },
+): TableReach | undefined {
+  const i = s.locks.findIndex((l) => {
+    const on = lockedRelation(l.on)
+    return on !== null && on.schema === ref.schema && on.name === ref.name
+  })
+  return s.reach?.[i]
+}
+
 /**
  * Whether a table is non-trivial (analysis.md §3): true, false, or null
  * when the size is not known (offline, or statistics missing). A table
@@ -390,12 +422,18 @@ function isLarge(
   ref: { readonly schema: string | null; readonly name: string },
   searchPath: readonly string[],
   createdHere: ReadonlySet<string>,
+  s: StatementFacts,
 ): boolean | null {
   if (createdHere.has(key(ref.schema ?? searchPath[0] ?? null, ref.name))) return false
-  const facts = relationFacts(ctx.catalog, ref, searchPath)
+  const reach = reachOf(s, ref)
+  // The rows that are written to a new table come from somewhere, under every lock held.
+  if (reach?.empty === true && s.details.dataChange === undefined) return false
+  const facts = reach ?? relationFacts(ctx.catalog, ref, searchPath)
   if (facts === undefined) return null
   const bytes = ctx.project?.lint?.sizeThreshold?.bytes ?? DEFAULT_THRESHOLD.bytes
   const rows = ctx.project?.lint?.sizeThreshold?.rows ?? DEFAULT_THRESHOLD.rows
+  const known = reach?.atLeast
+  if (known !== undefined && (known.bytes > bytes || known.rows > rows)) return true
   if (facts.bytes === null && facts.rows === null) return null
   return (facts.bytes ?? 0) > bytes || (facts.rows ?? 0) > rows
 }
@@ -424,6 +462,35 @@ export function verifyChecks(major: SupportedMajor, text: string): VerifyCheck[]
   }))
 }
 
+/** The way without a long lock, where it differs from what the rule says for the usual case. */
+const SAFE_WAY = {
+  partitionedIndex:
+    'Create the index ON ONLY the partitioned table, build it on each partition with CREATE INDEX CONCURRENTLY in bundles of their own, then ALTER INDEX … ATTACH PARTITION each of them.',
+  partitionedKey:
+    'ALTER TABLE ONLY the partitioned table ADD the key, build it on each partition with CREATE UNIQUE INDEX CONCURRENTLY and ADD CONSTRAINT … USING INDEX, then ALTER INDEX … ATTACH PARTITION each of them.',
+  partitionedForeignKey:
+    'Add the foreign key NOT VALID to each partition and validate it there, in migrations applied before this one. This statement then takes these over and reads no rows.',
+  exclusion:
+    'PostgreSQL can neither add an exclusion constraint NOT VALID nor from an index built before: make a new table that has it and move the rows.',
+  key: 'A key cannot be added NOT VALID: build it with CREATE UNIQUE INDEX CONCURRENTLY in a bundle of its own, then ADD CONSTRAINT … USING INDEX.',
+  columnKey:
+    'Add the column alone, build the key with CREATE UNIQUE INDEX CONCURRENTLY in a bundle of its own, then ADD CONSTRAINT … USING INDEX.',
+  columnCheck:
+    'Add the column alone and the CHECK as a constraint NOT VALID, then VALIDATE CONSTRAINT in a separate migration.',
+  domain:
+    'Add the column with the base type of the domain and its rule as a CHECK NOT VALID, then VALIDATE CONSTRAINT in a separate migration.',
+} as const
+
+function safeWay(s: StatementFacts, partitioned: boolean): { readonly remediation?: string } {
+  if (s.details.addsExclusion === true) return { remediation: SAFE_WAY.exclusion }
+  if (s.details.buildsIndex === true) {
+    return { remediation: partitioned ? SAFE_WAY.partitionedKey : SAFE_WAY.key }
+  }
+  return partitioned && s.details.foreignKeys !== undefined && s.details.checksRows !== true
+    ? { remediation: SAFE_WAY.partitionedForeignKey }
+    : {}
+}
+
 const FILE_REASONS: Readonly<Record<string, string>> = {
   invalid_directory_name: 'The directory name is not <ULID>_<name>.',
   unexpected_file: 'A file other than migration.yaml, up.sql, verify.sql and down.sql.',
@@ -450,13 +517,25 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
   // CHECK (column IS NOT NULL) constraints this request adds, by `table.constraint`: validated or
   // pending, and gone when a later statement drops them.
   const checkProofs = new Map<string, { column: string; validated: boolean }>()
+  // Columns (`schema.table.column`) and constraints of the target this request drops, also of the
+  // tables below: a proof that is gone proves nothing.
+  const lost = new Set<string>()
+  // Code, a rename or a cascade can take a proof away under a name nobody looks for.
+  let proofsKnown = true
   let unnamedChecks = 0
+  // Columns of a row type, and those of a type this request can have made one.
+  const rowColumns = new Set(ctx.catalog?.links?.rowColumns)
+  const rowColumn = (column: string) => ctx.catalog?.links === null || rowColumns.has(column)
   const provenInRequest = (column: string): boolean =>
     [...checkProofs.values()].some((p) => p.validated && p.column === column)
   // Tables earlier bundles of the request create: new, so small, whatever the live catalog lacks.
   const createdInRequest = new Set<string>()
   const requestBudget = ctx.parseTokenBudget ?? MAX_REQUEST_PARSE_TOKENS
   let parsedTokens = 0
+  // Shared by the bundles in their order; every down.sql stands for itself.
+  const storedCode = ctx.catalog?.storedCode
+  const code = storedCode === undefined ? undefined : planCode(ctx.major, storedCode)
+  const linked = new LinkedLocks(ctx.catalog?.relations ?? new Map(), ctx.catalog?.links)
   const forbiddenSchemas = new Set(ctx.project?.lint?.forbiddenSchemas ?? [])
   const forbiddenFunctions = new Set(ctx.project?.lint?.forbiddenFunctions ?? [])
 
@@ -513,7 +592,11 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
     if (!overBudget) parsedTokens += tokens
     const analysis = overBudget
       ? undefined
-      : analyzeMigrationSql(ctx.major, upText, { trustedExtensions: trusted })
+      : analyzeMigrationSql(ctx.major, upText, {
+          trustedExtensions: trusted,
+          searchPath,
+          ...(code === undefined ? {} : { code }),
+        })
     let statements: readonly StatementFacts[] = []
     if (analysis === undefined) {
       emit(
@@ -532,7 +615,7 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
         { file: 'up.sql', line: analysis.line, column: analysis.column },
       )
     } else {
-      statements = analysis.statements
+      statements = linked.apply(analysis.statements, searchPath)
     }
     let rollbackStatements: readonly StatementFacts[] = []
     const downBytes = input.files.get('down.sql')
@@ -545,7 +628,11 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       if (!downOver) parsedTokens += downTokens
       const downAnalysis = downOver
         ? undefined
-        : analyzeMigrationSql(ctx.major, downText, { trustedExtensions: trusted })
+        : analyzeMigrationSql(ctx.major, downText, {
+            trustedExtensions: trusted,
+            searchPath,
+            ...(storedCode === undefined ? {} : { code: planCode(ctx.major, storedCode) }),
+          })
       if (downAnalysis === undefined) {
         emit(
           'parse_error',
@@ -610,15 +697,69 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       }
       created = newTablesAt(statements, searchPath, s.index, requestCreated)
       const table = tableOf(s)
-      const large = table === null ? null : isLarge(ctx, table, searchPath, created)
+      const reach = table === null ? undefined : reachOf(s, table)
+      // A new table that took over one of the target has its rows.
+      if (reach?.adopted === true && table !== null) {
+        const name = key(table.schema ?? searchPath[0] ?? null, table.name)
+        created = new Set([...created].filter((c) => c !== name))
+      }
+      const large = table === null ? null : isLarge(ctx, table, searchPath, created, s)
       // Columns of this statement's SET NOT NULL that nothing proves (also used by unsafe_not_null).
-      const unprovenNotNull = (s.details.notNullWithoutProof ?? []).filter((column) => {
-        const columnKey =
-          table === null
+      // PostgreSQL drops constraints before it looks for a proof, wherever they stand.
+      const loses = s.details.loses
+      const gone = new Set(
+        loses?.tables.flatMap((t) => [
+          ...loses.columns.map((c) => `${plain(t)}.${c}`),
+          ...loses.constraints.map((c) => `${plain(t)}#${c}`),
+        ]),
+      )
+      for (const c of gone) lost.add(c)
+      for (const [at, proof] of gone.size === 0 ? [] : checkProofs) {
+        if (gone.has(proof.column) || gone.has(at)) checkProofs.delete(at)
+      }
+      if (
+        uncertain(s) ||
+        s.cascade ||
+        // A column or a constraint has another name now; a table stays known.
+        (s.type === 'RenameStmt' && s.details.renamedTo === undefined)
+      ) {
+        proofsKnown = false
+      }
+      // The name on the target, where its proofs are known by it.
+      const on =
+        reach?.table !== undefined
+          ? plain(reach.table)
+          : table === null
             ? ''
-            : `${key(table.schema ?? searchPath[0] ?? null, table.name)}.${column}`
-        return !(ctx.catalog?.provenNotNull?.has(columnKey) ?? false) && !provenInRequest(columnKey)
-      })
+            : key(table.schema ?? searchPath[0] ?? null, table.name)
+      const proofOf = (column: string): boolean => {
+        if (rowColumn(`${on}.${column}`)) return false
+        const proofs = ctx.catalog?.provenNotNull?.get(`${on}.${column}`) ?? []
+        return (
+          (!lost.has(`${on}.${column}`) && proofs.some((name) => !lost.has(`${on}#${name}`))) ||
+          provenInRequest(`${on}.${column}`)
+        )
+      }
+      const unprovenNotNull = (s.details.notNullWithoutProof ?? []).filter((c) => !proofOf(c))
+      const proven = s.details.whenNotNullProven
+      const [own, ...others] = s.locks
+      if (
+        proven !== undefined &&
+        proofsKnown &&
+        unprovenNotNull.length === 0 &&
+        own !== undefined
+      ) {
+        // No row is read: the lock is as brief as a change of the catalog.
+        statements = statements.with(s.index, { ...s, locks: [{ ...own, ...proven }, ...others] })
+      }
+      if (proven !== undefined && !proofsKnown && unprovenNotNull.length === 0 && large !== false) {
+        emit(
+          'unsafe_not_null',
+          'SET NOT NULL scans the table under ACCESS EXCLUSIVE if a statement before it took away the CHECK that proves it.',
+          { statement: s, large: false },
+        )
+      }
+      for (const column of s.details.rowTyped ?? []) rowColumns.add(`${on}.${column}`)
       if (transactional) {
         const tableKey =
           table === null ? null : key(table.schema ?? searchPath[0] ?? null, table.name)
@@ -638,29 +779,51 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
           (dataChange ||
             (s.details.validatesConstraints?.length ?? 0) > 0 ||
             (s.details.createIndex !== undefined && !s.details.createIndex.concurrent) ||
-            (!provenOnly && s.locks.some((l) => l.duration === 'scan' || l.duration === 'rewrite')))
-        const since = tableKey === null ? undefined : heldLocks.get(tableKey)
+            (!provenOnly &&
+              // A rewrite that only a type nobody knows would cause is no reason to stop.
+              (s.details.typeUnknown === true
+                ? s.details.checksRows === true ||
+                  s.details.buildsIndex === true ||
+                  s.details.addedColumnChecked === true ||
+                  s.locks.slice(1).some((l) => l.duration === 'scan')
+                : s.locks.some((l) => l.duration === 'scan' || l.duration === 'rewrite'))))
+        // By name, and by table where it has another name now or belongs to a locked one.
+        const since =
+          tableKey === null
+            ? undefined
+            : (heldLocks.get(tableKey) ?? reach?.heldSince?.statement ?? undefined)
+        const lockedTable =
+          tableKey !== null && heldLocks.has(tableKey) ? tableKey : reach?.heldSince?.on
         if (slow && since !== undefined && table !== null && large !== false) {
           emit(
             'lock_held_across_slow_statement',
-            `${s.kind} runs while the lock of statement ${since} on ${tableKey} is held until COMMIT.`,
+            `${s.kind} runs while the lock of statement ${since} on ${lockedTable} is held until COMMIT.`,
             { statement: s, large },
           )
         }
         for (const l of s.locks) {
           if (l.mode !== 'ACCESS EXCLUSIVE' && l.mode !== 'SHARE ROW EXCLUSIVE') continue
-          const held = l.on.includes('.') ? l.on : key(searchPath[0] ?? null, l.on)
+          const on = lockedRelation(l.on)
+          if (on === null) continue
+          const held = key(on.schema ?? searchPath[0] ?? null, on.name)
           if (!heldLocks.has(held)) heldLocks.set(held, s.index)
         }
       }
       const create = s.details.createIndex
+      const partitioned =
+        reach?.partitioned ??
+        (table !== null && relationFacts(ctx.catalog, table, searchPath)?.relkind === 'p')
       if (create !== undefined && !create.concurrent) {
-        const l = isLarge(ctx, create.table, searchPath, created)
-        if (l !== false) {
+        const l = isLarge(ctx, create.table, searchPath, created, s)
+        if (l !== false && !(partitioned && create.only)) {
           emit(
             'create_index_without_concurrently',
             `CREATE INDEX on ${key(create.table.schema, create.table.name)} blocks writes for the whole build${l === null ? ' (table size not known here)' : ''}.`,
-            { statement: s, large: l },
+            {
+              statement: s,
+              large: l,
+              ...(partitioned ? { remediation: SAFE_WAY.partitionedIndex } : {}),
+            },
           )
         }
       }
@@ -698,22 +861,15 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       // A validated CHECK (column IS NOT NULL) of this request proves the column for the
       // SET NOT NULL statements after it (VC-030): added valid, or added NOT VALID and validated;
       // dropping the constraint takes the proof back.
-      const tableOfRef = (ref: { schema: string | null; name: string }) =>
-        key(ref.schema ?? searchPath[0] ?? null, ref.name)
       for (const added of s.details.checksNotNull ?? []) {
-        const tableKey = tableOfRef(added.table)
-        const name = added.name ?? `#${unnamedChecks++}`
-        checkProofs.set(`${tableKey}.${name}`, {
-          column: `${tableKey}.${added.column}`,
+        checkProofs.set(`${on}#${added.name ?? `#${unnamedChecks++}`}`, {
+          column: `${on}.${added.column}`,
           validated: added.validated,
         })
       }
       for (const validates of s.details.validatesConstraints ?? []) {
-        const proof = checkProofs.get(`${tableOfRef(validates.table)}.${validates.name}`)
+        const proof = checkProofs.get(`${on}#${validates.name}`)
         if (proof !== undefined) proof.validated = true
-      }
-      for (const dropped of s.details.droppedConstraints ?? []) {
-        checkProofs.delete(`${tableOfRef(dropped.table)}.${dropped.name}`)
       }
       if (
         s.details.constraintValidated === true &&
@@ -726,8 +882,40 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
           `A validated constraint on ${key(table.schema, table.name)} scans it under lock.`,
           {
             statement: s,
-            large,
+            // The way for a foreign key ends with this very statement, which reads nothing then.
+            large: s.details.foreignKeysReady === true && partitioned ? false : large,
+            ...safeWay(s, partitioned),
           },
+        )
+      }
+      // Only where the size is known: without it a CHECK beside a new column is no finding.
+      if (s.details.addedColumnChecked === true && large === true && table !== null) {
+        emit(
+          'add_constraint_without_not_valid',
+          `ADD COLUMN with a constraint of its own reads all of ${key(table.schema, table.name)} under ACCESS EXCLUSIVE, also when the column is new and empty.`,
+          {
+            statement: s,
+            large,
+            remediation: s.details.buildsIndex === true ? SAFE_WAY.columnKey : SAFE_WAY.columnCheck,
+          },
+        )
+      }
+      if (s.details.addsCheckedDomain === true && large !== false) {
+        emit(
+          'volatile_default_rewrite',
+          'ADD COLUMN of a domain with a constraint rewrites the table, also without a default.',
+          { statement: s, large, remediation: SAFE_WAY.domain },
+        )
+      }
+      const distinct = s.details.needsDistinctRows
+      if (
+        distinct !== undefined &&
+        !created.has(key(distinct.schema ?? searchPath[0] ?? null, distinct.name))
+      ) {
+        emit(
+          'unique_needs_distinct_rows',
+          `${s.kind} on ${key(distinct.schema, distinct.name)} fails when two rows that are there have the same values.`,
+          { statement: s },
         )
       }
       if (s.details.volatileDefault === true && large !== false) {
@@ -921,15 +1109,26 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
           file: 'migration.yaml',
         },
       )
-    } else {
+    }
+    // A function call makes the class unknown, not milder: what the statements do besides still
+    // counts. Of a DO block, a CALL or a SELECT nothing else is known.
+    const classified = flags.filter((f) => f !== 'unknown')
+    const judged = statements.every(
+      (s) =>
+        !s.compatibility.includes('unknown') ||
+        s.type === 'ExplainStmt' ||
+        (s.details.callsFunctions === true && !s.procedural),
+    )
+    if (classified.length > 0 && judged) {
+      const worst = mostSevere(classified)
       const d = COMPATIBILITY_ORDER.indexOf(declaredClass as (typeof COMPATIBILITY_ORDER)[number])
-      const o = COMPATIBILITY_ORDER.indexOf(observed as (typeof COMPATIBILITY_ORDER)[number])
+      const o = COMPATIBILITY_ORDER.indexOf(worst as (typeof COMPATIBILITY_ORDER)[number])
       if (d < o) {
-        emit('compatibility_understated', `Declared ${declaredClass}, observed ${observed}.`, {
+        emit('compatibility_understated', `Declared ${declaredClass}, observed ${worst}.`, {
           file: 'migration.yaml',
         })
-      } else if (d > o) {
-        emit('declared_stricter_than_needed', `Declared ${declaredClass}, observed ${observed}.`, {
+      } else if (d > o && observed !== 'unknown') {
+        emit('declared_stricter_than_needed', `Declared ${declaredClass}, observed ${worst}.`, {
           file: 'migration.yaml',
         })
       }
@@ -1056,7 +1255,7 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       lockSeverity: worstSeverity(
         statements.flatMap((s) =>
           s.locks
-            .filter((l) => !(transactional && onNewTable(statements, searchPath, s.index, l.on)))
+            .filter((l) => !(transactional && onNewTable(statements, searchPath, s.index, l)))
             .map((l) => l.severity),
         ),
       ),
@@ -1224,6 +1423,11 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
   }
 }
 
+const newTablesOf = new WeakMap<
+  readonly StatementFacts[],
+  { index: number; schema: string | undefined; names: ReadonlySet<string> }
+>()
+
 /**
  * Whether a lock of statement `index` is on a table an unconditional CREATE TABLE of the same
  * bundle created at or before it (maturation F-12; IF NOT EXISTS never counts, REV-MIG P1-1). Only meaningful for a transactional bundle: there the new table is
@@ -1233,10 +1437,29 @@ export function onNewTable(
   statements: readonly StatementFacts[],
   searchPath: readonly string[],
   index: number,
-  on: string,
+  lock: Pick<LockFact, 'on' | 'of'>,
 ): boolean {
-  const [a, b] = on.includes('.') ? (on.split('.', 2) as [string, string]) : [null, on]
-  return newTablesAt(statements, searchPath, index).has(key(a ?? searchPath[0] ?? null, b))
+  const relation = lockedRelation(lock.of ?? lock.on)
+  if (relation === null) return false
+  // Asked once per lock: the walk is kept for the statement asked about last.
+  let last = newTablesOf.get(statements)
+  if (last === undefined || last.index !== index || last.schema !== searchPath[0]) {
+    last = { index, schema: searchPath[0], names: newTablesAt(statements, searchPath, index) }
+    newTablesOf.set(statements, last)
+  }
+  const { names } = last
+  const asked = statements[index]
+  const at = asked?.locks.findIndex((l) => l.on === lock.on) ?? -1
+  // With a table of the target as a part of it others wait for it.
+  if (asked?.reach?.[at]?.adopted === true) return false
+  const isNew = (r: { schema: string | null; name: string } | null) =>
+    r !== null && names.has(key(r.schema ?? searchPath[0] ?? null, r.name))
+  if (!isNew(relation)) return false
+  // What depends on a new table is new, unless an older one was tied to it since: that took a lock.
+  return (
+    lock.of === undefined ||
+    statements.every((s) => s.index >= index || s.locks.every((l) => isNew(lockedRelation(l.on))))
+  )
 }
 
 /**

@@ -154,7 +154,7 @@ describe('a link carries the object, the filter and the schema', () => {
     await detail()
     expect(router.state.location.search).toMatchObject({
       q: 'ord',
-      object: ['table', 'public', 'orders'],
+      object: '["table","public","orders"]',
     })
     // Names travel in the search, never in the path.
     expect(router.state.location.pathname).toBe(`${SCHEMA}/tables`)
@@ -199,7 +199,6 @@ describe('a link carries the object, the filter and the schema', () => {
         q: 'r',
         tab: 'rows',
         sort: 'status',
-        filter: [['status', '=', 'paid']],
       }),
       w,
     )
@@ -208,7 +207,7 @@ describe('a link carries the object, the filter and the schema', () => {
     const user = userEvent.setup()
     await user.click(within(table).getByRole('button', { name: 'users' }))
     await waitFor(() =>
-      expect(router.state.location.search.object).toEqual(['table', 'public', 'users']),
+      expect(router.state.location.search.object).toBe('["table","public","users"]'),
     )
     const search = router.state.location.search
     expect(search.tab).toBeUndefined()
@@ -280,13 +279,12 @@ describe('copying a name and a link', () => {
     expect(writeText).toHaveBeenCalledWith('"public"."a""; DROP TABLE x; --"')
   })
 
-  it('copies a link to the object with its tab and filters, whole, with no name in the path', async () => {
+  it('copies a link to the object with its tab and sort, whole, with no name in the path', async () => {
     mountBrowse(
       link(['public', 'orders'], 'table', {
         tab: 'rows',
         sort: 'status',
         dir: 'desc',
-        filter: [['status', '=', 'paid']],
       }),
       world(),
     )
@@ -307,7 +305,7 @@ describe('copying a name and a link', () => {
     expect(url.searchParams.get('tab')).toBe('rows')
     expect(url.searchParams.get('sort')).toBe('status')
     expect(url.searchParams.get('dir')).toBe('desc')
-    expect(JSON.parse(url.searchParams.get('filter') ?? 'null')).toEqual([['status', '=', 'paid']])
+    expect(url.searchParams.has('filter')).toBe(false)
     expect(within(panel).getByText('Copied the link.')).toBeInTheDocument()
   })
 
@@ -384,7 +382,8 @@ describe('Open in SQL, Query this table and Draft a change', () => {
       mode: undefined,
       sql: { kind: 'text', sql: ' SELECT id FROM public.orders;' },
     })
-    expect(within(panel).getByRole('link', { name: 'Query this view' })).toBeInTheDocument()
+    // The server reads no view, so a query of it is not offered.
+    expect(within(panel).queryByRole('link', { name: /^Query this/ })).toBeNull()
     cleanup()
     mountBrowse(link(['public', 'f', ''], 'function'), w)
     panel = await detail()
@@ -455,7 +454,7 @@ describe('key tokens and the jump along a foreign key', () => {
     )
     await userEvent.setup().click(jump)
     await waitFor(() =>
-      expect(router.state.location.search.object).toEqual(['table', 'public', 'users']),
+      expect(router.state.location.search.object).toBe('["table","public","users"]'),
     )
     await waitFor(() =>
       expect(
@@ -519,11 +518,11 @@ describe('key tokens and the jump along a foreign key', () => {
     mountBrowse(link(['public', 'v'], 'view'), w)
     const panel = await detail()
     expect(within(panel).queryByRole('columnheader', { name: 'Keys' })).toBeNull()
-    // A view can still be browsed.
-    expect(within(panel).getByRole('tab', { name: 'Browse rows' })).toBeInTheDocument()
+    // The server refuses to read any view, so its rows are not offered.
+    expect(within(panel).queryByRole('tab', { name: 'Browse rows' })).toBeNull()
   })
 
-  it('offers the row browser for tables, views and materialized views, and for no other kind', async () => {
+  it('offers the row browser for tables and materialized views, and for no other kind', async () => {
     const w = world()
     const index = ref({ kind: 'index', name: 'i', key: ['public', 'i'] })
     w.objects.set('index|"public"."i"', objectFixture(index, {}))

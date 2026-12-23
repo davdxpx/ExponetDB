@@ -75,6 +75,7 @@ exit codes are in [`README.md`](./README.md).
 | [`cluster database retire`](#cluster-database-retire) | remote | plan | Plan retiring a registered database record that is no current placement (decommission its target first); the database itself is not touched. |
 | [`cluster retire`](#cluster-retire) | remote | plan | Plan retiring a cluster record with its endpoint and credential records (registry.md §4.4): only when no database is registered on it; nothing changes on the PostgreSQL cluster. |
 | [`cluster declare-tier`](#cluster-declare-tier) | remote | plan | Plan declaring the tier a cluster is meant for (OD-22): prod makes every database registered on it need production authority; nonprod leaves it to the environment. |
+| [`cluster adopt-agent`](#cluster-adopt-agent) | remote | plan | Plan handing an external cluster to the node agent of its server (one way). |
 | [`cluster declare-memory-limit`](#cluster-declare-memory-limit) | remote | plan | Plan declaring whether a cluster’s PostgreSQL runs under a memory limit (OD-68): without cgroup or overcommit, agents read no rows of its targets and people are warned. |
 | [`cluster database register`](#cluster-database-register) | remote | plan | Plan registering a database of a cluster. |
 | [`cluster credential submit`](#cluster-credential-submit) | remote | read | Open the Web App’s write-only form for a role’s password, then wait until the worker verified it. |
@@ -93,6 +94,7 @@ exit codes are in [`README.md`](./README.md).
 | [`node postgres extensions`](#node-postgres-extensions) | remote | plan | Plan extension steps (from --file). |
 | [`node postgres tls`](#node-postgres-tls) | remote | plan | Plan rotating the server TLS certificate (from --file: names and validity). |
 | [`node job-keys`](#node-job-keys) | remote | plan | Plan adding or retiring job-signing keys a node trusts. |
+| [`node update-agent`](#node-update-agent) | remote | plan | Plan updating the agent of a node to the release this Control Plane carries. |
 | [`node revoke`](#node-revoke) | remote | plan | Plan revoking a node (the gateway refuses it at its next request). |
 | [`node decommission`](#node-decommission) | remote | plan | Plan decommissioning a node. |
 | [`node enrollment create`](#node-enrollment-create) | remote | mutation | Enroll a node for a server: plan, apply, reveal the token once into a new private file. |
@@ -109,7 +111,7 @@ exit codes are in [`README.md`](./README.md).
 | [`migration ingest`](#migration-ingest) | remote | mutation | Store the local bundles on the server without planning (a corrected verify.sql becomes a new revision). |
 | [`migration apply`](#migration-apply) | remote | mutation | Plan and apply migrations, then wait until applied and verified (exit 0 only then). |
 | [`migration verify`](#migration-verify) | remote | mutation | Run a migration’s verification again on a target and wait for its result. |
-| [`migration resume`](#migration-resume) | remote | plan | Plan resuming a non-transactional migration that stopped part-way (an explicit new plan). |
+| [`migration resume`](#migration-resume) | remote | plan | Plan resuming a non-transactional migration that stopped part-way, or giving it up (an explicit new plan). |
 | [`migration rollback`](#migration-rollback) | remote | plan | Plan rolling back the latest migration with its down.sql (an explicit new plan; never automatic). |
 | [`migration import analyze`](#migration-import-analyze) | remote | plan | Plan a legacy import analysis: replay the legacy files on a scratch target and classify them. |
 | [`migration import scratch-reset-sql`](#migration-import-scratch-reset-sql) | remote | read | Print the SQL that resets a used scratch target in place (run it with psql -v ON_ERROR_STOP=1 as a superuser on that database): it keeps the database and its identity marker and recreates the managed schemas with their grants and extensions. |
@@ -153,6 +155,8 @@ exit codes are in [`README.md`](./README.md).
 | [`schema diff`](#schema-diff) | remote | read | Compare two targets (or a target and a fingerprint) object by object. |
 | [`drift check`](#drift-check) | remote | plan | Run a drift check of a target now (expected vs. live schema). |
 | [`diagnose query-stats`](#diagnose-query-stats) | remote | read | Normalized statements of a target with calls, time, rows and I/O over a window (pg_stat_statements). |
+| [`diagnose query-history`](#diagnose-query-history) | remote | read | One statement over time: calls and mean time per interval, and the migrations of the same time. |
+| [`diagnose query-advice`](#diagnose-query-advice) | remote | read | Proposals for one statement with their evidence, price and way back, or why there is none. |
 | [`diagnose table-stats`](#diagnose-table-stats) | remote | read | Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target. |
 | [`diagnose advisors`](#diagnose-advisors) | remote | read | Run the live advisors of a target (read-only): security, performance, operations, change safety. |
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
@@ -171,6 +175,7 @@ exit codes are in [`README.md`](./README.md).
 | [`backup refresh`](#backup-refresh) | remote | mutation | Read the engine catalog of every observed repository of a cluster through its node into the mirror. |
 | [`backup run`](#backup-run) | remote | plan | Plan a backup run into one repository (refused unless backup execution is activated and the repository allows runs). |
 | [`backup verify`](#backup-verify) | remote | mutation | Verify one backup with the engine’s verify command; its files count as checked only after the run passed. |
+| [`restore preview`](#restore-preview) | remote | read | Show what a recovery of a target would leave out: the point the copy reaches, the span missing since then, and what cannot be known. Changes and plans nothing. |
 | [`restore plan`](#restore-plan) | remote | plan | Plan a recovery of a target into a new cluster directory on a node (never in place); a person applies it with `plan apply`. |
 | [`restore list`](#restore-list) | remote | read | Restores of a cluster (drills and recoveries) with their phases and checks. |
 | [`restore discard`](#restore-discard) | remote | plan | Plan discarding a scratch restore: stop its temporary cluster and remove its directory on the node. |
@@ -1312,6 +1317,28 @@ Runs: against the server; effect: plan; action: `registry.cluster.declare_tier.p
 | `--no-wait` | With --apply: return once the server accepted the operation. |
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
 
+### cluster adopt-agent
+
+Plan handing an external cluster to the node agent of its server (one way).
+
+Backups, configuration changes and other host work need an agent-managed cluster. The node must be enrolled and connected and report the confirmed system identifier exactly once. The cluster keeps its id, endpoints, credentials and databases; it never becomes external again, which --one-way acknowledges. Applying it needs a fresh re-authentication, and a second person’s approval unless the cluster is declared nonprod.
+
+```text
+exponetdb cluster adopt-agent <cluster> [flags]
+```
+
+Runs: against the server; effect: plan; action: `registry.cluster.adopt_agent.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `cluster` (required) | A cluster id. |
+| `--node <nod_…>` | The node to adopt with (needed when more than one reports the cluster). |
+| `--one-way` | Acknowledge that the cluster never becomes external again. (required) |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
 ### cluster declare-memory-limit
 
 Plan declaring whether a cluster’s PostgreSQL runs under a memory limit (OD-68): without cgroup or overcommit, agents read no rows of its targets and people are warned.
@@ -1672,6 +1699,26 @@ Runs: against the server; effect: plan; action: `node.config.update.plan`; scope
 | `--no-wait` | With --apply: return once the server accepted the operation. |
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
 
+### node update-agent
+
+Plan updating the agent of a node to the release this Control Plane carries.
+
+The host switches, waits up to 15 minutes for the confirmation ExponetDB sends once the new version answers, and returns to the installed version without it. An update that returns takes longer than the default wait: use --timeout-wait 40m with --apply to see its end.
+
+```text
+exponetdb node update-agent <node> [flags]
+```
+
+Runs: against the server; effect: plan; action: `node.agent.update.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `node` (required) | The node id. |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
 ### node revoke
 
 Plan revoking a node (the gateway refuses it at its next request).
@@ -1968,7 +2015,7 @@ Runs: against the server; effect: mutation; action: `migration.verify`; scopes: 
 
 ### migration resume
 
-Plan resuming a non-transactional migration that stopped part-way (an explicit new plan).
+Plan resuming a non-transactional migration that stopped part-way, or giving it up (an explicit new plan).
 
 ```text
 exponetdb migration resume <migration> [flags]
@@ -1981,6 +2028,8 @@ Runs: against the server; effect: plan; action: `migration.resume.plan`; scopes:
 | `migration` (required) | The migration id. |
 | `--target <target>` | A target id (tgt_…) or path (product/project/environment). (required) |
 | `--cleanup` | Drop the INVALID index the stopped statement left (by its OID). |
+| `--give-up` | Plan giving it up instead: it stays not applied, an INVALID index is dropped, what finished stays (not with --cleanup or --break-glass). |
+| `--keep-index` | With --give-up: leave the INVALID index; drop it with your next migration, until then verifications fail. |
 | `--break-glass <bgl_…>` | Plan under an active break-glass grant of yours. |
 | `--apply` | Apply the plan at once and wait. |
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
@@ -2766,6 +2815,43 @@ Runs: against the server; effect: read; action: `query_stats.list`; scopes: `dia
 | `--order <total_time\|mean_time\|calls\|io>` | Order of the statements. |
 | `--limit <number>` | Statements to show (1 to 500). |
 
+### diagnose query-history
+
+One statement over time: calls and mean time per interval, and the migrations of the same time.
+
+The query id is the QUERY ID column of `diagnose query-stats`. Put `--` before an id that starts with a minus sign. An interval without a value says why (no sample, or no value of this statement recorded); it is never a zero. Migrations in the same time are a coincidence, never a proven cause.
+
+```text
+exponetdb diagnose query-history <target> <query-id> [flags]
+```
+
+Runs: against the server; effect: read; action: `query_stats.list`; scopes: `diagnostics.read`; output: `StatementHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `query-id` (required) | The query id of pg_stat_statements. |
+| `--range <24h\|7d\|30d\|1y>` | How far back (default 7d). |
+| `--role <name>` | Only the calls of this database role. |
+
+### diagnose query-advice
+
+Proposals for one statement with their evidence, price and way back, or why there is none.
+
+The query id is the QUERY ID column of `diagnose query-stats`. Put `--` before an id that starts with a minus sign. The proposals rest on the last 7 days of samples and on the catalog and statistics of the tables, read now; the statement is not executed. Nothing is changed: take the SQL into a migration bundle and plan it.
+
+```text
+exponetdb diagnose query-advice <target> <query-id> [flags]
+```
+
+Runs: against the server; effect: read; action: `query_stats.list`; scopes: `diagnostics.read`; output: `StatementAdvice`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `query-id` (required) | The query id of pg_stat_statements. |
+| `--role <name>` | Only the calls of this database role. |
+
 ### diagnose table-stats
 
 Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target.
@@ -3115,7 +3201,7 @@ Runs: against the server; effect: plan; action: `backup.run.plan`; scopes: `back
 
 Verify one backup with the engine’s verify command; its files count as checked only after the run passed.
 
-An inline operation (low). Waits by default; exit 0 only when the verify passed.
+An inline operation (low). A check of this backup that is already open is followed instead of a second one. Waits by default; exit 0 only when the verify passed.
 
 ```text
 exponetdb backup verify <cluster> <backup> [flags]
@@ -3131,11 +3217,35 @@ Runs: against the server; effect: mutation; action: `backup.verify`; scopes: `ba
 | `--no-wait` | Return once the server accepted the operation. |
 | `--timeout-wait <duration>` | How long to wait for the outcome (default 15m). (default 900000) |
 
+### restore preview
+
+Show what a recovery of a target would leave out: the point the copy reaches, the span missing since then, and what cannot be known. Changes and plans nothing.
+
+Without --at or --backup it reads the latest recoverable point. Every value is measured by the node or recorded by ExponetDB; what neither knows is listed as not known, never estimated.
+
+```text
+exponetdb restore preview <target> [flags]
+```
+
+Runs: against the server; effect: read; action: `restore.preview`; scopes: `restore.plan`; output: `RestorePreview`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `--repository <bkr_…>` | A backup repository id (bkr_…). (required) |
+| `--at <time>` | Restore to this point in time (ISO 8601 with a time zone). |
+| `--backup <bkp_…>` | Restore this backup, replayed to the end of the archive. |
+
+```sh
+exponetdb restore preview demo/platform/staging --repository bkr_01J…
+exponetdb restore preview demo/platform/staging --repository bkr_01J… --at 2026-11-04T21:15:00Z
+```
+
 ### restore plan
 
 Plan a recovery of a target into a new cluster directory on a node (never in place); a person applies it with `plan apply`.
 
-The file names purpose recovery, the repository, the source (backupId, pointInTime or latest: true), the destination (kind new_cluster, nodeId) and the reason (an incident reference). The plan is shown, never run here: a person reviews it and applies it with `exponetdb plan apply <plan>`, which asks for a fresh re-authentication in the browser (restore.execute, human only). Switching the target to the restored cluster is a separate placement plan.
+Without --at or --backup it plans the latest recoverable point. The plan shows what the recovery would leave out and is never run here: a person reviews it and applies it with `exponetdb plan apply <plan>`, which asks for a fresh re-authentication in the browser (restore.execute, human only). The running cluster is not touched: a checked, stopped copy stays on the node, and switching the target to it is not built (backup-runbooks.md, RB-08). With --file the file names purpose recovery, the repository, the source (backupId, pointInTime or latest: true), the destination (kind new_cluster, nodeId) and the reason.
 
 ```text
 exponetdb restore plan <target> [flags]
@@ -3146,9 +3256,15 @@ Runs: against the server; effect: plan; action: `restore.plan`; scopes: `restore
 | Argument or flag | Meaning |
 |---|---|
 | `target` (required) | A target id or path. |
+| `--repository <bkr_…>` | A backup repository id (bkr_…). Required unless --file is given. |
+| `--at <time>` | Restore to this point in time (ISO 8601 with a time zone). |
+| `--backup <bkp_…>` | Restore this backup, replayed to the end of the archive. |
+| `--node <nod_…>` | The node that receives the new cluster directory (nod_…). Required unless --file is given. |
+| `--reason <text>` | Why the recovery is needed (an incident reference). Required unless --file is given. |
 | `--file <path>` | The request as a JSON or YAML file (checked against the contract). |
 
 ```sh
+exponetdb restore plan demo/platform/staging --repository bkr_01J… --at 2026-11-04T21:15:00Z --node nod_01J… --reason "INC-42"
 exponetdb restore plan demo/platform/staging --file recovery.yaml
 exponetdb plan apply pln_01J…
 ```

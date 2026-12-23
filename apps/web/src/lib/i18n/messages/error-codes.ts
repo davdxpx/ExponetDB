@@ -70,6 +70,8 @@ export const errorCodeMessages = {
     'Data reads are disabled on this target or tier for this client.',
   'errorCode.ENROLLMENT_INCOMPLETE':
     'Set up a passkey, the fallback credential and the authenticator first.',
+  'errorCode.EVENT_TRIGGERS_ENABLED':
+    'The database has enabled event triggers, and its PostgreSQL version (16) cannot keep them from running for one extension change.',
   'errorCode.EVIDENCE_CHAIN_MISCONFIGURED':
     'The evidence configuration of the project or environment is invalid.',
   'errorCode.FEATURE_NOT_ACTIVATED':
@@ -128,6 +130,8 @@ export const errorCodeMessages = {
   'errorCode.MIGRATION_STATEMENT_FORBIDDEN': 'A statement class is not allowed in this context.',
   'errorCode.NODE_ALREADY_ENROLLED':
     'The server already has a node that is not revoked or decommissioned.',
+  'errorCode.NODE_AGENT_UPDATE_NOT_KEPT':
+    'The new agent version did not stay: the host went back to the version that was installed before, or never left it.',
   'errorCode.NODE_CAPABILITY_FAILED':
     'The node did not carry out a step of the operation; the reason names why. This step changed nothing on the host.',
   'errorCode.NODE_CERTIFICATE_REFUSED':
@@ -187,7 +191,7 @@ export const errorCodeMessages = {
   'errorCode.RECOVERY_REQUIRED':
     'This session was opened with a recovery code. Set up a new passkey and authenticator first.',
   'errorCode.REGISTRY_CONFLICT':
-    'The registry does not allow this change in its current state: the name, path or address is taken, or an object is in the wrong state.',
+    'This is not possible in the current state; the reason in the details says why (for example a name, path or address that is taken, or an object in the wrong state).',
   'errorCode.RESTORE_FAILED': 'The restore failed.',
   'errorCode.RESTORE_SOURCE_INVALID':
     'The backup is missing or incomplete, or the WAL range does not cover the requested point in time.',
@@ -196,6 +200,9 @@ export const errorCodeMessages = {
   'errorCode.SAMPLE_STALE':
     'The diagnostics are older than the freshness threshold and a live read failed.',
   'errorCode.SCHEMA_FINGERPRINT_MISMATCH': 'The schema fingerprint differs from the expectation.',
+  'errorCode.RESPONSIBILITIES_OPEN':
+    'Somebody who leaves or has left is responsible for service accounts, or set up keys, that would go on without them. Nothing was changed.',
+  'errorCode.RESPONSIBLE_NOT_ELIGIBLE': 'This person cannot take over the service account.',
   'errorCode.SCOPE_NOT_DELEGABLE':
     'A scope cannot be delegated: the identity does not hold its permission, or the client may never receive it.',
   'errorCode.SECRET_KEY_UNAVAILABLE':

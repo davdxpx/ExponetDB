@@ -214,6 +214,7 @@ describe('action registry', () => {
       'migration.rollback',
       'migration.baseline',
       'migration.resume',
+      'migration.give_up',
       'ledger.reconcile',
     ] as const) {
       expect(def(id).exclusivity, id).toContain('target.schema')
@@ -227,6 +228,7 @@ describe('node trust actions (Wave 5, ADR-0024 §6)', () => {
       'node.enroll',
       'node.revoke',
       'node.decommission',
+      'node.agent.update',
       'node.config.update',
     ] as const) {
       const a = def(id)
@@ -293,14 +295,10 @@ describe('operation.force_release (owner decision before G1)', () => {
       kind: 'fixed',
       permission: 'registry.manage',
     })
-    expect(def('migration.resume').permission).toEqual({
-      kind: 'fixed',
-      permission: 'migrations.apply',
-    })
-    expect(def('migration.resume').scope).toEqual({
-      kind: 'tiered',
-      permission: 'migrations.apply',
-    })
+    for (const id of ['migration.resume', 'migration.give_up'] as const) {
+      expect(def(id).permission, id).toEqual({ kind: 'fixed', permission: 'migrations.apply' })
+      expect(def(id).scope, id).toEqual({ kind: 'tiered', permission: 'migrations.apply' })
+    }
   })
 })
 

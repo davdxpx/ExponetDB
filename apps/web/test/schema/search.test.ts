@@ -1,4 +1,3 @@
-import { defaultParseSearch } from '@tanstack/react-router'
 import { describe, expect, it } from 'vitest'
 import { draftHref, sqlHref } from '../../src/features/schema/links.ts'
 import {
@@ -8,18 +7,22 @@ import {
   objectKeyOf,
   pageOfKind,
   panelStateOf,
+  type SchemaSearch,
   schemaPageHref,
   schemaSearch,
   withPanelState,
 } from '../../src/features/schema/search.ts'
 import { parseSqlLink } from '../../src/features/sql/sql-model.ts'
+import { parseSearch } from '../../src/lib/navigation/search.ts'
 
 const BIDI = String.fromCodePoint(0x202e)
+/** The `object` of a link: JSON text. */
+const obj = (...parts: unknown[]): string => JSON.stringify(parts)
 const TARGET = { product: 'shop', project: 'platform', environment: 'staging' }
 
 /** What the router hands `validateSearch` for a query string. */
 function parse(query: string): Record<string, unknown> {
-  return defaultParseSearch(query)
+  return parseSearch(query)
 }
 
 describe('schemaSearch: a link is input', () => {
@@ -27,26 +30,19 @@ describe('schemaSearch: a link is input', () => {
     const search = schemaSearch({
       q: 'ord',
       schema: 'public',
-      object: ['table', 'public', 'orders'],
+      object: obj('table', 'public', 'orders'),
       tab: 'rows',
       sort: 'status',
       dir: 'desc',
-      filter: [
-        ['status', '=', 'paid'],
-        ['deleted_at', 'IS NULL', ''],
-      ],
     })
     expect(search).toEqual({
       q: 'ord',
       schema: 'public',
-      object: ['table', 'public', 'orders'],
+      object: obj('table', 'public', 'orders'),
       tab: 'rows',
       sort: 'status',
       dir: 'desc',
-      filter: [
-        ['status', '=', 'paid'],
-        ['deleted_at', 'IS NULL', ''],
-      ],
+      filter: undefined,
     })
     expect(objectKeyOf(search)).toEqual({ kind: 'table', key: ['public', 'orders'] })
   })
@@ -99,28 +95,26 @@ describe('schemaSearch: a link is input', () => {
     ['a part longer than 2048', ['table', 'public', 'x'.repeat(2_049)]],
     ['a null part', ['table', 'public', null]],
   ])('drops an object that is %s', (_label, object) => {
+    expect(schemaSearch({ object: JSON.stringify(object) }).object).toBeUndefined()
     expect(schemaSearch({ object }).object).toBeUndefined()
   })
 
   it('keeps an object whose name has hidden or quote characters: it is shown marked, not dropped', () => {
-    const key = ['table', 'public', `a"b${BIDI}c`]
+    const key = obj('table', 'public', `a"b${BIDI}c`)
     expect(schemaSearch({ object: key }).object).toEqual(key)
   })
 
   it('keeps a function key whose argument list is empty', () => {
-    expect(schemaSearch({ object: ['function', 'public', 'f', ''] }).object).toEqual([
-      'function',
-      'public',
-      'f',
-      '',
-    ])
+    expect(schemaSearch({ object: obj('function', 'public', 'f', '') }).object).toBe(
+      obj('function', 'public', 'f', ''),
+    )
   })
 
   it.each([
     ['a tab that is not one', { tab: 'edit' }],
     ['a tab as a number', { tab: 1 }],
   ])('drops %s', (_label, extra) => {
-    expect(schemaSearch({ object: ['table', 'public', 'orders'], ...extra }).tab).toBeUndefined()
+    expect(schemaSearch({ object: obj('table', 'public', 'orders'), ...extra }).tab).toBeUndefined()
   })
 
   it('drops what belongs to an object when there is no object', () => {
@@ -137,53 +131,35 @@ describe('schemaSearch: a link is input', () => {
   })
 
   it('drops a direction that is not one, and one without a sort', () => {
-    const object = ['table', 'public', 'orders']
+    const object = obj('table', 'public', 'orders')
     expect(schemaSearch({ object, sort: 'a', dir: 'sideways' }).dir).toBeUndefined()
     expect(schemaSearch({ object, dir: 'desc' }).dir).toBeUndefined()
   })
 
-  it('drops the whole filter list when any filter is not one of the allowed shapes', () => {
-    const object = ['table', 'public', 'orders']
-    const bad: unknown[] = [
-      'status=paid',
-      [],
-      [['status', '=', 'x'], 'junk'],
-      [['status', '= 1 OR 1=1; --', 'x']],
-      [['status', 'LIKE', 'x']],
-      [['status', '=']],
-      [['status', '=', 5]],
-      [['status', '=', 'x'.repeat(1_001)]],
-      [['status', '=', 'a\u0000b']],
-      [['', '=', 'x']],
-      [[5, '=', 'x']],
-      [['a', '=', 'x', 'extra']],
-      Array.from({ length: 6 }, () => ['status', '=', 'x']),
-    ]
-    for (const filter of bad) {
-      expect(schemaSearch({ object, filter }).filter, JSON.stringify(filter)).toBeUndefined()
+  it('drops a filter whatever its shape: a value of a row never travels in an address', () => {
+    const object = obj('table', 'public', 'orders')
+    for (const filter of [
+      [['email', '=', 'someone@example.com']],
+      [['deleted_at', 'IS NULL', '']],
+      'email=someone@example.com',
+    ]) {
+      expect(schemaSearch({ object, tab: 'rows', filter }).filter).toBeUndefined()
+      const search = { ...schemaSearch({ object, tab: 'rows' }), filter } as unknown as SchemaSearch
+      expect(cleanSearch(search)).toEqual({ object, tab: 'rows' })
     }
   })
+})
 
-  it('takes exactly the nine operators of the allowlist', () => {
-    const object = ['table', 'public', 'orders']
-    for (const op of FILTER_OPS) {
-      expect(schemaSearch({ object, filter: [['c', op, 'v']] }).filter).toHaveLength(1)
-    }
-    expect(FILTER_OPS).toHaveLength(9)
-  })
-
-  it('normalizes the value of a null operator to the empty string', () => {
-    expect(
-      schemaSearch({
-        object: ['table', 'public', 'orders'],
-        filter: [['c', 'IS NOT NULL', 'typed text']],
-      }).filter,
-    ).toEqual([['c', 'IS NOT NULL', '']])
+describe('filter operators', () => {
+  it('are exactly the nine of the allowlist', () => {
+    expect([...FILTER_OPS].sort()).toEqual(
+      ['=', '<>', '<', '<=', '>', '>=', 'ILIKE', 'IS NULL', 'IS NOT NULL'].sort(),
+    )
   })
 })
 
 describe('links', () => {
-  it('round-trips an object, a tab, a sort and filters through the router', () => {
+  it('round-trips an object, a tab and a sort through the router', () => {
     const href = objectHref(
       TARGET,
       { kind: 'table', key: ['public', 'or"ders'] },
@@ -191,10 +167,6 @@ describe('links', () => {
         tab: 'rows',
         sort: 'status',
         dir: 'desc',
-        filter: [
-          ['status', '=', 'paid & "done"'],
-          ['deleted_at', 'IS NULL', ''],
-        ],
       },
     )
     if (href === undefined) throw new Error('no link')
@@ -202,14 +174,11 @@ describe('links', () => {
     // Names travel in the search, never in the path.
     expect(href.split('?')[0]).not.toContain('orders')
     const back = schemaSearch(parse(href.slice(href.indexOf('?'))))
-    expect(back.object).toEqual(['table', 'public', 'or"ders'])
+    expect(back.object).toEqual(obj('table', 'public', 'or"ders'))
     expect(back.tab).toBe('rows')
     expect(back.sort).toBe('status')
     expect(back.dir).toBe('desc')
-    expect(back.filter).toEqual([
-      ['status', '=', 'paid & "done"'],
-      ['deleted_at', 'IS NULL', ''],
-    ])
+    expect(back.filter).toBeUndefined()
   })
 
   it('round-trips a name that looks like JSON', () => {
@@ -234,34 +203,31 @@ describe('links', () => {
   })
 
   it('leaves out what an object does not need and the defaults', () => {
-    expect(cleanSearch({ tab: 'rows', sort: 'a', filter: [['a', '=', 'x']] })).toEqual({})
+    expect(cleanSearch({ tab: 'rows', sort: 'a' })).toEqual({})
     expect(
       cleanSearch({
-        object: ['table', 'public', 'orders'],
+        object: obj('table', 'public', 'orders'),
         tab: 'details',
         sort: 'a',
         dir: 'asc',
-        filter: [],
       }),
-    ).toEqual({ object: ['table', 'public', 'orders'], sort: 'a' })
+    ).toEqual({ object: obj('table', 'public', 'orders'), sort: 'a' })
   })
 
   it('keeps the panel state and the search apart', () => {
     const search = withPanelState(
-      { q: 'ord', object: ['table', 'public', 'orders'] },
-      { tab: 'rows', sort: 'a', dir: 'desc', filter: [['a', '=', 'x']] },
+      { q: 'ord', object: obj('table', 'public', 'orders') },
+      { tab: 'rows', sort: 'a', dir: 'desc' },
     )
     expect(panelStateOf(search)).toEqual({
       tab: 'rows',
       sort: 'a',
       dir: 'desc',
-      filter: [['a', '=', 'x']],
     })
     expect(panelStateOf({})).toEqual({
       tab: 'details',
       sort: undefined,
       dir: undefined,
-      filter: [],
     })
   })
 })

@@ -36,7 +36,19 @@ export type RestoreList = ResponseOf<'listRestores'>
 export type Restore = RestoreList['restores'][number]
 export type BackupOverview = ResponseOf<'getBackupOverview'>
 export type OverviewItem = BackupOverview['clusters'][number]
+export type RestorePreview = ResponseOf<'previewRestore'>
 export type Runbook = ResponseOf<'getRestoreRunbook'>
+
+// ----- the check of a backup -----
+
+export type BackupCheck = NonNullable<BackupEntry['latestCheck']>
+
+/** Whether a check of this backup waits, runs or needs a person: another one is not offered then. */
+export function isCheckOpen(check: BackupCheck | undefined): check is BackupCheck {
+  return (
+    check?.state === 'waiting' || check?.state === 'running' || check?.state === 'needs_attention'
+  )
+}
 
 // ----- statements -----
 
@@ -93,36 +105,6 @@ export function samplingProblem(
 ): Exclude<Sampling['state'], 'active'> | undefined {
   if (sampling === undefined || sampling.state === 'active') return undefined
   return sampling.state
-}
-
-export const SAMPLING_KEYS: Readonly<
-  Record<
-    Exclude<Sampling['state'], 'active'>,
-    { readonly title: MessageKey; readonly body: MessageKey }
-  >
-> = {
-  extension_missing: {
-    title: 'wave9.statements.sampling.missing.title',
-    body: 'wave9.statements.sampling.missing.body',
-  },
-  not_permitted: {
-    title: 'wave9.statements.sampling.notPermitted.title',
-    body: 'wave9.statements.sampling.notPermitted.body',
-  },
-  failing: {
-    title: 'wave9.statements.sampling.failing.title',
-    body: 'wave9.statements.sampling.failing.body',
-  },
-  not_sampled_yet: {
-    title: 'wave9.statements.sampling.notYet.title',
-    body: 'wave9.statements.sampling.notYet.body',
-  },
-}
-
-export const RESET_KEYS: Readonly<Record<Sampling['resets'][number]['kind'], MessageKey>> = {
-  stats_reset: 'wave9.statements.reset.stats',
-  server_restart: 'wave9.statements.reset.restart',
-  entries_deallocated: 'wave9.statements.reset.deallocated',
 }
 
 // ----- tables and indexes -----
@@ -229,6 +211,13 @@ const REASON_KEYS: Readonly<Record<string, MessageKey>> = {
   drill_never: 'wave9.reason.drillNever',
   drill_not_counted: 'wave9.reason.drillNotCounted',
   drill_overdue: 'wave9.reason.drillOverdue',
+  checked_not_off_host: 'wave9.reason.checkedNotOffHost',
+  checked_logical_only: 'wave9.reason.checkedLogicalOnly',
+  checked_not_listed: 'wave9.reason.checkedNotListed',
+  checked_catalog_stale: 'wave9.reason.checkedCatalogStale',
+  checked_before_timeline_change: 'wave9.reason.checkedBeforeTimelineChange',
+  drill_before_timeline_change: 'wave9.reason.drillBeforeTimelineChange',
+  drill_cadence_missing: 'wave9.reason.drillCadenceMissing',
   drill_failed: 'wave9.reason.drillFailed',
   lock_not_proven: 'wave9.reason.lockNotProven',
   offline_key_unconfirmed: 'wave9.reason.offlineKeyUnconfirmed',
@@ -253,11 +242,18 @@ export const RPO_BASIS_KEYS: Readonly<Record<Protection['rpo']['basis'], Message
   none: 'wave9.protection.rpo.basis.none',
 }
 
-export const DRILL_STATE_KEYS: Readonly<Record<Protection['drill']['state'], MessageKey>> = {
+const DRILL_STATE_KEYS: Readonly<Record<Protection['drill']['state'], MessageKey>> = {
   passed_in_cadence: 'wave9.protection.drill.passed',
   overdue: 'wave9.protection.drill.overdue',
   failed: 'wave9.protection.drill.failed',
   never: 'wave9.protection.drill.never',
+}
+
+/** The drill state in words. Nothing is overdue where no policy says when a drill is due. */
+export function drillStateKey({ drill, reasons }: Protection): MessageKey {
+  return drill.state === 'overdue' && reasons.includes('drill_cadence_missing')
+    ? 'wave9.protection.drill.cadenceMissing'
+    : DRILL_STATE_KEYS[drill.state]
 }
 
 // ----- repositories -----

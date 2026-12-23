@@ -36,9 +36,10 @@ import { type BaselineRecord, currentBaseline, sameScope, scopeOfHeader } from '
  * - started exactly where the one before it ended (the first: at the baseline).
  *
  * It stops at the first one that does not. A change made outside between two
- * operations breaks the chain, so it is not adopted. What the ledger cannot
- * tell apart is a change another session commits while an operation runs: the
- * schema the migration left then contains it. Migrations that were
+ * operations breaks the chain, so it is not adopted; one that another session
+ * commits while a transactional migration runs ends that migration. What the
+ * ledger cannot tell apart is such a change during a non-transactional one: the
+ * schema it left then contains it. Migrations that were
  * rolled back are passed over: if the rollback did not restore the schema,
  * the next migration did not start where the chain stands.
  *
@@ -78,9 +79,8 @@ export interface AppliedMigration {
   /**
    * Completed by `migration.resume`, and nothing proves that the schema stayed as it was between
    * the interruption and the resume: no snapshot the interrupted operation took shows the partial
-   * schema the resume plan started from. A migration with another resume that ever started is never
-   * proven, whatever its recorded outcome (a person can release a stuck one as not applied): the
-   * first operation's snapshot says nothing about what that resume did.
+   * schema the resume plan started from. When several resumes ran, this must hold for each of them;
+   * what a person stated about one that got stuck proves nothing ({@link provenResumes}).
    */
   readonly unproven: boolean
   /** `passed` once a verification passed, else the status of the latest; `null` when it had none. */
@@ -294,7 +294,7 @@ function carryAttributes(
   }
 }
 
-function sameValue(a: JsonValue | undefined, b: JsonValue | undefined): boolean {
+export function sameValue(a: JsonValue | undefined, b: JsonValue | undefined): boolean {
   if (a === undefined || b === undefined) return a === b
   const [x, y] = [canonicalize(a), canonicalize(b)]
   return x.ok && y.ok && x.value === y.value
@@ -407,7 +407,7 @@ export function chainSeen(
 }
 
 /** Taken with the same canonicalizer, PostgreSQL major and managed scope. */
-const sameKind = (a: CanonicalDocument, b: CanonicalDocument) =>
+export const sameKind = (a: CanonicalDocument, b: CanonicalDocument) =>
   a.header.canonicalizer === b.header.canonicalizer &&
   a.header.pgMajor === b.header.pgMajor &&
   sameScope(scopeOfHeader(a.header), scopeOfHeader(b.header))
@@ -425,6 +425,85 @@ async function storedOf(q: Queryable, states: readonly ExpectedState[]): Promise
 const CONTENT = (alias: string) =>
   `(replace(${alias}.body, '\\u0000', '\\ufffd')::jsonb -> 'content')`
 
+/**
+ * The resumes during which nothing else changed the target: each started from
+ * exactly the schema its predecessor left (the snapshot taken then), is the
+ * only resume that ran on from there, and the same holds for the predecessor
+ * when that was a resume too. A resume that did nothing, as the engine itself
+ * found, is passed over; what a person stated about a released one is not
+ * believed (`lastAttemptOf` of the migrations engine has the same rule).
+ */
+async function provenResumes(
+  q: Queryable,
+  target: Pick<TargetRecord, 'targetId' | 'generation'>,
+  operationIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (operationIds.length === 0) return new Set()
+  const { rows } = await q.query(
+    'observation.expected.resume_chain',
+    `WITH RECURSIVE resumes AS MATERIALIZED (
+       SELECT o.operation_id, c.content -> 'resume' ->> 'originalOperationId' AS continued,
+              c.content -> 'expectedState' ->> 'schemaFingerprint' AS found
+         FROM operations.operations o
+         JOIN operations.plans p ON p.plan_id = o.plan_id AND p.target_id = $1
+         JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
+        CROSS JOIN LATERAL (SELECT ${CONTENT('b')} AS content OFFSET 0) c
+        WHERE o.kind = 'migration.resume'
+          AND EXISTS (SELECT FROM operations.operation_events e
+                       WHERE e.operation_id = o.operation_id AND e.to_state = 'running')
+          AND NOT (o.state = 'failed' AND o.apply_outcome IN ('not_started', 'not_applied')
+                   AND NOT EXISTS (SELECT FROM operations.operation_events n
+                                    WHERE n.operation_id = o.operation_id
+                                      AND n.to_state IN ('needs_attention', 'needs_reconciliation')))
+          AND NOT EXISTS (SELECT FROM migrations.operation_migrations m
+                           WHERE m.operation_id = o.operation_id AND m.gate @> '{"ran": "nothing"}')
+     ), chain AS (
+       SELECT operation_id AS root, r.* FROM resumes r WHERE operation_id = ANY ($3::text[])
+       UNION
+       SELECT c.root, r.* FROM chain c JOIN resumes r ON r.operation_id = c.continued
+     )
+     SELECT c.root FROM chain c
+      GROUP BY c.root
+     HAVING bool_and(
+              EXISTS (SELECT FROM observation.schema_snapshots x
+                       WHERE x.target_id = $1 AND x.generation = $2
+                         AND x.purpose = 'migration' AND x.complete
+                         AND x.operation_id = c.continued AND x.fingerprint = c.found)
+              AND NOT EXISTS (SELECT FROM resumes r
+                               WHERE r.continued = c.continued AND r.operation_id <> c.operation_id))`,
+    [target.targetId, target.generation, operationIds],
+  )
+  return new Set(rows.map((r) => r.text('root')))
+}
+
+/**
+ * Whether the schema `found` is what operation `lastAttempt`, the last that ran for a migration
+ * that stopped part-way, left there, and nothing else changed the target since the migration
+ * began: the snapshot taken at the stop, and for a resume the proof of {@link provenResumes}.
+ */
+export async function provenStop(
+  q: Queryable,
+  target: Pick<TargetRecord, 'targetId' | 'generation'>,
+  lastAttempt: string,
+  found: string,
+): Promise<boolean> {
+  const { rows } = await q.query(
+    'observation.expected.stop',
+    `SELECT o.kind FROM operations.operations o
+       JOIN operations.plans p ON p.plan_id = o.plan_id AND p.target_id = $1
+      WHERE o.operation_id = $3 AND o.kind IN ('migration.apply', 'migration.resume')
+        AND EXISTS (SELECT FROM observation.schema_snapshots x
+                     WHERE x.target_id = $1 AND x.generation = $2 AND x.purpose = 'migration'
+                       AND x.complete AND x.operation_id = $3 AND x.fingerprint = $4)`,
+    [target.targetId, target.generation, lastAttempt, found],
+  )
+  const kind = rows[0]?.text('kind')
+  if (kind === undefined) return false
+  return (
+    kind === 'migration.apply' || (await provenResumes(q, target, [lastAttempt])).has(lastAttempt)
+  )
+}
+
 /** The expected schema's chain of a target, or `undefined` without a baseline. */
 export async function expectedChain(
   q: Queryable,
@@ -436,24 +515,7 @@ export async function expectedChain(
     'observation.expected.applied',
     `SELECT m.origin, m.operation_id, m.fingerprint_before, m.fingerprint_after,
             m.reverted_at IS NOT NULL AS reverted,
-            CASE WHEN o.kind = 'migration.resume' THEN NOT EXISTS (
-              SELECT FROM operations.plan_bodies p
-                CROSS JOIN LATERAL (SELECT ${CONTENT('p')} AS content OFFSET 0) c
-                JOIN observation.schema_snapshots x
-                  ON x.target_id = m.target_id AND x.generation = m.generation
-                 AND x.purpose = 'migration' AND x.complete
-                 AND x.operation_id = c.content -> 'resume' ->> 'originalOperationId'
-                 AND x.fingerprint = c.content -> 'expectedState' ->> 'schemaFingerprint'
-               WHERE p.plan_id = o.plan_id
-                 AND NOT EXISTS (
-                   SELECT FROM operations.operations o2
-                     JOIN operations.plans p2 ON p2.plan_id = o2.plan_id AND p2.target_id = m.target_id
-                     JOIN operations.plan_bodies b2 ON b2.plan_id = o2.plan_id
-                    WHERE o2.kind = 'migration.resume' AND o2.operation_id <> o.operation_id
-                      AND EXISTS (SELECT FROM operations.operation_events e2
-                                   WHERE e2.operation_id = o2.operation_id AND e2.to_state = 'running')
-                      AND ${CONTENT('b2')} -> 'resume' ->> 'originalOperationId' = x.operation_id)
-              ) ELSE false END AS unproven, v.status AS verification,
+            o.kind = 'migration.resume' AS resumed, v.status AS verification,
             COALESCE(s.started_at > b.established_at, false) AS started_after_baseline
        FROM migrations.ledger_mirror m
        JOIN observation.schema_baselines b ON b.baseline_id = $3
@@ -472,13 +534,18 @@ export async function expectedChain(
       ORDER BY m.applied_seq`,
     [target.targetId, target.generation, baseline.baselineId],
   )
+  const proven = await provenResumes(
+    q,
+    target,
+    rows.filter((r) => r.boolOrNull('resumed') === true).map((r) => r.text('operation_id')),
+  )
   const applied = rows.map((r) => ({
     origin: r.text('origin'),
     operationId: r.text('operation_id'),
     fingerprintBefore: r.textOrNull('fingerprint_before'),
     fingerprintAfter: r.textOrNull('fingerprint_after'),
     reverted: r.bool('reverted'),
-    unproven: r.bool('unproven'),
+    unproven: r.boolOrNull('resumed') === true && !proven.has(r.text('operation_id')),
     verification: r.textOrNull('verification'),
     startedAfterBaseline: r.bool('started_after_baseline'),
   }))

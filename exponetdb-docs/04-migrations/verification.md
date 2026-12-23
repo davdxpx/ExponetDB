@@ -131,7 +131,7 @@ Checks the engine runs for every migration regardless of content:
 | Check | Fails when |
 |---|---|
 | Fingerprint consistency | the post-commit fingerprint differs from the in-transaction `fingerprint_after` (something else changed the schema concurrently) |
-| Invalid indexes | any index in managed scope has `indisvalid = false` or `indisready = false` that did not exist before the migration |
+| Invalid indexes | any index in managed scope has `indisvalid = false` or `indisready = false`, also one that was there before the migration |
 | Unvalidated constraints | a constraint created by the migration has `convalidated = false` without `NOT VALID` in the statement (warn) or remains unvalidated after a `VALIDATE CONSTRAINT` statement (fail) |
 | RLS invariants | project-configured invariants still hold, e.g. "every table in schema `public` has RLS enabled" (fail) |
 | Ownership | objects created by the migration are owned by the execution role (warn otherwise) |
@@ -541,8 +541,9 @@ whose verification errored back to `pending` and re-runs L1-L3 for them with
 the operation's own verify digest. `up.sql` never runs again; a new run is
 appended to the history. Passed, the operation succeeds and releases its
 domain; otherwise it ends `verification_failed` or needs attention again.
-Only `migration.apply` and `migration.resume` operations whose change was
-applied qualify (`OPERATION_NOT_RETRYABLE` otherwise). Proven by
+`migration.apply` and `migration.resume` operations whose change was applied
+qualify, and `migration.give_up`, whose verification reads the event log
+again; others are `OPERATION_NOT_RETRYABLE`. Proven by
 `packages/migrations-engine/test/failures.int.test.ts` (E10) and
 `apps/server/test/http-migrations.int.test.ts`.
 

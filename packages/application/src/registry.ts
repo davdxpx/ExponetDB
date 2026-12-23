@@ -69,6 +69,7 @@ import type {
 } from '@exponetdb/contracts'
 import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
 import {
+  clusterHealth,
   currentSchema,
   DocumentCorrupt,
   documentByFingerprint,
@@ -214,6 +215,12 @@ export interface RegistryServices {
   readonly backups: BackupBindingsPort
 }
 
+/** An operation that has not ended and already does what an inline action was asked for. */
+export interface OpenOperation {
+  readonly openOperationId: string
+  readonly openPlanId: string
+}
+
 /** What the use cases need from the application around them. */
 export interface RegistryHost {
   readonly store: ControlStore
@@ -238,14 +245,15 @@ export interface RegistryHost {
   ): Promise<PlanView>
   /**
    * A low-class inline plan (operations-engine.md §1): planned and accepted
-   * in one transaction; the worker executes it. Returns the operation.
+   * in one transaction; the worker executes it. Returns the operation: a new one, or
+   * the open one `create` names because it already does what was asked for.
    */
   inline(
     caller: CallerLike,
     action: string,
     idempotency: Idempotency | undefined,
     subject: (tx: Tx) => Promise<SubjectRef>,
-    create: (tx: Tx, actor: RegistryActor) => Promise<PlanRecord>,
+    create: (tx: Tx, actor: RegistryActor) => Promise<PlanRecord | OpenOperation>,
   ): Promise<OperationView>
   identityOf(caller: CallerLike): IdentityId
   /** Actor, client and request of an audit event for any caller kind. */
@@ -687,7 +695,12 @@ export class RegistryUseCases {
     request: PageRequest,
   ): Promise<{ items: Cluster[]; nextCursor: string | null }> {
     await this.#h.authorize(this.#h.store, 'cluster.list', caller, INSTALLATION)
-    return page(await listClusters(this.#h.store, request), (c: ClusterRecord) => clusterView(c))
+    const p = await listClusters(this.#h.store, request)
+    const health = await clusterHealth(
+      this.#h.store,
+      p.items.map((c) => c.clusterId),
+    )
+    return page(p, (c: ClusterRecord) => clusterView(c, health.get(c.clusterId) ?? null))
   }
 
   async #cluster(action: string, caller: CallerLike, clusterId: string): Promise<ClusterRecord> {
@@ -698,7 +711,9 @@ export class RegistryUseCases {
   }
 
   async cluster(caller: CallerLike, clusterId: string): Promise<Cluster> {
-    return clusterView(await this.#cluster('cluster.get', caller, clusterId))
+    const cluster = await this.#cluster('cluster.get', caller, clusterId)
+    const health = await clusterHealth(this.#h.store, [cluster.clusterId])
+    return clusterView(cluster, health.get(cluster.clusterId) ?? null)
   }
 
   async endpoints(

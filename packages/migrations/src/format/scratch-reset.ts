@@ -233,12 +233,29 @@ END`
   for (let i = 1; body.includes(`$${tag}$`); i++) tag = `reset${i}`
   return `-- ExponetDB: reset the scratch target ${shown(input.targetPath)} in place (legacy-import.md §2.5).
 -- Run it with psql -v ON_ERROR_STOP=1 as a superuser connected to ${input.databaseName === undefined ? "the scratch target's database" : `the database ${shown(input.databaseName)}`}; it stops anywhere else.
+-- From PostgreSQL 17 on, start psql with PGOPTIONS='-c event_triggers=off', so that no login trigger runs either.
 -- Keeps the database (its oid), the identity marker and every schema outside the managed scope.
-BEGIN;
+BEGIN ISOLATION LEVEL READ COMMITTED;
 -- Only the system catalog resolves names: an operator a replay left in a managed schema
 -- (public.=(oid, regclass), say) never runs as the superuser running this script.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL standard_conforming_strings = on;
+-- Event triggers of the database do not run for the reset: PostgreSQL 17 and later keep them
+-- off for this transaction, an older version stops here while one is enabled.
+DO $events$
+BEGIN
+  IF current_setting('event_triggers', true) IS NOT NULL THEN
+    PERFORM set_config('event_triggers', 'off', true);
+    RETURN;
+  END IF;
+  -- Nobody enables one between this check and the end of the reset.
+  LOCK TABLE pg_event_trigger IN SHARE MODE;
+  IF EXISTS (SELECT FROM pg_event_trigger WHERE evtenabled <> 'D') THEN
+    RAISE EXCEPTION 'the database has enabled event triggers (%): disable them (ALTER EVENT TRIGGER ... DISABLE), run this script again and enable them after it',
+      (SELECT string_agg(evtname, ', ' ORDER BY evtname) FROM pg_event_trigger WHERE evtenabled <> 'D');
+  END IF;
+END
+$events$;
 DO $${tag}$
 ${body}
 $${tag}$;

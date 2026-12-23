@@ -1951,7 +1951,7 @@
       },
       "subject": "target",
       "tierSemantics": "none",
-      "title": "Plan resuming a non-transactional bundle",
+      "title": "Plan resuming or giving up a non-transactional bundle",
       "verification": "none",
       "wave": "6"
     },
@@ -2806,6 +2806,41 @@
       "wave": "6"
     },
     {
+      "basis": "operations-engine.md §2, failure-and-recovery.md §2: closes the stopped run and drops at most the invalid index it left; the same permission and scope as migration.resume",
+      "class": {
+        "class": "high",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "consequential",
+      "exclusivity": [
+        "target.schema"
+      ],
+      "humanOnly": false,
+      "id": "migration.give_up",
+      "mechanism": "stored_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "migrations.apply"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "tiered",
+        "permission": "migrations.apply"
+      },
+      "subject": "target",
+      "tierSemantics": "subject",
+      "title": "Give up a non-transactional bundle that stopped part-way",
+      "verification": "required",
+      "wave": "6"
+    },
+    {
       "basis": "operations-engine.md §2",
       "class": {
         "class": "high",
@@ -3613,6 +3648,37 @@
       "wave": "5"
     },
     {
+      "basis": "ADR-0042 §8: node.agent.update takes one node to the agent release of this Control Plane; a stored plan, plan.apply executes it",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "node.agent.update.plan",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "registry.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "registry.manage"
+      },
+      "subject": "node",
+      "tierSemantics": "production",
+      "title": "Plan an update of a node agent",
+      "verification": "none",
+      "wave": "5"
+    },
+    {
       "basis": "enrollment.md §5: node.decommission is a stored plan; plan.apply executes it",
       "class": {
         "class": "read",
@@ -3766,6 +3832,38 @@
       "subject": "server",
       "tierSemantics": "production",
       "title": "Reveal an enrollment token once (re-authentication; the CLI through a step-up)",
+      "verification": "required",
+      "wave": "5"
+    },
+    {
+      "basis": "ADR-0042 §8: the signed agent release of the image, checked by the host; high with re-authentication like the other node changes, an approval on production",
+      "class": {
+        "class": "high",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "consequential",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "node.agent.update",
+      "mechanism": "stored_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "registry.manage"
+      },
+      "reauthWithinSeconds": 300,
+      "reauthentication": true,
+      "scope": {
+        "kind": "fixed",
+        "scope": "registry.manage"
+      },
+      "subject": "node",
+      "tierSemantics": "production",
+      "title": "Update a node agent",
       "verification": "required",
       "wave": "5"
     },
@@ -4889,6 +4987,37 @@
       "tierSemantics": "none",
       "title": "Disable an identity (sessions and links end at once)",
       "verification": "required",
+      "wave": "3A"
+    },
+    {
+      "basis": "resources.md (Access)",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "access.identity.responsibilities.get",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "access.read"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "access.read"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "List the service accounts, keys and grants a person would leave behind",
+      "verification": "none",
       "wave": "3A"
     },
     {
@@ -7366,6 +7495,38 @@
       "wave": "3B"
     },
     {
+      "basis": "identity.md §5",
+      "class": {
+        "class": "low",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "consequential",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "service_account.responsible.change",
+      "mechanism": "inline_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "access.manage"
+      },
+      "reauthWithinSeconds": 300,
+      "reauthentication": true,
+      "scope": {
+        "kind": "fixed",
+        "scope": "access.manage"
+      },
+      "subject": "identity",
+      "tierSemantics": "none",
+      "title": "Name another person responsible for a service account",
+      "verification": "required",
+      "wave": "3B"
+    },
+    {
       "basis": "oauth.md, identity.md §5, authorization.md §4 (Wave 3B)",
       "class": {
         "class": "low",
@@ -8801,6 +8962,38 @@
       "subject": "cluster",
       "tierSemantics": "none",
       "title": "List the restores and drills of a cluster",
+      "verification": "none",
+      "wave": "9"
+    },
+    {
+      "basis": "restore.md §2; C-30",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "ci"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "restore.preview",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "restore.plan"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "restore.plan"
+      },
+      "subject": "target",
+      "tierSemantics": "none",
+      "title": "What a recovery of a target would leave out (no plan is stored)",
       "verification": "none",
       "wave": "9"
     },
@@ -10762,7 +10955,9 @@
               "statement_invalid",
               "no_answer",
               "worker_interrupted",
-              "lease_expired"
+              "lease_expired",
+              "agent_return_failed",
+              "agent_update_open"
             ],
             "type": "string"
           }
@@ -10837,7 +11032,7 @@
             "type": "string"
           },
           "migrationId": {
-            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "Migration ULID.",
             "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
@@ -10905,7 +11100,7 @@
             "items": {
               "anyOf": [
                 {
-                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "Migration ULID.",
                   "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                   "type": "string"
                 },
@@ -10954,7 +11149,7 @@
             "items": {
               "anyOf": [
                 {
-                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "Migration ULID.",
                   "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                   "type": "string"
                 },
@@ -10992,7 +11187,7 @@
           "migrationId": {
             "anyOf": [
               {
-                "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "Migration ULID.",
                 "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -11006,7 +11201,7 @@
             "items": {
               "anyOf": [
                 {
-                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "Migration ULID.",
                   "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                   "type": "string"
                 },
@@ -11358,7 +11553,7 @@
         "additionalProperties": false,
         "properties": {
           "migrationId": {
-            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "Migration ULID.",
             "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           }
@@ -11370,7 +11565,7 @@
       },
       "group": "migrations",
       "message": "A non-transactional migration on this target stopped part-way; no other schema change is planned until it is resolved.",
-      "remediation": "Plan migration.resume for it, or a cleanup migration and a fresh plan when it never recorded applied.",
+      "remediation": "Look at its operation (operation_list for the target, then operation_get). Still running: wait for its end. Ended: it says why it stopped; correct that cause first, then resume the migration in details.migrationId (migration_resume_plan; CLI: migration resume), with cleanup when a failed index build left an INVALID index. If it shall not be completed, or no resume can be planned, plan giving it up (giveUp; CLI: --give-up): what finished stays, and the target takes migrations again.",
       "retryable": false,
       "status": 409,
       "title": "Migration incomplete",
@@ -11385,7 +11580,7 @@
         "additionalProperties": false,
         "properties": {
           "migrationId": {
-            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "Migration ULID.",
             "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           }
@@ -11412,7 +11607,7 @@
         "additionalProperties": false,
         "properties": {
           "migrationId": {
-            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "Migration ULID.",
             "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
@@ -11448,13 +11643,13 @@
         "additionalProperties": false,
         "properties": {
           "migrationId": {
-            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "Migration ULID.",
             "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
           "migrationIds": {
             "items": {
-              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "description": "Migration ULID.",
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             },
@@ -11497,7 +11692,7 @@
       },
       "group": "migrations",
       "message": "The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.",
-      "remediation": "applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or clean it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.",
+      "remediation": "applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or give it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.",
       "retryable": false,
       "status": 409,
       "title": "Bundle cannot be discarded",
@@ -12476,6 +12671,101 @@
       "type": "https://db.exponet.cloud/errors/owner-invariant"
     },
     {
+      "code": "RESPONSIBILITIES_OPEN",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/RESPONSIBILITIES_OPEN",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "credentialIds": {
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "credentials": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "serviceAccountIds": {
+            "items": {
+              "description": "idn_ id (ULID).",
+              "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "serviceAccounts": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "serviceAccounts",
+          "credentials",
+          "serviceAccountIds",
+          "credentialIds"
+        ],
+        "type": "object"
+      },
+      "group": "authentication_and_authorization",
+      "message": "Somebody who leaves or has left is responsible for service accounts, or set up keys, that would go on without them. Nothing was changed.",
+      "retryable": false,
+      "status": 409,
+      "title": "Responsibilities open",
+      "type": "https://db.exponet.cloud/errors/responsibilities-open"
+    },
+    {
+      "code": "RESPONSIBLE_NOT_ELIGIBLE",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/RESPONSIBLE_NOT_ELIGIBLE",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "permissions": {
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "reason": {
+            "enum": [
+              "not_active",
+              "same_person",
+              "missing_permissions"
+            ],
+            "type": "string"
+          },
+          "serviceAccountId": {
+            "description": "idn_ id (ULID).",
+            "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "serviceAccountId",
+          "reason",
+          "permissions"
+        ],
+        "type": "object"
+      },
+      "group": "authentication_and_authorization",
+      "message": "This person cannot take over the service account.",
+      "retryable": false,
+      "status": 409,
+      "title": "Responsible person not eligible",
+      "type": "https://db.exponet.cloud/errors/responsible-not-eligible"
+    },
+    {
       "code": "TARGET_NOT_FOUND",
       "details": null,
       "group": "targets_clusters_nodes",
@@ -12518,7 +12808,24 @@
     },
     {
       "code": "TARGET_OBSERVED_ONLY",
-      "details": null,
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/TARGET_OBSERVED_ONLY",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "recovery"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "group": "targets_clusters_nodes",
       "message": "This target is observed only: ExponetDB reads its catalogs and statistics as the observer and never writes to it or reads its rows.",
       "remediation": "Observed targets (ADR-0039) allow health, schema, drift, statistics and session reads. To change the database, register it as a managed target once it may be written to.",
@@ -12660,6 +12967,7 @@
               "credential_missing",
               "lock_unavailable",
               "ledger_owner_cannot_create",
+              "event_trigger_function_owner",
               "stamp_failed"
             ]
           }
@@ -12761,9 +13069,39 @@
               "repository_engine_below_floor",
               "repository_unencrypted",
               "archive_time_unknown",
+              "backup_before_timeline_change",
               "nothing_to_purge",
               "cluster_not_external",
-              "node_not_served"
+              "node_not_served",
+              "agent_release_missing",
+              "agent_release_not_newer",
+              "agent_release_incompatible"
+            ]
+          },
+          "window": {
+            "anyOf": [
+              {
+                "properties": {
+                  "from": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "to": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -12773,7 +13111,7 @@
         "type": "object"
       },
       "group": "targets_clusters_nodes",
-      "message": "The registry does not allow this change in its current state: the name, path or address is taken, or an object is in the wrong state.",
+      "message": "This is not possible in the current state; the reason in the details says why (for example a name, path or address that is taken, or an object in the wrong state).",
       "retryable": false,
       "status": 409,
       "title": "Registry conflict",
@@ -12834,7 +13172,9 @@
               "reason": {
                 "enum": [
                   "capability_unsupported",
-                  "capability_disabled"
+                  "capability_disabled",
+                  "capability_replaced",
+                  "agent_update_by_hand"
                 ],
                 "type": "string"
               }
@@ -13012,7 +13352,8 @@
               "proof_invalid",
               "statement_invalid",
               "no_answer",
-              "worker_interrupted"
+              "worker_interrupted",
+              "agent_update_refused"
             ],
             "type": "string"
           }
@@ -13028,6 +13369,44 @@
       "status": 422,
       "title": "Node capability failed",
       "type": "https://db.exponet.cloud/errors/node-capability-failed"
+    },
+    {
+      "code": "NODE_AGENT_UPDATE_NOT_KEPT",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/NODE_AGENT_UPDATE_NOT_KEPT",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "agent_restarts",
+              "guard_not_started",
+              "guard_restarted",
+              "helper_failed",
+              "host_restarted",
+              "link_changed",
+              "not_confirmed_in_time",
+              "not_started_in_time",
+              "record_lost",
+              "run_active",
+              "switch_failed",
+              "watch_restarted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "group": "targets_clusters_nodes",
+      "message": "The new agent version did not stay: the host went back to the version that was installed before, or never left it.",
+      "retryable": false,
+      "status": 409,
+      "title": "Agent update not kept",
+      "type": "https://db.exponet.cloud/errors/node-agent-update-not-kept"
     },
     {
       "code": "HBA_WOULD_LOCK_OUT",
@@ -13081,6 +13460,38 @@
       "status": 409,
       "title": "pg_hba block would lock ExponetDB out",
       "type": "https://db.exponet.cloud/errors/hba-would-lock-out"
+    },
+    {
+      "code": "EVENT_TRIGGERS_ENABLED",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/EVENT_TRIGGERS_ENABLED",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "eventTriggers": {
+            "description": "The enabled event triggers by name, the first 64.",
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "eventTriggers"
+        ],
+        "type": "object"
+      },
+      "group": "targets_clusters_nodes",
+      "message": "The database has enabled event triggers, and its PostgreSQL version (16) cannot keep them from running for one extension change.",
+      "remediation": "As a superuser, disable the named event triggers in that database (ALTER EVENT TRIGGER <name> DISABLE), inspect and plan the extension change again, apply it, then enable them again (ALTER EVENT TRIGGER <name> ENABLE). From PostgreSQL 17 on this is not needed.",
+      "retryable": false,
+      "status": 409,
+      "title": "Event triggers are enabled",
+      "type": "https://db.exponet.cloud/errors/event-triggers-enabled"
     },
     {
       "code": "NODE_OBSERVATION_STALE",
@@ -13228,7 +13639,7 @@
       },
       "group": "backup_and_restore",
       "message": "This installation has not activated the action for this tier: backup runs and restores stay off until the evidence they need exists.",
-      "remediation": "An operator activates it with EXPONETDB_BACKUP_EXECUTION or EXPONETDB_RESTORE_EXECUTION after the pre-Wave-11 drills passed; until then plan it only.",
+      "remediation": "An operator activates it with EXPONETDB_BACKUP_EXECUTION or EXPONETDB_RESTORE_EXECUTION after the pre-Wave-11 drills passed; until then plan it only. A recovery that cannot wait runs from the offline script of the repository (exponetdb restore runbook), with RESTORE_TYPE=time and RESTORE_TARGET just before the damage.",
       "retryable": false,
       "status": 409,
       "title": "Not activated on this installation",

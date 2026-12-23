@@ -233,7 +233,26 @@ export async function getSnapshot(
   return row === undefined ? undefined : snapshotFrom(row)
 }
 
-/** The newest snapshot of a target's current generation, optionally no older than `maxAgeMs`. */
+/** Whether a snapshot of the target's current generation shows this schema. */
+export async function hasSnapshot(
+  q: Queryable,
+  target: Pick<TargetRecord, 'targetId' | 'generation'>,
+  fingerprint: string,
+): Promise<boolean> {
+  const { rows } = await q.query(
+    'observation.snapshots.has',
+    `SELECT EXISTS (SELECT FROM observation.schema_snapshots s
+       WHERE s.target_id = $1 AND s.generation = $2 AND s.fingerprint = $3) AS found`,
+    [target.targetId, target.generation, fingerprint],
+  )
+  return rows[0]?.bool('found') ?? false
+}
+
+/**
+ * The newest snapshot of a target's current generation, optionally no older than `maxAgeMs`. The
+ * limit has to be a condition of the index: most pages find no snapshot that young, and would read
+ * every one of the target otherwise. `clock_timestamp()` is volatile and never becomes one.
+ */
 export async function latestSnapshot(
   q: Queryable,
   target: Pick<TargetRecord, 'targetId' | 'generation'>,
@@ -243,7 +262,8 @@ export async function latestSnapshot(
     'observation.snapshots.latest',
     `SELECT ${SNAPSHOT_COLUMNS} FROM observation.schema_snapshots s
       WHERE s.target_id = $1 AND s.generation = $2
-        AND ($3::bigint IS NULL OR s.taken_at >= clock_timestamp() - make_interval(secs => $3::bigint / 1000.0))
+        AND s.taken_at >= CASE WHEN $3::bigint IS NULL THEN '-infinity'
+                               ELSE statement_timestamp() - make_interval(secs => $3::bigint / 1000.0) END
       ORDER BY s.taken_at DESC LIMIT 1`,
     [target.targetId, target.generation, options.maxAgeMs ?? null],
   )
