@@ -57,6 +57,7 @@ import {
 import { ApplyAction, DecisionActions, type PageMessage } from './decision-actions.tsx'
 import { GiveUpBlock, giveUpOf } from './give-up-block.tsx'
 import { approvalQueueQuery, operationQuery, planKeys, planQuery } from './keys.ts'
+import { PlanAgainAction, planAgainOf } from './plan-again.tsx'
 import { type DecisionState, PlanChecks } from './plan-checks.tsx'
 import {
   ActorLine,
@@ -409,6 +410,7 @@ function PlanHeader({
             me={me}
             stale={stale}
             binding={decision.binding}
+            operation={operation}
             onMessage={onMessage}
           />
         )}
@@ -421,7 +423,8 @@ function PlanHeader({
  * The plan's actions in the header: Apply while the plan is active, before its
  * expiry, with a known hash and from a current read (`planActionAvailability`);
  * Approve and Reject when the server lets the person decide an operation that
- * waits; Withdraw on the person's own active plan made in the Web App. The
+ * waits; Withdraw on the person's own active plan made in the Web App; Plan
+ * again on a migration plan that ended before anything ran. The
  * actions are the existing ones, with their confirmations and re-authentication.
  */
 function PlanHeaderActions({
@@ -429,12 +432,14 @@ function PlanHeaderActions({
   me,
   stale,
   binding,
+  operation,
   onMessage,
 }: {
   readonly data: PageData
   readonly me: Me
   readonly stale: boolean
   readonly binding: ApprovalBinding | null
+  readonly operation: OperationRead | undefined
   readonly onMessage: PageMessage
 }): ReactNode {
   const { plan, item } = data
@@ -458,6 +463,14 @@ function PlanHeaderActions({
       : undefined
   const withdraw = availability.offered && canOfferWithdraw(plan, me.identity.id)
   if (!availability.offered && binding === null) {
+    const again = stale ? undefined : planAgainOf(plan, operation)
+    if (again !== undefined) {
+      return (
+        <PageHeaderAside className="sm:max-w-sm">
+          <PlanAgainAction again={again} me={me} />
+        </PageHeaderAside>
+      )
+    }
     // An active plan whose actions are withheld for a reason of this view (an out-of-date read,
     // a hash or an expiry that is not known) says why where the actions would be; a plan that
     // can no longer be applied says so in its expiry row.
@@ -523,6 +536,8 @@ function PlanReview({
   // Production unless the server says otherwise, or the tier is exactly `nonprod` (fails closed).
   const production = productionOf(plan)
   const confirmation = plan.confirmation
+  // The queue's plan view carries no confirmation; its item carries the words.
+  const summary = item?.summary ?? confirmation?.summary
   const read = toReadable(operationRead)
   const operation = readableValue(read)
   return (
@@ -534,6 +549,19 @@ function PlanReview({
         <PlanFrame production={production} notice={productionNotice(plan)}>
           <div className="review flex min-w-0 flex-col gap-6">
             <div className="computed flex min-w-0 flex-col gap-4" data-review-part="computed">
+              {/* First, in words: what happens, what can go wrong, how it is undone. */}
+              {summary === undefined ? null : (
+                <PlanChangeSummary
+                  sentence={summary.sentence}
+                  facts={summary.facts.map((f) => ({ ...f, untrusted: f.data }))}
+                  title={t('plans.summary.title')}
+                  headingLevel={2}
+                  risks={summary.risks}
+                  wayBack={summary.wayBack}
+                  // Production is said by the frame around it; not production is said here.
+                  tier={production ? undefined : 'nonprod'}
+                />
+              )}
               <PlanChecks
                 plan={plan}
                 item={item}
@@ -595,7 +623,6 @@ function WhatChanges({
     plan,
     isMigration && plan.kind !== 'migration.give_up' && files === undefined,
   )
-  const summary = plan.confirmation?.summary
   const preview = storedPreviewOf(plan.kind, plan.change?.analysis)
   return (
     <section
@@ -606,14 +633,6 @@ function WhatChanges({
       <h2 id={headingId} className="text-lg font-medium text-foreground">
         {t('plans.changes.title')}
       </h2>
-      {summary === undefined ? null : (
-        <PlanChangeSummary
-          sentence={summary.sentence}
-          facts={summary.facts.map((f) => ({ ...f, untrusted: f.data }))}
-          title={t('plans.summary.title')}
-          headingLevel={3}
-        />
-      )}
       {preview === undefined ? null : (
         <PlanBlock
           title={t('wave9.preview.title')}

@@ -19,6 +19,7 @@ import {
   type ExecutionRoleFacts,
   executionRoleFacts,
   type LedgerRecord,
+  pieceTable,
   readStoredCode,
   readVerifications,
   resolveVerifyCatalog,
@@ -35,8 +36,9 @@ import {
   cutLockName,
   type LockSeverity,
   mergeProceduralReasons,
+  outranks,
+  type PieceTable,
   proceduralReasons,
-  SEVERITY_ORDER,
   type StoredCodeCatalog,
   worstSeverity,
 } from '@exponetdb/postgres/parser'
@@ -53,7 +55,13 @@ import {
   readBreakGlassGrant,
   type TargetRecord,
 } from '@exponetdb/registry'
-import { type LintEntry, lintEntry, migrationAnalysis, resolutionFinding } from './analysis.ts'
+import {
+  evidenceRun,
+  type LintEntry,
+  lintEntry,
+  migrationAnalysis,
+  resolutionFinding,
+} from './analysis.ts'
 import { isCoveredRow } from './baseline-covers.ts'
 import type { PlanContent, PlanItem } from './content.ts'
 import { discardedRevisions, holdDiscardLockShared } from './discard.ts'
@@ -263,6 +271,8 @@ interface Live {
   >
   readonly untrustedExtensions: readonly string[]
   readonly storedCode: StoredCodeCatalog
+  /** By migration id: the table a data change in pieces is for (ADR-0049). */
+  readonly pieces: ReadonlyMap<string, PieceTable | null>
   readonly incomplete: readonly string[]
 }
 
@@ -305,6 +315,7 @@ async function evidenceSequence(
       ctx.installationId,
       evidence,
       `evidence/${target.targetId}`,
+      { sizes: target.tier === 'prod' },
     )
   } catch (error) {
     if (
@@ -349,7 +360,8 @@ function followEvidence(
 }
 
 /**
- * The first lock of the plan with the plan's lock severity (round-2 UXT-5 N8), counted like the
+ * The strongest lock mode of the plan with the plan's lock severity (round-2 UXT-5 N8), the first
+ * of equal ones, counted like the
  * severity: a lock on a table the same transaction created is left out. Null when none.
  */
 function lockBehind(
@@ -357,14 +369,16 @@ function lockBehind(
   report: LintReport,
   severity: LockSeverity,
 ): NonNullable<MigrationFacts['lockDetail']> | null {
+  let found: (NonNullable<MigrationFacts['lockDetail']> & { severity: LockSeverity }) | null = null
   for (const [i, r] of order.entries()) {
     const statements = report.bundles[i]?.statements ?? []
     const path = searchPathOf(r)
     for (const s of statements) {
       for (const l of s.locks) {
         if (r.transactional && onNewTable(statements, path, s.index, l)) continue
-        if (l.severity !== severity) continue
-        return {
+        if (l.severity !== severity || (found !== null && !outranks(l, found))) continue
+        found = {
+          severity,
           migrationId: r.migrationId,
           statement: s.index + 1,
           mode: l.mode,
@@ -374,13 +388,15 @@ function lockBehind(
       }
     }
   }
-  return null
+  if (found === null) return null
+  const { severity: _, ...detail } = found
+  return detail
 }
 
 /**
  * The strongest lock of the plan whether it counts or not (round-2 UXT-1 N-07): with
  * `onNewTable` when it is on a table the same transaction created, so a reader sees why the
- * counted severity can be lower than a statement's lock. The first of equal severity wins.
+ * counted severity can be lower than a statement's lock. Of equal severity the stronger mode wins, then the first.
  */
 function strongestLockOf(order: readonly StoredRevision[], report: LintReport) {
   let best: {
@@ -391,13 +407,12 @@ function strongestLockOf(order: readonly StoredRevision[], report: LintReport) {
     on: string
     onNewTable: boolean
   } | null = null
-  const rank = (s: LockSeverity) => SEVERITY_ORDER.indexOf(s)
   for (const [i, r] of order.entries()) {
     const statements = report.bundles[i]?.statements ?? []
     const path = searchPathOf(r)
     for (const s of statements) {
       for (const l of s.locks) {
-        if (best !== null && rank(l.severity) <= rank(best.severity)) continue
+        if (best !== null && !outranks(l, best)) continue
         best = {
           migrationId: r.migrationId,
           statement: s.index + 1,
@@ -653,6 +668,7 @@ async function readLive(
   // What the plan's own migrations create (parsed), cumulatively: a verify.sql may read a
   // relation or call a function an earlier statement of the plan creates.
   const plannedRelations = new Map<string, string>()
+  const pieces = new Map<string, PieceTable | null>()
   const plannedFunctions = new Set<string>()
   // CREATE EXTENSION in up.sql (parsed): declared trusted (the analyzer forbids it otherwise),
   // trusted in PostgreSQL, and every execution role may create it.
@@ -668,8 +684,17 @@ async function readLive(
     const analysis = text.ok
       ? analyzeMigrationSql(rtx.facts.major, text.value, {
           trustedExtensions: project.trustedExtensions,
+          pieces: true,
         })
       : null
+    const form = analysis?.ok
+      ? analysis.statements.find((s) => s.details.pieces !== undefined)?.details.pieces
+      : undefined
+    if (form !== undefined) {
+      const role = resolved.roles[executionAlias(r)] ?? null
+      const context = { searchPath: searchPathOf(r), role, links: state.links }
+      pieces.set(r.migrationId, await pieceTable(rtx, form, context))
+    }
     const schemaOf = (schema: string | null) => schema ?? searchPathOf(r)[0] ?? 'public'
     for (const s of analysis?.ok === true ? analysis.statements : []) {
       for (const o of s.objects) {
@@ -721,6 +746,7 @@ async function readLive(
     verify,
     untrustedExtensions,
     storedCode,
+    pieces,
     incomplete,
   }
 }
@@ -1036,19 +1062,15 @@ export async function planMigrationApply(
     catalog: {
       source: 'live',
       observedAt: state.observedAt,
-      relations: new Map(
-        [...state.relations].map(([k, v]) => [
-          k,
-          { relkind: v.relkind, bytes: v.bytes, rows: v.rows },
-        ]),
-      ),
+      relations: state.relations,
       provenNotNull: state.provenNotNull,
       storedCode: live.storedCode,
-      ...(state.links === null ? {} : { links: state.links }),
+      links: state.links,
+      pieces: live.pieces,
     },
   })
   const requirementsUnmet = new Set<'postgres' | 'extensions' | 'execution_role'>()
-  const perMigration = order.map((r, i) => {
+  const judged = order.map((r, i) => {
     const bundle = report.bundles[i]
     if (bundle === undefined) throw new MigrationError('INTERNAL')
     const verify = live.verify.get(r.migrationId)
@@ -1119,23 +1141,22 @@ export async function planMigrationApply(
     return migrationAnalysis(
       bundle,
       { checks: verify?.checks.checks ?? [], resolution },
-      state.relations,
       searchPathOf(r),
       extra,
     )
   })
   const blockingFindings =
-    perMigration.reduce((n, a) => n + a.lint.filter((l) => l.blocking).length, 0) +
+    judged.reduce((n, a) => n + a.lint.filter((l) => l.blocking).length, 0) +
     report.findings.filter((f) => f.blocking).length +
     (report.graph.valid ? 0 : 1)
   // Maturation F-02: the rules that block, and what a production plan of the same bundles would
   // refuse (on a production plan the same count), so a staging plan already says it.
-  const allLint = [...perMigration.flatMap((a) => a.lint), ...report.findings.map(lintEntry)]
+  const allLint = [...judged.flatMap((a) => a.lint), ...report.findings.map(lintEntry)]
   const blockingRules = [...new Set(allLint.filter((l) => l.blocking).map((l) => l.rule))].sort()
   const productionBlockingFindings =
     allLint.filter((l) => l.blocksProduction ?? l.blocking).length + (report.graph.valid ? 0 : 1)
-  const compatibility = worstCompatibility(perMigration.map((a) => a.compatibility.observed))
-  const lockSeverity: LockSeverity = worstSeverity(perMigration.map((a) => a.lockSeverity))
+  const compatibility = worstCompatibility(judged.map((a) => a.compatibility.observed))
+  const lockSeverity: LockSeverity = worstSeverity(judged.map((a) => a.lockSeverity))
   const lockDetail = lockBehind(order, report, lockSeverity)
   const strongestLock = strongestLockOf(order, report)
   const consumerCode = [...live.verify.values()].reduce(
@@ -1163,6 +1184,18 @@ export async function planMigrationApply(
     state.ledger,
     live.evidenceRead,
   )
+  const perMigration = judged.map((analysis, i) => {
+    const r = order[i]
+    const status = evidence.items[i]?.status
+    if (r === undefined || status === undefined || status === 'missing') return analysis
+    const run = evidenceRun(
+      live.evidenceRead?.ledger.find((row) => row.migrationId === r.migrationId),
+      analysis.rowWork,
+      live.evidenceRead?.sizes,
+      searchPathOf(r),
+    )
+    return run === null ? analysis : { ...analysis, evidenceRun: run }
+  })
 
   const executionRoles: Record<string, string> = {}
   // The declared exceptions the plan relies on (ADR-0034 §3): bound, shown, counted.

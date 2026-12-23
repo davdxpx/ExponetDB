@@ -246,19 +246,22 @@ export function Facts({
   readonly className?: string
 }): ReactNode {
   return (
-    <dl
-      className={cn(
-        'grid grid-cols-1 gap-x-4 gap-y-2 text-sm sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]',
-        className,
-      )}
-    >
-      {items.map((item) => (
-        <div key={item.id} data-fact={item.id} className="contents">
-          <dt className="text-foreground-lighter">{item.label}</dt>
-          <dd className="m-0 min-w-0 break-words text-foreground">{item.value}</dd>
-        </div>
-      ))}
-    </dl>
+    // Two columns by the width the list has, not by the window: a card is narrow on a wide page too.
+    <div className="@container min-w-0">
+      <dl
+        className={cn(
+          'grid grid-cols-1 gap-x-4 gap-y-2 text-sm @lg:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]',
+          className,
+        )}
+      >
+        {items.map((item) => (
+          <div key={item.id} data-fact={item.id} className="contents">
+            <dt className="text-foreground-lighter">{item.label}</dt>
+            <dd className="m-0 min-w-0 break-words text-foreground">{item.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   )
 }
 

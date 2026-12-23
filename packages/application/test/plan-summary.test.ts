@@ -42,7 +42,9 @@ function migrationPlan(names: readonly string[]): PlanRecord {
 describe('planSummary of a migration plan', () => {
   it('names the migrations and the target, each as untrusted data', async () => {
     const summary = await planSummary(refuse, migrationPlan(['add-order-note']))
-    expect(summary.sentence).toBe('Apply migrations: {migrations} on {target}.')
+    expect(summary.sentence).toBe(
+      'Change the database {target} with prepared steps (migrations): {migrations}.',
+    )
     expect(summary.facts).toEqual([
       { name: 'migrations', label: 'Migrations', value: 'add-order-note', data: true },
       { name: 'target', label: 'Target', value: 'demo/app/production', data: true },

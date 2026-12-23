@@ -126,6 +126,10 @@ const migrationsMessages = {
     'Differences between the schema ExponetDB expects and the schema this target has.',
   'migrations.drift.what': 'Drift findings',
   'migrations.drift.empty': 'The read succeeded: this target has no open drift finding.',
+  'migrations.drift.partitionsOnly':
+    'No open deviation. New partitions built like the others: {count}.',
+  'migrations.drift.partitionsFirst':
+    'Newest findings read here: {count}, all of them new partitions built like the others. Older ones exist and may be deviations.',
   'migrations.drift.more': 'More open drift findings exist than this list shows.',
   'migrations.drift.object': 'Drifted object',
   'migrations.drift.open': 'Compare expected and actual on the Drift page',
@@ -313,6 +317,7 @@ const driftMessages = {
   'drift.open.what': 'Open drift findings',
   'drift.open.caption': 'Open drift findings of this target',
   'drift.open.count': '{count} open',
+  'drift.open.countSoFar': '{count} open in the part read so far',
   'drift.open.lastSeen': 'Last seen by a check',
   'drift.open.more': 'More open drift findings exist than the pages read so far.',
   'drift.open.allFindings': 'Open all findings of this kind',
@@ -321,6 +326,12 @@ const driftMessages = {
   'drift.open.column.code': 'Code',
   'drift.open.column.summary': 'Summary',
   'drift.open.column.seen': 'Last seen',
+  'drift.partitions.title': 'New partitions ({count})',
+  'drift.partitions.explain':
+    'Built like the partitions ExponetDB expects already, so they are no deviation. ExponetDB does not know who made them; usually the application does.',
+  'drift.partitions.accept':
+    'Nothing has to be done. Accepting makes the current schema, with these partitions, the expected one.',
+  'drift.partitions.since': 'First seen',
   'drift.triage.title': 'Result of the check',
   'drift.triage.description':
     'Drifted items first, with the expected and the actual value side by side. A value that is absent says so.',

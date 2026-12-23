@@ -107,7 +107,8 @@ installation id differs from the one the profile recorded, remote commands
 stop with exit 5 until `exponetdb profile add --force` records the new one.
 
 A planned mutation always shows server, profile, target or cluster, tier
-and plan id. `plan apply` applies the stored plan; current defaults never
+and plan id. `plan again <plan>` makes a new plan of the same stored migrations when one ended
+before anything ran (expired, stale, denied, withdrawn, rejected, approval too old); it applies nothing. `plan apply` applies the stored plan; current defaults never
 change its target.
 
 ### Sign-in scopes and presets
@@ -341,7 +342,10 @@ label and recorded ID, never a server or a registered target
   (`PLAN_BINDING_ACTOR`): the person makes the plan again with the CLI (for
   a rollback `exponetdb migration rollback <migration> --target …`), reviews
   it with `exponetdb plan show <planId>` and applies it with
-  `exponetdb plan apply <planId>` after a fresh re-authentication. A
+  `exponetdb plan apply <planId>` after a fresh re-authentication. **[DECIDED]**
+  (2026-12-23) `plan show`, and the question before a production apply (also with
+  `--quiet`), say first what happens, what can go wrong and how to undo it, in
+  the server's words; a value from the plan is quoted. A
   production plan that waits for approval is approved in the Web App, never
   by the CLI (ADR-0026 §6).
 - To check Wave 7 yourself, with the lab and with real MCP clients, follow

@@ -11,11 +11,12 @@ import { buildGraph } from '@exponetdb/migrations/graph'
 import { type LintFinding, lintBundles, type Tier } from '@exponetdb/migrations/lint'
 import type { ImportReport, MigrationStatus, PlanView, ScratchCheck } from '@exponetdb/sdk'
 import { applyPlan, planResult } from '../cli/apply.ts'
+import { apiFailure } from '../cli/dispatch.ts'
 import { EXIT } from '../cli/exit.ts'
 import { bodyFromFile, checkedBody } from '../cli/planning.ts'
 import { arg, flag, showCommand, TARGET_FLAG } from '../cli/reads.ts'
-import { must } from '../cli/remote.ts'
-import type { CommandInput, CommandSpec, FlagSpec, RunContext } from '../cli/types.ts'
+import { must, RemoteFailure } from '../cli/remote.ts'
+import type { CommandInput, CommandSpec, FlagSpec, Remote, RunContext } from '../cli/types.ts'
 import { UsageError } from '../cli/usage.ts'
 import { PLAN_WAIT_FLAGS, WAIT_FLAGS, waits, watchOperation } from '../cli/watch.ts'
 import { CliError } from '../errors.ts'
@@ -583,9 +584,19 @@ async function planMigrations(
   ctx: RunContext,
   input: CommandInput,
 ): Promise<{ plan: PlanView; command: string }> {
+  const remote = await ctx.remote()
+  const body = await planBody(ctx, input)
+  return { plan: await sendPlan(remote, String(input.flags['target']), body), command: '' }
+}
+
+async function sendPlan(remote: Remote, target: string, body: unknown): Promise<PlanView> {
+  return must(await remote.sdk.call('planMigrations', { params: { target }, body: body as never }))
+}
+
+/** The checked request of a migration plan: the named or all local bundles, or stored ones. */
+async function planBody(ctx: RunContext, input: CommandInput): Promise<unknown> {
   const ids = (input.args['migration'] as readonly string[] | undefined) ?? []
   const fromServer = input.flags['stored'] === true
-  const remote = await ctx.remote()
   let body: Record<string, unknown>
   if (fromServer) {
     if (ids.length === 0) throw new UsageError('--stored needs the migration ids to plan.')
@@ -611,15 +622,94 @@ async function planMigrations(
       .map((s) => s.trim())
       .filter((s) => s.length > 0)
   }
-  const checked = checkedBody('planMigrations', body)
-  const plan = must(
-    await remote.sdk.call('planMigrations', {
-      params: { target: String(input.flags['target']) },
-      body: checked as never,
-    }),
-  )
-  return { plan, command: '' }
+  return checkedBody('planMigrations', body)
 }
+
+/**
+ * `migration apply --then`: once this run applied AND verified the migrations on the first target,
+ * or it already has them (verified or not, which the evidence rule of production judges), the same
+ * request is planned on a second one, and that plan is shown. It saves the steps between the
+ * two, never a check, and applies nothing there, also with `--yes`: that is `plan apply`, by
+ * someone who has the plan in front of them.
+ */
+async function applyThen(
+  ctx: RunContext,
+  input: CommandInput,
+  then: string,
+): Promise<CommandResult> {
+  const command = 'migration apply'
+  const first = String(input.flags['target'])
+  // Refused before anything is applied, not once the first target has changed.
+  if (!/^(tgt_[0-9A-Z]{26}|[a-z][a-z0-9-]*(\/[a-z][a-z0-9-]*){2})$/.test(then)) {
+    throw new UsageError('--then names a target: <product>/<project>/<environment> or its tgt_ id.')
+  }
+  if (then === first) throw new UsageError('--then names the same target as --target.')
+  if (!waits(input.flags)) {
+    throw new UsageError('--then needs the outcome on the first target; leave out --no-wait.')
+  }
+  for (const name of ['break-glass', 'forward-fix-for', 'step-up']) {
+    if (input.flags[name] !== undefined) {
+      throw new UsageError(`--${name} belongs to one plan; apply the two targets one by one.`)
+    }
+  }
+  const remote = await ctx.remote()
+  // One request for both: a file changed meanwhile changes neither plan.
+  const body = await planBody(ctx, input)
+  const plan = await unlessApplied(sendPlan(remote, first, body))
+  let before: string | undefined
+  if (plan !== undefined) {
+    if (plan.decision === 'deny') return planResult(command, remote, plan)
+    if (ctx.io.signal.aborted) return stopped(command)
+    const done = await applyPlan(ctx, remote, command, plan, input.flags)
+    if (done.status !== 'ok') return done
+    before = done.operationId
+    ctx.hint(`Applied and verified on ${first} (${before}). Planning ${then} next.`)
+  } else {
+    ctx.hint(
+      `${first} already has these migrations (whether they were verified is not checked here). Planning ${then} next.`,
+    )
+  }
+  if (ctx.io.signal.aborted) return stopped(command, before)
+  const earlier = before === undefined ? {} : { operationId: before }
+  try {
+    const next = await unlessApplied(sendPlan(remote, then, body))
+    if (next !== undefined) return { ...planResult(command, remote, next), ...earlier }
+    const done = `${then} already has these migrations.`
+    return result({ command, ...earlier, blocks: [{ kind: 'text', lines: [done] }] })
+  } catch (error) {
+    // The first target's outcome stays in the answer.
+    if (!(error instanceof RemoteFailure) || before === undefined) throw error
+    return { ...apiFailure(command, error.error, remote.server), ...earlier }
+  }
+}
+
+/** The plan, or undefined when the target already has every migration of the request. */
+async function unlessApplied(plan: Promise<PlanView>): Promise<PlanView | undefined> {
+  try {
+    return await plan
+  } catch (error) {
+    if (error instanceof RemoteFailure && error.error.code === 'MIGRATION_ALREADY_APPLIED') {
+      return undefined
+    }
+    throw error
+  }
+}
+
+/** Ctrl-C between two requests. */
+const stopped = (command: string, operationId?: string): CommandResult =>
+  result({
+    command,
+    status: 'error',
+    exitCode: EXIT.interrupted,
+    ...(operationId === undefined ? {} : { operationId }),
+    error: {
+      code: 'interrupted',
+      message:
+        operationId === undefined
+          ? 'Stopped; nothing was applied.'
+          : 'Applied and verified on the first target; stopped before the second was planned.',
+    },
+  })
 
 const PLAN_FLAGS: readonly FlagSpec[] = [
   TARGET_REQUIRED,
@@ -1053,14 +1143,26 @@ const remoteCommands: readonly CommandSpec[] = [
         placeholder: 'stu_…',
         description: 'A step-up confirmed for the plan.',
       },
+      {
+        name: 'then',
+        type: 'string',
+        placeholder: 'target',
+        description:
+          'Once applied and verified on --target, or if it already has them, plan the same migrations here and show that plan. Nothing is applied here, also with --yes: that is plan apply.',
+      },
     ],
     locality: 'remote',
     effect: 'mutation',
     action: 'migration.apply',
     scopes: ['migrations.plan', 'migrations.apply:nonprod'],
     output: 'Operation',
-    examples: ['exponetdb migration apply --target demo/platform/staging'],
+    examples: [
+      'exponetdb migration apply --target demo/platform/staging',
+      'exponetdb migration apply --target demo/platform/staging --then demo/platform/production',
+    ],
     async run(ctx, input) {
+      const then = flag(input, 'then')
+      if (then !== undefined) return applyThen(ctx, input, then)
       const { plan } = await planMigrations(ctx, input)
       const remote = await ctx.remote()
       if (plan.decision === 'deny') return planResult('migration apply', remote, plan)

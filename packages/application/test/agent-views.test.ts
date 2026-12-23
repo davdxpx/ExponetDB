@@ -363,6 +363,13 @@ describe('resolutionOfOperation', () => {
     expect(r({ state: 'canceled', errorCode: 'APPROVAL_EXPIRED' })).toMatchObject({
       kind: 'replan',
     })
+    expect(
+      r({
+        state: 'canceled',
+        errorCode: 'APPROVAL_EXPIRED',
+        approval: { required: 1, given: 1, outcome: 'expired', expiresAt: null },
+      }),
+    ).toMatchObject({ kind: 'replan', reason: expect.stringMatching(/did not start in time/) })
     expect(r({ state: 'canceled' })).toMatchObject({ kind: 'none' })
     expect(r({ state: 'verification_failed', applyOutcome: 'applied' })).toMatchObject({
       kind: 'ask_human',

@@ -1,3 +1,4 @@
+import { MigrationPlanAnalysisSchema } from '@exponetdb/contracts'
 import {
   type DriftResult,
   driftCheckView,
@@ -112,7 +113,12 @@ async function rollback(t: Target, migrationId: string) {
 async function apply(
   t: Target,
   name: string,
-  options: { verified?: boolean; down?: boolean; up?: string } = {},
+  options: {
+    verified?: boolean
+    down?: boolean
+    up?: string
+    declared?: 'potentially_breaking' | 'destructive'
+  } = {},
 ) {
   const id = w.ulid()
   const verified = options.verified !== false
@@ -123,6 +129,7 @@ async function apply(
           id,
           name: name.replaceAll('_', '-'),
           up: options.up ?? table(name),
+          ...(options.declared === undefined ? {} : { declared: options.declared }),
           verify: checks(name, verified),
           ...(options.down === true ? { down: `DROP TABLE public.${name};\n` } : {}),
         }),
@@ -1189,6 +1196,53 @@ describe('a production plan after a change by hand', () => {
       (r) => r.id === 'migration.fingerprint-lineage',
     )?.message
 
+  it('tells the work on the rows there, and how long the evidence target took', async () => {
+    const staging = await w.registerTarget('exp-w-stg', 'nonprod')
+    const production = await w.registerTarget('exp-w-prd', 'prod', 'exp-w-stg')
+    await apply(staging, 'w_one')
+    await byHand(
+      production,
+      'CREATE TABLE public.w_one (id int)',
+      'INSERT INTO public.w_one SELECT generate_series(1, 50000)',
+      'ANALYZE public.w_one',
+    )
+    const second = w.ulid()
+    const plan = await w.plan(staging, {
+      bundles: [
+        w.bundle({
+          id: second,
+          name: 'w-two',
+          up: 'ALTER TABLE public.w_one ADD COLUMN n bigserial;\n',
+          declared: 'data_rewrite',
+          verify: checks('w_one', true),
+        }),
+      ],
+    })
+    expect(plan.body['analysis']).toMatchObject({
+      perMigration: [{ rowWork: { items: [{ work: 'rewrite', extraBytes: 0 }], more: 0 } }],
+    })
+    expect(JSON.stringify(plan.body['analysis'])).not.toContain('evidenceRun')
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+
+    const analysis = MigrationPlanAnalysisSchema.parse(
+      (await w.plan(production, { migrationIds: [second] })).body['analysis'],
+    )
+    const [migration] = analysis.perMigration
+    const [work] = migration?.rowWork?.items ?? []
+    expect(work).toMatchObject({
+      statement: 1,
+      relation: 'public.w_one',
+      work: 'rewrite',
+      rows: 50_000,
+      blocks: 'everything',
+    })
+    expect(work?.bytes).toBeGreaterThan(1_000_000)
+    expect(work?.extraBytes).toBe(work?.bytes)
+    expect(migration?.evidenceRun?.durationMs).toBeGreaterThan(0)
+    // The table is empty there: the time says little about this one, and the sizes show it.
+    expect(migration?.evidenceRun?.bytes).toBeLessThan(100_000)
+  })
+
   it('names the changed objects of production, and how many the evidence target has', async () => {
     const staging = await w.registerTarget('exp-l-stg', 'nonprod')
     const production = await w.registerTarget('exp-l-prd', 'prod', 'exp-l-stg')
@@ -1222,5 +1276,216 @@ describe('a production plan after a change by hand', () => {
     const both = rule(await plan())
     expect(both).toContain('The evidence target had 2 open drift findings at its last check.')
     expect(both).not.toContain('secret_try')
+  })
+})
+
+describe('partitions an application adds between migrations', () => {
+  const part = (n: number) =>
+    `CREATE TABLE public.log_${n} PARTITION OF public.log FOR VALUES FROM (${n}) TO (${n + 1})`
+  /** Adds a partition as the owner of the table, as an application does. */
+  const add = (t: Target, n: number | 'rest') =>
+    byHand(
+      t,
+      n === 'rest' ? 'CREATE TABLE public.log_rest PARTITION OF public.log DEFAULT' : part(n),
+      `DO $$ BEGIN EXECUTE format('ALTER TABLE public.log_${n} OWNER TO %I',
+         (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.log'::regclass)); END $$`,
+    )
+  const codes = async (t: Target) =>
+    (await openFindings(w.h.worker, t.record.targetId, 'drift')).map((f) => f.code)
+
+  it('stay no deviation when a migration changes them with their siblings, and may go again', async () => {
+    const t = await w.registerTarget('exp-parts', 'nonprod')
+    await apply(t, 'log', {
+      up: `CREATE TABLE public.log (id bigint NOT NULL, note text, PRIMARY KEY (id)) PARTITION BY RANGE (id);\n${part(1)};\n${part(2)};\n`,
+    })
+    await add(t, 3)
+    expect((await check(t)).check).toMatchObject({ status: 'clean', opened: 1 })
+
+    await apply(t, 'grown', {
+      up: 'CREATE TABLE public.grown (id int);\nALTER TABLE public.log ADD COLUMN later text;\nCREATE INDEX log_note_idx ON public.log (note);\nGRANT SELECT ON ALL TABLES IN SCHEMA public TO pg_monitor;\n',
+    })
+    const after = await check(t)
+    expect(drifted(after)).toEqual([])
+    expect(after.check).toMatchObject({ status: 'clean', drifted: 0 })
+    expect(after.partitions).toHaveLength(1)
+    expect(await codes(t)).toEqual(['partition_added'])
+
+    await add(t, 4)
+    await apply(t, 'more')
+    // It got no right from the migration before it: that is a difference, and only its own.
+    expect(drifted(await check(t))).toContain('public.log_4')
+    await byHand(t, 'GRANT SELECT ON public.log_4 TO pg_monitor')
+    expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0 })
+
+    await byHand(t, 'DROP TABLE public.log_3')
+    expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0 })
+    expect(await codes(t)).toEqual(['partition_added'])
+    await byHand(t, 'DROP TABLE public.log_2')
+    expect(drifted(await check(t))).toContain('public.log_2')
+  })
+
+  it('are told as a deviation when changed by hand before the migration, never as both', async () => {
+    const t = await w.registerTarget('exp-parts-hand', 'nonprod')
+    await apply(t, 'log', {
+      up: `CREATE TABLE public.log (id bigint NOT NULL, note text) PARTITION BY RANGE (id);\n${part(1)};\n`,
+    })
+    await add(t, 3)
+    await check(t)
+    expect(await codes(t)).toEqual(['partition_added'])
+    await byHand(t, 'GRANT SELECT ON public.log_3 TO pg_signal_backend')
+    await apply(t, 'opened', {
+      up: 'CREATE TABLE public.opened (id int);\nGRANT SELECT ON ALL TABLES IN SCHEMA public TO pg_monitor;\n',
+    })
+    expect(drifted(await check(t))).toContain('public.log_3')
+    expect(await codes(t)).not.toContain('partition_added')
+  })
+
+  const START = `CREATE TABLE public.log (id bigint NOT NULL, note text) PARTITION BY RANGE (id);\n${part(1)};\n${part(2)};\n`
+
+  it('are a deviation when a migration secured their siblings by name only', async () => {
+    const t = await w.registerTarget('exp-parts-left', 'nonprod')
+    await apply(t, 'log', { up: START })
+    await add(t, 3)
+    expect((await check(t)).check).toMatchObject({ status: 'clean', opened: 1 })
+    await apply(t, 'secured', {
+      declared: 'potentially_breaking',
+      up: 'CREATE TABLE public.secured (id int);\nALTER TABLE public.log_1 ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.log_2 ENABLE ROW LEVEL SECURITY;\n',
+    })
+    expect(drifted(await check(t))).toEqual(['public.log_3'])
+    expect(await codes(t)).not.toContain('partition_added')
+    await byHand(t, 'ALTER TABLE public.log_3 ENABLE ROW LEVEL SECURITY')
+    expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0 })
+    expect(await codes(t)).toEqual(['partition_added'])
+  })
+
+  it('leave nothing behind when a migration changed one that was a deviation, and it is dropped', async () => {
+    const t = await w.registerTarget('exp-parts-gone', 'nonprod')
+    await apply(t, 'log', { up: START })
+    await add(t, 3)
+    await byHand(t, 'CREATE INDEX by_hand ON public.log_3 (note)')
+    expect(drifted(await check(t))).toContain('public.log_3')
+    await apply(t, 'wider', {
+      up: 'CREATE TABLE public.wider (id int);\nALTER TABLE public.log ADD COLUMN later text;\n',
+    })
+    expect(drifted(await check(t))).toContain('public.log_3')
+    await byHand(t, 'DROP INDEX public.by_hand')
+    expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0 })
+    await byHand(t, 'DROP TABLE public.log_3')
+    expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0 })
+    expect(await codes(t)).toEqual([])
+  })
+
+  it('are told once when the rest of the expected schema is not known', async () => {
+    const t = await w.registerTarget('exp-parts-unknown', 'nonprod')
+    await apply(t, 'log', { up: START })
+    await add(t, 3)
+    await byHand(
+      t,
+      'GRANT SELECT ON public.log_3 TO pg_monitor',
+      'CREATE POLICY open_all ON public.log_3 USING (true)',
+      'CREATE INDEX by_hand ON public.log_3 (note)',
+    )
+    keep = false
+    await apply(t, 'lost').finally(() => {
+      keep = true
+    })
+    await apply(t, 'later')
+    expect(drifted(await check(t))).toContain('public.log_3')
+    await byHand(
+      t,
+      'REVOKE SELECT ON public.log_3 FROM pg_monitor',
+      'DROP POLICY open_all ON public.log_3',
+      'DROP INDEX public.by_hand',
+    )
+    await check(t)
+    const objects = (await openFindings(w.h.worker, t.record.targetId, 'drift')).filter((f) =>
+      /log_3|by_hand/.test(f.summary),
+    )
+    expect(objects.map((f) => f.code)).toEqual(['partition_added'])
+  })
+
+  it('stay calm beside one that deviates, whose own index a migration replaced', async () => {
+    const t = await w.registerTarget('exp-parts-beside', 'nonprod')
+    await apply(t, 'log', {
+      up: `${START}CREATE INDEX log_note_idx ON public.log (note);\n`,
+    })
+    await add(t, 3)
+    await add(t, 4)
+    await byHand(t, 'GRANT SELECT ON public.log_4 TO pg_monitor')
+    expect((await check(t)).partitions).toHaveLength(1)
+    await apply(t, 'replaced', {
+      declared: 'potentially_breaking',
+      up: 'CREATE TABLE public.replaced (id int);\nDROP INDEX public.log_note_idx;\nCREATE INDEX log_note_idx ON public.log (lower(note));\n',
+    })
+    const after = await check(t)
+    expect(after.partitions.map((p) => p.partition.table.key[1])).toEqual(['log_3'])
+    expect(drifted(after).some((name) => name.startsWith('public.log_3'))).toBe(false)
+    await byHand(t, 'DROP TABLE public.log_4')
+    expect((await check(t)).partitions).toHaveLength(1)
+  })
+
+  it('leave nothing of a default partition that was added by hand and is gone', async () => {
+    const t = await w.registerTarget('exp-parts-rest', 'nonprod')
+    await apply(t, 'log', { up: START })
+    await add(t, 'rest')
+    await apply(t, 'extended', {
+      up: 'CREATE TABLE public.extended (id int);\nALTER TABLE public.log ADD COLUMN later text;\n',
+    })
+    expect(drifted(await check(t))).toEqual(['public.log_rest'])
+    await byHand(t, 'DROP TABLE public.log_rest')
+    expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0 })
+  })
+
+  it('follow no partition that was changed by hand and then renamed by a migration', async () => {
+    const t = await w.registerTarget('exp-parts-renamed', 'nonprod')
+    await apply(t, 'log', { up: START.replace(`${part(2)};\n`, '') })
+    await byHand(t, 'GRANT SELECT ON public.log_1 TO pg_monitor')
+    await apply(t, 'renamed', {
+      declared: 'potentially_breaking',
+      up: 'CREATE TABLE public.renamed (id int);\nALTER TABLE public.log_1 RENAME TO log_old;\n',
+    })
+    await add(t, 5)
+    await byHand(t, 'GRANT SELECT ON public.log_5 TO pg_monitor')
+    const r = await check(t)
+    expect(r.partitions).toEqual([])
+    expect(drifted(r)).toContain('public.log_5')
+  })
+
+  it('follow no partition that went out and in again with a change made by hand', async () => {
+    const t = await w.registerTarget('exp-parts-again', 'nonprod')
+    await apply(t, 'log', { up: START.replace(`${part(2)};\n`, '') })
+    await byHand(t, "ALTER TABLE public.log_1 ALTER note SET DEFAULT 'x'")
+    await apply(t, 'out_1', {
+      declared: 'destructive',
+      up: 'CREATE TABLE public.out_1 (id int);\nALTER TABLE public.log DETACH PARTITION public.log_1;\nALTER TABLE public.log_1 RENAME TO log_old;\n',
+    })
+    await add(t, 5)
+    await apply(t, 'in_1', {
+      declared: 'potentially_breaking',
+      up: 'CREATE TABLE public.in_1 (id int);\nALTER TABLE public.log ATTACH PARTITION public.log_old FOR VALUES FROM (1) TO (2);\n',
+    })
+    await add(t, 6)
+    await byHand(t, "ALTER TABLE public.log_6 ALTER note SET DEFAULT 'x'")
+    const r = await check(t)
+    expect(r.partitions).toEqual([])
+    expect(drifted(r)).toContain('public.log_6')
+  })
+
+  it('follow no partition whose place a table changed by hand took', async () => {
+    const t = await w.registerTarget('exp-parts-place', 'nonprod')
+    await apply(t, 'log', { up: START })
+    await byHand(
+      t,
+      `CREATE TABLE public.log_fix (LIKE public.log); ALTER TABLE public.log_fix ALTER note SET DEFAULT 'x'; ALTER TABLE public.log_fix OWNER TO ${OWNER}`,
+    )
+    await apply(t, 'fix_1', {
+      declared: 'destructive',
+      up: 'CREATE TABLE public.fix_1 (id int);\nALTER TABLE public.log DETACH PARTITION public.log_2;\nALTER TABLE public.log_2 RENAME TO log_old;\nALTER TABLE public.log_fix RENAME TO log_2;\nALTER TABLE public.log ATTACH PARTITION public.log_2 FOR VALUES FROM (2) TO (3);\n',
+    })
+    await add(t, 6)
+    await byHand(t, "ALTER TABLE public.log_6 ALTER note SET DEFAULT 'x'")
+    const r = await check(t)
+    expect(r.partitions).toEqual([])
+    expect(drifted(r)).toContain('public.log_6')
   })
 })

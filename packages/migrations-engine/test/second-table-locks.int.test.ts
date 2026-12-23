@@ -34,7 +34,7 @@ CREATE TABLE parent (id int PRIMARY KEY, u int CONSTRAINT parent_u UNIQUE, n int
 CREATE TABLE child (id int PRIMARY KEY, pid int CONSTRAINT child_fk REFERENCES parent (id), n int);
 CREATE TABLE grandchild (id int, cid int REFERENCES child (id));
 CREATE TABLE by_u (u int REFERENCES parent (u));
-CREATE TABLE other (id int PRIMARY KEY, pid int, n int);
+CREATE TABLE other (id int PRIMARY KEY, pid int, n int, t text, a int[]);
 CREATE TABLE tree (id int PRIMARY KEY, up int REFERENCES tree (id));
 CREATE TABLE inhp (a int);
 CREATE TABLE part (id int, k int) PARTITION BY RANGE (k);
@@ -51,6 +51,9 @@ CREATE TRIGGER tg BEFORE INSERT ON other FOR EACH ROW EXECUTE FUNCTION tf();
 CREATE RULE keep AS ON DELETE TO loose DO INSTEAD NOTHING;
 CREATE POLICY pol ON other USING (true);
 CREATE INDEX other_n ON other (n);
+CREATE INDEX by_sum ON other ((id + n));
+CREATE INDEX gin_a ON other USING gin (a);
+CREATE INDEX brin_n ON other USING brin (n);
 CREATE TABLE "a.b" (id int PRIMARY KEY);
 CREATE TABLE dotted (id int, r int CONSTRAINT dotted_fk REFERENCES "a.b" (id));
 CREATE VIEW "v.w" AS SELECT id FROM other;
@@ -183,6 +186,53 @@ const STATEMENTS = [
   'DROP TABLE other CASCADE',
   'ALTER TABLE other DROP COLUMN n CASCADE',
   'CREATE SCHEMA s CREATE TABLE x (id int PRIMARY KEY) CREATE TABLE y (id int REFERENCES x (id), p int REFERENCES m.parent (id))',
+  // What changes only how a table is kept or planned for (E5).
+  'ALTER TABLE other SET (fillfactor = 90)',
+  'ALTER TABLE other RESET (fillfactor)',
+  'ALTER TABLE other SET (autovacuum_vacuum_scale_factor = 0.01, toast.autovacuum_enabled = false)',
+  'ALTER TABLE other SET (parallel_workers = 2, toast_tuple_target = 4096)',
+  'ALTER TABLE other SET (vacuum_truncate = false, vacuum_index_cleanup = off, log_autovacuum_min_duration = 0)',
+  'ALTER TABLE other SET (user_catalog_table = true)',
+  'ALTER TABLE other SET (fillfactor = 90, user_catalog_table = true)',
+  'ALTER TABLE other SET (fillfactor = 90), ADD COLUMN z int',
+  'ALTER INDEX other_n SET (fillfactor = 90)',
+  'ALTER INDEX other_n SET (deduplicate_items = off)',
+  'ALTER INDEX gin_a SET (fastupdate = off)',
+  'ALTER INDEX gin_a SET (gin_pending_list_limit = 128)',
+  'ALTER INDEX brin_n SET (autosummarize = on)',
+  'ALTER INDEX brin_n SET (pages_per_range = 64)',
+  'ALTER VIEW v SET (security_barrier = true)',
+  'ALTER TABLE other ALTER COLUMN n SET STATISTICS 500',
+  'ALTER TABLE other ALTER COLUMN n SET (n_distinct = 5)',
+  'ALTER TABLE other ALTER COLUMN n RESET (n_distinct)',
+  'ALTER TABLE other ALTER COLUMN t SET STORAGE EXTERNAL',
+  'ALTER TABLE other ALTER COLUMN t SET COMPRESSION pglz',
+  'ALTER TABLE other CLUSTER ON other_n',
+  'ALTER TABLE other SET WITHOUT CLUSTER',
+  'ALTER TABLE other REPLICA IDENTITY FULL',
+  'ALTER TABLE other DISABLE TRIGGER tg',
+  'ALTER TABLE other ALTER COLUMN n SET DEFAULT 1',
+  'ALTER TABLE other ALTER COLUMN n DROP DEFAULT',
+  'ALTER TABLE other ALTER COLUMN n DROP NOT NULL',
+  'ALTER TABLE other ENABLE ROW LEVEL SECURITY',
+  'ALTER TABLE other RENAME COLUMN n TO n2',
+  'ALTER TABLE other ADD COLUMN z int',
+  'ALTER TABLE other ADD CONSTRAINT c CHECK (n > 0) NOT VALID',
+  'ALTER INDEX other_n RENAME TO other_n2',
+  'ALTER INDEX by_sum ALTER COLUMN 1 SET STATISTICS 100',
+  'CREATE STATISTICS st ON id, n FROM other',
+  'ALTER SEQUENCE sq INCREMENT BY 2',
+  'ALTER POLICY pol ON other USING (false)',
+  'COMMENT ON COLUMN other.n IS $$x$$',
+  'CREATE OR REPLACE TRIGGER tg BEFORE INSERT ON other FOR EACH ROW EXECUTE FUNCTION tf()',
+  'ANALYZE other',
+  'LOCK TABLE other',
+  'LOCK TABLE other IN ACCESS SHARE MODE',
+  'LOCK TABLE other IN ROW EXCLUSIVE MODE',
+  'LOCK TABLE other IN SHARE UPDATE EXCLUSIVE MODE',
+  'LOCK TABLE other IN SHARE MODE',
+  'LOCK TABLE other IN SHARE ROW EXCLUSIVE MODE',
+  'LOCK TABLE ONLY other IN EXCLUSIVE MODE NOWAIT',
 ] as const
 
 describe.each(matrix().map((s) => [s.major, s] as const))(
@@ -215,8 +265,17 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
             )
           ).rows.map((r) => [r.oid, lockName({ schema: 'm', name: r.name })]),
         )
+        const indexes = new Map<string, string>(
+          (
+            await client.query(
+              "SELECT oid::text, relname::text AS name FROM pg_class WHERE relnamespace = 'm'::regnamespace AND relkind = 'i'",
+            )
+          ).rows.map((r) => [r.oid, lockName({ schema: 'm', name: r.name })]),
+        )
         const missing: string[] = []
         const invented: string[] = []
+        // Told stronger than taken: a plan may be careful, the test pins where.
+        const overstated: string[] = []
         // Told, but not by name: the test pins which, so that no name gets lost here.
         const onlyInWords = new Set<string>()
         // A table stands for its partitions and the tables that inherit from it.
@@ -224,14 +283,17 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         for (const sql of STATEMENTS) {
           await client.query('BEGIN')
           await client.query(sql)
-          const taken = (
+          const all = (
             await client.query(
               "SELECT relation::text AS oid, upper(mode) AS mode FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'relation'",
             )
-          ).rows.flatMap((r) => {
-            const on = relations.get(r.oid)
-            return on === undefined ? [] : [{ on, mode: rank(r.mode) }]
-          })
+          ).rows
+          const on = (names: Map<string, string>) =>
+            all.flatMap((r) => {
+              const name = names.get(r.oid)
+              return name === undefined ? [] : [{ on: name, mode: rank(r.mode) }]
+            })
+          const taken = on(relations)
           await client.query('ROLLBACK')
           const analysis = analyzeMigrationSql(major, `${sql};\n`)
           if (!analysis.ok) throw new Error(sql)
@@ -258,12 +320,24 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
             else missing.push(`${sql}: ${MODES[t.mode]} on ${t.on}`)
           }
           for (const l of told) {
+            // Nobody waits for it, and a constraint that is valid already is not read again.
+            if (l.mode === 'ROW SHARE') continue
             if ([...relations.values()].includes(l.on) && !taken.some((t) => t.on === l.on))
               invented.push(`${sql}: ${l.mode} on ${l.on}`)
+            const most = Math.max(
+              -1,
+              ...[...taken, ...on(indexes)].filter((t) => t.on === l.on).map((t) => t.mode),
+            )
+            if (most >= 0 && MODES.indexOf(l.mode) > most)
+              overstated.push(`${sql}: ${l.mode} on ${l.on}, takes ${MODES[most]}`)
           }
         }
         expect.soft(missing).toEqual([])
         expect.soft(invented).toEqual([])
+        expect.soft(overstated).toEqual([
+          // On a table, which ALTER INDEX accepts too, it is ACCESS EXCLUSIVE.
+          'ALTER INDEX other_n RENAME TO other_n2: ACCESS EXCLUSIVE on m.other_n, takes SHARE UPDATE EXCLUSIVE',
+        ])
         expect
           .soft([...byParent].sort())
           .toEqual([
@@ -300,6 +374,88 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         await client.end()
         await runAsSuperuser(server, 'postgres', [`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`])
       }
+    }, 60_000)
+  },
+)
+
+/** Storage parameters of the `gentle` list with a value each, and one that is not on it. */
+const PARAMETERS: readonly (readonly [string, string])[] = [
+  ['fillfactor', '90'],
+  ['parallel_workers', '2'],
+  ['toast_tuple_target', '4096'],
+  ['vacuum_index_cleanup', 'off'],
+  ['vacuum_truncate', 'false'],
+  ['vacuum_max_eager_freeze_failure_rate', '0.1'],
+  ['log_autovacuum_min_duration', '0'],
+  ['autovacuum_enabled', 'false'],
+  ['autovacuum_vacuum_threshold', '10'],
+  ['autovacuum_vacuum_max_threshold', '1000'],
+  ['autovacuum_vacuum_scale_factor', '0.1'],
+  ['autovacuum_vacuum_insert_threshold', '10'],
+  ['autovacuum_vacuum_insert_scale_factor', '0.1'],
+  ['autovacuum_vacuum_cost_delay', '2'],
+  ['autovacuum_vacuum_cost_limit', '200'],
+  ['autovacuum_analyze_threshold', '10'],
+  ['autovacuum_analyze_scale_factor', '0.1'],
+  ['autovacuum_freeze_min_age', '1000'],
+  ['autovacuum_freeze_max_age', '1000000'],
+  ['autovacuum_freeze_table_age', '1000'],
+  ['autovacuum_multixact_freeze_min_age', '1000'],
+  ['autovacuum_multixact_freeze_max_age', '1000000'],
+  ['autovacuum_multixact_freeze_table_age', '1000'],
+  ['user_catalog_table', 'false'],
+]
+
+describe.each(matrix().map((s) => [s.major, s] as const))(
+  'storage parameters on PostgreSQL %i',
+  (major, server) => {
+    it('tells for each exactly the lock PostgreSQL takes', async () => {
+      const db = `exdb_it_params_${major}`
+      await runAsSuperuser(server, 'postgres', [
+        `DROP DATABASE IF EXISTS ${db} WITH (FORCE)`,
+        `CREATE DATABASE ${db}`,
+      ])
+      await loadParser(major)
+      const client = await superuserClient(server, db)
+      const unknown: string[] = []
+      try {
+        await client.query('CREATE TABLE t (id int)')
+        for (const [name, value] of PARAMETERS) {
+          for (const sql of [
+            `ALTER TABLE t SET (${name} = ${value})`,
+            `ALTER TABLE t RESET (${name})`,
+          ]) {
+            await client.query('BEGIN')
+            const done = await client.query(sql).then(
+              () => true,
+              () => false,
+            )
+            const { rows } = done
+              ? await client.query(
+                  "SELECT upper(mode) AS mode FROM pg_locks WHERE pid = pg_backend_pid() AND relation = 't'::regclass",
+                )
+              : { rows: [] }
+            await client.query('ROLLBACK')
+            if (!done) {
+              unknown.push(name)
+              continue
+            }
+            const analysis = analyzeMigrationSql(major, `${sql};\n`)
+            if (!analysis.ok) throw new Error(sql)
+            const [told] = analysis.statements.flatMap((s) => s.locks)
+            const most = Math.max(...rows.map((r) => rank(r.mode)))
+            expect.soft([sql, told?.mode]).toEqual([sql, MODES[most]])
+          }
+        }
+      } finally {
+        await client.end()
+        await runAsSuperuser(server, 'postgres', [`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`])
+      }
+      expect([...new Set(unknown)]).toEqual(
+        major < 18
+          ? ['vacuum_max_eager_freeze_failure_rate', 'autovacuum_vacuum_max_threshold']
+          : [],
+      )
     }, 60_000)
   },
 )
@@ -352,6 +508,11 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           partitions: [],
           inheritors: [],
           views: new Set<string>(),
+          checkedDomains: new Set<string>(),
+          computedDomains: new Set<string>(),
+          derivedDomains: [],
+          rowColumns: new Set<string>(),
+          types: new Map(),
         }
         const [told] = new LinkedLocks(new Map(), links).apply(analysis.statements, ['public'])
         expect(told?.locks.map((l) => [l.on, l.mode, l.severity])).toEqual([
@@ -375,6 +536,39 @@ describe('a plan with a lock on a second table', () => {
   }, 240_000)
   afterAll(async () => {
     await w?.close()
+  })
+
+  it('names the strongest mode among locks of the same severity', async () => {
+    const t = await w.registerTarget('equal-severity', 'nonprod')
+    const plan = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          id: w.ulid(),
+          name: 'gentle-first',
+          up: 'CREATE TABLE public.a (id int);\nCREATE TABLE public.b (id int);\n',
+        }),
+      ],
+    })
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+    const next = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          id: w.ulid(),
+          name: 'both',
+          up: 'ALTER TABLE public.a SET (fillfactor = 90);\nALTER TABLE public.b ADD COLUMN x int;\n',
+        }),
+      ],
+    })
+    const body = next.body as {
+      analysis: { summary: Record<string, unknown> }
+      content: { facts: Record<string, unknown> }
+    }
+    const strongest = { mode: 'ACCESS EXCLUSIVE', on: 'public.b', statement: 2 }
+    expect(body.analysis.summary).toMatchObject({
+      lockSeverity: 'high',
+      strongestLock: strongest,
+    })
+    expect(body.content.facts['lockDetail']).toMatchObject(strongest)
   })
 
   it('names the table a new foreign key references, and the one a dropped table referenced', async () => {

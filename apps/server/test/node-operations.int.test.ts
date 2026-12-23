@@ -111,9 +111,23 @@ function answers(capability: string): JsonObject {
     case 'postgres.roles.inspect@2':
       return {
         rolesDigest: `kd1:${'c'.repeat(64)}`,
-        roles: [],
+        roles: [
+          {
+            name: 'app_user',
+            login: true,
+            superuser: false,
+            inherit: true,
+            createdb: false,
+            createrole: false,
+            replication: false,
+            bypassrls: false,
+            connectionLimit: 7,
+            validUntil: null,
+            password: 'none',
+          },
+        ],
         memberships: [],
-        settings: [],
+        settings: [{ role: 'app_user', database: null, name: 'work_mem', value: '4MB' }],
         expectations: [],
       }
     case 'postgres.roles.apply@2':
@@ -330,6 +344,59 @@ describe('production approval of node operations (F2)', () => {
       'postgres.status@1',
     ])
     await node.stop()
+  })
+
+  it('a role plan says the numbers it changes, with those it replaces', async () => {
+    const { w, node } = await setup('nonprod')
+    await owner.browser.call('POST', `/api/v1/nodes/${node.nodeId}/inspections`, {
+      capability: 'postgres.roles.inspect@2',
+      clusterId: w.clusterId,
+      args: { expectSettings: [] },
+    })
+    await drive()
+    const step = {
+      role: 'app_user',
+      attributes: null,
+      verifier: null,
+      member: null,
+      admin: null,
+      inherit: null,
+      set: null,
+      database: null,
+      setting: null,
+      value: null,
+    }
+    const limit = (connectionLimit: number) => ({
+      ...step,
+      op: 'alter_role',
+      attributes: {
+        login: null,
+        inherit: null,
+        createdb: null,
+        createrole: null,
+        replication: null,
+        bypassrls: null,
+        connectionLimit,
+      },
+    })
+    const planned = await owner.browser.call('POST', `/api/v1/nodes/${node.nodeId}/plans`, {
+      clusterId: w.clusterId,
+      change: {
+        kind: 'postgres.roles.apply',
+        steps: [
+          limit(12),
+          limit(20),
+          { ...step, op: 'set_role_setting', setting: 'work_mem', value: '64MB' },
+        ],
+      },
+    })
+    expect(planned.status, JSON.stringify(planned.body)).toBe(201)
+    const read = await owner.browser.call('GET', `/api/v1/plans/${planned.body.id}`)
+    const summary = read.body.confirmation.summary
+    expect(summary.sentence).toContain('{steps}')
+    expect(summary.facts.find((f: { name: string }) => f.name === 'steps').value).toBe(
+      'change app_user (connection limit: from 7 to 12), change app_user (connection limit: from 12 to 20), app_user: work_mem = 64MB (before: 4MB)',
+    )
   })
 
   it('releases a critical production change a person approved themself once its cooling ends (OD-9)', async () => {

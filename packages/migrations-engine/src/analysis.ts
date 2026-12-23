@@ -1,14 +1,23 @@
 import { type BundleReport, type LintFinding, onNewTable } from '@exponetdb/migrations/lint'
-import type { ConsumerCode, RelationSize, VerifyResolution } from '@exponetdb/postgres'
+import type {
+  ConsumerCode,
+  LedgerRecord,
+  RelationSize,
+  VerifyResolution,
+} from '@exponetdb/postgres'
 import {
   COMPATIBILITY_ORDER,
   type CompatibilityClass,
   cutLockName,
+  LOCK_ORDER,
   type LockFact,
+  type LockMode,
   type LockSeverity,
   lockedRelation,
   mostSevere,
+  outranks,
   type StatementFacts,
+  stronger,
   type VerifyCheckSpec,
   worstSeverity,
 } from '@exponetdb/postgres/parser'
@@ -93,11 +102,7 @@ export function statementAnalysis(
       lock === null
         ? null
         : {
-            mode: (
-              lock.find((l) => l.severity === worstSeverity(lock.map((x) => x.severity)))?.mode ??
-              lock[0]?.mode ??
-              ''
-            ).slice(0, 40),
+            mode: lock.reduce((best, l) => (outranks(l, best) ? l : best)).mode.slice(0, 40),
             severity: worstSeverity(lock.map((l) => l.severity)),
             objects: [...new Set(lock.map((l) => cutLockName(l.on, 300)))],
             onNewTable: lock.every((l) => isNew(s.index, l)),
@@ -166,6 +171,9 @@ export interface MigrationAnalysis {
     readonly rows: number | null
     readonly estimate: true
   }[]
+  readonly rowWork: RowWork
+  /** On production: the measured run of the same bundle on the evidence target. */
+  readonly evidenceRun?: EvidenceRun
   readonly rollback: { readonly available: boolean; readonly declaredSafety: string | null }
   readonly conditionalDdl: boolean
   readonly structuralExpectations: number
@@ -186,6 +194,172 @@ export interface MigrationAnalysis {
     }[]
   }
   readonly lint: readonly LintEntry[]
+}
+
+/** What the statements do with the rows that are there (wire shape: `RowWork`). */
+export interface RowWork {
+  readonly items: readonly RowWorkItem[]
+  /** How many more there are than `items` holds. */
+  readonly more: number
+}
+
+export interface RowWorkItem {
+  /** 1-based, like every statement number a person reads. */
+  readonly statement: number
+  readonly relation: string
+  readonly work: 'read' | 'index' | 'rewrite' | 'possible_rewrite' | 'change'
+  readonly bytes: number | null
+  readonly rows: number | null
+  /** Space the work needs beside what is there, until COMMIT; null when nothing tells it. */
+  readonly extraBytes: number | null
+  /** Who waits for the table while the work runs, with the locks held from statements before. */
+  readonly blocks: 'everything' | 'writes' | 'changed_rows' | 'nothing' | 'unknown'
+}
+
+export interface EvidenceRun {
+  readonly appliedAt: string
+  readonly durationMs: number
+  /** The size today of the tables of `rowWork` on the evidence target; null when not known. */
+  readonly bytes: number | null
+}
+
+/** What the evidence target measured, for a plan to compare: its tables are often smaller. */
+export function evidenceRun(
+  row: Pick<LedgerRecord, 'appliedAt' | 'applyDurationMs'> | undefined,
+  work: RowWork,
+  sizes: ReadonlyMap<string, RelationSize> | undefined,
+  searchPath: readonly string[],
+): EvidenceRun | null {
+  const durationMs = row?.applyDurationMs ?? null
+  if (row === undefined || durationMs === null || durationMs < 0) return null
+  const bytes = new Map(
+    work.items.map((w) => {
+      const name = tableName(w.relation, sizes ?? new Map(), searchPath)
+      return [name, sizes?.get(name)?.bytes ?? null]
+    }),
+  )
+  const known = [...bytes.values()].filter((b) => b !== null)
+  return {
+    appliedAt: new Date(row.appliedAt).toISOString(),
+    durationMs,
+    bytes:
+      work.more > 0 || bytes.size === 0 || known.length < bytes.size
+        ? null
+        : known.reduce((sum, b) => sum + b, 0),
+  }
+}
+
+/** The table a lock names, as `sizes` writes it. */
+function tableName(
+  on: string,
+  sizes: ReadonlyMap<string, unknown>,
+  searchPath: readonly string[],
+): string {
+  const named = lockedRelation(on)
+  if (named === null) return on
+  const names = (named.schema === null ? searchPath : [named.schema]).map(
+    (p) => `${p}.${named.name}`,
+  )
+  return names.find((n) => sizes.has(n)) ?? names[0] ?? on
+}
+
+const MAX_ROW_WORK = 100
+
+function blocksOf(mode: LockMode): RowWorkItem['blocks'] {
+  if (mode === 'ACCESS EXCLUSIVE') return 'everything'
+  if (mode === 'EXCLUSIVE' || mode === 'SHARE ROW EXCLUSIVE' || mode === 'SHARE') return 'writes'
+  return 'nothing'
+}
+
+/** The work one lock stands for; null when it reads no rows, or when nobody can tell. */
+function workOf(s: StatementFacts, lock: LockFact, own: boolean): RowWorkItem['work'] | null {
+  if (lock.duration === 'rewrite') return s.rewrite === 'possible' ? 'possible_rewrite' : 'rewrite'
+  if (lock.duration === 'scan') return own && buildsIndex(s) ? 'index' : 'read'
+  if (lock.duration !== 'query' || !own) return null
+  if (s.type === 'RefreshMatViewStmt') return 'rewrite'
+  const change = s.details.dataChange
+  return change === 'update' || change === 'delete' || change === 'merge' ? 'change' : null
+}
+
+const buildsIndex = (s: StatementFacts) =>
+  s.details.createIndex !== undefined || s.details.buildsIndex === true
+
+/**
+ * What the statements read, build and write again of the rows that are there, with the size of the
+ * tables (analysis.md §3), which `LinkedLocks` found. A size that is not known stays null, and so
+ * does the size of an index that is not built yet; there is never a time.
+ */
+export function rowWork(
+  statements: readonly StatementFacts[],
+  transactional: boolean,
+  isNew: (index: number, lock: LockFact) => boolean = () => false,
+): RowWork {
+  const items: RowWorkItem[] = []
+  for (const s of statements) {
+    for (const [i, lock] of s.locks.entries()) {
+      const work = workOf(s, lock, i === 0)
+      const table = s.reach?.[i]
+      if (work === null || (isNew(s.index, lock) && table?.adopted !== true)) continue
+      const bytes = table?.bytes ?? null
+      const indexBytes = table?.indexBytes ?? null
+      const on = lockedRelation(lock.on)
+      const part = s.details.partitionOf?.attached
+      const attached =
+        part !== undefined && on !== null && on.schema === part.schema && on.name === part.name
+      const written = work === 'rewrite' || work === 'possible_rewrite'
+      const held = transactional ? (table?.held ?? null) : null
+      const blocks = blocksOf(held === null ? lock.mode : stronger(LOCK_ORDER, held, lock.mode))
+      const unsure = transactional && table?.unsure !== false
+      items.push({
+        statement: s.index + 1,
+        relation: cutLockName(lock.on, 300),
+        work,
+        bytes,
+        rows: table?.rows ?? null,
+        extraBytes:
+          // An attached table gets the indexes it lacks; what a query returns nobody knows.
+          work === 'read' && !attached
+            ? 0
+            : written &&
+                !buildsIndex(s) &&
+                s.type !== 'RefreshMatViewStmt' &&
+                bytes !== null &&
+                indexBytes !== null
+              ? bytes + indexBytes
+              : null,
+        blocks:
+          unsure && blocks !== 'everything'
+            ? 'unknown'
+            : work === 'change' && blocks === 'nothing'
+              ? 'changed_rows'
+              : blocks,
+      })
+    }
+  }
+  return { items: items.slice(0, MAX_ROW_WORK), more: Math.max(0, items.length - MAX_ROW_WORK) }
+}
+
+/** The tables that are written again, with their estimated size. */
+export function rewrittenTables(
+  statements: readonly StatementFacts[],
+): { relation: string; bytes: number | null; rows: number | null; estimate: true }[] {
+  return statements
+    .filter((s) => s.rewrite === 'table' || s.rewrite === 'possible')
+    .flatMap((s) =>
+      // A table that is only locked along is not rewritten.
+      s.locks.flatMap((l, i) =>
+        l.duration !== 'rewrite'
+          ? []
+          : [
+              {
+                relation: cutLockName(l.on, 300),
+                bytes: s.reach?.[i]?.bytes ?? null,
+                rows: s.reach?.[i]?.rows ?? null,
+                estimate: true as const,
+              },
+            ],
+      ),
+    )
 }
 
 export interface VerifyAnalysis {
@@ -214,7 +388,6 @@ export function resolutionFinding(resolution: VerifyResolution): LintEntry | nul
 export function migrationAnalysis(
   report: BundleReport,
   verify: VerifyAnalysis,
-  sizes: ReadonlyMap<string, RelationSize>,
   searchPath: readonly string[],
   extraFindings: readonly LintEntry[] = [],
 ): MigrationAnalysis {
@@ -222,41 +395,15 @@ export function migrationAnalysis(
   const consumer = verify.resolution?.ok === true ? verify.resolution.consumer : []
   const consumerOf = (index: number): ConsumerCode | undefined =>
     consumer.find((c) => c.check === index)
-  const rewriteRisk: {
-    relation: string
-    bytes: number | null
-    rows: number | null
-    estimate: true
-  }[] = []
-  for (const s of statements) {
-    if (s.rewrite !== 'table' && s.rewrite !== 'possible') continue
-    for (const l of s.locks) {
-      // A table that is only locked along is not rewritten.
-      if (l.duration !== 'rewrite') continue
-      const { schema, name } = lockedRelation(l.on) ?? { schema: null, name: l.on }
-      const facts =
-        schema !== null
-          ? sizes.get(`${schema}.${name}`)
-          : searchPath.map((p) => sizes.get(`${p}.${name}`)).find((f) => f !== undefined)
-      rewriteRisk.push({
-        relation: cutLockName(l.on, 300),
-        bytes: facts?.bytes ?? null,
-        rows: facts?.rows ?? null,
-        estimate: true,
-      })
-    }
-  }
   // An invalid bundle has no declaration; it never reaches a plan (it is a blocking finding).
   const declared = report.compatibility.declared ?? 'destructive'
   const observed = report.compatibility.observed
   const order: readonly string[] = [...COMPATIBILITY_ORDER, 'unknown']
+  const isNew = (index: number, lock: LockFact) =>
+    report.transactional === true ? onNewTable(statements, searchPath, index, lock) : false
   return {
     migrationId: report.migrationId ?? '',
-    statements: statements.map((s) =>
-      statementAnalysis(s, (index, lock) =>
-        report.transactional === true ? onNewTable(statements, searchPath, index, lock) : false,
-      ),
-    ),
+    statements: statements.map((s) => statementAnalysis(s, isNew)),
     compatibility: {
       declared,
       observed,
@@ -264,7 +411,8 @@ export function migrationAnalysis(
     },
     destructive: droppedObjects(statements),
     lockSeverity: report.lockSeverity,
-    rewriteRisk,
+    rewriteRisk: rewrittenTables(statements),
+    rowWork: rowWork(statements, report.transactional === true, isNew),
     rollback: {
       available: report.rollbackStatements.length > 0,
       declaredSafety:

@@ -136,11 +136,19 @@ Rule table excerpt (PostgreSQL 17):
 | `DROP INDEX` | `ACCESS EXCLUSIVE` on table | brief | `high` |
 | `DROP INDEX CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` | waits for transactions | `low`; non-transactional |
 | `ADD COLUMN` (no default or non-volatile default) | `ACCESS EXCLUSIVE` | metadata only | `high` (brief, but queues; see below) |
-| `ADD COLUMN … DEFAULT volatile()` | `ACCESS EXCLUSIVE` | full rewrite | `critical` |
+| `ADD COLUMN … DEFAULT volatile()`, also when the default is the one of a domain | `ACCESS EXCLUSIVE` | full rewrite | `critical` |
+| `ADD COLUMN` with a `CHECK`, `UNIQUE` or `PRIMARY KEY` of its own | `ACCESS EXCLUSIVE` | scan, or an index build, also when the new column is empty | `critical` |
+| `ADD COLUMN` of a domain with a constraint, also through its base type | `ACCESS EXCLUSIVE` | full rewrite, also without a default | `critical`; class `data_rewrite` |
+| `ALTER TABLE … SET LOGGED`, `SET UNLOGGED`, `SET ACCESS METHOD` | `ACCESS EXCLUSIVE` | full rewrite | `critical`; class `unknown` |
+| `CREATE INDEX … ON ONLY` a partitioned table | `SHARE` | brief | `medium` |
+| `ALTER TABLE ONLY … ADD` a key, on a partitioned table | `ACCESS EXCLUSIVE` | brief | `high` |
+| `ALTER INDEX … ATTACH PARTITION` | `SHARE UPDATE EXCLUSIVE` on the index, `ACCESS EXCLUSIVE` on the attached one | brief | `high` |
+| `ALTER CONSTRAINT … ENFORCED` of a foreign key (PostgreSQL 18) | `ACCESS EXCLUSIVE`; `SHARE ROW EXCLUSIVE` on the referenced table | scan of both | `critical`; class `unknown` |
+| `ALTER COLUMN … SET EXPRESSION` | `ACCESS EXCLUSIVE` | rewrite of a stored column | `critical`; class `unknown` |
 | `ALTER COLUMN TYPE` (binary coercible, no `USING` content change) | `ACCESS EXCLUSIVE` | no rewrite; indexes may rebuild | `high` |
 | `ALTER COLUMN TYPE` (otherwise) | `ACCESS EXCLUSIVE` | rewrite + index rebuild | `critical` |
 | `SET NOT NULL` without a valid `CHECK (col IS NOT NULL)` | `ACCESS EXCLUSIVE` | full scan | `critical` above size threshold |
-| `SET NOT NULL` with a valid proving CHECK | `ACCESS EXCLUSIVE` | no scan | `high` |
+| `SET NOT NULL` with a valid proving CHECK on the plan's target or in the plan, not on a row type, that nothing before it can have taken away (a drop of the constraint or column, a cascade, a rename, code) | `ACCESS EXCLUSIVE` | no scan | `high` |
 | `ADD CONSTRAINT CHECK … NOT VALID` | `ACCESS EXCLUSIVE` | no scan | `high` |
 | `ADD CONSTRAINT CHECK` (validated) | `ACCESS EXCLUSIVE` | full scan | `critical` above threshold |
 | `ADD FOREIGN KEY … [NOT VALID]` | `SHARE ROW EXCLUSIVE` on both tables | scan unless `NOT VALID` | `medium` / `high` |
@@ -156,6 +164,10 @@ Rule table excerpt (PostgreSQL 17):
 | `DROP EXTENSION`, `ALTER EXTENSION … SET SCHEMA` | `ACCESS EXCLUSIVE` on the extension's tables and views | brief | `high` |
 | `CREATE POLICY`, `ALTER TABLE … ENABLE ROW LEVEL SECURITY` | `ACCESS EXCLUSIVE` | brief | `high` |
 | `ALTER TYPE … ADD VALUE` | lock on the type | brief; new value unusable until commit | `low`; lint if the same migration uses the value |
+| `SET`/`RESET` of `fillfactor`, `autovacuum_*`, `vacuum_*`, `toast_tuple_target`, `parallel_workers`, `deduplicate_items`; `SET STATISTICS`, `SET (n_distinct …)`; `CLUSTER ON`, `SET WITHOUT CLUSTER` | `SHARE UPDATE EXCLUSIVE` | brief | `high` (kept, D-20: it decides about an approval) |
+| any other storage parameter; `SET STORAGE`, `REPLICA IDENTITY` | `ACCESS EXCLUSIVE` | brief | `high` |
+| `SET COMPRESSION` | `ACCESS EXCLUSIVE` | brief | `unknown` |
+| `LOCK TABLE … IN <mode>` | the mode it names | until the end of the transaction | `high` (kept, D-20) |
 | `ATTACH PARTITION` | `SHARE UPDATE EXCLUSIVE` on parent, `ACCESS EXCLUSIVE` on partition and default partition | scan of partition unless a CHECK proves bounds | `high` |
 | `DETACH PARTITION` | `ACCESS EXCLUSIVE` on parent and partition | brief | `high` |
 | `DETACH PARTITION … CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` on parent, at the end `ACCESS EXCLUSIVE` on the partition and `SHARE ROW EXCLUSIVE` on the tables of its foreign keys | waits for transactions; brief | `high`; non-transactional |
@@ -172,7 +184,7 @@ it, so a production plan with it keeps the `migration.lock-risk` approval
 (lowering a requirement is an owner decision, D-20). What changed is the
 explanation: the plan carries `facts.lockDetail` (the migration, the
 statement, the lock mode, the relation, and what the duration depends on:
-`brief`, `scan`, `rewrite`, `query`) for the first lock with the plan's
+`brief`, `scan`, `rewrite`, `query`) for the strongest lock mode with the plan's
 severity, and the rule's message names it, for example "Lock severity high:
 statement 1 of 01J… takes ACCESS EXCLUSIVE on public.customers (brief: a
 catalog change, no rewrite or scan). Even a brief ACCESS EXCLUSIVE lock waits
@@ -270,8 +282,49 @@ operation completes in well under a typical `lock_timeout`. Sizes come from the
 target at plan time and are shown in the plan; if statistics are missing
 (`reltuples = -1`), the size is `unknown` and the severity is not downgraded.
 
+A partitioned table is as large as its partitions together; before 2026-12-23 it
+counted as empty, so none of the size-gated rules named it.
+
+**[DECIDED]** (2026-12-23) **Work on existing rows** (`rowWork` of a migration's
+analysis): one entry for every table whose rows a statement goes through.
+
+| `work` | Statements | `extraBytes` |
+|---|---|---|
+| `read` | validated constraints, `VALIDATE`, `SET NOT NULL` that nothing proves, a default partition, an attached one | 0; for an attached table not known, it gets the indexes it lacks |
+| `index` | `CREATE INDEX`, keys, `REINDEX` | not known: nothing measured says how large the index will be |
+| `rewrite` | what the table above calls a full rewrite, `REFRESH MATERIALIZED VIEW` | table and indexes once more, until `COMMIT`; not known for a refresh, nor when the statement also builds an index |
+| `possible_rewrite` | `ALTER COLUMN TYPE`, `SET EXPRESSION`: only the column as it is tells | the same, if it happens |
+| `change` | `UPDATE`, `DELETE`, `MERGE`: how many rows depends on the condition | not known |
+
+`bytes` is the table's size when the plan was made, `rows` the planner's estimate.
+`blocks` says who waits meanwhile, with the locks earlier statements of the same
+transaction hold: a `VALIDATE CONSTRAINT` lets everybody work, but after an
+`ADD CONSTRAINT … NOT VALID` in the same transaction everybody waits; a lock on a
+partitioned table counts for its partitions, and theirs for it, and tables that
+inherit from another one likewise. A table keeps its
+size, its locks and its proofs when an earlier statement of the plan renames it, and
+brings its rows along when it becomes a partition or an heir. After code, a `REINDEX` or a change of an index, whose
+locks nothing here places, `blocks` is `unknown`. The size of a table has that of the
+tables that inherit from it in it, except for an index, which they do not get. A new table
+of the bundle is not in the list. Limits: the write-ahead log needs space too, a
+foreign key that is not valid counts like a valid one when a column's type
+changes, and what a `DO` block, a function or a query reads is not derivable, the rows that a
+`WITH` query, `ON CONFLICT` or a cascading foreign key changes are not listed, `SET ACCESS
+METHOD` of a partitioned table counts like a rewrite although it changes only the
+catalog.
+Whether the disk has the space is not checked. [OBSERVED]
+`row-work.int.test.ts` runs 55 statements on PostgreSQL 16, 17 and 18 and
+compares new files of tables and indexes and the rows their scans returned with
+the analysis, and 49 sequences of statements where an earlier one decides what the
+last one does, with the locks it holds.
+
 **[DECIDED]** No duration guarantees. The plan may show "rewrites ~1.2 GB" as an
 input for human judgement; it never says "takes 40 s".
+What it does show is a measured time (2026-12-23): a production plan carries
+`evidenceRun`, how long the same bundle took on the evidence target (waiting for
+locks and the checks before `COMMIT` included) beside the size of its tables
+there today, so a person can compare the two sizes. It is absent for a bundle
+that is not transactional, which records no time.
 
 **Lock-queue note.** Even a `high` statement that holds its lock for
 milliseconds can stall the application if it waits behind a long-running query,
@@ -316,11 +369,12 @@ blocker.
 | `search_path_temporary_schema` | error | yes (fixed) | `execution.searchPath` names `pg_temp`/`pg_temp_N` (REV-MIG round 3) |
 | `unknown_dependency` / `dependency_cycle` | error | yes | DAG errors |
 | `parallel_object_overlap` | warn | yes | two unordered migrations touch the same object; not when both are applied on the evidence target, whose order the plan follows (round 2, UXT-5 N4, [dependency-graph.md §5](./dependency-graph.md#5-target-specific-state)) |
-| `create_index_without_concurrently` | warn | no (yes above size threshold) | blocking index build on a non-trivial table |
+| `create_index_without_concurrently` | warn | no (yes above size threshold) | blocking index build on a non-trivial table; for a partitioned one the way is `ON ONLY`, then each partition |
 | `unsafe_not_null` | warn | yes above size threshold | `SET NOT NULL` without a validated proving CHECK; **[DECIDED]** (VC-030) a validated `CHECK (column IS NOT NULL)` counts when the target already has it (read from the catalog at plan time) or an earlier statement of the same request added it valid, or added it `NOT VALID` and validated it (and no statement dropped it since); the recipe is three bundles (add `NOT VALID`, `VALIDATE`, `SET NOT NULL`), because `lock_held_across_slow_statement` names the single-bundle form |
-| `add_constraint_without_not_valid` | warn | yes above size threshold | validated constraint added to a non-trivial table |
-| `volatile_default_rewrite` | warn | yes above size threshold | **[DECIDED]** (verification campaign VC-016/017/028, 2026-11-02) `ADD COLUMN` with `serial`, `smallserial`, `bigserial` or an `IDENTITY` column rewrites the table and is classified so; `DEFAULT now()`, `statement_timestamp()`, `transaction_timestamp()` and `current_timestamp` are STABLE and do not (an unknown function still counts as volatile: there is no per-function `provolatile` read yet) |
-| `lock_held_across_slow_statement` | warn | yes above size threshold | **[DECIDED]** (VC-032) an `ACCESS EXCLUSIVE` or `SHARE ROW EXCLUSIVE` lock taken by one statement of a transactional bundle is held until `COMMIT`; a later backfill, validation or index build on the same table lengthens it. Split the bundle |
+| `add_constraint_without_not_valid` | warn | yes above size threshold | validated constraint added to a non-trivial table, also beside a new column (only when the size is known); a key gets the way with `CREATE UNIQUE INDEX CONCURRENTLY` and `USING INDEX`, on a partitioned table partition by partition; a foreign key on a partitioned table does not block once every partition has the same one, validated, and nothing before it in the plan changed one, because the way for it ends with this statement |
+| `unique_needs_distinct_rows` | info | no | a unique index or key on a table that is there fails when two rows have the same values |
+| `volatile_default_rewrite` | warn | yes above size threshold | a domain with a constraint counts too, with its own way out; after code that can have changed domains a column of a domain, or of a type nobody here knows, counts as a possible rewrite; **[DECIDED]** (verification campaign VC-016/017/028, 2026-11-02) `ADD COLUMN` with `serial`, `smallserial`, `bigserial` or an `IDENTITY` column rewrites the table and is classified so; `DEFAULT now()`, `statement_timestamp()`, `transaction_timestamp()` and `current_timestamp` are STABLE and do not (an unknown function still counts as volatile: there is no per-function `provolatile` read yet) |
+| `lock_held_across_slow_statement` | warn | yes above size threshold | **[DECIDED]** (VC-032) an `ACCESS EXCLUSIVE` or `SHARE ROW EXCLUSIVE` lock (from `LOCK TABLE` also `SHARE` or `EXCLUSIVE`) taken by one statement of a transactional bundle is held until `COMMIT`; a later backfill, validation or index build on the same table lengthens it. Split the bundle |
 | `type_change_rewrite` | warn | yes above size threshold | |
 | `drop_without_expand_contract` | warn | no | `DROP COLUMN` in the same migration that stops using it, or without a prior deprecation migration |
 | `rename_in_place` | warn | no | rename breaks running code; prefer add+copy+drop |
@@ -335,6 +389,11 @@ blocker.
 | `long_lock_timeout` | warn | no | `lockTimeout` above 60 s |
 | `extension_not_declared` | error | yes | uses an extension type/function not listed in `requires.extensions` |
 | `verify_statement_without_assertion` | error | yes | verify statement without an `ok` column (refused by admission, see [`verification.md` §4.2](./verification.md#42-admission-plan-time)); the finding carries `code` `MIGRATION_STATEMENT_FORBIDDEN` for a statement form, `VERIFY_CONSTRUCT_UNSUPPORTED` for the output columns |
+| `pieces_refused` | error | yes (fixed, every tier) | a data change in pieces that cannot be cut, or whose result would depend on the cutting (§6.1) |
+| `pieces_not_built` | error | yes (fixed, every tier) | a data change in pieces that is in order: this version has no engine to run it |
+| `pieces_effect` | info | no | what it means for readers, writers and other migrations while it runs |
+| `pieces_overwrite` | warn | no | it writes over values instead of filling empty ones |
+| `pieces_check_weak` | warn | no | `verify.sql` only looks for nulls, so it misses a row that was changed in the old way after its piece |
 | `comment_only_change` | info | no | source digest changed, checksum did not |
 | `renamed_applied_migration` | info | no | slug changed after apply |
 | `rewritten_unapplied_migration` | info | no | content changed before any apply |
@@ -387,7 +446,7 @@ the statement analysis in `packages/postgres/src/parser/migration.ts`):
   `nontransactional_statement_in_transactional`, `needless_nontransactional`,
   `enum_value_used_in_same_tx`, `cic_on_partitioned_table`,
   `security_definer_without_search_path`, `verify_statement_without_assertion`,
-  `verify_admission`, the graph rules, `compatibility_understated` and
+  `verify_admission`, `pieces_refused`, `pieces_not_built`, the graph rules, `compatibility_understated` and
   `checksum_mismatch`.
 - **Profiles.** `strict` uses the levels above; `standard` reports
   `function_search_path_mutable`, `drop_without_expand_contract` and
@@ -419,3 +478,45 @@ the statement analysis in `packages/postgres/src/parser/migration.ts`):
 The generic subset of the Supabase reference linter ("splinter") informs the
 live-schema advisors more than the migration linter; see
 [`../11-ui/supabase-reference-audit.md`](../11-ui/supabase-reference-audit.md#advisors-and-lints).
+
+### 6.1 A data change in pieces
+
+**[DECIDED]** ([ADR-0049](../01-architecture/adr/0049-long-data-changes-in-pieces.md), first piece of work, 2026-12-23)
+`up.sql` may hold one prepared statement of the name `exponetdb_pieces`:
+
+```sql
+PREPARE exponetdb_pieces (bigint, bigint) AS
+UPDATE public.orders
+   SET total_cents = round(total * 100)
+ WHERE id > $1 AND id <= $2
+   AND total_cents IS NULL
+   AND total IS NOT NULL;
+```
+
+It is analyzed as the `UPDATE` or `DELETE` it holds (class, locks, row work) and counts as a statement that needs
+`transactional: false`. The refusals are those of ADR-0049 §2. The ones about the text are found offline too
+(`packages/postgres/src/parser/pieces.ts`); the ones about the table are asked of the live catalog at
+planning (`packages/postgres/src/piece-table.ts`), and an offline lint says that they are open.
+
+- **Code.** What the statement calls, the checks, generated columns and indexes of the table, and the
+  enabled row triggers it sets off (an `UPDATE OF` trigger only when one of its columns is set; also those behind a
+  cascading foreign key) are judged like stored code (§2): not proven quiet is refused. So are the defaults of
+  columns set to `DEFAULT`.
+- **What it reads.** The statement, and quiet code, are refused too when they read a table that the change itself
+  changes: its own table, one a foreign key carries it on to, or one its triggers add rows to. A trigger may read what
+  triggers that run at the same time as itself add (all before the change, or all at its end): it sees the same however the table is cut.
+  A condition such as `NOT EXISTS` on a table whose rows a foreign key deletes along is refused too, although most of them would be
+  safe: nothing here can tell. Functions
+  and views are followed however far they lead. Which expression sets off a cast, an operator or
+  the check of a domain is not followed: one of them that reads such a table is enough.
+- **Row security** that holds for the execution role is refused: PostgreSQL would refuse every piece. Row security of a table that is
+  only read is not looked at; there the first piece fails and changes nothing.
+- **Not refused, only told:** the current time (`now()`), which moves on from piece to piece. **Not noticed:** a trigger that gives
+  a row another key (the test in the statement still keeps such a row from being changed twice), or that changes a column a
+  foreign key points at, which the statement does not set.
+- **The smallest key.** A row with the smallest value of the key's type is looked for at the start of the run only. The plan
+  reads as the observer, which has no right to read rows.
+- **Time.** The plan counts the fewest pieces from the table statistics and says how long they take with a
+  second each and a rest as long. Load, locks and smaller pieces make it longer. It is an estimate, not a measurement (§3).
+
+[OBSERVED] `pieces-plan.int.test.ts` plans more than 50 changes on PostgreSQL 17, at least one for each reason about the table.

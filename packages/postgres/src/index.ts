@@ -164,6 +164,7 @@ export {
   relationLinks,
   relationSizes,
 } from './migration-facts.ts'
+export { pieceTable } from './piece-table.ts'
 export {
   type ActivitySummary,
   type CapacitySettings,

@@ -18,7 +18,7 @@ import {
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { nounPhrase } from '../target/phrases.ts'
@@ -31,7 +31,14 @@ import { ReadSection } from '../target-ops/read-section.tsx'
 import { Section } from '../target-ops/section.tsx'
 import { TargetPage } from '../target-ops/target-page.tsx'
 import { AcceptDrift } from './accept-drift.tsx'
-import { bySeverity, countsOf, diffRowOf, lastSeenOf, triage } from './drift-model.ts'
+import {
+  bySeverity,
+  countsOf,
+  diffRowOf,
+  lastSeenOf,
+  splitPartitions,
+  triage,
+} from './drift-model.ts'
 import { LastCheck } from './last-check.tsx'
 
 /**
@@ -164,13 +171,18 @@ function OpenFindings({ target }: { readonly target: Target }): ReactNode {
         missing={(value) => (value.more ? [t('drift.open.more')] : undefined)}
         empty={{ isEmpty: (value) => value.items.length === 0 }}
         ready={(value) => {
-          const sorted = bySeverity(value.items)
-          const first = sorted[0]
+          const { deviations, partitions } = splitPartitions(value.items)
+          const sorted = bySeverity(deviations)
+          const first = sorted[0] ?? partitions[0]
           const lastSeen = lastSeenOf(value.items)
           return (
             <div className="flex flex-col gap-3">
               <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-foreground-light">
-                <span>{t('drift.open.count', { count: value.items.length })}</span>
+                <span>
+                  {t(value.more ? 'drift.open.countSoFar' : 'drift.open.count', {
+                    count: sorted.length,
+                  })}
+                </span>
                 {lastSeen === undefined ? null : (
                   <span>
                     {t('drift.open.lastSeen')} <ObservedTime observedAt={lastSeen} withDate />
@@ -183,7 +195,8 @@ function OpenFindings({ target }: { readonly target: Target }): ReactNode {
                   {t('drift.open.allFindings')}
                 </Link>
               </p>
-              <OpenTable findings={sorted} />
+              {sorted.length === 0 ? null : <OpenTable findings={sorted} />}
+              <NewPartitions findings={partitions} />
               {first === undefined ? null : (
                 <div className="flex flex-col gap-2">
                   <AcceptDrift
@@ -194,7 +207,9 @@ function OpenFindings({ target }: { readonly target: Target }): ReactNode {
                     )}
                     tier={target.tier}
                   />
-                  <p className="m-0 text-xs text-foreground-light">{t('drift.accept.explain')}</p>
+                  <p className="m-0 text-xs text-foreground-light">
+                    {t(sorted.length === 0 ? 'drift.partitions.accept' : 'drift.accept.explain')}
+                  </p>
                 </div>
               )}
               <LoadMore
@@ -208,6 +223,43 @@ function OpenFindings({ target }: { readonly target: Target }): ReactNode {
         }}
       />
     </Section>
+  )
+}
+
+/** New partitions built like the others: told calmly, apart from the deviations. */
+function NewPartitions({ findings }: { readonly findings: readonly FleetFinding[] }): ReactNode {
+  const headingId = useId()
+  if (findings.length === 0) return null
+  return (
+    <section
+      aria-labelledby={headingId}
+      data-new-partitions={findings.length}
+      className="flex min-w-0 flex-col gap-2 rounded-md border border-default p-3 text-sm"
+    >
+      <h3 id={headingId} className="m-0 text-sm font-medium">
+        {t('drift.partitions.title', { count: findings.length })}
+      </h3>
+      <p className="m-0 text-foreground-light">{t('drift.partitions.explain')}</p>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0">
+        {findings.map((finding) => (
+          <li
+            key={finding.id}
+            data-finding={finding.id}
+            className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
+          >
+            <UntrustedName
+              name={finding.object ?? finding.code}
+              mono
+              label={t('drift.open.column.object')}
+            />
+            <span className="text-xs text-foreground-light">
+              {t('drift.partitions.since')}{' '}
+              <ObservedTime observedAt={finding.firstSeenAt} withDate />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

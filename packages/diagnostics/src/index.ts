@@ -116,6 +116,7 @@ export {
   latestDriftCheck,
   listDriftChecks,
   MAX_DRIFT_FINDINGS,
+  PARTITION_ADDED,
   recordDriftFailure,
   runDriftCheck,
 } from './drift.ts'
@@ -233,6 +234,7 @@ export {
 export { type MigrationBaselineOutcome, MigrationBaselineStore } from './migration-baselines.ts'
 export { classesOfKind, displayIdent, objectKind, objectLabel, objectRef } from './objects.ts'
 export { type ChangeOrigin, type Deviation, originsOf, originText } from './origin.ts'
+export { type NewPartition, newPartitions } from './partitions.ts'
 export {
   ACTIVITY_SCAN,
   findStatement,

@@ -34,12 +34,11 @@ import {
   cutLockName,
   type LockSeverity,
   loadParser,
-  lockedRelation,
   mostSevere,
+  outranks,
   planCode,
   proceduralReasons,
   type RelationLinks,
-  SEVERITY_ORDER,
   type StatementFacts,
   type StoredCodeCatalog,
   worstSeverity,
@@ -54,7 +53,7 @@ import {
   RegistryError,
   type TargetRecord,
 } from '@exponetdb/registry'
-import { droppedObjects, statementAnalysis } from './analysis.ts'
+import { droppedObjects, rewrittenTables, rowWork, statementAnalysis } from './analysis.ts'
 import type { PlanContent, PlanItem } from './content.ts'
 import { type MigrationKindDeps, projectRegistry } from './deps.ts'
 import { MigrationError } from './errors.ts'
@@ -380,15 +379,7 @@ export async function planMigrationRollback(
         // analysis (one migration and a summary), so a rollback shows its statements, locks and
         // drops. The rollback runs in one transaction on the existing schema: no lock is on a
         // table it creates first.
-        ...rollbackAnalysis(
-          migrationId,
-          analysis.statements,
-          observed,
-          safety,
-          forbidden,
-          sizes,
-          execution.searchPath ?? [],
-        ),
+        ...rollbackAnalysis(migrationId, analysis.statements, observed, safety, forbidden, sizes),
       } as unknown as JsonObject,
       policy,
     },
@@ -856,9 +847,7 @@ function rollbackAnalysis(
   safety: 'safe' | 'lossy' | 'unsafe' | null,
   forbidden: number,
   read: RollbackSizes,
-  searchPath: readonly string[],
 ) {
-  const sizes = read.status === 'read' ? read.sizes : new Map<string, never>()
   const lockSeverity = worstSeverity(statements.flatMap((s) => s.locks.map((l) => l.severity)))
   const destructive = droppedObjects(statements)
   let strongest: {
@@ -871,11 +860,7 @@ function rollbackAnalysis(
   } | null = null
   for (const s of statements) {
     for (const l of s.locks) {
-      if (
-        strongest !== null &&
-        SEVERITY_ORDER.indexOf(l.severity) <= SEVERITY_ORDER.indexOf(strongest.severity)
-      )
-        continue
+      if (strongest !== null && !outranks(l, strongest)) continue
       strongest = {
         migrationId,
         statement: s.index + 1,
@@ -884,30 +869,6 @@ function rollbackAnalysis(
         on: cutLockName(l.on, 130),
         onNewTable: false,
       }
-    }
-  }
-  // What down.sql rewrites, with the estimated size of each relation (as for an apply plan).
-  const rewriteRisk: {
-    relation: string
-    bytes: number | null
-    rows: number | null
-    estimate: true
-  }[] = []
-  for (const s of statements) {
-    if (s.rewrite !== 'table' && s.rewrite !== 'possible') continue
-    for (const l of s.locks) {
-      if (l.duration !== 'rewrite') continue
-      const { schema, name } = lockedRelation(l.on) ?? { schema: null, name: l.on }
-      const facts =
-        schema !== null
-          ? sizes.get(`${schema}.${name}`)
-          : searchPath.map((p) => sizes.get(`${p}.${name}`)).find((f) => f !== undefined)
-      rewriteRisk.push({
-        relation: cutLockName(l.on, 300),
-        bytes: facts?.bytes ?? null,
-        rows: facts?.rows ?? null,
-        estimate: true,
-      })
     }
   }
   return {
@@ -920,7 +881,8 @@ function rollbackAnalysis(
         compatibility: { declared: observed, observed },
         destructive,
         lockSeverity,
-        rewriteRisk,
+        rewriteRisk: rewrittenTables(statements),
+        rowWork: rowWork(statements, true),
         sizes:
           read.status === 'read' ? { status: 'read' } : { status: 'unknown', reason: read.reason },
         conditionalDdl: statements.some((s) => s.conditional),
@@ -945,7 +907,11 @@ type RollbackSizes =
       readonly status: 'read'
       readonly sizes: ReadonlyMap<
         string,
-        { readonly bytes: number | null; readonly rows: number | null }
+        {
+          readonly bytes: number | null
+          readonly indexBytes: number | null
+          readonly rows: number | null
+        }
       >
       readonly links: RelationLinks | null
     }

@@ -200,7 +200,8 @@ export async function listClusterFindings(
 /**
  * Counts of the open findings over the targets a caller may read (`finding.summary`):
  * drift and health findings and the target's subject findings together, by
- * severity, kind and the 50 most frequent codes. Cluster findings are not
+ * severity, kind and the 50 most frequent codes. A new partition built like its
+ * siblings (`partition_added`) is no problem and not counted. Cluster findings are not
  * part of it (their read permission is another one).
  */
 export async function findingSummary(
@@ -211,7 +212,8 @@ export async function findingSummary(
   const { rows } = await q.query(
     'observation.findings.summary',
     `WITH open AS (
-       SELECT f.kind, f.code, f.severity, f.target_id FROM observation.findings f WHERE f.state = 'open'
+       SELECT f.kind, f.code, f.severity, f.target_id FROM observation.findings f
+        WHERE f.state = 'open' AND f.code <> 'partition_added'
        UNION ALL
        SELECT s.kind, s.code, s.severity, s.target_id FROM observation.subject_findings s
         WHERE s.state = 'open' AND s.target_id IS NOT NULL

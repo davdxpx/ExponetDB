@@ -76,7 +76,7 @@ function cls(value: string): ActionClass {
  * a plan is readable by more people than may see where the backups are (`registry.manage`).
  */
 const LOCATION_MEMBERS = new Set(['endpointHost', 'region', 'bucket', 'prefix', 'location'])
-function withoutLocation(content: JsonValue): JsonValue {
+export function withoutLocation(content: JsonValue): JsonValue {
   if (!isJsonObject(content)) return content
   return Object.fromEntries(
     Object.entries(content)
@@ -1218,7 +1218,9 @@ export function resolutionOfOperation(o: {
         return {
           kind: 'replan',
           reason:
-            'Nobody decided within the approval window: nothing ran and the plan is consumed. Make a new plan and give the new approval link to your human.',
+            o.approval !== undefined && o.approval.given >= o.approval.required
+              ? 'It was approved, but did not start in time, so the approval no longer holds: nothing ran and the plan is consumed. Make a new plan and give the new approval link to your human.'
+              : 'Nobody decided within the approval window: nothing ran and the plan is consumed. Make a new plan and give the new approval link to your human.',
         }
       }
       return {

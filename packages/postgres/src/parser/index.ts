@@ -78,13 +78,17 @@ export {
   mostSevere,
   type ObjectKind,
   type ObjectRef,
+  outranks,
+  type PieceCode,
   type PlanCode,
+  pieceCode,
   planCode,
   SEVERITY_ORDER,
   type StatementDetails,
   type StatementFacts,
   stronger,
   survivingExpectations,
+  type TableReach,
   worstSeverity,
 } from './migration.ts'
 export {
@@ -112,6 +116,14 @@ export {
   walk,
 } from './parse.ts'
 export {
+  looksOnlyForNulls,
+  PIECE_KEY_TYPES,
+  PIECES_NAME,
+  type PieceForm,
+  type PieceProblem,
+  type PieceTable,
+} from './pieces.ts'
+export {
   mergeProceduralReasons,
   PROCEDURAL_REASONS,
   type ProceduralReason,
@@ -126,7 +138,7 @@ export {
   redactStatement,
   redactStatementSync,
 } from './redact.ts'
-export type { RelationLinks } from './relation-links.ts'
+export { BUILT_IN_TYPES, type RelationLinks } from './relation-links.ts'
 export {
   RAW_MAX_LENGTH,
   REDACTED,

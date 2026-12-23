@@ -15,6 +15,8 @@ export type { InstallationHealthSources, ReadinessCheck } from './installation-h
 export { NodeUseCases } from './nodes.ts'
 export { resumeFindingStep } from './operation-advice.ts'
 export { type PerformanceHost, PerformanceUseCases } from './performance.ts'
+export { planSummary } from './plan-summary.ts'
+export { PLAN_WORDS } from './plan-words.ts'
 export {
   type AvatarContent,
   type ProfileHost,
