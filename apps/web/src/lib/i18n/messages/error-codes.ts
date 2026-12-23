@@ -200,6 +200,9 @@ export const errorCodeMessages = {
   'errorCode.SAMPLE_STALE':
     'The diagnostics are older than the freshness threshold and a live read failed.',
   'errorCode.SCHEMA_FINGERPRINT_MISMATCH': 'The schema fingerprint differs from the expectation.',
+  'errorCode.RESPONSIBILITIES_OPEN':
+    'Somebody who leaves or has left is responsible for service accounts, or set up keys, that would go on without them. Nothing was changed.',
+  'errorCode.RESPONSIBLE_NOT_ELIGIBLE': 'This person cannot take over the service account.',
   'errorCode.SCOPE_NOT_DELEGABLE':
     'A scope cannot be delegated: the identity does not hold its permission, or the client may never receive it.',
   'errorCode.SECRET_KEY_UNAVAILABLE':

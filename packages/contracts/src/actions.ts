@@ -1656,6 +1656,9 @@ export const ACTIONS = {
     'Issue a new invitation link (the old one stops working)',
   ),
   'access.identity.disable': inlineAccess('Disable an identity (sessions and links end at once)'),
+  'access.identity.responsibilities.get': accessRead(
+    'List the service accounts, keys and grants a person would leave behind',
+  ),
   'access.identity.enable': adminOperation(
     'Enable a disabled identity',
     fixed('standard'),
@@ -2067,6 +2070,10 @@ export const ACTIONS = {
     wave: '3B',
     basis: OAUTH_DOC,
   }),
+  'service_account.responsible.change': inlineAccess(
+    'Name another person responsible for a service account',
+    { wave: '3B', basis: 'identity.md §5' },
+  ),
   'service_account.client.register': inlineAccess(
     'Register the OAuth client of a service account (private_key_jwt, public keys only)',
     { wave: '3B', basis: OAUTH_DOC },

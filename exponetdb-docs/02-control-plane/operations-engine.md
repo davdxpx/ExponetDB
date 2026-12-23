@@ -631,9 +631,19 @@ are specified in [`../07-node-agent/protocol.md`](../07-node-agent/protocol.md).
 3. **Idempotency keys** (other REST mutations: registry writes, access
    management, plan creation). Header `Idempotency-Key` (1 to 255 visible ASCII
    characters). Stored per principal for 24 h with a hash of the request. Same
-   key, same request hash: the stored response is replayed. Same key, different
+   key, same request hash: the first answer is replayed (a plan: see below). Same key, different
    hash: `IDEMPOTENCY_KEY_REUSED`. MCP tools that create plans accept an optional
    `idempotencyKey` argument with the same semantics.
+   **[DECIDED]** (2026-12-23) A repeated **plan** request answers with the
+   same plan **as it is now**: withdrawn, applied or expired since, it says
+   so; a new plan needs a new key. For a plan that was accepted, the MCP
+   answer names its operation; over REST `GET /plans/{id}` does. The caller's
+   right to plan is checked again first. The key's record needs only the plan's id, so a plan of any size can
+   be repeated (a record holds at most 64 KiB, and a plan of many statements
+   is larger). A plan of at most 32 KiB is stored whole all the same: the
+   builds before this change answer from the stored response, so after a
+   rollback only repeats of larger plans fail there. An emergency stop
+   (`revoke-all`) stores the number of revoked grants, never the list.
    **[DECIDED]** (maturation round 2, UXT-5 N7, 2026-12-06) A refusal binds
    no key: a request that fails rolls the key back with its transaction, and
    a plan that is created but **denied** (`decision: deny`, `PLAN_DENIED`)

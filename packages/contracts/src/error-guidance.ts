@@ -834,6 +834,16 @@ export const ERROR_GUIDANCE = {
     resolution: ADMIN,
     remediation: 'Make another identity an active owner first.',
   },
+  RESPONSIBILITIES_OPEN: {
+    resolution: ADMIN,
+    remediation:
+      'Open the person in the Web App under Access and choose for each service account, key and client key: end it, keep the key on purpose, or give the account to somebody else. For a stolen account, disable the person and end everything in one step. A disabled client with a key of somebody who left gets new public keys on the page of its service account.',
+  },
+  RESPONSIBLE_NOT_ELIGIBLE: {
+    resolution: ADMIN,
+    remediation:
+      "Name another active person who holds every permission of the account's roles in the same scope, or end the account. A disabled account is enabled only after that.",
+  },
   // ----- Targets, clusters, nodes -----
   TARGET_NOT_FOUND: { resolution: 'fix_input' },
   TARGET_SUSPENDED: {

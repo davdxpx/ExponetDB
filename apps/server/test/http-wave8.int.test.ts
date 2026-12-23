@@ -1,4 +1,4 @@
-import { createCheckpoint } from '@exponetdb/audit'
+import { createCheckpoint, recordBreak, settleChainBreaks } from '@exponetdb/audit'
 import { buildOpenApi, ROUTE_LIST } from '@exponetdb/contracts'
 import { claimDueTask, finishTask, registerProcess, registerTasks } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
@@ -438,6 +438,47 @@ describe('installation health', () => {
                 next_run_at = clock_timestamp() + interval '1 minute' WHERE task IN ('health.sample', 'audit.checkpoint')`,
       ),
     )
+  })
+
+  it('keeps a break of the audit log beside the next try, until a full check settles it', async () => {
+    const worker = storeOf(db, 'exdb_worker')
+    const outcome = (result: string, reason: string | null) =>
+      db.asSuperuser((c) =>
+        c.query(
+          `UPDATE control.maintenance_tasks SET last_outcome = $1, last_reason = $2
+            WHERE task = 'audit.verify_full'`,
+          [result, reason],
+        ),
+      )
+    await recordBreak(worker, { scope: 'chain', foundBy: 'full', reason: 'hash_mismatch', seq: 1 })
+    await outcome('failed', 'task_failed')
+    let r = await owner.browser.call('GET', '/api/v1/installation/health')
+    expect(component(r.body, 'audit_chain')).toMatchObject({
+      state: 'degraded',
+      reasons: expect.arrayContaining(['full_verification_failed', 'hash_mismatch', 'task_failed']),
+    })
+    // A mark is no task of its own.
+    expect(component(r.body, 'maintenance')).toMatchObject({ state: 'operational' })
+    const chain = await owner.browser.call('GET', '/api/v1/audit-events/chain')
+    expect(chain.body.workerVerification.full).toMatchObject({ reason: 'task_failed' })
+    expect(chain.body.workerVerification.standingBreaks).toEqual([
+      {
+        scope: 'chain',
+        foundBy: 'full',
+        reason: 'hash_mismatch',
+        seq: 1,
+        foundAt: expect.any(String),
+        confirmedAt: expect.any(String),
+      },
+    ])
+
+    await outcome('succeeded', null)
+    r = await owner.browser.call('GET', '/api/v1/installation/health')
+    expect(component(r.body, 'audit_chain')?.reasons).toContain('hash_mismatch')
+    await settleChainBreaks(worker, 1, new Date(Date.now() + 60_000))
+    r = await owner.browser.call('GET', '/api/v1/installation/health')
+    expect(component(r.body, 'audit_chain')?.reasons).not.toContain('hash_mismatch')
+    expect(component(r.body, 'audit_chain')?.reasons).not.toContain('full_verification_failed')
   })
 
   it('degrades the control store component when serve itself reports a failing check', async () => {

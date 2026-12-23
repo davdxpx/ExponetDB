@@ -312,6 +312,8 @@ describe('the SQL workspace', () => {
     type(area, 'SELECT * FROM public.orders')
     await userEvent.click(screen.getByRole('button', { name: 'Explain' }))
     expect(await screen.findByText('Total cost')).toBeInTheDocument()
+    expect(screen.getByText('A light read.')).toBeInTheDocument()
+    expect(screen.getByText('About 100 rows come back.')).toBeInTheDocument()
     expect(w.calls('POST', '/explain')).toHaveLength(1)
     expect(w.calls('POST', '/queries')).toEqual([])
   })

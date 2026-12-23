@@ -333,7 +333,7 @@ jobs:
           # max_connections: the parallel test installations share this server; its roles get a
           # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
           docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:55432:5432 \
+            -p 127.0.0.1:15432:5432 \
             postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
             -c max_connections=400
           # Wait for the final server: during initialization the image runs a
@@ -345,7 +345,7 @@ jobs:
             sleep 1
           done
           docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT version()'
-          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:55432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
+          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:15432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
 
       # versitygw (Apache-2.0) as the S3-compatible endpoint of the audit
       # checkpoint export contract, with a root key generated for this run
@@ -356,15 +356,15 @@ jobs:
           secret="$(openssl rand -hex 24)"
           echo "::add-mask::$secret"
           docker run -d --name exdb-s3 -e ROOT_ACCESS_KEY=exdbtest -e ROOT_SECRET_KEY="$secret" \
-            --tmpfs /data -p 127.0.0.1:57070:7070 \
+            --tmpfs /data -p 127.0.0.1:17070:7070 \
             versity/versitygw:v1.8.0@sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499 \
             --port :7070 posix /data
           for _ in $(seq 1 30); do
-            curl -s -o /dev/null http://127.0.0.1:57070/ && break
+            curl -s -o /dev/null http://127.0.0.1:17070/ && break
             sleep 1
           done
           {
-            echo "EXDB_TEST_S3_ENDPOINT=http://127.0.0.1:57070"
+            echo "EXDB_TEST_S3_ENDPOINT=http://127.0.0.1:17070"
             echo "EXDB_TEST_S3_ACCESS_KEY=exdbtest"
             echo "EXDB_TEST_S3_SECRET_KEY=$secret"
           } >> "$GITHUB_ENV"
@@ -442,7 +442,7 @@ jobs:
           # max_connections: the parallel test installations share this server; its roles get a
           # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
           docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:55432:5432 \
+            -p 127.0.0.1:15432:5432 \
             postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
             -c max_connections=400
           # Wait for the final server: during initialization the image runs a
@@ -453,7 +453,7 @@ jobs:
             docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
             sleep 1
           done
-          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:55432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
+          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:15432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
 
       # Wave 7: the approval round from MCP runs against real managed targets
       # (the same pinned servers as the integration job).
@@ -893,14 +893,14 @@ jobs:
           # max_connections: the parallel test installations share this server; its roles get a
           # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
           docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:55432:5432 \
+            -p 127.0.0.1:15432:5432 \
             postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
             -c max_connections=400
           for _ in $(seq 1 90); do
             docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
             sleep 1
           done
-          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:55432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
+          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:15432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
 
       # Download cache only; --frozen-lockfile verifies every package (see the header).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

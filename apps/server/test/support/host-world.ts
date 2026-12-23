@@ -1156,11 +1156,8 @@ export class HostWorld {
       /^ExecStart=.*$/m,
       `ExecStart=${this.dir}/exponetdb-node-helper serve --config ${node.configPath} --trust ${node.trustPath} --state-dir ${node.helperDir}/state`,
     )
-    helper = swap(
-      helper,
-      /^ReadWritePaths=.*$/m,
-      `ReadWritePaths=/etc/postgresql ${node.helperDir}`,
-    )
+    // Only the configuration directory moves, so the helper reaches what the shipped unit lets it reach.
+    helper = swap(helper, /(?<=^ReadWritePaths=.*)\/etc\/exponetdb-node(?= |$)/m, node.helperDir)
     helper = swap(helper, /^StateDirectory=.*\n/m, '')
     helper = swap(helper, /^StateDirectoryMode=.*\n/m, '')
     helper = swap(helper, /^\[Service\]$/m, helperFaults).replaceAll(

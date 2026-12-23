@@ -79,6 +79,7 @@ import { Route as AppTProductProjectEnvironmentBackupsRouteImport } from './rout
 import { Route as AppTProductProjectEnvironmentCompareRouteImport } from './routes/_app/t/$product/$project/$environment/compare'
 import { Route as AppTProductProjectEnvironmentConfigurationRouteImport } from './routes/_app/t/$product/$project/$environment/configuration'
 import { Route as AppTProductProjectEnvironmentConnectionsRouteImport } from './routes/_app/t/$product/$project/$environment/connections'
+import { Route as AppTProductProjectEnvironmentDataRouteImport } from './routes/_app/t/$product/$project/$environment/data'
 import { Route as AppTProductProjectEnvironmentDriftRouteImport } from './routes/_app/t/$product/$project/$environment/drift'
 import { Route as AppTProductProjectEnvironmentFindingsRouteImport } from './routes/_app/t/$product/$project/$environment/findings'
 import { Route as AppTProductProjectEnvironmentLocksRouteImport } from './routes/_app/t/$product/$project/$environment/locks'
@@ -463,6 +464,12 @@ const AppTProductProjectEnvironmentConnectionsRoute =
     path: '/connections',
     getParentRoute: () => AppTProductProjectEnvironmentRoute,
   } as any)
+const AppTProductProjectEnvironmentDataRoute =
+  AppTProductProjectEnvironmentDataRouteImport.update({
+    id: '/data',
+    path: '/data',
+    getParentRoute: () => AppTProductProjectEnvironmentRoute,
+  } as any)
 const AppTProductProjectEnvironmentDriftRoute =
   AppTProductProjectEnvironmentDriftRouteImport.update({
     id: '/drift',
@@ -586,6 +593,7 @@ export interface FileRoutesByFullPath {
   '/t/$product/$project/$environment/compare': typeof AppTProductProjectEnvironmentCompareRoute
   '/t/$product/$project/$environment/configuration': typeof AppTProductProjectEnvironmentConfigurationRoute
   '/t/$product/$project/$environment/connections': typeof AppTProductProjectEnvironmentConnectionsRoute
+  '/t/$product/$project/$environment/data': typeof AppTProductProjectEnvironmentDataRoute
   '/t/$product/$project/$environment/drift': typeof AppTProductProjectEnvironmentDriftRoute
   '/t/$product/$project/$environment/findings': typeof AppTProductProjectEnvironmentFindingsRoute
   '/t/$product/$project/$environment/locks': typeof AppTProductProjectEnvironmentLocksRoute
@@ -663,6 +671,7 @@ export interface FileRoutesByTo {
   '/t/$product/$project/$environment/compare': typeof AppTProductProjectEnvironmentCompareRoute
   '/t/$product/$project/$environment/configuration': typeof AppTProductProjectEnvironmentConfigurationRoute
   '/t/$product/$project/$environment/connections': typeof AppTProductProjectEnvironmentConnectionsRoute
+  '/t/$product/$project/$environment/data': typeof AppTProductProjectEnvironmentDataRoute
   '/t/$product/$project/$environment/drift': typeof AppTProductProjectEnvironmentDriftRoute
   '/t/$product/$project/$environment/findings': typeof AppTProductProjectEnvironmentFindingsRoute
   '/t/$product/$project/$environment/locks': typeof AppTProductProjectEnvironmentLocksRoute
@@ -745,6 +754,7 @@ export interface FileRoutesById {
   '/_app/t/$product/$project/$environment/compare': typeof AppTProductProjectEnvironmentCompareRoute
   '/_app/t/$product/$project/$environment/configuration': typeof AppTProductProjectEnvironmentConfigurationRoute
   '/_app/t/$product/$project/$environment/connections': typeof AppTProductProjectEnvironmentConnectionsRoute
+  '/_app/t/$product/$project/$environment/data': typeof AppTProductProjectEnvironmentDataRoute
   '/_app/t/$product/$project/$environment/drift': typeof AppTProductProjectEnvironmentDriftRoute
   '/_app/t/$product/$project/$environment/findings': typeof AppTProductProjectEnvironmentFindingsRoute
   '/_app/t/$product/$project/$environment/locks': typeof AppTProductProjectEnvironmentLocksRoute
@@ -826,6 +836,7 @@ export interface FileRouteTypes {
     | '/t/$product/$project/$environment/compare'
     | '/t/$product/$project/$environment/configuration'
     | '/t/$product/$project/$environment/connections'
+    | '/t/$product/$project/$environment/data'
     | '/t/$product/$project/$environment/drift'
     | '/t/$product/$project/$environment/findings'
     | '/t/$product/$project/$environment/locks'
@@ -903,6 +914,7 @@ export interface FileRouteTypes {
     | '/t/$product/$project/$environment/compare'
     | '/t/$product/$project/$environment/configuration'
     | '/t/$product/$project/$environment/connections'
+    | '/t/$product/$project/$environment/data'
     | '/t/$product/$project/$environment/drift'
     | '/t/$product/$project/$environment/findings'
     | '/t/$product/$project/$environment/locks'
@@ -984,6 +996,7 @@ export interface FileRouteTypes {
     | '/_app/t/$product/$project/$environment/compare'
     | '/_app/t/$product/$project/$environment/configuration'
     | '/_app/t/$product/$project/$environment/connections'
+    | '/_app/t/$product/$project/$environment/data'
     | '/_app/t/$product/$project/$environment/drift'
     | '/_app/t/$product/$project/$environment/findings'
     | '/_app/t/$product/$project/$environment/locks'
@@ -1498,6 +1511,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTProductProjectEnvironmentConnectionsRouteImport
       parentRoute: typeof AppTProductProjectEnvironmentRoute
     }
+    '/_app/t/$product/$project/$environment/data': {
+      id: '/_app/t/$product/$project/$environment/data'
+      path: '/data'
+      fullPath: '/t/$product/$project/$environment/data'
+      preLoaderRoute: typeof AppTProductProjectEnvironmentDataRouteImport
+      parentRoute: typeof AppTProductProjectEnvironmentRoute
+    }
     '/_app/t/$product/$project/$environment/drift': {
       id: '/_app/t/$product/$project/$environment/drift'
       path: '/drift'
@@ -1591,6 +1611,7 @@ interface AppTProductProjectEnvironmentRouteChildren {
   AppTProductProjectEnvironmentCompareRoute: typeof AppTProductProjectEnvironmentCompareRoute
   AppTProductProjectEnvironmentConfigurationRoute: typeof AppTProductProjectEnvironmentConfigurationRoute
   AppTProductProjectEnvironmentConnectionsRoute: typeof AppTProductProjectEnvironmentConnectionsRoute
+  AppTProductProjectEnvironmentDataRoute: typeof AppTProductProjectEnvironmentDataRoute
   AppTProductProjectEnvironmentDriftRoute: typeof AppTProductProjectEnvironmentDriftRoute
   AppTProductProjectEnvironmentFindingsRoute: typeof AppTProductProjectEnvironmentFindingsRoute
   AppTProductProjectEnvironmentLocksRoute: typeof AppTProductProjectEnvironmentLocksRoute
@@ -1617,6 +1638,8 @@ const AppTProductProjectEnvironmentRouteChildren: AppTProductProjectEnvironmentR
       AppTProductProjectEnvironmentConfigurationRoute,
     AppTProductProjectEnvironmentConnectionsRoute:
       AppTProductProjectEnvironmentConnectionsRoute,
+    AppTProductProjectEnvironmentDataRoute:
+      AppTProductProjectEnvironmentDataRoute,
     AppTProductProjectEnvironmentDriftRoute:
       AppTProductProjectEnvironmentDriftRoute,
     AppTProductProjectEnvironmentFindingsRoute:
