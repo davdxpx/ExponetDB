@@ -853,7 +853,7 @@ export const ACTIONS = {
     },
   ),
   'migration.resume.plan': record(
-    'Plan resuming a non-transactional bundle',
+    'Plan resuming or giving up a non-transactional bundle',
     'target',
     perm('migrations.plan'),
     scopeOf('migrations.plan'),
@@ -1125,6 +1125,18 @@ export const ACTIONS = {
       exclusivity: ['target.schema'],
       basis:
         'operations-engine.md §2; permission migrations.apply with the tiered scope decided by the owner before G1',
+    },
+  ),
+  'migration.give_up': operation(
+    'Give up a non-transactional bundle that stopped part-way',
+    fixed('high'),
+    'target',
+    'migrations.apply',
+    tieredScope('migrations.apply'),
+    {
+      exclusivity: ['target.schema'],
+      basis:
+        'operations-engine.md §2, failure-and-recovery.md §2: closes the stopped run and drops at most the invalid index it left; the same permission and scope as migration.resume',
     },
   ),
   'migration.rebaseline': adminOperation(

@@ -96,6 +96,21 @@ describe('the operation page', () => {
     expect(document.querySelector('[data-plan-frame]')).toBeNull()
   })
 
+  it('says that a migration given up is not applied, only once that is verified', async () => {
+    const over = { kind: 'migration.give_up', applyOutcome: 'applied' } as const
+    const done = await openOperation(
+      worldWith({ ...over, state: 'succeeded', verificationOutcome: 'passed' }),
+    )
+    expect(
+      within(done.frame).getByText(/^The migration is given up\. It is not applied/),
+    ).toBeVisible()
+    cleanup()
+    const open = await openOperation(
+      worldWith({ ...over, state: 'verifying', verificationOutcome: 'pending' }),
+    )
+    expect(within(open.frame).queryByText(/given up/)).toBeNull()
+  })
+
   it('frames a production operation, links its plan and keeps apply and verify apart', async () => {
     const world = worldWith({
       state: 'verifying',

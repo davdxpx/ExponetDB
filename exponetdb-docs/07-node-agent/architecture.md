@@ -452,6 +452,13 @@ completed, and the capability's reconciliation decides (§ protocol).
   more. Wave 5 sent jobs on demand only. A full journal refuses a new job
   without breaking (`journal_corrupt`, a delivery rejection, and the reason
   in heartbeats) until compaction frees space.
+  **[DECIDED]** (2026-12-23) The agent never holds a replay file in memory:
+  it opens and compacts one record at a time and keeps only what it needs to
+  refuse a repeated job and to settle an open one. Before, a compaction that
+  kept every job of a full journal took about 660 MiB, above the 512 MiB of
+  the service, so systemd would have ended the agent at every start. Now it
+  takes about 60 MiB. A compaction reads the old file again and checks its
+  chain, so damage since the last start is found there and refuses every job.
   **[OBSERVED]** (2026-12-17) The periodic backup catalog refresh (every
   5 minutes, OD-73; one read of the archive status and one list per
   repository) fills a journal of this size in about seven weeks with two

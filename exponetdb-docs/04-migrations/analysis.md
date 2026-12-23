@@ -55,9 +55,39 @@ then it is `destructive`. A statement is `unknown` too once the same file stored
 code that can run with it: for an `INSERT` an insert trigger or rule, or a
 default, check, view or policy that calls such a function, for a query a view or
 policy, for attaching a partition a partition key, and for whatever evaluates a
-value a domain that does. An update, a merge and a delete keep their own class. The class comes from
-the text of the file; what the objects of the database do by themselves is not
-part of it.
+value a domain that does. An update, a merge and a delete keep their own class.
+
+**[DECIDED]** A plan also reads what the target runs by itself with a statement:
+triggers (a disabled one counts), rules, policies, defaults, generated columns,
+checks, index expressions, partition keys and views, through partitions and other
+tables too, and the functions behind them. A statement that adds rows, validates a
+check, attaches a partition, reads a view or builds an index or statistics keeps its
+class only when all of that is proven quiet. Quiet is code that computes, reads and adds
+rows: a built-in function of the list, a function in C of an extension on a list
+(contrib modules that only compute, and `vector`), and an SQL or PL/pgSQL function
+whose whole body is made of such parts. Dynamic SQL, an explicit cursor, another
+language, `CALL`, and any `UPDATE`, `DELETE` or `TRUNCATE` are not. Otherwise the
+statement is `unknown`, and the plan names what it sets off (`runs_existing_code`,
+information). A policy counts whomever it holds back and whatever command it is for: a
+view reads as its owner, and `RETURNING` or a row lock asks further policies.
+
+Domains, casts, operators and range types run wherever a value is made, compared or
+converted, often without being named. When one of the target is not proven quiet, every
+statement that evaluates a value is `unknown`.
+
+The files of a plan are followed in their order: a table one of them renames keeps its
+triggers, a function one of them replaces counts with its new body beside the old one, a
+trigger one of them drops still counts, and after a schema is renamed nothing that adds or
+reads rows is proven. A rollback and a resume are judged
+the same way, without the finding; when the read fails, either is planned as `unknown`, never
+refused for it. The names in the finding stand in quotes: they are text from the database.
+
+Not covered: event triggers and the support functions of operator classes (only a
+superuser creates either), foreign tables on the other server, calls with constants that
+PostgreSQL evaluates while it plans a read of a table that keeps them in an index or a
+check, and a function in a schema outside the managed scope that is replaced between the
+plan and the apply. The linter without a target (CLI, CI) knows the files only and says
+nothing about the database.
 
 A migration's **observed class** is the most severe class over its statements,
 ordered `additive < potentially_breaking < data_rewrite < destructive`, with

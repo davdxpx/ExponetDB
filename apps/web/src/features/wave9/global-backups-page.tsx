@@ -212,9 +212,7 @@ function OverviewTable({ clusters }: { readonly clusters: readonly OverviewItem[
                 <TableCell className="align-top text-xs">
                   <LastChecked protection={protection} />
                 </TableCell>
-                <TableCell className="align-top text-xs">
-                  {t(drillStateKey(protection.drill))}
-                </TableCell>
+                <TableCell className="align-top text-xs">{t(drillStateKey(protection))}</TableCell>
               </TableRow>
             )
           })}

@@ -20,6 +20,7 @@ on:
       - packages/testkit/src/proxy.ts
       - agent/node/internal/helper/storage_drill_test.go
       - agent/node/internal/helper/ledger_test.go
+      - agent/node/cmd/exponetdb-node/**
       - agent/node/internal/agent/**
       - agent/node/internal/journal/**
       - agent/node/internal/testdisk/**
@@ -117,7 +118,7 @@ jobs:
       - name: Agent, its journal and its clock
         # As root: the drills of the full disk mount a filesystem.
         run: |
-          sudo -E env "PATH=$PATH" go test -count=1 ./internal/agent ./internal/journal
+          sudo -E env "PATH=$PATH" go test -count=1 ./internal/agent ./internal/journal ./cmd/exponetdb-node
           sudo -E env "PATH=$PATH" go test -count=1 -run '^TestAFullDiskHealsTheLedger$' ./internal/helper
 
       - name: PostgreSQL 17 from PGDG and pgBackRest

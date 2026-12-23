@@ -3754,7 +3754,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.status.get",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 6
       },
       "annotations": {
         "destructiveHint": false,
@@ -3917,7 +3917,7 @@
             ]
           },
           "incompleteNontransactional": {
-            "description": "Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.",
+            "description": "Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.",
             "items": {
               "description": "Migration ULID.",
               "type": "string"
@@ -3964,6 +3964,33 @@
                 "checksum": {
                   "description": "Apply checksum sha256:c1:<hex>.",
                   "type": "string"
+                },
+                "givenUp": {
+                  "additionalProperties": false,
+                  "description": "It stopped part-way here and was given up: not applied, what had finished stays. It can be planned again (from its first statement); revised or discarded only if no other target has it applied.",
+                  "properties": {
+                    "at": {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "operationId": {
+                      "anyOf": [
+                        {
+                          "description": "op_ id (ULID).",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "operationId"
+                  ],
+                  "type": "object"
                 },
                 "migrationId": {
                   "description": "Migration ULID.",
@@ -11858,7 +11885,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "backup.list",
-        "cloud.exponet.db/toolVersion": 8
+        "cloud.exponet.db/toolVersion": 9
       },
       "annotations": {
         "destructiveHint": false,
@@ -12524,6 +12551,34 @@
                     }
                   ]
                 },
+                "recoverable": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "from": {
+                          "description": "RFC 3339, UTC (Z).",
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "to": {
+                          "description": "RFC 3339, UTC (Z).",
+                          "format": "date-time",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Times a recovery can reach, also where nothing counts as protection."
+                },
                 "state": {
                   "enum": [
                     "registered",
@@ -12742,7 +12797,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "restore.plan",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -12751,7 +12806,7 @@
         "readOnlyHint": false,
         "title": "Plan a restore"
       },
-      "description": "Plans a recovery of a target into a new, stopped copy and says what it leaves out. Runs nothing: the stored plan is always denied, only a person can plan it again and apply it. Without backupId or pointInTime: the latest.",
+      "description": "Plans a recovery of a target into a new, stopped copy and says what it leaves out. Runs nothing: the stored plan is always denied, only a person can plan it again and apply it. Managed targets only. repositoryId: backups_list; nodeId: nodes_list, the node of its cluster. Without backupId or pointInTime: the latest.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -15562,7 +15617,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.resume.plan",
-        "cloud.exponet.db/toolVersion": 6
+        "cloud.exponet.db/toolVersion": 7
       },
       "annotations": {
         "destructiveHint": false,
@@ -15571,12 +15626,16 @@
         "readOnlyHint": false,
         "title": "Plan resuming a migration"
       },
-      "description": "Plans continuing a non-transactional migration that stopped part-way, optionally cleaning an invalid concurrent index. Creates a plan; changes no database; apply with plan_apply.",
+      "description": "Plans continuing a non-transactional migration that stopped part-way, or giving it up. Creates a plan; changes no database; apply with plan_apply.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "cleanup": {
-            "description": "true: first remove the INVALID index a failed concurrent build left, then build it again.",
+            "description": "true: first remove the INVALID index a failed concurrent build left, then build it again. false with giveUp: keep it.",
+            "type": "boolean"
+          },
+          "giveUp": {
+            "description": "true: end the migration instead; it stays not applied, what finished stays, the INVALID index goes.",
             "type": "boolean"
           },
           "idempotencyKey": {

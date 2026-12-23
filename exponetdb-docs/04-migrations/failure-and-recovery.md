@@ -124,10 +124,11 @@ For `transactional: false`:
     failed statement, bound to the event log and to a fingerprint that shows the
     expected partial state (and, for `CREATE INDEX CONCURRENTLY`, to the absence
     of a leftover invalid index, which the plan can include as a cleanup step);
-  - **[PLANNED]** giving the migration up: a plan of its own that removes only
-    what the stopped statement left and closes the start. Until it is built, a
-    resume is the only way out, and where none can be planned (see the limit
-    below) there is none. A cleanup migration is refused like any other.
+  - `migration.give_up(target, migrationId)` **[DECIDED]** (2026-12-23): a plan
+    of its own that ends the migration without completing it (below). It is
+    also the way out where no resume can be planned (see the limit below). A
+    migration written to clean up is refused like any other until one of the
+    two has run.
   Planning an apply or a rollback on such a target is refused with
   `MIGRATION_INCOMPLETE` (`details.migrationId`), and the bundle cannot be
   discarded. An apply or rollback plan made before the stop is refused under the target lock (`PLAN_STALE`, binding
@@ -214,6 +215,78 @@ For `transactional: false`:
   - Policy: `migration.resume` falls under the SQL rules (lint gate,
     execution role, lock risk, agent production) and
     `migration.nontransactional` (production: approval and re-authentication).
+- **`migration.give_up`** **[DECIDED]** (2026-12-23; `planMigrationGiveUp`,
+  class `high`): for a stopped migration that shall not, or cannot, be completed.
+  It is planned through the resume route (`giveUp: true`), approved,
+  applied and verified like every other change.
+  - The migration **stays not applied**: no ledger row, no `applied` event,
+    nothing in the mirror. The operation succeeds, its migration carries
+    `applyOutcome: not_applied`.
+  - It drops at most one object: the INVALID index the stopped `CREATE INDEX
+    CONCURRENTLY` made, by the OID the plan saw, as the execution role, while
+    it is still INVALID (read again under a lock on its table, before the
+    drop). The event log says whose it is: the event before the statement
+    records the index that already bore the name (`indexBefore`),
+    `nontx_failed` the one the statement left (`indexLeft`). An index of that
+    name on another table, or from before the statement, is not touched; where
+    an event log of an earlier version cannot tell, the index stays and the
+    plan names it. (A resume with `cleanup` follows the same rule; where the
+    log cannot tell, its plan carries `cleanup.unproven`.) A **valid** index of
+    that name counts as the finished statement only when it is proven to be the
+    statement's own, or is defined like the one the failure left
+    (`indexLeftAs`: after `REINDEX INDEX CONCURRENTLY` it has another OID). One
+    from before the statement does not; any other one is `ambiguous` (now and
+    then also the statement's own): drop or rename it, then plan the resume. An
+    index somebody repaired while the drop waited is not dropped
+    (`PLAN_STALE`). Limits: an index of the same name on the same table that
+    somebody else builds while a session of the migration waits or after it was
+    lost counts as the statement's own; a repair that begins between that lock
+    and the drop is not seen, and an index on a materialized view is read again
+    without a lock; one that was renamed since is not dropped, and named only
+    when the failure recorded it.
+  - `cleanup: false` leaves the index, for example when the execution role
+    cannot be used. The plan names it (`stopped.invalidIndex`). The
+    verification of every migration fails until it is gone, so the next
+    migration drops it.
+  - What finished stays. The plan names those statements
+    (`content.giveUp.finished`), the one it stopped at, and whether the catalog
+    proves that this one left nothing else (`stopped.nothingElseLeft`). Where it
+    does not (`ambiguous`, `unreadable`, a statement such as
+    `REINDEX CONCURRENTLY`), the plan says so and a person looks. An index
+    that a stopped `DROP INDEX CONCURRENTLY` left INVALID stays and is named.
+  - It closes the start with a `ledger_reconciled` event (`resolution:
+    given_up`). The target then takes migrations again; the bundle can be
+    planned from its start under the same id and, unless it is applied on
+    another target, revised or discarded. Until it
+    starts again, `migration_status` lists it as pending with
+    `givenUp` (when, and by which operation); so do the CLI and the Web App. A
+    start that ended without any effect does not count: what the given-up
+    attempt left is still there. The promotion view shows it as not applied. A
+    new plan starts at its first statement: what stayed must be gone or allowed
+    for (`IF NOT EXISTS`; an INVALID index must be dropped, since `IF NOT
+    EXISTS` would keep it). Every apply, resume and
+    rollback plan made before is `PLAN_STALE`, also one of another migration:
+    what the statements did to the rows shows neither in the ledger nor in the
+    fingerprint, so these plans bind the last such event
+    (`expectedState.givenUpSeq`).
+  - It binds what a resume binds and reads all of it again under the target
+    lock; anything that changed is `PLAN_STALE` and nothing is removed.
+  - Verification reads the target: the start is closed by this operation,
+    nothing records the migration as applied, the index is gone. An
+    interrupted operation is reconciled from the event log and never run again;
+    when only the index went, it is `partially_applied` and giving up is
+    planned once more. Once the target recorded it, a Control Store that cannot
+    be written is reconciled from there, never reported as not applied.
+  - What stays becomes part of the expected schema only when nothing else can
+    have changed the target meanwhile
+    ([`drift-detection.md` §7](../03-database-model/drift-detection.md)).
+  - While finished statements stay, verifying the newest applied migration once
+    more fails: its schema fingerprint is the one before them. The next
+    migration records a new one.
+  - Policy: `migration.give-up-production` (production: approval and
+    re-authentication, not overridable by break-glass).
+  Proven by `packages/migrations-engine/test/recovery.int.test.ts` ("giving up a
+  migration that stopped part-way").
 - **Stronger gates on prod tier** ([`staging-production-policy.md`](./staging-production-policy.md)):
   always approval and re-authentication; recent verified backup if any statement
   is classified destructive; the plan shows which statements are non-transactional
