@@ -519,7 +519,7 @@ materials, checksums and an attestation of their origin
 **[PLANNED]** (after Wave 5; no release PKI yet, a residual in the
 [G5 record](../14-roadmap/gates/5.md#9-open-for-the-owner))
 
-- Distributed as a `.deb` (Ubuntu 24.04 on `reos-db-01`), signed, from an
+- Distributed as a `.deb` (Ubuntu 24.04 on `db-01`), signed, from an
   ExponetDB package repository (or a release artifact with a signature the
   host checks).
 - Installation is an OS-level action outside ExponetDB (runbook or provisioning

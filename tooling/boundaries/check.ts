@@ -190,7 +190,9 @@ function manifestChecks(): string {
 export function unpinnedActions(workflow: string): string[] {
   const out: string[] = []
   for (const [i, line] of workflow.split('\n').entries()) {
-    const m = /^\s*(?:-\s+)?uses:\s*(['"]?)([^\s'"#]+)\1/.exec(line)
+    const m = /^\s*(?:-\s+)?(?:\{\s*(?:.*,\s*)?)?['"]?uses['"]?\s*:\s*(['"]?)([^\s'"#,}]+)\1/.exec(
+      line,
+    )
     const ref = m?.[2]
     if (ref === undefined || ref.startsWith('./') || ref.startsWith('docker://')) {
       continue

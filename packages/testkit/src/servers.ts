@@ -7,8 +7,9 @@ import { acquireAdvisory, releaseAdvisory } from './advisory.ts'
 /**
  * The disposable managed-target servers of the tests (`tooling/dev/targets.sh`
  * locally and in CI): PostgreSQL 16, 17 and 18 that accept TLS only, with a
- * server certificate from a CA generated for the run, and one PostgreSQL 17
- * without TLS. `EXDB_TEST_TARGETS` names the description file. Without it
+ * server certificate from a CA generated for the run, one PostgreSQL 17
+ * without TLS, and one PostgreSQL 17 for password rotations
+ * ({@link rotationServer}). `EXDB_TEST_TARGETS` names the description file. Without it
  * the suites fail with an explanation; they are never skipped.
  */
 export const TEST_TARGETS_ENV = 'EXDB_TEST_TARGETS'
@@ -31,6 +32,8 @@ export interface TestTargets {
   readonly superuserPassword: string
   readonly servers: readonly TestServer[]
   readonly plaintext: TestServer
+  /** Null when the servers were started before this one existed. */
+  readonly rotation: TestServer | null
 }
 
 let cached: TestTargets | undefined
@@ -75,6 +78,7 @@ export function testTargets(): TestTargets {
   if (!Array.isArray(servers) || servers.length === 0) {
     throw new Error(`${TEST_TARGETS_ENV}: no servers`)
   }
+  const rotation = field(raw, 'rotation')
   cached = {
     serverName: text('serverName'),
     caPem: readFileSync(text('caFile'), 'utf8'),
@@ -85,6 +89,7 @@ export function testTargets(): TestTargets {
     superuserPassword: readFileSync(text('passwordFile'), 'utf8').trim(),
     servers: servers.map(server),
     plaintext: server(field(raw, 'plaintext')),
+    rotation: rotation === undefined ? null : server(rotation),
   }
   return cached
 }
@@ -100,6 +105,31 @@ export function serverFor(major: 16 | 17 | 18): TestServer {
     throw new Error(`${TEST_TARGETS_ENV}: no PostgreSQL ${major} server`)
   }
   return s
+}
+
+/**
+ * The server (PostgreSQL 17, TLS) on which a test gives ExponetDB's login roles other passwords.
+ * A role and its password belong to the whole server: on a server of the {@link matrix} every
+ * suite running at the same time logs in as the same roles, and its logins are refused until the
+ * password is back (`data-read.int` while `registry.int` rotated the reader, CI 2026-12-22).
+ * The role lock does not help there: it orders the suites that set passwords, not the ones
+ * that log in. Only `registry.int` uses this server; a second file needs a lock between the two.
+ */
+export function rotationServer(): TestServer {
+  const s = testTargets().rotation
+  if (s === null) {
+    throw new Error(
+      `${TEST_TARGETS_ENV}: no rotation server; run tooling/dev/targets.sh again with the directory of that file, it adds the missing server`,
+    )
+  }
+  return s
+}
+
+/** Sets a login role's password on the {@link rotationServer}, as a person does on a cluster. */
+export async function setRolePassword(login: string, password: string): Promise<void> {
+  await withSuperuser(rotationServer(), 'postgres', (c) =>
+    c.query(`ALTER ROLE ${c.escapeIdentifier(login)} PASSWORD ${c.escapeLiteral(password)}`),
+  )
 }
 
 /** TLS settings for test superuser connections: verify-full against the run's CA. */

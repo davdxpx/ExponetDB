@@ -83,7 +83,7 @@ Verdict meanings: PASS, FAIL, PARTIAL, NOT RUN (the block's own rows say which).
   Hetzner cx33 servers (Ubuntu 24.04, nbg1; ids 172883093, 172885262, 172885648) and two
   throwaway SSH keys (131861135, 131878058), all labelled
   `purpose=exponetdb-test-campaign`; local Docker containers and the `exponetdb:local` image
-  of the lead were removed. Only the pre-existing `reos-db-01` (169416658) remains, untouched.
+  of the lead were removed. Only the pre-existing `db-01` remains, untouched.
 - **Method:** the lead ran Block A and the live reads; ten independent tester agents
   (static audit, gate map, Part A P1 reproductions, migration engine, E findings, CLI read
   sweep, node plans, Web audit, backup/restore on a real host, gap scenarios) each wrote a

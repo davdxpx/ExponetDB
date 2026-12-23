@@ -3,7 +3,7 @@
 These come from the campaign brief (§0) and from `CLAUDE.md`; where they differ,
 `CLAUDE.md` and the constitution win.
 
-- Work in the repository `/home/david/Development/ExponetDB`. Start from
+- Work in the repository `/home/dev/Development/ExponetDB`. Start from
   `origin/main` (check `git fetch origin`; the campaign tested `d0229550`).
   Create **your own worktree and branch** (`git worktree add ../ExponetDB-testcampaign-fixes -b fix/test-campaign-2026-10-27 origin/main`);
   never work in the main checkout and never reuse another session's worktree.
@@ -24,7 +24,7 @@ These come from the campaign brief (§0) and from `CLAUDE.md`; where they differ
   installation `https://db.exponet.cloud` (reads only if a finding's
   acceptance test says so), never apply anything to `reosa/platform/staging`
   or `reosa/platform/scratch`, never touch Supabase (REOSA production
-  `zmlegaporyathnfvnbrv` is out of scope), never change the REOSA repository.
+  `<production-project-ref>` is out of scope), never change the REOSA repository.
 - **Frozen things stay frozen**: `c1`, `ls1`, `fp1`, plan-hash construction,
   golden vectors (append-only), and every frozen Control Store bundle. A
   change of stored behavior is a new, additive bundle (and the next free ADR
@@ -51,5 +51,5 @@ These come from the campaign brief (§0) and from `CLAUDE.md`; where they differ
 - **Verification before the PR**: `bun run verify` (all parts), plus the
   finding-specific acceptance tests below, plus `bun run go:test` and, for the
   node agent, the host scenarios on a disposable systemd host (not on
-  `reos-db-01`). Report what you could not run.
+  `db-01`). Report what you could not run.
 - English (US spelling) for code, identifiers, documentation and commit messages.

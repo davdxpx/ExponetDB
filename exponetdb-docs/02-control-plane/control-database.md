@@ -20,7 +20,7 @@
 
 ## 2. Hosting
 
-**[DECIDED] V1:** a small PostgreSQL 17 resource managed by Coolify on `reos-01`,
+**[DECIDED] V1:** a small PostgreSQL 17 resource managed by Coolify on `app-01`,
 separate from ExponetDB's application container, reachable only on the Docker
 network of the ExponetDB resource (no public port).
 
@@ -29,10 +29,10 @@ control-plane databases) without changing the data model or the API. The move is
 dump/restore of one database plus a configuration change of ExponetDB; nothing in
 the schema refers to where the Control Store runs.
 
-Why not on `reos-db-01` next to the data plane: the Control Plane must keep
+Why not on `db-01` next to the data plane: the Control Plane must keep
 working when the data-plane host fails, because that is when it is needed most
 ([C-5](../00-product/constitution.md#c-5-the-control-plane-does-not-depend-on-what-it-manages)).
-The trade-off is that `reos-01` is then a single point for both REOSA's apps and
+The trade-off is that `app-01` is then a single point for both REOSA's apps and
 ExponetDB; that is acceptable for V1 because ExponetDB failing does not stop
 REOSA's applications (C-1: ExponetDB is not in their data path).
 

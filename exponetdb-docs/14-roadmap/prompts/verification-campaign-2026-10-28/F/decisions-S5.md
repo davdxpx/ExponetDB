@@ -5,7 +5,7 @@
 3. **S5-D3 (endpoint changes):** pre-validate identity at plan time (system identifier) and decide whether a foreign instance should suspend targets (today yes, fail closed) or only block writes.
 4. **S5-D4 (REOSA move between providers):** build `target.rehome` (re-stamp, generation + 1) or declare import-after-move the only route and fix `legacy-import.md` §5.
 5. **S5-D5 (plan actor binding):** a plan made with the CLI cannot be applied in the Web App session (`PLAN_BINDING_ACTOR` 403). Intended? Decide whether approvals-only in the Web App is the rule.
-6. **S5-D6 (Wave 11 prerequisite):** destructive production bundles need a product-managed verified backup (node agent + adopted pgBackRest repository on reos-db-01; the storage part of OD-4 is open). Confirm the prerequisite, or decide that destructive bundles go through break-glass once OD-21 is decided.
+6. **S5-D6 (Wave 11 prerequisite):** destructive production bundles need a product-managed verified backup (node agent + adopted pgBackRest repository on db-01; the storage part of OD-4 is open). Confirm the prerequisite, or decide that destructive bundles go through break-glass once OD-21 is decided.
 7. **S5-D7 (CREATE PUBLICATION):** allow plain table publications in bundles and replay (`supabase_realtime` is standard on Supabase), or keep it forbidden with an explicit `notApplicable` + `unmanaged_but_present` convention.
 8. **S5-D8 (plan size cap):** 50 inline bundles and 200 stored ids per plan, and CLI batching: keep and document, or raise.
 

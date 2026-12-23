@@ -6,4 +6,4 @@
 
 What held (D2's verdict PARTIAL): 622 statements in 27 classes, 1,821 runs on the product path (`executeDataRead` on a real `exponetdb_reader` session) on PostgreSQL 16, 17 and 18: 1,820 as expected, 1 harmless over-refusal, 0 writes, 0 side effects; the frame alone is not enough (a superuser over the simple protocol deleted rows via `COMMIT; DELETE`, `COPY ... TO PROGRAM` and `pg_terminate_backend` ran inside the frame), only the guard, the reader role and the final ROLLBACK together stop everything. 157 statements through `/mcp` and REST over the real program: 0 failures.
 
-NOT RUN by D2: real servers and `pg_hba` (reos-db-01), the HTTP `sql_cancel` route, a browser run of the SQL editor, a canary search of logs and audit for these statements (the canary block), a graceful worker stop with a hung read (seen once, log lost, not repeated).
+NOT RUN by D2: real servers and `pg_hba` (db-01), the HTTP `sql_cancel` route, a browser run of the SQL editor, a canary search of logs and audit for these statements (the canary block), a graceful worker stop with a hung read (seen once, log lost, not repeated).

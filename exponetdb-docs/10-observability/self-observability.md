@@ -18,7 +18,7 @@ becoming a second store of the data it protects.
 |---|---|---|---|
 | Logs | structured JSON lines (one event per line), fields below | container stdout → Coolify log collection; optional shipping to the Exponet log store when it exists | 30 days |
 | Traces | OpenTelemetry spans (W3C trace context) | OTLP exporter, disabled by default in V1; enabled when an Exponet tracing backend exists | backend-defined |
-| Metrics | OpenTelemetry metrics, also exposed as Prometheus text on an internal port | internal scrape (reos-01 private network) | backend-defined |
+| Metrics | OpenTelemetry metrics, also exposed as Prometheus text on an internal port | internal scrape (app-01 private network) | backend-defined |
 | Errors | error events with stable codes | Sentry-compatible endpoint, **optional**, with the same redaction as logs | 30 days |
 | Audit | not a telemetry signal | Control Store audit tables ([`../02-control-plane/audit.md`](../02-control-plane/audit.md)) | permanent |
 
@@ -64,7 +64,7 @@ allowlist per event and a pattern denylist as a second line
 | `exdb_agent_job_duration_seconds` | capability, outcome | **[PLANNED]** |
 | `exdb_control_store_query_duration_seconds` | process role, query class | Control Store pressure |
 | `exdb_lock_wait_seconds` | domain kind | exclusivity contention **[PLANNED]** |
-| `exdb_audit_chain_verified` | scope (`incremental`, `full`) | integrity checks |
+| `exdb_audit_chain_verified` | scope (`incremental`, `full`) | integrity checks: 1 only when the chain holds and matches its exported copies; 0 also when the copies cannot be read |
 | `exdb_operations`, `exdb_operation_oldest_waiting_seconds` | state (the six that have not finished) | **[OBSERVED]** (VC-037) refreshed by the worker task `metrics.refresh` every 30 s from the Control Store: operations waiting, running or needing attention, and how long the oldest one has waited |
 | `exdb_nodes`, `exdb_node_certificate_not_after_timestamp_seconds` | state (`pending_binding`, `active`, `degraded`, `offline`, `binding_failed`, `revoked`, `decommissioned`) | **[OBSERVED]** (VC-037, VC-039) nodes by state with `offline` judged by the heartbeat, and when the soonest certificate of a node that can connect ends, as a Unix time (the year 2100 when none): alert when it minus `time()` is below 86,400. `exdb_metrics_refreshed_timestamp_seconds` is when the worker last set the gauges; alert when it stops advancing, because they are then stale |
 | `exdb_operation_oldest_seconds`, `exdb_operation_leases_expired` | state (the six that have not finished) | **[OBSERVED]** (maturation STB-09, 2026-12-05) refreshed by `metrics.refresh`: per state, how long its oldest operation has been in it since its last transition (a lease renewal does not count); and how many operations hold a worker lease that ran out (a lost or stuck worker). Alert on `running`, `verifying` or `needs_reconciliation` older than the longest job window, and on any expired lease that persists |

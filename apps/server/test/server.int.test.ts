@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appendAuditEvent } from '@exponetdb/audit'
@@ -399,6 +399,142 @@ describe('unsafe starts are refused (exit 3), unsafe states are not ready', () =
       expect(await serve.stop()).toBe(0)
     } finally {
       await empty.drop()
+    }
+  })
+})
+
+describe('checkpoint copies outside the database (audit.md §4.5)', () => {
+  it('a rewritten chain stays reported, in the task, the readiness and the command', async () => {
+    const other = await migratedTestDatabase('exdb_it_server_copies')
+    const directory = join(dir, 'copies')
+    try {
+      const store = other.store('exdb_worker')
+      for (let i = 0; i < 3; i++) {
+        await store.transaction('test.audit', (tx) =>
+          appendAuditEvent(
+            tx,
+            {
+              action: 'test.recorded',
+              phase: 'completed',
+              actor: { kind: 'system', identityId: null, label: 'system:worker' },
+              reason: 'noted',
+            },
+            { clock: systemClock },
+          ),
+        )
+      }
+      const config: WorkerConfig = {
+        ...common,
+        role: 'worker',
+        controlStoreUrl: other.url('exdb_worker'),
+        installationId: other.installationId,
+        auditExport: { kind: 'file', directory },
+      }
+      const env = {
+        EXPONETDB_ROLE: 'worker',
+        EXPONETDB_CONTROL_STORE_URL: other.url('exdb_worker'),
+        EXPONETDB_INSTALLATION_ID: other.installationId,
+        EXPONETDB_KEYRING: keyring,
+        EXPONETDB_AUDIT_EXPORT_DIR: directory,
+        EXPONETDB_LOG_LEVEL: 'warn',
+      }
+      const checks = async () =>
+        Object.fromEntries(
+          (
+            await store.query(
+              'test.checks',
+              `SELECT task, last_outcome || ':' || coalesce(last_reason, '') AS result
+                 FROM control.maintenance_tasks WHERE task LIKE 'audit.verify%'
+                  AND last_finished_at IS NOT NULL AND next_run_at > clock_timestamp()`,
+            )
+          ).rows.map((r) => [r.text('task'), r.text('result')]),
+        )
+      /** Makes the named tasks due and waits for their results. */
+      const runWith = async (due: string, look: (worker: Running) => Promise<void>) => {
+        await other.asSuperuser((c) =>
+          c.query(
+            'UPDATE control.maintenance_tasks SET next_run_at = clock_timestamp() WHERE task = $1',
+            [due],
+          ),
+        )
+        const worker = await start((hooks) => runWorker(config, hooks))
+        await eventually(checks, (r) => Object.keys(r).length === 2)
+        await look(worker)
+        expect(await worker.stop()).toBe(0)
+      }
+      const unverified = async (worker: Running) => {
+        const audit = await eventually(
+          async () => {
+            const detail = await get(worker.ports.internal, '/healthz/detail')
+            const list = detail.body['checks'] as { name: string; status: string }[]
+            return list.find((c) => c.name === 'audit_chain')
+          },
+          (c) => c?.status === 'warn',
+        )
+        expect(audit).toMatchObject({ reason: 'audit_chain_unverified' })
+      }
+      await runWith('none', async () => {
+        await eventually(
+          () => readdir(join(directory, other.installationId, 'audit-checkpoints')),
+          (files) => files.length > 0,
+        )
+        expect(await checks()).toEqual({
+          'audit.verify_full': 'succeeded:',
+          'audit.verify_incremental': 'succeeded:',
+        })
+      })
+      const good = io(env)
+      expect(await runCommand(['audit', 'verify-copies'], good.io)).toBe(0)
+      expect(JSON.parse(good.out.join(''))).toMatchObject({ ok: true, copies: 1, compared: 1 })
+
+      await other.asSuperuser((c) =>
+        c.query(`BEGIN;
+          SET LOCAL session_replication_role = 'replica';
+          DO $rewrite$
+          DECLARE r record; prev text;
+          BEGIN
+            FOR r IN SELECT * FROM audit.audit_events ORDER BY seq LOOP
+              prev := coalesce(prev, r.prev_hash);
+              UPDATE audit.audit_events SET prev_hash = prev, event = replace(r.event, '"noted"', '"altered"'),
+                     hash = audit.ac1(prev, replace(r.event, '"noted"', '"altered"')) WHERE seq = r.seq
+                RETURNING hash INTO prev;
+              UPDATE audit.audit_chain_checkpoints SET hash = prev WHERE seq = r.seq;
+            END LOOP;
+          END $rewrite$;
+          COMMIT`),
+      )
+      const plain = io({
+        EXPONETDB_CONTROL_STORE_URL: other.url('exdb_serve'),
+        EXPONETDB_LOG_LEVEL: 'warn',
+      })
+      expect(await runCommand(['audit', 'verify'], plain.io)).toBe(0)
+      await runWith('audit.verify_full', async (worker) => {
+        expect(await checks()).toMatchObject({ 'audit.verify_full': 'failed:checkpoint_mismatch' })
+        expect(worker.logs.join('\n')).toContain('audit.checkpoint_copies_differ')
+        await unverified(worker)
+      })
+      // The hourly check that passes, and the new process, hide nothing.
+      await runWith('audit.verify_incremental', unverified)
+      const bad = io(env)
+      expect(await runCommand(['audit', 'verify-copies'], bad.io)).toBe(1)
+      expect(JSON.parse(bad.out.join(''))).toMatchObject({
+        ok: false,
+        reason: 'checkpoint_mismatch',
+        detail: 'hash_differs',
+      })
+
+      // Copies that cannot be read are never a passed check.
+      await rename(directory, `${directory}-away`)
+      await runWith('audit.verify_full', async () => {
+        expect(await checks()).toMatchObject({
+          'audit.verify_full': 'failed:checkpoint_copies_unreadable',
+        })
+      })
+      expect(await runCommand(['audit', 'verify-copies'], io(env).io)).toBe(2)
+      const { EXPONETDB_AUDIT_EXPORT_DIR: _d, ...unconfigured } = env
+      expect(await runCommand(['audit', 'verify-copies'], io(unconfigured).io)).toBe(2)
+    } finally {
+      await other.drop()
     }
   })
 })

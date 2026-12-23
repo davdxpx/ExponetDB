@@ -105,6 +105,22 @@ The slot the old primary will read through is created on the standby **before**
 the promotion. Created afterwards, the new primary could already have removed
 WAL the old one still needs.
 
+An order with the end of an earlier switchover must not promote a standby that
+follows somebody since: that primary writes. PostgreSQL cannot say it in every
+case. After a crash a standby answers while WAL of the later timeline still waits
+to be replayed, its control file can name the earlier timeline, and its receiver
+names the one it asks for before the primary has agreed. So the epoch file (§4)
+also keeps the latest timeline the member belongs to: Follow writes it before it
+connects to the new primary, Fence when it reports its end. Promote refuses an
+end on an earlier timeline before it touches the server. A standby gets to a new
+timeline only through Follow: Hold empties ExponetDB's own connection file (§5).
+A connection that somebody set elsewhere (`ALTER SYSTEM`, the command line)
+still works after Hold; Promote refuses such a server.
+
+The Control Plane never uses an end again once the server that reported it was
+released or somebody was promoted from it. A standby that has heard nothing of
+all that cannot know, and only this rule stops such an order.
+
 If PostgreSQL crashes inside the promotion, it can come back as a primary that
 still writes on the old timeline, beside files of the timeline that never
 began. The old primary is fenced, so there is still only one writer. A repeated
@@ -120,11 +136,11 @@ given up (§5). After it, the only way back is another switchover.
 ### 4. Every step carries an epoch
 
 Each switchover has a number, the **epoch**, that only grows. Before a member
-acts it writes the epoch and its part durably to a file outside the data
-directory (a copy of the data never carries it along), and it refuses a step
-of a lower epoch. Within one epoch a member has one part: the primary is
-fenced and then follows, the standby is promoted, or it is held and then
-follows.
+acts it writes the epoch, its part and its latest timeline (§3) durably to a
+file outside the data directory (a copy of the data never carries it along),
+and it refuses a step of a lower epoch. Within one epoch a member has one part:
+the primary is fenced and then follows, the standby is promoted, or it is held
+and then follows.
 
 So a step may be repeated without harm, and a step that arrives late, after
 the switchover went on or was given up, does nothing. A damaged epoch file
@@ -142,28 +158,40 @@ leave it looking for a timeline that never began.
 The epoch file is read strictly. Under
 [ADR-0042 §6](./0042-agent-updates-through-exponetdb.md#6-what-has-to-hold-so-that-the-return-works)
 it is a state format: a new part or field needs a new format version, read by
-one release and written only by the next.
+one release and written only by the next. That holds from the first release
+that has a capability which writes it; until then the format is still `v1`.
 
 ### 5. Giving up
 
 A switchover is given up in three steps, in this order:
 
 1. **Hold** the standby in a new epoch. It refuses the earlier promotion from
-   then on, and a server with `standby.signal` is always restarted: PostgreSQL forgets a promotion
+   then on, follows nobody until step 3 is done and Follow comes, and a server
+   with `standby.signal` is always restarted: PostgreSQL forgets a promotion
    somebody asked for, and a setting that only the running server still had.
-   The slot made for the old primary is dropped. A standby that does
-   not accept connections within 10 s after that is held too, and
-   reported as down (its slot goes when it can be reached again): with `standby.signal` still there it was
-   never promoted, because PostgreSQL removes that file first. A server in
-   recovery without that file is about to be a primary: Hold waits for the end of
-   its promotion and never calls it held. If it turns out to have been promoted, giving up is no longer
-   possible, and the switchover goes forward with Promote in a later epoch.
+   The slot made for the old primary is dropped. A standby that does not accept
+   connections within 10 s after that is held too, and reported as down (its
+   slot goes when it can be reached again): with `standby.signal` still there
+   it was never promoted, because PostgreSQL removes that file first. A server
+   in recovery without that file is about to be a primary: Hold waits for the
+   end of its promotion and never calls it held. If it turns out to have been
+   promoted, giving up is no longer possible, and the switchover goes forward
+   with Promote in a later epoch.
 2. Fence the old primary in the same epoch (it may never have been). If the old
    primary was itself held since its fence, because the direction changed before
    any promotion, there is nothing to fence: Fence refuses it, and the end that
    its last fence reported still holds.
 3. Promote the old primary in the next epoch. It continues on a new timeline,
    and the standby follows it.
+
+A held standby gets no more WAL until Follow. If it did not have the old
+primary's last WAL, a later Promote of it answers "behind" however often it is
+repeated: either it has the end already, or the old primary is released. A
+standby that was held as down can need a rebuild (§7): one that restarts while a
+transaction with more than 64 subtransactions was open waits for the end of that
+transaction before it accepts connections, and Follow cannot reach it. Hold also
+gives no answer when it cannot write the connection file (a full disk, for
+example); the old primary stays fenced until Hold was repeated.
 
 A standby with a recovery target is not held, because it could end its recovery
 after the old primary was released. Hold answers with the setting's name, and
@@ -238,7 +266,7 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
 
 "Follows" is reported only when the server streams from the new primary, on
 its timeline and through its slot, over a connection made by this very step that
-holds, and has replayed something the new primary wrote after the promotion. A
+holds and has brought an answer, and has replayed something the new primary wrote after the promotion. A
 repeated Follow makes a new connection too. Whether a server can follow is
 decided from the new primary's whole timeline history: one that missed a
 promotion still follows, one that wrote past the end of its timeline does not
@@ -300,8 +328,8 @@ unclean stop in a fence, a silent connection, WAL that is gone, a missed
 promotion, and slots that are lost or still in use.
 
 On 2026-12-22 the version described here passed a run of 240 rounds (seed
-20261222): 193 switchovers, 63 given up (some of them too late, then finished
-forward), and none of about 206,600 confirmed
+20261223): 185 switchovers, 66 given up (some of them too late, then finished
+forward), and none of about 202,900 confirmed
 rows lost. Long runs of earlier versions had failed twice, without a lost row:
 one server was wrongly refused as foreign after a crash (that case has its own
 test now), and one standby did not start any more (§7). The lab builds such a
@@ -311,7 +339,8 @@ directed tests.
 The lab was checked against broken versions of the steps. It fails when any of
 these is taken out:
 
-- the epoch rule, the promotion gate, `standby.signal`, the restart in Hold;
+- the epoch rule, the timeline in the epoch file and that a fence settles it, the
+  promotion gate, `standby.signal`, the restart in Hold;
 - the configuration check as a whole, before the fence and before its end is
   reported, and singly the parts for `primary_slot_name`, `hot_standby`, the
   command line and the included file; the clean stop; the refusal beside an
@@ -323,11 +352,11 @@ these is taken out:
 - Hold's answer for a standby that does not start, and its refusal to give one
   when the signal is gone, at first and after the stop; its check for a recovery
   target, the same check before a start, the restart of every standby,
-  "unchecked", and the rule that only a promotion that was asked for lets Hold
+  "unchecked", the end of its connection, and the rule that only a promotion that was asked for lets Hold
   start a server without the signal; the same rule in Follow and in a repeated
   fence;
 - in Follow: the proof that WAL arrives, the new connection, the timeline that is
-  really replayed, the comparison with the history, the restart of a server that
+  really replayed, the primary's answer, the comparison with the history, the restart of a server that
   was started to stay on its timeline or looks for one that never began;
 - the replacement of a lost slot, and the end of a sender that still holds one.
 

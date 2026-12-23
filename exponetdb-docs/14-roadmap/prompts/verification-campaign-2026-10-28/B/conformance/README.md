@@ -35,7 +35,7 @@ A test that FAILS is a finding (the title says what is expected); the failing on
 
 ```bash
 # 1. toolchain (CI has it): Node 24.22.1, Bun 1.4.4, UTC
-source /home/david/exdb-vc-tools/env-pinned.sh        # or your own pinned setup
+source /home/dev/exdb-vc-tools/env-pinned.sh        # or your own pinned setup
 
 # 2. a throwaway checkout of the commit under test, installed
 git -C <repo> worktree add --detach ../ExponetDB-verify-b2 d51da5d0d8832ebc569f23985c7e5176e4d450ad
@@ -57,7 +57,7 @@ B2_NODE_ALT=$HOME/.nvm/versions/node/v26.5.0/bin/node B2_BUN_ALT=$HOME/exdb-vc-t
 
 The first run adds `packages/b2-conformance` to the checkout's workspace and runs a plain `bun install`
 (the lockfile of the THROWAWAY checkout gains the new workspace entry; the packages and versions are the
-ones already in the lockfile). Nothing is written to `/home/david/Development/ExponetDB-verify`.
+ones already in the lockfile). Nothing is written to `/home/dev/Development/ExponetDB-verify`.
 
 Environment knobs: `B2_I5_SEEDS` (default 120 scripts per major), `B2_I5_MUTANTS` (default 150 per major), `B2_MEASURE_FILE` (JSON lines with time/CPU/RSS
 of the scale tests, default `/tmp/b2-run/measure.jsonl`), `B2_FIXTURE_OUT` (minimal reproducers written by I5),

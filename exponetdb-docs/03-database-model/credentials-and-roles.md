@@ -124,7 +124,7 @@ migrator switches into it with `SET LOCAL ROLE` inside the migration transaction
 before Wave 9 this paragraph said "per target" while the code resolved per
 project, ADR-0034 §5):
 
-| Declaration | Example (REOSA staging on `reos-db-01`, the reference installation, §3.3) |
+| Declaration | Example (REOSA staging on `db-01`, the reference installation, §3.3) |
 |---|---|
 | execution role(s) and their aliases | `owner → <env>_owner` (an environment binding per environment, §3.1) |
 | application login roles and what they may do | `<env>_app` (LOGIN, `BYPASSRLS`, member of `<env>_owner` with `INHERIT`); on the hosted production database still the provider's `postgres` and REOSA's restricted logins (`website_renderer_login`, `consent_writer_login`, `sales_login`) |
@@ -219,7 +219,7 @@ login role `reosa_app` the owner of the restored tables without `BYPASSRLS`;
 combined with the `FORCE ROW LEVEL SECURITY` tables read through the "service
 connection", this would have turned errors into empty results after the move.
 **[OBSERVED]** (owner's Wave 9 order §6, 2026-10-21) The role set REOSA staging
-runs with on `reos-db-01` resolves this differently: the owner and the
+runs with on `db-01` resolves this differently: the owner and the
 application login both carry `BYPASSRLS` (§3.3). ExponetDB cannot decide
 REOSA's role model, but it makes the dependency explicit and its cutover checks
 fail when the declared semantics are not reproduced
@@ -228,7 +228,7 @@ fail when the declared semantics are not reproduced
 ### 3.3 The reference installation's role set
 
 **[OBSERVED]** (owner's Wave 9 order §6, 2026-10-21; measured by the owner on
-REOSA staging, `reos-db-01`; ExponetDB has not connected to it) Each
+REOSA staging, `db-01`; ExponetDB has not connected to it) Each
 environment has its own set of roles on the cluster; production will get its
 own set on the same cluster when it moves (Wave 11):
 
@@ -272,7 +272,7 @@ migrations.
 
 Why not in migrations:
 
-- Roles are **cluster-wide**. On `reos-db-01`, staging and production share one
+- Roles are **cluster-wide**. On `db-01`, staging and production share one
   cluster. A role created by a "staging" migration exists for production
   immediately, which defeats staging-first evidence.
 - `CREATE ROLE` needs `CREATEROLE` (or superuser), which the migrator must not
@@ -290,7 +290,7 @@ stored with digests:
 
 ```yaml
 schema: exponetdb.roles/v1
-cluster: reos-db-01/postgres-main          # informative; the registry binds it
+cluster: db-01/postgres-main          # informative; the registry binds it
 roles:
   - name: reosa_owner
     login: false
@@ -316,7 +316,7 @@ roles:
 attributes, memberships with `admin/inherit/set` options, `pg_db_role_setting`),
 classifies each change (attribute escalation such as `BYPASSRLS` or `SUPERUSER`
 is `critical`), and produces a plan. The cluster's tier is the highest tier of
-its databases, so on `reos-db-01` every role change is a production change.
+its databases, so on `db-01` every role change is a production change.
 
 **Login role passwords.** The consumer computes a SCRAM-SHA-256 verifier locally
 (`exponetdb secrets scram-verifier`, or any compliant tool) and submits only the
@@ -358,7 +358,7 @@ the operation kind `postgres.roles.verifier.set`:
   submission of §5), so the CLI does not submit verifiers.
 - **Who.** `nodes.operate` (like `postgres.roles.apply`: a consumer role's
   login credential is cluster desired state, §4), tiered
-  `nodes.operate:<tier>` with the cluster's derived tier
+  `nodes.operate:<tier>` with the cluster's tier
   (`subject_max`), human only, re-authentication when the verifier is
   submitted and again when the plan is applied. On a production (or
   unknown-tier) cluster the operation waits for a human approval
@@ -557,15 +557,15 @@ roles:
 
 - only `hostssl` lines, `scram-sha-256`;
 - source restricted to the Control Plane's egress address(es) on the private
-  network (for V1: `reos-01`'s private address `10.8.2.2/32`); a planned
+  network (for V1: `app-01`'s private address `10.30.2.2/32`); a planned
   `pg_hba` change keeps ExponetDB's roles reachable from the addresses in
   `EXPONETDB_EGRESS_ADDRESSES` (**[DECIDED]** Wave 5 Phase 5 review,
   [control-plane.md §9.6](../07-node-agent/control-plane.md#96-verification-by-kind));
 - `exponetdb_node` only via `local … peer map=exponetdb`.
 
 **[OBSERVED]** (owner's Wave 9 order §6, 2026-10-21; measured by the owner)
-Containers on `reos-01` reach `reos-db-01` SNAT'ed from the host's private
-address `10.8.2.2`, so `pg_hba` cannot distinguish ExponetDB's connections
+Containers on `app-01` reach `db-01` SNAT'ed from the host's private
+address `10.30.2.2`, so `pg_hba` cannot distinguish ExponetDB's connections
 from REOSA's by source address; separation relies on roles and credentials.
 Moving ExponetDB to its own host later (`exponet-01`) makes source
 restriction meaningful.
@@ -587,7 +587,7 @@ period. The walkthrough from `server create` to an active target is
   guidance for the person who manages them).
 - The ledger and migration engine work if the migrator can `SET ROLE` into the
   project's execution roles (§3); the bootstrap SQL grants that where the
-  roles are fit. REOSA staging is self-managed on `reos-db-01` with its own
+  roles are fit. REOSA staging is self-managed on `db-01` with its own
   owner role (§3.3). **[ASSUMPTION]** On REOSA's hosted production database
   the owner is the provider's `postgres` role, which a new role can be
   granted membership in; to be verified before any migration runs there
@@ -706,11 +706,11 @@ the person who manages the cluster.
   `EXPONETDB_EGRESS_ADDRESSES` ([deployment.md](../12-operations/deployment.md)).
   The databases are `postgres` (cluster identity and credential checks
   before a database is registered connect there) and the managed
-  databases. Example for a Control Plane at `10.8.2.2`:
+  databases. Example for a Control Plane at `10.30.2.2`:
 
   ```text
   # ExponetDB: TLS and SCRAM only, from the Control Plane only
-  hostssl  postgres,app  exponetdb_observer,exponetdb_reader,exponetdb_verifier,exponetdb_operator,exponetdb_migrator  10.8.2.2/32  scram-sha-256
+  hostssl  postgres,app  exponetdb_observer,exponetdb_reader,exponetdb_verifier,exponetdb_operator,exponetdb_migrator  10.30.2.2/32  scram-sha-256
   ```
 
 - The firewall of the host allows the PostgreSQL port from those addresses

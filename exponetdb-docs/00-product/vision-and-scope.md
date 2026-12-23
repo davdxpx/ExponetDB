@@ -55,7 +55,7 @@ products are expected to register their databases as targets later.
   provider's MCP with a single broad credential. That developer experience is
   valuable and must not be lost when REOSA moves to self-managed PostgreSQL, but
   its safety rests entirely on the agent following written rules.
-- Moving to self-managed PostgreSQL 17 (`reos-db-01`) removes the hosted
+- Moving to self-managed PostgreSQL 17 (`db-01`) removes the hosted
   provider's backups, dashboards, advisors and MCP. Something has to provide
   them, under REOS's control.
 

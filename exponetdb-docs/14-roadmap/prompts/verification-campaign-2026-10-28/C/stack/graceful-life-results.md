@@ -3,7 +3,7 @@
 > **Stack results (tester S6).** Each numbered STACK STEP below carries a "Stack result" bullet with the value observed on the disposable stack `vc-1` (commit under test `d51da5d0`), in the words CONFIRMED / REFUTED / PARTIAL / NOT RUN. C1's text is unchanged. Raw logs are on the server under `/srv/work/logs-s6` (index: `README.md` of this folder); scripts are in `scripts/`. Findings drawn from these results (S6-1 to S6-8) are in the final message of tester S6.
 
 
-Block C, static part (tester C1). `T` = `/home/david/Development/ExponetDB-verify` at `d51da5d0`. **STATIC** throughout; the
+Block C, static part (tester C1). `T` = `/home/dev/Development/ExponetDB-verify` at `d51da5d0`. **STATIC** throughout; the
 numbers of the growth model are estimates from the code's writes and are marked as such. Findings **C1-n** are in `../F/findings-C1.md`.
 New evidence used: `B/conformance/RESULTS.md` and `F/findings-B2.md` (event-loop blocking parse, memory bounded per parse and not
 per request, advisory unlock), `F/findings-E1.md`, `F/findings-R2.md`.

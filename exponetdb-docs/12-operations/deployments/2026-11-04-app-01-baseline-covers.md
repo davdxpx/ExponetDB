@@ -1,4 +1,4 @@
-# Rollout on reos-01: a baseline that covers bundles (2026-11-04)
+# Rollout on app-01: a baseline that covers bundles (2026-11-04)
 
 | | |
 |---|---|
@@ -25,7 +25,7 @@ stand.
 
 The release adds **no** Control Store bundle (the ledger stays at 51 rows).
 
-The release was built on `reos-01` from a clean `git archive` export of
+The release was built on `app-01` from a clean `git archive` export of
 `e14685e` with
 `docker build --build-arg EXPONETDB_BUILD_COMMIT=e14685ec066979d26bbedc839a39fe701f3cd13b`,
 tagged with its own image ID and pushed to the loopback registry:
@@ -43,7 +43,7 @@ tagged with its own image ID and pushed to the loopback registry:
 | Time | Step | Observed result |
 |---|---|---|
 | before 21:36 | Preconditions | Coolify deployment queue empty; no operation `running`, `verifying` or `awaiting_approval` (84 succeeded, 10 failed, 6 verification failed, 2 canceled) |
-| 21:37:08 | Backup: `pg_dumpall` of `exponetdb-control` | `control-20261104T213708Z-pre-e14685ec.sql.gz` in `/home/reos/exponetdb-backups/`, 46,738,201 bytes, ends with "cluster dump complete", `gzip -t` ok (local only). No trial restore: the release changes no Control Store schema |
+| 21:37:08 | Backup: `pg_dumpall` of `exponetdb-control` | `control-20261104T213708Z-pre-e14685ec.sql.gz` in `/home/<user>/exponetdb-backups/`, 46,738,201 bytes, ends with "cluster dump complete", `gzip -t` ok (local only). No trial restore: the release changes no Control Store schema |
 | 21:38:09 | `exponetdb-migrate` started | exit 0; `state.status: current`, no bundle to run |
 | 21:38:52 | `serve`, `gateway`, `worker` deployed | queue empty again at 21:39:04 |
 
@@ -85,7 +85,7 @@ rows as applied (it would list those bundles as pending again).
 
 ## Access used
 
-**[OBSERVED]** The session built and pushed the image on `reos-01` over SSH as
+**[OBSERVED]** The session built and pushed the image on `app-01` over SSH as
 the operations user, took the dump, set the image tags, started the migration
 and the three roles through the Coolify API (token of the owner's rollout key,
 through an SSH tunnel), and read the Control Store's operation and ledger tables

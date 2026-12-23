@@ -29,7 +29,7 @@ Verdicts: **PASS** (proven on the disposable stack or the pinned suites), **FAIL
 1. **The two outage-class items are closed or accepted:** the Control Store disk (VC-001: a holder of `migrations.plan` can fill it
    and the rows cannot be deleted) and the memory exhaustion by an allowlisted read (VC-002). The owner decides whether they count as P0.
 2. **A restore proof cannot pass falsely:** VC-004 and VC-005 fixed (replay to the archive end, WAL continuity in `backup.verify`, a
-   mandatory data check in a drill), then one real drill with a measured RTO **and** an RPO on `reos-db-01`'s own layout with the
+   mandatory data check in a drill), then one real drill with a measured RTO **and** an RPO on `db-01`'s own layout with the
    node agent and an adopted pgBackRest repository (the storage part of OD-4 is open).
 3. **The installation cannot be wedged by one operation:** VC-006, VC-007, VC-008 (a human close that never re-executes, a reconcile of
    unknown outcomes, no head-of-line blocking), plus VC-003 (a clock step must not brick the audit chain).

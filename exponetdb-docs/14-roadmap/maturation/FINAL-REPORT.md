@@ -5,7 +5,7 @@
 | Initiative | Engineering, product-maturation and hardening mandate of the owner, 2026-12-05 ([README](./README.md)) |
 | Period | 2026-12-05 to 2026-12-07 (parallel sessions under one orchestrating session) |
 | Baseline | `main` at `f7e630c4` (`davdxpx/ExponetDB#78`) |
-| State described | **2026-12-08, about 00:15 UTC**: `main` at `8cf7c751`, the release commit of `exponetdb@0.10.9.0` (release 2, published 00:04:21 UTC) on top of #111 (WEB-1 round 2) and #110 (MIG round 2). **Release 1 is published and deployed on `reos-01`** (`exponetdb` 0.10.7.0, and node agent 0.8.0 on `reos-db-01`; record #108, #109). **Release 2 is deployed on `reos-01`** (`exponetdb` 0.10.9.0, 00:06 to 00:09 UTC; record `exponetdb-docs/12-operations/deployments/2026-12-08-reos-01-exponetdb-0.10.9.0.md` (#112)); `cli@0.8.0` and `sdk@1.0.0-alpha.2` are still drafts (§10.5) |
+| State described | **2026-12-08, about 00:15 UTC**: `main` at `8cf7c751`, the release commit of `exponetdb@0.10.9.0` (release 2, published 00:04:21 UTC) on top of #111 (WEB-1 round 2) and #110 (MIG round 2). **Release 1 is published and deployed on `app-01`** (`exponetdb` 0.10.7.0, and node agent 0.8.0 on `db-01`; record #108, #109). **Release 2 is deployed on `app-01`** (`exponetdb` 0.10.9.0, 00:06 to 00:09 UTC; record `exponetdb-docs/12-operations/deployments/2026-12-08-app-01-exponetdb-0.10.9.0.md` (#112)); `cli@0.8.0` and `sdk@1.0.0-alpha.2` are still drafts (§10.5) |
 | Version | final version, after the release-2 cut. The first (`a4dfc12a`) and second (`31bec4aa`) described 2026-12-06 morning and 19:00 UTC |
 | Accepts | **nothing**. No gate (G7 to G10 or any other) is passed by this initiative or this report; every gate stays the owner's |
 
@@ -67,14 +67,14 @@ disagree, §11.3 says so.
   (MAJOR.MAJORFEATURE.FEATURE.PATCH, owner decision). The browser walkthrough lab and the
   test-isolation rules made eleven flaky or racing tests deterministic (§8.3).
 
-**Merged** [OBSERVED, `gh api …/pulls`]: 33 pull requests, #79 to #111 (§2.0; #108 and #109 are the release-1 deployment record, §10.5). #103 to #107 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 21:08 UTC). #106 carried `release: now`, but the label released nothing on a `test` merge, and Actions stalled from 19:13 UTC (§9, release train). **Release 1 was cut by hand and published at 21:32 UTC:** `exponetdb@0.10.7.0`, `cli@0.7.0`, `node-agent@0.8.0`. It is deployed on `reos-01` (§10.5). MIG round 2 (#110, 23:13 UTC) and WEB-1 round 2 (#111, 23:40 UTC, `release: now`) form release 2: `exponetdb@0.10.9.0`, published 2026-12-08 00:04:21 UTC and deployed on `reos-01` from 00:06 to 00:09 UTC (record #112, §10.5).
+**Merged** [OBSERVED, `gh api …/pulls`]: 33 pull requests, #79 to #111 (§2.0; #108 and #109 are the release-1 deployment record, §10.5). #103 to #107 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 21:08 UTC). #106 carried `release: now`, but the label released nothing on a `test` merge, and Actions stalled from 19:13 UTC (§9, release train). **Release 1 was cut by hand and published at 21:32 UTC:** `exponetdb@0.10.7.0`, `cli@0.7.0`, `node-agent@0.8.0`. It is deployed on `app-01` (§10.5). MIG round 2 (#110, 23:13 UTC) and WEB-1 round 2 (#111, 23:40 UTC, `release: now`) form release 2: `exponetdb@0.10.9.0`, published 2026-12-08 00:04:21 UTC and deployed on `app-01` from 00:06 to 00:09 UTC (record #112, §10.5).
 
 **Landed in two releases** (decided by the orchestrating session on 2026-12-07,
 orchestrator):
 
 - **Release 1** is rows 1 to 4 (#103 to #106; row 4a, #107, changes no version). Its gate was
   the green `ci` push run of #107. The owner's local session cut it by hand and deployed it on
-  `reos-01` (§10.5).
+  `app-01` (§10.5).
 - **Release 2** is rows 5 and 6: MIG round 2 (#110, merged 23:13 UTC), and WEB-1 round 2 (#111, merged
   23:40 UTC), which carries `release: now` as a `feat` merge. The train cut `exponetdb@0.10.9.0`
   after the green `ci` push run of `ac6fab9d` (published 2026-12-08 00:04:21 UTC; §10.5). This
@@ -99,7 +99,7 @@ P2 findings are fixed on `main`; the rest are listed in §10.3.
    the orchestrating session decided OD-87, OD-94, OD-96, OD-97, OD-98, OD-100 and OD-101 (D-26
    to D-32, §10.2). Still open: OD-74 to OD-86, OD-90 to OD-93, OD-95, and OD-4-storage, which
    still blocks the full G9 acceptance.
-4. Release 1 is deployed on `reos-01` (§10.5). Release 2 (`exponetdb@0.10.9.0`) is deployed on `reos-01`
+4. Release 1 is deployed on `app-01` (§10.5). Release 2 (`exponetdb@0.10.9.0`) is deployed on `app-01`
    too (§10.5). `cli@0.8.0` is still a draft (§10.5). The worker's
    stop grace period (30 s, not the 130 s of VC-043) and `--liftoff-only` are open from that
    rollout. The SDK is cut only by hand.
@@ -141,8 +141,8 @@ P2 findings are fixed on `main`; the rest are listed in §10.3.
 | #104 | `6905e5de` | APR round 2 (release 1) | feat(approvals): rejection reasons, cards that tell changes apart, truthful cancel and expiry |
 | #105 | `ceae90ce` | ACC round 2 (release 1) | feat(access): own access and its end, honest lost-access pages, plans that say what a grant allows |
 | #107 | `f678764f` | row 4a: release-1 landing record (docs only, no version effect; the CI gate of release 1) | docs(maturation): release 1 landing status and the missing ci push run of f8c5bcc5 |
-| #108 | `87c18206` | release-1 deployment record (docs) | docs: rollout of exponetdb 0.10.7.0 on reos-01 |
-| #109 | `ddab23ea` | release-1 deployment record, node agent (docs) | docs: node agent 0.8.0 on reos-db-01 in the rollout record of 2026-12-07 |
+| #108 | `87c18206` | release-1 deployment record (docs) | docs: rollout of exponetdb 0.10.7.0 on app-01 |
+| #109 | `ddab23ea` | release-1 deployment record, node agent (docs) | docs: node agent 0.8.0 on db-01 in the rollout record of 2026-12-07 |
 | #110 | `11ec1afe` | MIG round 2 (release 2; row 5, head `607284af`, 22 of 22 checks green) | feat(migrations): promotion in evidence order, failure kinds, strongest lock, rollback analysis |
 | #111 | `ac6fab9d` | WEB-1 round 2 (release 2; row 6, head `52d8627d`, label `release: now`; `ci-ok` green, one superseded `PR checks` run cancelled) | feat(web): lifecycle actions, honest refusals and permission-aware navigation in the Web App |
 | this PR | — | FINAL (row 7, after the release-2 cut; no label) | this report |
@@ -532,7 +532,7 @@ No test was skipped, disabled or weakened (each report says so; no review found 
 
 ### 8.4 What was not executed
 
-Nothing ran against a real host, `reos-01`, REOSA or any real target. Not exercised in a lab:
+Nothing ran against a real host, `app-01`, REOSA or any real target. Not exercised in a lab:
 webhook delivery to a real receiver and the emergency stop. No walkthrough has run on the final
 `main`.
 
@@ -642,7 +642,7 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
       Their releases were published from 21:32:04 to 21:32:07 UTC.
     - `apps/server/version.json` reads `0.10.7.0`.
     - `sdk@1.0.0-alpha.2` stays a draft, because the SDK is cut only by hand.
-  - **Release 1 deployed** by the owner's local session. Record [`2026-12-07-reos-01-exponetdb-0.10.7.0.md`](../../12-operations/deployments/2026-12-07-reos-01-exponetdb-0.10.7.0.md), merged as #108
+  - **Release 1 deployed** by the owner's local session. Record [`2026-12-07-app-01-exponetdb-0.10.7.0.md`](../../12-operations/deployments/2026-12-07-app-01-exponetdb-0.10.7.0.md), merged as #108
     (`87c18206`); the node agent section was added by #109 (`ddab23ea`). Quoted from the record:
     - "Running on `exponetdb@0.10.7.0` (release commit `f335113d`)". Measured from 21:39 UTC
       (Control Store backup) to 21:44 UTC. The image tag is `sha256-99d314fe…`.
@@ -655,7 +655,7 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
       applied. "No write, plan or apply on REOSA production; no break-glass; no change to a
       managed target."
     - Downtime: serve was down "about 20 s, not measured by an outside probe".
-    - Node agent 0.8.0 on `reos-db-01` since 22:08 UTC: built from the tag, checksums checked,
+    - Node agent 0.8.0 on `db-01` since 22:08 UTC: built from the tag, checksums checked,
       the 0.7.1 binaries kept for a rollback. PostgreSQL was not restarted.
     - Rollback: "starting `f7e630c4` again is no rollback". The rollback is RB-10 with the dump.
   - **Not verified, or still open, in the record:**
@@ -683,7 +683,7 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
       false, orchestrator) or by hand by the owner's local session. It is not published.
     - `sdk@1.0.0-alpha.2` stays a draft (cut only by hand).
   - **Release 2 deployed** by the owner's local session. Record
-    `exponetdb-docs/12-operations/deployments/2026-12-08-reos-01-exponetdb-0.10.9.0.md` (#112) (open when this report was written; cited as a path, not
+    `exponetdb-docs/12-operations/deployments/2026-12-08-app-01-exponetdb-0.10.9.0.md` (#112) (open when this report was written; cited as a path, not
     a link). Quoted from the record:
     - "Running on `exponetdb@0.10.9.0` (release commit `8cf7c751`)". Measured "from 00:06 UTC
       (Control Store backup) to 00:09 UTC". The image tag is `sha256-0612121e…`.
@@ -697,7 +697,7 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
       applied. "No write, plan or apply on REOSA production; no break-glass; no change to a
       managed target."
     - Downtime: serve "about 15 to 20 s, not measured by an outside probe". Nothing changed on
-      `reos-db-01`; the node agent stays 0.8.0.
+      `db-01`; the node agent stays 0.8.0.
     - Rollback anchor: "No Control Store bundle changed, so `0.10.7.0` runs on this store".
   - **Not verified, or still open, in that record:** `GET /api/v1/installation` and
     `/installation/health` (they need a signed-in session); the worker's stop grace period is
@@ -848,8 +848,8 @@ has not been planned yet. It is recommended (§11.1).
 
 - **Deployment is the owner's.** Merging never deploys (D-13). The initiative's sessions touched no
   real host, and used no ExponetDB, Coolify, Supabase or REOSA connector. The owner's local
-  session deployed release 1: `exponetdb` 0.10.7.0 on `reos-01` and node agent 0.8.0 on
-  `reos-db-01`, as recorded in [`2026-12-07-reos-01-exponetdb-0.10.7.0.md`](../../12-operations/deployments/2026-12-07-reos-01-exponetdb-0.10.7.0.md) (§9, release train). It deployed release 2 (`exponetdb` 0.10.9.0) on `reos-01` on 2026-12-08, as recorded in `exponetdb-docs/12-operations/deployments/2026-12-08-reos-01-exponetdb-0.10.9.0.md` (#112).
+  session deployed release 1: `exponetdb` 0.10.7.0 on `app-01` and node agent 0.8.0 on
+  `db-01`, as recorded in [`2026-12-07-app-01-exponetdb-0.10.7.0.md`](../../12-operations/deployments/2026-12-07-app-01-exponetdb-0.10.7.0.md) (§9, release train). It deployed release 2 (`exponetdb` 0.10.9.0) on `app-01` on 2026-12-08, as recorded in `exponetdb-docs/12-operations/deployments/2026-12-08-app-01-exponetdb-0.10.9.0.md` (#112).
 - **Owner follow-ups from the release-1 rollout record:**
   - Give the worker its 130 s stop grace period. Coolify does not pass `--stop-timeout 130`, so
     `StopTimeout` stays 30 s, against VC-043 and `upgrades.md` §1.1, step 4.
@@ -860,7 +860,7 @@ has not been planned yet. It is recommended (§11.1).
   - Set `RELEASE_HOLD=false` before each cut.
   - **Release 1:** a manual cut by the owner's local session (workflow `release`, `cut`,
     `exponetdb,cli,node-agent`, dry run first). The owner's local session deploys it on
-    `reos-01`.
+    `app-01`.
   - **Release 2:** cut automatically by the green `ci` push run of the WEB-1 merge, which
     carries `release: now`: `exponetdb@0.10.9.0` only; `cli@0.8.0` waits for the daily cut or a
     cut by hand.
@@ -887,7 +887,7 @@ has not been planned yet. It is recommended (§11.1).
 | P1 | **Five branches still to land.** Each merges `main` once more, and the MCP tool versions, the bundle `dependsOn` chain (APR's bundle now depends on BG's last one) and the replay transcripts must be re-pinned at each step. A slip breaks `golden:history` or the Control Store upgrade. | Keep the order (BG-UI, APR, ACC, MIG, WEB-1). Before each merge, run `golden:history origin/main`, `registry-schema.int` and the web build with budgets. |
 | P2 | GitHub Actions stalled from 19:13 to about 21:10 UTC on 2026-12-07, during a GitHub Actions disruption. The merge of #106 has no `ci` push run of its own; its code was tested by the green run of #107 on top of it. | Watch the `main` push runs after each merge, not only the PR runs. |
 | P1 | **The release cut is automatic on the last merge.** A red `main` (§8.2 shows four red push runs in two days) blocks or delays the cut, and the release train's automatic cut has run once (`exponetdb@0.10.9.0`); its label rule is per component, so `cli@0.8.0` was left as a draft. | Set `RELEASE_HOLD=false` only after the last branch is green on `main`; check the draft notes before the final merge. |
-| P2 | Release 2 (`exponetdb` 0.10.9.0) runs on `reos-01` since 2026-12-08 (record #112); several provisional decisions are live behavior now. The worker's stop grace period stays 30 s, so a redeploy during a running step cuts it, and the step is reconciled after the restart. | Owner check of §10.1. Set the worker's stop timeout to 130 s (VC-043). |
+| P2 | Release 2 (`exponetdb` 0.10.9.0) runs on `app-01` since 2026-12-08 (record #112); several provisional decisions are live behavior now. The worker's stop grace period stays 30 s, so a redeploy during a running step cuts it, and the step is reconciled after the restart. | Owner check of §10.1. Set the worker's stop timeout to 130 s (VC-043). |
 | P2 | The incident role that reads rows also writes schemas on production. | Decide OD-96. |
 | P2 | Some fixes after the last review were checked only by the orchestrator: STAB and WEB-2 (single-round reviews), the CI isolation and the test races, the BG-UI/DBX combination. | A short independent delta review before the deploy. |
 | P2 | Two `main` failures found by this report (§8.2) were test-isolation and measurement causes, fixed in tests by #106. | Watch the `main` push runs after each merge, not only the PR runs. |
@@ -899,7 +899,7 @@ has not been planned yet. It is recommended (§11.1).
 
 The implementation-truth discovery observed that the G5 waiver of items 2 and 4 ("before a node
 agent is installed on, or enrolled for, any real host") has expired: node agent 0.7.x runs on
-`reos-db-01`. The initiative did not act on it; it is the owner's gate.
+`db-01`. The initiative did not act on it; it is the owner's gate.
 
 ### 11.3 Where the sources disagree
 

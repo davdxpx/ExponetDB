@@ -65,7 +65,7 @@ The wave is large (the owner expects 200,000+ lines including tests, docs, CSS a
 | D10 | Browser transport: an app-local typed client over a new browser-safe SDK subpath `@exponetdb/sdk/operations` (the `OPERATIONS` table and `Operations` types only; no `node:crypto`, no `jose`). The SDK's token transport stays Node-only. Verify in Phase 1; record in the gate record and fix `sdk.md:97` and `package-architecture.md` if the edge changes. | **[DEFAULT]** |
 | D11 | The design-system app is built as a static Vite site (no Next.js, no new server role). Hosting is undefined in the docs: build it, do not deploy it, ask the owner. | **[DEFAULT]** |
 | D12 | Subagent model policy (§4). | **[OWNER]** |
-| D13 | No deployment, no `reos-01` change, no gate acceptance by the session. Only the owner accepts G8. | **[DEFAULT]** |
+| D13 | No deployment, no `app-01` change, no gate acceptance by the session. Only the owner accepts G8. | **[DEFAULT]** |
 
 ---
 
@@ -222,7 +222,7 @@ Documented or required, but absent from the contract/handlers today:
 
 | Gap | Needed by | Note |
 |---|---|---|
-| SPA fallback + recursive/hashed asset serving + split cache headers + `font-src`/`worker-src` + `/assets` MIME allowlist | all | Phase 1; update `WEB_PAGES`, `loadWebAssets`, `mountWeb`, `WEB_CSP`, the two CSP pins, `roles.sh`, CLI lab check, threat-model T23. Fallback must **exclude** `/api/`, `/auth/`, `/oauth/{authorize,token,revoke,register,device_authorization}`, `/mcp`, `/.well-known`, `/healthz`, `/assets`, so unknown API paths stay 404. Decide compression (precompressed `.br/.gz` at build, or Traefik; confirm what `reos-01` does) and ETag/304; remove the per-request body copy. Keep the fixed entry names `/assets/app.js` and `/assets/app.css` (no-store) with hashed immutable chunks if that keeps `roles.sh` valid. |
+| SPA fallback + recursive/hashed asset serving + split cache headers + `font-src`/`worker-src` + `/assets` MIME allowlist | all | Phase 1; update `WEB_PAGES`, `loadWebAssets`, `mountWeb`, `WEB_CSP`, the two CSP pins, `roles.sh`, CLI lab check, threat-model T23. Fallback must **exclude** `/api/`, `/auth/`, `/oauth/{authorize,token,revoke,register,device_authorization}`, `/mcp`, `/.well-known`, `/healthz`, `/assets`, so unknown API paths stay 404. Decide compression (precompressed `.br/.gz` at build, or Traefik; confirm what `app-01` does) and ETag/304; remove the per-request body copy. Keep the fixed entry names `/assets/app.js` and `/assets/app.css` (no-store) with hashed immutable chunks if that keeps `roles.sh` valid. |
 | `@exponetdb/sdk/operations` browser-safe subpath | all | D10 |
 | `GET /installation/health` (unserved) | overview, settings | self-observability |
 | Fleet aggregate (or an accepted N+1 plan) and a cross-target findings list | overview | |

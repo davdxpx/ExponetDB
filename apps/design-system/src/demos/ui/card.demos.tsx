@@ -21,7 +21,7 @@ function Summary(): ReactNode {
     <Card className="max-w-md">
       <CardHeader>
         <CardTitle>Cluster pg-main</CardTitle>
-        <CardDescription>PostgreSQL 17.2 on node reos-01</CardDescription>
+        <CardDescription>PostgreSQL 17.2 on node app-01</CardDescription>
       </CardHeader>
       <CardContent>
         <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">

@@ -105,7 +105,7 @@ var operations = map[string]operation{
 	OpBackupList:     {"backup.list@1", false, []string{backupListPaged}},
 	OpBackupTimers:   {"backup.timers@1", false, nil},
 	OpBackupRun:      {"backup.run@1", true, nil},
-	OpBackupVerify:   {"backup.verify@1", true, nil},
+	OpBackupVerify:   {"backup.verify@1", true, []string{backupVerifySnapshot}},
 	OpBackupExpire:   {"backup.expire@1", true, nil},
 	OpRunStatus:      {"run.status@1", false, []string{runStatusCensus}},
 	OpRunCancel:      {"run.cancel@1", true, nil},

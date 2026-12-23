@@ -15,7 +15,7 @@ the gate records and the deployment records, not here.
 
 ## Current phase as recorded until 2026-12-22
 
-**Wave 0 accepted. Wave 1 accepted. Wave 2 accepted. Wave 3A accepted. Wave 3B accepted. Wave 4 accepted. Wave 5 (node agent) accepted on 2026-10-12, with items 2 and 4 waived with an expiry. Wave 6 (migration engine and CLI) accepted on 2026-10-12 (merged in `davdxpx/ExponetDB#14`, `c7e8bc7`, deployed on `reos-01` on 2026-10-12: [record](../12-operations/deployments/2026-10-12-reos-01-wave6.md)). Wave 7 (MCP) authorized on 2026-10-12; its eleven phases are merged in `davdxpx/ExponetDB#16` (`4e99244`, 2026-10-13) and, with the follow-up `davdxpx/ExponetDB#17`, deployed on `reos-01` on 2026-10-13 at the owner's request before G7 ([record](../12-operations/deployments/2026-10-13-reos-01-wave7.md); [G7 record](./gates/7.md)); the owner decided the record's open points on 2026-10-13 (lab client as built, `toolVersion` raised mechanically by digest, four residuals fixed in a follow-up); G7 awaits the owner. Wave 8 (Web App and Supabase UI source adoption) authorized on 2026-10-13 by the owner's [Wave 8 order](./orders/wave-8-order.md); G7 acceptance is not its dependency; in progress ([G8 record](./gates/8.md)), delivered in two pull requests by the owner's decision of 2026-10-13 (part 1 is `davdxpx/ExponetDB#24`, merged; part 2 is `davdxpx/ExponetDB#27`, whose Phase A server work merged in `#26`; the OD-22 declared-tier field on clusters and a tier-aware `registry.manage` are implemented there; the Wave 8 completion with the Studio parity work, additive REST reads and OD-41 to OD-48 opened, is `davdxpx/ExponetDB#29` ([parity](../11-ui/studio-parity.md)), merged as `1484bb5` and deployed on `reos-01` on 2026-10-20 at the owner's request before G8 ([record](../12-operations/deployments/2026-10-20-reos-01-wave8.md)); the owner's UI review of 2026-10-21 (a Studio-like frame, the plan page rebuilt, server providers with logos, OD-49 opened) is `davdxpx/ExponetDB#31`, merged as `825b17f` and deployed on `reos-01` on 2026-10-21 ([record](../12-operations/deployments/2026-10-21-reos-01-studio-frame.md)); G8 awaits the owner).** The owner
+**Wave 0 accepted. Wave 1 accepted. Wave 2 accepted. Wave 3A accepted. Wave 3B accepted. Wave 4 accepted. Wave 5 (node agent) accepted on 2026-10-12, with items 2 and 4 waived with an expiry. Wave 6 (migration engine and CLI) accepted on 2026-10-12 (merged in `davdxpx/ExponetDB#14`, `c7e8bc7`, deployed on `app-01` on 2026-10-12: [record](../12-operations/deployments/2026-10-12-app-01-wave6.md)). Wave 7 (MCP) authorized on 2026-10-12; its eleven phases are merged in `davdxpx/ExponetDB#16` (`4e99244`, 2026-10-13) and, with the follow-up `davdxpx/ExponetDB#17`, deployed on `app-01` on 2026-10-13 at the owner's request before G7 ([record](../12-operations/deployments/2026-10-13-app-01-wave7.md); [G7 record](./gates/7.md)); the owner decided the record's open points on 2026-10-13 (lab client as built, `toolVersion` raised mechanically by digest, four residuals fixed in a follow-up); G7 awaits the owner. Wave 8 (Web App and Supabase UI source adoption) authorized on 2026-10-13 by the owner's [Wave 8 order](./orders/wave-8-order.md); G7 acceptance is not its dependency; in progress ([G8 record](./gates/8.md)), delivered in two pull requests by the owner's decision of 2026-10-13 (part 1 is `davdxpx/ExponetDB#24`, merged; part 2 is `davdxpx/ExponetDB#27`, whose Phase A server work merged in `#26`; the OD-22 declared-tier field on clusters and a tier-aware `registry.manage` are implemented there; the Wave 8 completion with the Studio parity work, additive REST reads and OD-41 to OD-48 opened, is `davdxpx/ExponetDB#29` ([parity](../11-ui/studio-parity.md)), merged as `1484bb5` and deployed on `app-01` on 2026-10-20 at the owner's request before G8 ([record](../12-operations/deployments/2026-10-20-app-01-wave8.md)); the owner's UI review of 2026-10-21 (a Studio-like frame, the plan page rebuilt, server providers with logos, OD-49 opened) is `davdxpx/ExponetDB#31`, merged as `825b17f` and deployed on `app-01` on 2026-10-21 ([record](../12-operations/deployments/2026-10-21-app-01-studio-frame.md)); G8 awaits the owner).** The owner
 accepted the Wave 0 gate on 2026-10-05 after a hardening review
 ([gate record](./gates/0.md)) and the Wave 1 gate
 (contracts) on 2026-10-05 after the pre-G1 hardening pass
@@ -28,8 +28,8 @@ The owner accepted G2 (Control Plane skeleton,
 [`implementation-waves.md`](./implementation-waves.md#wave-2-control-plane-skeleton))
 on 2026-10-05 and confirmed ADR-0023 with it
 ([gate record](./gates/2.md)); `ac1`, `se1` and
-`pv1` are frozen like the G1 contracts. The first rollout on `reos-01` is
-running (2026-10-06; [deployment record](../12-operations/deployments/2026-10-06-reos-01.md)).
+`pv1` are frozen like the G1 contracts. The first rollout on `app-01` is
+running (2026-10-06; [deployment record](../12-operations/deployments/2026-10-06-app-01.md)).
 HTTPS, the roles and a full backup/restore are proven; external audit export,
 automated off-host backups and an owner-held offline key copy remain open.
 **G2 off-host deployment evidence is still outstanding.** On 2026-10-07
@@ -37,16 +37,16 @@ the owner explicitly chose temporary local storage and requested initial
 access. Owner enrollment is authorized in this local bootstrap mode; this
 does not close G2 off-host evidence or authorize any real managed target,
 except the one real nonprod target set the owner authorized on 2026-10-21
-(OD-7a): REOSA staging and its scratch database on `reos-db-01`, to be
+(OD-7a): REOSA staging and its scratch database on `db-01`, to be
 registered, imported and migrated by the owner after Part A of Wave 9. No
 production target is authorized for changes (OD-7b: no applies to REOSA
 production before Wave 11). The owner's [Wave 10 order](./orders/wave-10-order.md)
 (2026-11-03) allows REOSA production as a `registered` target with an
 observer credential only: no identity marker, no `exponetdb` schema, no
 write (W10-D3); Wave 10 is in progress ([G10 record](./gates/10.md)).
-REOSA production moved to `reos-db-01` on 2026-11-04; the owner then amended OD-7b and
+REOSA production moved to `db-01` on 2026-11-04; the owner then amended OD-7b and
 superseded W10-D3 for that one database: it is registered as a **managed** target, its baseline (covering 41 bundles, OD-72)
-passed on 2026-11-05 ([record](../12-operations/deployments/2026-11-05-reos-01-cce2ee05-and-node-0.7.1.md)), and every step needs the owner's yes
+passed on 2026-11-05 ([record](../12-operations/deployments/2026-11-05-app-01-cce2ee05-and-node-0.7.1.md)), and every step needs the owner's yes
 ([decisions P1 to P7](../00-product/open-decisions.md#owner-decisions-of-the-reosa-production-session-2026-11-04)).
 The worker uses a persistent local audit volume. The first-owner identity
 is pending until the owner completes enrollment. See the dated follow-up in

@@ -253,7 +253,7 @@ const BASE_CASES: readonly CspCase[] = [
     render: () => (
       <HoverCard defaultOpen>
         <HoverCardTrigger asChild>
-          <Button variant="link">reos-01</Button>
+          <Button variant="link">app-01</Button>
         </HoverCardTrigger>
         <HoverCardContent>Agent 0.9.0, heartbeat 12 s ago.</HoverCardContent>
       </HoverCard>

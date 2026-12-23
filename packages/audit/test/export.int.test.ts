@@ -99,16 +99,7 @@ describe('checkpoint export', () => {
     const run = await exportPendingCheckpoints(worker, db.installationId, sink)
     expect(run).toEqual({ exported: [first?.seq, second?.seq], failed: undefined })
     const text = await readFile(
-      join(
-        dir,
-        checkpointKey({
-          format: 'exponetdb.audit-checkpoint/v1',
-          installationId: db.installationId,
-          seq: second?.seq ?? 0,
-          hash: '',
-          createdAt: '',
-        }),
-      ),
+      join(dir, checkpointKey({ installationId: db.installationId, seq: second?.seq ?? 0 })),
       'utf8',
     )
     expect(JSON.parse(text)).toMatchObject({

@@ -1,8 +1,8 @@
-# Rollout on reos-01: the verification campaign fixes (2026-11-03)
+# Rollout on app-01: the verification campaign fixes (2026-11-03)
 
 | | |
 |---|---|
-| Status | **[OBSERVED]** Running on `4c8c0bc` (merge of `davdxpx/ExponetDB#60`, which carries the groups A to I of the [verification campaign fixes](../../14-roadmap/prompts/2026-10-28-verification-fixes.md)); deployed at the owner's request; off-host audit export and automated off-host backups remain **NOT PROVEN** (open since the [first rollout](./2026-10-06-reos-01.md)) |
+| Status | **[OBSERVED]** Running on `4c8c0bc` (merge of `davdxpx/ExponetDB#60`, which carries the groups A to I of the [verification campaign fixes](../../14-roadmap/prompts/2026-10-28-verification-fixes.md)); deployed at the owner's request; off-host audit export and automated off-host backups remain **NOT PROVEN** (open since the [first rollout](./2026-10-06-app-01.md)) |
 | Measured | 2026-11-03, 06:09 to 06:13 UTC |
 | Source release | `4c8c0bc48adb077b962c2b43b98a3145c5e06492` (`main`, merge of `davdxpx/ExponetDB#60`) |
 | Previous release | `d022950` (`d02295503bcfb7a4a4baea860bd9fceebe80b8b4`, Wave 9 Part B), image tag `sha256-c14914ff990e897116b4733869df32ded4eb31feedfa52df13627423bacb83ab` |
@@ -20,7 +20,7 @@ campaign fixes: the earlier merged pull requests, E (`#57`), F (`#58`), H
 (`#59`) and I (`#60`). The pull requests' own notes carry the verification of
 each group; this record states what was observed on the installation only.
 
-The release was built on `reos-01` from a clean `git archive` export of
+The release was built on `app-01` from a clean `git archive` export of
 `4c8c0bc` (no working-tree files, no `.git`) with
 `docker build --build-arg EXPONETDB_BUILD_COMMIT=4c8c0bc48adb077b962c2b43b98a3145c5e06492`,
 tagged with its own image ID and pushed to the loopback registry:
@@ -50,12 +50,12 @@ none of them a frozen one:
 | Time | Step | Observed result |
 |---|---|---|
 | before 06:09 | Preconditions | Coolify deployment queue empty (`GET /api/v1/deployments` returned `[]`); no operation `running` or `verifying` (one `awaiting_approval`, see Side effect) |
-| 06:09:24 | Backup before the migration: `pg_dumpall` of `exponetdb-control` | `control-store-20261103T060924Z-pre-4c8c0bc4.sql.gz` in `/home/reos/exponetdb-backups/`, 41,743,577 bytes, 183,062 lines, ends with "cluster dump complete", `gzip -t` ok (local only) |
+| 06:09:24 | Backup before the migration: `pg_dumpall` of `exponetdb-control` | `control-store-20261103T060924Z-pre-4c8c0bc4.sql.gz` in `/home/<user>/exponetdb-backups/`, 41,743,577 bytes, 183,062 lines, ends with "cluster dump complete", `gzip -t` ok (local only) |
 | before 06:11 | Restore proof | the dump restored once into a throwaway cluster (`postgres:17.11`, no network) with `psql -v ON_ERROR_STOP=1`: exit 0; the operation states and the 42 ledger rows equal the live store's; the cluster was removed |
 | 06:11:12 | `exponetdb-migrate` started | exit 0 at about 06:11:19; the log lists the eight bundles, each `passed` with no failed check, `state.status: current`; the latest ledger row is dated 06:11:15.7 |
-| about 06:11:36 | `serve` deployed (deployment `zv3evoyz7xnsjlvszsi248yv`) | `process.started`, state `ready` at 06:11:42.5 |
-| about 06:11:38 | `gateway` deployed (deployment `u7abmijzkp7tzpofrfidbewt`) | `process.started` at 06:11:53 with state `not_ready` as before; the container is `healthy` afterwards |
-| about 06:11:40 | `worker` deployed (deployment `wj0hndh8xjquiljxgvyecu9b`) | `process.started`, state `ready` at 06:11:47.6 |
+| about 06:11:36 | `serve` deployed (deployment `coolify-id-23`) | `process.started`, state `ready` at 06:11:42.5 |
+| about 06:11:38 | `gateway` deployed (deployment `coolify-id-24`) | `process.started` at 06:11:53 with state `not_ready` as before; the container is `healthy` afterwards |
+| about 06:11:40 | `worker` deployed (deployment `coolify-id-25`) | `process.started`, state `ready` at 06:11:47.6 |
 
 **Not measured:** the downtime of the Web App. Readiness was not polled during
 the rollout. From the log times alone, `serve` was started at 06:11:41.9 and
@@ -72,12 +72,12 @@ an inference, not a measurement.
 | Containers | `serve`, `gateway`, `worker` `running` and `healthy`, restart count 0 |
 | Control Store ledger | 50 bundles |
 | Nodes (MCP `nodes_list`) | one node `active`, agent `0.7.0`, last heartbeat 06:12:40, clock skew -2 ms; it reconnected after the gateway swap |
-| Restart policy, volume | `unless-stopped` on the three roles and on `exponetdb-control`; the Control Store data lives on the Docker volume `postgres-data-rsbn9zqgegt2wpebijlnrmm4`; database 326 MB; the host disk has 344 GB of 436 GB free |
+| Restart policy, volume | `unless-stopped` on the three roles and on `exponetdb-control`; the Control Store data lives on the Docker volume `postgres-data-coolify-id-04`; database 326 MB; the host disk has 344 GB of 436 GB free |
 | `EXPONETDB_CONTROL_STORE_VOLUME_BYTES` | **not set** on `serve` (optional, OD-70): installation health lists the volume as not observed |
 
 ## Side effect
 
-**[OBSERVED]** The operation `op_01M5X74EJ0CD4BYGRZ9DM1KZYA`
+**[OBSERVED]** The operation `op_01M00000000000000000000001`
 (`access.identity.erase`), waiting for an approval since 2026-10-26, went to
 `canceled` at 06:11:47 by the new worker (`reason: approval_window`, error code
 `APPROVAL_EXPIRED`, window 14,400 s). That is the approval window of the
@@ -123,7 +123,7 @@ on the three roles and the `exponetdb-migrate` image line
 
 ## Access used
 
-**[OBSERVED]** The session built and pushed the image on `reos-01` over SSH as
+**[OBSERVED]** The session built and pushed the image on `app-01` over SSH as
 the operations user, took the dump, started the migration service and deployed
 the three roles through the Coolify API (token of the owner's rollout key,
 reached through an SSH tunnel), and read the Control Store's operation and

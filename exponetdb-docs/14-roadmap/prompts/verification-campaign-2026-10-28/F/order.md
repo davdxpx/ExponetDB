@@ -69,7 +69,7 @@ Each is described in the `F/decisions-*.md` file named in brackets.
 - **The upgrade contract** (`decisions-S3`, `decisions-B1`): roll forward or restore only, or additive-compatible starts
   (an ADR); keyring custody or an audited reset.
 - **Wave 11 prerequisites** (`decisions-S5` D6): destructive production bundles need a product-managed verified backup
-  (node agent, adopted pgBackRest repository on `reos-db-01`; the storage part of OD-4 is open), or break-glass
+  (node agent, adopted pgBackRest repository on `db-01`; the storage part of OD-4 is open), or break-glass
   once OD-21 is decided.
 - **Drills and data checks** (`decisions-S2`, OD-60): a drill carries a data check before `passed`.
 - **Certificate and clock policy** (`decisions-C1`, `decisions-S6`, OD-62): warning thresholds, enforcing expiry on open
