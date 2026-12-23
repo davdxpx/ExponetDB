@@ -66,9 +66,10 @@ export async function provisionRoles(s: TestServer, p: RoleProvisioning): Promis
 }
 
 /**
- * Runs `fn` while no suite (re)sets the test roles' passwords on the server:
- * for a test that changes a role's password itself (a credential rotation)
- * and puts it back before it returns.
+ * Runs `fn` while no suite provisions or alters the test roles on the server: for a test that
+ * alters a shared role in a way other suites can live with (its settings, a membership).
+ * It does not keep other suites from logging in, so it is no cover for another password: a test
+ * that rotates one does it on the `rotationServer`.
  */
 export async function withRolesHeld<T>(s: TestServer, fn: () => Promise<T>): Promise<T> {
   return withSuperuser(s, 'postgres', async (c) => {

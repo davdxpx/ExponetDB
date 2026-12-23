@@ -49,6 +49,7 @@ import { type GrantRefusal, useGrantRefusal } from '../break-glass/plan-grant.ts
 import { BreakGlassPlanPanel } from '../break-glass/plan-panel.tsx'
 import { VerifyAgainAction } from '../changes/operation-actions.tsx'
 import { ViewSqlButton } from '../migrations/bundle-sheet.tsx'
+import { RestorePreviewView, storedPreviewOf } from '../wave9/restore-preview.tsx'
 import { ApplyAction, DecisionActions, type PageMessage } from './decision-actions.tsx'
 import { approvalQueueQuery, operationQuery, planKeys, planQuery } from './keys.ts'
 import { type DecisionState, PlanChecks } from './plan-checks.tsx'
@@ -587,6 +588,7 @@ function WhatChanges({
   // reader of the plan sees the files it runs from the bundle store, matched by its digest.
   const stored = useStoredFiles(plan, isMigration && files === undefined)
   const summary = plan.confirmation?.summary
+  const preview = storedPreviewOf(plan.kind, plan.change?.analysis)
   return (
     <section
       aria-labelledby={headingId}
@@ -603,6 +605,20 @@ function WhatChanges({
           title={t('plans.summary.title')}
           headingLevel={3}
         />
+      )}
+      {preview === undefined ? null : (
+        <PlanBlock
+          title={t('wave9.preview.title')}
+          headingLevel={3}
+          data-plan-block="restore-preview"
+          {...(preview === 'unreadable' ? {} : { description: t('wave9.preview.planned') })}
+        >
+          {preview === 'unreadable' ? (
+            <p className="m-0 text-sm text-foreground-light">{t('wave9.preview.unreadable')}</p>
+          ) : (
+            <RestorePreviewView preview={preview} />
+          )}
+        </PlanBlock>
       )}
       {!isMigration ? (
         <StoredChange plan={plan} />

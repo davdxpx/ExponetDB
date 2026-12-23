@@ -299,7 +299,9 @@ Store (serve's own readiness checks), workers, maintenance tasks and samplers
 (failing, overdue, lagging, from the task table), data-read workers, gateway
 (its heartbeat and the nodes' heartbeats), keyring (the loaded keyring against
 the store) and the audit chain (head, checkpoints, export progress, the
-outcome of the verification tasks). What the release cannot observe is listed
+outcome of the verification tasks, and a break one of them found until a full
+check has found its place whole, [`audit.md` §4.5](../02-control-plane/audit.md#45-verification)).
+What the release cannot observe is listed
 in `unobserved` with a reason and never counted as operational: the gateway
 while no node is enrolled and no gateway runs (`not_applicable`), a task
 family no worker has registered (`never_registered`). The gateway's own TLS
@@ -385,6 +387,18 @@ behind the Web App's start page.
   part and the rest of the overview; a part is never shown as zero when the
   caller may not see it. One aggregate query. Findings of a decommissioned
   target stay open and count.
+- **Operations that did not end well or do not move.** **[DECIDED]**
+  `needs_reconciliation`; `slow` (in `queued`, or in `verifying`, for more than
+  30 minutes since it entered that state; a lease or a takeover does not start
+  the time again); `failed_recently` and `verification_failed_recently` (ended so
+  in the last 48 hours, without those a recovery plan or a force release closed,
+  which carry `supersededBy` in their last event; one made more than 30 days
+  before it ends is not counted). The backup list read the system starts every
+  five minutes is left out of these four, because it would drown the rest and
+  its result shows in the backups' protection; what else the system starts (the
+  suspension after an identity mismatch) counts. A second query of the newest
+  500, under the same read rule and the same `lowerBound`.
+  `GET /operations?routine=exclude` lists operations without those reads.
 - **Operations.** `running`, `needs_attention` and `awaiting_approval`: the
   operations `GET /operations` would list for the caller (the plan kind's read
   permission at the plan's subject, memoized per kind and subject). One query

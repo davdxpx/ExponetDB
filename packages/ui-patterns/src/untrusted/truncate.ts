@@ -1,4 +1,4 @@
-import { splitLines } from './segments.ts'
+import { splitLines, splitOrdinaryLines } from './segments.ts'
 
 /**
  * Even after "Show all" a value is cut at this many code points and says so:
@@ -41,6 +41,8 @@ export function takeCodePoints(
 export interface TruncateLimits {
   readonly maxCodePoints: number
   readonly maxLines: number
+  /** Keeps a lone CR in its line instead of ending the line there (`splitOrdinaryLines`). */
+  readonly keepLoneCr?: boolean
 }
 
 export interface TruncatedLines {
@@ -50,7 +52,7 @@ export interface TruncatedLines {
 
 /**
  * The lines of a text up to the limits. Lines are split like `splitLines`
- * (CRLF, LF and a lone CR each end a line); a line break counts as one code
+ * (CRLF, LF and, unless `keepLoneCr`, a lone CR each end a line); a line break counts as one code
  * point against `maxCodePoints`. `truncated` is true when anything of the text
  * is left out.
  */
@@ -58,7 +60,8 @@ export function truncateText(text: string, limits: TruncateLimits): TruncatedLin
   const kept: string[] = []
   let used = 0
   let truncated = false
-  for (const line of splitLines(text)) {
+  const lines = limits.keepLoneCr === true ? splitOrdinaryLines(text) : splitLines(text)
+  for (const line of lines) {
     if (kept.length >= limits.maxLines) {
       truncated = true
       break

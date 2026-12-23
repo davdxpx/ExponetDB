@@ -306,6 +306,9 @@ the adoption is applied, node capabilities stay unavailable for it.
 
 ## 3. Changing where a target lives
 
+A switch of a whole server to a copy restored from its own backup keeps the
+cluster and follows [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md).
+
 **[PLANNED]** (Wave 9/11) A **placement move** is a `critical` operation with
 steps:
 
@@ -550,7 +553,7 @@ once, never back. The walkthrough is
 [`onboard-external-cluster.md` §7](../12-operations/onboard-external-cluster.md#7-adopting-the-cluster-by-the-node-agent).
 
 - **The operation.** `registry.cluster.adopt_agent` (plan
-  `POST /clusters/{id}/agent-adoption`, CLI none yet, no MCP tool), class
+  `POST /clusters/{id}/agent-adoption`, CLI `cluster adopt-agent`, no MCP tool), class
   `high`, human only, `registry.manage` at the **production** registry tier
   whatever the cluster's tier (an undeclared cluster included), a fresh
   re-authentication at apply, audited (`registry.cluster.adopt_agent` with

@@ -897,7 +897,7 @@ export const MigrationGateSchema = z
     failed: z.int().min(1).meta({ description: 'Assertions that failed.' }),
     first: untrustedText(
       200,
-      'The first failing assertion, described by object names from the migration and the catalog.',
+      'The first failing assertion (names from the migration and the catalog).',
     ),
   })
   .meta({ id: 'MigrationGate' })
@@ -930,7 +930,7 @@ export const MigrationProgressSchema = z
       .regex(/^[A-Z][A-Z0-9_]{1,63}$/)
       .nullable(),
     gate: MigrationGateSchema.optional().meta({
-      description: 'What the pre-commit gate (L0) found when it rolled the migration back.',
+      description: 'What the pre-commit gate found when it rolled back.',
     }),
     // Maturation F-09, a failed statement (failure-and-recovery.md §1.1).
     condition: z
@@ -943,7 +943,7 @@ export const MigrationProgressSchema = z
       .max(4)
       .optional(),
     failureKind: z.enum(FAILURE_KINDS).optional().meta({
-      description: 'Kind of the SQLSTATE (failure-and-recovery.md §1.1); nextSteps follows it.',
+      description: 'Kind of the SQLSTATE; nextSteps follows it.',
     }),
   })
   .meta({ id: 'MigrationProgress' })
@@ -1493,8 +1493,7 @@ export const BreakGlassGrantSchema = z
 export const BREAK_GLASS_GRANT_STATES = ['active', 'expired', 'revoked', 'used_up'] as const
 export const BreakGlassGrantStateSchema = z.enum(BREAK_GLASS_GRANT_STATES).meta({
   id: 'BreakGlassGrantState',
-  description:
-    'Derived from the stored grant and the database clock: revoked, else expired, else used_up, else active.',
+  description: 'By the database clock: revoked, else expired, else used_up, else active.',
 })
 
 /**
@@ -1509,7 +1508,7 @@ export const PlanBreakGlassSchema = z
     expiresAt: TimestampSchema,
     approvable: z.boolean().meta({
       description:
-        'Whether an approval can still be given: false once the grant was revoked or expired, and also while the grant is still active when its holder is no longer an active owner (the dispatch admission would refuse it). A used-up grant still holds: the plan counted its use when it was applied.',
+        'Whether an approval can still be given: false once the grant is revoked or expired, or its holder is no longer an active owner. A used-up grant still holds.',
     }),
   })
   .meta({ id: 'PlanBreakGlass' })

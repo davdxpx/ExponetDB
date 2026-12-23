@@ -383,7 +383,7 @@ and since 2026-12-22 `backup.run`: the finished run is observed and looked up
 in the engine's list again, no second backup starts.
 **[DECIDED]** (test campaign TC-005, MIG-01; [OD-58](../00-product/open-decisions.md#od-58-how-an-operation-in-needs_attention-is-closed))
 An operation in `needs_attention` is closed by the recovery plan that names
-it. `migration.resume` names the operation that started the bundle (its
+it. `migration.resume` names the operation that ran last for the bundle (its
 binding already holds it); `migration.verify` names the operation in
 `needs_attention` that holds the target's schema domain and concerns the
 migration, in the plan's content (`supersedes`), so the person who accepts
@@ -1381,7 +1381,12 @@ call the application use cases that REST calls.
 
 `nextAction` (what a person does) now answers `replan`, not `none`, for an
 operation canceled by a rejected or expired approval; a requester's own
-cancel stays `none`. The list of operations filters by `planId` (REST
+cancel stays `none`. Since 2026-12-23 only kinds that work on migrations
+(`migration.*`, `ledger.*`) answer `resume` or `forward_fix`; a backup, a restore
+drill, a node or a registry change that did not pass its verification answers
+`inspect`, and `failure.remediation` and `resolution` carry a text of their own
+(`packages/application/src/operation-advice.ts`): nothing there names `verify.sql`,
+a resume plan or a forward fix. The list of operations filters by `planId` (REST
 `GET /operations?planId=`, MCP `operation_list`): after a lost answer of an
 apply, the plan's operation is found without guessing (the plan read also
 names it, `operationId`). Tested in

@@ -378,8 +378,8 @@ what is wrong but who acts next:
   remediation and class replace the code's. `DATA_READ_NOT_PERMITTED` with
   `target_memory_unlimited` (OD-68 (b)) is `ask_admin`: an administrator
   declares the cluster's memory limit; without a reason it stays the
-  `data.read` rule's refusal (`ask_human`). The error-codes resource lists
-  `byReason`. **[DECIDED]** (maturation round 2, 2026-12-06) A guidance may
+  `data.read` rule's refusal (`ask_human`). The page of one code
+  (`exponetdb://guides/error-codes/<CODE>`) lists `byReason`. **[DECIDED]** (maturation round 2, 2026-12-06) A guidance may
   read its cause elsewhere (`reasonFrom`): `OPERATION_NOT_CANCELABLE` by
   `details.state` (an operation already `canceled` says "already canceled;
   nothing to do", a finished one "already finished", a started one keeps "never

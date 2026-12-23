@@ -1,4 +1,5 @@
 import { encodeUtf8 } from '@exponetdb/kernel'
+import { isAllowedFunction, isAllowedType } from './allowlist.ts'
 import { lex, statementBodies } from './lexer.ts'
 import type { SupportedMajor } from './majors.ts'
 import {
@@ -313,6 +314,22 @@ export interface StatementDetails {
   readonly createdTable?: { readonly schema: string | null; readonly name: string }
   readonly rlsEnabledOn?: { readonly schema: string | null; readonly name: string }
   readonly grantOnTables?: readonly { readonly schema: string | null; readonly name: string }[]
+  /** A new owner: it may change the object, and row security does not hold it back. */
+  readonly ownerChange?: boolean
+  /**
+   * What a compound statement does beyond its verb: a `MERGE` that deletes, a data-modifying
+   * `WITH`, an upsert that overwrites. `delete` when any part deletes.
+   */
+  readonly alsoChanges?: 'delete' | 'update'
+  /** A partition leaves its table: its rows are no longer read through it. */
+  readonly detachesPartition?: boolean
+  /**
+   * Runs, or can run, code this parser does not know: a function, or what the same file stored
+   * before (a trigger, a default). It can change or delete anything.
+   */
+  readonly callsFunctions?: boolean
+  /** A view's `security_invoker` or `security_barrier` is set or reset. */
+  readonly viewSecurity?: boolean
   readonly securityDefiner?: boolean
   readonly searchPathSet?: boolean
   readonly functionCreated?: boolean
@@ -882,6 +899,13 @@ function settingsCall(node: unknown): string | null {
   return found
 }
 
+/** Whether the options of a view (`security_invoker`, `security_barrier`) decide who reads through it. */
+function setsViewSecurity(options: unknown): boolean {
+  return list(options).some((o) =>
+    /^security_(invoker|barrier)$/.test(str(nodeType(o)?.body['defname']) ?? ''),
+  )
+}
+
 function alterTable(d: Draft, body: JsonNode): void {
   const rel = rangeVar(body['relation'])
   const objtype = str(body['objtype'])
@@ -1212,6 +1236,7 @@ function alterTable(d: Draft, body: JsonNode): void {
         break
       }
       case 'AT_DetachPartition': {
+        d.details.detachesPartition = true
         // CONCURRENTLY cannot run in a transaction block and takes only a SHARE UPDATE
         // EXCLUSIVE lock on the parent (VC-033) and on the partition; without it both are
         // locked ACCESS EXCLUSIVE (REV-MIG round 4, R4-1).
@@ -1245,10 +1270,12 @@ function alterTable(d: Draft, body: JsonNode): void {
         break
       }
       case 'AT_DetachPartitionFinalize':
+        d.details.detachesPartition = true
         d.compatibility.push('destructive')
         d.underivedParts = true
         break
       case 'AT_ChangeOwner':
+        d.details.ownerChange = true
         d.compatibility.push('potentially_breaking')
         d.underivedParts = true
         break
@@ -1275,6 +1302,13 @@ function alterTable(d: Draft, body: JsonNode): void {
       case 'AT_ReplicaIdentity':
       case 'AT_ClusterOn':
       case 'AT_DropCluster':
+        if (
+          setsViewSecurity(
+            cmd.body['def'] === undefined ? [] : obj(obj(cmd.body['def'])['List'])['items'],
+          )
+        ) {
+          d.details.viewSecurity = true
+        }
         lock = sub === 'AT_SetStatistics' ? 'SHARE UPDATE EXCLUSIVE' : 'ACCESS EXCLUSIVE'
         d.compatibility.push('additive')
         d.underivedParts = true
@@ -1453,11 +1487,185 @@ function dropStmt(d: Draft, body: JsonNode): void {
         d.underivedParts = true
     }
   }
+  // CASCADE takes everything along that depends on the object, a view for example.
   d.compatibility.push(
-    kind === 'index' || kind === 'policy' || kind === 'trigger'
+    !d.cascade && (kind === 'index' || kind === 'policy' || kind === 'trigger')
       ? 'potentially_breaking'
       : 'destructive',
   )
+}
+
+/** Built-in functions beyond the read allowlist that delete and overwrite no rows. */
+const QUIET_FUNCTIONS = new Set(
+  // sequences: they only count up
+  (
+    'nextval currval lastval ' +
+    // casts in the form of a function
+    'bool int2 int4 int8 float4 float8 numeric text varchar bpchar date time timestamp ' +
+    'timestamptz interval ' +
+    // what PostgreSQL's parser writes for IS NORMALIZED, COLLATION FOR and SYSTEM_USER
+    'is_normalized pg_collation_for system_user ' +
+    'sin cos tan cot asin acos atan atan2 sinh cosh tanh asinh acosh atanh bit_count parse_ident ' +
+    'erf erfc ' +
+    'to_tsvector to_tsquery plainto_tsquery phraseto_tsquery websearch_to_tsquery setweight strip ' +
+    'xpath xmlexists jsonb_path_exists_tz inet_client_addr xpath_exists txid_current ' +
+    'pg_current_xact_id ' +
+    'ts_rank ts_rank_cd ts_headline ts_delete ts_filter array_to_tsvector tsvector_to_array ' +
+    'json_to_tsvector jsonb_to_tsvector numnode querytree ' +
+    'hashtext hashtextextended ' +
+    'int4range int8range numrange tsrange tstzrange daterange int4multirange int8multirange ' +
+    'nummultirange tsmultirange tstzmultirange datemultirange multirange isempty lower_inc ' +
+    'upper_inc lower_inf upper_inf range_merge range_agg range_intersect_agg ' +
+    'json_agg_strict jsonb_agg_strict json_object_agg_strict jsonb_object_agg_strict ' +
+    'json_object_agg_unique jsonb_object_agg_unique json_object_agg_unique_strict ' +
+    'jsonb_object_agg_unique_strict corr covar_pop covar_samp regr_avgx regr_avgy regr_count ' +
+    'regr_intercept regr_r2 regr_slope regr_sxx regr_sxy regr_syy ' +
+    'point box circle line lseg path polygon area center diameter radius'
+  ).split(' '),
+)
+
+/** The same, from PostgreSQL 17 on: before, only a function of the database can have the name. */
+const QUIET_FROM_17 = new Set(['uuid_extract_timestamp', 'uuid_extract_version'])
+
+/** Whether a parameter can take the row of a table: no output, and no built-in scalar type. */
+function takesRow(parameter: unknown): boolean {
+  const p = nodeType(parameter)
+  const mode = str(p?.body['mode'])
+  if (mode === 'FUNC_PARAM_OUT' || mode === 'FUNC_PARAM_TABLE') return false
+  const parts = names(obj(p?.body['argType'])['names'])
+  if (parts === undefined) return true
+  const builtin = parts.length === 1 || (parts.length === 2 && parts[0] === 'pg_catalog')
+  return !(builtin && isAllowedType(parts[parts.length - 1] as string))
+}
+
+/**
+ * The functions a statement may call without doing more than its verb says. `pg_catalog` is
+ * searched first, so an unqualified name is the built-in one, unless the file itself creates a
+ * function of that name: its parameters may fit better.
+ */
+class KnownFunctions {
+  readonly #major: SupportedMajor
+  readonly #created = new Set<string>()
+  /** Of those, the ones that can take a row: `t.name` can then be a call. */
+  readonly #ofRow = new Set<string>()
+
+  constructor(major: SupportedMajor) {
+    this.#major = major
+  }
+
+  /** Takes in the function a statement creates or renames. */
+  note({ type, node }: ParsedStatement): void {
+    const renamed =
+      type === 'RenameStmt' &&
+      ['OBJECT_FUNCTION', 'OBJECT_ROUTINE', 'OBJECT_AGGREGATE'].includes(
+        str(node['renameType']) ?? '',
+      )
+    const name = renamed
+      ? str(node['newname'])
+      : type === 'CreateFunctionStmt'
+        ? (qualifiedName(node['funcname'])?.name ?? null)
+        : null
+    if (name === null) return
+    this.#created.add(name)
+    if (renamed || list(node['parameters']).some(takesRow)) this.#ofRow.add(name)
+  }
+
+  /** Whether `t.name` can be a call of a function the file creates. */
+  ofRow(name: string): boolean {
+    return this.#ofRow.has(name)
+  }
+
+  quiet(funcname: unknown): boolean {
+    const n = qualifiedName(funcname)
+    if (n === null) return false
+    if (n.schema !== null && n.schema !== 'pg_catalog') return false
+    if (n.schema === null && this.#created.has(n.name)) return false
+    if (this.#major >= 17 && QUIET_FROM_17.has(n.name)) return true
+    return QUIET_FUNCTIONS.has(n.name) || isAllowedFunction(this.#major, n.name)
+  }
+}
+
+/** Where the nodes that carry an operator name it. */
+const OPERATOR_KEYS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['A_Expr', ['name']],
+  ['SubLink', ['operName']],
+  ['SortBy', ['useOp']],
+])
+
+/** Whether an expression calls a function, or an operator of a named schema, this parser does not know. */
+function callsUnknown(known: KnownFunctions, value: unknown): boolean {
+  let found = false
+  walk(value, (type, node) => {
+    if (type === 'FuncCall' && !known.quiet(node['funcname'])) found = true
+    // PostgreSQL reads `t.f` and `(t).f` as `f(t)` where t has no such column.
+    const parts =
+      type === 'ColumnRef'
+        ? list(node['fields']).slice(1)
+        : type === 'A_Indirection'
+          ? list(node['indirection'])
+          : []
+    if (parts.some((p) => known.ofRow(str(nodeType(p)?.body['sval']) ?? ''))) found = true
+    for (const key of OPERATOR_KEYS.get(type) ?? []) {
+      const operator = qualifiedName(node[key])
+      if (operator !== null && operator.schema !== null && operator.schema !== 'pg_catalog') {
+        found = true
+      }
+    }
+    return found ? false : undefined
+  })
+  return found
+}
+
+/** A statement that runs code this parser does not know can change or delete anything. */
+function runsExpression(d: Draft, known: KnownFunctions, value: unknown): void {
+  if (!callsUnknown(known, value)) return
+  d.details.callsFunctions = true
+  d.compatibility.push('unknown')
+}
+
+/**
+ * What a statement does beyond its verb: the rows a `WITH` member, a `MERGE` action, an upsert or
+ * the action of a rule deletes or overwrites, and calls of functions this parser does not know,
+ * which can do anything. The compatibility class follows: a statement that deletes is
+ * `destructive`, one that overwrites is `data_rewrite`, one that calls such a function is
+ * `unknown`. The tables of the members are locked, unless the statement only stores the action.
+ */
+function innerWrites(d: Draft, known: KnownFunctions, body: JsonNode, runs = true): void {
+  let found: 'delete' | 'update' | null = null
+  const locked = new Set(d.locks.map((l) => l.on))
+  const visit = (type: string, node: JsonNode) => {
+    if (type === 'DeleteStmt' || node['commandType'] === 'CMD_DELETE') found = 'delete'
+    else if (
+      found === null &&
+      (type === 'UpdateStmt' ||
+        node['commandType'] === 'CMD_UPDATE' ||
+        obj(node['onConflictClause'])['action'] === 'ONCONFLICT_UPDATE')
+    ) {
+      found = 'update'
+    }
+    if (runs && /^(Insert|Update|Delete|Merge)Stmt$/.test(type)) {
+      const rel = rangeVar(node['relation'])
+      if (rel !== null && !locked.has(qualified(rel))) {
+        locked.add(qualified(rel))
+        d.locks.push({
+          mode: 'ROW EXCLUSIVE',
+          on: qualified(rel),
+          duration: 'query',
+          severity: 'low',
+        })
+      }
+    }
+  }
+  visit('', body)
+  walk(body, (type, node) => {
+    visit(type, node)
+    return undefined
+  })
+  if (found !== null) {
+    d.details.alsoChanges = found
+    d.compatibility.push(found === 'delete' ? 'destructive' : 'data_rewrite')
+  }
+  runsExpression(d, known, body)
 }
 
 function functionArgs(parameters: unknown): string[] | null {
@@ -1724,8 +1932,137 @@ function variableSet(d: Draft, body: JsonNode): void {
   d.underivedParts = true
 }
 
+/** `TRIGGER_TYPE_INSERT` of PostgreSQL's `pg_trigger.h`. */
+const TRIGGER_ON_INSERT = 4
+
+/**
+ * What runs the code a statement stores, where that code can do anything: `insert` for an insert
+ * trigger or rule, `table` for a default, a check or a partition key, `read` for a view, a rule on
+ * it and a policy, `value` for a domain, whose check runs wherever a value of it is made.
+ */
+type StoredCode = 'insert' | 'table' | 'read' | 'value'
+
+/** The code a statement stores that a later statement runs; a schema can carry its objects. */
+function storedCode(
+  { type, node }: Pick<ParsedStatement, 'type' | 'node'>,
+  known: KnownFunctions,
+): StoredCode[] {
+  switch (type) {
+    case 'CreateTrigStmt':
+      return (Number(node['events'] ?? 0) & TRIGGER_ON_INSERT) === 0 ? [] : ['insert']
+    case 'RuleStmt':
+      if (node['event'] === 'CMD_INSERT') return ['insert']
+      return node['event'] === 'CMD_SELECT' ? ['read'] : []
+    case 'CreateStmt':
+    case 'AlterTableStmt':
+      return callsUnknown(known, node) ? ['table'] : []
+    case 'ViewStmt':
+    case 'CreatePolicyStmt':
+    case 'AlterPolicyStmt':
+      return callsUnknown(known, node) ? ['read'] : []
+    case 'CreateTableAsStmt':
+      return node['objtype'] === 'OBJECT_MATVIEW' && callsUnknown(known, node) ? ['read'] : []
+    case 'CreateDomainStmt':
+      return callsUnknown(known, node) ? ['value'] : []
+    case 'CreateSchemaStmt':
+      return list(node['schemaElts']).flatMap((e) => {
+        const element = nodeType(e)
+        return element === undefined
+          ? []
+          : storedCode({ type: element.type, node: element.body }, known)
+      })
+    default:
+      return []
+  }
+}
+
+/** The subcommands of ALTER TABLE that make or check a value for the rows that are there. */
+const EVALUATES = new Set([
+  'AT_AddColumn',
+  'AT_AlterColumnType',
+  'AT_AddConstraint',
+  'AT_ValidateConstraint',
+  'AT_AttachPartition',
+])
+
+/**
+ * Whether a statement can run code the file stored before it. On which table, view or column the
+ * code lies cannot be followed from the text (a view on the table, a partition of it), so the kind
+ * of the statement decides. An update, a merge and a delete keep their class: it is at least
+ * `data_rewrite` already.
+ */
+function runsStored(
+  { type, node }: Pick<ParsedStatement, 'type' | 'node'>,
+  stored: ReadonlySet<StoredCode>,
+): boolean {
+  if (stored.size === 0) return false
+  const reads = stored.has('read') || stored.has('value')
+  switch (type) {
+    case 'IndexStmt':
+      return stored.has('value')
+    case 'CreateStmt':
+      return stored.has('value') && node['partbound'] !== undefined
+    case 'AlterTableStmt':
+      return list(node['cmds']).some((c) => {
+        const sub = str(nodeType(c)?.body['subtype']) ?? ''
+        return (
+          (stored.has('value') && EVALUATES.has(sub)) ||
+          (stored.has('table') && sub === 'AT_AttachPartition')
+        )
+      })
+    case 'CreateSchemaStmt':
+      return list(node['schemaElts']).some((e) => {
+        const element = nodeType(e)
+        return (
+          element !== undefined && runsStored({ type: element.type, node: element.body }, stored)
+        )
+      })
+    case 'CreateTableAsStmt':
+      return reads && !bool(obj(nodeType(node['into'])?.body ?? node['into'])['skipData'])
+    case 'RefreshMatViewStmt':
+      return reads && !bool(node['skipData'])
+    case 'ExplainStmt': {
+      const explained = nodeType(node['query'])
+      // Without ANALYZE nothing is written, but planning can evaluate what a view calls.
+      if (!optionOn(node['options'], 'analyze') || explained === undefined) return reads
+      return runsStored({ type: explained.type, node: explained.body }, stored)
+    }
+    case 'InsertStmt':
+      return true
+    case 'UpdateStmt':
+    case 'DeleteStmt':
+    case 'MergeStmt': {
+      let inserts = false
+      walk(node, (t) => {
+        if (t === 'InsertStmt') inserts = true
+        return inserts ? false : undefined
+      })
+      return inserts
+    }
+    default:
+      return false
+  }
+}
+
+/** Whether an option of EXPLAIN or VACUUM is given and not switched off. */
+function optionOn(options: unknown, name: string): boolean {
+  return list(options).some((o) => {
+    const option = nodeType(o)?.body
+    if (str(option?.['defname']) !== name) return false
+    const value = nodeType(option?.['arg'])
+    if (value === undefined) return true
+    if (value.type === 'Integer') return Number(value.body['ival'] ?? 0) !== 0
+    if (value.type === 'Boolean') return bool(value.body['boolval'])
+    return !/^(false|off)$/i.test(str(value.body['sval']) ?? '')
+  })
+}
+
 /** Classifies one parsed statement. */
-function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Draft {
+function classify(
+  statement: ParsedStatement,
+  known: KnownFunctions,
+  trusted: ReadonlySet<string>,
+): Draft {
   const { type, node: body } = statement
   const d = draft(
     type
@@ -1827,6 +2164,8 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         d.underivedParts = true
         return d
       }
+      // Defaults and checks run with the first row, the bounds of a partition at once.
+      runsExpression(d, known, body['partbound'])
       if (isTemporary(body['relation'], rel)) {
         temporaryTable(d, rel, 'CREATE TEMP TABLE')
         return d
@@ -1837,6 +2176,25 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
     case 'AlterTableStmt':
       d.kind = `ALTER ${str(body['objtype']) === 'OBJECT_INDEX' ? 'INDEX' : 'TABLE'}`
       alterTable(d, body)
+      // Defaults, generated columns, checks and USING are evaluated for the existing rows; SET
+      // DEFAULT alone is not.
+      runsExpression(
+        d,
+        known,
+        list(body['cmds']).filter((c) => nodeType(c)?.body['subtype'] !== 'AT_ColumnDefault'),
+      )
+      // Dropped with CASCADE, a column or a constraint takes along what depends on it.
+      if (
+        list(body['cmds']).some((c) => {
+          const cmd = nodeType(c)?.body
+          return (
+            cmd?.['behavior'] === 'DROP_CASCADE' &&
+            (cmd['subtype'] === 'AT_DropColumn' || cmd['subtype'] === 'AT_DropConstraint')
+          )
+        })
+      ) {
+        d.compatibility.push('destructive')
+      }
       return d
     case 'IndexStmt': {
       const rel = rangeVar(body['relation'])
@@ -1876,6 +2234,8 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         severity: concurrent ? 'low' : 'high',
       })
       d.compatibility.push(bool(body['unique']) ? 'potentially_breaking' : 'additive')
+      // The key and the predicate are evaluated for every row.
+      runsExpression(d, known, [body['indexParams'], body['whereClause']])
       return d
     }
     case 'DropStmt':
@@ -2033,6 +2393,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
     case 'ViewStmt': {
       const rel = rangeVar(body['view'])
       d.kind = `CREATE${bool(body['replace']) ? ' OR REPLACE' : ''} VIEW`
+      if (setsViewSecurity(body['options'])) d.details.viewSecurity = true
       if (bool(body['replace'])) d.conditionalForm = true
       if (rel !== null) {
         d.objects.push({ kind: 'view', ...rel, action: 'create' })
@@ -2047,6 +2408,8 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       const matview = body['objtype'] === 'OBJECT_MATVIEW'
       d.kind = matview ? 'CREATE MATERIALIZED VIEW' : 'CREATE TABLE AS'
       if (bool(body['if_not_exists'])) d.conditionalForm = true
+      // WITH NO DATA only stores the query.
+      if (!bool(into['skipData'])) innerWrites(d, known, body)
       if (rel !== null && !matview && isTemporary(into['rel'], rel)) {
         temporaryTable(d, rel, 'CREATE TEMP TABLE AS')
         d.underivedParts = true
@@ -2107,6 +2470,11 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         d.expectations.push({ kind: 'schema', name, present: true })
       }
       if (list(body['schemaElts']).length > 0) d.underivedParts = true
+      runsExpression(
+        d,
+        known,
+        list(body['schemaElts']).map((e) => nodeType(e)?.body['partbound']),
+      )
       d.compatibility.push('additive')
       return d
     }
@@ -2262,6 +2630,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
               ? 'data_rewrite'
               : 'data_rewrite',
       )
+      innerWrites(d, known, body)
       // Data changes are covered only by verify.sql (verification.md §3).
       d.underivedParts = true
       return d
@@ -2269,6 +2638,8 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
     case 'TruncateStmt':
       d.kind = 'TRUNCATE'
       d.details.dataChange = 'truncate'
+      // CASCADE empties every table that references these.
+      if (body['behavior'] === 'DROP_CASCADE') d.cascade = true
       for (const r of list(body['relations'])) {
         const rel = rangeVar(r)
         if (rel !== null) {
@@ -2286,7 +2657,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       return d
     case 'VacuumStmt': {
       const vacuum = bool(body['is_vacuumcmd'])
-      const full = list(body['options']).some((o) => str(nodeType(o)?.body['defname']) === 'full')
+      const full = optionOn(body['options'], 'full')
       d.kind = vacuum ? (full ? 'VACUUM FULL' : 'VACUUM') : 'ANALYZE'
       d.autocommitOnly = vacuum
       for (const r of list(body['rels'])) {
@@ -2415,6 +2786,20 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
     case 'RuleStmt':
     case 'AlterExtensionStmt':
     case 'AlterExtensionContentsStmt':
+      if (type === 'RuleStmt') {
+        // Its action runs with every later statement on the table.
+        d.kind = 'CREATE RULE'
+        innerWrites(d, known, body, false)
+        const rel = rangeVar(body['relation'])
+        if (rel !== null) {
+          d.locks.push({
+            mode: 'ACCESS EXCLUSIVE',
+            on: qualified(rel),
+            duration: 'brief',
+            severity: 'high',
+          })
+        }
+      }
       d.compatibility.push(type === 'RuleStmt' ? 'potentially_breaking' : 'unknown')
       d.underivedParts = true
       return d
@@ -2422,6 +2807,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       // A top-level SELECT can call functions with any effect.
       d.kind = 'SELECT'
       d.procedural = true
+      innerWrites(d, known, body)
       d.compatibility.push('unknown')
       d.underivedParts = true
       return d
@@ -2430,8 +2816,29 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       d.compatibility.push('additive')
       d.underivedParts = true
       return d
-    case 'VariableShowStmt':
     case 'ExplainStmt':
+      // ANALYZE runs the statement it explains, with everything it changes: its class is the class
+      // of that statement. Without it, planning can still evaluate the functions it calls.
+      if (optionOn(body['options'], 'analyze')) {
+        d.kind = 'EXPLAIN ANALYZE'
+        innerWrites(d, known, body)
+        const explained = nodeType(body['query'])
+        const inner =
+          explained === undefined
+            ? undefined
+            : classify({ ...statement, type: explained.type, node: explained.body }, known, trusted)
+        d.compatibility.push(...(inner?.compatibility ?? ['unknown' as const]))
+        // A CREATE TABLE AS runs a query as a SELECT does (procedural.ts).
+        d.procedural = (inner?.procedural ?? true) || explained?.type === 'CreateTableAsStmt'
+        d.objects.push(...(inner?.objects ?? []))
+        d.forbidden = inner?.forbidden ?? null
+      } else {
+        runsExpression(d, known, body)
+      }
+      d.compatibility.push('additive')
+      d.underivedParts = true
+      return d
+    case 'VariableShowStmt':
       d.compatibility.push('additive')
       d.underivedParts = true
       return d
@@ -2495,13 +2902,15 @@ export function analyzeMigrationSql(
     return { ok: false, failure, ...parseFailurePosition(text, failure) }
   }
   const trusted = new Set(options.trustedExtensions ?? [])
+  const known = new KnownFunctions(major)
+  const stored = new Set<StoredCode>()
   const statements: StatementFacts[] = []
   const firsts = parsed.statements.map((st) => firstToken(text, st.start, st.end))
   const positions = positionsOf(text, firsts)
   for (const [index, statement] of parsed.statements.entries()) {
     let d: Draft
     try {
-      d = classify(statement, trusted)
+      d = classify(statement, known, trusted)
     } catch (error) {
       if (error instanceof RangeError) {
         return {
@@ -2521,6 +2930,16 @@ export function analyzeMigrationSql(
       if (called !== undefined) d.forbidden = { reason: 'server_file_function', detail: called }
     }
     if (d.compatibility.length === 0) d.compatibility.push('unknown')
+    if (runsStored(statement, stored)) {
+      d.details.callsFunctions = true
+      d.compatibility.push('unknown')
+    }
+    for (const c of storedCode(statement, known)) stored.add(c)
+    known.note(statement)
+    // What deletes is known: that the statement can do more yet does not make it milder.
+    if (d.compatibility.includes('destructive')) {
+      d.compatibility = d.compatibility.filter((c) => c !== 'unknown')
+    }
     const at = positions[index] ?? { line: 1, column: 1, byteOffset: 0 }
     const coverage: Coverage =
       d.expectations.length === 0 && d.sessionOnly

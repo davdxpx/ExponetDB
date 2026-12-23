@@ -2,7 +2,7 @@ import { ObservedTime, UntrustedName } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import {
-  DRILL_STATE_KEYS,
+  drillStateKey,
   formatSeconds,
   type Protection,
   protectionStateOf,
@@ -104,15 +104,11 @@ export function ProtectionView({ protection }: { readonly protection: Protection
           )}
         </Fact>
         <Fact label={t('wave9.protection.lastVerified')} data-fact="verified">
-          {protection.lastVerifiedBackupAt === null ? (
-            <Missing>{t('wave9.protection.lastVerified.none')}</Missing>
-          ) : (
-            <ObservedTime observedAt={protection.lastVerifiedBackupAt} withDate />
-          )}
+          <LastChecked protection={protection} withDate />
         </Fact>
         <Fact label={t('wave9.protection.drill')} data-fact="drill">
           <span data-drill-state={protection.drill.state}>
-            {t(DRILL_STATE_KEYS[protection.drill.state])}
+            {t(drillStateKey(protection.drill))}
           </span>
           {protection.drill.lastPassedAt === null ? null : (
             <span className="block text-xs text-foreground-light">
@@ -128,6 +124,25 @@ export function ProtectionView({ protection }: { readonly protection: Protection
         </Fact>
       </Facts>
     </div>
+  )
+}
+
+/** When the newest backup that counts was checked; a check that passed and does not count is no "none". */
+export function LastChecked({
+  protection,
+  withDate = false,
+}: {
+  readonly protection: Protection
+  readonly withDate?: boolean
+}): ReactNode {
+  if (protection.lastVerifiedBackupAt !== null)
+    return <ObservedTime observedAt={protection.lastVerifiedBackupAt} withDate={withDate} />
+  return (
+    <Missing>
+      {protection.reasons.some((code) => code.startsWith('checked_'))
+        ? t('wave9.protection.lastVerified.noneCounts')
+        : t('wave9.protection.lastVerified.none')}
+    </Missing>
   )
 }
 

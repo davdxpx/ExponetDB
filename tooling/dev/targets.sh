@@ -3,7 +3,10 @@
 # (packages/testkit, local-development.md, test-strategy.md): PostgreSQL 16,
 # 17 and 18 with pgvector and pg_trgm, TLS only (`hostssl`, plaintext
 # rejected by pg_hba) with a server certificate from a throwaway CA generated
-# here, plus one PostgreSQL 17 without TLS for the plaintext-refusal tests.
+# here, plus one PostgreSQL 17 without TLS for the plaintext-refusal tests
+# and one PostgreSQL 17 with TLS whose ExponetDB login roles get other
+# passwords during a test (`rotation`): on a shared server that would refuse
+# the logins of every suite running at the same time.
 #
 # Development and CI only: the CA, the keys and the superuser password are
 # generated for this run, live in the output directory (git-ignored), and are
@@ -71,10 +74,11 @@ for major in 16 17 18; do
   start "${prefix}-pg${major}" "${images[$major]}" "${base_port}${major}" on
 done
 start "${prefix}-plain" "${images[17]}" "${base_port}99" off
+start "${prefix}-rotation" "${images[17]}" "${base_port}27" on
 
 # Wait for the final servers: the image's init server listens on the socket
 # only, so readiness is a TCP query (TLS where the server requires it).
-for name in "${prefix}-pg16" "${prefix}-pg17" "${prefix}-pg18" "${prefix}-plain"; do
+for name in "${prefix}-pg16" "${prefix}-pg17" "${prefix}-pg18" "${prefix}-plain" "${prefix}-rotation"; do
   for _ in $(seq 1 90); do
     docker exec -e PGPASSWORD="$password" "$name" \
       psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
@@ -96,7 +100,8 @@ cat >"$out/targets.json" <<JSON
     { "major": 17, "host": "127.0.0.1", "port": ${base_port}17, "container": "${prefix}-pg17" },
     { "major": 18, "host": "127.0.0.1", "port": ${base_port}18, "container": "${prefix}-pg18" }
   ],
-  "plaintext": { "major": 17, "host": "127.0.0.1", "port": ${base_port}99 }
+  "plaintext": { "major": 17, "host": "127.0.0.1", "port": ${base_port}99 },
+  "rotation": { "major": 17, "host": "127.0.0.1", "port": ${base_port}27, "container": "${prefix}-rotation" }
 }
 JSON
 chmod 600 "$out/targets.json"

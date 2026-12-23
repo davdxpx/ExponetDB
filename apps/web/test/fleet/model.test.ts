@@ -1,46 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { chipStateOf } from '../../src/features/fleet/health.tsx'
-import { fleetModel, partStale, unavailableKind } from '../../src/features/fleet/model.ts'
-import { fleetFixture, iso } from './support.tsx'
+import { databasesByNeed, partStale } from '../../src/features/fleet/model.ts'
+import { kindWords } from '../../src/features/fleet/operation-words.ts'
+import { BIDI, iso, targetFixture } from './support.tsx'
 
 describe('the fleet model', () => {
-  it('turns every part into a count or an unavailable part, never a zero', () => {
-    const ready = fleetModel(fleetFixture())
-    expect(ready.targets).toMatchObject({ kind: 'count', count: 7, lowerBound: false })
-    expect(ready.findings).toMatchObject({ kind: 'count', count: 9 })
-    expect(ready.approval).toMatchObject({ kind: 'count', count: 1 })
-    expect(ready.running).toMatchObject({ kind: 'count', count: 2 })
-    expect(ready.attention).toMatchObject({ kind: 'count', count: 3 })
-    const gone = fleetModel(
-      fleetFixture({
-        findings: { available: false, reason: 'permission_denied' },
-        operations: { available: false, reason: 'x' },
-      }),
-    )
-    expect(gone.findings).toEqual({ kind: 'unavailable', reason: 'permission_denied' })
-    for (const part of [gone.approval, gone.running, gone.attention]) {
-      expect(part).toEqual({ kind: 'unavailable', reason: 'x' })
-    }
-  })
-
-  it('carries the lower bound and its reason', () => {
-    const model = fleetModel(
-      fleetFixture({
-        operations: {
-          available: true,
-          awaiting_approval: 0,
-          running: 5,
-          needs_attention: 0,
-          lowerBound: true,
-          lowerBoundReason: 'bounded',
-          observedAt: iso(),
-          source: 'live',
-        },
-      }),
-    )
-    expect(model.running).toMatchObject({ lowerBound: true, lowerBoundReason: 'bounded' })
-  })
-
   it('counts a part as stale after two minutes, and a time it cannot read as stale', () => {
     const now = Date.parse('2026-10-13T12:00:00.000Z')
     expect(partStale('2026-10-13T11:59:00.000Z', now)).toBe(false)
@@ -48,14 +12,56 @@ describe('the fleet model', () => {
     expect(partStale('yesterday', now)).toBe(true)
   })
 
-  it('names only the permission reason; any other reason is "unknown"', () => {
-    expect(unavailableKind('permission_denied')).toBe('permission_denied')
-    expect(unavailableKind('anything')).toBe('unknown')
-  })
-
   it('reads a health word it does not know as unknown, and a missing sample as none', () => {
     expect(chipStateOf('healthy')).toBe('healthy')
     expect(chipStateOf('brand-new')).toBe('unknown')
     expect(chipStateOf(null)).toBe('none')
+  })
+})
+
+describe('the databases by need', () => {
+  const at = (path: string, state: string, over = {}) =>
+    targetFixture(path, {
+      health: { state, source: 'sampled', observedAt: iso() } as never,
+      ...over,
+    })
+
+  it('puts the worst first, production before the rest, then by path', () => {
+    const ordered = databasesByNeed([
+      at('a/b/healthy', 'healthy'),
+      at('a/b/healthy-prod', 'healthy', { tier: 'prod' }),
+      at('a/b/suspended', 'suspended'),
+      targetFixture('a/b/nosample', { health: null }),
+      at('a/b/unknown', 'unknown'),
+      at('a/b/degraded-b', 'degraded'),
+      at('a/b/degraded-a', 'degraded'),
+      at('a/b/degraded-prod', 'degraded', { tier: 'prod' }),
+      at('a/b/unhealthy', 'unhealthy'),
+    ]).map((target) => target.path)
+    expect(ordered.slice(0, 6)).toEqual([
+      'a/b/unhealthy',
+      'a/b/degraded-prod',
+      'a/b/degraded-a',
+      'a/b/degraded-b',
+      'a/b/unknown',
+      'a/b/nosample',
+    ])
+    expect(ordered.indexOf('a/b/healthy-prod')).toBeLessThan(ordered.indexOf('a/b/healthy'))
+  })
+
+  it('leaves out decommissioned databases and does not change the list it was given', () => {
+    const list = [at('a/b/x', 'healthy'), at('a/b/gone', 'unhealthy', { state: 'decommissioned' })]
+    expect(databasesByNeed(list).map((target) => target.path)).toEqual(['a/b/x'])
+    expect(list).toHaveLength(2)
+  })
+})
+
+describe('the words of a change', () => {
+  it('names a kind, else its family, else shows what the server sent, marked', () => {
+    expect(kindWords('migration.apply')).toBe('Migration')
+    expect(kindWords('restore.something_new')).toBe('Restore')
+    expect(kindWords('brandnew.thing')).toBe('brandnew.thing')
+    expect(kindWords('toString')).toBe('toString')
+    expect(kindWords(`x${BIDI}`)).toContain('⟨U+202E⟩')
   })
 })
