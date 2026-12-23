@@ -63,7 +63,7 @@ export function TreePanel(props: { readonly target: TargetRoute }): ReactNode {
   const { client } = useApi()
   const [term, setTerm] = useState('')
   const [selected, setSelected] = useState<SchemaObjectRef | undefined>()
-  // The tree is not a page of its own: the tab and the row browser's sort and filters stay in the page.
+  // The tree is not a page of its own: the tab and the row browser's sort stay in the page.
   const [panel, setPanel] = useState<PanelState>(DEFAULT_PANEL_STATE)
   const [kind, setKind] = useState<string | undefined>()
   const known = useRef(new Map<string, SchemaObjectRef>())
