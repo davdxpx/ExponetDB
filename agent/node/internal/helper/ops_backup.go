@@ -15,6 +15,7 @@ import (
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/procfs"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/verify"
 )
 
@@ -1283,7 +1284,7 @@ func (h *Helper) servesDirectory(dir *fsafe.Dir, path string, owner int) (bool, 
 			return false, nil
 		}
 	}
-	argv, err := os.ReadFile(proc + "/cmdline")
+	argv, err := procfs.CommandLine(proc)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 		// A host can hide other users' processes from /proc (hidepid).
 		if h.processGone(pid) {
@@ -1293,6 +1294,10 @@ func (h *Helper) servesDirectory(dir *fsafe.Dir, path string, owner int) (bool, 
 	}
 	if err != nil {
 		return false, err
+	}
+	if len(argv) == 0 {
+		// It has ended, and nobody took notice of it yet.
+		return false, nil
 	}
 	args := strings.Split(string(argv), "\x00")
 	named := serverDirectories(args)

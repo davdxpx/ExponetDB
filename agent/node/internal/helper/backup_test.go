@@ -909,6 +909,31 @@ func TestRestoreDiscardRefusesAProcessItCannotSee(t *testing.T) {
 	}
 }
 
+// Linux shows no command line for a process that has ended, and none for a moment while a program
+// starts: one that lives may be the copy's server.
+func TestRestoreDiscardTellsAnEndedProcessFromAStartingOne(t *testing.T) {
+	for state, removed := range map[string]bool{"Z": true, "S": false} {
+		b, scratch := leftCopy(t, "4711", func(b *benv, _ string) string {
+			writeFile(t, b.root+"/proc/4711/stat", "4711 (a ) name) "+state+" 1 4711\n", 0o600)
+			return ""
+		})
+		writeFile(t, b.root+"/proc/4711/cmdline", "", 0o600)
+		if err := os.Chown(b.root+"/proc/4711", b.uid, b.gid); err != nil {
+			t.Fatal(err)
+		}
+		if removed {
+			if r := b.mustCall(OpRestoreDiscard, discardJob(b)); !boolOf(r, "removed") {
+				t.Fatalf("%s: %v", state, r)
+			}
+			continue
+		}
+		b.mustRefuse(OpRestoreDiscard, discardJob(b), CodeFailed)
+		if _, err := os.Stat(scratch + "/PG_VERSION"); err != nil {
+			t.Fatalf("%s: the copy was touched: %v", state, err)
+		}
+	}
+}
+
 // Another user's process neither is the copy's server nor can it block the removal.
 func TestRestoreDiscardIgnoresAnotherUsersProcess(t *testing.T) {
 	if os.Geteuid() != 0 {

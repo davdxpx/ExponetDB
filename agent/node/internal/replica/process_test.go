@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/procfs"
 )
 
 // runAs starts a sleeping program in directory at, with a server's name
@@ -121,5 +122,12 @@ func TestServerProcess(t *testing.T) {
 		}
 		lock("ours", mine)
 		check("another user's process", mine, false, nil)
+	}
+}
+
+// One that lives and shows no command line may be the directory's server.
+func TestANamelessProcessIsUnclear(t *testing.T) {
+	if gone, err := goneOrHidden(os.Getpid(), procfs.ErrNameless); gone || !errors.Is(err, errUnclear) {
+		t.Errorf("%v %v", gone, err)
 	}
 }
