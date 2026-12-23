@@ -15,6 +15,9 @@ const TABLE = sql`SELECT n.nspname::text AS schema, c.relname::text AS name, c.r
           JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
           JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
          WHERE x.indrelid = c.oid AND x.indisprimary AND k.at <= x.indnkeyatts), '[]') AS primary_key,
+       c.relrowsecurity AND r.oid IS NOT NULL AND NOT (r.rolsuper OR r.rolbypassrls)
+         AND (c.relforcerowsecurity OR NOT pg_catalog.pg_has_role(r.oid, c.relowner, 'USAGE'))
+         AS row_security,
        r.oid IS NOT NULL AS role_known,
        r.oid IS NOT NULL AND pg_catalog.has_table_privilege(r.oid, c.oid, 'SELECT') AS can_select,
        r.oid IS NOT NULL AND pg_catalog.has_schema_privilege(r.oid, n.oid, 'USAGE') AS can_usage,
@@ -27,12 +30,20 @@ const TABLE = sql`SELECT n.nspname::text AS schema, c.relname::text AS name, c.r
  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
  ORDER BY s.at LIMIT 1`
 
+// Columns computed from others change with them, set or not.
+const COMPUTED = sql`SELECT n.nspname::text AS schema, c.relname::text AS name,
+       pg_catalog.json_agg(a.attname) AS columns
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+ WHERE a.attgenerated <> '' AND NOT a.attisdropped GROUP BY 1, 2`
+
 // An UPDATE trigger of named columns fires when one of them is set, changed or not.
 const FIRED = sql`WITH asked AS (
   SELECT r.schema, r.name, r.command, r.columns
     FROM pg_catalog.json_to_recordset($1::json) AS r(schema text, name text, command text, columns text[]))
 SELECT 'trigger' AS kind, n.nspname::text AS schema, c.relname::text AS relation, t.tgname::text AS name,
-       pg_catalog.pg_get_triggerdef(t.oid) AS text, (t.tgtype & 1) <> 0 AS per_row,
+       pg_catalog.pg_get_triggerdef(t.oid) AS text, (t.tgtype & 1) <> 0 AS per_row, (t.tgtype & 2) <> 0 AS before,
        fn.nspname::text AS function_schema, p.proname::text AS function_name
   FROM asked a
   JOIN pg_catalog.pg_namespace n ON n.nspname = a.schema
@@ -46,7 +57,7 @@ SELECT 'trigger' AS kind, n.nspname::text AS schema, c.relname::text AS relation
          SELECT FROM pg_catalog.pg_attribute x
           WHERE x.attrelid = c.oid AND x.attnum = ANY (t.tgattr::int2[]) AND x.attname = ANY (a.columns)))
 UNION ALL
-SELECT 'rule', n.nspname::text, c.relname::text, w.rulename::text, NULL, false, NULL, NULL
+SELECT 'rule', n.nspname::text, c.relname::text, w.rulename::text, NULL, false, false, NULL, NULL
   FROM asked a
   JOIN pg_catalog.pg_namespace n ON n.nspname = a.schema
   JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = a.name
@@ -89,11 +100,23 @@ function tablesAbove(at: { schema: string; name: string }, links: Links) {
  * holds what an update does there at 1 and what a delete does at 2 (`a` and `r`: nothing); one
  * without a rule counts as carrying. A partition stands for the tables above it too.
  */
-function carriedOn(start: Change, home: ReadonlySet<string>, links: Links) {
+function carriedOn(
+  from: Change,
+  home: ReadonlySet<string>,
+  links: Links,
+  computed: ReadonlyMap<string, readonly string[]>,
+) {
   const seen = new Set<string>()
   let back: string | null = null
+  // Not told apart by what each one is computed from: rather one trigger too many.
+  const whole = (c: Change): Change =>
+    c.command === 'delete'
+      ? c
+      : { ...c, columns: [...new Set([...c.columns, ...(computed.get(lockName(c)) ?? [])])] }
+  const start = whole(from)
   const all: Change[] = [start]
-  const go = (next: Change) => {
+  const go = (change: Change) => {
+    const next = whole(change)
     const id = JSON.stringify([next.schema, next.name, next.command, next.columns, next.defaults])
     if (seen.has(id)) return
     seen.add(id)
@@ -149,10 +172,17 @@ export async function pieceTable(
   const keys = context.links?.foreignKeys ?? []
   const above = tablesAbove(at, context.links)
   const home = new Set([at, ...above].map(lockName))
+  const computed = new Map(
+    (await tx.query(COMPUTED)).map((r) => [
+      lockName({ schema: r.text('schema'), name: r.text('name') }),
+      r.json('columns') as string[],
+    ]),
+  )
   const { all, back } = carriedOn(
     { ...at, command: form.verb, columns: form.sets, defaults: form.defaults },
     home,
     context.links,
+    computed,
   )
   // With an empty path every name in a definition carries its schema.
   const path = (await tx.query(PATH))[0]?.text('path') ?? ''
@@ -173,6 +203,7 @@ export async function pieceTable(
       ? null
       : { schema: r.text('function_schema'), name: r.text('function_name') },
     perRow: r.bool('per_row'),
+    before: r.bool('before'),
   }))
   return {
     ...at,
@@ -189,6 +220,7 @@ export async function pieceTable(
       i.kind === 'rule' ? [`${i.name} of ${i.schema}.${i.relation}`] : [],
     ),
     triggers: items.filter((i) => i.kind === 'trigger'),
+    rowSecurity: row.bool('row_security'),
     missingRights: row.bool('role_known') ? lacks : null,
     referencesItself: keys.some((k) => home.has(k.from) && home.has(k.to)),
     comesBack: back,

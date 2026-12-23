@@ -152,6 +152,12 @@ function refusals(
       'Run it as the owner of the table (execution.role), or grant the right in a migration before it.',
     )
   }
+  if (table.rowSecurity) {
+    refuse(
+      `Row security of ${quoted(name)} holds for the execution role: PostgreSQL would refuse every piece, because rows could be left out without a word.`,
+      'Run it as a role with BYPASSRLS, or as the owner of a table without FORCE ROW LEVEL SECURITY.',
+    )
+  }
   if (table.rules.length > 0) {
     refuse(
       `A rule rewrites the statement: ${list(table.rules.map(quoted))}.`,
@@ -169,7 +175,7 @@ function refusals(
   }
   if (!table.linksKnown) {
     refuse(
-      'The database has too many foreign keys to tell where a change is carried on to.',
+      'The database has too many tables, views or foreign keys to tell where a change is carried on to.',
       'Change the rows from the application.',
     )
   }
@@ -193,7 +199,9 @@ function refusals(
           : `The change runs ${quoted(what)}, which reads ${quoted(read)} or adds rows to it, and the change itself changes that table: the result would depend on how the table is cut.`,
       why === 'reads' && what === 'the statement'
         ? 'Compute the values into another table first, and read them from there. When another table of that name is meant, write it with its schema.'
-        : 'Write what it computes into the statement itself, or change the rows in one transaction.',
+        : why === 'reads'
+          ? 'Change the rows in one transaction, or write what it computes into the statement itself. When a function means another table of that name, give it a fixed search path (SET search_path).'
+          : 'Write what it computes into the statement itself, or change the rows in one transaction.',
     )
   }
   if (rows !== null && rows > PIECES_MAX_ROWS) {
@@ -211,7 +219,12 @@ function count(rows: number): string {
 }
 
 /** What a person has to know before approving the change. */
-function effects(form: PieceForm, rows: number | null, through: readonly string[]): PieceFinding[] {
+function effects(
+  form: PieceForm,
+  rows: number | null,
+  code: PieceCode | undefined,
+): PieceFinding[] {
+  const through = code?.reads ?? []
   const out: PieceFinding[] = []
   const tell = (message: string, remediation: string) =>
     out.push({ rule: 'pieces_effect', message, remediation, file: 'up.sql' })
@@ -239,7 +252,7 @@ function effects(form: PieceForm, rows: number | null, through: readonly string[
       'Read the condition once more. A check in verify.sql must leave out rows that can come to meet it later.',
     )
   }
-  if (form.usesTime) {
+  if (form.usesTime || code?.usesTime === true) {
     tell(
       'It uses the current time, which moves on from piece to piece: the rows do not get one common time, and a limit such as "older than today" moves along.',
       'Write a fixed time when all rows are to have the same.',
@@ -310,7 +323,7 @@ export function pieceFindings(input: {
       'This version can plan a data change in pieces, but not run it yet. The plan shows what it would do.',
     file: 'up.sql',
   })
-  out.push(...effects(form, rows, input.code?.reads ?? []))
+  out.push(...effects(form, rows, input.code))
   if (form.overwrites.length > 0) {
     out.push({
       rule: 'pieces_overwrite',

@@ -72,6 +72,28 @@ CREATE RULE redirected AS ON UPDATE TO ${OWNER}.mine DO ALSO NOTHING;
 CREATE TABLE mine (LIKE plain); ALTER TABLE mine ADD PRIMARY KEY (id);
 CREATE TABLE computed (no bigint, cents bigint, id bigint GENERATED ALWAYS AS (no) STORED PRIMARY KEY);
 CREATE SCHEMA closed; CREATE TABLE closed.t (id bigint PRIMARY KEY, cents bigint); ALTER TABLE closed.t OWNER TO ${OWNER};
+CREATE TABLE trash (id bigint PRIMARY KEY);
+CREATE TABLE slugs (id bigint PRIMARY KEY, cents bigint, slug text GENERATED ALWAYS AS (cents::text) STORED UNIQUE);
+CREATE TRIGGER slug AFTER UPDATE OF slug ON slugs FOR EACH ROW EXECUTE FUNCTION clears();
+CREATE TABLE hist (what bigint);
+CREATE FUNCTION hist_counts() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.parent := (SELECT count(*) FROM public.hist); RETURN NEW; END $$;
+CREATE FUNCTION hist_adds() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.hist SELECT count(*) FROM public.hist; RETURN NULL; END $$;
+CREATE FUNCTION hist_adds_first() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.hist VALUES (1); RETURN NEW; END $$;
+CREATE TABLE early (LIKE plain); ALTER TABLE early ADD PRIMARY KEY (id);
+CREATE TRIGGER counts BEFORE UPDATE ON early FOR EACH ROW EXECUTE FUNCTION hist_counts();
+CREATE TRIGGER adds AFTER UPDATE ON early FOR EACH ROW EXECUTE FUNCTION hist_adds();
+CREATE TABLE late (LIKE plain); ALTER TABLE late ADD PRIMARY KEY (id);
+CREATE TRIGGER adds AFTER UPDATE ON late FOR EACH ROW EXECUTE FUNCTION hist_adds();
+CREATE TABLE mixed (LIKE plain); ALTER TABLE mixed ADD PRIMARY KEY (id);
+CREATE TRIGGER first BEFORE UPDATE ON mixed FOR EACH ROW EXECUTE FUNCTION hist_adds_first();
+CREATE TRIGGER adds AFTER UPDATE ON mixed FOR EACH ROW EXECUTE FUNCTION hist_adds();
+CREATE FUNCTION fixed() RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$ BEGIN NEW.state := (SELECT count(*) FROM plain); RETURN NEW; END $$;
+ALTER TABLE arch.plain ADD PRIMARY KEY (id);
+CREATE TRIGGER fixed BEFORE UPDATE ON arch.plain FOR EACH ROW EXECUTE FUNCTION fixed(); ALTER TABLE arch.plain OWNER TO ${OWNER};
+CREATE TABLE walled (LIKE plain); ALTER TABLE walled ADD PRIMARY KEY (id), ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+CREATE TABLE fenced (LIKE plain); ALTER TABLE fenced ADD PRIMARY KEY (id), ENABLE ROW LEVEL SECURITY;
+CREATE TABLE timed (LIKE plain); ALTER TABLE timed ADD PRIMARY KEY (id), ADD at timestamptz DEFAULT now();
+CREATE EXTENSION moddatetime; CREATE TRIGGER touched BEFORE UPDATE ON timed FOR EACH ROW EXECUTE FUNCTION moddatetime(at);
 ANALYZE;
 UPDATE pg_class SET reltuples = 3e8 WHERE relname = 'huge';
 DO $$ DECLARE r record; BEGIN
@@ -169,6 +191,22 @@ describe('the plan of a data change in pieces', () => {
       'a table of the same name in another schema',
       `PREPARE exponetdb_pieces (bigint, bigint) AS UPDATE public.plain SET cents = a.cents FROM arch.plain a WHERE public.plain.id > $1 AND public.plain.id <= $2 AND public.plain.cents IS NULL AND a.id = public.plain.id`,
     ],
+    ...[
+      'id IN (SELECT id FROM trash)',
+      'EXISTS (SELECT 1 FROM trash t WHERE t.id = plain.id)',
+      'NOT EXISTS (SELECT 1 FROM trash t WHERE t.id = plain.id)',
+    ].map((only): [string, string] => [
+      `a DELETE with ${only}`,
+      `PREPARE exponetdb_pieces (bigint, bigint) AS DELETE FROM plain WHERE id > $1 AND id <= $2 AND ${only}`,
+    ]),
+    [
+      'a DELETE joined by the key',
+      'PREPARE exponetdb_pieces (bigint, bigint) AS DELETE FROM plain USING trash t WHERE plain.id > $1 AND plain.id <= $2 AND t.id = plain.id',
+    ],
+    ['a trigger at the end that reads what it adds', update('late')],
+    ['a trigger whose fixed search path means another table', update('arch.plain')],
+    ['row security that leaves the owner alone', update('fenced')],
+    ['the trigger moddatetime', update('timed')],
   ])('accepts %s', async (_, up) => {
     const lint = lintOf(await plan(up))
     expect(lint.filter((l) => l.blocking).map((l) => [l.rule, l.message])).toEqual([
@@ -261,6 +299,22 @@ describe('the plan of a data change in pieces', () => {
       /"check sub_check of public.sub", and nothing proves/,
     ],
     ['a key computed from other columns', update('computed'), /is computed from other columns/],
+    [
+      'a trigger on a column computed from the one that is set',
+      update('slugs'),
+      /"trigger slug of public.slugs", and nothing proves/,
+    ],
+    [
+      'a trigger before the change that reads what one after it adds',
+      update('early'),
+      /"trigger counts of public.early", which reads "public.hist"/,
+    ],
+    [
+      'a trigger at the end that reads what one before the change adds',
+      update('mixed'),
+      /"trigger adds of public.mixed", which reads "public.hist"/,
+    ],
+    ['row security that holds for the owner', update('walled'), /Row security of "public.walled"/],
     ['a schema the role may not use', update('closed.t'), /lacks USAGE on the whole/],
     ['too many rows', update('huge'), /about 300 million rows; one run covers at most 200 million/],
   ])('refuses %s', async (_, up, why) => {
@@ -271,6 +325,11 @@ describe('the plan of a data change in pieces', () => {
     // The head and its lines point at each other: that is told beside the read.
     expect(refused).toHaveLength(up.includes('EXISTS') ? 2 : 1)
     expect(refused[0]?.blocking).toBe(true)
+  })
+
+  it('tells of the current time in a default', async () => {
+    const lint = lintOf(await plan(update('timed', 'bigint', 'cents = 1, at = DEFAULT')))
+    expect(lint.some((l) => /It uses the current time/.test(l.message))).toBe(true)
   })
 
   it('looks at the table PostgreSQL would find for the role', async () => {
