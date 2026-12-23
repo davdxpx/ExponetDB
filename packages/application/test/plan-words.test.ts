@@ -611,6 +611,8 @@ describe('a plan that says it differently than a glance would', () => {
     expect(summary.wayBack?.possible).toBe('partly')
     expect(summary.wayBack?.sentence).toContain('only a person on the server')
     expect(says(summary).join()).toContain('PostgreSQL is not restarted')
+    // One worker carries out one operation at a time, and it follows the update to its end.
+    expect(says(summary).join()).toContain('also those of other servers')
   })
 
   it('a missing record of applied migrations is a danger: they can run again', async () => {
