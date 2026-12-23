@@ -9,7 +9,7 @@ import { BIDI, HOSTILE, mountApp, NODE, PLAN, SERVER, server, World } from './su
 
 afterEach(cleanup)
 
-const FAILED = 'Could not read Server list'
+const FAILED = 'Could not read server list'
 const EMPTY = 'No servers yet'
 
 /** Opens the "Register server" sheet from the page header and returns its form. */
@@ -44,7 +44,7 @@ describe('the servers page', () => {
     const world = new World()
     world.hang.add('GET /api/v1/servers')
     mountApp('/infrastructure/servers', world)
-    expect(await screen.findByText('Loading Server list')).toBeInTheDocument()
+    expect(await screen.findByText('Loading server list')).toBeInTheDocument()
     expect(screen.queryByText(FAILED)).toBeNull()
     expect(screen.queryByText(EMPTY)).toBeNull()
   })
@@ -58,7 +58,7 @@ describe('the servers page', () => {
     })
     mountApp('/infrastructure/servers', world)
     expect(await screen.findByText(FAILED, {}, { timeout: 15_000 })).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no Server list.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.queryByText(EMPTY)).toBeNull()
   })
 
@@ -80,7 +80,7 @@ describe('the servers page', () => {
         { updatedAt: Date.now() - 5 * 60_000 },
       ),
     )
-    expect(await screen.findByText('Showing an earlier read of Server list')).toBeInTheDocument()
+    expect(await screen.findByText('Showing an earlier read of server list')).toBeInTheDocument()
     expect(document.querySelector('[data-state="stale"]')?.textContent).toMatch(
       /Source: cached\. Observed [45] min ago/,
     )

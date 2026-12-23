@@ -6,6 +6,7 @@ import type { Readable, ReadSource } from '../readable.ts'
 import { FailedReadState } from './failed-read-state.tsx'
 import type { NowInput } from './format.ts'
 import type { HeadingLevel } from './heading.tsx'
+import { inSentence } from './in-sentence.ts'
 import { LoadingState } from './loading-state.tsx'
 import { PartialBanner } from './partial-banner.tsx'
 import { StaleBanner } from './stale-banner.tsx'
@@ -56,7 +57,7 @@ export interface ReadableViewProps<T> {
  * Renders a `Readable<T>` truthfully (C-28, information-architecture.md §6):
  *
  * - loading: a skeleton;
- * - failed: "Could not read X: reason. This does not mean there is no X.", the
+ * - failed: "Could not read X: reason. This does not mean that nothing is there.", the
  *   stable code and a retry; never anything else;
  * - stale: the value under a banner with its source, age and a refresh;
  * - partial: the value under a banner saying what is missing and why; never the
@@ -88,8 +89,8 @@ export function ReadableView<T>({
             title="Nothing to show"
             description={
               meta.state === 'stale'
-                ? `The last successful read found no ${what}.`
-                : `The read succeeded and found no ${what}.`
+                ? `The last successful read found no ${inSentence(what)}.`
+                : `The read succeeded and found no ${inSentence(what)}.`
             }
             headingLevel={headingLevel}
           />

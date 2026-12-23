@@ -12,7 +12,7 @@ describe('truthful states', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Could not read target list')
     expect(screen.getByText('ExponetDB could not reach its own database.')).toBeInTheDocument()
     expect(screen.getByText('CONTROL_PLANE_DEGRADED')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no target list.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     expect(container).not.toHaveTextContent('Nothing to show')
     expect(container.querySelector('[data-state="empty"], [data-slot="empty-state"]')).toBeNull()

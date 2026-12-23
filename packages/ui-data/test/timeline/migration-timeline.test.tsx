@@ -472,9 +472,7 @@ describe('MigrationTimeline: truthful states', () => {
     })
 
     expect(screen.getByText(/Could not read migration timeline/)).toBeInTheDocument()
-    expect(
-      screen.getByText(/This does not mean there is no migration timeline/),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
     expect(screen.getByText('UNAVAILABLE')).toBeInTheDocument()
     expect(screen.queryByRole('table')).toBeNull()
     expect(screen.queryByText('No migration bundles')).toBeNull()

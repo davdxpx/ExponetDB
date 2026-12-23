@@ -180,7 +180,7 @@ describe('a target read that does not succeed', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('The control store did not answer.')).toBeInTheDocument()
     expect(screen.getByText('INTERNAL_ERROR')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no target.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Page not found' })).not.toBeInTheDocument()
     expect(screen.queryByText(/not available yet/)).not.toBeInTheDocument()
     // The page chrome stays, so the person can still move around.

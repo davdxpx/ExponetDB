@@ -92,7 +92,7 @@ describe('the operation page', () => {
     })
     mountChanges(`/changes/operations/${OP}`, world)
     expect(await screen.findByText('The operation store is unavailable.')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no Operation.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(document.querySelector('[data-plan-frame]')).toBeNull()
   })
 

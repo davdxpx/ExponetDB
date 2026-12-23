@@ -1,5 +1,5 @@
 import { Button, Label } from '@exponetdb/ui'
-import type { Readable } from '@exponetdb/ui-patterns'
+import { inSentence, type Readable } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
@@ -82,17 +82,17 @@ export function ChoiceNote({
     case 'loading':
       return (
         <p id={id} role="status" className="text-xs text-foreground-lighter">
-          {t('choice.loading', { what })}
+          {t('choice.loading', { what: inSentence(what) })}
         </p>
       )
     case 'failed':
       return (
         <p id={id} role="alert" className="text-xs text-foreground-light">
           {classifyFailure(error).kind === 'not_permitted' ? (
-            t('choice.notPermitted', { what, permission })
+            t('choice.notPermitted', { what: inSentence(what), permission })
           ) : (
             <>
-              {t('choice.failed', { what, reason: describeError(error) })}{' '}
+              {t('choice.failed', { what: inSentence(what), reason: describeError(error) })}{' '}
               {retry(t('choice.retry'))}
             </>
           )}
@@ -101,7 +101,7 @@ export function ChoiceNote({
     case 'stale':
       return (
         <p id={id} role="status" className="text-xs text-foreground-light">
-          {t('choice.stale', { what })} {retry(t('choice.refresh'))}
+          {t('choice.stale', { what: inSentence(what) })} {retry(t('choice.refresh'))}
         </p>
       )
     case 'partial':
@@ -113,7 +113,7 @@ export function ChoiceNote({
     case 'ready':
       return empty ? (
         <p id={id} role="status" className="text-xs text-foreground-light">
-          {t('choice.empty', { what })}
+          {t('choice.empty', { what: inSentence(what) })}
         </p>
       ) : null
   }
@@ -177,7 +177,10 @@ export function ChoiceSelect<T extends Paged>({
         options={[
           {
             value: '',
-            label: readable.state === 'loading' ? t('choice.loading', { what }) : placeholder,
+            label:
+              readable.state === 'loading'
+                ? t('choice.loading', { what: inSentence(what) })
+                : placeholder,
           },
           ...options,
         ]}

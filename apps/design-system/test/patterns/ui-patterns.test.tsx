@@ -10,7 +10,7 @@ describe('states', () => {
   it('shows a failed read as a failure, never as an empty list', () => {
     const { container } = renderDemo('ui-patterns/readable-view/failed')
     expect(screen.getByText('Could not read targets')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no targets.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.getByText('TARGET_UNREACHABLE')).toBeInTheDocument()
     expect(screen.queryByText('Nothing to show')).toBeNull()
     expect(container.querySelector('[data-state="failed"]')).not.toBeNull()

@@ -362,9 +362,7 @@ describe('the overview: each block reads and fails on its own', () => {
     expect(
       await within(health).findByText(/The sampler store did not answer\./),
     ).toBeInTheDocument()
-    expect(
-      within(health).getByText(/This does not mean there is no target health/),
-    ).toBeInTheDocument()
+    expect(within(health).getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
     expect(health.querySelector('[data-group]')).toBeNull()
     const findings = await block('findings')
     expect(

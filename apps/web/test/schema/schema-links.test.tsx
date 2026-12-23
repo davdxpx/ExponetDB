@@ -248,9 +248,7 @@ describe('a link carries the object, the filter and the schema', () => {
     const w = world()
     w.objects.clear()
     mountBrowse(link(['public', 'orders']), w)
-    expect(
-      await screen.findByText(/This does not mean there is no object details/),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(/This does not mean that nothing is there/)).toBeInTheDocument()
     expect(document.querySelector('[data-slot="object-detail"]')).toBeNull()
   })
 })

@@ -28,13 +28,13 @@ Do not use it for a value the page owns, such as the text in a form field.
 | State | What `ReadableView` renders | What it passes to `ready` |
 |---|---|---|
 | `loading` | A skeleton in a `role="status"` region that says "Loading targets". | Nothing. |
-| `failed` | `FailedReadState`: "Could not read targets", the reason, "This does not mean there is no targets.", the error code and a retry button. | Nothing. |
+| `failed` | `FailedReadState`: "Could not read targets", the reason, "This does not mean that nothing is there.", the error code and a retry button. | Nothing. |
 | `stale` | `StaleBanner` (source, age, why the refresh failed, a refresh button), then the value. | The value, with `state: 'stale'`. |
 | `partial` | `PartialBanner` (what is missing and why), then the value. | The value, with `state: 'partial'`. |
 | `ready` | The value, or the empty content if `empty.isEmpty(value)`. | The value, with source and time. |
 
 The `what` prop is a noun phrase that works after "no": "backup inventory",
-"target list". It fills "Could not read X" and "This does not mean there is no X".
+"target list". It fills "Could not read X" and "This does not mean that nothing is there".
 
 <Demo id="ui-patterns/readable-view/loading" />
 

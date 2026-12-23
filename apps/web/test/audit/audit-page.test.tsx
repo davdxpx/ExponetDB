@@ -238,7 +238,7 @@ describe('the audit search', () => {
     )
     mountApp('/audit', world)
     expect(
-      await screen.findByText('Could not read Audit events', {}, { timeout: 10_000 }),
+      await screen.findByText('Could not read audit events', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
     expect(screen.queryByText('No audit events yet')).toBeNull()
     cleanup()
@@ -458,7 +458,7 @@ describe('the audit export', () => {
     )
     mountApp('/audit', world)
     expect(
-      await screen.findByText(/Could not read Audit events|audit\.read/, {}, { timeout: 10_000 }),
+      await screen.findByText(/Could not read audit events|audit\.read/, {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
     expect(document.getElementById('audit-filters')).toBeNull()
   })

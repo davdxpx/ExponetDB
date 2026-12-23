@@ -115,7 +115,7 @@ describe('ContentWrapper: the target read', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('It broke.')).toBeInTheDocument()
     expect(screen.getByText('INTERNAL_ERROR')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no target.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.queryByText(PAGE)).not.toBeInTheDocument()
     expect(screen.queryByText(/nothing to show/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/page not found/i)).not.toBeInTheDocument()
