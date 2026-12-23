@@ -27,6 +27,9 @@ const (
 	// the signal be started.
 	actionHoldAsked action = "hold-asked"
 	actionFollow    action = "follow"
+	// actionPlace: a fresh copy of the primary becomes this member's data
+	// directory. It then follows.
+	actionPlace action = "place"
 	// actionRepromote is a promotion that is being done a second time. The
 	// server accepted writes before it, so the switchover can only go forward.
 	actionRepromote action = "repromote"
@@ -61,7 +64,7 @@ func parseEpoch(data []byte) (epochRecord, error) {
 		return epochRecord{}, bad
 	}
 	switch r.Action {
-	case actionFence, actionFenced, actionPromote, actionRepromote, actionHold, actionHoldAsked, actionFollow:
+	case actionFence, actionFenced, actionPromote, actionRepromote, actionHold, actionHoldAsked, actionFollow, actionPlace:
 		return r, nil
 	}
 	return epochRecord{}, bad
@@ -91,7 +94,8 @@ func (m *Member) readEpoch() (epochRecord, error) {
 
 // admits says whether a member whose last step was r may do a in epoch e. In
 // one epoch a member has one part: the primary is fenced and then follows, the
-// standby is promoted, or it is held and then follows.
+// standby is promoted, or it is held and then follows, or it is built from a copy
+// and then follows.
 func (r epochRecord) admits(e int64, a action) bool {
 	if e < 1 || e < r.Epoch {
 		return false
@@ -100,7 +104,7 @@ func (r epochRecord) admits(e int64, a action) bool {
 		return true
 	}
 	return a == actionFenced && r.Action == actionFence ||
-		a == actionFollow && (r.Action == actionFence || r.Action == actionFenced || r.Action == actionHold) ||
+		a == actionFollow && (r.Action == actionFence || r.Action == actionFenced || r.Action == actionHold || r.Action == actionPlace) ||
 		a == actionHold && r.Action == actionHoldAsked ||
 		a == actionRepromote && r.Action == actionPromote || a == actionPromote && r.Action == actionRepromote
 }
