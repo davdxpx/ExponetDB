@@ -192,6 +192,31 @@ describe('ci.yml', () => {
   })
 })
 
+describe('ports of the test servers', () => {
+  // Linux lends the ports from 32768 on to outgoing connections: one of them can hold ours.
+  it('publishes no container on a port that a connection can take', () => {
+    const files = [
+      ...readdirSync(`${ROOT}.github/workflows`).map((f) => `.github/workflows/${f}`),
+      'tooling/dev/control-store.sh',
+      'tooling/dev/node-clusters.sh',
+      'tooling/dev/targets.sh',
+    ]
+    const ports = files.flatMap((file) =>
+      [
+        ...readFileSync(`${ROOT}${file}`, 'utf8').matchAll(
+          /-p (?:127\.0\.0\.1:)?(\d+):\d+|_PORT:-(\d+)\}|port="(\d+)\$v"/g,
+        ),
+      ].map((m) => {
+        const port = m[1] ?? m[2] ?? m[3] ?? ''
+        // Two scripts name the first three digits; the version follows.
+        return { file, port: Number(port.length === 3 ? `${port}99` : port) }
+      }),
+    )
+    expect(ports.length).toBeGreaterThan(8)
+    expect(ports.filter((p) => p.port >= 32768)).toEqual([])
+  })
+})
+
 describe('docs-only classification', () => {
   it('treats documentation, issue forms and the PR template as docs', () => {
     expect(
