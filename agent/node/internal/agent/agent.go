@@ -417,6 +417,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	return nil
 }
 
+// firstHeartbeatWait is how long the end of a session waits for its first
+// heartbeat.
+const firstHeartbeatWait = 5 * time.Second
+
 func (a *Agent) session(ctx context.Context) error {
 	if a.takeRedial() {
 		if err := a.connect(); err != nil {
@@ -430,8 +434,21 @@ func (a *Agent) session(ctx context.Context) error {
 	a.log.Info(agentlog.Connected)
 	a.deliverBuffered(ctx)
 	sctx, stop := context.WithCancel(ctx)
-	defer stop()
-	go a.heartbeats(sctx)
+	// The first heartbeat is let through before the session ends: a claim that
+	// is refused at once, as for a node that is not bound yet, must not cut it
+	// off. A node without a heartbeat reads offline. The wait has a limit of its
+	// own: the heartbeat reads the mounts first, and one that hangs never
+	// answers. The gateway has just answered the claim, so it needs no longer.
+	first := make(chan struct{})
+	defer func() {
+		select {
+		case <-first:
+		case <-time.After(firstHeartbeatWait):
+		case <-ctx.Done():
+		}
+		stop()
+	}()
+	go a.heartbeats(sctx, first)
 	for sctx.Err() == nil {
 		if err := a.maybeRenew(sctx); err != nil {
 			return err
@@ -623,26 +640,40 @@ func (a *Agent) maybeRenew(ctx context.Context) error {
 	return nil
 }
 
-func (a *Agent) heartbeats(ctx context.Context) {
+// heartbeats sends one at once, without waiting for any PostgreSQL, the next as
+// soon as the instances were looked at, and then one per interval. It closes
+// first when the first one was answered or given up.
+func (a *Agent) heartbeats(ctx context.Context, first chan<- struct{}) {
 	t := time.NewTicker(a.o.HeartbeatInterval)
 	defer t.Stop()
-	for {
-		if err := a.heartbeat(ctx); err != nil && ctx.Err() == nil {
+	beat := func(wait bool) {
+		if err := a.heartbeat(ctx, wait); err != nil && ctx.Err() == nil {
 			a.note(err)
 		}
+	}
+	beat(false)
+	close(first)
+	for ctx.Err() == nil {
+		beat(true)
 		select {
 		case <-ctx.Done():
-			return
 		case <-t.C:
 		}
 	}
 }
 
-func (a *Agent) heartbeat(ctx context.Context) error {
+// heartbeat sends one; without wait it says "unknown" of every instance whose
+// look is not over at once.
+func (a *Agent) heartbeat(ctx context.Context, wait bool) error {
 	st := a.currentState()
 	clusters := []protocol.HeartbeatRequestCluster{}
 	if a.o.Services != nil {
-		clusters = a.o.Services(ctx)
+		look, stop := context.WithCancel(ctx)
+		if !wait {
+			stop()
+		}
+		clusters = a.o.Services(look)
+		stop()
 	}
 	mounts := []string{"/", a.o.Config.StateDirectory}
 	for _, in := range a.o.Config.Instances {

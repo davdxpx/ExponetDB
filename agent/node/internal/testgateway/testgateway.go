@@ -83,6 +83,7 @@ type Gateway struct {
 	loseAcks     int
 	refuseFor    map[string]bool
 	seenKeys     []string
+	refuseClaims bool
 	renewals     int
 	identity     tls.Certificate
 	// claiming: the start times of the claims being answered, by number.
@@ -320,6 +321,13 @@ func (g *Gateway) claim(w http.ResponseWriter, r *http.Request) {
 		delete(g.claiming, n)
 		g.mu.Unlock()
 	}()
+	g.mu.Lock()
+	refused := g.refuseClaims
+	g.mu.Unlock()
+	if refused {
+		g.fail(w, http.StatusForbidden, "NODE_CERTIFICATE_REFUSED", false)
+		return
+	}
 	deadline := time.Now().Add(50 * time.Millisecond)
 	for {
 		g.connMu.Lock()
@@ -587,6 +595,14 @@ func (g *Gateway) LoseAcks(n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.loseAcks = n
+}
+
+// RefuseClaims refuses every claim, as the control plane does for a node that
+// is enrolled and not bound yet; hello and heartbeat stay allowed.
+func (g *Gateway) RefuseClaims(refuse bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.refuseClaims = refuse
 }
 
 // RefuseCompletions refuses every completion of jobID for good (a
