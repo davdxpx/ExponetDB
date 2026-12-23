@@ -58,3 +58,52 @@ describe('planSummary of a migration plan', () => {
     expect(summary.facts.find((f) => f.name === 'count')?.value).toBe('7')
   })
 })
+
+describe('planSummary of giving up a stopped migration', () => {
+  const plan = (cleanup: unknown, stopped: Record<string, unknown>) =>
+    ({
+      ...migrationPlan(['add-order-index']),
+      kind: 'migration.give_up',
+      body: {
+        ...migrationPlan(['add-order-index']).body,
+        content: {
+          migrations: [{ migrationId: '01M969TV2ZSQF76DTK1NA6PF0X', name: 'add-order-index' }],
+          giveUp: { finishedCount: 2, cleanup, stopped },
+        },
+      },
+    }) as unknown as PlanRecord
+
+  it('says that it stays not applied, what stays and which index goes', async () => {
+    const summary = await planSummary(
+      refuse,
+      plan({ indexOid: '4711', schema: 'app', name: 'orders_idx' }, { nothingElseLeft: true }),
+    )
+    expect(summary.sentence).toBe(
+      'Give up the stopped migration {migration} on {target}: it stays not applied, and what finished ({finished} statements) stays; the invalid index {index} is dropped.',
+    )
+    expect(summary.facts.map((f) => [f.name, f.value, f.data])).toEqual([
+      ['migration', 'add-order-index', true],
+      ['target', 'demo/app/production', true],
+      ['finished', '2', false],
+      ['index', 'app.orders_idx', true],
+    ])
+  })
+
+  it('names an INVALID index that stays', async () => {
+    const summary = await planSummary(
+      refuse,
+      plan(null, { nothingElseLeft: true, invalidIndex: { schema: 'app', name: 'orders_idx' } }),
+    )
+    expect(summary.facts.at(-1)).toMatchObject({
+      name: 'kept',
+      value: 'app.orders_idx',
+      data: true,
+    })
+  })
+
+  it('says what cannot be proven', async () => {
+    const summary = await planSummary(refuse, plan(null, { nothingElseLeft: false }))
+    expect(summary.sentence).not.toContain('{index}')
+    expect(summary.facts.at(-1)?.name).toBe('unproven')
+  })
+})

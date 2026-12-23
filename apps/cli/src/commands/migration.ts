@@ -541,7 +541,14 @@ function statusBlocks(s: MigrationStatus, now: number): Block[] {
           e.origin,
           ago(e.appliedAt, now),
         ]),
-        ...s.pending.map((p) => [p.migrationId, p.name, 'pending', '-', '-', '-']),
+        ...s.pending.map((p) => [
+          p.migrationId,
+          p.name,
+          p.givenUp === undefined ? 'pending' : `given up ${ago(p.givenUp.at, now)}`,
+          '-',
+          '-',
+          '-',
+        ]),
       ],
       empty: 'No migrations recorded or pending.',
     },
@@ -1113,7 +1120,7 @@ const remoteCommands: readonly CommandSpec[] = [
       path: ['migration', verb],
       summary:
         verb === 'resume'
-          ? 'Plan resuming a non-transactional migration that stopped part-way (an explicit new plan).'
+          ? 'Plan resuming a non-transactional migration that stopped part-way, or giving it up (an explicit new plan).'
           : 'Plan rolling back the latest migration with its down.sql (an explicit new plan; never automatic).',
       group: 'migration',
       args: [{ name: 'migration', description: 'The migration id.', required: true }],
@@ -1125,6 +1132,18 @@ const remoteCommands: readonly CommandSpec[] = [
                 name: 'cleanup',
                 type: 'boolean',
                 description: 'Drop the INVALID index the stopped statement left (by its OID).',
+              } as FlagSpec,
+              {
+                name: 'give-up',
+                type: 'boolean',
+                description:
+                  'Plan giving it up instead: it stays not applied, an INVALID index is dropped, what finished stays (not with --cleanup or --break-glass).',
+              } as FlagSpec,
+              {
+                name: 'keep-index',
+                type: 'boolean',
+                description:
+                  'With --give-up: leave the INVALID index; drop it with your next migration, until then verifications fail.',
               } as FlagSpec,
             ]
           : []),
@@ -1148,6 +1167,8 @@ const remoteCommands: readonly CommandSpec[] = [
           target: String(input.flags['target']),
           migrationId: arg(input, 'migration'),
         }
+        if (input.flags['keep-index'] === true && input.flags['give-up'] !== true)
+          throw new UsageError('--keep-index needs --give-up.')
         const grant = flag(input, 'break-glass')
         const underGrant = grant === undefined ? {} : { breakGlassGrantId: grant }
         const plan =
@@ -1157,6 +1178,8 @@ const remoteCommands: readonly CommandSpec[] = [
                   params,
                   body: checkedBody('planMigrationResume', {
                     ...(input.flags['cleanup'] === true ? { cleanup: true } : {}),
+                    ...(input.flags['give-up'] === true ? { giveUp: true } : {}),
+                    ...(input.flags['keep-index'] === true ? { cleanup: false } : {}),
                     ...underGrant,
                   }) as never,
                 }),

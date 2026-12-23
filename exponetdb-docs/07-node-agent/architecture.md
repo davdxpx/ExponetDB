@@ -452,6 +452,13 @@ completed, and the capability's reconciliation decides (§ protocol).
   more. Wave 5 sent jobs on demand only. A full journal refuses a new job
   without breaking (`journal_corrupt`, a delivery rejection, and the reason
   in heartbeats) until compaction frees space.
+  **[DECIDED]** (2026-12-23) The agent never holds a replay file in memory:
+  it opens and compacts one record at a time and keeps only what it needs to
+  refuse a repeated job and to settle an open one. Before, a compaction that
+  kept every job of a full journal took about 660 MiB, above the 512 MiB of
+  the service, so systemd would have ended the agent at every start. Now it
+  takes about 60 MiB. A compaction reads the old file again and checks its
+  chain, so damage since the last start is found there and refuses every job.
   **[OBSERVED]** (2026-12-17) The periodic backup catalog refresh (every
   5 minutes, OD-73; one read of the archive status and one list per
   repository) fills a journal of this size in about seven weeks with two
@@ -527,6 +534,24 @@ over all of it (`agent/node/packaging/build.sh`;
 published release carries them as one archive per architecture with a bill of
 materials, checksums and an attestation of their origin
 ([versioning.md §8](../12-operations/versioning.md#8-images-and-deployment)).
+
+**[DECIDED]** (2026-12-23) A new server is set up by one command of the root
+helper's program, `setup` (`agent/node/internal/hostsetup`;
+[node-runbook.md §2.1](../12-operations/node-runbook.md#21-a-new-server-in-one-go)).
+A person runs it as root; no job, socket or unit reaches it, so ExponetDB still
+never installs its own agent remotely. It writes down each thing it adds
+right before it adds it (`/var/lib/exponetdb-node-setup/record.json`, root
+only, read strictly). Neither the agent nor an update reads or writes this
+record, so it is no format of ADR-0042 §6. The root helper gets the job keys
+only when they are the ones the person's token named, as with `trust
+--expect-key`.
+
+`remove` takes off what the record names, and nothing else: each thing is looked
+at again first (the role by the setup's id in its comment, the lines and files
+by their content, the user by its id, comment and home). What was changed, is
+used or was made by somebody else stays and is named. It refuses while
+PostgreSQL, a job or a run still needs the agent
+([node-runbook.md §2.3](../12-operations/node-runbook.md#23-taking-the-agent-off)).
 
 **[PLANNED]** (after Wave 5; no release PKI yet, a residual in the
 [G5 record](../14-roadmap/gates/5.md#9-open-for-the-owner))

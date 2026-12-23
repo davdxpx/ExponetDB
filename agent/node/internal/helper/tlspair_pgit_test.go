@@ -418,7 +418,7 @@ func TestTLSPairOnPostgreSQL(t *testing.T) {
 				t.Fatalf("%v\n%s", err, c.serverLog())
 			}
 			c.presents(leaf3)
-			if _, err := os.Stat(filepath.Join(c.base, "state", pairRecordName)); !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Join(c.base, "state", PairRecordName)); !os.IsNotExist(err) {
 				t.Fatalf("the record is left: %v", err)
 			}
 		})

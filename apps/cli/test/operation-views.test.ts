@@ -1,6 +1,6 @@
-import type { Operation } from '@exponetdb/sdk'
+import type { Operation, PlanView } from '@exponetdb/sdk'
 import { describe, expect, it } from 'vitest'
-import { operationBlocks, operationNext } from '../src/output/views.ts'
+import { operationBlocks, operationNext, planBlocks } from '../src/output/views.ts'
 
 /**
  * `operation show` for a migration the pre-commit gate (L0) rolled back: the
@@ -199,5 +199,97 @@ describe('operation show: a drill that did not pass', () => {
       expect(JSON.stringify([operationBlocks(o), operationNext(o)])).not.toMatch(
         /migration|forward|verify\.sql/,
       )
+  })
+})
+
+describe('giving a stopped migration up', () => {
+  const plan = (giveUp: unknown): PlanView =>
+    ({
+      id: 'pln_01M61X63D5HKCSD5HSRY5JH14P',
+      kind: 'migration.give_up',
+      class: 'high',
+      state: 'active',
+      decision: 'allow',
+      expiresAt: '2026-12-23T10:00:00.000Z',
+      planHash: 'sha256:x',
+      subject: { targetPath: 'demo/app/staging', tier: 'nonprod' },
+      requirements: [],
+      approvals: { required: 0, given: 0 },
+      overriddenRules: [],
+      change: {
+        content: { migrations: [{ migrationId: MIGRATION, name: 'contacts' }], giveUp },
+        analysis: {},
+      },
+    }) as unknown as PlanView
+  const rowsOf = (p: PlanView) =>
+    planBlocks(p).flatMap((b) => (b.kind === 'fields' ? b.rows.map((r) => [...r]) : []))
+  const textOf = (p: PlanView) =>
+    planBlocks(p)
+      .flatMap((b) => (b.kind === 'text' ? b.lines : []))
+      .join(' ')
+
+  it('shows what stays, what is dropped and where it stopped, and no columns of an apply', () => {
+    const p = plan({
+      finished: [{ statementIndex: 0, kind: 'CREATE TABLE' }],
+      finishedCount: 1,
+      statements: 4,
+      cleanup: { indexOid: '7', schema: 'app', name: 'orders_idx' },
+      stopped: {
+        statementIndex: 1,
+        kind: 'CREATE INDEX',
+        nothingElseLeft: true,
+        invalidIndex: null,
+      },
+    })
+    expect(rowsOf(p)).toEqual(
+      expect.arrayContaining([
+        ['Migration', `${MIGRATION}_contacts`],
+        ['Stays', 'statement 1 (CREATE TABLE)'],
+        ['Is dropped', 'app.orders_idx'],
+        ['Stopped at', 'statement 2 (CREATE INDEX)'],
+        ['Never ran', '2 later statements'],
+      ]),
+    )
+    expect(planBlocks(p).some((b) => b.kind === 'table')).toBe(false)
+    expect(textOf(p)).not.toContain('cannot be proven')
+  })
+
+  it('names an index that stays, warns about what nobody can prove, and never guesses', () => {
+    const p = plan({
+      finished: [],
+      finishedCount: 0,
+      cleanup: null,
+      stopped: {
+        statementIndex: 0,
+        kind: 'REINDEX',
+        nothingElseLeft: false,
+        invalidIndex: { schema: 'app', name: 'orders_idx' },
+      },
+    })
+    expect(rowsOf(p)).toEqual(
+      expect.arrayContaining([
+        ['Stays', 'no statement had finished'],
+        ['Stays invalid', 'index app.orders_idx (drop it with your next migration)'],
+        ['Is dropped', 'nothing'],
+      ]),
+    )
+    expect(textOf(p)).toContain('cannot be proven')
+    expect(textOf(plan(undefined))).toContain('cannot be read from this plan')
+  })
+
+  it('ends as given up, never as applied, and says when nothing ran', () => {
+    const given = (over: Partial<Operation>) =>
+      ({
+        ...failedByGate(),
+        kind: 'migration.give_up',
+        errorCode: null,
+        migrations: [],
+        ...over,
+      }) as Operation
+    const done = operationBlocks(given({ state: 'succeeded', applyOutcome: 'applied' }))
+    expect(done[0]).toMatchObject({ word: 'Succeeded (given up and verified)' })
+    expect(linesOf(given({ state: 'failed', applyOutcome: 'not_started' }))).toContain(
+      'The migration was not given up; nothing was changed.',
+    )
   })
 })

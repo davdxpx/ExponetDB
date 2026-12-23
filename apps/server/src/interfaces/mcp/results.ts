@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { buildToolError, type ErrorCode, type ToolError } from '@exponetdb/contracts'
 import type { RequestId } from '@exponetdb/kernel'
+import { refusedWindow } from './restore-lines.ts'
 
 /**
  * What a tool result looks like on the wire (Wave 7 order §21, §22;
@@ -116,8 +117,9 @@ export function toolError(input: ToolErrorInput): ToolError {
 
 /** The text of a tool error: a server line with code and remediation, then the problem body. */
 export function renderError(error: ToolError): string {
+  const window = refusedWindow(error.details)
   return [
-    `Refused: ${error.code}.${error.remediation === undefined ? '' : ` Next step: ${error.remediation}`}`,
+    `Refused: ${error.code}.${window === undefined ? '' : ` ${window}`}${error.remediation === undefined ? '' : ` Next step: ${error.remediation}`}`,
     defuse(JSON.stringify(error)),
   ].join('\n')
 }

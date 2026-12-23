@@ -39,6 +39,17 @@ nothing else. No Docker, Node.js or Bun on a database host.
   is not a hardware power cut. CI runs it for every change of the agent (job
   `update-lab`). The package's own tests cut at every step, on
   a simulated host.
+- `setup-lab/run.sh` proves `exponetdb-node-helper setup` (node-runbook.md
+  §2.1) on containers with a real systemd and a real PostgreSQL 16: a new
+  server and its restart, a person at a terminal, most of what it refuses, a file
+  that breaks in the middle, changes a person made between two runs, an
+  enrollment that outlives the setup, several clusters, and a process killed at
+  each of 16 steps and run again. The gateway is a stand-in, a killed process is
+  not a power cut. Not in it: a standby, an unsynchronized clock, a gateway out
+  of reach, a signed package.
+  The same lab proves `remove` (§2.3): after a setup and its removal the host is
+  file by file as before, also when the removal was killed at one of 15 steps, and
+  a new setup works. `LAB_PG` names another version of PostgreSQL for `LAB_IMAGE`.
 - `verify-units.sh` checks the units with `systemd-analyze verify` in a
   scratch root, and that the agent unit names the helper socket only in
   `Wants=`/`After=` (a stopped helper must not stop the agent). Their

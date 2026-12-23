@@ -22,6 +22,7 @@ const PER_TARGET = [
   'migration.baseline-production',
   'migration.compatibility',
   'migration.fingerprint-lineage',
+  'migration.give-up-production',
   'migration.ledger-reconcile-production',
   'migration.lock-risk',
   'migration.nontransactional',

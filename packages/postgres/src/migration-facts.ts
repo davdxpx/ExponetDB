@@ -1,3 +1,6 @@
+import { lockName } from './parser/lock-name.ts'
+import type { RelationLinks } from './parser/relation-links.ts'
+import type { TargetRow } from './rows.ts'
 import { type CatalogReader, LEDGER_OWNER_ROLE, ROLE_NAMES } from './session.ts'
 import { sql } from './sql.ts'
 
@@ -350,4 +353,77 @@ const PROVEN_NOT_NULL = sql`SELECT n.nspname::text AS schema, c.relname::text AS
 export async function provenNotNullColumns(reader: CatalogReader): Promise<Set<string>> {
   const rows = await reader.query(PROVEN_NOT_NULL)
   return new Set(rows.map((r) => `${r.text('schema')}.${r.text('name')}.${r.text('column_name')}`))
+}
+
+const LINKS_LIMIT = 50_000
+
+const FOREIGN_KEYS = sql`SELECT n.nspname::text AS from_schema, c.relname::text AS from_name,
+       rn.nspname::text AS to_schema, r.relname::text AS to_name,
+       con.conname::text AS name, con.conparentid <> 0 AS inherited, coalesce(i.relname::text, '') AS key,
+       pg_catalog.to_json(ARRAY(SELECT a.attname::text FROM pg_catalog.pg_attribute a
+              WHERE a.attrelid = con.conrelid AND a.attnum = ANY (con.conkey)))::text AS columns,
+       pg_catalog.to_json(ARRAY(SELECT a.attname::text FROM pg_catalog.pg_attribute a
+              WHERE a.attrelid = con.confrelid AND a.attnum = ANY (con.confkey)))::text AS referenced
+  FROM pg_catalog.pg_constraint con
+  JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_catalog.pg_class r ON r.oid = con.confrelid
+  JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace
+  LEFT JOIN pg_catalog.pg_class i ON i.oid = con.conindid
+ WHERE con.contype = 'f'
+ ORDER BY 1, 2, 5, 3, 4 LIMIT 50001`
+
+// The default partition by its oid: pg_get_expr() of the bound would wait for a locked partition.
+const CHILDREN = sql`SELECT pn.nspname::text AS parent_schema, p.relname::text AS parent_name,
+       n.nspname::text AS schema, c.relname::text AS name,
+       coalesce(pt.partdefid = c.oid, false) AS is_default, c.relispartition AS is_partition
+  FROM pg_catalog.pg_inherits h
+  JOIN pg_catalog.pg_class c ON c.oid = h.inhrelid AND c.relkind IN ('r', 'p', 'f')
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_catalog.pg_class p ON p.oid = h.inhparent
+  JOIN pg_catalog.pg_namespace pn ON pn.oid = p.relnamespace
+  LEFT JOIN pg_catalog.pg_partitioned_table pt ON pt.partrelid = p.oid
+ ORDER BY 1, 2, 3, 4 LIMIT 50001`
+
+const VIEWS = sql`SELECT n.nspname::text AS schema, c.relname::text AS name
+  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+ WHERE c.relkind = 'v' AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+ ORDER BY 1, 2 LIMIT 50001`
+
+/**
+ * The foreign keys, partitions and views of the target, for the locks a statement takes on
+ * tables it does not name ([analysis.md §3](../../../exponetdb-docs/04-migrations/analysis.md)).
+ * Null when there are more than 50,000 of a kind: a part of them would look like all.
+ */
+export async function relationLinks(reader: CatalogReader): Promise<RelationLinks | null> {
+  const nameOf = (r: TargetRow) => lockName({ schema: r.text('schema'), name: r.text('name') })
+  const parentOf = (r: TargetRow) =>
+    lockName({ schema: r.text('parent_schema'), name: r.text('parent_name') })
+  const strings = (text: string): string[] => JSON.parse(text) as string[]
+  const keys = await reader.query(FOREIGN_KEYS)
+  const children = await reader.query(CHILDREN)
+  const views = await reader.query(VIEWS)
+  if ([keys, children, views].some((rows) => rows.length > LINKS_LIMIT)) return null
+  return {
+    foreignKeys: keys.map((r) => ({
+      from: lockName({ schema: r.text('from_schema'), name: r.text('from_name') }),
+      to: lockName({ schema: r.text('to_schema'), name: r.text('to_name') }),
+      name: r.text('name'),
+      inherited: r.bool('inherited'),
+      key: r.text('key'),
+      columns: strings(r.text('columns')),
+      referenced: strings(r.text('referenced')),
+    })),
+    partitions: children
+      .filter((r) => r.bool('is_partition'))
+      .map((r) => ({
+        parent: parentOf(r),
+        partition: nameOf(r),
+        isDefault: r.bool('is_default'),
+      })),
+    inheritors: children
+      .filter((r) => !r.bool('is_partition'))
+      .map((r) => ({ parent: parentOf(r), child: nameOf(r) })),
+    views: new Set(views.map((r) => lockName({ schema: r.text('schema'), name: r.text('name') }))),
+  }
 }

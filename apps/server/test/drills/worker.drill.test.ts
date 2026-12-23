@@ -100,6 +100,38 @@ describe('the worker', () => {
     }
   })
 
+  it('is killed by its container before its long drain is over: a true state, and the next worker says so', async () => {
+    const first = await d.startWorker({ drainMs: 120_000 })
+    expect(first.logged('process.stop_window_long')).toBe(true)
+    expect(first.logged('set_the_stop_grace_period_of_the_container_above_it')).toBe(true)
+    const change = await d.plan()
+    const open = await d.closeGate()
+    try {
+      const id = await d.apply(change)
+      await d.atGate()
+      const stopped = first.terminate()
+      // The container gives less time than the drain needs.
+      await new Promise((resolve) => setTimeout(resolve, 5_000))
+      expect(first.running).toBe(true)
+      await first.kill()
+      await stopped
+      const second = await d.startWorker()
+      expect(second.logged('process.stop_window_long')).toBe(false)
+      expect(await d.settle(id, change)).toMatchObject({
+        state: 'failed',
+        applyOutcome: 'not_applied',
+      })
+      await eventually(
+        'the next worker tells of the unfinished stop',
+        async () => second.logged('silent_without_a_complete_stop'),
+        120_000,
+      )
+    } finally {
+      await open()
+    }
+    await d.expectUsable()
+  })
+
   it('freezes until another one took over, then wakes up: its COMMIT and its report count for nothing', async () => {
     const first = await d.startWorker()
     const change = await d.plan()
