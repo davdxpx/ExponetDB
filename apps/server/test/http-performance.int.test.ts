@@ -91,6 +91,34 @@ describe('statement statistics, table statistics, advisors and findings', () => 
       x.normalizedText.includes('public.accounts WHERE id = $1'),
     )
     expect(s).toMatchObject({ calls: 12, textRedacted: false })
+    // The same statement over time, by its query id; nobody else's id, and no other word, is answered.
+    const at = `/api/v1/targets/${t()}/query-stats`
+    const history = await w.owner.browser.call('GET', `${at}/${s.queryId}/history?range=24h`)
+    expect(history.status, history.text).toBe(200)
+    expect(history.body).toMatchObject({
+      queryId: s.queryId,
+      digest: s.digest,
+      total: { calls: 12 },
+      bucketSeconds: 900,
+    })
+    expect(history.body.migrationsState).not.toBe('not_permitted')
+    // Statistics alone do not name the target's migrations.
+    for (const [scopes, named] of [
+      [['targets.read', 'diagnostics.read'], false],
+      [['targets.read', 'diagnostics.read', 'migrations.read'], true],
+    ] as const) {
+      const token = await w.apiToken([...scopes], ['nonprod'])
+      const r = await w.rest(token, 'GET', `${at}/${s.queryId}/history`)
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(r.body.migrationsState !== 'not_permitted').toBe(named)
+      expect(Array.isArray(r.body.migrations)).toBe(history.body.migrations !== null && named)
+    }
+    const unknown = await w.owner.browser.call('GET', `${at}/123/history`)
+    expect([unknown.status, unknown.body.code]).toEqual([404, 'NOT_FOUND'])
+    for (const path of ['abc/history', `${s.queryId}/history?range=2y`]) {
+      const refused = await w.owner.browser.call('GET', `${at}/${path}`)
+      expect([refused.status, refused.body.code], path).toEqual([422, 'VALIDATION_FAILED'])
+    }
     const bad = await w.owner.browser.call('GET', `/api/v1/targets/${t()}/query-stats?limit=501`)
     expect([bad.status, bad.body.code]).toEqual([422, 'VALIDATION_FAILED'])
   })
