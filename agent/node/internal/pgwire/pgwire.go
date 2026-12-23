@@ -18,9 +18,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -81,11 +83,120 @@ func (o Options) SocketPath() string {
 	return strings.TrimSuffix(o.SocketDirectory, "/") + "/.s.PGSQL." + strconv.Itoa(o.Port)
 }
 
-// Connect opens a session and authenticates by peer.
+// sessionSettings hold for every session of the node, whatever the database or
+// the role is configured to. They are startup settings because PostgreSQL
+// applies some of them before the first statement. A caller's Settings come
+// after them and win.
+var sessionSettings = []string{"role=none", "local_preload_libraries=", `default_transaction_isolation=read\ committed`,
+	"default_transaction_read_only=off", "default_transaction_deferrable=off", "lock_timeout=0",
+	"idle_in_transaction_session_timeout=0", "idle_session_timeout=0", "row_security=on"}
+
+// eventTriggersOff keeps every event trigger, login triggers included, from
+// running in the session. The setting exists since PostgreSQL 17.
+const eventTriggersOff = "event_triggers=off"
+
+// since17 are the settings PostgreSQL 16 does not know.
+var since17 = []string{eventTriggersOff, "transaction_timeout=0"}
+
+// ProgramSettings are PGOPTIONS for a PostgreSQL program (pg_dump) that takes
+// neither a role nor libraries from the database it connects to.
+const ProgramSettings = "-c role=none -c local_preload_libraries="
+
+// ProgramOptions are ProgramSettings and, where the server lets this role set
+// it, the setting that keeps event triggers from running. Only a superuser may.
+func ProgramOptions(ctx context.Context, o Options, major int) string {
+	if major < 17 {
+		return ProgramSettings
+	}
+	if o.StatementTimeout <= 0 {
+		o.StatementTimeout = 60 * time.Second
+	}
+	c, err := connect(ctx, o, slices.Concat(since17, sessionSettings))
+	if err == nil {
+		_ = c.Close()
+	}
+	var refused *Error
+	if errors.As(err, &refused) && refused.Code == insufficientPrivilege {
+		return ProgramSettings
+	}
+	return "-c " + eventTriggersOff + " " + ProgramSettings
+}
+
+// insufficientPrivilege is the SQLSTATE of a setting only a superuser may change.
+const insufficientPrivilege = "42501"
+
+// undefinedObject is the SQLSTATE of a setting the server does not know.
+const undefinedObject = "42704"
+
+// Connect opens a session and authenticates by peer. Event triggers do not
+// run in it; PostgreSQL 16 has no setting for that (and no login triggers),
+// so there the session is opened without it, and a capability that changes
+// objects looks at the enabled event triggers itself (EventTriggersHeld).
 func Connect(ctx context.Context, o Options) (*Conn, error) {
 	if o.StatementTimeout <= 0 {
 		o.StatementTimeout = 60 * time.Second
 	}
+	socket := socketID(o.SocketPath())
+	if _, known := olderServers.Load(socket); known && socket != "" {
+		// The server refuses the setting and logs that each time.
+		return connect(ctx, o, sessionSettings)
+	}
+	c, err := connect(ctx, o, slices.Concat(since17, sessionSettings))
+	var refused *Error
+	if !errors.As(err, &refused) || refused.Code != undefinedObject {
+		return c, err
+	}
+	c, err = connect(ctx, o, sessionSettings)
+	if err != nil {
+		return nil, err
+	}
+	if !beforeEventTriggersSetting(c.Parameter("server_version")) {
+		_ = c.Close()
+		return nil, fmt.Errorf("pgwire: the server refused %s: %w", eventTriggersOff, refused)
+	}
+	// Only when the same server answered both times.
+	if socket != "" && socket == socketID(o.SocketPath()) {
+		olderServers.Store(socket, true)
+	}
+	return c, nil
+}
+
+// olderServers are the sockets of servers older than PostgreSQL 17. A server
+// makes a new socket at each start, so an upgraded one is asked again.
+var olderServers sync.Map
+
+func socketID(path string) string {
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		return ""
+	}
+	return fmt.Sprint(path, " ", st.Dev, " ", st.Ino, " ", st.Ctim.Sec, ".", st.Ctim.Nsec)
+}
+
+// beforeEventTriggersSetting reports a server older than PostgreSQL 17; a
+// version that cannot be read is not one.
+func beforeEventTriggersSetting(version string) bool {
+	digits := 0
+	for digits < len(version) && version[digits] >= '0' && version[digits] <= '9' {
+		digits++
+	}
+	major, err := strconv.Atoi(version[:digits])
+	return err == nil && major < 17
+}
+
+// EventTriggersHeld reports whether the server keeps event triggers from
+// running in this session, as the server says it.
+func (c *Conn) EventTriggersHeld(ctx context.Context) (bool, error) {
+	rows, err := c.Query(ctx, `SELECT coalesce(pg_catalog.current_setting('event_triggers', true) = 'off', false) AS held`)
+	if err != nil {
+		return false, err
+	}
+	return rows.Each()[0].Bool("held"), nil
+}
+
+// connect opens one session with the node's own startup settings and the
+// caller's further ones.
+func connect(ctx context.Context, o Options, own []string) (*Conn, error) {
 	var d net.Dialer
 	nc, err := d.DialContext(ctx, "unix", o.SocketPath())
 	if err != nil {
@@ -96,7 +207,7 @@ func Connect(ctx context.Context, o Options) (*Conn, error) {
 	// being read.
 	stop := c.watch(ctx, func() {})
 	defer stop()
-	if err := c.startup(); err != nil {
+	if err := c.startup(own); err != nil {
 		_ = nc.Close()
 		return nil, err
 	}
@@ -118,7 +229,7 @@ func (c *Conn) watch(ctx context.Context, cancel func()) func() {
 	return func() { stop() }
 }
 
-func (c *Conn) startup() error {
+func (c *Conn) startup(own []string) error {
 	params := []string{
 		"user", c.o.User,
 		"database", c.o.Database,
@@ -129,7 +240,8 @@ func (c *Conn) startup() error {
 		// Literals are quoted for standard_conforming_strings, whatever the
 		// cluster's configuration says.
 		"options", "-c search_path=pg_catalog -c standard_conforming_strings=on -c statement_timeout=" +
-			strconv.FormatInt(c.o.StatementTimeout.Milliseconds(), 10) + extraSettings(c.o.Settings),
+			strconv.FormatInt(c.o.StatementTimeout.Milliseconds(), 10) +
+			" -c " + strings.Join(own, " -c ") + extraSettings(c.o.Settings),
 	}
 	body := make([]byte, 0, 256)
 	body = binary.BigEndian.AppendUint32(body, protocolVersion)

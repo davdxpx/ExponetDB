@@ -1,6 +1,8 @@
 import * as z from 'zod'
 import type { ActionId } from '../actions.ts'
 import {
+  BackupIdSchema,
+  BackupRepositoryIdSchema,
   ClusterIdSchema,
   CursorSchema,
   GrantIdSchema,
@@ -895,7 +897,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'backups_list',
-    toolVersion: 8,
+    toolVersion: 9,
     title: 'List backups',
     description:
       'Backups of a cluster as its engine lists them, with file check, restore test, WAL coverage, measured RPO and RTO, the last drill and why it is not protected; no location, key or credential.' +
@@ -914,6 +916,62 @@ export const MCP_TOOLS = [
     wave: '9',
     status: 'served',
     rateClass: 'read',
+  },
+  {
+    name: 'restore_plan',
+    toolVersion: 2,
+    title: 'Plan a restore',
+    description:
+      'Plans a recovery of a target into a new, stopped copy and says what it leaves out. Runs nothing: the stored plan is always denied, only a person can plan it again and apply it. Managed targets only. repositoryId: backups_list; nodeId: nodes_list, the node of its cluster. Without backupId or pointInTime: the latest.',
+    action: 'restore.plan',
+    restOperationId: 'planRestore',
+    annotations: RECORDS,
+    // Compact on purpose: the served list is close to its size limit. The whole preview is in the
+    // plan (plan_get).
+    input: z
+      .strictObject({
+        target,
+        repositoryId: BackupRepositoryIdSchema,
+        nodeId: NodeIdSchema,
+        backupId: BackupIdSchema.optional(),
+        pointInTime: z
+          .string()
+          .refine((at) => TimestampSchema.safeParse(at).success, { error: 'RFC 3339 in UTC (Z).' })
+          .optional()
+          .meta({ description: 'RFC 3339, UTC (Z).' }),
+        reason: z.string().min(1).max(1000),
+      })
+      .refine((a) => a.backupId === undefined || a.pointInTime === undefined, {
+        path: ['pointInTime'],
+        error: 'Give backupId or pointInTime, not both.',
+      }),
+    output: z.object({
+      planId: PlanIdSchema,
+      deniedBy: z.array(z.string()).meta({
+        description: 'Other rules than restore.human-only stop a person too.',
+      }),
+      activated: z.boolean(),
+      leavesOut: z
+        .object({
+          backupId: z.string(),
+          reachesAt: z.string(),
+          bound: z.string().meta({
+            description: 'exact; last_known bounds nothing; at_least: the backup end.',
+          }),
+          seconds: z.number().meta({ description: 'From reachesAt to now.' }),
+          recordedSince: z.string(),
+          recordedChanges: z.number().meta({
+            description:
+              'By ExponetDB after recordedSince, not rows; unless exact, the copy may hold some.',
+          }),
+          notKnown: z.array(z.string()),
+        })
+        .nullable(),
+    }),
+    limits: {},
+    wave: '9',
+    status: 'served',
+    rateClass: 'plan',
   },
   {
     name: 'nodes_list',

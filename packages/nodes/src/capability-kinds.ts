@@ -45,6 +45,7 @@ import {
   BASIS,
   type CapabilityKindName,
   jobKeySetDigest,
+  REPLACED_INSPECTIONS,
   RUNS,
   restartDigest,
   trustedJobKeys,
@@ -385,19 +386,21 @@ abstract class CapabilityKind implements OperationKind {
       if (own === undefined) {
         return 'not_applied'
       }
-      const end = await settleJob(this.d, own.jobId, capability, ctx.signal, own.capability)
+      // A job of an earlier major that is still understood is judged by its own statement.
+      const ran = isNodeCapabilityKey(own.capability) ? own.capability : capability
+      const end = await settleJob(this.d, own.jobId, ran, ctx.signal, own.capability)
       if (ctx.signal.aborted) {
         return 'unknown'
       }
       if (end.end === 'succeeded') {
         return 'applied'
       }
-      if (outcomeOf(end, capability) !== 'unknown') {
-        return this.readFailure(end, capability)
+      if (outcomeOf(end, ran) !== 'unknown') {
+        return this.readFailure(end, ran)
       }
       // The host shows that nothing changed: the job's end says why.
       const host = await this.hostState(ctx)
-      return this.judged(host, end, capability)
+      return this.judged(host, end, ran)
     }
     return this.hostState(ctx)
   }
@@ -424,6 +427,14 @@ export class NodeInspectKind extends CapabilityKind {
     const args = c.raw('args')
     if (!isNodeCapabilityKey(capability) || !isJsonObject(args)) {
       return 'not_applied'
+    }
+    if (REPLACED_INSPECTIONS[capability] !== undefined) {
+      // Accepted before the server knew the newer major.
+      return {
+        outcome: 'not_applied',
+        errorCode: 'CAPABILITY_UNAVAILABLE',
+        detail: { capability, reason: 'capability_replaced' },
+      }
     }
     const end = await this.job(ctx, capability, args)
     if (end.end !== 'succeeded') {
@@ -1206,7 +1217,7 @@ export class ExtensionsApplyKind extends CapabilityKind {
   readonly kind = 'postgres.extensions.apply' as const
 
   protected override applyCapability(): NodeCapabilityKey {
-    return 'postgres.extensions.apply@1'
+    return 'postgres.extensions.apply@2'
   }
 
   private args(c: Body): JsonObject {
@@ -1228,23 +1239,33 @@ export class ExtensionsApplyKind extends CapabilityKind {
 
   async execute(ctx: ExecutionContext): Promise<ExecutionOutcome> {
     const c = Body.content(ctx.plan)
-    const fresh = await this.freshBasis(ctx, 'postgres.extensions.inspect@1', this.args(c), (r) =>
+    const fresh = await this.freshBasis(ctx, 'postgres.extensions.inspect@2', this.args(c), (r) =>
       str(r['extensionsDigest']),
     )
     if ('outcome' in fresh) {
       return fresh.outcome
     }
-    const end = await this.job(ctx, 'postgres.extensions.apply@1', {
+    // What does not run is part of what was decided: an event trigger enabled since then, or
+    // one the plan does not name, needs a new plan.
+    const named = new Set(list(obj(ctx.plan.body['analysis'])['eventTriggersNotRun']))
+    const enabled = list(fresh.result['enabledEventTriggers'])
+    if (
+      enabled.some((name) => !named.has(name)) ||
+      (enabled.length > 0 && fresh.result['eventTriggersHeld'] !== true)
+    ) {
+      return this.stale('event_triggers')
+    }
+    const end = await this.job(ctx, 'postgres.extensions.apply@2', {
       ...this.args(c),
       expectedExtensionsDigest: str(fresh.result['extensionsDigest']) ?? '',
       steps: list(obj(c.raw('change'))['steps']),
     })
-    return this.applied(end, 'postgres.extensions.apply@1')
+    return this.applied(end, 'postgres.extensions.apply@2')
   }
 
   async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
     const c = Body.content(ctx.plan)
-    const read = await this.read(ctx, 'postgres.extensions.inspect@1', this.args(c))
+    const read = await this.read(ctx, 'postgres.extensions.inspect@2', this.args(c))
     if (!read.ok) {
       return 'error'
     }
@@ -1253,7 +1274,7 @@ export class ExtensionsApplyKind extends CapabilityKind {
 
   protected override async hostState(ctx: ExecutionContext) {
     const c = Body.content(ctx.plan)
-    const read = await this.read(ctx, 'postgres.extensions.inspect@1', this.args(c))
+    const read = await this.read(ctx, 'postgres.extensions.inspect@2', this.args(c))
     if (!read.ok) {
       return 'unknown' as const
     }

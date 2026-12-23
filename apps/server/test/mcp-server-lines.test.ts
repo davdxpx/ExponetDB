@@ -1,4 +1,4 @@
-import { MCP_TOOL_LIST, type Scope } from '@exponetdb/contracts'
+import { MCP_TOOL_LIST, RESTORED_COPY_STEPS, type Scope } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import { deniedPlanLines, serverLines } from '../src/interfaces/mcp/server-lines.ts'
 
@@ -288,6 +288,84 @@ describe('answers without content say what that means', () => {
       { waitingPid: 12, blockingPids: [11] },
     ]
     expect(lines('locks_list', { waits })).not.toContain('starts at')
+  })
+
+  it('a prepared restore says what is measured, what is open and who decides', () => {
+    const value = {
+      planId: 'pln_01M60000000000000000000001',
+      deniedBy: ['restore.human-only'],
+      activated: true,
+      leavesOut: {
+        backupId: 'bkp_01M60000000000000000000001',
+        reachesAt: '2026-10-26T09:00:00Z',
+        bound: 'exact',
+        seconds: 600,
+        recordedSince: '2026-10-26T09:00:00Z',
+        recordedChanges: 0,
+        notKnown: ['changed_rows'],
+      },
+    }
+    const exact = lines('restore_plan', value)
+    expect(exact).toContain('you cannot apply it')
+    expect(exact).toContain('what was written in the 600 seconds since then is not in it')
+    expect(exact).toContain('This is not the size of the damage')
+    for (const step of RESTORED_COPY_STEPS) expect(exact).toContain(step)
+    expect(exact).toContain('Not known: changed_rows')
+    expect(exact).not.toContain('not activated')
+    const as = (bound: string) =>
+      lines('restore_plan', { ...value, leavesOut: { ...value.leavesOut, bound } })
+    expect(as('at_least')).toContain('at most 600 seconds')
+    expect(as('last_known')).toContain('no upper bound')
+    expect(as('last_known')).not.toContain('The copy reaches')
+    const none = lines('restore_plan', {
+      ...value,
+      activated: false,
+      leavesOut: null,
+      deniedBy: ['restore.human-only', 'restore.wal-continuous'],
+    })
+    expect(none).toContain('can be reached is not known')
+    expect(none).toContain('refused for a person too: restore.wal-continuous')
+    expect(none).toContain('EXPONETDB_RESTORE_EXECUTION=all')
+    expect(none).toContain('exponetdb restore runbook')
+    expect(none, 'no copy to speak of').not.toContain('After the recovery')
+  })
+
+  it('a backup list says what can be restored, apart from what protects', () => {
+    const id = 'bkr_01M60000000000000000000001'
+    const recoverable = { from: '2026-10-20T00:00:00Z', to: '2026-10-26T09:00:00Z' }
+    const value = {
+      backups: [{}],
+      repositories: [{ id, provider: 'posix', recoverable }],
+      protection: {
+        state: 'unproven',
+        reasons: ['no_verified_backup', 'drill_cadence_missing'],
+        pitrWindow: null,
+        rto: { measuredSeconds: 2 },
+        drill: { state: 'overdue', cadenceDays: null, lastPassedAt: '2026-10-26T08:00:00Z' },
+      },
+    }
+    const text = lines('backups_list', value)
+    expect(text).toContain(`${id}: ${recoverable.from} to ${recoverable.to} (on a server)`)
+    expect(text).toContain('does not mean that nothing can be restored')
+    expect(text).toContain('It reads overdue only because no policy says')
+    expect(text).toContain('not how long an outage lasts')
+    const old = { ...value.protection, reasons: ['drill_before_timeline_change'] }
+    expect(
+      lines('backups_list', { ...value, protection: old }),
+      'the drill proves nothing about today',
+    ).not.toContain('overdue only')
+    const protectedToo = lines('backups_list', {
+      ...value,
+      protection: { ...value.protection, pitrWindow: recoverable, drill: {}, rto: {} },
+    })
+    expect(protectedToo).not.toContain('about protection only')
+    expect(protectedToo).not.toMatch(/overdue only|outage/)
+    const none = lines('backups_list', { ...value, repositories: [{ id, recoverable: null }] })
+    expect(none).toContain('No point in time is proven restorable')
+    // Text of another shape is left out.
+    expect(
+      lines('backups_list', { ...value, repositories: [{ id: 'x', recoverable: { from: 'a' } }] }),
+    ).not.toContain('by repository')
   })
 
   it('no backup repository is said as such', () => {

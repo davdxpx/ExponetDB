@@ -58,6 +58,32 @@ function Words(props: {
   return key === undefined ? <UntrustedName name={props.code} mono /> : t(key)
 }
 
+const STEP_KEYS = [
+  'wave9.copy.step.1',
+  'wave9.copy.step.2',
+  'wave9.copy.step.3',
+  'wave9.copy.step.4',
+  'wave9.copy.step.5',
+  'wave9.copy.step.6',
+  'wave9.copy.step.7',
+] as const satisfies readonly MessageKey[]
+
+/** What a person does with the stopped copy; the words are those of the CLI and of `restore_plan`. */
+export function RestoredCopySteps({ open = false }: { readonly open?: boolean }): ReactNode {
+  return (
+    <details className="min-w-0 text-sm" open={open} data-slot="copy-steps">
+      <summary className="cursor-pointer font-medium">{t('wave9.copy.title')}</summary>
+      <ol className="m-0 mt-2 flex list-decimal flex-col gap-1.5 pl-5">
+        {STEP_KEYS.map((key) => (
+          <li key={key} className="min-w-0 break-words">
+            {t(key)}
+          </li>
+        ))}
+      </ol>
+    </details>
+  )
+}
+
 export function RestorePreviewView({
   preview,
   narrow = false,
@@ -81,6 +107,9 @@ export function RestorePreviewView({
         </Fact>
         <Fact label={t('wave9.preview.missing')} data-fact="missing">
           {t(spanKey(reaches.bound), { value: formatSeconds(missing.seconds) })}
+          <span className="block text-xs text-foreground-light">
+            {t('wave9.preview.missing.note')}
+          </span>
           <span className="block text-xs text-foreground-light">
             {t('wave9.preview.calculated')}{' '}
             <ObservedTime observedAt={preview.calculatedAt} withDate />.{' '}
@@ -214,6 +243,7 @@ export function RestorePreviewView({
         </ul>
       </div>
       <p className="m-0 text-sm text-foreground-light">{t('wave9.preview.untouched')}</p>
+      <RestoredCopySteps />
     </div>
   )
 }
@@ -242,6 +272,12 @@ export function RecoveryPreview(props: {
       )}
     </section>
   )
+}
+
+/** Whether the stored analysis says that the apply of this recovery is refused here. */
+export function recoveryNotActivated(analysis: unknown): boolean {
+  const activation = fieldsOf(analysis)['activation']
+  return typeof activation === 'string' && activation !== 'activated'
 }
 
 /** The preview a recovery plan stores; `undefined` for other plans and plans made before it existed. */

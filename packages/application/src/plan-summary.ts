@@ -360,7 +360,7 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
   }
   // Every other kind: the catalog's title, its subject and the content's own members.
   const label = await subjectLabel(q, plan)
-  const facts = await genericFacts(q, content)
+  const facts = [...eventTriggerFacts(plan), ...(await genericFacts(q, content))]
   return {
     sentence:
       label.kind === 'installation'
@@ -373,6 +373,26 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
       ...facts,
     ].slice(0, MAX_FACTS),
   }
+}
+
+/**
+ * An extension change runs without the database's event triggers: whoever decides sees which,
+ * because one that sets up new objects (grants, row security) has to be made up for by hand.
+ */
+function eventTriggerFacts(plan: PlanRecord): Fact[] {
+  const analysis = plan.body['analysis']
+  const unrun = isJsonObject(analysis) ? analysis['eventTriggersNotRun'] : undefined
+  const names = isJsonArray(unrun) ? unrun.filter((n): n is string => typeof n === 'string') : []
+  if (names.length === 0) return []
+  const more = names.length > 5 ? ` and ${names.length - 5} more` : ''
+  return [
+    {
+      name: 'eventTriggers',
+      label: 'Event triggers that do not run',
+      value: cut(`${names.slice(0, 5).join(', ')}${more}`),
+      data: true,
+    },
+  ]
 }
 
 const SUBJECT_LABELS: Readonly<Record<Subject['kind'], string>> = {
