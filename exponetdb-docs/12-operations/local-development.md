@@ -215,7 +215,7 @@ dedicated TLS files. On a disposable machine with the packages installed
 (PGDG for 17 and 18), as root:
 
 ```sh
-eval "$(sudo tooling/dev/node-clusters.sh)"   # clusters `exdbnode` on 55416-55418, exports EXDB_NODE_CLUSTERS
+eval "$(sudo tooling/dev/node-clusters.sh)"   # clusters `exdbnode` on 15416-15418, exports EXDB_NODE_CLUSTERS
 cd agent/node && sudo -E env "PATH=$PATH" go test -race -tags pgit ./internal/pgwire ./internal/capabilities ./internal/helper
 ```
 

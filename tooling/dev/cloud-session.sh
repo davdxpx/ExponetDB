@@ -79,7 +79,7 @@ bash tooling/dev/targets.sh >/dev/null
 # 5. The environment file every integration-test shell sources.
 cat >/root/exdb-testenv.sh <<VARS
 # Written by tooling/dev/cloud-session.sh: local, disposable test containers only.
-${services//cat ./cat ${root}/.}
+${services//cat ./"cat ${root}/."}
 export EXDB_TEST_TARGETS=${root}/.exdb-dev-targets/targets.json
 VARS
 bun run toolchain >/dev/null

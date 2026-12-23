@@ -198,16 +198,17 @@ describe('ports of the test servers', () => {
     const files = [
       ...readdirSync(`${ROOT}.github/workflows`).map((f) => `.github/workflows/${f}`),
       'tooling/dev/control-store.sh',
+      'tooling/dev/node-clusters.sh',
       'tooling/dev/targets.sh',
     ]
     const ports = files.flatMap((file) =>
       [
         ...readFileSync(`${ROOT}${file}`, 'utf8').matchAll(
-          /-p (?:127\.0\.0\.1:)?(\d+):\d+|_PORT:-(\d+)\}/g,
+          /-p (?:127\.0\.0\.1:)?(\d+):\d+|_PORT:-(\d+)\}|port="(\d+)\$v"/g,
         ),
       ].map((m) => {
-        const port = m[1] ?? m[2] ?? ''
-        // targets.sh names the first three digits; the version follows.
+        const port = m[1] ?? m[2] ?? m[3] ?? ''
+        // Two scripts name the first three digits; the version follows.
         return { file, port: Number(port.length === 3 ? `${port}99` : port) }
       }),
     )
