@@ -30,6 +30,9 @@ const chip = (): Promise<HTMLElement> =>
     return found
   })
 
+/** The colors of a healthy chip; the test of a healthy sample proves that they are these. */
+const HEALTHY = /success/
+
 describe('the health chip of the context bar', () => {
   it('shows the state of the sample with its word, and where it came from and how old it is on focus', async () => {
     const user = userEvent.setup()
@@ -64,6 +67,7 @@ describe('the health chip of the context bar', () => {
     const found = await chip()
     await waitFor(() => expect(found).toHaveAttribute('data-health', state))
     expect(found).toHaveTextContent(`Health: ${word}`)
+    expect(HEALTHY.test(found.innerHTML)).toBe(state === 'healthy')
   })
 
   it('reads a state it does not know as unknown, in the neutral colors, never as healthy', async () => {
@@ -81,7 +85,7 @@ describe('the health chip of the context bar', () => {
     await waitFor(() => expect(found).toHaveAttribute('data-health', 'unknown'))
     expect(found).toHaveTextContent('Unknown')
     expect(found.innerHTML).not.toContain('<script')
-    expect(found.innerHTML).not.toContain('state-healthy')
+    expect(found.innerHTML).not.toMatch(HEALTHY)
   })
 
   it('says "No health sample" for a target that was never sampled, in the neutral colors', async () => {
@@ -90,7 +94,7 @@ describe('the health chip of the context bar', () => {
     const found = await chip()
     await waitFor(() => expect(found).toHaveAttribute('data-health', 'none'))
     expect(found).toHaveTextContent('No health sample')
-    expect(found.innerHTML).not.toContain('state-healthy')
+    expect(found.innerHTML).not.toMatch(HEALTHY)
     await user.hover(found)
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
       'The target has not been sampled yet, so its health is not known.',
@@ -109,7 +113,7 @@ describe('the health chip of the context bar', () => {
     await waitFor(() => expect(found).toHaveAttribute('data-health', 'notRead'))
     expect(found).toHaveTextContent('Health not read')
     expect(found.textContent).not.toContain('Healthy')
-    expect(found.innerHTML).not.toContain('state-healthy')
+    expect(found.innerHTML).not.toMatch(HEALTHY)
     await user.hover(found)
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
       'This does not mean it is unhealthy.',
@@ -131,7 +135,7 @@ describe('the health chip of the context bar', () => {
     await queryClient.refetchQueries({ queryKey: ['targets', 'detail', PATH] })
     await waitFor(() => expect(found).toHaveAttribute('data-health', 'outdated'))
     expect(found).toHaveTextContent('Health out of date')
-    expect(found.innerHTML).not.toContain('state-healthy')
+    expect(found.innerHTML).not.toMatch(HEALTHY)
     await user.hover(found)
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
       'The last health read was healthy, sampled, 3 min ago. It is not shown as current.',
