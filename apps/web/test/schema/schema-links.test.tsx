@@ -199,7 +199,6 @@ describe('a link carries the object, the filter and the schema', () => {
         q: 'r',
         tab: 'rows',
         sort: 'status',
-        filter: [['status', '=', 'paid']],
       }),
       w,
     )
@@ -281,13 +280,12 @@ describe('copying a name and a link', () => {
     expect(writeText).toHaveBeenCalledWith('"public"."a""; DROP TABLE x; --"')
   })
 
-  it('copies a link to the object with its tab and filters, whole, with no name in the path', async () => {
+  it('copies a link to the object with its tab and sort, whole, with no name in the path', async () => {
     mountBrowse(
       link(['public', 'orders'], 'table', {
         tab: 'rows',
         sort: 'status',
         dir: 'desc',
-        filter: [['status', '=', 'paid']],
       }),
       world(),
     )
@@ -308,7 +306,7 @@ describe('copying a name and a link', () => {
     expect(url.searchParams.get('tab')).toBe('rows')
     expect(url.searchParams.get('sort')).toBe('status')
     expect(url.searchParams.get('dir')).toBe('desc')
-    expect(JSON.parse(url.searchParams.get('filter') ?? 'null')).toEqual([['status', '=', 'paid']])
+    expect(url.searchParams.has('filter')).toBe(false)
     expect(within(panel).getByText('Copied the link.')).toBeInTheDocument()
   })
 
