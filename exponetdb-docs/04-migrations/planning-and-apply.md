@@ -289,8 +289,35 @@ BEGIN ISOLATION LEVEL READ COMMITTED;
   <fingerprint after (computed in-transaction)>
   INSERT INTO exponetdb.schema_migrations (…);
   INSERT INTO exponetdb.migration_events (event='applied', …);
+  -- on another session: the schema the other sessions see, compared with before
 COMMIT;
 ```
+
+- **[DECIDED]** (2026-12-23) **Nobody else changes the schema meanwhile.** The
+  advisory lock keeps ExponetDB's own operations apart, not a person with
+  `psql`. Such a change would be recorded in `fingerprint_after` as the
+  migration's own and would then be expected. The executor therefore reads what
+  other sessions see of the managed scope (`committedSchema`: one digest per
+  catalog over its raw rows, and one over the names it refers to outside the
+  scope) on an observer session at the same server, before the bindings are
+  re-checked and again right before `COMMIT`: the migration's own changes are
+  not visible there yet, so a difference is somebody else's. The transaction
+  then rolls back: `PLAN_STALE` with `changedBindings: ["fingerprint"]`, nothing
+  applied, plan again. When the second read fails it rolls back with
+  `TARGET_UNAVAILABLE`. Before a further migration of the same plan the digests
+  are compared with those the one before it left, so nothing slips in between;
+  what ran stays applied. A change committed after the last read is not in
+  `fingerprint_after` and shows as drift.
+  - The read takes no lock on a user object. What an application does to a table
+    every day (`TRUNCATE`, `VACUUM`, `CLUSTER`, `REINDEX`, temporary tables)
+    does not count; `REINDEX CONCURRENTLY` and a job that creates partitions in
+    a managed schema do, so do not run them during a migration.
+  - Not covered: a non-transactional migration (§4.4), whose own changes every
+    session sees; a new name of the cluster's first superuser, of a tablespace or
+    of the schema `public` when it is not managed; and a change that another session both makes and undoes
+    between the two reads. If the fingerprint read just then contained it, the
+    verification does not pass.
+  - A rollback (`down.sql`) is guarded the same way.
 
 - Any error before `COMMIT` → `ROLLBACK`; `applyOutcome = not_applied`;
   `MIGRATION_EXECUTION_FAILED` with SQLSTATE, statement index and position

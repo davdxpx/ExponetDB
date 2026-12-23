@@ -1,6 +1,6 @@
 import { diffDocuments, type Snapshot } from '@exponetdb/postgres'
 import { findTarget, type TargetRecord } from '@exponetdb/registry'
-import { documentHead, loadDocument } from './documents.ts'
+import { documentHead, loadDocument, storeDocument } from './documents.ts'
 import { DocumentCorrupt } from './errors.ts'
 import {
   type ExpectedChain,
@@ -10,6 +10,7 @@ import {
   provenStop,
 } from './expected-schema.ts'
 import {
+  hasSnapshot,
   insertBaseline,
   observeSchema,
   persistSnapshot,
@@ -186,7 +187,7 @@ export class MigrationBaselineStore {
 
   /**
    * Stores the schema an operation started from or left without a passed verification (complete,
-   * and equal to the fingerprint it names, when it names one; a document already stored is
+   * and equal to the fingerprint it names, when it names one; a snapshot already stored is
    * enough then). It is a snapshot, never a baseline.
    */
   async observe(input: {
@@ -194,13 +195,26 @@ export class MigrationBaselineStore {
     readonly generation: number
     readonly operationId: string
     readonly fingerprint?: string
+    /**
+     * Read by the migration's own transaction. Only its document is stored: a snapshot says what
+     * the schema of the target is at its time, and this one can have changed since.
+     */
+    readonly snapshot?: Snapshot
   }): Promise<'stored' | 'stale' | 'incomplete' | 'differs'> {
     const target = await findTarget(this.#deps.store, input.targetId)
     if (target === undefined || target.generation !== input.generation) return 'stale'
     if (
       input.fingerprint !== undefined &&
-      (await documentHead(this.#deps.store, input.fingerprint)) !== undefined
+      (await hasSnapshot(this.#deps.store, target, input.fingerprint))
     ) {
+      return 'stored'
+    }
+    const left = input.snapshot
+    if (left !== undefined) {
+      if (!left.complete) return 'incomplete'
+      await this.#deps.store.transaction('observation.migration_left', (tx) =>
+        storeDocument(tx, left.document),
+      )
       return 'stored'
     }
     const scope = await projectScope(this.#deps.store, target)

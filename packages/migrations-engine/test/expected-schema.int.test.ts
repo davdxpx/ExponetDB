@@ -9,6 +9,7 @@ import {
   RegistrationSnapshotStore,
   runDriftCheck,
 } from '@exponetdb/diagnostics'
+import type { Connector } from '@exponetdb/registry'
 import { runAsSuperuser, serverFor, superuserClient } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -629,6 +630,136 @@ describe('where a deviation comes from', () => {
       cause: 'unclear',
       operationId: null,
     })
+  })
+})
+
+describe('a change another session commits while an operation runs', () => {
+  /** Changes the target by hand when the operation opens its session for `role` the `nth` time. */
+  const when = (role: string, nth: number, change: () => Promise<void>) => {
+    let seen = 0
+    return (inner: Connector): Connector =>
+      new Proxy(inner, {
+        get(target, name) {
+          if (name !== 'forTarget') {
+            const value = Reflect.get(target, name, target)
+            return typeof value === 'function' ? value.bind(target) : value
+          }
+          return async (...args: Parameters<Connector['forTarget']>) => {
+            if (args[1] === role && args[3]?.endpointId !== undefined && ++seen === nth) {
+              await change()
+            }
+            return target.forTarget(...args)
+          }
+        },
+      })
+  }
+
+  it('ends the migration, which can be planned again, and stays visible', async () => {
+    const t = await w.registerTarget('dur-a', 'nonprod')
+    await apply(t, 'da_one')
+    const plan = await w.plan(t, {
+      bundles: [w.bundle({ name: 'da-two', up: table('da_two'), verify: checks('da_two', true) })],
+    })
+    // The first read is before the statements, the second right before COMMIT.
+    const op = await w.apply(plan, {
+      wrap: when('observer', 2, () => byHand(t, 'CREATE TABLE public.da_hand (id int)')),
+    })
+    expect(op).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    const { rows } = await w.h.worker.query(
+      'test.during.failure',
+      `SELECT count(*)::int AS n FROM operations.operation_events
+        WHERE operation_id = $1 AND detail->>'errorCode' = 'PLAN_STALE'
+          AND detail->'changedBindings' ? 'fingerprint'`,
+      [op.operationId],
+    )
+    expect(rows[0]?.int('n')).toBeGreaterThan(0)
+    expect(drifted(await check(t))).toEqual(['public.da_hand'])
+    await apply(t, 'da_two')
+    expect(drifted(await check(t))).toEqual(['public.da_hand'])
+  })
+
+  it('stops before the next migration of the plan, and what ran stays applied', async () => {
+    const t = await w.registerTarget('dur-b', 'nonprod')
+    await apply(t, 'db_one')
+    const plan = await w.plan(t, {
+      bundles: ['db_two', 'db_three'].map((name) =>
+        w.bundle({ name: name.replace('_', '-'), up: table(name), verify: checks(name, true) }),
+      ),
+    })
+    // The third read is the one before the second migration.
+    const op = await w.apply(plan, {
+      wrap: when('observer', 3, () => byHand(t, 'CREATE TABLE public.db_hand (id int)')),
+    })
+    expect(op.applyOutcome).toBe('partially_applied')
+    expect(drifted(await check(t))).toEqual(['public.db_hand'])
+    await apply(t, 'db_three')
+    expect(drifted(await check(t))).toEqual(['public.db_hand'])
+  })
+
+  it('is not suspected when the migrations of a plan change many kinds of objects', async () => {
+    const t = await w.registerTarget('dur-e', 'nonprod')
+    const up = [
+      "CREATE TYPE public.de_kind AS ENUM ('a', 'b')",
+      "CREATE TABLE public.de_one (id bigint GENERATED ALWAYS AS IDENTITY, k public.de_kind DEFAULT 'a', at date NOT NULL) PARTITION BY RANGE (at)",
+      "CREATE TABLE public.de_part PARTITION OF public.de_one FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+      'CREATE INDEX de_ix ON public.de_one (k)',
+      'CREATE VIEW public.de_view AS SELECT k FROM public.de_one',
+      "CREATE FUNCTION public.de_fn() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+      'ALTER TABLE public.de_one ENABLE ROW LEVEL SECURITY',
+      'CREATE POLICY de_policy ON public.de_one USING (true)',
+      'GRANT SELECT ON public.de_one TO pg_monitor',
+    ]
+    const plan = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          name: 'de-one',
+          declared: 'potentially_breaking',
+          up: `${up.join(';\n')};\n`,
+          verify: checks('de_one', true),
+        }),
+        ...['de_two', 'de_three'].map((name) =>
+          w.bundle({ name: name.replace('_', '-'), up: table(name), verify: checks(name, true) }),
+        ),
+      ],
+    })
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded', applyOutcome: 'applied' })
+    expect((await check(t)).check.status).toBe('clean')
+  })
+
+  it('is a deviation of its own when it comes right after the last migration', async () => {
+    const t = await w.registerTarget('dur-d', 'nonprod')
+    await apply(t, 'dd_one')
+    const plan = await w.plan(t, {
+      bundles: [w.bundle({ name: 'dd-two', up: table('dd_two'), verify: checks('dd_two', true) })],
+    })
+    let done = false
+    const wrap = (inner: Connector): Connector =>
+      Object.assign(Object.create(inner) as Connector, {
+        forTarget: async (...args: Parameters<Connector['forTarget']>) => {
+          if (args[1] === 'verifier' && !done) {
+            done = true
+            await byHand(t, 'CREATE TABLE public.dd_hand (id int)')
+          }
+          return inner.forTarget(...args)
+        },
+      })
+    await w.apply(plan, { wrap })
+    expect(done).toBe(true)
+    expect(drifted(await check(t))).toContain('public.dd_hand')
+  })
+
+  it('ends a rollback too', async () => {
+    const t = await w.registerTarget('dur-c', 'nonprod')
+    await apply(t, 'dc_one')
+    const id = await apply(t, 'dc_two', { down: true })
+    const plan = await w.h.serve.transaction('test.expected.rollback', (tx) =>
+      planMigrationRollback(tx, w.ctx, w.a, t.record.targetId, id, {}),
+    )
+    const op = await w.apply(plan, {
+      wrap: when('observer', 2, () => byHand(t, 'CREATE TABLE public.dc_hand (id int)')),
+    })
+    expect(op).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    expect(drifted(await check(t))).toEqual(['public.dc_hand'])
   })
 })
 

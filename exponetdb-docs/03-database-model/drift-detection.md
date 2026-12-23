@@ -379,11 +379,14 @@ refused as `drift_open`, and added its own objects to the findings.
   somebody removes its objects by hand, the schema is back where it was
   expected, so drift detection has nothing to report; the migration status keeps
   showing it as applied and not verified.
-- **Known limit [PLANNED].** A change another session commits *while* an operation
-  runs is not told apart from the operation's own: the ledger records the
-  schema of the whole database after each migration, and the start of a later
-  migration of the same operation is taken from the one before it. This was so
-  before this change as well.
+- **A change another session commits while an operation runs** ends a
+  transactional migration before its `COMMIT`
+  ([`planning-and-apply.md` §4.3](../04-migrations/planning-and-apply.md#43-transactional-migration)),
+  so it is never recorded as the migration's. The schema a transactional
+  migration left is stored as its own transaction read it: a change made right after it is a
+  deviation of its own, and does not turn the migration's objects into one.
+  **Known limit:** during a non-transactional migration such a change is still
+  not told apart from the operation's own.
 - **Known limit [PLANNED].** A migration that finds its change already made by
   hand (`CREATE INDEX IF NOT EXISTS` after the same index was created by hand,
   `DROP … IF EXISTS`) changes nothing, so the schemas before and after it do not

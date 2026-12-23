@@ -13,6 +13,7 @@ import {
 } from '@exponetdb/operations'
 import type { MigrationFacts } from '@exponetdb/policy'
 import {
+  type CommittedSchema,
   executionRoleFacts,
   insertMigrationEvent,
   insertVerification,
@@ -75,6 +76,7 @@ import {
   incompleteStarts,
   ledgerHashOf,
   readTargetState,
+  schemaOfOthers,
 } from './target.ts'
 import { verifyMigration } from './verification.ts'
 
@@ -564,6 +566,20 @@ export class MigrationRollbackKind implements OperationKind {
           return { outcome: 'not_applied', errorCode: 'MIGRATION_LOCK_TIMEOUT' }
         throw error
       }
+      const readOthers = () =>
+        schemaOfOthers(this.#deps.connector, target, opened, ctx.operationId, project.scope)
+      let others: CommittedSchema
+      try {
+        others = await readOthers()
+      } catch (error) {
+        return {
+          outcome: 'not_applied',
+          errorCode:
+            error instanceof MigrationError || error instanceof TargetError
+              ? error.code
+              : 'TARGET_UNAVAILABLE',
+        }
+      }
       const state = await session.readOnly((tx) =>
         readTargetState(
           tx,
@@ -628,6 +644,7 @@ export class MigrationRollbackKind implements OperationKind {
         trustedExtensions: project.trustedExtensions,
         fingerprintBefore: state.fingerprint,
         stillHolds: () => leaseHeld(this.#deps.store, ctx.operationId, ctx.leaseOwner),
+        others: { before: others, read: readOthers },
         file: 'down.sql',
         record: async (fingerprintAfter, durationMs, statements) => {
           if (!(await markReverted(session, item.migrationId, ctx.operationId))) {
@@ -657,7 +674,13 @@ export class MigrationRollbackKind implements OperationKind {
             gate: step.gate,
           }),
         )
-        return { outcome: 'not_applied', errorCode: step.errorCode }
+        return {
+          outcome: 'not_applied',
+          errorCode: step.errorCode,
+          ...(step.errorCode === 'PLAN_STALE'
+            ? { detail: { changedBindings: ['fingerprint'] } }
+            : {}),
+        }
       }
       const rows = await session.readOnly((tx) => readLedgerRows(tx))
       const baseline = (await session.readOnly((tx) => readLedgerMeta(tx)))?.baselineId ?? null

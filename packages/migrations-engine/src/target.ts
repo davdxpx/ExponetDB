@@ -1,6 +1,8 @@
 import { type LedgerRow, ledgerStateHash } from '@exponetdb/migrations/format'
 import {
   type CatalogReader,
+  type CommittedSchema,
+  committedSchema,
   type IdentityMarker,
   installedExtensions,
   type LedgerMeta,
@@ -17,7 +19,12 @@ import {
   TargetError,
 } from '@exponetdb/postgres'
 import type { StoredCodeCatalog } from '@exponetdb/postgres/parser'
-import { RegistryError } from '@exponetdb/registry'
+import {
+  type Connector,
+  type OpenedSession,
+  RegistryError,
+  type TargetRecord,
+} from '@exponetdb/registry'
 import { MigrationError } from './errors.ts'
 
 /**
@@ -220,6 +227,36 @@ export async function readObservedState(
     serverVersionNum: tx.facts.serverVersionNum,
     inRecovery: (await tx.query(RECOVERY))[0]?.bool('in_recovery') ?? true,
     observedAt: new Date().toISOString(),
+  }
+}
+
+/**
+ * The schema of a target as other sessions see it (planning-and-apply.md §4.3), on a session of its
+ * own at the address the migration's session has. A standby behind that address would answer from
+ * the past, so it is refused.
+ */
+export async function schemaOfOthers(
+  connector: Connector,
+  target: TargetRecord,
+  /** The migration's own session: the same server must answer. */
+  writer: Pick<OpenedSession, 'session' | 'endpoint'>,
+  operationId: string,
+  scope: ManagedScope,
+): Promise<CommittedSchema> {
+  const { session } = await connector.forTarget(target, 'observer', operationId, {
+    endpointId: writer.endpoint.endpointId,
+  })
+  try {
+    const recovery = await session.readOnly((tx) => tx.query(RECOVERY))
+    if (
+      recovery[0]?.bool('in_recovery') !== false ||
+      session.facts.databaseOid !== writer.session.facts.databaseOid
+    ) {
+      throw new MigrationError('TARGET_IDENTITY_MISMATCH')
+    }
+    return await committedSchema(session, scope, { statementTimeoutMs: 30_000 })
+  } finally {
+    await session.close()
   }
 }
 

@@ -1,9 +1,12 @@
 import type { JsonObject } from '@exponetdb/kernel'
 import { normalizeSqlSource } from '@exponetdb/migrations/format'
 import {
+  type CommittedSchema,
+  changedCatalogs,
   changedGuards,
   changedLedgerParts,
   checkExpectations,
+  committedWithin,
   type EngineGuards,
   executionRoleFacts,
   type IndexState,
@@ -24,6 +27,7 @@ import {
   readLedgerGuard,
   readTableOfIndex,
   reviewedStatements,
+  type Snapshot,
   snapshotWithin,
   sql,
   TargetError,
@@ -50,7 +54,8 @@ import type { ManagedScope } from './target.ts'
  * engine guards read around each and the ledger guard after each (as the
  * migrator); SET CONSTRAINTS ALL IMMEDIATE and both guards once more;
  * RESET ROLE; L0 (engine catalog assertions); fingerprint after (in the
- * transaction); ledger row and `applied` event; the lease checked; COMMIT
+ * transaction); ledger row and `applied` event; the committed schema read
+ * once more on another session; the lease checked; COMMIT
  * ```
  *
  * DDL, ledger row and event commit together. Anything before `COMMIT`
@@ -58,7 +63,15 @@ import type { ManagedScope } from './target.ts'
  * nothing is executed again; reconciliation reads the ledger.
  */
 export type StepResult =
-  | { readonly result: 'applied'; readonly fingerprintAfter: string; readonly durationMs: number }
+  | {
+      readonly result: 'applied'
+      readonly fingerprintAfter: string
+      readonly durationMs: number
+      /** What the transaction left, read inside it; absent on a replay. */
+      readonly snapshot?: Snapshot
+      /** What the other sessions see once it is committed, when another migration follows. */
+      readonly committed?: CommittedSchema
+    }
   | {
       readonly result: 'failed'
       readonly errorCode: string
@@ -86,6 +99,18 @@ export interface StepInput {
   readonly fingerprintBefore: string | null
   /** Checked right before COMMIT: a worker that lost its lease rolls back instead. */
   readonly stillHolds: () => Promise<boolean>
+  /**
+   * The schema as every other session sees it: `before` from before the schema this migration
+   * starts from was compared with the expected one, `read` reads it again right before COMMIT.
+   * Another session that changed it in between ends the migration: its change would be recorded
+   * as this migration's.
+   */
+  readonly others?: {
+    readonly before: CommittedSchema
+    readonly read: () => Promise<CommittedSchema>
+    /** Another migration of the plan follows: it needs to know what this one left. */
+    readonly followed?: boolean
+  }
   /** Which file runs: `up.sql` (apply, the default) or `down.sql` (an explicit rollback plan). */
   readonly file?: 'up.sql' | 'down.sql'
   /**
@@ -392,6 +417,32 @@ export async function runTransactional(input: StepInput): Promise<StepResult> {
         detail: { revision: item.revision, statements: reviewed.statements.length },
       })
     }
+    let left: CommittedSchema | undefined
+    if (input.others !== undefined) {
+      // Idle in its transaction while the other session reads: longer than the connection's default.
+      await session.query(
+        sql`SELECT pg_catalog.set_config('idle_in_transaction_session_timeout', '120s', true)`,
+      )
+      if (input.others.followed === true) left = await committedWithin(reader, input.scope)
+      let now: CommittedSchema
+      try {
+        now = await input.others.read()
+      } catch (error) {
+        // Not known is not unchanged: the transaction rolls back (finally).
+        return failed('TARGET_UNAVAILABLE', {
+          sqlstate: sqlstateOf(error),
+          gate: { guard: 'other_sessions', check: 'unavailable' },
+        })
+      }
+      const catalogs = changedCatalogs(input.others.before, now)
+      if (catalogs.length > 0) {
+        return failed('PLAN_STALE', {
+          gate: { guard: 'other_sessions', changed: catalogs.join(',').slice(0, 200) },
+        })
+      }
+      // Still there: a COMMIT on a session that was ended would leave the outcome unknown.
+      await session.query(sql`SELECT 1`)
+    }
     if (!(await input.stillHolds())) {
       return failed('OPERATION_CANCELLED')
     }
@@ -402,6 +453,8 @@ export async function runTransactional(input: StepInput): Promise<StepResult> {
       result: 'applied',
       fingerprintAfter: snapshot.fingerprint,
       durationMs: Date.now() - started,
+      ...('document' in snapshot ? { snapshot } : {}),
+      ...(left === undefined ? {} : { committed: left }),
     }
   } catch (error) {
     if (commitSent && !committed) {

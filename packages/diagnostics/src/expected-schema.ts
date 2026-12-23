@@ -36,9 +36,10 @@ import { type BaselineRecord, currentBaseline, sameScope, scopeOfHeader } from '
  * - started exactly where the one before it ended (the first: at the baseline).
  *
  * It stops at the first one that does not. A change made outside between two
- * operations breaks the chain, so it is not adopted. What the ledger cannot
- * tell apart is a change another session commits while an operation runs: the
- * schema the migration left then contains it. Migrations that were
+ * operations breaks the chain, so it is not adopted; one that another session
+ * commits while a transactional migration runs ends that migration. What the
+ * ledger cannot tell apart is such a change during a non-transactional one: the
+ * schema it left then contains it. Migrations that were
  * rolled back are passed over: if the rollback did not restore the schema,
  * the next migration did not start where the chain stands.
  *

@@ -71,6 +71,12 @@ export {
 } from './introspection/canonical.ts'
 export { type ClusterFingerprint, clusterFingerprint } from './introspection/cluster.ts'
 export {
+  type CommittedSchema,
+  changedCatalogs,
+  committedSchema,
+  committedWithin,
+} from './introspection/committed.ts'
+export {
   criticalDrift,
   type DocumentDiff,
   diffDocuments,
