@@ -559,6 +559,24 @@ finished operation holds no lease") into `operation_state_changed`, answered
 or another table, stays `500 INTERNAL`, because it can signal a defect
 (REV-STAB F3).
 
+**[DECIDED]** ([ADR-0049 §5](../01-architecture/adr/0049-long-data-changes-in-pieces.md#5-slices-so-that-nothing-else-waits),
+2026-12-23) **An operation that runs in slices.** The `execute` of a kind may answer `continue`: the change is not
+finished, and the worker is free for other operations until the next slice is due. The operation stays
+`running`, keeps its domains and its `attempt`. That it was given back on purpose is a mark in
+`operations.operation_slices`: the transaction that ends the lease writes it, the one that takes the next
+lease removes it. A worker that vanished leaves no mark, so its operation is reconciled like any other.
+
+- The claim takes a marked operation when its time has come, after the operations that wait to start, and passes
+  over a paused one. A stop that a person asked for makes it due at once, and so does a pause of more than 24 hours.
+- The next slice gets what the last one wrote down (`ExecutionContext.slice`) and asks again whether what
+  authorized the operation still holds (`readmit`). It never answers "not applied" for something it could not look at.
+- A worker that stops lets the kind end its slice early (`stopping`), so an update of ExponetDB interrupts no run.
+- Marked operations do not count as expired leases in the metrics.
+
+Only a migration whose data change runs in pieces uses it
+([`failure-and-recovery.md` §2.1](../04-migrations/failure-and-recovery.md#21-a-data-change-in-pieces)).
+Proven by `packages/operations/test/slices.int.test.ts`.
+
 If a worker dies, its lease expires. Another worker takes the operation over and
 **does not resume blindly**: it calls the kind's `reconcile` with the recorded
 steps. For a migration, reconciliation reads the target ledger (was the ledger

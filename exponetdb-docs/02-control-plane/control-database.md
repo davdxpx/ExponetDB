@@ -49,7 +49,7 @@ grouped by owning package; each package owns its tables and migrations
 | secrets | `secret_keys` (key ids, wrapped data keys, status), `secrets` (metadata: purpose, subject, version, state), `secret_blobs_worker`, `secret_blobs_observer`, `secret_blobs_auth`, `secret_blobs_gateway` (ciphertext and AAD per consumer, [`../08-auth-and-security/secrets.md` §4](../08-auth-and-security/secrets.md#4-separation)) |
 | auth | `identities`, `identity_credentials` (password hashes, TOTP, WebAuthn), `external_subjects`, `identity_providers`, `web_sessions`, `roles`, `role_permissions`, `role_bindings`, `oauth_clients`, `oauth_client_metadata_cache`, `oauth_grants`, `oauth_authorization_codes`, `oauth_tokens` (hashes only), `api_keys` (hashes only), `reauth_events` |
 | policy | `policy_settings` (scoped configuration), `maintenance_windows` |
-| operations | `plans`, `plan_bodies` (canonical JSON, compressed), `operations`, `operation_events`, `operation_locks`, `approvals`, `break_glass_grants`, `idempotency_keys`, `jobs`, `job_events` |
+| operations | `plans`, `plan_bodies` (canonical JSON, compressed), `operations`, `operation_events`, `operation_locks`, `operation_slices` (an operation that gives the worker back between two slices), `approvals`, `break_glass_grants`, `idempotency_keys`, `jobs`, `job_events` |
 | migrations | `migration_bundles` (content-addressed bytes), `migration_bundle_revisions` (verify revisions), `ledger_mirror`, `verification_mirror`, `evidence_records`, `legacy_import_reports`, `schema_documents` (canonical documents by fingerprint) |
 | diagnostics | `health_samples` (partitioned by day), `statement_stats_samples` (partitioned), `findings`, `target_status` (latest state per target) |
 | nodes | `node_heartbeats_latest`, `node_state_transitions`, `node_capability_reports`, `agent_ca` (CA certificate chain, wrapped keys) |
@@ -207,6 +207,7 @@ grants, triggers and the absence of `PUBLIC` privileges.
 | `operations.operations` | SELECT, INSERT, UPDATE (state and outcomes: approve or cancel before execution only, `EXO02`) | SELECT, INSERT, UPDATE (state, outcomes, lease) | none | none |
 | `operations.operation_events` | SELECT, INSERT | SELECT, INSERT | none | none |
 | `operations.operation_locks` (row-level security) | SELECT | SELECT, INSERT (live operations), DELETE (finished operations only) | none | none |
+| `operations.operation_slices` | SELECT, UPDATE (pause and stop only) | SELECT, INSERT, UPDATE (everything but the request to stop) | none | none |
 | `operations.idempotency_keys` (row-level security) | SELECT, INSERT, UPDATE | SELECT, DELETE (expired only) | none | none |
 
 Each later Wave 2 bundle adds its rows to this table; the behavior behind

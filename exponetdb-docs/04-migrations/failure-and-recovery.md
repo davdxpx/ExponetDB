@@ -300,10 +300,10 @@ For `transactional: false`:
 
 **[DECIDED]** ([ADR-0049](../01-architecture/adr/0049-long-data-changes-in-pieces.md), 2026-12-23)
 A bundle whose only statement is `PREPARE exponetdb_pieces …` runs one `UPDATE` or `DELETE` in
-pieces cut by the primary key, each in a transaction of its own. Built is the first part: the form
-is recognized, the plan says why a change cannot run in pieces or what it means, and it is
-denied by the rule `pieces_not_built`. Nothing can run it yet; outside of `up.sql` at planning,
-`PREPARE` stays a forbidden statement, also for the executor. [PLANNED] is what follows.
+pieces cut by the primary key, each in a transaction of its own. The plan says why a change cannot run
+in pieces or what it means. The engine that runs it is built; planning still denies it with the rule
+`pieces_not_built` until a person can pause and stop a run in every interface [PLANNED]. Outside of such a
+bundle, `PREPARE` stays a forbidden statement.
 
 **A run is not one transaction.** Until its end every reader sees a mixture of rows in the old and
 in the new form, and a stop leaves exactly that behind:
@@ -314,6 +314,24 @@ in the new form, and a stop leaves exactly that behind:
   there; giving the migration up ends it, and the same change planned anew passes over the rows that are done.
 - Nothing goes back by itself. The way back is to keep the old value: fill a new column, switch the reads, and
   drop the old column in a later migration.
+
+**What stops a run, and what then** (`packages/migrations-engine/src/piece-runner.ts`):
+
+| What happened | Outcome | Way on |
+|---|---|---|
+| Locks refused before the statement of a piece ran | the run goes on: it waits 1, 2, 4 … 60 s and asks for a smaller range | none needed |
+| The database is busy (a session waits for a lock, a standby or the archive is behind, connections run out, pieces became slow), it does not answer, or another session holds its schema lock | the run goes on after a wait; after 30 minutes without a piece it pauses itself | continue, or stop |
+| The statement of a piece failed, whatever the reason; it changes a row again when it runs twice; a deferred trigger failed; a guard changed | `partially_applied` at the last bound (`not_applied` when no piece had finished) | repair the cause, then a resume plan; or give it up |
+| A person stopped it, or a pause lasted more than 24 hours | `partially_applied` at the last bound | a resume plan with its own approval, or give it up |
+| The approval, a role, the ledger or the schema changed between two slices | `partially_applied`, with the code of the refusal (`GRANT_REVOKED`, `PLAN_STALE`) | the same |
+| The worker vanished, or the connection broke in a piece or at its `COMMIT` | `needs_attention`, outcome unknown | a resume plan: the event log says which piece was the last |
+| The log of the target does not end with the event the last slice wrote (the target or the Control Store was set back) | `needs_attention`, outcome unknown | look first which of the two is right, then the same |
+| A row has the smallest value of the key's type, or a transaction that writes the table does not end within the lock wait | `not_applied`, nothing ran | change that row, or plan it again |
+
+The end of the run, `last` and the number of rows stand in the latest `nontx_started` event of the migration
+(`detail.pieces`), with `stop` when it ended early. A finished piece and its event are one transaction, so this is
+what the table holds. Proven by `packages/migrations-engine/test/pieces-run.int.test.ts` on real PostgreSQL, where every row counts
+how often it was changed.
 
 ## 3. `down.sql`
 

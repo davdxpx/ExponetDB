@@ -464,3 +464,117 @@ describe('between two slices', () => {
     await holder.end()
   })
 })
+
+describe('the brake on a real database', () => {
+  const holding = async (id: string) => {
+    const { rows } = await w.h.worker.query(
+      'test.pieces.holds',
+      `SELECT progress -> 'pace' -> 'holds' AS holds, paused_at IS NOT NULL AS paused, pause_reason
+         FROM operations.operation_slices WHERE operation_id = $1`,
+      [id],
+    )
+    return {
+      holds: rows[0]?.json('holds'),
+      paused: rows[0]?.bool('paused'),
+      reason: rows[0]?.textOrNull('pause_reason'),
+    }
+  }
+
+  it('waits while a session of the application waits for a lock, then goes on', async () => {
+    await table('braked', 1000)
+    await admin((c) => c.query('CREATE TABLE elsewhere (id int)'))
+    const id = await start(bundle('braked'))
+    const [holder, waiter] = [
+      await superuserClient(pg, t.database),
+      await superuserClient(pg, t.database),
+    ]
+    await holder.query('BEGIN; LOCK TABLE elsewhere')
+    const waits = waiter.query('SELECT 1 FROM elsewhere')
+    await new Promise((r) => setTimeout(r, 1200))
+    await w.drive({ polls: 1 })
+    expect(await w.operation(id)).toMatchObject({ state: 'running' })
+    expect(await holding(id)).toMatchObject({ holds: ['sessions_waiting'], paused: false })
+    expect((await state('braked')).touched).toBe(0)
+    await holder.query('ROLLBACK')
+    await waits
+    expect(await toEnd(id)).toMatchObject({ state: 'succeeded' })
+    await holder.end()
+    await waiter.end()
+  })
+
+  it('asks again for locks that were refused, and pauses itself when nothing goes through', async () => {
+    await table('refused', 1000)
+    const id = await start(bundle('refused'))
+    await toEnd(id, { pace: SMALL }, async () => (await state('refused')).touched > 0)
+    const { touched } = await state('refused')
+    const holder = await superuserClient(pg, t.database)
+    // The application holds the next rows and does not let go.
+    await holder.query(`BEGIN; SELECT 1 FROM refused WHERE cents IS NULL FOR UPDATE`)
+    await w.drive({ polls: 1 })
+    expect(await holding(id)).toMatchObject({ holds: ['locks_refused'], paused: false })
+    expect((await state('refused')).touched).toBe(touched)
+    await w.h.worker.query(
+      'test.pieces.idle',
+      `UPDATE operations.operation_slices
+          SET next_at = clock_timestamp(), progress = jsonb_set(progress, '{pace,idleMs}', '1800000')
+        WHERE operation_id = $1`,
+      [id],
+    )
+    await w.drive({ polls: 1 })
+    expect(await holding(id)).toMatchObject({ paused: true, reason: 'no_progress' })
+    await holder.query('ROLLBACK')
+    await holder.end()
+    await slices(id, 'paused_at = NULL, paused_by = NULL, pause_reason = NULL')
+    expect(await toEnd(id)).toMatchObject({ state: 'succeeded' })
+    expect(await state('refused')).toMatchObject({ old: 0, most: 1 })
+  })
+})
+
+describe('a connection that breaks at any moment', () => {
+  // Every statement of a run of three pieces in turn, once before it runs and once after.
+  it.each([
+    ['before', 0],
+    ['before', 1],
+    ['after', 0],
+    ['after', 1],
+  ])(
+    '%s a statement (%i): what the target says is what is in the table',
+    async (when, half) => {
+      const name = `any_${when}_${half}`
+      await table(name, 0)
+      for (let n = 1 + 3 * half; ; n += 6) {
+        await admin((c) =>
+          c.query(
+            `TRUNCATE ${name}; INSERT INTO ${name} SELECT g, g / 100.0 FROM generate_series(1, 60) g`,
+          ),
+        )
+        const b = bundle(name)
+        const id = await start(b)
+        let broke = false
+        const op = await toEnd(id, {
+          pace: { largest: 20 },
+          wrap: instead(
+            () => true,
+            n,
+            async (run, rollback) => {
+              broke = true
+              await (when === 'after' ? run() : undefined)
+              await rollback().catch(() => undefined)
+              return lost()
+            },
+          ),
+        })
+        const told = Number((await last(idOf(b)))?.['rows'] ?? 0)
+        const { touched } = await state(name)
+        if (op.state === 'succeeded') expect(touched).toBe(60)
+        else expect(`${n}: ${touched}`).toBe(`${n}: ${told}`)
+        if (op.applyOutcome === 'unknown' || op.applyOutcome === 'partially_applied') {
+          expect(await resumed(idOf(b))).toMatchObject({ state: 'succeeded' })
+          expect(await state(name)).toEqual({ rows: 60, old: 0, most: 1, touched: 60 })
+        }
+        if (!broke) break
+      }
+    },
+    110_000,
+  )
+})
