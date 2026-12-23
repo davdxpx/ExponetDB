@@ -1293,7 +1293,8 @@ describe('the plan review page', () => {
     })
     mountApp(`/changes/plans/${PLAN}`, failing)
     expect(await screen.findByText('The plan store is unavailable.')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no Plan.')).toBeInTheDocument()
+    expect(screen.getByText('Could not read plan')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Page not found' })).toBeNull()
     // While the plan is not read, the title is the page's name and no action is offered.
     expect(screen.getByRole('heading', { level: 1, name: 'Plan review' })).toBeInTheDocument()

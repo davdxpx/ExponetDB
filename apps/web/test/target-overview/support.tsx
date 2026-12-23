@@ -345,7 +345,7 @@ export function operationFixture(over: Partial<OperationRead> = {}): OperationRe
     applyOutcome: 'applied',
     verificationOutcome: 'passed',
     planId: 'pln_00000000000000000000000001',
-    actor: { kind: 'human', identityId: 'idn_00000000000000000000000001' },
+    actor: { kind: 'human', identityId: 'idn_00000000000000000000000001', via: 'web' },
     approvalUrl: null,
     createdAt: minutesAgo(30),
     updatedAt: minutesAgo(20),

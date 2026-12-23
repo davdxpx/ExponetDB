@@ -73,7 +73,7 @@ describe('ReadableView: failed read', () => {
     ).toBeInTheDocument()
     expect(alert).toHaveTextContent('The target did not answer within 5 seconds.')
     expect(alert).toHaveTextContent('TARGET_UNREACHABLE')
-    expect(alert).toHaveTextContent('This does not mean there is no backup inventory.')
+    expect(alert).toHaveTextContent('This does not mean that nothing is there.')
   })
 
   it('never shows the empty content, whatever isEmpty answers', () => {

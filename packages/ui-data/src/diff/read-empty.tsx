@@ -1,4 +1,4 @@
-import { EmptyState, type HeadingLevel, type ReadMeta } from '@exponetdb/ui-patterns'
+import { EmptyState, type HeadingLevel, inSentence, type ReadMeta } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 
 export interface ReadEmptyProps {
@@ -15,7 +15,8 @@ export interface ReadEmptyProps {
  * found none, and a partial read says only that the part that was read has
  * none, because what is missing may be what was asked for.
  */
-export function ReadEmpty({ title, noun, meta, headingLevel }: ReadEmptyProps): ReactNode {
+export function ReadEmpty({ title, meta, headingLevel, ...props }: ReadEmptyProps): ReactNode {
+  const noun = inSentence(props.noun)
   const description =
     meta.state === 'stale'
       ? `The last successful read found no ${noun}.`

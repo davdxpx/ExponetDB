@@ -5,6 +5,7 @@ import type { ResponseOf } from '../../lib/api/client.ts'
 import { useApi } from '../../lib/api/context.tsx'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { useSettled } from '../fleet/settled.ts'
 import { targetListQuery } from '../targets/keys.ts'
 import { type DatabaseGroups, toDatabaseGroups } from './databases.ts'
 import { type EnvironmentList, toEnvironmentList } from './environments.ts'
@@ -53,7 +54,7 @@ export function useTargetHealth(path: string, enabled = true): TargetRead<Target
   const { client } = useApi()
   const query = useQuery(targetHealthQuery(client, path, enabled))
   return {
-    readable: toReadable(query),
+    readable: toReadable(useSettled(query)),
     notFound: notFoundOf(query),
     refetch: () => void query.refetch(),
     fetching: query.isFetching,

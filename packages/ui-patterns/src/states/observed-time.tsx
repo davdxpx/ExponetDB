@@ -15,6 +15,23 @@ export interface ObservedTimeProps {
   className?: string
 }
 
+/** The words and the UTC time in brackets: a line may break between the two, never inside one. */
+function WithDate({
+  text,
+  utc,
+}: {
+  readonly text: string
+  readonly utc: string | undefined
+}): ReactNode {
+  if (utc === undefined) return text
+  return (
+    <>
+      <span className="whitespace-nowrap">{text}</span>{' '}
+      <span className="whitespace-nowrap">({utc})</span>
+    </>
+  )
+}
+
 /**
  * When something was observed, as a `<time>` element. A value that is not a
  * date is shown as "time unknown": a wrong or missing time is never replaced by
@@ -36,7 +53,7 @@ export function ObservedTime({
   }
   return (
     <time dateTime={iso} className={className}>
-      {withDate && utc !== undefined ? `${age} (${utc})` : age}
+      <WithDate text={age} utc={withDate ? utc : undefined} />
     </time>
   )
 }
@@ -71,7 +88,7 @@ export function DeadlineTime({
   }
   return (
     <time dateTime={iso} className={className}>
-      {withDate && utc !== undefined ? `${until} (${utc})` : until}
+      <WithDate text={until} utc={withDate ? utc : undefined} />
     </time>
   )
 }

@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { sourcePhrase } from '../badges/source-label.tsx'
 import type { ReadFailure, ReadSource } from '../readable.ts'
 import type { NowInput } from './format.ts'
+import { inSentence } from './in-sentence.ts'
 import { ObservedTime } from './observed-time.tsx'
 
 export interface StaleBannerProps {
@@ -46,7 +47,7 @@ export function StaleBanner({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <AlertTitle>{`Showing an earlier read of ${what}`}</AlertTitle>
+          <AlertTitle>{`Showing an earlier read of ${inSentence(what)}`}</AlertTitle>
           <AlertDescription>
             <p>
               {`Source: ${sourcePhrase(source)}. Observed `}

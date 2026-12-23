@@ -226,7 +226,7 @@ describe('the findings list is a truthful read', () => {
     expect(await screen.findByText(/Could not read findings/)).toBeInTheDocument()
     expect(document.body.textContent).toContain('INTERNAL_ERROR')
     expect(screen.queryByRole('table')).toBeNull()
-    expect(document.body.textContent).not.toContain('no open finding')
+    expect(document.body.textContent).not.toContain('No open finding')
     world.failures.clear()
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     await table()
@@ -267,16 +267,14 @@ describe('the findings list is a truthful read', () => {
   it('says there is no open finding only after a read that succeeded', async () => {
     mountApp('/findings', worldWithFindings([]))
     expect(
-      await screen.findByText('The read succeeded: no open finding on the databases you may read.'),
+      await screen.findByText('No open finding on the databases you may read'),
     ).toBeInTheDocument()
     expect(screen.queryByRole('table')).toBeNull()
   })
 
   it('says no finding matches the filters when a filtered read is empty', async () => {
     mountApp('/findings?severity=critical', worldWithFindings([]))
-    expect(
-      await screen.findByText('The read succeeded: no finding matches these filters.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('No finding matches')).toBeInTheDocument()
   })
 
   it('shows a loading state while the list is read', async () => {
@@ -291,7 +289,7 @@ describe('the findings list is a truthful read', () => {
     mountApp('/findings', world)
     await screen.findByRole('heading', { level: 1, name: 'Findings' })
     expect(screen.queryByRole('table')).toBeNull()
-    expect(screen.queryByText(/The read succeeded/)).toBeNull()
+    expect(document.querySelector('[data-empty="findings"]')).toBeNull()
     release()
     await table()
   })

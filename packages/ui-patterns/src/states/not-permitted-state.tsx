@@ -1,7 +1,7 @@
 import { Lock } from '@exponetdb/icons'
 import type { ReactNode } from 'react'
-
 import type { HeadingLevel } from './heading.tsx'
+import { inSentence } from './in-sentence.ts'
 import { StateMessage } from './state-message.tsx'
 
 interface NotPermittedBase {
@@ -38,7 +38,7 @@ export function NotPermittedState({
     <StateMessage
       data-state="not-permitted"
       icon={<Lock aria-hidden className="size-5 text-foreground-light" />}
-      title={`You do not have access to ${what}`}
+      title={`You do not have access to ${inSentence(what)}`}
       headingLevel={headingLevel}
       className={className}
       actions={actions}

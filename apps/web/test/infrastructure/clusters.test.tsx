@@ -102,7 +102,7 @@ describe('the clusters page', () => {
     const world = new World()
     world.failures.set('GET /api/v1/clusters', { status: 500, code: 'INTERNAL', message: 'Boom.' })
     mountApp('/infrastructure/clusters', world)
-    expect(await screen.findByText('Could not read Cluster list')).toBeInTheDocument()
+    expect(await screen.findByText('Could not read cluster list')).toBeInTheDocument()
     expect(screen.queryByText('No clusters yet')).toBeNull()
   })
 
@@ -111,7 +111,7 @@ describe('the clusters page', () => {
     world.clusters = []
     mountApp('/infrastructure/clusters', world)
     expect(await screen.findByText('No clusters yet')).toBeInTheDocument()
-    expect(screen.queryByText('Could not read Cluster list')).toBeNull()
+    expect(screen.queryByText('Could not read cluster list')).toBeNull()
   })
 
   it('shows an old read as stale with its age and a refresh', async () => {
@@ -124,7 +124,7 @@ describe('the clusters page', () => {
         { updatedAt: Date.now() - 5 * 60_000 },
       ),
     )
-    expect(await screen.findByText('Showing an earlier read of Cluster list')).toBeInTheDocument()
+    expect(await screen.findByText('Showing an earlier read of cluster list')).toBeInTheDocument()
     expect(document.querySelector('[data-state="stale"]')?.textContent).toMatch(
       /Observed [45] min ago/,
     )
