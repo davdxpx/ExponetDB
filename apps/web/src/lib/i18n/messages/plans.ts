@@ -156,6 +156,8 @@ export const plansMessages = {
   'plans.check.approvals.rejected': 'Rejected: the operation was canceled and nothing ran.',
   'plans.check.approvals.expired':
     'Nobody decided within the approval window: the operation was canceled and nothing ran.',
+  'plans.check.approvals.notStarted':
+    'Approved, but not started in time, so the approval no longer holds: the operation was canceled and nothing ran.',
   'plans.check.approvals.canceled':
     'Ended without a decision: the operation was canceled before it started.',
   'plans.check.approvals.decidedBy': 'Decided by',
@@ -289,6 +291,10 @@ export const plansMessages = {
   'plans.filter.target.clear': 'Show every target',
   'plans.filter.clear': 'Clear filters',
   // Withdrawing a plan.
+  'plans.again.button': 'Plan again',
+  'plans.again.hint':
+    'Makes a new plan of the same migrations as they are stored now. It is checked and approved like the first one; nothing runs yet. Lint settings and invariants of a project file are not part of it: with those, plan from the project.',
+  'plans.again.noGrant': 'The new plan does not use the break-glass grant of this one.',
   'plans.withdraw.button': 'Withdraw plan',
   'plans.withdraw.title': 'Withdraw this plan?',
   'plans.withdraw.description':

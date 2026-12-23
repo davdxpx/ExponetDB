@@ -740,6 +740,50 @@ describe('the approval window', () => {
     )
     expect(rows[0]?.text('code')).toBe('APPROVAL_EXPIRED')
   })
+
+  it('starts nothing on an approval older than a day, whether the sweep ran or not', async () => {
+    const kind = syntheticKind('synthetic.start_window')
+    const approved = async (hours: number) => {
+      const id = await queue(kind)
+      await db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query('SET LOCAL session_replication_role = replica')
+        await c.query(
+          `INSERT INTO operations.operation_events (operation_id, kind, from_state, to_state, detail, at)
+           VALUES ($1, 'transition', 'awaiting_approval', 'queued', '{}', clock_timestamp() - make_interval(hours => $2))`,
+          [id, hours],
+        )
+        await c.query('COMMIT')
+      })
+      return id
+    }
+    const first = await approved(25)
+    const result = await run(kind)
+    expect(result).toMatchObject({
+      status: 'done',
+      operation: { operationId: first, state: 'canceled', applyOutcome: 'not_started' },
+    })
+    const { rows } = await as('exdb_worker').query(
+      'test.start_window.event',
+      `SELECT detail ->> 'errorCode' AS code, detail ->> 'reason' AS reason
+         FROM operations.operation_events WHERE operation_id = $1 AND to_state = 'canceled'`,
+      [first],
+    )
+    expect([rows[0]?.text('code'), rows[0]?.text('reason')]).toEqual([
+      'APPROVAL_EXPIRED',
+      'start_window',
+    ])
+    const second = await approved(25)
+    const inTime = await approved(23)
+    const swept = await as('exdb_worker').transaction('test.approvals.expire', (tx) =>
+      expireAwaitingApprovals(tx, WORKER_ACTOR, { clock: systemClock }),
+    )
+    expect(swept).toBe(1)
+    expect((await readOperation(as('exdb_worker'), second))?.state).toBe('canceled')
+    expect(kind.calls.execute).toBe(0)
+    expect(await run(kind)).toMatchObject({ operation: { operationId: inTime } })
+    expect(kind.calls.execute).toBe(1)
+  })
 })
 
 // VC-058, VC-007: an unknown outcome parked in needs_attention after one reconcile and was never

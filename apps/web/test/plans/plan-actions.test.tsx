@@ -57,6 +57,81 @@ async function raw(): Promise<HTMLElement> {
   })
 }
 
+describe('plan again', () => {
+  const again = { name: 'Plan again' }
+  const plain = hostilePlan().change?.content as Record<string, unknown>
+  const world = (over: Partial<PlanRead>) => {
+    const w = new World()
+    w.permissions = ['migrations.plan']
+    w.plans.set(PLAN, ownActive(over))
+    return w
+  }
+
+  it('makes a new plan of the same migrations from an expired one and opens it', async () => {
+    const user = userEvent.setup()
+    const w = world({ state: 'expired' })
+    mountApp(`/changes/plans/${PLAN}`, w)
+    const button = await within(await header()).findByRole('button', again)
+    expect(await axeViolations(document.body)).toEqual([])
+    await user.click(button)
+    await waitFor(() => expect(w.posts('/migrations/plans')).toHaveLength(1))
+    expect(w.posts('/migrations/plans')[0]?.body).toEqual({ migrationIds: [MIGRATION] })
+    // The new plan is active: its page offers Apply.
+    expect(await screen.findByRole('button', { name: 'Apply' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', again)).toBeNull()
+  })
+
+  it('keeps the wait for locks and says that a grant is not carried over', async () => {
+    const user = userEvent.setup()
+    const change = {
+      content: { ...plain, execution: { lockWaitSeconds: 600 }, breakGlass: { rules: [] } },
+      analysis: {},
+    }
+    const w = world({ state: 'expired', change } as unknown as Partial<PlanRead>)
+    mountApp(`/changes/plans/${PLAN}`, w)
+    const button = await within(await header()).findByRole('button', again)
+    expect(screen.getByText(/does not use the break-glass grant/)).toBeInTheDocument()
+    await user.click(button)
+    await waitFor(() =>
+      expect(w.posts('/migrations/plans')[0]?.body).toEqual({
+        migrationIds: [MIGRATION],
+        lockWaitSeconds: 600,
+      }),
+    )
+  })
+
+  it.each([
+    ['an active plan', { state: 'active' }, ['migrations.plan']],
+    ['another kind', { state: 'expired', kind: 'migration.resume' }, ['migrations.plan']],
+    ['someone who may not plan', { state: 'expired' }, []],
+  ] as const)('is not offered for %s', async (_, over, permissions) => {
+    const w = world(over as Partial<PlanRead>)
+    w.permissions = [...permissions]
+    mountApp(`/changes/plans/${PLAN}`, w)
+    expect(within(await header()).queryByRole('button', again)).toBeNull()
+  })
+
+  it('follows what the server says of a used plan', async () => {
+    for (const [nextAction, applyOutcome] of [
+      ['replan', 'not_started'],
+      ['replan', 'partially_applied'],
+      ['resume', 'not_started'],
+    ] as const) {
+      const w = world({ state: 'consumed', operationId: OP })
+      w.operations.set(OP, operationFor(OP, { state: 'canceled', nextAction, applyOutcome }))
+      mountApp(`/changes/plans/${PLAN}`, w)
+      const block = await header()
+      if (nextAction === 'replan' && applyOutcome === 'not_started') {
+        expect(await within(block).findByRole('button', again)).toBeInTheDocument()
+      } else {
+        await waitFor(() => expect(block.textContent).toMatch(/canceled/i))
+        expect(within(block).queryByRole('button', again)).toBeNull()
+      }
+      cleanup()
+    }
+  })
+})
+
 describe('withdraw a plan', () => {
   it('withdraws the person’s own active plan after a confirmation and shows the withdrawn state', async () => {
     const user = userEvent.setup()
