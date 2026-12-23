@@ -116,6 +116,21 @@ async function scopeNext(
   return hint.length === 0 ? ['exponetdb auth scopes', 'exponetdb auth presets'] : hint
 }
 
+/**
+ * The next step of a `TIER_NOT_PERMITTED` refusal: the scopes are there, the tier is not. A tier
+ * is a choice on the consent page, never a flag, so the sign-in is the same and the login's own
+ * hint says what to tick there. A key's tiers change on the server.
+ */
+async function tierNext(ctx: RunContext, remote: Remote | undefined): Promise<string[]> {
+  const resolved = remote ?? (await resolveServer(ctx).catch(() => undefined))
+  if ((resolved?.profile?.auth.method ?? 'oauth') !== 'oauth') return ['exponetdb profile show']
+  const server = resolved?.server
+  const stored =
+    server === undefined ? undefined : await ctx.tokens.read(server).catch(() => undefined)
+  const scopes = stored === undefined ? [] : scopeList(stored.scope)
+  return scopeHint([], scopes, server === undefined ? '' : ` --server ${server}`)
+}
+
 function cliFailure(command: string, e: CliError): CommandResult {
   return {
     command,
@@ -340,6 +355,10 @@ export async function dispatch(
   }
   if (r.error?.code === 'INSUFFICIENT_SCOPE') {
     const hint = await scopeNext(ctx, command, r.error.details, remote)
+    r = { ...r, next: [...new Set([...hint, ...(r.next ?? [])])] }
+  }
+  if (r.error?.code === 'TIER_NOT_PERMITTED') {
+    const hint = await tierNext(ctx, remote)
     r = { ...r, next: [...new Set([...hint, ...(r.next ?? [])])] }
   }
   emit(io, r, format, terminal, ctx.outputContext())

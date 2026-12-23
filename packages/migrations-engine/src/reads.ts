@@ -7,7 +7,6 @@ import {
   type LedgerRecord,
   readMigrationEvents,
   readVerifications,
-  sql,
   type VerificationRecord,
 } from '@exponetdb/postgres'
 import { type Connector, isObserved, type TargetRecord } from '@exponetdb/registry'
@@ -18,7 +17,7 @@ import { MigrationError } from './errors.ts'
 import { projectAliases } from './execution-roles.ts'
 import { supersededImportedRows } from './legacy.ts'
 import { fileDigest, revisionsOf, storedStream, submissionInput } from './store.ts'
-import { readTargetState } from './target.ts'
+import { incompleteStarts, readTargetState } from './target.ts'
 import type { Layer } from './verification.ts'
 
 /**
@@ -52,13 +51,6 @@ async function scopeOf(q: Queryable, projectId: string) {
     excludeSchemas: strings(scope?.excludeSchemas),
   }
 }
-
-const INCOMPLETE_NONTX = sql`SELECT DISTINCT e.migration_id FROM exponetdb.migration_events e
- WHERE e.event = 'nontx_started'
-   AND NOT EXISTS (SELECT 1 FROM exponetdb.schema_migrations m WHERE m.migration_id = e.migration_id)
-   AND NOT EXISTS (SELECT 1 FROM exponetdb.migration_events r
-                    WHERE r.migration_id = e.migration_id AND r.event = 'ledger_reconciled'
-                      AND r.event_seq > e.event_seq)`
 
 function latestOf(verifications: readonly VerificationRecord[], migrationId: string) {
   return verifications
@@ -191,7 +183,7 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
           { sizes: false },
         ),
         verifications: await readVerifications(tx),
-        incomplete: (await tx.query(INCOMPLETE_NONTX)).map((r) => r.text('migration_id')),
+        incomplete: await incompleteStarts(tx),
       }),
       { statementTimeoutMs: 60_000 },
     )

@@ -54,10 +54,11 @@ import {
   writeProgress,
   writeVerificationMirror,
 } from './records.ts'
+import { lastAttemptOf, NOTHING_RAN } from './recovery.ts'
 import { readBack, resumeLog } from './resume.ts'
 import { conditionOf } from './sqlstate.ts'
 import { appliedElsewhere, readRevision, type StoredRevision } from './store.ts'
-import { ledgerHashOf, readTargetState } from './target.ts'
+import { incompleteStarts, ledgerHashOf, readTargetState } from './target.ts'
 import { type VerificationRun, verifyMigration } from './verification.ts'
 
 /**
@@ -126,7 +127,7 @@ export class MigrationApplyKind implements OperationKind {
   }
 
   /**
-   * A resume continues what the operation that started the bundle left
+   * A resume continues what the operation that ran last for the bundle left
    * part-way; when that operation is in needs_attention it holds the target
    * and is closed by this one (TC-005). The plan already binds it, with the
    * event log it left.
@@ -365,7 +366,10 @@ export class MigrationApplyKind implements OperationKind {
       }
       // The operation shows every planned migration from the start, also when it ends here.
       for (const [position, m] of content.migrations.entries()) {
-        await writeProgress(tx, ctx.operationId, initial(position, m))
+        await writeProgress(tx, ctx.operationId, {
+          ...initial(position, m),
+          ...(content.resume === undefined ? {} : { gate: NOTHING_RAN }),
+        })
       }
       return found
     })
@@ -455,8 +459,21 @@ export class MigrationApplyKind implements OperationKind {
           )),
         )
       }
+      // Another plan of this migration, or of any other, may have stopped part-way since. The
+      // ledger does not show that, nor does the fingerprint when only data was changed.
+      if (content.resume === undefined && (await session.readOnly(incompleteStarts)).length > 0) {
+        changed.push({ binding: 'event_log', actual: 'incomplete' })
+      }
       if (changed.length === 0 && content.resume !== undefined) {
-        changed.push(...(await this.#resumeChanges(session, content, content.resume, project)))
+        changed.push(
+          ...(await this.#resumeChanges(
+            ctx.operationId,
+            session,
+            content,
+            content.resume,
+            project,
+          )),
+        )
       }
       if (changed.some((b) => b.binding === 'authorization')) {
         return { outcome: 'not_applied', errorCode: 'GRANT_REVOKED' }
@@ -512,6 +529,7 @@ export class MigrationApplyKind implements OperationKind {
 
   /** The event log and the readback again, on the migrator session under the lock. */
   async #resumeChanges(
+    operationId: string,
     session: TargetSession,
     content: PlanContent,
     resume: ResumeBinding,
@@ -536,7 +554,14 @@ export class MigrationApplyKind implements OperationKind {
       if (log === null || log.digest !== resume.eventLogDigest) {
         return [{ binding: 'event_log', actual: 'changed' }]
       }
-      const back = await readBack(tx, statements, log, item.searchPath)
+      // Another resume may have run since and left no event: what this plan read back is void.
+      const last =
+        (await lastAttemptOf(this.#deps.store, content.target, item.migrationId, operationId)) ??
+        log.originalOperationId
+      if (last !== resume.originalOperationId) {
+        return [{ binding: 'event_log', actual: 'resumed_since' }]
+      }
+      const back = await readBack(tx, statements, log, last, item.searchPath)
       if (
         back.state !== resume.readback ||
         (resume.cleanup !== null && back.index?.oid !== resume.cleanup.indexOid)
@@ -631,6 +656,12 @@ export class MigrationApplyKind implements OperationKind {
         trustedExtensions: project.trustedExtensions,
         fingerprintBefore: fingerprint,
         stillHolds: () => leaseHeld(this.#deps.store, ctx.operationId, ctx.leaseOwner),
+      }
+      if (resume !== undefined) {
+        // From here on the resume may have done something to the target ({@link NOTHING_RAN}).
+        await fenced(fence, 'migrations.kind.progress', (tx) =>
+          writeProgress(tx, ctx.operationId, initial(position, item)),
+        )
       }
       const step: StepResult | NontxResult = item.transactional
         ? await runTransactional(input)
@@ -1082,6 +1113,8 @@ export class MigrationApplyKind implements OperationKind {
               })
             })
           }
+        } else if (p?.gate?.['ran'] === NOTHING_RAN.ran) {
+          // A resume lost before it did anything: the start stays open, as it was before.
         } else if (
           !item.transactional &&
           resumeLog(
