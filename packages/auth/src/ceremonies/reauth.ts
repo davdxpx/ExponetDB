@@ -61,7 +61,7 @@ export async function startPasskeyReauth(
   return deps.store.transaction('auth.reauth.passkey_options', async (tx) => {
     const live = await lockSession(tx, session.sessionId)
     if (live === undefined) {
-      return refusal('SESSION_EXPIRED', { session: 'clear' })
+      return refusal('SESSION_EXPIRED')
     }
     const factors = (await readFactors(tx, session.identityId)).filter((f) => f.state === 'active')
     const options = await authenticationOptions(deps.config, descriptors(factors))
@@ -124,7 +124,7 @@ export async function finishPasskeyReauth(
   return deps.store.transaction('auth.reauth.passkey', async (tx) => {
     const live = await lockSession(tx, session.sessionId)
     if (live === undefined) {
-      return refusal('SESSION_EXPIRED', { session: 'clear' })
+      return refusal('SESSION_EXPIRED')
     }
     const bucket = identityBucket(session.identityId)
     const wait = await blockedFor(tx, [bucket])
@@ -174,7 +174,7 @@ export async function totpReauth(
   return deps.store.transaction('auth.reauth.totp', async (tx) => {
     const live = await lockSession(tx, session.sessionId)
     if (live === undefined) {
-      return refusal('SESSION_EXPIRED', { session: 'clear' })
+      return refusal('SESSION_EXPIRED')
     }
     const bucket = identityBucket(session.identityId)
     const wait = await blockedFor(tx, [bucket])

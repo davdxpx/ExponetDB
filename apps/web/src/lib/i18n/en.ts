@@ -34,6 +34,7 @@ import { migrationReviseMessages } from './messages/migration-revise.ts'
 import { nodeEnrollmentMessages } from './messages/node-enrollment.ts'
 import { oauthMessages } from './messages/oauth.ts'
 import { operationFailureMessages } from './messages/operation-failure.ts'
+import { performanceMessages } from './messages/performance.ts'
 import { planLineageMessages } from './messages/plan-lineage.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
@@ -77,6 +78,7 @@ export const CATALOG_PARTS = {
   connections: connectionsMessages,
   connectSheet: connectSheetMessages,
   wave9: wave9Messages,
+  performance: performanceMessages,
   infrastructure: infrastructureMessages,
   accessAdmin: accessAdminMessages,
   audit: auditMessages,
@@ -126,6 +128,7 @@ export const en = {
   ...connectionsMessages,
   ...connectSheetMessages,
   ...wave9Messages,
+  ...performanceMessages,
   ...infrastructureMessages,
   ...accessAdminMessages,
   ...auditMessages,

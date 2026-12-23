@@ -41,7 +41,10 @@ import {
   type Outcome,
   oauth,
   oneStepSelfApproval,
+  ownApprovalAllowed,
   ownCliGrant,
+  type Page,
+  type PageRequest,
   type PlanActor,
   type PlanSetEntry,
   type Principal,
@@ -55,6 +58,7 @@ import {
   planSetImpact,
   policySettingsView,
   type RequestMeta,
+  readPage,
   readStepUp,
   recoveryCodeLogin,
   redeemReceipt,
@@ -201,7 +205,6 @@ import {
   withdrawPlan,
 } from '@exponetdb/operations'
 import {
-  approvalSelfApproval,
   authorizationWindowLimits,
   PolicyEngine,
   principalFacts,
@@ -1448,27 +1451,9 @@ export class Application {
       }
       const operations = await operationsOfPlans(tx, [plan.planId])
       const read = planRead(await planView(tx, plan), operations.get(plan.planId))
-      // UXT-5 F10: whether the person behind this plan may approve it themselves, from the
-      // effective parameter of approval.self-approval at the plan's target (null: not knowable).
-      let selfApproval: boolean | null = null
-      const target =
-        read.subject.targetId === null ? undefined : await findTarget(tx, read.subject.targetId)
-      if (target !== undefined) {
-        const scope = {
-          productId: target.productId,
-          projectId: target.projectId,
-          environmentId: target.environmentId,
-          targetId: target.targetId,
-        }
-        const params = resolveParams(
-          approvalSelfApproval,
-          await readPolicySettings(tx, scope),
-          scope,
-        )
-        if (params.ok && typeof params.value['allowed'] === 'boolean') {
-          selfApproval = params.value['allowed']
-        }
-      }
+      // UXT-5 F10: whether the person behind this plan may approve it themselves, read as the
+      // approval reads it.
+      const selfApproval = await ownApprovalAllowed(tx, plan)
       return explainPlan(read, plan.body, principalOf(caller).client, { selfApproval })
     })
   }
@@ -1640,12 +1625,18 @@ export class Application {
 
   async identities(
     caller: Caller,
-    query: { readonly state?: IdentityView['state'] | undefined; readonly limit: number },
-  ): Promise<{ items: IdentityView[]; nextCursor: null }> {
+    query: PageRequest & { readonly state?: IdentityView['state'] | undefined },
+  ): Promise<Page<IdentityView>> {
     await this.#authorize(this.#d.auth.store, 'identity.list', caller, INSTALLATION)
-    const all = await listIdentities(this.#d.auth.store)
-    const items = all.filter((i) => query.state === undefined || i.state === query.state)
-    return { items: await this.#withProfiles(items.slice(0, query.limit)), nextCursor: null }
+    const page = await readPage(
+      'identities',
+      query,
+      (limit, after) =>
+        listIdentities(this.#d.auth.store, { state: query.state, limit, after: after?.rank }),
+      // The number in the label (`human #12`) is what the list is sorted by.
+      (identity) => Number(identity.label.split('#')[1]),
+    )
+    return { ...page, items: await this.#withProfiles(page.items) }
   }
 
   async identity(caller: Caller, identityId: IdentityId): Promise<IdentityView> {
@@ -4145,19 +4136,20 @@ export class Application {
 
   async grants(
     caller: Caller,
-    query: {
+    query: PageRequest & {
       readonly identity?: IdentityId | undefined
       readonly state?: 'active' | 'revoked' | 'expired' | undefined
-      readonly limit: number
     },
-  ): Promise<{ items: GrantView[]; nextCursor: null }> {
+  ): Promise<Page<GrantView>> {
     await this.#authorize(this.#d.auth.store, 'oauth.grant.list', caller, INSTALLATION)
-    const items = await oauth.listGrantViews(this.#d.auth.store, this.publicOrigin, {
-      ...(query.identity === undefined ? {} : { identityId: query.identity }),
-      ...(query.state === undefined ? {} : { state: query.state }),
-      limit: query.limit,
-    })
-    return { items, nextCursor: null }
+    return readPage('grants', query, (limit, after) =>
+      oauth.listGrantViews(this.#d.auth.store, this.publicOrigin, {
+        ...(query.identity === undefined ? {} : { identityId: query.identity }),
+        ...(query.state === undefined ? {} : { state: query.state }),
+        limit,
+        after,
+      }),
+    )
   }
 
   async revokeGrant(
@@ -4183,11 +4175,16 @@ export class Application {
 
   async oauthClients(
     caller: Caller,
-    query: { readonly state?: OAuthClientView['state'] | undefined; readonly limit: number },
-  ): Promise<{ items: OAuthClientView[]; nextCursor: null }> {
+    query: PageRequest & { readonly state?: OAuthClientView['state'] | undefined },
+  ): Promise<Page<OAuthClientView>> {
     await this.#authorize(this.#d.auth.store, 'oauth.client.list', caller, INSTALLATION)
-    const items = await oauth.listClientViews(this.#d.auth.store, query)
-    return { items, nextCursor: null }
+    return readPage(
+      'oauth_clients',
+      query,
+      (limit, after) =>
+        oauth.listClientViews(this.#d.auth.store, { state: query.state, limit, after }),
+      (client) => (client.state === 'pending' ? 1 : 0),
+    )
   }
 
   async oauthClient(caller: Caller, clientId: OAuthClientId): Promise<OAuthClientView> {
@@ -4279,13 +4276,11 @@ export class Application {
 
   // ----- service accounts and API keys (identity.md §5) -----
 
-  async serviceAccounts(
-    caller: Caller,
-    query: { readonly limit: number },
-  ): Promise<{ items: ServiceAccountView[]; nextCursor: null }> {
+  async serviceAccounts(caller: Caller, query: PageRequest): Promise<Page<ServiceAccountView>> {
     await this.#authorize(this.#d.auth.store, 'service_account.list', caller, INSTALLATION)
-    const items = await oauth.serviceAccountViews(this.#d.auth.store, this.publicOrigin, query)
-    return { items, nextCursor: null }
+    return readPage('service_accounts', query, (limit, after) =>
+      oauth.serviceAccountViews(this.#d.auth.store, this.publicOrigin, { limit, after }),
+    )
   }
 
   async serviceAccount(caller: Caller, identityId: IdentityId): Promise<ServiceAccountView> {
@@ -4393,14 +4388,16 @@ export class Application {
 
   async apiKeys(
     caller: Caller,
-    query: { readonly serviceAccount?: IdentityId | undefined; readonly limit: number },
-  ): Promise<{ items: ApiKeyView[]; nextCursor: null }> {
+    query: PageRequest & { readonly serviceAccount?: IdentityId | undefined },
+  ): Promise<Page<ApiKeyView>> {
     await this.#authorize(this.#d.auth.store, 'api_key.list', caller, INSTALLATION)
-    const items = await oauth.listApiKeys(this.#d.auth.store, {
-      ...(query.serviceAccount === undefined ? {} : { identityId: query.serviceAccount }),
-      limit: query.limit,
-    })
-    return { items, nextCursor: null }
+    return readPage('api_keys', query, (limit, after) =>
+      oauth.listApiKeys(this.#d.auth.store, {
+        ...(query.serviceAccount === undefined ? {} : { identityId: query.serviceAccount }),
+        limit,
+        after,
+      }),
+    )
   }
 
   /** The only response that carries an API key: once, at creation. */
