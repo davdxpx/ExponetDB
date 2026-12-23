@@ -693,9 +693,12 @@ describe('the object lists', () => {
     expect(within(table).getByRole('columnheader', { name: 'Belongs to' })).toBeInTheDocument()
   })
 
-  it('shows roles as a named state that is not supported, not as an empty list', async () => {
+  it('leads from the roles to the page that shows them, not to an empty list', async () => {
     mountApp(`${SCHEMA}/roles`, readyWorld())
-    expect(await screen.findByText(/Roles needs a cluster-level read of roles/)).toBeInTheDocument()
+    const title = await screen.findByRole('heading', { level: 2, name: 'Roles' })
+    expect(
+      within(title.parentElement as HTMLElement).getByRole('link', { name: 'Database access' }),
+    ).toHaveAttribute('href', `${SCHEMA.replace(/\/schema$/, '')}/access`)
     expect(screen.queryByRole('textbox')).toBeNull()
   })
 

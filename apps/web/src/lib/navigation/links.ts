@@ -34,6 +34,7 @@ export const TARGET_SECTIONS = [
   'findings',
   'drift',
   'compare',
+  'access',
 ] as const
 
 /** Kinds of schema objects a return may name below `/schema` (never an object's own name). */

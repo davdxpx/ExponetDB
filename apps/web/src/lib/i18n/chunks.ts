@@ -18,6 +18,7 @@ export const CHUNK_NAMES = [
   'ops',
   'admin',
   'break-glass',
+  'database-access',
 ] as const
 export type ChunkName = (typeof CHUNK_NAMES)[number]
 
@@ -81,6 +82,8 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
   ],
   // The slot for the break-glass copy: its workstream adds its messages part here.
   'break-glass': ['breakGlass'],
+  // Who may do what in a database: its own page only.
+  'database-access': ['databaseAccess'],
 }
 
 type ChunkModule = { readonly messages: Readonly<Record<string, string>> }
@@ -94,6 +97,7 @@ export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule
   ops: () => import('./chunks/catalog-ops.ts'),
   admin: () => import('./chunks/catalog-admin.ts'),
   'break-glass': () => import('./chunks/catalog-break-glass.ts'),
+  'database-access': () => import('./chunks/catalog-database-access.ts'),
 }
 
 /** The pages that work without a session: no shell, only the sign-in and enrollment words. */
@@ -141,6 +145,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   ) {
     chunks.add('break-glass')
   }
+  if (/^\/t\/[^/]+\/[^/]+\/[^/]+\/access$/.test(path)) chunks.add('database-access')
   return [...chunks]
 }
 

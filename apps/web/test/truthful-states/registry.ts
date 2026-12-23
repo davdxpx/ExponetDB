@@ -150,6 +150,15 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/connections/locks-view.tsx': {
     tests: ['connections/locks.test.tsx', 'connections/locks-join.test.tsx'],
   },
+  'src/features/database-access/all-roles.tsx': {
+    tests: ['database-access/database-access.test.tsx'],
+  },
+  'src/features/database-access/one-role.tsx': {
+    tests: ['database-access/database-access.test.tsx'],
+  },
+  'src/features/database-access/one-relation.tsx': {
+    tests: ['database-access/database-access.test.tsx'],
+  },
   'src/features/drift/drift-page.tsx': { tests: ['target-pages/drift.test.tsx', TARGET_PAGES] },
   'src/features/drift/last-check.tsx': {
     tests: ['target-pages/drift-last-check.test.tsx'],

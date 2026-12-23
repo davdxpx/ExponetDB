@@ -73,6 +73,7 @@ import { Route as AppPProductProjectIndexRouteImport } from './routes/_app/p/$pr
 import { Route as AppPProductProjectExecutionRolesRouteImport } from './routes/_app/p/$product/$project/execution-roles'
 import { Route as AppTProductProjectEnvironmentRouteImport } from './routes/_app/t/$product/$project/$environment'
 import { Route as AppTProductProjectEnvironmentIndexRouteImport } from './routes/_app/t/$product/$project/$environment/index'
+import { Route as AppTProductProjectEnvironmentAccessRouteImport } from './routes/_app/t/$product/$project/$environment/access'
 import { Route as AppTProductProjectEnvironmentActivityRouteImport } from './routes/_app/t/$product/$project/$environment/activity'
 import { Route as AppTProductProjectEnvironmentAdvisorsRouteImport } from './routes/_app/t/$product/$project/$environment/advisors'
 import { Route as AppTProductProjectEnvironmentBackupsRouteImport } from './routes/_app/t/$product/$project/$environment/backups'
@@ -426,6 +427,12 @@ const AppTProductProjectEnvironmentIndexRoute =
     path: '/',
     getParentRoute: () => AppTProductProjectEnvironmentRoute,
   } as any)
+const AppTProductProjectEnvironmentAccessRoute =
+  AppTProductProjectEnvironmentAccessRouteImport.update({
+    id: '/access',
+    path: '/access',
+    getParentRoute: () => AppTProductProjectEnvironmentRoute,
+  } as any)
 const AppTProductProjectEnvironmentActivityRoute =
   AppTProductProjectEnvironmentActivityRouteImport.update({
     id: '/activity',
@@ -573,6 +580,7 @@ export interface FileRoutesByFullPath {
   '/p/$product/$project/execution-roles': typeof AppPProductProjectExecutionRolesRoute
   '/t/$product/$project/$environment': typeof AppTProductProjectEnvironmentRouteWithChildren
   '/p/$product/$project/': typeof AppPProductProjectIndexRoute
+  '/t/$product/$project/$environment/access': typeof AppTProductProjectEnvironmentAccessRoute
   '/t/$product/$project/$environment/activity': typeof AppTProductProjectEnvironmentActivityRoute
   '/t/$product/$project/$environment/advisors': typeof AppTProductProjectEnvironmentAdvisorsRoute
   '/t/$product/$project/$environment/backups': typeof AppTProductProjectEnvironmentBackupsRoute
@@ -649,6 +657,7 @@ export interface FileRoutesByTo {
   '/settings/break-glass': typeof AppSettingsBreakGlassIndexRoute
   '/p/$product/$project/execution-roles': typeof AppPProductProjectExecutionRolesRoute
   '/p/$product/$project': typeof AppPProductProjectIndexRoute
+  '/t/$product/$project/$environment/access': typeof AppTProductProjectEnvironmentAccessRoute
   '/t/$product/$project/$environment/activity': typeof AppTProductProjectEnvironmentActivityRoute
   '/t/$product/$project/$environment/advisors': typeof AppTProductProjectEnvironmentAdvisorsRoute
   '/t/$product/$project/$environment/backups': typeof AppTProductProjectEnvironmentBackupsRoute
@@ -730,6 +739,7 @@ export interface FileRoutesById {
   '/_app/p/$product/$project/execution-roles': typeof AppPProductProjectExecutionRolesRoute
   '/_app/t/$product/$project/$environment': typeof AppTProductProjectEnvironmentRouteWithChildren
   '/_app/p/$product/$project/': typeof AppPProductProjectIndexRoute
+  '/_app/t/$product/$project/$environment/access': typeof AppTProductProjectEnvironmentAccessRoute
   '/_app/t/$product/$project/$environment/activity': typeof AppTProductProjectEnvironmentActivityRoute
   '/_app/t/$product/$project/$environment/advisors': typeof AppTProductProjectEnvironmentAdvisorsRoute
   '/_app/t/$product/$project/$environment/backups': typeof AppTProductProjectEnvironmentBackupsRoute
@@ -810,6 +820,7 @@ export interface FileRouteTypes {
     | '/p/$product/$project/execution-roles'
     | '/t/$product/$project/$environment'
     | '/p/$product/$project/'
+    | '/t/$product/$project/$environment/access'
     | '/t/$product/$project/$environment/activity'
     | '/t/$product/$project/$environment/advisors'
     | '/t/$product/$project/$environment/backups'
@@ -886,6 +897,7 @@ export interface FileRouteTypes {
     | '/settings/break-glass'
     | '/p/$product/$project/execution-roles'
     | '/p/$product/$project'
+    | '/t/$product/$project/$environment/access'
     | '/t/$product/$project/$environment/activity'
     | '/t/$product/$project/$environment/advisors'
     | '/t/$product/$project/$environment/backups'
@@ -966,6 +978,7 @@ export interface FileRouteTypes {
     | '/_app/p/$product/$project/execution-roles'
     | '/_app/t/$product/$project/$environment'
     | '/_app/p/$product/$project/'
+    | '/_app/t/$product/$project/$environment/access'
     | '/_app/t/$product/$project/$environment/activity'
     | '/_app/t/$product/$project/$environment/advisors'
     | '/_app/t/$product/$project/$environment/backups'
@@ -1443,6 +1456,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTProductProjectEnvironmentIndexRouteImport
       parentRoute: typeof AppTProductProjectEnvironmentRoute
     }
+    '/_app/t/$product/$project/$environment/access': {
+      id: '/_app/t/$product/$project/$environment/access'
+      path: '/access'
+      fullPath: '/t/$product/$project/$environment/access'
+      preLoaderRoute: typeof AppTProductProjectEnvironmentAccessRouteImport
+      parentRoute: typeof AppTProductProjectEnvironmentRoute
+    }
     '/_app/t/$product/$project/$environment/activity': {
       id: '/_app/t/$product/$project/$environment/activity'
       path: '/activity'
@@ -1565,6 +1585,7 @@ const AppAccountRouteWithChildren = AppAccountRoute._addFileChildren(
 )
 
 interface AppTProductProjectEnvironmentRouteChildren {
+  AppTProductProjectEnvironmentAccessRoute: typeof AppTProductProjectEnvironmentAccessRoute
   AppTProductProjectEnvironmentActivityRoute: typeof AppTProductProjectEnvironmentActivityRoute
   AppTProductProjectEnvironmentAdvisorsRoute: typeof AppTProductProjectEnvironmentAdvisorsRoute
   AppTProductProjectEnvironmentBackupsRoute: typeof AppTProductProjectEnvironmentBackupsRoute
@@ -1584,6 +1605,8 @@ interface AppTProductProjectEnvironmentRouteChildren {
 
 const AppTProductProjectEnvironmentRouteChildren: AppTProductProjectEnvironmentRouteChildren =
   {
+    AppTProductProjectEnvironmentAccessRoute:
+      AppTProductProjectEnvironmentAccessRoute,
     AppTProductProjectEnvironmentActivityRoute:
       AppTProductProjectEnvironmentActivityRoute,
     AppTProductProjectEnvironmentAdvisorsRoute:

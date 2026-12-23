@@ -165,7 +165,7 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason: 'a conditional between key literals',
   },
   'src/features/schema/schema-page.tsx': {
-    calls: 7,
+    calls: 5,
     reason:
       'a key looked up in a literal key map of this module (kindPlan, kindTitle, CLASS_LABEL)',
   },

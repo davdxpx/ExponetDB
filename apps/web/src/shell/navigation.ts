@@ -8,6 +8,7 @@ import {
   Gauge,
   GitCompareArrows,
   House,
+  KeyRound,
   Layers,
   LayoutDashboard,
   Lightbulb,
@@ -436,6 +437,15 @@ export const TARGET_NAV: readonly TargetNavItem[] = [
     suffix: '/sql',
     requires: ['target.reachable'],
     icon: SquareTerminal,
+    group: 1,
+  },
+  // The roles of the database itself; who may use ExponetDB is `/access`.
+  {
+    id: 'access',
+    label: 'Database access',
+    suffix: '/access',
+    requires: ['target.reachable'],
+    icon: KeyRound,
     group: 1,
   },
   {

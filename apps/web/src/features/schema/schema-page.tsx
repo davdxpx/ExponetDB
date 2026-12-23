@@ -7,18 +7,13 @@ import {
   TableHeader,
   TableRow,
 } from '@exponetdb/ui'
-import {
-  NotSupportedState,
-  ObservedTime,
-  ReadableView,
-  UntrustedName,
-  useLinkComponent,
-} from '@exponetdb/ui-patterns'
+import { ObservedTime, ReadableView, UntrustedName, useLinkComponent } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { targetHref } from '../../shell/navigation.ts'
 import type { SchemaKind, TargetRoute } from '../target/params.ts'
 import { nounPhrase } from '../target/phrases.ts'
+import { DatabaseAccessLink } from './access-link.tsx'
 import { ObjectList, visibilityMissing } from './object-list.tsx'
 import { type SchemaOverviewRead, type SchemaRead, useSchemaOverview } from './queries.ts'
 import { KIND_ORDER, kindPlan } from './schema-model.ts'
@@ -117,18 +112,16 @@ function KindPage(props: { readonly target: TargetRoute; readonly kind: SchemaKi
           <Visualizer path={props.target.path} />
         </section>
       )
-    case 'unsupported':
+    case 'database-access':
       return (
         <section aria-labelledby="schema-kind-title" className="flex flex-col gap-3">
           <KindNav target={props.target} current={props.kind} />
-          <h2 id="schema-kind-title" className="sr-only">
+          <h2 id="schema-kind-title" className="text-lg font-medium">
             {t(plan.titleKey)}
           </h2>
-          <NotSupportedState
-            feature={t(plan.titleKey)}
-            requires={t(plan.reasonKey).toLowerCase()}
-            headingLevel={3}
-          />
+          <p>
+            <DatabaseAccessLink target={props.target} />
+          </p>
         </section>
       )
   }

@@ -64,6 +64,8 @@ export const BUDGETS: Budgets = {
     // The break-glass pages: grants, activation, review, the inbox (BG-UI's page-only copy,
     // `breakGlass`): 4.2 kB on 2026-12-06. Its banner copy is in `catalog-app`.
     'catalog-break-glass': 5_000,
+    // Who may do what in a database, its own page only: 3.2 kB on 2026-12-23.
+    'catalog-database-access': 4_000,
   },
 }
 
