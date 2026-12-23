@@ -254,6 +254,14 @@ export type AuditChain = {
     readonly incremental: AuditChainRun | null
     readonly resultPersisted: false
     readonly runsIn: "worker"
+    readonly standingBreaks?: ReadonlyArray<{
+      readonly confirmedAt: string
+      readonly foundAt: string
+      readonly foundBy: string
+      readonly reason: string
+      readonly scope: string
+      readonly seq: number | null
+    }>
   }
 }
 

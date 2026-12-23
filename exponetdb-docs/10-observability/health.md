@@ -299,7 +299,9 @@ Store (serve's own readiness checks), workers, maintenance tasks and samplers
 (failing, overdue, lagging, from the task table), data-read workers, gateway
 (its heartbeat and the nodes' heartbeats), keyring (the loaded keyring against
 the store) and the audit chain (head, checkpoints, export progress, the
-outcome of the verification tasks). What the release cannot observe is listed
+outcome of the verification tasks, and a break one of them found until a full
+check has found its place whole, [`audit.md` §4.5](../02-control-plane/audit.md#45-verification)).
+What the release cannot observe is listed
 in `unobserved` with a reason and never counted as operational: the gateway
 while no node is enrolled and no gateway runs (`not_applicable`), a task
 family no worker has registered (`never_registered`). The gateway's own TLS

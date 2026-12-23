@@ -51,8 +51,17 @@ export const auditMessages = {
   'audit.chain.exports.upToDate': '{kind}: up to date through sequence {seq}',
   'audit.chain.exports.behind':
     '{kind}: behind (last sequence {seq}, {pending} checkpoints pending)',
+  'audit.chain.copies.checkpoint_mismatch':
+    'The exported copy of sequence {seq} does not match the audit log.',
+  'audit.chain.copies.checkpoint_copy_missing':
+    'The exported copy of sequence {seq} is missing in the storage.',
+  'audit.chain.standing.full': 'The full check found: {reason} First found:',
+  'audit.chain.standing.incremental': 'The incremental check found: {reason} First found:',
+  'audit.chain.standing.thisRead': 'The check made for this read met no break. {detail}',
+  'audit.chain.standing.until':
+    'This stays until a full check has looked at that place and found it whole, whatever later checks come to. Find the cause before you change anything.',
   'audit.chain.notPersisted':
-    'The worker’s results are not kept beyond their outcome and time; the verdict above is computed for this read.',
+    'Of the worker’s checks, the last outcome, its time and a break they found are kept. The rest is computed for this read.',
 
   // ----- filters -----
   'audit.filter.title': 'Filter audit events',

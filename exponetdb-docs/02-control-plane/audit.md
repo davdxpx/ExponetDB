@@ -412,8 +412,8 @@ with `too_many_events`, never a green state. A repeat at the same head and
 checkpoint within 15 seconds returns the result already computed, with its
 original time; concurrent requests share one run. The answer says what it
 did not do: **the full verification is the worker's daily task and its
-result is not persisted** (only the task's outcome, reason code and time are
-kept in the maintenance table), so the page shows when the task last ran and
+result is not persisted** (only the task's outcome, reason code and time, and
+since 2026-12-23 a break it found, are kept in the maintenance table), so the page shows when the task last ran and
 how it ended, not a sequence number it verified. Exporters are described by
 kind (`file`, `s3`, `other`) and progress only: the sink name embeds the
 bucket for S3 and the recorded location is a path, so neither is returned.
@@ -448,6 +448,53 @@ Without an export sink nothing is compared, and health says
 retention boundary (§4.6), not compared, but only when it is at least 370 days
 old: no purge reaches a younger one, so its event is missing.
 
+**[DECIDED]** (2026-12-23) **A break stands until its place is found whole.**
+The outcome of a task is replaced by its next run, and that run may fail to
+finish, or may not look at the broken place again. Neither says that the log
+is whole. A break is therefore kept on its own (`packages/audit/src/standing.ts`):
+
+| Scope | Recorded when | Settled when |
+|---|---|---|
+| `chain`, with the sequence | the walk of either check meets a break, or the full check finds a stored checkpoint whose hash is not its event's (`checkpoint_mismatch`) | a full check that started later walks the chain past that sequence and reads every such checkpoint without a break |
+| `copies`, with the sequence of the copy | either check meets `checkpoint_mismatch` or `checkpoint_copy_missing` | in a full comparison that started later, the copy of that sequence is there and matches (or lies before the retention boundary) and was exported here before the break was found, or the sequence is in an accepted gap |
+
+- The hourly check settles nothing. While a break stands, whichever check found it,
+  a run that passes or finds a break makes the daily check due at once, until
+  one has started since.
+- A comparison that passes because the copy is gone, has left the range that
+  is looked for, or because the export moved does not settle a break. Nor does a
+  copy exported here after the break was found: it was written from the log in
+  question. What was exported elsewhere meanwhile (a wrong bucket, corrected
+  since) does not matter. Settle a break before the export moves to a new
+  place for good; after it, only an accepted gap does. **Limit:** a chain that
+  was shortened and has grown past the sequence again passes the walk; only
+  the copies tell. To
+  settle it, bring the copy back; if it is lost for good and the cause is
+  known, state its sequence in `EXPONETDB_AUDIT_ACCEPTED_GAPS`. Without an
+  export sink no copies break can be settled.
+- The daily check names each copy that differs or is missing, the first eight;
+  more come up once those are settled. Of what the hourly check finds, one
+  stands per scope and reason: a further one confirms it.
+- `checkpoint_copies_unreadable`, a lost lease and any other failure to finish
+  prove nothing: they neither record nor settle a break, and are shown beside
+  it.
+- A purge of expired partitions (§4.6) does not look at standing breaks.
+
+While a break stands, worker readiness warns, each check sets its scope of
+`exdb_audit_chain_verified` to 0 when it ends with a result (so the other scope follows with its next run), a check that passes logs `audit.break_stands`, and installation health gives
+the reason and `incremental_verification_failed` or `full_verification_failed`
+for the check that found it, also when that check has passed since.
+`GET /api/v1/audit-events/chain` lists it in `workerVerification.standingBreaks`
+with its scope, reason, sequence , the check that found it, when it
+was first found and when it was last confirmed. The Web App then never shows the
+chain as verified. If the break cannot be recorded, the run still ends with it
+as its reason and logs `audit.break_not_kept`.
+
+The breaks are rows of `control.maintenance_tasks` under names that begin with
+`mark.`: not tasks, never due. Like the outcomes they live in the checked
+database, so whoever can rewrite it can remove them; the copies outside still
+tell (limits below).
+
 `exponetdb audit verify-copies` does the full comparison on request, in the
 worker's container with the worker's configuration.
 
@@ -463,10 +510,11 @@ must not excuse its own gaps.
 
 To move the export to another directory, bucket, prefix or endpoint, move the
 copies first. A place that holds no copy although exports are recorded is
-reported as `checkpoint_copy_missing`, until the next export writes there; the
+reported as `checkpoint_copy_missing`. The next export writes there and the
+comparison may pass again; the break stands until it is settled as above. The
 copies left behind are compared no more. After such a report without a move,
-settle the cause at once: 48 further exports push the missing copies out of
-the range that is looked for.
+look for the cause at once: 48 further exports push the missing copies out of
+the range that is looked for, and only the one the break names stays known.
 
 Limits:
 
