@@ -120,6 +120,18 @@ the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3)
 | `restore.verify@1` | apply (read on scratch; starts a run) | helper | idempotent | `amcheck` on indexes, probes, row counts of configured tables; the fingerprint and ledger head are compared by the Control Plane from the inputs the run reports |
 | `restore.discard@1` | apply | helper (stop temporary cluster, remove scratch directory) | idempotent | stops a server only when the process named in `postmaster.pid` serves this directory; refuses while that is unclear or the server cannot be asked |
 
+### The agent itself ([ADR-0042](../01-architecture/adr/0042-agent-updates-through-exponetdb.md))
+
+| Capability | Kind | Path | Reconcile | Notes |
+|---|---|---|---|---|
+| `agent.update.start@1` | apply | agent (downloads the release from the gateway), helper (copies and checks it, records the update, starts the guard) | observable (`agent.update.status@1`) | the job names a version and the digest of its signed manifest, nothing else; the update has the job's id. The answer says that the switch is ordered, never that it happened |
+| `agent.update.status@1` | read | agent (its own version), helper (its own version and the record) | — | the last update: id, both versions, manifest digest, state, reason, closed; `null` before the first |
+| `agent.update.confirm@1` | apply | helper | idempotent | only the helper of the version on trial, for this id and manifest, while the guard watches |
+
+An agent offers the three only when release keys are built into it and the host
+has the layout of ADR-0042 §1. Only `node.agent.update` creates these jobs
+([`control-plane.md` §9.10](./control-plane.md#910-updating-the-agent-nodeagentupdate)).
+
 Promoting a restored scratch cluster to serve a target is a **placement move**
 (registry operation, **[PLANNED]**), not a node capability.
 

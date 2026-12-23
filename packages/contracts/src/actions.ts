@@ -1426,6 +1426,20 @@ export const ACTIONS = {
         'control-plane.md §9.8: node.config.update adds or removes job-signing keys on one node; a stored plan, plan.apply executes it',
     },
   ),
+  'node.agent.update.plan': record(
+    'Plan an update of a node agent',
+    'node',
+    perm('registry.manage'),
+    REGISTRY_SCOPE,
+    {
+      clientKinds: HUMAN,
+      humanOnly: true,
+      tierSemantics: 'production',
+      wave: '5',
+      basis:
+        'ADR-0042 §8: node.agent.update takes one node to the agent release of this Control Plane; a stored plan, plan.apply executes it',
+    },
+  ),
   'node.decommission.plan': record(
     'Plan a node decommissioning',
     'node',
@@ -1503,6 +1517,12 @@ export const ACTIONS = {
     basis:
       'control-plane.md §4: the identity that applied node.enroll reveals the token once, with a fresh re-authentication, within 30 minutes; the secret exists only in that response. Applied: issued at once (redeem hash for the gateway, bind key for the worker); verified: the worker binds the node that redeemed it',
   },
+  'node.agent.update': registryOperation('Update a node agent', fixed('high'), 'node', {
+    ...REAUTH,
+    wave: '5',
+    basis:
+      'ADR-0042 §8: the signed agent release of the image, checked by the host; high with re-authentication like the other node changes, an approval on production',
+  }),
   'node.config.update': registryOperation(
     'Update a node agent configuration',
     fixed('high'),

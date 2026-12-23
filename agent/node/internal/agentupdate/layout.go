@@ -179,6 +179,13 @@ func (u *Updater) checkDir(path string) error {
 	return nil
 }
 
+// Offered reports whether this host can be updated through ExponetDB: it has
+// the layout and the program trusts a release key.
+func (u *Updater) Offered() bool {
+	current, err := u.linked(linkCurrent)
+	return len(u.Keys) > 0 && err == nil && current != ""
+}
+
 // Installed returns the manifest of the version current names.
 func (u *Updater) Installed() (*agentrelease.Manifest, error) {
 	version, err := u.linked(linkCurrent)

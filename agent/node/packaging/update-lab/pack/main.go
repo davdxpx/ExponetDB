@@ -3,8 +3,11 @@
 // manifest signed with a key everybody knows. Such a release is good for
 // nothing but the lab: no release build trusts the key.
 //
-//	pack -version V -agent ok|crash -helper FILE|broken [-broken-unit NAME] -out DIR
+//	pack -version V -agent ok|crash|FILE -helper FILE|broken [-broken-unit NAME] -out DIR
 //	pack -settings SECONDS        print the lab's settings with the public key
+//	pack -host DIR                write the configuration of an enrolled host
+//	pack -deliver DIR             put a release where the agent downloads it to
+//	pack -job start|status|confirm [-release DIR] [-update ID]
 package main
 
 import (
@@ -30,18 +33,34 @@ var key = ed25519.NewKeyFromSeed([]byte("the update lab's key; worthless."))
 
 func main() {
 	version := flag.String("version", "", "version")
-	agent := flag.String("agent", "ok", "ok or crash")
+	agent := flag.String("agent", "ok", "ok, crash or an agent binary")
 	helper := flag.String("helper", "broken", "helper binary, or broken")
 	unit := flag.String("broken-unit", "", "name of a unit file without its essential line")
 	out := flag.String("out", "", "directory")
 	settings := flag.Int("settings", 0, "print the settings with this deadline")
+	host := flag.String("host", "", "write an enrolled host's configuration here")
+	delivery := flag.String("deliver", "", "deliver the release in this directory")
+	jobName := flag.String("job", "", "start, status or confirm")
+	release := flag.String("release", "", "the release a job names")
+	update := flag.String("update", "", "the update a job confirms")
 	flag.Parse()
 	public := key.Public().(ed25519.PublicKey)
 	if *settings > 0 {
 		fmt.Printf(`{"PublicKey":%q,"DeadlineSeconds":%d}`, nodecrypto.B64U(public), *settings)
 		return
 	}
-	if err := pack(*version, *agent, *helper, *unit, *out, public); err != nil {
+	var err error
+	switch {
+	case *host != "":
+		err = writeHost(*host)
+	case *delivery != "":
+		err = deliver(*delivery)
+	case *jobName != "":
+		err = job(*jobName, *release, *update)
+	default:
+		err = pack(*version, *agent, *helper, *unit, *out, public)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "pack:", err)
 		os.Exit(1)
 	}
@@ -54,8 +73,16 @@ func pack(version, agent, helper, unit, out string, public ed25519.PublicKey) er
 		programs[1]:           []byte("#!/bin/sh\nexit 3\n"),
 		"doc/node-runbook.md": []byte("lab\n"),
 	}
-	if agent == "crash" {
+	switch agent {
+	case "ok":
+	case "crash":
 		content[programs[0]] = []byte("#!/bin/sh\nexit 3\n")
+	default:
+		data, err := os.ReadFile(agent)
+		if err != nil {
+			return err
+		}
+		content[programs[0]] = data
 	}
 	if helper != "broken" {
 		data, err := os.ReadFile(helper)

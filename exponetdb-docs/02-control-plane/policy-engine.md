@@ -263,7 +263,7 @@ before they are returned ([`../03-database-model/sql-execution-security.md`](../
 
 **[DECIDED]** (Wave 5 correction F2, `packages/policy/src/catalog/nodes.ts`)
 `node.prod-apply-approval` as implemented: severity `require`, not
-overridable, parameter `approvals` (default 1, 1 to 10), version 4
+overridable, parameter `approvals` (default 1, 1 to 10), version 5
 (**[DECIDED]** Wave 8, owner decision S3: version 1 lacked
 `postgres.roles.verifier.set`; **[DECIDED]** maturation D-10, 2026-12-05:
 version 3 reads the cluster's **effective tier**, the stricter of its
@@ -275,11 +275,13 @@ a declared `nonprod` staging cluster without a target no longer meets the
 production approval, as backups already did; **[DECIDED]** maturation
 SEC-10, 2026-12-05: version 4 adds `packages.apply_update`, a
 `nodes.operate` kind without a planner yet that would have run on
-production without an approval once one exists). It
+production without an approval once one exists; **[DECIDED]** ADR-0042 §8,
+2026-12-22: version 5 adds `node.agent.update`). It
 applies to every apply of the Wave 5 catalog on a node or cluster:
 `postgres.config.apply`, `postgres.reload`, `postgres.restart`,
 `postgres.hba.apply`, `postgres.roles.apply`, `postgres.extensions.apply`,
-`postgres.tls.rotate`, `credential.rotate` and `node.config.update`, and
+`postgres.tls.rotate`, `credential.rotate` and `node.config.update`, to
+`node.agent.update`, and
 to `postgres.roles.verifier.set` (Wave 8) and `packages.apply_update`
 (`NODE_APPLY_KINDS`; unit tests check it against the Wave 5, Wave 8 and
 later action catalog, and that every operation kind with permission
@@ -287,7 +289,7 @@ later action catalog, and that every operation kind with permission
 `prod` fails (an approval is required), `nonprod` is not applicable, an
 unknown tier is `unknown` and requires the same approval. A class of `high`
 or `critical` and a re-authentication are no substitute for it. The tier is
-the stricter of the derived and the declared tier of the affected cluster (for `node.config.update` and a
+the stricter of the derived and the declared tier of the affected cluster (for `node.agent.update`, `node.config.update` and a
 host `node.inspect`, of the node's server), read from the registry when the
 plan is made, again at acceptance and again before the worker starts the
 operation (`livePolicySubject`; operations-engine.md §4.2). Not under the
