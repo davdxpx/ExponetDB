@@ -133,13 +133,12 @@ Planned through node capabilities (audit and planning from Wave 5, applying upda
 
 ## 4. PostgreSQL major upgrades
 
-**[PLANNED]**, not V1 automation. A major upgrade (17 → 18) is a project:
-new cluster on the new major, logical or `pg_upgrade`-based migration, a
-placement move per target, verification and a fallback window. ExponetDB
-supports it with: version-matrix checks of migrations and verification against
-the new major (testkit), fingerprints per major (`fp1:<major>:…`), placement
-moves, restore drills on the new major. The procedure is written when the first
-major upgrade is due; PostgreSQL 17 is supported until November 2029.
+**[PLANNED]**, decided in
+[ADR-0045](../01-architecture/adr/0045-major-version-upgrade.md): `pg_upgrade` on
+a copy of the cluster, a rehearsal with the same steps before, the old server
+fenced and kept. The point of no return is the opening of the new server. Until
+its first full backup the cluster counts as not protected. Staging goes first.
+PostgreSQL 17 is supported until November 2029.
 
 ## 5. Extension upgrades (pgvector)
 

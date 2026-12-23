@@ -6,9 +6,9 @@ import {
   auditVerifyCopies,
   bootstrapSql,
   CommandRefused,
-  keyringAddKey,
   keyringGenerate,
   keyringReport,
+  keyringStep,
   migrate,
   nodePkiInit,
   nodePkiJobKey,
@@ -77,6 +77,13 @@ Control Store:
 Keyring:
   keyring generate --key-id <id> [--output <new file>]
   keyring add-key --input <file> --key-id <id> --output <new file>
+                                  step 1 of a rotation: a new key that only decrypts; give this keyring to
+                                  every role first
+  keyring activate-key --input <file> --key-id <id> --output <new file>
+                                  step 2: new data keys use it, the worker moves the others to it
+  keyring remove-key --input <file> --key-id <id> --output <new file>
+                                  step 3: without an old key, once keyring status calls it removable
+                                  (secrets.md §3.1 has the whole procedure)
   keyring status                  key ids and references (never key material)
   keyring rotate-mcp-key --purpose <mcp.request_state_key|mcp.cursor_key>
                                   a new version of an MCP installation key (login exdb_serve); serve seals
@@ -373,16 +380,18 @@ async function keyring(sub: string | undefined, rest: readonly string[], io: Io)
       }
       return 0
     }
-    case 'add-key': {
+    case 'add-key':
+    case 'activate-key':
+    case 'remove-key': {
       const f = flags(rest, ['--input', '--key-id', '--output'])
       plainCommandConfig(io.env)
       const input = f.get('--input')
       const keyId = f.get('--key-id')
       const output = f.get('--output')
       if (input === undefined || keyId === undefined || output === undefined) {
-        throw new UsageError('add-key')
+        throw new UsageError(sub)
       }
-      await writeSecretFile(output, keyringAddKey(await readFile(input, 'utf8'), keyId))
+      await writeSecretFile(output, keyringStep(sub, await readFile(input, 'utf8'), keyId))
       return 0
     }
     case 'status': {

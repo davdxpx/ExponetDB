@@ -6,7 +6,8 @@ never be violated. Implementation follows these documents; when code and
 documents disagree, that is a bug in one of them and is fixed in the same pull
 request.
 
-- Start here: [`00-product/constitution.md`](./00-product/constitution.md)
+- Try it: [`getting-started.md`](./getting-started.md), a first database in 20 minutes
+- Building or changing ExponetDB, start here: [`00-product/constitution.md`](./00-product/constitution.md)
 - Then: [`01-architecture/overview.md`](./01-architecture/overview.md)
 - Decisions: [`01-architecture/adr/README.md`](./01-architecture/adr/README.md)
 - Open questions: [`00-product/open-decisions.md`](./00-product/open-decisions.md)
@@ -251,6 +252,7 @@ task in order. "Must" means the implementation will be reviewed against it.
 - [`backup-runbooks.md`](./12-operations/backup-runbooks.md): RB-06 WAL archive failing, RB-07 disk high, RB-08 recovery from backup
 - [`onboard-external-cluster.md`](./12-operations/onboard-external-cluster.md): an existing self-managed cluster without the agent, from `server create` to an active target (Wave 9, A8)
 - [`local-development.md`](./12-operations/local-development.md): developer environment
+- [`automatic-failover.md`](./12-operations/automatic-failover.md): why ExponetDB does not switch servers by itself, and when to look again
 - [`upgrades.md`](./12-operations/upgrades.md): upgrading ExponetDB, the agent, PostgreSQL
 - [`incident-model.md`](./12-operations/incident-model.md): runbooks and incident classes
 - [`versioning.md`](./12-operations/versioning.md): release components, version rules, the release train (bundled cuts by exponet-bot)

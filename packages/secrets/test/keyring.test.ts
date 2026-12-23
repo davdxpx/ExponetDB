@@ -5,12 +5,14 @@ import { inspect } from 'node:util'
 import { expectOk } from '@exponetdb/kernel'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
+  activateKeyInKeyringText,
   addKeyToKeyringText,
   generateKeyringText,
   KEYRING_ENV,
   KEYRING_FILE_ENV,
   loadKeyring,
   parseKeyring,
+  removeKeyFromKeyringText,
   SecretError,
 } from '../src/index.ts'
 
@@ -146,16 +148,31 @@ describe('keyring generation and rotation', () => {
     expect(() => generateKeyringText('Bad Id')).toThrow(SecretError)
   })
 
-  it('adds a new active key and keeps the old keys for decryption only', () => {
+  it('adds a new key for decryption only, activates it, then removes the old one', () => {
     const first = generateKeyringText('k2026a')
     const before = expectOk(parseKeyring(first), 'first')
-    const rotated = expectOk(parseKeyring(addKeyToKeyringText(first, 'k2026b')), 'rotated')
+    const added = addKeyToKeyringText(first, 'k2026b')
+    const waiting = expectOk(parseKeyring(added), 'added')
+    expect(waiting.keys).toEqual([
+      { keyId: 'k2026a', status: 'active' },
+      { keyId: 'k2026b', status: 'decrypt_only' },
+    ])
+    const activated = activateKeyInKeyringText(added, 'k2026b')
+    const rotated = expectOk(parseKeyring(activated), 'rotated')
     expect(rotated.activeKeyId).toBe('k2026b')
     expect(rotated.keys).toEqual([
       { keyId: 'k2026a', status: 'decrypt_only' },
       { keyId: 'k2026b', status: 'active' },
     ])
     expect(rotated.checkValue('k2026a')).toBe(before.checkValue('k2026a'))
+    expect(rotated.checkValue('k2026b')).toBe(waiting.checkValue('k2026b'))
+    const last = expectOk(parseKeyring(removeKeyFromKeyringText(activated, 'k2026a')), 'last')
+    expect(last.keys).toEqual([{ keyId: 'k2026b', status: 'active' }])
+    expect(last.checkValue('k2026b')).toBe(waiting.checkValue('k2026b'))
+    for (const change of [activateKeyInKeyringText, removeKeyFromKeyringText]) {
+      expect(() => change(activated, 'k2026b')).toThrow(SecretError)
+      expect(() => change(activated, 'k2026x')).toThrow(SecretError)
+    }
     expect(() => addKeyToKeyringText(first, 'k2026a')).toThrow(SecretError)
     expect(() => addKeyToKeyringText('{}', 'k2026b')).toThrow(SecretError)
   })
