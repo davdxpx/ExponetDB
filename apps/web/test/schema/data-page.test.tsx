@@ -372,3 +372,53 @@ describe('a read that is left behind', () => {
     expect(w.runs()).toHaveLength(0)
   })
 })
+
+describe('what a read costs', () => {
+  const ask = () => screen.findByRole('button', { name: 'What does this read cost?' })
+
+  it('plans the same statement with the same values, and only on a press', async () => {
+    const w = world()
+    w.objects.set(
+      'table|"public"."orders"',
+      ordersObject({
+        constraints: [
+          { name: 'pk', type: 'primary_key', definition: 'PRIMARY KEY (id)', validated: true },
+        ],
+      }),
+    )
+    mountBrowse(PAGE, w)
+    await userEvent.click(await table(/^orders/))
+    await screen.findByRole('grid')
+    await userEvent.click(screen.getByRole('button', { name: 'Filter rows' }))
+    await userEvent.click(screen.getByRole('combobox', { name: 'Column' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'status' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Value' }), 'open')
+    await userEvent.click(screen.getByRole('button', { name: 'Add filter' }))
+    await waitFor(() => expect(w.runs()).toHaveLength(2))
+    expect(w.explains()).toHaveLength(0)
+
+    await userEvent.click(await ask())
+    expect(await screen.findByText('A read the database notices.')).toBeInTheDocument()
+    expect(screen.getByText('About 66,000 rows match.')).toBeInTheDocument()
+    expect(screen.getByText(/No index starts with/)).toHaveTextContent('status')
+    const sent = w.explains()[0]?.body as RunBody & { analyze?: boolean }
+    expect(sent.sql).toBe(sql(w, 1).sql)
+    expect(sent.params).toEqual(['open'])
+    expect(sent.analyze).toBeUndefined()
+    expect(w.runs()).toHaveLength(2)
+    expect(await axeViolations(document.body)).toEqual([])
+
+    // The answer was for that filter: without it the question is open again.
+    await userEvent.click(screen.getByRole('button', { name: 'Remove filter' }))
+    await waitFor(() => expect(screen.queryByText('A read the database notices.')).toBeNull())
+  })
+
+  it('says a refusal with its code', async () => {
+    const w = world()
+    w.explain = () => ({ status: 403, body: { code: 'PERMISSION_DENIED', message: 'No.' } })
+    mountBrowse(`${PAGE}${ORDERS}`, w)
+    await userEvent.click(await ask())
+    expect(await screen.findByText(/The cost could not be read: .*PERMISSION_DENIED/)).toBeVisible()
+    expect(w.runs()).toHaveLength(0)
+  })
+})

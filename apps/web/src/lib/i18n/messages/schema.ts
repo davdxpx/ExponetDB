@@ -356,6 +356,12 @@ export const schemaMessages = {
   'schema.browse.paging.fellBack':
     'The key value of the last row could not be sent back (it is masked, cut or missing), so the next page uses an offset and rows may shift.',
   'schema.browse.meta': '{rows} rows read in {ms} ms, {total} loaded so far.',
+  'schema.cost.title': 'Cost of this read',
+  'schema.cost.ask': 'What does this read cost?',
+  'schema.cost.failed': 'The cost could not be read: {message} ({code})',
+  'schema.cost.unreadable': 'The database sent a plan this page cannot read.',
+  'schema.cost.noIndex':
+    'If few rows match, an index can make this filter faster; it makes every write a little slower. No index starts with:',
   'schema.browse.metaAll': 'All matching rows, read in {ms} ms.',
   'schema.browse.metaFirst': 'The first {total} rows, read in {ms} ms. More rows exist.',
   'schema.browse.truncation.rows': 'The {cap} row limit',
