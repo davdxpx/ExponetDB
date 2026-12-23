@@ -2569,6 +2569,7 @@ export const NODE_ROUTES = [
       'NODE_OBSERVATION_STALE',
       'REGISTRY_CONFLICT',
       'HBA_WOULD_LOCK_OUT',
+      'EVENT_TRIGGERS_ENABLED',
     ],
   },
   {

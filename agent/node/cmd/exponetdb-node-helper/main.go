@@ -9,6 +9,7 @@
 //	exponetdb-node-helper engine-run --run RUN_ID   execute an engine run (only inside its transient unit)
 //	exponetdb-node-helper install --from DIR --manifest FILE [--signature FILE] [--enable]
 //	                                                install an unpacked release by hand (node stopped)
+//	exponetdb-node-helper setup [--check]           connect a new server in one go, from an unpacked release
 //	exponetdb-node-helper update-settle             after a restart of the host (its unit)
 //	exponetdb-node-helper update-guard              switch, watch and return (its unit)
 //	exponetdb-node-helper version                   print the version
@@ -110,7 +111,7 @@ func listen(path string, gid, ownerUID int) (*net.UnixListener, error) {
 	return helper.Listen(path, gid, ownerUID)
 }
 
-const usage = "usage: exponetdb-node-helper serve|trust|ledger init|engine-run|install|update-settle|update-guard|version"
+const usage = "usage: exponetdb-node-helper serve|trust|ledger init|engine-run|install|setup|update-settle|update-guard|version"
 
 // ledgerInitHelp is what `exponetdb-node-helper ledger init` is for
 // (node-runbook.md).
@@ -141,6 +142,9 @@ func run(ctx context.Context, args []string, d deps) int {
 		}
 	}
 	command, rest := args[0], args[1:]
+	if command == "setup" {
+		return setupCommand(ctx, rest, os.Stdin, d)
+	}
 	if command == "ledger" {
 		if len(rest) == 0 || rest[0] != "init" {
 			fmt.Fprint(d.stderr, ledgerInitHelp)

@@ -89,7 +89,7 @@ async function requireCapability(remote: Remote, nodeId: string, name: string): 
   if (!offered) {
     throw new CliError(
       'CAPABILITY_UNAVAILABLE',
-      `Node ${nodeId} (${n.state}) does not offer ${name} in a version this CLI supports. It offers: ${n.capabilities.map((c) => `${c.name}@${c.major}`).join(', ') || 'nothing'}.`,
+      `Node ${nodeId} (${n.state}) does not offer ${name} in a version this CLI supports. It offers: ${n.capabilities.map((c) => `${c.name}@${c.major}`).join(', ') || 'nothing'}. Nothing is broken and nothing was changed. The node runs agent ${n.agentVersion ?? 'of an unknown version'}: if a newer one is released, install it on the database host and restart both of its services (docs: node-runbook.md, section 11), and update this CLI. If both are current, the operator of the host turned the capability off (disabledCapabilities in the node configuration).`,
     )
   }
 }
@@ -126,7 +126,7 @@ const BASIS: Readonly<
     args: () => ({ expectSettings: [] }),
   },
   'postgres.extensions.apply': {
-    capability: 'postgres.extensions.inspect@1',
+    capability: 'postgres.extensions.inspect@2',
     reusable: false,
     args: (change) => ({ database: change['database'] ?? null }),
   },

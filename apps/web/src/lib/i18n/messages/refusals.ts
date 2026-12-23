@@ -31,6 +31,7 @@ export const refusalMessages = {
   'refusal.field.expected': 'Planned',
   'refusal.field.extension': 'Extension',
   'refusal.field.file': 'File',
+  'refusal.field.from': 'From',
   'refusal.field.findings': 'Findings',
   'refusal.field.headAt': 'Last audit event',
   'refusal.field.held': 'Held back',
@@ -107,4 +108,6 @@ export const refusalMessages = {
   'refusal.next.askHuman': 'Only a person can continue from here.',
   'refusal.next.askAdmin': 'Ask an administrator to change the configuration or your roles.',
   'refusal.next.after': '(after {seconds} s)',
+  'refusal.field.to': 'To',
+  'refusal.field.window': 'Times that can be reached',
 } as const satisfies Readonly<Record<string, string>>

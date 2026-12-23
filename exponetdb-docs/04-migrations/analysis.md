@@ -153,7 +153,7 @@ Rule table excerpt (PostgreSQL 17):
 | `ADD CONSTRAINT CHECK` (validated) | `ACCESS EXCLUSIVE` | full scan | `critical` above threshold |
 | `ADD FOREIGN KEY … [NOT VALID]` | `SHARE ROW EXCLUSIVE` on both tables | scan unless `NOT VALID` | `medium` / `high` |
 | `VALIDATE CONSTRAINT` | `SHARE UPDATE EXCLUSIVE` (+ `ROW SHARE` on referenced table for FKs) | scan | `low` |
-| `CREATE TRIGGER`, `ENABLE/DISABLE TRIGGER` | `SHARE ROW EXCLUSIVE` | brief | `medium` |
+| `CREATE TRIGGER`, `ENABLE/DISABLE TRIGGER` (`potentially_breaking`; the plan says `TRIGGER OFF` or `TRIGGER ON`, and `ENABLE REPLICA` counts as off, because ordinary writes no longer run it) | `SHARE ROW EXCLUSIVE` | brief | `medium` |
 | `DROP TRIGGER`, `DROP RULE`, `DROP POLICY` | `ACCESS EXCLUSIVE` on the table | brief | `high` |
 | `REFERENCES` in `CREATE TABLE` or `ADD COLUMN` | `SHARE ROW EXCLUSIVE` on the referenced table | brief; with a `DEFAULT` on an added column, the scan | `medium` / `high` |
 | `CREATE TABLE … PARTITION OF` | `ACCESS EXCLUSIVE` on parent and default partition | brief; scan of the default partition | `high` |

@@ -75,7 +75,7 @@ export const BASIS: Readonly<Record<CapabilityKindName, NodeCapabilityKey>> = {
   'postgres.config.apply': 'postgres.config.plan@2',
   'postgres.hba.apply': 'postgres.hba.inspect@2',
   'postgres.roles.apply': 'postgres.roles.inspect@2',
-  'postgres.extensions.apply': 'postgres.extensions.inspect@1',
+  'postgres.extensions.apply': 'postgres.extensions.inspect@2',
   'postgres.tls.rotate': 'postgres.tls.inspect@1',
   'credential.rotate': 'postgres.roles.inspect@2',
   'node.config.update': 'agent.diagnostics@2',
@@ -85,7 +85,9 @@ export const BASIS: Readonly<Record<CapabilityKindName, NodeCapabilityKey>> = {
 /**
  * The capabilities a kind runs at apply time (each must be accepted by the
  * node). The majors the Wave 5 correction retired (F1) are never run: a node
- * whose agent does not accept the current major cannot be planned for.
+ * whose agent does not accept the current major cannot be planned for. The
+ * same holds for the first major of the extension capabilities, which `@2`
+ * replaces: it states the event triggers of the database.
  */
 export const RUNS: Readonly<Record<CapabilityKindName, readonly NodeCapabilityKey[]>> = {
   'postgres.reload': ['postgres.status@1', 'postgres.reload@2'],
@@ -97,7 +99,7 @@ export const RUNS: Readonly<Record<CapabilityKindName, readonly NodeCapabilityKe
   ],
   'postgres.hba.apply': ['postgres.hba.inspect@2', 'postgres.hba.apply@2'],
   'postgres.roles.apply': ['postgres.roles.inspect@2', 'postgres.roles.apply@2'],
-  'postgres.extensions.apply': ['postgres.extensions.inspect@1', 'postgres.extensions.apply@1'],
+  'postgres.extensions.apply': ['postgres.extensions.inspect@2', 'postgres.extensions.apply@2'],
   'postgres.tls.rotate': ['postgres.tls.inspect@1', 'postgres.tls.plan@1', 'postgres.tls.rotate@1'],
   'credential.rotate': ['postgres.roles.inspect@2', 'postgres.roles.apply@2'],
   'node.config.update': ['agent.diagnostics@2', 'config.update@1'],
@@ -317,6 +319,12 @@ export async function livePolicySubject(
 
 // ----- node.inspect -----
 
+/** Majors no inspection asks for any more, although an agent may still offer them (capabilities.md §1). */
+export const REPLACED_INSPECTIONS: Readonly<Partial<Record<NodeCapabilityKey, NodeCapabilityKey>>> =
+  {
+    'postgres.extensions.inspect@1': 'postgres.extensions.inspect@2',
+  }
+
 /** The tier of a server's clusters as the node rules see it (D-10), production when unknown. */
 async function serverTier(q: Queryable, serverId: string): Promise<'prod' | 'nonprod'> {
   return (await nodePolicySubject(q, { serverId })).tier ?? 'prod'
@@ -332,6 +340,13 @@ export async function planNodeInspection(
 ): Promise<PlanRecord> {
   const now = context.policy.clock.nowMs()
   const capability = request.capability
+  const replacement = REPLACED_INSPECTIONS[capability]
+  if (replacement !== undefined) {
+    throw invalid(
+      '/capability',
+      `Use ${replacement}. An exponetdb CLI that asks for the earlier version needs an update, and so does a node agent without it (docs: node-runbook.md, section 11).`,
+    )
+  }
   const node = await servedNode(tx, { nodeId }, now)
   requireCapabilities(node, [capability])
   if (Object.hasOwn(request.args, 'cluster')) {
@@ -459,6 +474,56 @@ function ownRolesReach(observed: JsonObject): Set<string> {
 }
 
 /**
+ * What each step replaces, from the observation and the steps before it: whoever approves reads
+ * "connection limit from 7 to 12". A value the host withholds is said to be withheld; one of a role
+ * the observation does not know is left out.
+ */
+function roleValuesBefore(observed: JsonObject): (step: JsonObject) => { before?: JsonObject } {
+  const roles = new Map<string, JsonObject>()
+  for (const r of list(observed['roles'])) {
+    const name = str(r, 'name')
+    if (isJsonObject(r) && name !== null) roles.set(name, r)
+  }
+  const settingKey = (role: string | null, database: string | null, name: string | null) =>
+    JSON.stringify([role, database, name?.toLowerCase() ?? null])
+  const settings = new Map<string, JsonValue>()
+  for (const s of list(observed['settings'])) {
+    if (isJsonObject(s)) {
+      settings.set(
+        settingKey(str(s, 'role'), str(s, 'database'), str(s, 'name')),
+        s['value'] ?? null,
+      )
+    }
+  }
+  return (step) => {
+    const role = str(step, 'role')
+    const op = str(step, 'op')
+    if (role === null) return {}
+    const attributes = step['attributes']
+    if ((op === 'create_role' || op === 'alter_role') && isJsonObject(attributes)) {
+      const now = roles.get(role)
+      const set = Object.fromEntries(Object.entries(attributes).filter(([, v]) => v !== null))
+      if (now !== undefined || op === 'create_role') roles.set(role, { ...now, ...set })
+      if (now === undefined || op === 'create_role') return {}
+      const before = Object.fromEntries(
+        Object.keys(set).flatMap((k) => (now[k] === undefined ? [] : [[k, now[k]]])),
+      )
+      return Object.keys(before).length === 0 ? {} : { before }
+    }
+    if (op === 'set_role_setting' || op === 'reset_role_setting') {
+      const key = settingKey(role, str(step, 'database'), str(step, 'setting'))
+      const now = settings.get(key)
+      if (op === 'reset_role_setting') settings.delete(key)
+      else settings.set(key, str(step, 'value'))
+      if (typeof now === 'string') return { before: { value: now } }
+      // The host names a value it withholds, never the value.
+      return isJsonObject(now) ? { before: { withheld: true } } : {}
+    }
+    return {}
+  }
+}
+
+/**
  * A step's class (§9.3), from the step and the observation: critical for a
  * `createrole`, `replication` or `bypassrls` attribute, and for a membership
  * in a predefined role or in a role that has, or reaches through its own
@@ -508,6 +573,22 @@ function str(o: JsonValue | undefined, key: string): string | null {
   if (!isJsonObject(o)) return null
   const v = o[key]
   return typeof v === 'string' ? v : null
+}
+
+/**
+ * The enabled event triggers of the inspected database: none of them runs for
+ * an extension change, so the plan names them. A server that cannot keep them
+ * from running (PostgreSQL 16) is refused while one is enabled; an
+ * observation that does not say so counts as one that cannot.
+ */
+export function unrunEventTriggers(inspected: JsonObject): string[] {
+  const enabled = list(inspected['enabledEventTriggers']).filter(
+    (name): name is string => typeof name === 'string',
+  )
+  if (inspected['eventTriggersHeld'] !== true && enabled.length > 0) {
+    throw new NodeError('EVENT_TRIGGERS_ENABLED', { eventTriggers: enabled })
+  }
+  return enabled
 }
 
 /** Checks a change against its basis observation; returns the plan's analysis. */
@@ -578,14 +659,17 @@ function analyze(kind: NodePlanKind, change: JsonObject, result: JsonObject): Js
           throw invalid('/steps', 'A grant to a predefined role widens every holder of that role.')
         }
       }
+      const before = roleValuesBefore(result)
       const classified = steps.map((s) => ({
         op: str(s, 'op'),
         role: str(s, 'role'),
         classification: isJsonObject(s) ? roleStepClass(s, result) : 'high',
+        ...(isJsonObject(s) ? before(s) : {}),
       }))
       return { steps: classified }
     }
     case 'postgres.extensions.apply': {
+      const eventTriggers = unrunEventTriggers(result)
       const installed = new Map(
         list(result['installed']).flatMap((e) =>
           isJsonObject(e) && typeof e['name'] === 'string' ? [[e['name'], e]] : [],
@@ -614,7 +698,11 @@ function analyze(kind: NodePlanKind, change: JsonObject, result: JsonObject): Js
         }
         seen.add(name)
       }
-      return { database: change['database'] ?? null, installedBefore: [...installed.values()] }
+      return {
+        database: change['database'] ?? null,
+        installedBefore: [...installed.values()],
+        eventTriggersNotRun: eventTriggers,
+      }
     }
     case 'postgres.tls.rotate':
       return { certificateBefore: result['certificate'] ?? null, ssl: result['ssl'] ?? null }

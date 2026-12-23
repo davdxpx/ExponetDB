@@ -354,7 +354,7 @@ describe('the offline script and a change of timeline (lab)', () => {
     }
     writeFileSync(
       join(bin, 'psql'),
-      `#!/bin/sh\ncase "$*" in *prev_timeline_id*) ${PG}/psql -h "$2" -p "$4" -d postgres -qc CHECKPOINT ;; esac\nexec ${PG}/psql "$@"\n`,
+      `#!/bin/sh\ncase "$*" in *prev_timeline_id*) ${PG}/psql -h "$3" -p "$5" -d postgres -qc CHECKPOINT ;; esac\nexec ${PG}/psql "$@"\n`,
       { mode: 0o755 },
     )
     expect(promoted.restore({ TIMELINE: '3', PG_BIN: bin })).toContain('given up, between, new')

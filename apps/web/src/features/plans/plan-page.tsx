@@ -49,7 +49,11 @@ import { type GrantRefusal, useGrantRefusal } from '../break-glass/plan-grant.ts
 import { BreakGlassPlanPanel } from '../break-glass/plan-panel.tsx'
 import { VerifyAgainAction } from '../changes/operation-actions.tsx'
 import { ViewSqlButton } from '../migrations/bundle-sheet.tsx'
-import { RestorePreviewView, storedPreviewOf } from '../wave9/restore-preview.tsx'
+import {
+  RestorePreviewView,
+  recoveryNotActivated,
+  storedPreviewOf,
+} from '../wave9/restore-preview.tsx'
 import { ApplyAction, DecisionActions, type PageMessage } from './decision-actions.tsx'
 import { GiveUpBlock, giveUpOf } from './give-up-block.tsx'
 import { approvalQueueQuery, operationQuery, planKeys, planQuery } from './keys.ts'
@@ -532,6 +536,8 @@ function PlanReview({
   // Production unless the server says otherwise, or the tier is exactly `nonprod` (fails closed).
   const production = productionOf(plan)
   const confirmation = plan.confirmation
+  // The queue's plan view carries no confirmation; its item carries the words.
+  const summary = item?.summary ?? confirmation?.summary
   const read = toReadable(operationRead)
   const operation = readableValue(read)
   return (
@@ -543,6 +549,19 @@ function PlanReview({
         <PlanFrame production={production} notice={productionNotice(plan)}>
           <div className="review flex min-w-0 flex-col gap-6">
             <div className="computed flex min-w-0 flex-col gap-4" data-review-part="computed">
+              {/* First, in words: what happens, what can go wrong, how it is undone. */}
+              {summary === undefined ? null : (
+                <PlanChangeSummary
+                  sentence={summary.sentence}
+                  facts={summary.facts.map((f) => ({ ...f, untrusted: f.data }))}
+                  title={t('plans.summary.title')}
+                  headingLevel={2}
+                  risks={summary.risks}
+                  wayBack={summary.wayBack}
+                  // Production is said by the frame around it; not production is said here.
+                  tier={production ? undefined : 'nonprod'}
+                />
+              )}
               <PlanChecks
                 plan={plan}
                 item={item}
@@ -604,7 +623,6 @@ function WhatChanges({
     plan,
     isMigration && plan.kind !== 'migration.give_up' && files === undefined,
   )
-  const summary = plan.confirmation?.summary
   const preview = storedPreviewOf(plan.kind, plan.change?.analysis)
   return (
     <section
@@ -615,14 +633,6 @@ function WhatChanges({
       <h2 id={headingId} className="text-lg font-medium text-foreground">
         {t('plans.changes.title')}
       </h2>
-      {summary === undefined ? null : (
-        <PlanChangeSummary
-          sentence={summary.sentence}
-          facts={summary.facts.map((f) => ({ ...f, untrusted: f.data }))}
-          title={t('plans.summary.title')}
-          headingLevel={3}
-        />
-      )}
       {preview === undefined ? null : (
         <PlanBlock
           title={t('wave9.preview.title')}
@@ -633,7 +643,14 @@ function WhatChanges({
           {preview === 'unreadable' ? (
             <p className="m-0 text-sm text-foreground-light">{t('wave9.preview.unreadable')}</p>
           ) : (
-            <RestorePreviewView preview={preview} />
+            <>
+              <RestorePreviewView preview={preview} />
+              {recoveryNotActivated(plan.change?.analysis) ? (
+                <p className="m-0 text-sm text-warning-600" data-slot="not-activated">
+                  {t('wave9.preview.notActivated')}
+                </p>
+              ) : null}
+            </>
           )}
         </PlanBlock>
       )}

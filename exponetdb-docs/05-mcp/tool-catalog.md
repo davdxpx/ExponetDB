@@ -41,7 +41,7 @@ the current commit is in the [G7 record](../14-roadmap/gates/7.md).
 contract `MCP_TOOL_LIST` holds 30 tools, each with `wave` and `status`: the
 26 above are `served` with wave 7 (`MCP_SERVED_TOOL_LIST`); `query_stats`,
 `table_stats`, `advisors_run` and `backups_list` are `planned` with wave 9.
-`session_cancel`, `session_terminate`, `backup_run` and `restore_plan` are
+`session_cancel`, `session_terminate`, `backup_run` and, until 2026-12-23, `restore_plan` are
 designed here for Wave 9 and have no contract yet (they are added to the
 catalog additively). The column **Wave** of every table below shows this:
 `7, served`, `9, planned`, `9, no contract yet`, or `not offered`.
@@ -83,6 +83,7 @@ message text, review REV-MIG P1-2)
 ([`failure-and-recovery.md` §1.1](../04-migrations/failure-and-recovery.md#11-a-failed-statement-explained-e1));
 `toolVersion` raised again (`migration_verify` 5, the others 4; review REV-MIG removed the server message and added `fix_forward`).
 **[DECIDED]** (maturation round 2, UXT-5 N9, 2026-12-06) `plan_explain` carries the blocking lint findings themselves (`findings`, AGT and MIG merged: one top-level list with file and statement); their messages quote the bundle's text and are marked untrusted, so `plan_explain` is `openWorldHint: true`.
+**[DECIDED]** (2026-12-23) `restore_plan` is `served`: it prepares a recovery and never runs one. No MCP tool approves, applies or switches a recovery.
 `backups_list` is `served` as well (`backups.read` at the cluster; the backup catalog of `packages/application/src/backups.ts`, repository summaries without location or secret). The cancel and terminate actions are REST
 only (`POST /targets/{t}/sessions/{pid}/cancel` and `/terminate`); no MCP
 tool offers them.
@@ -252,9 +253,9 @@ would read production data through `verify.sql` without the approval
 
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
-| `backups_list` | `backups.read` (a target instead of the cluster id also needs `targets.read`) | RO | `cluster`: its id, or a target (path or id) that runs on it | backups, verification state, WAL/PITR window, RPO status, last drill | `GET /clusters/{id}/backups` | 9, served |
+| `backups_list` | `backups.read` (a target instead of the cluster id also needs `targets.read`) | RO | `cluster`: its id, or a target (path or id) that runs on it | backups, verification state, WAL/PITR window that counts as protection, the times a recovery can reach per repository (`recoverable`), RPO status, last drill | `GET /clusters/{id}/backups` | 9, served |
 | `backup_run` | `backups.run` | I | cluster or target, kind | operation | `POST /clusters/{id}/backups` | 9, no contract yet |
-| `restore_plan` | `restore.plan` | — | source (backup id or point in time), destination (target path, must be explicit) | restore plan; **execution is human-only in V1** (the plan is stored with decision `deny` by rule `restore.human-only`; `plan_apply` returns `PLAN_DENIED`; a human re-plans it in the Web App) | `POST /restores/plans` | 9, no contract yet |
+| `restore_plan` | `restore.plan` | — | `target`, `repositoryId`, `nodeId` (the destination is named, never assumed), `backupId` or `pointInTime` (neither: the latest point), `reason` | what the copy would leave out (point reached and how surely, seconds since, changes ExponetDB recorded and since when, what is not known), what a person does with the copy afterwards, and the id of the stored plan. **Execution is human-only**: the plan is stored with decision `deny` by rule `restore.human-only`, `plan_apply` refuses it for every MCP client (`PERMISSION_DENIED`, reason `client_kind`), and a person plans it again in the Web App or the CLI. `deniedBy` names the rules that would stop a person too. That is the tool's normal answer, not an error | `POST /targets/{id}/restore-plans` | 9, served |
 
 ## 9. Nodes and clusters
 

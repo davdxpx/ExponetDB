@@ -66,6 +66,29 @@ function actorOf(plan: PlanRecord): PlanSetItem['actor'] {
   return { identityId, kind, via: client }
 }
 
+/**
+ * Whether a plan deletes data or objects. The analysis' flag counts only the objects it drops by
+ * name, so a plan of the class `destructive` (a DELETE, a TRUNCATE) or with a statement that
+ * deletes inside another one (`WITH DELETE`, a MERGE) says yes too, and one that
+ * could not be classified is not stated, never a no.
+ */
+function deletes(analysis: JsonValue | undefined): boolean | null {
+  const summary = member(analysis, 'summary')
+  const dropped = member(summary, 'destructive')
+  const compatibility = member(summary, 'compatibility')
+  if (compatibility === 'destructive' || dropped === true) return true
+  const migrations = member(analysis, 'perMigration')
+  const inside = (Array.isArray(migrations) ? migrations : []).some((m: JsonValue) => {
+    const statements = member(m, 'statements')
+    return (Array.isArray(statements) ? statements : []).some((s: JsonValue) =>
+      /\bWITH DELETE\b/.test(String(member(s, 'kind') ?? '')),
+    )
+  })
+  if (inside) return true
+  if (compatibility === 'unknown') return null
+  return typeof dropped === 'boolean' ? dropped : null
+}
+
 export function planSetItem(entry: PlanSetEntry): PlanSetItem {
   const { plan } = entry
   const subject = plan.body['subject']
@@ -76,7 +99,6 @@ export function planSetItem(entry: PlanSetEntry): PlanSetItem {
   const tier = member(subject, 'tier')
   const summary = member(plan.body['analysis'], 'summary')
   const lock = member(summary, 'lockSeverity')
-  const destructive = member(summary, 'destructive')
   const evidence = member(member(plan.body['content'], 'facts'), 'evidence')
   const cls = plan.actionClass
   if (cls !== 'low' && cls !== 'standard' && cls !== 'high' && cls !== 'critical') {
@@ -102,7 +124,7 @@ export function planSetItem(entry: PlanSetEntry): PlanSetItem {
       typeof lock === 'string' && (LOCKS as readonly string[]).includes(lock)
         ? (lock as Lock)
         : null,
-    destructive: typeof destructive === 'boolean' ? destructive : null,
+    destructive: deletes(plan.body['analysis']),
     evidence: typeof evidence === 'string' && /^[a-z_]{1,64}$/.test(evidence) ? evidence : null,
     requiredApprovals: requiredApprovals(plan),
   }
