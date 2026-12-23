@@ -336,9 +336,10 @@ created and the policy denies answers the refusal `PLAN_DENIED` (`isError`)
 with the stored plan's id as `planId`, `details.rules` (the denying rule ids)
 and `resolution: fix_input`; its second text line repeats the blockers.
 The plan stays readable (`plan_get`, `plan_explain`); REST keeps answering
-201 with the plan. `plan_explain` puts `selfApproval` (the effective
-parameter of `approval.self-approval` at the target, `null` when not
-knowable), `applyBefore` (the plan's expiry) and `approvalWindowSeconds`
+201 with the plan. `plan_explain` puts `selfApproval` (whether
+the person behind the plan may approve it: the installation's setting of
+`approval.self-approval`; `true` for a plan an agent made for them, which is
+no self-approval; `null` when no person is behind the plan), `applyBefore` (the plan's expiry) and `approvalWindowSeconds`
 on an approval requirement; who may approve stays a permission
 (`plans.approve` at the target), never a list of people. `migration_status`
 marks each pending id `planned` (an active plan or an unfinished operation
