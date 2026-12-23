@@ -104,6 +104,8 @@ CREATE TRIGGER kept_credentials_no_truncate BEFORE TRUNCATE ON oauth.kept_creden
 -- created the API key or the machine grant, and whoever holds one of the client's keys (with or
 -- without a grant: the next grant would be used with them). "decided" is a decision to keep it
 -- after that person left; for an active person nothing is decided yet. No hash of a secret.
+-- Every part names its columns: PostgreSQL prints an unnamed constant differently after an export
+-- and a restore, and the check of a restored store compares the printed definition.
 CREATE VIEW oauth.live_service_credentials AS
   SELECT c.credential_id, c.kind, c.label, c.identity_id, c.set_up_by_identity_id, c.expires_at,
          c.kept AND p.state IN ('disabled', 'erased') AS decided
@@ -114,15 +116,18 @@ CREATE VIEW oauth.live_service_credentials AS
             FROM oauth.api_keys k
            WHERE k.revoked_at IS NULL AND k.expires_at > clock_timestamp()
            UNION ALL
-          SELECT g.grant_id, 'machine_grant', NULL, g.identity_id, g.created_by_identity_id, g.expires_at,
+          SELECT g.grant_id AS credential_id, 'machine_grant' AS kind, NULL AS label, g.identity_id,
+                 g.created_by_identity_id AS set_up_by_identity_id, g.expires_at,
                  EXISTS (SELECT FROM oauth.kept_credentials d WHERE d.credential_id = g.grant_id
-                            AND d.holder_identity_id = g.created_by_identity_id)
+                            AND d.holder_identity_id = g.created_by_identity_id) AS kept
             FROM oauth.grants g
            WHERE g.kind = 'machine' AND g.state = 'active' AND g.expires_at > clock_timestamp()
            UNION ALL
-          SELECT cl.client_id, 'client_keys', NULL, cl.service_identity_id, h.holder_identity_id, NULL,
+          SELECT cl.client_id AS credential_id, 'client_keys' AS kind, NULL AS label,
+                 cl.service_identity_id AS identity_id, h.holder_identity_id AS set_up_by_identity_id,
+                 NULL AS expires_at,
                  bool_and(EXISTS (SELECT FROM oauth.kept_credentials d WHERE d.credential_id = cl.client_id
-                                     AND d.holder_identity_id = h.holder_identity_id AND d.key_hash = h.key_hash))
+                                     AND d.holder_identity_id = h.holder_identity_id AND d.key_hash = h.key_hash)) AS kept
             FROM oauth.clients cl
            CROSS JOIN LATERAL jsonb_array_elements(cl.jwks -> 'keys') k
             JOIN oauth.client_key_holders h ON h.key_hash = oauth.client_key_hash(k.value)
