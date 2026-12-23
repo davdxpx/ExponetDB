@@ -424,7 +424,7 @@ describe('the activity page', () => {
     expect(pause.textContent).toContain('Barely observed')
     expect(pause.textContent).toContain('At most 1 health sample between 10:00 and 10:40.')
     expect(pause.textContent).toContain('It can have gone on longer')
-    expect(within(root).getByText(/^Problems of the whole cluster/)).toBeInTheDocument()
+    expect(within(root).getByText(/^Open problems of the whole cluster/)).toBeInTheDocument()
   })
 
   it('names an earlier answer beside a part that never answered', async () => {

@@ -740,7 +740,7 @@ Rules:
 - **Limits are said, not hidden,** below an empty list as below a long one: the 14
   days and the steps health is read in, since when samples are kept, how many shorter
   pauses are left out, that a problem is shown with its latest text and severity, that
-  work on the whole cluster or its server is listed under Operations and problems of
+  work on the whole cluster or its server is listed under Operations and open problems of
   the whole cluster under Backups, and that changes
   the person may not see are left out.
 - "Applied and verified" is said only when both are true; every other pair of

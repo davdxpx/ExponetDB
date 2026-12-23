@@ -64,7 +64,7 @@ export const timelineMessages = {
   'timeline.problem.closed': 'Problem closed',
   'timeline.problem.latest': 'A problem is shown with its latest text and severity.',
   'timeline.problem.scope':
-    'Problems of the whole cluster, such as a failed restore drill, are listed under Backups.',
+    'Open problems of the whole cluster, such as a failed restore drill, are listed under Backups.',
   'timeline.problem.open': 'Still open',
   'timeline.unwell.unreachable': 'Not reachable',
   'timeline.unwell.unhealthy': 'Unhealthy',
