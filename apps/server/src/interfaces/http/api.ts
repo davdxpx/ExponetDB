@@ -416,6 +416,17 @@ export async function legacyRequest<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+const steer =
+  (wish: Parameters<Application['steerOperation']>[2]): Handler =>
+  async (app, call) =>
+    value(
+      await app.steerOperation(
+        caller(call),
+        OperationIdSchema.parse(field(call.params, 'operationId')),
+        wish,
+      ),
+    )
+
 export const HANDLERS: Readonly<Record<string, Handler>> = {
   // ----- /auth: sign-in and enrollment (public ceremonies) -----
   loginPasskeyOptions: async (app, call) => outcome(await app.loginPasskeyOptions(call.meta)),
@@ -851,6 +862,9 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         OperationIdSchema.parse(field(call.params, 'operationId')),
       ),
     ),
+  pauseOperation: steer('pause'),
+  continueOperation: steer('continue'),
+  stopOperation: steer('stop'),
   retryOperationVerification: async (app, call) =>
     value(
       await app.retryOperationVerification(

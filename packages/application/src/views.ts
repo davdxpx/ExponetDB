@@ -5,6 +5,7 @@ import {
   isActionId,
   isErrorCode,
   type OperationRead,
+  OperationRunSchema,
   type OperationView,
   type PlanExplanation,
   type PlanRead,
@@ -20,6 +21,7 @@ import {
   isId,
   isJsonArray,
   isJsonObject,
+  type JsonObject,
   type JsonValue,
   type MigrationId,
 } from '@exponetdb/kernel'
@@ -34,6 +36,7 @@ import {
   APPROVAL_WINDOW_SECONDS,
   approvalWindowStart,
   LEDGER_SETTLED_KINDS,
+  PAUSE_LIMIT_SECONDS,
   type PlanRecord,
 } from '@exponetdb/operations'
 import { planBreakGlass, planGrantStatus } from '@exponetdb/registry'
@@ -504,6 +507,7 @@ export async function operationView(
   }
   const runs = kind.startsWith('migration.') ? await operationVerifications(q, id) : []
   const progress = await operationProgress(q, id)
+  const run = kind.startsWith('migration.') ? await operationRun(q, id, operationState) : undefined
   // UXT-5 N6 (REV-AGT R2 P2-1): only the cancel event naming the plan's own actor is the
   // requester's own cancel; another person canceling it is not.
   const canceledByRequester =
@@ -612,6 +616,96 @@ export async function operationView(
     ...(approval === undefined ? {} : { approval }),
     ...(blockedBy === undefined ? {} : { blockedBy }),
     resolution: resolutionOfOperation(facts),
+    ...(run === undefined ? {} : { run }),
+  }
+}
+
+const iso = (at: string) => `to_char(${at} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+
+type OperationRun = NonNullable<OperationView['run']>
+
+const PIECE_WAITS = OperationRunSchema.shape.waitsFor.element
+const NOT_MEASURED = OperationRunSchema.shape.notMeasured.element
+
+/**
+ * How far a data change in pieces is (ADR-0049): the Control Store's copy of what the target's event
+ * log says. Absent for every other operation, and once this one has ended.
+ */
+async function operationRun(
+  q: Queryable,
+  operationId: string,
+  state: OperationView['state'],
+): Promise<OperationRun | undefined> {
+  if (state !== 'running') return undefined
+  const { rows } = await q.query(
+    'application.operation.run',
+    `SELECT s.progress, s.pause_reason, i.kind || ' #' || i.label_number AS paused_by,
+            s.returned_at IS NOT NULL AND s.next_at > clock_timestamp() AS rests,
+            ${iso('s.paused_at')} AS paused_at,
+            ${iso('(s.paused_at + make_interval(secs => $2::double precision))')} AS pause_ends_at,
+            ${iso('s.stop_requested_at')} AS stop_requested_at,
+            ${iso('s.updated_at')} AS updated_at,
+            (SELECT coalesce(jsonb_agg(jsonb_build_object('operationId', w.operation_id, 'since', ${iso('w.at')}) ORDER BY w.at), '[]')
+               FROM (SELECT o.operation_id, e.at
+                       FROM operations.operations o
+                       JOIN LATERAL (SELECT x.kind, x.at, x.detail->>'blockingOperationId' AS blocking
+                                       FROM operations.operation_events x
+                                      WHERE x.operation_id = o.operation_id
+                                        AND x.kind IN ('locks_waiting', 'locks_acquired', 'transition')
+                                      ORDER BY x.event_id DESC LIMIT 1) e ON true
+                      WHERE o.state = 'queued' AND e.kind = 'locks_waiting' AND e.blocking = $1
+                      ORDER BY e.at LIMIT 20) w) AS waiting
+       FROM operations.operation_slices s
+       LEFT JOIN auth.identities i ON i.identity_id = s.paused_by
+      WHERE s.operation_id = $1`,
+    [operationId, PAUSE_LIMIT_SECONDS],
+  )
+  const row = rows[0]
+  if (row === undefined) return undefined
+  const progress = row.json('progress') as JsonValue
+  const part = (key: string): JsonObject => {
+    const value = isJsonObject(progress) ? progress[key] : undefined
+    return isJsonObject(value) ? value : {}
+  }
+  const count = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+  const known = <T extends string>(
+    value: unknown,
+    one: { safeParse(v: unknown): { data?: T | undefined } },
+  ): T[] =>
+    (Array.isArray(value) ? value : []).flatMap((v) => {
+      const { data } = one.safeParse(v)
+      return data === undefined ? [] : [data]
+    })
+  const pausedAt = row.textOrNull('paused_at')
+  const stopRequestedAt = row.textOrNull('stop_requested_at')
+  const waitsFor = known(part('pace')['holds'], PIECE_WAITS)
+  const waiting = row.json('waiting')
+  return {
+    state:
+      stopRequestedAt !== null
+        ? 'stopping'
+        : pausedAt !== null
+          ? 'paused'
+          : row.boolOrNull('rests') === true && waitsFor.length > 0
+            ? 'waiting'
+            : 'running',
+    rows: count(part('pieces')['rows']),
+    estimatedRows: count(part('pieces')['estimate']),
+    waitsFor,
+    notMeasured: known(part('pace')['unknown'], NOT_MEASURED),
+    pause:
+      pausedAt === null
+        ? null
+        : {
+            since: pausedAt,
+            endsAt: row.text('pause_ends_at'),
+            reason: row.text('pause_reason') === 'person' ? 'person' : 'no_progress',
+            by: row.textOrNull('paused_by'),
+          },
+    stopRequestedAt,
+    updatedAt: row.text('updated_at'),
+    waiting: (Array.isArray(waiting) ? waiting : []) as OperationRun['waiting'],
   }
 }
 

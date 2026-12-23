@@ -197,10 +197,12 @@ import {
   readOperation,
   readPlan,
   readPolicySettings,
+  readSliceRun,
   releaseIdempotent,
   requestVerificationRetry,
   type StoredActionClass,
   sameCaller,
+  steerSlices,
   transitionOperation,
   withdrawPlan,
 } from '@exponetdb/operations'
@@ -2955,6 +2957,73 @@ export class Application {
           actor,
           errorCode: 'OPERATION_CANCELLED',
           detail: { canceledBy: actor.identityId },
+        },
+        { clock: this.#d.policy.clock },
+      )
+    })
+    return this.#operationFor(this.#d.auth.store, caller, operationId)
+  }
+
+  /**
+   * Pauses, continues or stops a data change that runs in pieces (ADR-0049 §7). Whoever may apply
+   * the plan may do it; on production only a person continues, because that lets the change go on.
+   * serve writes the wish, the worker acts on it between two pieces. Asking twice changes nothing.
+   */
+  async steerOperation(
+    caller: Caller,
+    operationId: string,
+    wish: 'pause' | 'continue' | 'stop',
+  ): Promise<OperationView> {
+    const action = `operation.${wish}` as const
+    await this.#d.auth.store.transaction('application.operation.steer', async (tx) => {
+      const { rows } = isId('op', operationId)
+        ? await tx.query(
+            'application.operation.for_steer',
+            'SELECT kind, plan_id, state FROM operations.operations WHERE operation_id = $1 FOR UPDATE',
+            [operationId],
+          )
+        : { rows: [] }
+      const row = rows[0]
+      const planId = row?.textOrNull('plan_id') ?? null
+      const plan = planId === null ? undefined : await readPlan(tx, planId)
+      if (
+        row === undefined ||
+        plan === undefined ||
+        !(await this.#mayRead(tx, caller, 'operation.get', row.text('kind'), {
+          kind: 'plan',
+          subject: subjectOf(plan),
+        }))
+      ) {
+        throw new AuthError('OPERATION_NOT_FOUND')
+      }
+      const subject = subjectOf(plan)
+      await this.#authorize(tx, action, caller, { kind: 'plan', subject }, plan.kind)
+      const actor = actorFor(caller, action)
+      const person = actor.kind === 'human' && (actor.client === 'web' || actor.client === 'cli')
+      if (wish === 'continue' && !person && subject.tier !== 'nonprod') {
+        throw new AuthError('PERMISSION_DENIED')
+      }
+      const run = await readSliceRun(tx, operationId)
+      const refuse = (reason: string) => new RegistryError('OPERATION_NOT_STEERABLE', { reason })
+      if (run === undefined) throw refuse('not_in_pieces')
+      if (row.text('state') !== 'running') throw refuse('ended')
+      if (wish !== 'stop' && run.stopRequested !== null) throw refuse('stopping')
+      if (wish === 'continue' && run.paused?.tooLong === true) throw refuse('paused_too_long')
+      if (!(await steerSlices(tx, operationId, wish, actor.identityId))) return
+      await appendAuditEvent(
+        tx,
+        {
+          action,
+          phase: 'completed',
+          actor: {
+            kind: actor.kind ?? 'human',
+            identityId: actor.identityId,
+            label: actor.label as never,
+            reauthAt: actor.reauthAt,
+          },
+          client: { clientId: actor.clientId ?? null, kind: actor.client ?? 'web' },
+          refs: { operationId: operationId as OperationId, planId: plan.planId },
+          result: { status: 'succeeded' },
         },
         { clock: this.#d.policy.clock },
       )

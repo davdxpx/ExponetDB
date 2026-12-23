@@ -991,6 +991,9 @@
               "restore.plan",
               "plan.withdraw",
               "operation.cancel",
+              "operation.pause",
+              "operation.continue",
+              "operation.stop",
               "operation.retry_verification",
               "approval.approve",
               "approval.reject",
@@ -18183,6 +18186,9 @@
               "restore.plan",
               "plan.withdraw",
               "operation.cancel",
+              "operation.pause",
+              "operation.continue",
+              "operation.stop",
               "operation.retry_verification",
               "approval.approve",
               "approval.reject",
@@ -18453,6 +18459,9 @@
           },
           "resolution": {
             "$ref": "#/components/schemas/Resolution"
+          },
+          "run": {
+            "$ref": "#/components/schemas/OperationRun"
           },
           "state": {
             "$ref": "#/components/schemas/OperationState"
@@ -19267,6 +19276,9 @@
               "restore.plan",
               "plan.withdraw",
               "operation.cancel",
+              "operation.pause",
+              "operation.continue",
+              "operation.stop",
               "operation.retry_verification",
               "approval.approve",
               "approval.reject",
@@ -19541,6 +19553,9 @@
           "retryable": {
             "description": "Wave 8, additive: true exactly when `POST /operations/{id}/retry-verification` would pass the rules about the operation itself (needs attention after an applied or partly applied migration whose verification errored or never finished); the plan kind's apply permission is checked by that call. Absent where the server did not evaluate it.",
             "type": "boolean"
+          },
+          "run": {
+            "$ref": "#/components/schemas/OperationRun"
           },
           "state": {
             "$ref": "#/components/schemas/OperationState"
@@ -20033,6 +20048,183 @@
           "approvalUrl",
           "errorCode",
           "steps"
+        ],
+        "type": "object"
+      },
+      "OperationRun": {
+        "properties": {
+          "estimatedRows": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rows of the whole table by its statistics: an estimate."
+          },
+          "notMeasured": {
+            "description": "What could not be read; the run then goes on in its smallest pieces.",
+            "items": {
+              "enum": [
+                "standbys",
+                "archiving",
+                "connections"
+              ],
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "pause": {
+            "anyOf": [
+              {
+                "properties": {
+                  "by": {
+                    "anyOf": [
+                      {
+                        "maxLength": 32,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The pseudonymous label, as in the audit (human #n)."
+                  },
+                  "endsAt": {
+                    "description": "Not continued until then, the run is stopped.",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "no_progress: it paused itself after 30 minutes without a finished piece.",
+                    "enum": [
+                      "person",
+                      "no_progress"
+                    ],
+                    "type": "string"
+                  },
+                  "since": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "since",
+                  "endsAt",
+                  "reason",
+                  "by"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rows changed so far."
+          },
+          "state": {
+            "description": "waiting: it goes on by itself, waitsFor says why it rests; paused: a person continues it.",
+            "enum": [
+              "running",
+              "waiting",
+              "paused",
+              "stopping"
+            ],
+            "type": "string"
+          },
+          "stopRequestedAt": {
+            "anyOf": [
+              {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "waiting": {
+            "description": "Operations that start only when this one has ended.",
+            "items": {
+              "properties": {
+                "operationId": {
+                  "description": "op_ id (ULID).",
+                  "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                "since": {
+                  "description": "RFC 3339, UTC (Z).",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "operationId",
+                "since"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "waitsFor": {
+            "items": {
+              "enum": [
+                "locks_refused",
+                "sessions_waiting",
+                "standby_behind",
+                "archiving_behind",
+                "connections_used",
+                "slower_than_before",
+                "waiting_unknown",
+                "target_unavailable",
+                "schema_locked"
+              ],
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "rows",
+          "estimatedRows",
+          "waitsFor",
+          "notMeasured",
+          "pause",
+          "stopRequestedAt",
+          "updatedAt",
+          "waiting"
         ],
         "type": "object"
       },
@@ -20548,6 +20740,9 @@
               "restore.plan",
               "plan.withdraw",
               "operation.cancel",
+              "operation.pause",
+              "operation.continue",
+              "operation.stop",
               "operation.retry_verification",
               "approval.approve",
               "approval.reject",
@@ -21085,6 +21280,9 @@
                     "restore.plan",
                     "plan.withdraw",
                     "operation.cancel",
+                    "operation.pause",
+                    "operation.continue",
+                    "operation.stop",
                     "operation.retry_verification",
                     "approval.approve",
                     "approval.reject",
@@ -21569,6 +21767,9 @@
               "restore.plan",
               "plan.withdraw",
               "operation.cancel",
+              "operation.pause",
+              "operation.continue",
+              "operation.stop",
               "operation.retry_verification",
               "approval.approve",
               "approval.reject",
@@ -22152,6 +22353,9 @@
               "restore.plan",
               "plan.withdraw",
               "operation.cancel",
+              "operation.pause",
+              "operation.continue",
+              "operation.stop",
               "operation.retry_verification",
               "approval.approve",
               "approval.reject",
@@ -22882,6 +23086,7 @@
               "OPERATION_NOT_FOUND",
               "OPERATION_CONFLICT",
               "OPERATION_NOT_CANCELABLE",
+              "OPERATION_NOT_STEERABLE",
               "OPERATION_NOT_RETRYABLE",
               "OPERATION_NOT_RELEASABLE",
               "OPERATION_CANCELLED",
@@ -42455,6 +42660,111 @@
         "x-exponetdb-wave": "6"
       }
     },
+    "/operations/{operationId}/continue": {
+      "post": {
+        "operationId": "continueOperation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operationId",
+            "required": true,
+            "schema": {
+              "description": "op_ id (ULID).",
+              "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: OPERATION_NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: OPERATION_NOT_STEERABLE."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": []
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Continue a paused data change with the next piece of its approved plan (ADR-0049); on production by a person only.",
+        "tags": [
+          "operations"
+        ],
+        "x-exponetdb-action": "operation.continue",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "OPERATION_NOT_FOUND",
+          "OPERATION_NOT_STEERABLE",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "9"
+      }
+    },
     "/operations/{operationId}/force-release": {
       "post": {
         "operationId": "planForceRelease",
@@ -42579,6 +42889,111 @@
         "x-exponetdb-wave": "9"
       }
     },
+    "/operations/{operationId}/pause": {
+      "post": {
+        "operationId": "pauseOperation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operationId",
+            "required": true,
+            "schema": {
+              "description": "op_ id (ULID).",
+              "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: OPERATION_NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: OPERATION_NOT_STEERABLE."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": []
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Pause a data change that runs in pieces after the piece that is under way (ADR-0049). It keeps the database reserved, so other migrations wait, and is stopped after 24 hours.",
+        "tags": [
+          "operations"
+        ],
+        "x-exponetdb-action": "operation.pause",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "OPERATION_NOT_FOUND",
+          "OPERATION_NOT_STEERABLE",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "9"
+      }
+    },
     "/operations/{operationId}/retry-verification": {
       "post": {
         "operationId": "retryOperationVerification",
@@ -42682,6 +43097,111 @@
           "VALIDATION_FAILED"
         ],
         "x-exponetdb-wave": "6"
+      }
+    },
+    "/operations/{operationId}/stop": {
+      "post": {
+        "operationId": "stopOperation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operationId",
+            "required": true,
+            "schema": {
+              "description": "op_ id (ULID).",
+              "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: OPERATION_NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: OPERATION_NOT_STEERABLE."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": []
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Stop a data change that runs in pieces for good, after the piece that is under way (ADR-0049). Finished pieces stay; a resume plan completes it, a give-up ends it.",
+        "tags": [
+          "operations"
+        ],
+        "x-exponetdb-action": "operation.stop",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "OPERATION_NOT_FOUND",
+          "OPERATION_NOT_STEERABLE",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "9"
       }
     },
     "/plans": {

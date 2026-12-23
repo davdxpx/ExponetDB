@@ -1667,6 +1667,61 @@ export const OperationBlockedBySchema = z
   })
   .meta({ id: 'OperationBlockedBy', description: 'Waits behind a stuck operation.' })
 
+const PIECE_WAITS = [
+  'locks_refused',
+  'sessions_waiting',
+  'standby_behind',
+  'archiving_behind',
+  'connections_used',
+  'slower_than_before',
+  'waiting_unknown',
+  'target_unavailable',
+  'schema_locked',
+] as const
+
+/** ADR-0049, additive: how far a data change in pieces is, and how to free the database. Not in MCP. */
+export const OperationRunSchema = z
+  .object({
+    state: z.enum(['running', 'waiting', 'paused', 'stopping']).meta({
+      description:
+        'waiting: it goes on by itself, waitsFor says why it rests; paused: a person continues it.',
+    }),
+    rows: z.int().min(0).nullable().meta({ description: 'Rows changed so far.' }),
+    estimatedRows: z.int().min(0).nullable().meta({
+      description: 'Rows of the whole table by its statistics: an estimate.',
+    }),
+    waitsFor: z.array(z.enum(PIECE_WAITS)).max(16),
+    notMeasured: z
+      .array(z.enum(['standbys', 'archiving', 'connections']))
+      .max(8)
+      .meta({
+        description: 'What could not be read; the run then goes on in its smallest pieces.',
+      }),
+    pause: z
+      .object({
+        since: TimestampSchema,
+        endsAt: TimestampSchema.meta({
+          description: 'Not continued until then, the run is stopped.',
+        }),
+        reason: z.enum(['person', 'no_progress']).meta({
+          description: 'no_progress: it paused itself after 30 minutes without a finished piece.',
+        }),
+        by: z
+          .string()
+          .max(32)
+          .nullable()
+          .meta({ description: 'The pseudonymous label, as in the audit (human #n).' }),
+      })
+      .nullable(),
+    stopRequestedAt: TimestampSchema.nullable(),
+    updatedAt: TimestampSchema,
+    waiting: z
+      .array(z.object({ operationId: OperationIdSchema, since: TimestampSchema }))
+      .max(20)
+      .meta({ description: 'Operations that start only when this one has ended.' }),
+  })
+  .meta({ id: 'OperationRun' })
+
 export const OperationSchema = z
   .object({
     id: OperationIdSchema,
@@ -1721,6 +1776,7 @@ export const OperationSchema = z
     approval: OperationApprovalSchema.optional(),
     blockedBy: OperationBlockedBySchema.optional(),
     resolution: ResolutionSchema.optional(),
+    run: OperationRunSchema.optional(),
   })
   .meta({
     id: 'Operation',

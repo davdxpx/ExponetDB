@@ -145,3 +145,29 @@ export async function noteSliceProgress(
     [operationId, JSON.stringify(progress)],
   )
 }
+
+/** Writes what a person asked of an open run; false when it already is so. For serve's login. */
+export async function steerSlices(
+  tx: Tx,
+  operationId: string,
+  wish: 'pause' | 'continue' | 'stop',
+  identityId: string,
+): Promise<boolean> {
+  const change = {
+    pause: `paused_at = clock_timestamp(), paused_by = $2, pause_reason = 'person'`,
+    continue: 'paused_at = NULL, paused_by = NULL, pause_reason = NULL',
+    stop: 'stop_requested_at = clock_timestamp(), stop_requested_by = $2',
+  }[wish]
+  const open = {
+    pause: 'paused_at IS NULL',
+    continue: 'paused_at IS NOT NULL',
+    stop: 'stop_requested_at IS NULL',
+  }[wish]
+  const { rowCount } = await tx.query(
+    `operations.slices.${wish}`,
+    `UPDATE operations.operation_slices SET ${change}, updated_at = clock_timestamp()
+      WHERE operation_id = $1 AND ${open} AND $2::text IS NOT NULL`,
+    [operationId, identityId],
+  )
+  return rowCount === 1
+}

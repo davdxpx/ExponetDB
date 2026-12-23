@@ -92,6 +92,7 @@ export {
   PAUSE_LIMIT_SECONDS,
   readSliceRun,
   type SliceRun,
+  steerSlices,
 } from './slices.ts'
 export {
   APPLY_OUTCOMES,
