@@ -54,6 +54,9 @@ type Options struct {
 	// Inventory reports the local PostgreSQL instances for hello (Phase 5);
 	// nil reports none.
 	Inventory func() []protocol.LocalCluster
+	// Services reports the state of the mapped PostgreSQL instances for every
+	// heartbeat; nil reports none.
+	Services func(ctx context.Context) []protocol.HeartbeatRequestCluster
 	// Test settings; zero values are the protocol's.
 	ClaimWait         int
 	HeartbeatInterval time.Duration
@@ -501,6 +504,10 @@ func (a *Agent) heartbeats(ctx context.Context) {
 
 func (a *Agent) heartbeat(ctx context.Context) error {
 	st := a.currentState()
+	clusters := []protocol.HeartbeatRequestCluster{}
+	if a.o.Services != nil {
+		clusters = a.o.Services(ctx)
+	}
 	mounts := []string{"/", a.o.Config.StateDirectory}
 	for _, in := range a.o.Config.Instances {
 		mounts = append(mounts, in.DataDirectory)
@@ -521,7 +528,7 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 	errs := a.lastErrors()
 	var resp protocol.HeartbeatResponse
 	if err := a.conn().Post(ctx, transport.EndpointHeartbeat, "HeartbeatRequest", protocol.HeartbeatRequest{
-		NodeID: st.NodeID, SentAt: stamp(a.now()), Host: host, Clusters: []protocol.HeartbeatRequestCluster{},
+		NodeID: st.NodeID, SentAt: stamp(a.now()), Host: host, Clusters: clusters,
 		NodeCertificateExpiresAt: expires, ClockSkewMs: skew, InFlightJobs: inFlight,
 		Agent: protocol.HeartbeatRequestAgent{QueueSize: 0, BufferedResults: int64(a.buffer.Len()), LastErrors: errs},
 	}, "HeartbeatResponse", &resp, transport.MaxHeartbeatBytes); err != nil {

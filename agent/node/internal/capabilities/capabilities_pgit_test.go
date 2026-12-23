@@ -390,6 +390,55 @@ func TestRestartIsObservable(t *testing.T) {
 	})
 }
 
+// What the heartbeat says of a real server: its numbers while it runs, and that
+// it is stopped once it is.
+func TestServicesFollowsARealServer(t *testing.T) {
+	eachMajor(t, func(t *testing.T, h *harness) {
+		look := func() protocol.HeartbeatRequestCluster {
+			t.Helper()
+			for _, c := range Services(h.env)(context.Background()) {
+				if c.LocalName == h.in.LocalName {
+					return c
+				}
+			}
+			t.Fatal("the instance is not reported")
+			return protocol.HeartbeatRequestCluster{}
+		}
+		control := func(action string) {
+			t.Helper()
+			major, name, _ := strings.Cut(h.in.LocalName, "/")
+			if out, err := exec.Command("pg_ctlcluster", major, name, action).CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v: %s", action, err, out)
+			}
+		}
+		if c := look(); c.ServiceState != "running" || c.WALDirectoryBytes < 1<<20 || c.PendingRestart {
+			t.Fatalf("%+v", c)
+		}
+		h.sql(`ALTER SYSTEM SET max_connections = 137`)
+		h.sql(`SELECT pg_reload_conf()`)
+		restore := func() {
+			h.sql(`ALTER SYSTEM RESET max_connections`)
+			h.sql(`SELECT pg_reload_conf()`)
+		}
+		for deadline := time.Now().Add(10 * time.Second); !look().PendingRestart; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				restore()
+				t.Fatal("the pending restart is not reported")
+			}
+		}
+		restore()
+		control("stop")
+		stopped := look()
+		control("start")
+		if stopped.ServiceState != "stopped" || stopped.WALDirectoryBytes != 0 {
+			t.Fatalf("%+v", stopped)
+		}
+		if c := look(); c.ServiceState != "running" || c.WALDirectoryBytes == 0 {
+			t.Fatalf("%+v", c)
+		}
+	})
+}
+
 func TestConfigurationThroughTheManagedFragment(t *testing.T) {
 	eachMajor(t, func(t *testing.T, h *harness) {
 		cl := h.cluster()

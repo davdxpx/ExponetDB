@@ -71,6 +71,7 @@ type Gateway struct {
 	completions  map[string]Completion
 	hellos       []protocol.HelloRequest
 	heartbeats   int
+	lastBeat     protocol.HeartbeatRequest
 	starts       []string
 	cancel       map[string]bool
 	refuseStart  map[string]bool
@@ -282,8 +283,11 @@ func (g *Gateway) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if !g.node(w, r) {
 		return
 	}
+	var req protocol.HeartbeatRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
 	g.mu.Lock()
 	g.heartbeats++
+	g.lastBeat = req
 	slow := g.SlowHeartbeat
 	g.mu.Unlock()
 	time.Sleep(slow)
@@ -516,6 +520,13 @@ func (g *Gateway) Heartbeats() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.heartbeats
+}
+
+// LastHeartbeat returns the newest heartbeat.
+func (g *Gateway) LastHeartbeat() protocol.HeartbeatRequest {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.lastBeat
 }
 
 // Starts returns the jobs whose start was acknowledged.

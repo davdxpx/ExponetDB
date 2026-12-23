@@ -54,6 +54,24 @@ summary, certificate expiries (node and PostgreSQL server), clock skew, in-fligh
 jobs, agent self-health (queue sizes, buffer sizes, last errors). Heartbeats are
 idempotent snapshots; a missed heartbeat loses nothing important.
 
+**[OBSERVED]** (2026-12-23) Every heartbeat lists every instance of the operator's
+configuration, also one that does not run; the list of the hello names only
+those that answered when the agent connected and ages with the session. The
+agent connects to each instance's socket, side by side and for at most 3 s:
+
+| `serviceState` | What the agent saw |
+|---|---|
+| `running` | the server answers, or refuses the session for a reason of its own (for example too many connections) |
+| `stopped` | nobody listens on the instance's socket |
+| `unknown` | no answer in time, or `57P03`: a server that starts, one that stops and one that recovers answer with the same code |
+
+`starting`, `stopping` and `failed` are not sent. `pendingRestart`,
+`walDirectoryBytes` and `archiver` are read from a server that runs. The message
+has no "not read" for them, so they are `false` and `0` when they were not read;
+`walDirectoryBytes` of a server is never `0`, so `0` there means that none of
+the three was read. `serverCertificateExpiresAt` is `null`: it is not read yet.
+Agents up to 0.9.0 send an empty list, which says nothing about any instance.
+
 ## 4. Jobs
 
 ### 4.1 Envelope
