@@ -506,7 +506,7 @@ describe('capability operations through the Go agent and the helper', () => {
       controlStoreUrl: db.url('exdb_worker'),
       auditExport: { kind: 'none' },
     }
-    let stopGateway = startRole((hooks) => runGateway(gatewayConfig, hooks))
+    startRole((hooks) => runGateway(gatewayConfig, hooks))
     startRole((hooks) => runWorker(workerConfig, hooks))
     await eventually(
       'the agent listener',
@@ -644,28 +644,6 @@ describe('capability operations through the Go agent and the helper', () => {
         }
       })
       agentProcess = p
-    }
-    const agentUnit = `${PREFIX}-node.service`
-    const stopAgent = async () => {
-      if (SYSTEMD) {
-        await run('systemctl', ['stop', agentUnit])
-        return
-      }
-      respawn = false
-      const p = agentProcess
-      if (p !== undefined && p.exitCode === null && p.signalCode === null) {
-        const exited = new Promise((r) => p.once('exit', r))
-        p.kill('SIGTERM')
-        await exited
-      }
-    }
-    const startAgent = async () => {
-      if (SYSTEMD) {
-        await run('systemctl', ['start', agentUnit])
-        return
-      }
-      respawn = true
-      spawnAgent()
     }
     if (SYSTEMD) {
       // The shipped units, with this test's paths: the hardening is the release's.
@@ -1379,181 +1357,20 @@ describe('capability operations through the Go agent and the helper', () => {
       ),
     ).toMatchObject({ [firstKey]: 'retired', [newKey]: 'active' })
 
-    // ----- Failure injection (G5 item 4; control-plane.md §9.4) -----
-    // The e2e build's fault seam kills the agent (SIGKILL) once at a job
-    // boundary, or holds it there; systemd (or this test without it)
-    // restarts it. Each case ends in the outcome the host proves.
-    const faults = join(state, 'faults')
-    const inject = async (capability: string, point: string, action: 'crash' | 'hold') => {
-      await writeFile(faults, `${capability} ${point} ${action}\n`, { mode: 0o600 })
-      await chown(faults, uid, gid)
-    }
-    const configPlan = async (value: string | null) => {
-      const changes = [{ name: 'work_mem', value }]
-      await inspect('postgres.config.plan@2', { changes })
-      const plan = await call('POST', `/api/v1/nodes/${nodeId}/plans`, {
-        clusterId,
-        change: { kind: 'postgres.config.apply', changes, reload: true },
-      })
-      expect([plan.status, plan.body?.code], JSON.stringify(plan.body)).toEqual([201, undefined])
-      await reauth()
-      const applied = await call('POST', `/api/v1/plans/${plan.body.id}/apply`, {})
-      expect(applied.status).toBe(202)
-      return applied.body.id as string
-    }
-    const applyJobs = async (operationId: string) =>
-      sql(
-        `SELECT job_id, state FROM nodes.jobs WHERE operation_id = $1 AND capability = 'postgres.config.apply@2'`,
-        [operationId],
-      )
-
-    // Killed after accepting the job, before its start was acknowledged: it
-    // never runs; its one statement says so.
-    await inject('postgres.config.apply@2', 'accepted', 'crash')
-    const unstarted = await finished(await configPlan('9MB'), 300_000)
-    expect([unstarted.state, unstarted.applyOutcome, unstarted.errorCode], logs.join('')).toEqual([
-      'failed',
-      'not_applied',
-      'JOB_EXPIRED',
-    ])
-    expect(existsSync(faults)).toBe(false)
-    expect(await psql('SHOW work_mem')).toBe('4MB')
-
-    // Killed at the effect point, before the host changed: the statement of
-    // the interrupted job reports the effect step, so nothing is decided
-    // before the settle time; then the host still shows the basis.
-    await inject('postgres.config.apply@2', 'effect', 'crash')
-    const beforeEffect = await finished(await configPlan('9MB'), 400_000)
-    expect([beforeEffect.state, beforeEffect.applyOutcome], logs.join('')).toEqual([
-      'failed',
-      'not_applied',
-    ])
-    expect(await psql('SHOW work_mem')).toBe('4MB')
-    expect((await applyJobs(beforeEffect.id)).length).toBe(1)
-
-    // Killed after the effect, before the statement was stored: reconciled
-    // from the host (applied), then verified by a fresh read; never run again.
-    await inject('postgres.config.apply@2', 'executed', 'crash')
-    const afterEffect = await finished(await configPlan('9MB'), 400_000)
-    expect(
-      [afterEffect.state, afterEffect.applyOutcome, afterEffect.verificationOutcome],
-      logs.join(''),
-    ).toEqual(['succeeded', 'applied', 'passed'])
-    expect(await psql('SHOW work_mem')).toBe('9MB')
-    expect((await applyJobs(afterEffect.id)).length).toBe(1)
-
-    // The recovered statement proves the reload by its journaled steps
-    // (ADR-0025): the effect step, then the reload step, both succeeded.
-    const recovered = await sql(
-      `SELECT completion->>'outcome' AS outcome, completion->'steps' AS steps FROM nodes.jobs
-        WHERE operation_id = $1 AND capability = 'postgres.config.apply@2'`,
-      [afterEffect.id],
-    )
-    expect(recovered[0]?.outcome).toBe('failed')
-    expect(
-      ((recovered[0]?.steps ?? []) as { name: string; state: string }[]).map(
-        (x) => `${x.name}:${x.state}`,
-      ),
-    ).toEqual([
-      'check:succeeded',
-      'write_fragment:running',
-      'write_fragment:succeeded',
-      'reload:succeeded',
-    ])
-
-    // Killed after the statement was stored, after it was journaled and
-    // closed, and after the gateway acknowledged it: each time the one
-    // stored statement is the job's (succeeded, never signed again), and
-    // the operation ends verified, with one apply job and one effect.
-    let expectedValue = '9MB'
-    for (const point of ['stored', 'closed', 'acknowledged'] as const) {
-      expectedValue = expectedValue === '9MB' ? '10MB' : '9MB'
-      await inject('postgres.config.apply@2', point, 'crash')
-      const crashed = await finished(await configPlan(expectedValue), 400_000)
-      expect(
-        [point, crashed.state, crashed.applyOutcome, crashed.verificationOutcome],
-        logs.join(''),
-      ).toEqual([point, 'succeeded', 'applied', 'passed'])
-      expect(await psql('SHOW work_mem')).toBe(expectedValue)
-      const jobs = await applyJobs(crashed.id)
-      expect(jobs.length, point).toBe(1)
-      const stated = await sql(
-        `SELECT completion->>'outcome' AS outcome FROM nodes.jobs WHERE job_id = $1`,
-        [jobs[0]?.job_id],
-      )
-      expect([point, stated[0]?.outcome]).toEqual([point, 'succeeded'])
-      expect(existsSync(faults), point).toBe(false)
-    }
-
-    // A partition and a lost lease: the agent is held after the effect, the
-    // gateway goes away and another worker takes the operation over. The job
-    // turns outcome_unknown, nothing is decided, and the statement the agent
-    // delivers once the gateway is back decides.
-    await inject('postgres.config.apply@2', 'executed', 'hold')
-    const held = await configPlan(null)
-    await eventually(
-      'the held job to run',
-      () => applyJobs(held),
-      (rows) => rows[0]?.state === 'running',
-    )
-    await stopGateway()
-    await sql(
-      `UPDATE operations.operations SET lease_owner = $2, lease_expires_at = clock_timestamp() + interval '2 seconds'
-        WHERE operation_id = $1`,
-      [held, newId('prc', Date.now())],
-    )
-    await eventually(
-      'the job lease to run out',
-      () => applyJobs(held),
-      (rows) => rows[0]?.state === 'outcome_unknown',
-      150_000,
-    )
-    // Nothing is decided while the job's statement is missing.
-    const open = await sql('SELECT state FROM operations.operations WHERE operation_id = $1', [
-      held,
-    ])
-    expect(['running', 'needs_reconciliation']).toContain(open[0]?.state)
-    await rm(faults)
-    stopGateway = startRole((hooks) => runGateway(gatewayConfig, hooks))
-    const partitioned = await finished(held, 400_000)
-    expect(
-      [partitioned.state, partitioned.applyOutcome, partitioned.verificationOutcome],
-      logs.join(''),
-    ).toEqual(['succeeded', 'applied', 'passed'])
-    expect(await psql('SHOW work_mem')).toBe('4MB')
-    const events = await sql(
-      `SELECT kind FROM operations.operation_events WHERE operation_id = $1`,
-      [held],
-    )
-    expect(events.map((e) => e.kind)).toContain('lease_taken_over')
-    const late = await sql(
-      `SELECT state, node_signature_valid FROM nodes.jobs
-        WHERE operation_id = $1 AND capability = 'postgres.config.apply@2'`,
-      [held],
-    )
-    expect(late).toEqual([{ state: 'completed', node_signature_valid: true }])
-
-    // The agent can deliver a waiting statement before its next heartbeat, so the operation can
-    // end while the node still reads offline (no heartbeat for 60 s of the outage): the next request
-    // to it waits for a heartbeat the new gateway took.
-    const ended = await sql('SELECT clock_timestamp()::text AS at')
-    await eventually(
-      'a heartbeat after the outage',
-      () =>
-        sql(
-          'SELECT last_heartbeat_at > $2::timestamptz AS fresh FROM nodes.nodes WHERE node_id = $1',
-          [nodeId, ended[0]?.at],
-        ),
-      (rows) => rows[0]?.fresh === true,
-    )
-
+    // ----- A crash of the agent around a restart (G5 item 4; control-plane.md §9.4) -----
+    // Every other injected failure has a host scenario of its own: the job boundaries of a
+    // configuration change (crash-points), a partition with a lost lease (partition), a corrupted
+    // journal (journal) and the production approval (production). They run beside this test in the
+    // same CI job and are not repeated here.
     if (SYSTEMD) {
       // Killed after the restart's statement was stored, before the journal
       // recorded it: the restarted agent completes the job from that
       // statement; PostgreSQL restarted exactly once.
       await inspect('postgres.restart.plan@2')
       const started = await psql('SELECT pg_postmaster_start_time()')
-      await inject('postgres.restart@1', 'stored', 'crash')
+      const faults = join(state, 'faults')
+      await writeFile(faults, 'postgres.restart@1 stored crash\n', { mode: 0o600 })
+      await chown(faults, uid, gid)
       const restarted = await planAndApply({ kind: 'postgres.restart' })
       expect([restarted.state, restarted.verificationOutcome], logs.join('')).toEqual([
         'succeeded',
@@ -1569,62 +1386,6 @@ describe('capability operations through the Go agent and the helper', () => {
       )
       expect(restartJobs[0]?.n).toBe(1)
     }
-
-    // A corrupted journal: the agent refuses every job (journal_corrupt)
-    // and runs nothing; the operation proves nothing ran and fails.
-    const journalFile = join(state, 'journal', 'journal.log')
-    await stopAgent()
-    const intact = readFileSync(journalFile)
-    const broken = Buffer.from(intact)
-    const middle = broken.indexOf('"hash":"sha256:', Math.floor(broken.length / 2)) + 20
-    broken[middle] = broken[middle] === 0x30 ? 0x31 : 0x30
-    await writeFile(journalFile, broken)
-    await startAgent()
-    const refusedRead = await call('POST', `/api/v1/nodes/${nodeId}/inspections`, {
-      capability: 'postgres.status@1',
-      clusterId,
-      args: {},
-    })
-    const corrupt = await finished(refusedRead.body.id)
-    expect([corrupt.state, corrupt.applyOutcome], logs.join('')).toEqual(['failed', 'not_applied'])
-    await stopAgent()
-    await writeFile(journalFile, intact)
-    await startAgent()
-    await inspect('postgres.status@1')
-
-    // ----- Production (Wave 5 correction F2) -----
-    // A production target makes the cluster production: a reload waits for a
-    // human approval, the agent gets no job before it, and runs it after.
-    await psql(`CREATE DATABASE exdbtest_production_${runTag}`)
-    await placeTarget(db, { ...org, clusterId }, 'prod', `exdbtest_production_${runTag}`)
-    await inspect('postgres.status@1')
-    const prodPlan = await call('POST', `/api/v1/nodes/${nodeId}/plans`, {
-      clusterId,
-      change: { kind: 'postgres.reload' },
-    })
-    expect(prodPlan.body.requirements).toEqual([
-      { kind: 'approval', count: 1, permission: 'plans.approve' },
-    ])
-    const awaiting = await call('POST', `/api/v1/plans/${prodPlan.body.id}/apply`, {})
-    expect(awaiting.body).toMatchObject({ state: 'awaiting_approval' })
-    // The worker never claims an operation awaiting approval (it polls every 2 s).
-    await new Promise((r) => setTimeout(r, 5000))
-    expect(
-      await sql('SELECT count(*)::int AS n FROM nodes.jobs WHERE operation_id = $1', [
-        awaiting.body.id,
-      ]),
-    ).toEqual([{ n: 0 }])
-    await reauth()
-    const approved = await call('POST', `/api/v1/approvals/${awaiting.body.id}/approve`, {
-      planHash: prodPlan.body.planHash,
-      acknowledgeSelfApproval: true,
-    })
-    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
-    const prodReload = await finished(awaiting.body.id)
-    expect([prodReload.state, prodReload.verificationOutcome], logs.join('')).toEqual([
-      'succeeded',
-      'passed',
-    ])
 
     // Nothing the agent or the helper logged carries a secret.
     const text = await allLogs()

@@ -26,7 +26,8 @@ const IMPORT =
  */
 const TYPE_ONLY = /^(?:import|export)\s+type\s+(?!from\s*')[\w$*{]/
 /** A match may begin at an earlier `export type A = …` without a `from`; the last one counts. */
-const statementOf = (match: string): string => match.split(/^(?=(?:import|export)\s)/m).at(-1) ?? ''
+const statementOf = (match: string): string =>
+  match.split(/\b(?=(?:import|export)\b[\s{*(])/).at(-1) ?? ''
 const LITERAL = /'([a-zA-Z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9_]+)+)'/g
 const TEMPLATE_PREFIX = /`([a-zA-Z][a-zA-Z0-9]*\.(?:[a-zA-Z0-9_]+\.)*)\$\{/g
 
