@@ -42,6 +42,11 @@ export type BackupConflictReason =
   | 'repository_engine_below_floor'
   | 'repository_unencrypted'
 
+/** The refusal of a time no copy can be proven to reach, with the times that can be. */
+export function outsideWindow(window: { from: string; to: string } | null): BackupError {
+  return new BackupError('REGISTRY_CONFLICT', { reason: 'point_in_time_outside_window', window })
+}
+
 export function conflict(reason: BackupConflictReason): BackupError {
   return new BackupError('REGISTRY_CONFLICT', { reason })
 }

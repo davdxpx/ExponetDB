@@ -126,7 +126,7 @@ is a copy time as well: a recovery to a point near it can still fail.
 | Said | From |
 |---|---|
 | the point the copy reaches. `exact`: the requested time; PostgreSQL ends a recovery that cannot reach it with an error. `last_known`, for the latest point or a named backup: when the last WAL file the node reported was **copied** (`last_archived_time`). It bounds nothing: after an archive backlog its data is older, and the repository can hold later WAL (a listing works while PostgreSQL is down, its archiver's report does not). `at_least`: the end of the backup, when WAL is missing after it, could not be listed or has no measured time | the catalog mirror and the WAL coverage |
-| the span missing since then, with the clock difference the node last reported | the same, and the heartbeat |
+| how long ago that is, with the clock difference the node last reported. What was written since is not in the copy; the running database still has it, except what was changed or deleted there. It is not the size of the damage | the same, and the heartbeat |
 | when the last copy the node reported was made, when the archive was listed, and whether archiving was failing | the WAL coverage and `wal.archive_status` |
 | migrations applied or reverted, and roles, passwords and extensions changed by ExponetDB: after the requested time, otherwise since the end of the backup, the last point surely in the copy (then marked as possibly in it) | the ledger mirror with the time it was read, and the operations with the time their run ended |
 | how many other registered databases go back to the same point (a physical backup restores the whole cluster), the migrations recorded in them and how many ledgers were never read | the registry and the ledger mirror |
@@ -137,6 +137,23 @@ without ExponetDB (tables, extensions, roles, databases), and an archive
 backlog. Registering or retiring a database changes the registry only and is
 not listed. Names of other targets are not shown, only their number: the
 caller may not be allowed to read them.
+
+**[DECIDED]** (2026-12-23) What a person needs in the incident stands in the answer:
+
+- A time outside the window is refused with the window (`details.window`, null when none
+  is proven).
+- **Restorable is not protected.** Every pgBackRest repository of the backup list carries
+  `recoverable`: the times a recovery can reach. `pitrWindow`, `walWindow` and
+  `no_verified_backup` belong to the protection, which counts only copies away from the
+  database server in a complete, recently read list
+  ([`architecture.md` §4](./architecture.md#4-freshness-rpo-and-rto-as-measured-values)).
+  A repository on the server itself therefore has a `recoverable` window and no protection.
+- The preview, the plan and `restore_plan` say how lost rows come back from the stopped copy
+  ([RB-08 §3.1.1](../12-operations/backup-runbooks.md#311-bring-lost-rows-back-from-the-copy)).
+- A plan that cannot be applied, because recoveries are not activated, names who activates
+  them and the offline script.
+- For an observed target ExponetDB plans no recovery; the refusal says how a person can
+  restore a copy from a known repository all the same.
 
 ## 3. Execution phases
 

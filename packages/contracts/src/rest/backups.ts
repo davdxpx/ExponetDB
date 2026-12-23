@@ -585,6 +585,13 @@ export const BackupRepositorySummarySchema = z
     reconciledAt: TimestampSchema.nullable(),
     // The values are those of BackupRepository.reconciliation.reason; not repeated in the MCP list.
     incompleteReason: z.string().max(64).optional(),
+    recoverable: z
+      .object({ from: TimestampSchema, to: TimestampSchema })
+      .nullable()
+      .optional()
+      .meta({
+        description: 'Times a recovery can reach, also where nothing counts as protection.',
+      }),
   })
   // No location, credential or key (backups_list says so in its description).
   .meta({ id: 'BackupRepositorySummary' })

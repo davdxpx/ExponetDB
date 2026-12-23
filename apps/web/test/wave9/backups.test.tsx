@@ -1,9 +1,11 @@
+import { RECOVERY_NOT_ACTIVATED, RESTORED_COPY_STEPS } from '@exponetdb/contracts'
 import '@testing-library/jest-dom/vitest'
 import { createHash, webcrypto } from 'node:crypto'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
+import { wave9Messages } from '../../src/lib/i18n/messages/wave9.ts'
 import {
   ago,
   BACKUP,
@@ -551,6 +553,8 @@ describe('backups of a target', () => {
       'Which rows were added, changed or deleted since then.',
       'Anything done without ExponetDB',
       'The running database is not touched.',
+      'This is not the size of the damage',
+      ...RESTORED_COPY_STEPS,
     ]) {
       expect(shown).toHaveTextContent(text)
     }
@@ -570,6 +574,26 @@ describe('backups of a target', () => {
     expect(dialog).toHaveTextContent('Archiving was failing when the node last checked:')
     expect(dialog).toHaveTextContent('A recovery from it is denied until they are.')
     expect(w.requests.filter((r) => r.includes('/restore-preview')).at(-1)).toContain('at=')
+  })
+
+  it('says what can be restored where nothing counts as protection', async () => {
+    const w = world()
+    const [repository] = catalog().repositories
+    w.catalog = catalog({
+      protection: protection({ pitrWindow: null }),
+      repositories: [
+        {
+          ...repository,
+          recoverable: { from: '2026-10-20T00:00:00Z', to: '2026-10-26T09:00:00Z' },
+        },
+      ],
+    } as never)
+    mountWave9(PATH, w)
+    const view = await protectionView()
+    expect(view).toHaveTextContent('None that counts as protection')
+    expect(wave9Messages['wave9.preview.notActivated']).toBe(RECOVERY_NOT_ACTIVATED)
+    expect(view).toHaveTextContent('Restorable all the same, by repository')
+    expect(view.querySelector(`[data-restorable="${REPO}"]`)).not.toBeNull()
   })
 
   it('shows why there is no preview instead of an empty one', async () => {

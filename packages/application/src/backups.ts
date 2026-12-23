@@ -30,6 +30,7 @@ import {
   previewRestore,
   protectionFacts,
   RunbookRefused,
+  recoverableWindows,
   recoverySource,
   repositoryView,
 } from '@exponetdb/backups'
@@ -233,6 +234,9 @@ export class BackupUseCases {
       `SELECT max(finished_at) AS at FROM backups.drills WHERE cluster_id = $1 AND outcome = 'passed'`,
       [clusterId],
     )
+    // What a recovery can reach, apart from what counts as protection: a repository on the server
+    // itself never counts, and restores all the same.
+    const recoverable = recoverableWindows(facts.backups, coverage)
     const last = page.items[page.items.length - 1]
     const window = protection.pitrWindow
     return {
@@ -256,6 +260,9 @@ export class BackupUseCases {
         reconciledAt: r.reconciledAt?.toISOString() ?? null,
         ...(r.reconciliationOutcome === 'partial' && r.reconciliationReason !== null
           ? { incompleteReason: r.reconciliationReason }
+          : {}),
+        ...(r.engine === 'pgbackrest'
+          ? { recoverable: recoverable.get(r.repositoryId) ?? null }
           : {}),
       })),
       protection,
@@ -598,7 +605,7 @@ export class BackupUseCases {
     if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
     await authorize?.(target.targetId)
     // ADR-0039 §3: an observed target is never restored into or written by ExponetDB.
-    if (isObserved(target)) throw new RegistryError('TARGET_OBSERVED_ONLY')
+    if (isObserved(target)) throw new RegistryError('TARGET_OBSERVED_ONLY', { reason: 'recovery' })
     const clusterId = target.placement?.clusterId
     if (clusterId === undefined)
       throw new RegistryError('REGISTRY_CONFLICT', { reason: 'target_state' })

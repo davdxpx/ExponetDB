@@ -65,6 +65,7 @@ import { flatPages, Missing, StartedNotice, ToneBadge, useRefusals } from './par
 import { PlanPolicy, PolicyFacts } from './policy.tsx'
 import { ProtectionView, WalCoverageList } from './protection.tsx'
 import { AdoptRepository, RepositoriesTable } from './repositories.tsx'
+import { RestoredCopySteps } from './restore-preview.tsx'
 
 /**
  * `/t/<product>/<project>/<environment>/backups`: the protection of the
@@ -170,7 +171,10 @@ function ClusterBackups({
           ready={(value) => (
             <div className="flex flex-col gap-4">
               <Observation source={value.first.source} observedAt={value.first.observedAt} />
-              <ProtectionView protection={value.first.protection} />
+              <ProtectionView
+                protection={value.first.protection}
+                repositories={value.first.repositories}
+              />
               <div className="flex flex-col gap-2">
                 <h3 className="m-0 text-sm font-medium">{t('wave9.wal.title')}</h3>
                 <WalCoverageList coverage={value.first.walCoverage} />
@@ -330,7 +334,17 @@ function ClusterBackups({
           what={nounPhrase('wave9.list.restores.what')}
           empty={t('wave9.list.restores.empty')}
           render={(items) => (
-            <RestoresTable restores={items} clusterId={clusterId} tier={tier} refusals={refusals} />
+            <>
+              <RestoresTable
+                restores={items}
+                clusterId={clusterId}
+                tier={tier}
+                refusals={refusals}
+              />
+              {items.some((r) => r.purpose === 'recovery' && r.state === 'ready') ? (
+                <RestoredCopySteps open />
+              ) : null}
+            </>
           )}
         />
       </Section>

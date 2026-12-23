@@ -11,6 +11,8 @@ import {
   type PlanView,
   type PolicyRuleResult,
   preconditionRemediation,
+  RECOVERY_NOT_ACTIVATED_SHORT,
+  recoveryNotActivated,
   remediationOf,
   type VerificationLayer,
 } from '@exponetdb/contracts'
@@ -1361,7 +1363,10 @@ export function explainPlan(
     resume !== undefined
       ? { kind: resume.kind, reason: resume.remediation }
       : humanOnly
-        ? { kind: 'ask_human', reason: humanOnly.remediation ?? humanOnly.message }
+        ? {
+            kind: 'ask_human',
+            reason: `${humanOnly.remediation ?? humanOnly.message}${recoveryNotActivated(read.kind, read.change?.analysis) ? ` ${RECOVERY_NOT_ACTIVATED_SHORT}` : ''}`,
+          }
         : read.decision === 'deny'
           ? denials.some((d) => d.result === 'unknown') &&
             denials.every((d) => d.result === 'unknown')

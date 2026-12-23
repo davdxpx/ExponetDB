@@ -59,7 +59,9 @@ export const BUDGETS: Budgets = {
     'catalog-app': 40_000,
     'catalog-changes': 10_000, // plans, operations, error codes: 8.3 kB
     'catalog-data': 23_000, // schema, SQL, overview, connections, migrations: 19.6 kB
-    'catalog-ops': 13_000, // backups, restores, infrastructure plans: 11.0 kB
+    // Backups, restores, infrastructure plans: 11.0 kB, then 13.6 kB on 2026-12-23 with the preview
+    // of a recovery and the steps that bring lost rows back; measured plus 15 percent.
+    'catalog-ops': 16_000,
     'catalog-admin': 20_000, // access, settings, audit: 17.0 kB
     // The break-glass pages: grants, activation, review, the inbox (BG-UI's page-only copy,
     // `breakGlass`): 4.2 kB on 2026-12-06. Its banner copy is in `catalog-app`.

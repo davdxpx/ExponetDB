@@ -1,4 +1,10 @@
-import { MCP_TOOLS, type Scope } from '@exponetdb/contracts'
+import {
+  MCP_TOOLS,
+  RECOVERY_NOT_ACTIVATED,
+  recoveryNotActivated,
+  type Scope,
+} from '@exponetdb/contracts'
+import { drillLines, missingLine, restoredCopyLine, windowLines } from './restore-lines.ts'
 
 /**
  * The first lines of a tool result (tool-catalog.md §10a): what the call found
@@ -159,8 +165,9 @@ function planLines(value: Json, id: string): string[] {
   if (decision === 'deny') {
     const blocking = ids('deny')
     const resume = value['kind'] === 'migration.resume'
+    const inactive = recoveryNotActivated(value['kind'], record(value['change'])['analysis'])
     lines.push(
-      `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. ${resume ? findingsText(value) : String(value['kind']).startsWith('restore.') ? 'Only a person can plan this restore again and apply it; ' : 'Resolution fix_input: change the bundle or the order of work and plan again; '}plan_explain ${id} gives each rule's remediation.`,
+      `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. ${resume ? findingsText(value) : String(value['kind']).startsWith('restore.') ? `Only a person can plan this restore again${inactive ? `. ${RECOVERY_NOT_ACTIVATED} ` : ' and apply it; '}` : 'Resolution fix_input: change the bundle or the order of work and plan again; '}plan_explain ${id} gives each rule's remediation.`,
     )
   } else if (decision === 'require') {
     const requirements = unique(records(value['requirements']).map((r) => token(r['kind'], WORD)))
@@ -325,7 +332,7 @@ function backupsLines(value: Json): string[] {
       'No backup repository is registered for this cluster, so ExponetDB knows of no backup of it. Backups made another way are not visible here. Tell your human: a person registers a repository.',
     )
   }
-  return lines
+  return [...lines, ...windowLines(value), ...drillLines(value)]
 }
 
 function restoreLines(value: Json, plan: string): string[] {
@@ -343,15 +350,13 @@ function restoreLines(value: Json, plan: string): string[] {
     `Prepared as plan ${plan}: nothing was restored or changed, and you cannot apply it. Give your human these facts and the id; a person plans the same restore again in the Web App or the CLI, where it needs an approval.`,
     at === undefined || missing === undefined
       ? 'WAL after the backup is missing or could not be listed, so whether the requested time can be reached is not known.'
-      : `${bound === 'last_known' ? `The last known WAL copy is of ${at}, and its data can be older` : `The copy reaches ${bound === 'at_least' ? 'at least ' : ''}${at}`}; ${bound === 'exact' ? `changes of the ${missing} seconds since then would be missing` : bound === 'at_least' ? `changes of at most ${missing} seconds would be missing` : `${missing} seconds have passed since then; that is no upper bound of what would be missing`}.${unknown.length === 0 ? '' : ` Not known: ${some(unknown)}. Say so, do not guess.`}`,
+      : `${bound === 'last_known' ? `The last known WAL copy is of ${at}, and its data can be older` : `The copy reaches ${bound === 'at_least' ? 'at least ' : ''}${at}`}; ${missingLine(bound, missing)}${unknown.length === 0 ? '' : ` Not known: ${some(unknown)}. Say so, do not guess.`}`,
   ]
   if (others.length > 0) lines.push(`It would be refused for a person too: ${some(others)}.`)
   if (value['activated'] === false) {
-    lines.push(
-      'Recoveries are not activated on this installation: a person cannot apply one here yet.',
-    )
+    lines.push(RECOVERY_NOT_ACTIVATED)
   }
-  return lines
+  return at === undefined ? lines : [...lines, restoredCopyLine()]
 }
 
 function healthLines(value: Json): string[] {

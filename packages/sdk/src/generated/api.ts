@@ -729,6 +729,10 @@ export type BackupRepositorySummary = {
   readonly ownership: RepositoryOwnership
   readonly provider: StorageProvider
   readonly reconciledAt: string | null
+  readonly recoverable?: ({
+    readonly from: string
+    readonly to: string
+  }) | null
   readonly state: BackupRepositoryState
 }
 
