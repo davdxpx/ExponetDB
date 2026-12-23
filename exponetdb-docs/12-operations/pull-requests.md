@@ -103,7 +103,9 @@ runners (unchanged), plus:
   scenarios) are skipped. The TypeScript and unit test jobs always run: the
   unit tests read the documentation (gate records, metrics, limits, third-party register). A
   push to `main` always runs everything, and an unreadable diff counts as
-  code.
+  code. The node agent's update lab (`update-lab`) is skipped too when nothing
+  under `agent/node`, `ci.yml` or `changes.ts` changed; `ci-ok` accepts that
+  skip only then.
 - **`workflows`**: a pinned actionlint over every workflow (with the
   runner's shellcheck for every `run:` script) and the parse of `labels.yml`.
 - **Parts** (2026-12-22). A check that is long because it is many suites runs
