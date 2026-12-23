@@ -10,7 +10,7 @@ the envelope format `se1` and the code that stores, reads and re-wraps.
 
 | Module | What |
 |---|---|
-| `keyring.ts` | strict parser of `exponetdb.keyring/v1`, loading from `EXPONETDB_KEYRING` or an owner-only `EXPONETDB_KEYRING_FILE`, key check values, `generateKeyringText` and `addKeyToKeyringText` (rotation step 1); key bytes stay in a module-private map |
+| `keyring.ts` | strict parser of `exponetdb.keyring/v1`, loading from `EXPONETDB_KEYRING` or an owner-only `EXPONETDB_KEYRING_FILE`, key check values, `generateKeyringText` and the three rotation steps `addKeyToKeyringText`, `activateKeyInKeyringText`, `removeKeyFromKeyringText`; key bytes stay in a module-private map |
 | `context.ts` | the secret context (`sec_` id, purpose, subject, version) and the associated data of `se1` |
 | `envelope.ts` | `seal`, `open`, `rewrap`: per-version data keys, AES-256-GCM with 96-bit random nonces, injectable randomness for golden vectors |
 | `store.ts` | `createSecret`, `addSecretVersion`, `readSecret` (per-consumer tables from a fixed map), `rewrapBatch` (bounded, `SKIP LOCKED`, cursor, unreadable rows reported), `keyringStatus` (references, missing, mismatched, removable keys), `registerActiveKey` |
