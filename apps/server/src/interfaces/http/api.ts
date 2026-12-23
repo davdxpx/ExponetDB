@@ -777,6 +777,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         kind: optionalText(call.query, 'kind'),
         state: optional(call.query, 'state', (v) => OperationStateSchema.parse(v)),
         actor: actor === 'self' || actor === 'any' ? actor : undefined,
+        routine: field(call.query, 'routine') === 'exclude' ? 'exclude' : undefined,
         planId: optional(call.query, 'planId', (v) => PlanIdSchema.parse(v)),
         client: optional(call.query, 'client', (v) => OAuthClientIdSchema.parse(v)),
         ...pageOf(call.query),
@@ -2085,7 +2086,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       ),
     )
   },
-  // Wave 8 completion: the objects of the snapshot without a search term (REST only).
+  // Wave 8 completion: the objects of the snapshot without a search term.
   listSchemaObjects: async (app, call) => {
     const kinds = field(call.query, 'kinds')
     const limit = field(call.query, 'limit')

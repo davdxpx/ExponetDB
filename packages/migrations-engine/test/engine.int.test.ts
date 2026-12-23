@@ -913,6 +913,33 @@ describe('migration.apply on a production target', () => {
       'missing',
     )
   })
+
+  it.each([
+    ['INSERT INTO public.ledger_of_t SELECT 1;', 'additive', 'not_applicable'],
+    [
+      'WITH gone AS (DELETE FROM public.t RETURNING id) INSERT INTO public.ledger_of_t SELECT id FROM gone;',
+      'destructive',
+      'fail',
+    ],
+    ['EXPLAIN ANALYZE DELETE FROM public.t;', 'destructive', 'fail'],
+    [
+      'MERGE INTO public.t USING public.ledger_of_t l ON t.id = l.id WHEN MATCHED THEN DELETE;',
+      'destructive',
+      'fail',
+    ],
+    ['INSERT INTO public.ledger_of_t SELECT public.archive_t();', 'unknown', 'fail'],
+  ])('asks for a backup and an approval by everything %s deletes', async (up, observed, backup) => {
+    const p = await plan(production, {
+      bundles: [bundle({ name: 'class', up: `${up}\n`, declared: 'destructive' })],
+    })
+    expect((p.body['content'] as { facts: { compatibility: string } }).facts.compatibility).toBe(
+      observed,
+    )
+    const { rules } = p.body['policy'] as { rules: { id: string; result: string }[] }
+    const result = (id: string) => rules.find((r) => r.id === id)?.result
+    expect(result('migration.destructive-backup')).toBe(backup)
+    expect(result('migration.compatibility')).toBe(backup === 'fail' ? 'fail' : 'pass')
+  })
 })
 
 /**

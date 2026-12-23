@@ -38,7 +38,14 @@ import {
 } from '@exponetdb/operations'
 import { planBreakGlass, planGrantStatus } from '@exponetdb/registry'
 
-import { isMigrationKind, verificationAdvice } from './operation-advice.ts'
+import {
+  ENDED_BETWEEN_MIGRATIONS,
+  isMigrationKind,
+  resumeFindingStep,
+  type StoppedStatement,
+  stoppedAdvice,
+  verificationAdvice,
+} from './operation-advice.ts'
 
 /**
  * Read projections of plans and operations for the REST contract
@@ -479,9 +486,12 @@ export async function operationView(
   ) {
     throw new ViewError('operation')
   }
-  const migrations = kind.startsWith('migration.')
+  let migrations = kind.startsWith('migration.')
     ? await migrationProgress(q, id, tier === 'prod')
     : undefined
+  if (migrations?.length === 0 && planId !== null && NAMED_BY_PLAN.has(kind)) {
+    migrations = await plannedMigrations(q, planId)
+  }
   const runs = kind.startsWith('migration.') ? await operationVerifications(q, id) : []
   const progress = await operationProgress(q, id)
   // UXT-5 N6 (REV-AGT R2 P2-1): only the cancel event naming the plan's own actor is the
@@ -504,6 +514,18 @@ export async function operationView(
       : null
   const blocking = waitingFor === null ? undefined : await blockingOf(q, waitingFor.operationId)
   const blockedBy = blocking?.blockedBy
+  const stopped = migrations?.find(
+    (m) =>
+      m.applyOutcome === 'partially_applied' &&
+      (m.errorCode === 'MIGRATION_EXECUTION_FAILED' || m.errorCode === 'MIGRATION_LOCK_TIMEOUT'),
+  )
+  // Applied in part, and no migration is itself half applied or unknown: the plan ended between
+  // two of them (a failure, a failed verification, an ended grant), so nothing can be resumed.
+  const endedBetween =
+    applyOutcome === 'partially_applied' &&
+    migrations !== undefined &&
+    migrations.length > 1 &&
+    migrations.every((m) => m.applyOutcome !== 'partially_applied' && m.applyOutcome !== 'unknown')
   const facts = {
     state: operationState,
     applyOutcome,
@@ -514,6 +536,8 @@ export async function operationView(
     blockedBy,
     blockerIsCheckedAgain: blocking?.checkedAgain ?? false,
     incomplete: migrations?.some((m) => m.errorCode === 'MIGRATION_INCOMPLETE') ?? false,
+    stopped,
+    endedBetween,
     waitingFor,
     canceledByRequester,
   }
@@ -553,6 +577,7 @@ export async function operationView(
       errorCode,
       kind,
       approval?.outcome,
+      endedBetween,
     ),
     clientId: isId('cli', row.textOrNull('client_id'))
       ? (row.textOrNull('client_id') as never)
@@ -569,6 +594,8 @@ export async function operationView(
         approvalOutcome: approval?.outcome,
         applyOutcome,
         canceledByRequester,
+        stopped,
+        endedBetween,
       },
     ),
     ...(approval === undefined ? {} : { approval }),
@@ -665,6 +692,7 @@ export function nextActionOf(
   errorCode: string | null,
   kind: string,
   approvalOutcome?: NonNullable<OperationView['approval']>['outcome'],
+  endedBetween = false,
 ): NonNullable<OperationView['nextAction']> {
   switch (state) {
     case 'awaiting_approval':
@@ -689,6 +717,7 @@ export function nextActionOf(
     case 'verification_failed':
       // Only a migration has a resume plan or a forward fix.
       if (!isMigrationKind(kind)) return 'inspect'
+      if (endedBetween) return 'replan'
       return errorCode === 'MIGRATION_INCOMPLETE' || apply === 'partially_applied'
         ? 'resume'
         : 'forward_fix'
@@ -798,6 +827,51 @@ function l0Gate(value: unknown) {
     throw new ViewError('operation')
   }
   return { layer: 'L0' as const, checks, failed, first: first.slice(0, GATE_FIRST_MAX) }
+}
+
+/** Kinds whose plan holds the migrations that will run; a baseline or an import holds others. */
+const NAMED_BY_PLAN: ReadonlySet<string> = new Set([
+  'migration.apply',
+  'migration.resume',
+  'migration.rollback',
+])
+
+/**
+ * The migrations of an operation that never started, or has not yet, from its plan: without them
+ * two operations that wait for a person cannot be told apart. The outcomes are the ones the
+ * engine's own rows begin with; it writes those once it starts.
+ */
+async function plannedMigrations(
+  q: Queryable,
+  planId: string,
+): Promise<Awaited<ReturnType<typeof migrationProgress>>> {
+  const { rows } = await q.query(
+    'application.operation.planned',
+    `SELECT m->>'migrationId' AS migration_id, m->>'name' AS name
+       FROM operations.plan_bodies p,
+            jsonb_array_elements(
+              CASE WHEN jsonb_typeof(replace(p.body, '\\u0000', '\\ufffd')::jsonb->'content'->'migrations') = 'array'
+                   THEN replace(p.body, '\\u0000', '\\ufffd')::jsonb->'content'->'migrations'
+                   ELSE '[]'::jsonb END) WITH ORDINALITY AS x(m, position)
+      WHERE p.plan_id = $1 ORDER BY position`,
+    [planId],
+  )
+  return rows.flatMap((r) => {
+    const migrationId = r.textOrNull('migration_id')
+    const name = r.textOrNull('name')
+    if (migrationId === null || name === null || !MIGRATION_ID.test(migrationId)) return []
+    return [
+      {
+        migrationId: migrationId as never,
+        name,
+        applyOutcome: 'not_started' as const,
+        verificationOutcome: 'not_applicable' as const,
+        statementIndex: null,
+        sqlstate: null,
+        errorCode: null,
+      },
+    ]
+  })
 }
 
 /** The per-migration progress of a migration operation (Wave 6; the engine's own rows). */
@@ -1005,6 +1079,10 @@ export function resolutionOfOperation(o: {
   readonly blockerIsCheckedAgain?: boolean
   /** A migration of it stopped half-way outside a transaction: only a resume plan ends that. */
   readonly incomplete?: boolean
+  /** The statement a migration outside a transaction failed at. */
+  readonly stopped?: StoppedStatement | undefined
+  /** The plan ended between two of its migrations: some applied, none half applied. */
+  readonly endedBetween?: boolean
   readonly waitingFor: { readonly operationId: string } | null
   /** UXT-5 N6: the operation's requester canceled it (not an approver, not the server). */
   readonly canceledByRequester?: boolean
@@ -1121,6 +1199,15 @@ export function resolutionOfOperation(o: {
           kind: 'ask_human',
           reason:
             'It ran, but the check afterwards did not pass; nothing is rolled back and nothing runs again by itself. failure.remediation names the next step. Report it to your human.',
+        }
+      }
+      if (o.endedBetween === true) {
+        return { kind: 'replan', reason: ENDED_BETWEEN_MIGRATIONS.remediation }
+      }
+      if (o.stopped !== undefined && o.stopped.failureKind !== 'transient') {
+        return {
+          kind: 'ask_human',
+          reason: stoppedAdvice(o.stopped).remediation,
         }
       }
       return o.applyOutcome === 'partially_applied' || o.errorCode === 'MIGRATION_INCOMPLETE'
@@ -1261,39 +1348,49 @@ export function explainPlan(
         }
       : {}),
   }))
+  const findings = blockingFindings(body)
+  // A denied resume is not corrected in the bundle: its finding says what to do instead.
+  const resume =
+    read.kind === 'migration.resume' && read.decision === 'deny' && findings[0] !== undefined
+      ? resumeFindingStep(findings[0].rule)
+      : undefined
   const consumed = read.state !== 'active'
   const resolution: PlanExplanation['resolution'] =
-    read.decision === 'deny'
-      ? denials.some((d) => d.result === 'unknown') && denials.every((d) => d.result === 'unknown')
-        ? {
-            kind: 'retry',
-            pollAfterSeconds: 60,
-            reason: 'A rule could not be evaluated (unknown); plan again later.',
-          }
-        : {
-            kind: 'fix_input',
-            reason:
-              'The policy denies the plan; it never becomes appliable. Change the change or the order of work so the denying rules pass, then plan again.',
-          }
-      : consumed
-        ? {
-            kind: 'none',
-            reason: `The plan is ${read.state}${read.operationId == null ? '' : `; its operation is ${read.operationId}`}.`,
-          }
-        : requirements.some((q) => q.satisfiedBy !== 'agent' && q.kind !== 'approval')
+    resume !== undefined
+      ? { kind: resume.kind, reason: resume.remediation }
+      : read.decision === 'deny'
+        ? denials.some((d) => d.result === 'unknown') &&
+          denials.every((d) => d.result === 'unknown')
           ? {
-              kind: requirements.some((q) => q.satisfiedBy === 'admin') ? 'ask_admin' : 'ask_human',
-              reason:
-                'A requirement only a person or an administrator can satisfy must be met before applying.',
+              kind: 'retry',
+              pollAfterSeconds: 60,
+              reason: 'A rule could not be evaluated (unknown); plan again later.',
             }
           : {
-              kind: 'none',
+              kind: 'fix_input',
               reason:
-                read.decision === 'require'
-                  ? 'Apply it with plan_apply; it then waits for the approval, and you give the approval link to your human.'
-                  : 'Apply it with plan_apply before it expires.',
+                'The policy denies the plan; it never becomes appliable. Change the change or the order of work so the denying rules pass, then plan again.',
             }
-  const findings = blockingFindings(body)
+        : consumed
+          ? {
+              kind: 'none',
+              reason: `The plan is ${read.state}${read.operationId == null ? '' : `; its operation is ${read.operationId}`}.`,
+            }
+          : requirements.some((q) => q.satisfiedBy !== 'agent' && q.kind !== 'approval')
+            ? {
+                kind: requirements.some((q) => q.satisfiedBy === 'admin')
+                  ? 'ask_admin'
+                  : 'ask_human',
+                reason:
+                  'A requirement only a person or an administrator can satisfy must be met before applying.',
+              }
+            : {
+                kind: 'none',
+                reason:
+                  read.decision === 'require'
+                    ? 'Apply it with plan_apply; it then waits for the approval, and you give the approval link to your human.'
+                    : 'Apply it with plan_apply before it expires.',
+              }
   return {
     planId: read.id,
     kind: read.kind,
@@ -1303,7 +1400,13 @@ export function explainPlan(
     expiresAt: read.expiresAt,
     operationId: read.operationId ?? null,
     requirements,
-    denials: denials.slice(0, 64),
+    denials: denials
+      .slice(0, 64)
+      .map((d) =>
+        d.rule === 'migration.lint-errors' && resume !== undefined
+          ? { ...d, remediation: resume.remediation }
+          : d,
+      ),
     warnings: warnings.slice(0, 64),
     ...(findings.length === 0 ? {} : { findings }),
     resolution,
@@ -1315,8 +1418,9 @@ function blockingFindings(
   body: Readonly<Record<string, JsonValue>>,
 ): NonNullable<PlanExplanation['findings']> {
   const analysis = body['analysis']
-  const per = isJsonObject(analysis) ? analysis['perMigration'] : undefined
-  if (!isJsonArray(per)) return []
+  if (!isJsonObject(analysis)) return []
+  const per = analysis['perMigration']
+  if (!isJsonArray(per)) return resumeFindings(analysis)
   const out: NonNullable<PlanExplanation['findings']> = []
   for (const m of per) {
     if (!isJsonObject(m) || typeof m['migrationId'] !== 'string' || !isJsonArray(m['lint']))
@@ -1338,6 +1442,33 @@ function blockingFindings(
     }
   }
   return out
+}
+
+/** The findings that block a resume plan; its analysis names one migration, not a list. */
+function resumeFindings(
+  analysis: Readonly<Record<string, JsonValue>>,
+): NonNullable<PlanExplanation['findings']> {
+  const migrationId = analysis['migrationId']
+  const findings = analysis['findings']
+  if (typeof migrationId !== 'string' || !isJsonArray(findings)) return []
+  return findings.slice(0, 20).flatMap((f) => {
+    if (!isJsonObject(f) || typeof f['rule'] !== 'string') return []
+    const rule = f['rule'].slice(0, 64)
+    const statement = f['statementIndex']
+    return [
+      {
+        migrationId: migrationId.slice(0, 64),
+        rule,
+        message: String(f['message'] ?? '').slice(0, 1024),
+        remediation: resumeFindingStep(rule)?.remediation ?? null,
+        file: null,
+        statementIndex:
+          typeof statement === 'number' && Number.isInteger(statement)
+            ? Math.max(0, statement)
+            : null,
+      },
+    ]
+  })
 }
 
 /**
@@ -1399,6 +1530,8 @@ export function failureOf(
     readonly approvalOutcome?: NonNullable<OperationView['approval']>['outcome'] | undefined
     readonly applyOutcome?: OperationView['applyOutcome'] | undefined
     readonly canceledByRequester?: boolean
+    readonly stopped?: StoppedStatement | undefined
+    readonly endedBetween?: boolean
   } = {},
 ): { failure?: NonNullable<OperationView['failure']> } {
   if (
@@ -1425,6 +1558,14 @@ export function failureOf(
       ? verificationAdvice(context.kind, errorCode, state)
       : undefined) ??
     named
+  const stopped =
+    errorCode !== 'VERIFICATION_FAILED'
+      ? undefined
+      : context.stopped !== undefined
+        ? stoppedAdvice(context.stopped)
+        : context.endedBetween === true
+          ? ENDED_BETWEEN_MIGRATIONS
+          : undefined
   const bindings = Array.isArray(changed)
     ? changed
         .filter((b): b is string => typeof b === 'string' && /^[a-zA-Z][a-zA-Z0-9.]{0,63}$/.test(b))
@@ -1433,8 +1574,8 @@ export function failureOf(
   return {
     failure: {
       code: errorCode,
-      message: def.message,
-      ...(remediation === undefined ? {} : { remediation }),
+      message: stopped?.message ?? def.message,
+      ...(remediation === undefined ? {} : { remediation: stopped?.remediation ?? remediation }),
       ...(reason === undefined ? {} : { reason }),
       ...(bindings.length === 0 ? {} : { changedBindings: bindings }),
     },
