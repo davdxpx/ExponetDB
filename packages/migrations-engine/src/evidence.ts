@@ -417,7 +417,9 @@ async function openDrift(q: Queryable, targetId: string, evidenceId: string): Pr
                                          (details ->> 'class') = 'column', finding_id)
               FILTER (WHERE target_id = $1 AND details ->> 'object' IS NOT NULL))[1:5])::text, '[]') AS objects
        FROM observation.findings
-      WHERE target_id IN ($1, $2) AND kind = 'drift' AND state = 'open'`,
+      WHERE target_id IN ($1, $2) AND kind = 'drift' AND state = 'open'
+        -- A new partition like its siblings is told, but is no deviation (diagnostics, partitions.ts).
+        AND code <> 'partition_added'`,
     [targetId, evidenceId],
   )
   const row = rows[0]

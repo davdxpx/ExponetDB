@@ -42,6 +42,7 @@ import {
   currentSchema,
   DiagnosticsError,
   DocumentCorrupt,
+  driftCheckView,
   dueDriftTargets,
   findingView,
   type HealthDeps,
@@ -57,6 +58,7 @@ import {
   MigrationBaselineStore,
   type MigrationFindingCode,
   maintainSamplePartitions,
+  objectLabel,
   openFindings,
   RegistrationSnapshotStore,
   readStatuses,
@@ -134,7 +136,11 @@ async function fresh(t: TargetRecord): Promise<TargetRecord> {
   return found
 }
 
-async function registerTarget(envSlug: string, label: string): Promise<TargetRecord> {
+async function registerTarget(
+  envSlug: string,
+  label: string,
+  schema: readonly string[] = SCHEMA,
+): Promise<TargetRecord> {
   const env = await run(h, a, (tx) =>
     planEnvironmentCreate(tx, h.context, a, String(productId), {
       slug: envSlug,
@@ -143,7 +149,7 @@ async function registerTarget(envSlug: string, label: string): Promise<TargetRec
     }),
   )
   const environmentId = String((await planContent(h, env.plan.planId))['environmentId'])
-  const name = await targetDatabase(pg17, label, SCHEMA)
+  const name = await targetDatabase(pg17, label, [...schema])
   const databaseId = await registerDatabase(h, a, clusterId, name)
   const r = await run(h, a, (tx) =>
     planTargetRegister(tx, h.context, a, {
@@ -501,6 +507,171 @@ describe('the history of the drift checks', () => {
     await expect(
       listDriftChecks(h.serve, target, { limit: 5, cursor: 'garbage' }),
     ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+  })
+})
+
+describe('partitions an application makes itself', () => {
+  let t: TargetRecord
+  let database = ''
+  const check = async () => runDriftCheck(workerDeps(), await fresh(t), 'schedule')
+  const ddl = (...statements: string[]) => runAsSuperuser(pg17, database, statements)
+  const open = async () => openFindings(h.worker, t.targetId, 'drift')
+  const month = (n: number) => `FOR VALUES FROM ('2027-0${n}-01') TO ('2027-0${n + 1}-01')`
+
+  beforeAll(async () => {
+    t = await registerTarget('parts', 'diag_parts', [
+      'CREATE TABLE public.people (id bigint PRIMARY KEY)',
+      `CREATE TABLE public."Events" (id bigint NOT NULL, at date NOT NULL, kind text CHECK (kind <> ''),
+         actor bigint REFERENCES public.people, note text DEFAULT 'x', PRIMARY KEY (id, at)) PARTITION BY RANGE (at)`,
+      'CREATE INDEX ON public."Events" (lower(kind)) WHERE actor IS NOT NULL',
+      'CREATE FUNCTION public.stop() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$',
+      `CREATE TRIGGER guard BEFORE UPDATE OF kind ON public."Events" FOR EACH ROW
+         WHEN (NEW.kind <> OLD.kind) EXECUTE FUNCTION public.stop()`,
+      `CREATE TABLE public.runs (e bigint, a date, FOREIGN KEY (e, a) REFERENCES public."Events" (id, at))`,
+      `CREATE TABLE public.events_01 PARTITION OF public."Events" ${month(1)}`,
+      `CREATE TABLE public.events_02 PARTITION OF public."Events" ${month(2)}`,
+    ])
+    database = t.placement?.databaseName ?? ''
+    expect((await check()).check.status).toBe('clean')
+  })
+
+  it('tells a partition built exactly like its siblings, but calls nothing drifted', async () => {
+    await ddl(`CREATE TABLE public.events_03 PARTITION OF public."Events" ${month(3)}`)
+    const first = await check()
+    expect(first.check).toMatchObject({ status: 'clean', drifted: 0, opened: 1, updated: 0 })
+    expect(first.items).toEqual([])
+    const [finding, ...more] = await open()
+    expect(more).toEqual([])
+    expect(finding).toMatchObject({
+      code: 'partition_added',
+      severity: 'info',
+      summary:
+        'public.events_03 is a new partition of public."Events", built exactly like public.events_01: no deviation',
+    })
+    const view = driftCheckView(first).findings
+    expect(view).toHaveLength(1)
+    expect(view[0]).toMatchObject({ bucket: 'matched', code: 'partition_added', severity: 'info' })
+    const second = await check()
+    expect(second.check).toMatchObject({ status: 'clean', opened: 0, updated: 1, resolved: 0 })
+    expect((await open()).map((f) => f.findingId)).toEqual([finding?.findingId])
+  })
+
+  it('makes it a deviation as soon as anything about it differs, and calm again once undone', async () => {
+    const cases: readonly (readonly [change: string, undo: string])[] = [
+      [
+        'ALTER TABLE public.events_03 ADD CHECK (id > 0)',
+        'ALTER TABLE public.events_03 DROP CONSTRAINT events_03_id_check',
+      ],
+      ['CREATE INDEX extra ON public.events_03 (note)', 'DROP INDEX public.extra'],
+      [
+        "ALTER TABLE public.events_03 ALTER note SET DEFAULT 'y'",
+        "ALTER TABLE public.events_03 ALTER note SET DEFAULT 'x'",
+      ],
+      [
+        'ALTER TABLE public.events_03 ALTER note SET NOT NULL',
+        'ALTER TABLE public.events_03 ALTER note DROP NOT NULL',
+      ],
+      [
+        'GRANT SELECT ON public.events_03 TO PUBLIC',
+        'REVOKE SELECT ON public.events_03 FROM PUBLIC',
+      ],
+      [
+        'GRANT SELECT (note) ON public.events_03 TO PUBLIC',
+        'REVOKE SELECT (note) ON public.events_03 FROM PUBLIC',
+      ],
+      [
+        'ALTER TABLE public.events_03 ENABLE ROW LEVEL SECURITY',
+        'ALTER TABLE public.events_03 DISABLE ROW LEVEL SECURITY',
+      ],
+      ['CREATE POLICY p ON public.events_03 USING (true)', 'DROP POLICY p ON public.events_03'],
+      [
+        'ALTER TABLE public.events_03 DISABLE TRIGGER guard',
+        'ALTER TABLE public.events_03 ENABLE TRIGGER guard',
+      ],
+      [
+        'CREATE TRIGGER own BEFORE INSERT ON public.events_03 FOR EACH ROW EXECUTE FUNCTION public.stop()',
+        'DROP TRIGGER own ON public.events_03',
+      ],
+      [
+        'CREATE RULE r AS ON DELETE TO public.events_03 DO INSTEAD NOTHING',
+        'DROP RULE r ON public.events_03',
+      ],
+      [
+        'ALTER TABLE public.events_03 SET (fillfactor = 50)',
+        'ALTER TABLE public.events_03 RESET (fillfactor)',
+      ],
+      [
+        'ALTER TABLE public.events_03 OWNER TO pg_monitor',
+        'ALTER TABLE public.events_03 OWNER TO CURRENT_USER',
+      ],
+      [
+        'ALTER TABLE public."Events" DETACH PARTITION public.events_03',
+        `ALTER TABLE public."Events" ATTACH PARTITION public.events_03 ${month(3)}`,
+      ],
+    ]
+    for (const [change, undo] of cases) {
+      await ddl(change)
+      const r = await check()
+      expect(r.check.status, change).toBe('drifted')
+      expect(r.partitions, change).toEqual([])
+      expect(
+        r.items.map((i) => objectLabel(i.item.entry)),
+        change,
+      ).toContain('table public.events_03')
+      await ddl(undo)
+      const calm = await check()
+      expect(
+        calm.items.map((i) => objectLabel(i.item.entry)),
+        undo,
+      ).toEqual([])
+      expect(calm.check.status, undo).toBe('clean')
+      expect(
+        (await open()).map((f) => f.code),
+        undo,
+      ).toEqual(['partition_added'])
+    }
+  }, 120_000)
+
+  it('proves nothing against a parent that was changed, or a default partition', async () => {
+    await ddl('ALTER TABLE public."Events" ADD COLUMN later text')
+    const changed = await check()
+    expect(changed.partitions).toEqual([])
+    expect(changed.items.map((i) => objectLabel(i.item.entry))).toContain('table public.events_03')
+    await ddl('ALTER TABLE public."Events" DROP COLUMN later')
+    expect((await check()).check.status).toBe('clean')
+    await ddl('CREATE TABLE public.events_rest PARTITION OF public."Events" DEFAULT')
+    const rest = await check()
+    expect(rest.check.status).toBe('drifted')
+    expect(rest.partitions).toHaveLength(1)
+    expect(rest.items.map((i) => objectLabel(i.item.entry))).toContain('table public.events_rest')
+    await ddl(
+      'ALTER TABLE public."Events" DETACH PARTITION public.events_rest',
+      'DROP TABLE public.events_rest',
+    )
+  })
+
+  it('tells two new partitions, and ends the finding when one is gone', async () => {
+    await ddl(`CREATE TABLE public."events 04" PARTITION OF public."Events" ${month(4)}`)
+    expect((await check()).partitions).toHaveLength(2)
+    await ddl(
+      'ALTER TABLE public."Events" DETACH PARTITION public.events_03',
+      'DROP TABLE public.events_03',
+    )
+    const r = await check()
+    expect(r.check).toMatchObject({ status: 'clean', drifted: 0, resolved: 1 })
+    expect((await open()).map((f) => f.summary)).toEqual([
+      'public."events 04" is a new partition of public."Events", built exactly like public.events_01: no deviation',
+    ])
+  })
+
+  it('still calls an expected partition that is gone a deviation', async () => {
+    await ddl(
+      'ALTER TABLE public."Events" DETACH PARTITION public.events_02',
+      'DROP TABLE public.events_02',
+    )
+    const r = await check()
+    expect(r.check.status).toBe('drifted')
+    expect(r.items.map((i) => objectLabel(i.item.entry))).toContain('table public.events_02')
   })
 })
 

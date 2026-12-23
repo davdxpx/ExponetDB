@@ -96,7 +96,7 @@ attributes.
 | Bucket | Meaning |
 |---|---|
 | `drifted` | the references disagree |
-| `matched` | they agree |
+| `matched` | they agree; also a new partition proven to be built like its siblings (§7) |
 | `unmanaged` | outside managed scope, or present but intentionally not tracked (e.g. `unmanaged_but_present` objects accepted during legacy import) |
 
 The Web App shows drifted items first, with "expected" and "actual" side by side,
@@ -407,6 +407,29 @@ refused as `drift_open`, and added its own objects to the findings.
   but the index that it removed. Otherwise the deviations stay open until a
   person accepts them or undoes them. A change of another session while the
   migration itself ran is not told apart from the migration's own.
+- **New partitions an application makes itself** (2026-12-23,
+  `packages/diagnostics/src/partitions.ts`). An application that keeps a table by
+  month adds a partition every month; nobody writes a migration for it. A new
+  partition is no deviation when it is **proven** to be one more of the same:
+  - its parent is expected and nothing about the parent is changed;
+  - it is built exactly like a partition of that parent that is expected and
+    unchanged too: columns, constraints, indexes, triggers, policies, rules,
+    owner, rights, row security and storage, and the foreign keys
+    PostgreSQL repeats for each partition in the tables that point at the parent. Only the
+    bound may differ, and the names PostgreSQL makes for indexes and constraints.
+
+  It is told as one open finding `partition_added` of severity `info` in the bucket `matched`, and
+  counts neither as drifted nor as open drift for an advisor or a production plan; the check is
+  `clean` when there is nothing else. Everything else stays a deviation with all its objects: a
+  partition with one right, index, trigger or default more or less than its
+  siblings, a default partition, one that is partitioned itself, the first partition of a parent, a
+  partition whose parent or whose only siblings deviate. ExponetDB does not know who made the
+  partition and does not say so. The proof is made anew in every check, so a later change to the
+  partition is a deviation.
+  **Known limits:** until a person accepts it, such a partition is not part of the expected schema.
+  When it is dropped, its finding ends and nothing is reported. And each of them
+  leaves a gap in the chain of migrations above; after 20 such gaps the
+  expected schema is not known completely until a person accepts the drift.
 - The check computes this on each run and stores no baseline (`serve` runs
   checks too and may not write one). `baselineFingerprint` of a check is the
   state of the chain it started from. Findings that are explained this way resolve

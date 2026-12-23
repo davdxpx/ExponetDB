@@ -56,6 +56,7 @@ import {
   originText,
   storeTime,
 } from './origin.ts'
+import { type NewPartition, newPartitions } from './partitions.ts'
 import { observeSchema, persistSnapshot, type SnapshotDeps, scopeOfHeader } from './snapshots.ts'
 
 /**
@@ -118,6 +119,15 @@ export function objectKey(entry: Pick<CanonicalEntry, 'class' | 'key'>): string 
 export function dedupKeyOf(code: DriftCode, entry: Pick<CanonicalEntry, 'class' | 'key'>): string {
   return `C:${code}:${objectKey(entry)}`
 }
+
+/**
+ * A new partition built exactly like its siblings (`partitions.ts`): recorded as one `info`
+ * finding so that it can be seen, counted as nothing drifted.
+ */
+export const PARTITION_ADDED = 'partition_added'
+
+const partitionKey = (partition: NewPartition): string =>
+  `C:${PARTITION_ADDED}:${objectKey(partition.table)}`
 
 const OVERFLOW_KEY = 'C:drift_overflow'
 /** The one finding of a check whose expected schema is not known completely. */
@@ -236,6 +246,11 @@ export interface DriftResult {
     readonly item: DriftItem
     readonly findingId: string
     readonly origin?: ChangeOrigin | undefined
+  }[]
+  /** New partitions that are no deviation, with their findings (at most {@link MAX_DRIFT_FINDINGS}). */
+  readonly partitions: readonly {
+    readonly partition: NewPartition
+    readonly findingId: string
   }[]
   readonly truncated: boolean
 }
@@ -387,6 +402,17 @@ function whatOf(item: DriftItem): string {
   }
 }
 
+const tableName = ([schema, name]: readonly [string, string]): string =>
+  objectLabel({ class: 'table', key: [schema, name], attributes: {} }).replace(/^table /, '')
+
+function partitionSummary(partition: NewPartition): string {
+  const own = tableName([partition.table.key[0] ?? '', partition.table.key[1] ?? ''])
+  return clip(
+    `${own} is a new partition of ${tableName(partition.parent)}, built exactly like ${tableName(partition.sibling)}: no deviation`,
+    1024,
+  )
+}
+
 /** A failed or partial check, recorded without touching any finding. */
 async function recordWithoutFindings(
   deps: DriftDeps,
@@ -404,7 +430,7 @@ async function recordWithoutFindings(
     }
     return insertCheck(tx, checkId, target, requestedBy, startedAt, { ...v, snapshotId })
   })
-  return { check, items: [], truncated: false }
+  return { check, items: [], partitions: [], truncated: false }
 }
 
 /**
@@ -551,7 +577,9 @@ export async function runDriftCheck(
       snapshot,
     )
   }
-  const items = driftItems(diff)
+  const partitions = newPartitions(expected.document, snapshot.document, diff, conflicts)
+  const covered = new Set(partitions.flatMap((p) => [...p.covers]))
+  const items = driftItems({ ...diff, added: diff.added.filter((e) => !covered.has(entryId(e))) })
   const named = new Set(items.map((i) => objectKey(i.entry)))
   const unnamed = !whole || conflicts.some((c) => !named.has(objectKey(c)))
   const known = new Map(
@@ -565,13 +593,16 @@ export async function runDriftCheck(
     const stored = await persistSnapshot(tx, target, snapshot, 'drift_check', null)
     const open = await openFindings(tx, target.targetId, 'drift')
     const openByKey = new Map<string, FindingRecord>(open.map((f) => [f.dedupKey, f]))
-    const keys = new Set(items.map((i) => i.dedupKey))
+    const keys = new Set([...items.map((i) => i.dedupKey), ...partitions.map(partitionKey)])
 
     const { recorded, fresh, omitted, omittedCritical, omittedSecurity } = capDriftItems(
       items,
       openByKey,
       deps.maxFindings ?? MAX_DRIFT_FINDINGS,
     )
+    // Under the same bound as the deviations; one that is left out hides nothing that differs.
+    const told = partitions.slice(0, MAX_DRIFT_FINDINGS)
+    const toldBefore = told.filter((p) => openByKey.has(partitionKey(p))).length
     const overflowOpen = openByKey.get(OVERFLOW_KEY)
     // What a change made outside and a migration both did to an object cannot be told apart.
     const inConflict = new Set(conflicts.map(objectKey))
@@ -590,11 +621,13 @@ export async function runDriftCheck(
     const unknownOpen = openByKey.has(UNKNOWN_KEY)
     const opened =
       fresh +
+      (told.length - toldBefore) +
       (omitted > 0 && overflowOpen === undefined ? 1 : 0) +
       (unnamed && !unknownOpen ? 1 : 0)
     const updated =
       recorded.length -
       fresh +
+      toldBefore +
       (omitted > 0 && overflowOpen !== undefined ? 1 : 0) +
       (unnamed && unknownOpen ? 1 : 0)
     const resolvedCount =
@@ -626,6 +659,30 @@ export async function runDriftCheck(
         checkId,
       })
       if (out.length < MAX_DRIFT_FINDINGS) out.push({ item, findingId: f.findingId, origin })
+    }
+    const outPartitions: { partition: NewPartition; findingId: string }[] = []
+    for (const partition of told) {
+      const f = await recordFinding(tx, {
+        targetId: target.targetId,
+        kind: 'drift',
+        code: PARTITION_ADDED,
+        severity: 'info',
+        dedupKey: partitionKey(partition),
+        summary: partitionSummary(partition),
+        details: {
+          driftKind: 'C',
+          bucket: 'matched',
+          class: 'table',
+          key: partition.table.key.slice(0, 2).map((k) => clip(k, 256)),
+          object: objectLabel(partition.table),
+          securityRelevant: false,
+          parent: [...partition.parent],
+          sibling: [...partition.sibling],
+          actualHash: partition.table.hash,
+        },
+        checkId,
+      })
+      outPartitions.push({ partition, findingId: f.findingId })
     }
     if (unnamed) {
       await recordFinding(tx, {
@@ -680,7 +737,12 @@ export async function runDriftCheck(
         checkId,
       )
     }
-    return { check, items: out, truncated: items.length > out.length }
+    return {
+      check,
+      items: out,
+      partitions: outPartitions,
+      truncated: items.length > out.length || partitions.length > told.length,
+    }
   })
 }
 
@@ -718,6 +780,17 @@ export function driftCheckView(result: DriftResult): DriftCheck {
         ? null
         : brand('op', origin.operationId),
   }))
+  const partitions: DriftFinding[] = result.partitions.map(({ partition, findingId }) => ({
+    id: brand('fnd', findingId),
+    driftKind: 'C',
+    bucket: 'matched',
+    code: PARTITION_ADDED,
+    severity: 'info',
+    object: objectLabel(partition.table),
+    expected: null,
+    actual: rendered(partition.table.attributes['partitionBound']),
+    explainedByOperationId: null,
+  }))
   return {
     id: brand('smp', c.checkId),
     targetId: brand('tgt', c.targetId),
@@ -734,7 +807,7 @@ export function driftCheckView(result: DriftResult): DriftCheck {
       resolved: c.resolved,
     },
     errorCode: c.errorCode,
-    findings,
+    findings: [...findings, ...partitions],
     truncated: result.truncated,
   }
 }
