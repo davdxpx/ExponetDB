@@ -321,6 +321,8 @@ export const VERIFICATION_RETRY_KINDS: ReadonlySet<string> = new Set([
   'migration.verify',
   // Only reads: the run's end and the engine's list.
   'backup.run',
+  // Only a read: the node's statement about its own version.
+  'node.agent.update',
 ])
 
 /**
@@ -1185,7 +1187,9 @@ export function resolutionOfOperation(o: {
                 ? 'The check that the migration is given up did not finish. A person can retry the verification (Web App or CLI); it only reads. Report the operation id to your human.'
                 : o.kind === 'backup.run'
                   ? 'The backup run started but its verification did not finish. A person can retry the verification (Web App or CLI); no second backup starts. Report the operation id to your human.'
-                  : 'The change is applied but its verification did not finish. A person can retry the verification (Web App or CLI); you can run a new verification with migration_verify. Report the operation id to your human.',
+                  : o.kind === 'node.agent.update'
+                    ? 'The new agent version is installed but its check did not finish. A person can retry the verification (Web App or CLI); it only reads. Report the operation id to your human.'
+                    : 'The change is applied but its verification did not finish. A person can retry the verification (Web App or CLI); you can run a new verification with migration_verify. Report the operation id to your human.',
           }
         : {
             kind: 'ask_human',

@@ -46,7 +46,9 @@ checks.
 2. **Confirmation in the Web App.** The person opens the URI in a browser
    signed in to the same installation. The page shows the client's
    registered name, the action's title, the subject and the plan hash
-   prefix, and asks for the code the CLI shows. `POST
+   prefix, and asks for the code the CLI shows. Since 2026-12-23 it says
+   first, for each plan it is bound to, what happens, what can go wrong and
+   how it is undone. `POST
    /api/v1/step-ups/{id}/confirm` (Web App session only, Origin and CSRF
    checked) needs: the session's identity equals the binding's identity
    (any other identity reads the step-up as not found); the typed code

@@ -14,17 +14,21 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/agentlog"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentrelease"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/clock"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/enroll"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsutil"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/helperproto"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/journal"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/nodecrypto"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/protocol"
@@ -59,6 +63,10 @@ type Options struct {
 	// Services reports the state of the mapped PostgreSQL instances for every
 	// heartbeat; nil reports none.
 	Services func(ctx context.Context) []protocol.HeartbeatRequestCluster
+	// ReleaseKeys are the keys a release of the agent is signed with; the
+	// update capabilities (ADR-0042) are offered only with them. Empty when
+	// this host cannot be updated through ExponetDB.
+	ReleaseKeys []agentrelease.Key
 	// Test settings; zero values are the protocol's.
 	ClaimWait         int
 	HeartbeatInterval time.Duration
@@ -110,6 +118,8 @@ type Agent struct {
 	client *transport.Client
 	skewMs int64
 	errs   []string
+	// unread is the mounts the last heartbeat could not report.
+	unread []string
 	renew  bool
 	redial bool
 	// broken is the journal or nonce cache failing its check (or lost), or
@@ -193,9 +203,13 @@ func New(o Options) (*Agent, error) {
 	default:
 		a.recover()
 	}
+	// What an interrupted download of a release left (update.go).
+	if err := os.RemoveAll(o.Store.Path(helperproto.PackageDirectory)); err != nil {
+		a.note(err)
+	}
 	// lastCompaction stays zero: the first session compacts, so a journal
 	// that was full when the agent stopped frees space without waiting a day.
-	a.registry = NewRegistry(o.Config, append([]Capability{diagnostics{a}, configUpdate{a}}, o.Capabilities...)...)
+	a.registry = NewRegistry(o.Config, append(a.builtin(), o.Capabilities...)...)
 	if err := a.connect(); err != nil {
 		return nil, err
 	}
@@ -437,8 +451,8 @@ func (a *Agent) session(ctx context.Context) error {
 	// The first heartbeat is let through before the session ends: a claim that
 	// is refused at once, as for a node that is not bound yet, must not cut it
 	// off. A node without a heartbeat reads offline. The wait has a limit of its
-	// own: the heartbeat reads the mounts first, and one that hangs never
-	// answers. The gateway has just answered the claim, so it needs no longer.
+	// own: a state directory on a mount that hangs holds the heartbeat for
+	// good. The gateway has just answered the claim, so it needs no longer.
 	first := make(chan struct{})
 	defer func() {
 		select {
@@ -662,6 +676,26 @@ func (a *Agent) heartbeats(ctx context.Context, first chan<- struct{}) {
 	}
 }
 
+// noteUnread names a mount whose use is missing in the heartbeat among the
+// last errors, once until it is there again.
+func (a *Agent) noteUnread(asked []string, got []protocol.HeartbeatRequestHostMount) {
+	var unread []string
+	for _, m := range asked {
+		if !slices.ContainsFunc(got, func(g protocol.HeartbeatRequestHostMount) bool { return g.Path == m }) {
+			unread = append(unread, m)
+		}
+	}
+	a.mu.Lock()
+	before := a.unread
+	a.unread = unread
+	a.mu.Unlock()
+	for _, m := range unread {
+		if !slices.Contains(before, m) {
+			a.note(fmt.Errorf("heartbeat: the file system of %s does not answer or cannot be read; its use is not reported", m))
+		}
+	}
+}
+
 // heartbeat sends one; without wait it says "unknown" of every instance whose
 // look is not over at once.
 func (a *Agent) heartbeat(ctx context.Context, wait bool) error {
@@ -683,6 +717,7 @@ func (a *Agent) heartbeat(ctx context.Context, wait bool) error {
 	if err != nil {
 		return err
 	}
+	a.noteUnread(mounts, host.Mounts)
 	inFlight := []string{}
 	if a.journal != nil {
 		for _, j := range a.journal.InFlight() {

@@ -94,6 +94,7 @@ exit codes are in [`README.md`](./README.md).
 | [`node postgres extensions`](#node-postgres-extensions) | remote | plan | Plan extension steps (from --file). |
 | [`node postgres tls`](#node-postgres-tls) | remote | plan | Plan rotating the server TLS certificate (from --file: names and validity). |
 | [`node job-keys`](#node-job-keys) | remote | plan | Plan adding or retiring job-signing keys a node trusts. |
+| [`node update-agent`](#node-update-agent) | remote | plan | Plan updating the agent of a node to the release this Control Plane carries. |
 | [`node revoke`](#node-revoke) | remote | plan | Plan revoking a node (the gateway refuses it at its next request). |
 | [`node decommission`](#node-decommission) | remote | plan | Plan decommissioning a node. |
 | [`node enrollment create`](#node-enrollment-create) | remote | mutation | Enroll a node for a server: plan, apply, reveal the token once into a new private file. |
@@ -1695,6 +1696,26 @@ Runs: against the server; effect: plan; action: `node.config.update.plan`; scope
 | `node` (required) | The node id. |
 | `--add <key>` | Job key ids to add. |
 | `--retire <key>` | Job key ids to retire. |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
+### node update-agent
+
+Plan updating the agent of a node to the release this Control Plane carries.
+
+The host switches, waits up to 15 minutes for the confirmation ExponetDB sends once the new version answers, and returns to the installed version without it. An update that returns takes longer than the default wait: use --timeout-wait 40m with --apply to see its end.
+
+```text
+exponetdb node update-agent <node> [flags]
+```
+
+Runs: against the server; effect: plan; action: `node.agent.update.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `node` (required) | The node id. |
 | `--apply` | Apply the plan at once and wait until applied and verified. |
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
 | `--no-wait` | With --apply: return once the server accepted the operation. |

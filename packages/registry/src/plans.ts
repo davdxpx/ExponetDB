@@ -98,6 +98,16 @@ export interface RegistryPlanContext {
   readonly controlStoreSystemIdentifier: () => Promise<string>
   /** The addresses serve and the worker reach managed clusters from (`EXPONETDB_EGRESS_ADDRESSES`). */
   readonly egressAddresses?: readonly string[]
+  /** The agent release this process's image carries (ADR-0042 §3); read by the node planner only. */
+  readonly agentRelease?: () => Promise<
+    | {
+        readonly version: string
+        readonly commit: string
+        readonly protocolMajors: readonly number[]
+        readonly manifestDigest: string
+      }
+    | undefined
+  >
 }
 
 export interface Draft {

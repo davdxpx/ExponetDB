@@ -63,6 +63,8 @@ export const plansMessages = {
   'plans.title.node.decommission.byId': 'Decommission node {subject}',
   'plans.title.node.inspect': 'Inspect the node on server {subject}',
   'plans.title.node.inspect.byId': 'Inspect node {subject}',
+  'plans.title.node.agent.update': 'Update the node agent on server {subject}',
+  'plans.title.node.agent.update.byId': 'Update the agent of node {subject}',
   'plans.title.node.config.update': 'Change the agent configuration on server {subject}',
   'plans.title.node.config.update.byId': 'Change the agent configuration of node {subject}',
   'plans.title.packages.apply_update': 'Apply package updates on server {subject}',
@@ -134,7 +136,7 @@ export const plansMessages = {
   'plans.subject.product': 'Product',
   'plans.subject.environment': 'Environment',
   'plans.subject.installation': 'Change',
-  'plans.summary.title': 'In words',
+  'plans.summary.title': 'What happens',
   'plans.needs.title': 'Before you start',
   // "Before it can run".
   'plans.checks.title': 'Before it can run',
@@ -355,6 +357,8 @@ export const plansMessages = {
   'approvals.link.noPlan': 'The operation of this link has no plan to review.',
   'approvals.item.kind': 'Change kind',
   'approvals.item.class': 'Class {class}',
+  'approvals.item.tierUnknown':
+    'It is not known whether this is production. Treat it as production.',
   'approvals.item.target': 'Target',
   'approvals.item.noTarget': 'No target',
   'approvals.item.requested': 'Requested',
@@ -428,7 +432,7 @@ export const plansMessages = {
   // The step-up page.
   'stepUp.title': 'Confirm a command from your terminal',
   'stepUp.description':
-    'A command you started in the ExponetDB CLI asks for a fresh confirmation in this browser.',
+    'A command in your terminal asks for your confirmation. If you did not start it yourself just now, cancel it.',
   'stepUp.missing': 'Open the link your terminal shows.',
   'stepUp.read.what': 'Confirmation request',
   'stepUp.state': 'This confirmation is {state}. Start again from the terminal if needed.',
@@ -444,7 +448,7 @@ export const plansMessages = {
   'stepUp.breakGlass.degraded':
     'Degraded notification mode: only the in-product notification tells the owners.',
   'stepUp.action.window':
-    'Authorize the apply of the plans below for up to 15 minutes, with no further confirmation for each',
+    'Authorize the apply of the plans shown here for up to 15 minutes, with no further confirmation for each',
   'stepUp.binding': 'Bound to',
   'stepUp.plans.window': 'The {count} plans this confirmation authorizes',
   'stepUp.plans.one': 'The plan this confirmation applies',

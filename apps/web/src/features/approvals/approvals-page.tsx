@@ -1,5 +1,6 @@
 import type { ApprovalQueueItem } from '@exponetdb/sdk/operations'
 import { Checkbox, cn } from '@exponetdb/ui'
+import { ApprovalWords, PlanOtherFacts, PlanSentence } from '@exponetdb/ui-data'
 import {
   Admonition,
   formatUtc,
@@ -26,7 +27,6 @@ import { useRenderAt } from '../break-glass/clock.ts'
 import { ApprovalGrantLine, grantApprovable } from '../break-glass/plan-grant.tsx'
 import { approvalQueueQuery, operationQuery } from '../plans/keys.ts'
 import { planPath } from '../plans/plan-model.ts'
-import { SummarySentence } from '../plans/summary-sentence.tsx'
 import { AuthorizationWindows } from './authorization-windows.tsx'
 import { BatchApproval } from './batch-approve.tsx'
 import { useFragmentBinding } from './fragment-binding.ts'
@@ -209,21 +209,32 @@ function QueueItem({
   return (
     <li
       className={cn(
-        'card flex flex-col gap-3 rounded-lg border border-default bg-surface-100 p-4',
+        'card @container flex min-w-0 flex-col gap-3 rounded-lg border border-default bg-surface-100 p-4',
         focused && 'focused border-strong ring-2 ring-ring',
       )}
       data-operation={item.operationId}
       aria-labelledby={headingId}
     >
-      <h2 id={headingId} className="flex flex-wrap items-center gap-2 text-base font-medium">
-        <UntrustedName name={item.kind} mono label={t('approvals.item.kind')} />
-        <span className="rounded-sm border border-default px-1.5 text-xs text-foreground-light">
-          {t('approvals.item.class', { class: item.class })}
-        </span>
-        {item.tier === null ? null : <TierChip tier={item.tier} />}
+      {/* What a person needs first: where, what, what can go wrong, how it is undone, who asks. */}
+      {item.tier === null ? (
+        <p className="m-0 text-sm font-medium">{t('approvals.item.tierUnknown')}</p>
+      ) : (
+        <p className="m-0">
+          <TierChip tier={item.tier} />
+        </p>
+      )}
+      <h2 id={headingId} className="m-0 min-w-0 text-base font-medium break-words">
+        {item.summary === undefined ? (
+          <UntrustedName name={item.kind} mono label={t('approvals.item.kind')} />
+        ) : (
+          <PlanSentence sentence={item.summary.sentence} facts={item.summary.facts} />
+        )}
       </h2>
-      {item.summary === undefined ? null : <SummarySentence summary={item.summary} />}
-      <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]">
+      <ApprovalWords risks={item.summary?.risks} wayBack={item.summary?.wayBack} headingLevel={3} />
+      {item.summary === undefined ? null : (
+        <PlanOtherFacts sentence={item.summary.sentence} facts={item.summary.facts} />
+      )}
+      <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm @lg:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] [&_dd]:pb-1.5 @lg:[&_dd]:pb-0">
         <dt className="text-foreground-lighter">{t('approvals.item.target')}</dt>
         <dd className="m-0 min-w-0">
           {targetPath === null ? (
@@ -266,6 +277,13 @@ function QueueItem({
             <dd className="m-0">{formatUtc(item.expiresAt) ?? item.expiresAt}</dd>
           </>
         )}
+        <dt className="text-foreground-lighter">{t('approvals.item.kind')}</dt>
+        <dd className="m-0 min-w-0">
+          <UntrustedName name={item.kind} mono label={t('approvals.item.kind')} />{' '}
+          <span className="rounded-sm border border-default px-1.5 text-xs text-foreground-light">
+            {t('approvals.item.class', { class: item.class })}
+          </span>
+        </dd>
         <dt className="text-foreground-lighter">{t('approvals.item.approvals')}</dt>
         <dd className="m-0">{t('approvals.item.count', { given, required: item.required })}</dd>
         {item.breakGlass === undefined ? null : (

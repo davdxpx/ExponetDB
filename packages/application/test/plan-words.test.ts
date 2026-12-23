@@ -593,6 +593,28 @@ describe('a plan that says it differently than a glance would', () => {
     expect(summary.wayBack?.sentence).toContain(expected)
   })
 
+  it('an agent update names both versions, what waits, and where the way back ends', async () => {
+    const summary = await words(
+      'node.agent.update',
+      { fromVersion: '0.10.0', toVersion: '0.11.0', clusterIds: [CLUSTER] },
+      { postgres: 'not_touched' },
+    )
+    expect(summary.sentence).toBe('Update the agent {subject} from version {from} to {to}.')
+    expect(summary.facts.map((f) => [f.name, f.value])).toEqual(
+      expect.arrayContaining([
+        ['from', '0.10.0'],
+        ['to', '0.11.0'],
+        ['clusters', '1'],
+      ]),
+    )
+    // Only the first minutes undo themselves; ExponetDB installs no older version.
+    expect(summary.wayBack?.possible).toBe('partly')
+    expect(summary.wayBack?.sentence).toContain('only a person on the server')
+    expect(says(summary).join()).toContain('PostgreSQL is not restarted')
+    // One worker carries out one operation at a time, and it follows the update to its end.
+    expect(says(summary).join()).toContain('also those of other servers')
+  })
+
   it('a missing record of applied migrations is a danger: they can run again', async () => {
     const summary = await words('ledger.reconcile', { counts: { missing: 2 } })
     expect(summary.risks?.[0]).toMatchObject({ severity: 'danger', facts: [{ value: '2' }] })

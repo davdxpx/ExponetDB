@@ -849,6 +849,32 @@ describe('an unknown outcome is reconciled again later', () => {
     expect(await heldLocks(as('exdb_worker'), id)).toEqual([])
   })
 
+  it('names the reason of the latest look while the outcome stays unknown', async () => {
+    const reasons = ['no_answer', 'agent_return_failed']
+    const kind = syntheticKind('synthetic.latereason', {
+      execute: async () => 'unknown',
+      reconcile: async () => ({ outcome: 'unknown', reason: reasons.shift() ?? 'none' }),
+    })
+    const id = await queue(kind, [`target:${target()}:schema`])
+    const shown = async () => {
+      const { rows } = await db.asSuperuser((c) =>
+        c.query(
+          `SELECT detail->>'errorCode' AS code, detail->>'reason' AS reason
+             FROM operations.operation_events
+            WHERE operation_id = $1 AND detail ? 'errorCode' ORDER BY event_id DESC LIMIT 1`,
+          [id],
+        ),
+      )
+      return rows[0]
+    }
+    await run(kind)
+    expect(await shown()).toEqual({ code: 'OUTCOME_UNKNOWN', reason: 'no_answer' })
+    await age(id, 310)
+    await run(kind)
+    expect(await shown()).toEqual({ code: 'OUTCOME_UNKNOWN', reason: 'agent_return_failed' })
+    expect(await readOperation(as('exdb_worker'), id)).toMatchObject({ state: 'needs_attention' })
+  })
+
   it('keeps needing attention, unleased, while the outcome stays unknown, and backs off', async () => {
     const { kind, id } = await parked('migration.baseline', 'unknown')
     await run(kind)

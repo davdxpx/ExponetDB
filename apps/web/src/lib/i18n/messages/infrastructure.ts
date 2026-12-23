@@ -610,6 +610,9 @@ export const infrastructureMessages = {
   'infra.node.config.invalid':
     'A key ID is lowercase letters, digits and _, starting with a letter; at most two keys each.',
   'infra.node.config.twice': 'Name each key once.',
+  'infra.node.agentUpdate.button': 'Plan agent update',
+  'infra.node.agentUpdate.description':
+    'Takes the agent on this host to the release that came with this ExponetDB. The host checks its signature and goes back to the installed version by itself if the new one does not work. PostgreSQL keeps running.',
   'infra.node.revoke.button': 'Plan revocation',
   'infra.node.revoke.description':
     'Once applied, the gateway refuses the node and its waiting jobs are canceled. A revoked node does not come back; the host must enroll again.',

@@ -130,6 +130,8 @@ export const errorCodeMessages = {
   'errorCode.MIGRATION_STATEMENT_FORBIDDEN': 'A statement class is not allowed in this context.',
   'errorCode.NODE_ALREADY_ENROLLED':
     'The server already has a node that is not revoked or decommissioned.',
+  'errorCode.NODE_AGENT_UPDATE_NOT_KEPT':
+    'The new agent version did not stay: the host went back to the version that was installed before, or never left it.',
   'errorCode.NODE_CAPABILITY_FAILED':
     'The node did not carry out a step of the operation; the reason names why. This step changed nothing on the host.',
   'errorCode.NODE_CERTIFICATE_REFUSED':

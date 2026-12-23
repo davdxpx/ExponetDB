@@ -663,6 +663,7 @@ describe('advice after an operation that is no migration', () => {
     'backup.verify',
     'backup.catalog.refresh',
     'node.config.update',
+    'node.agent.update',
     'credential.rotate',
     'postgres.roles.apply',
   ]
@@ -808,6 +809,7 @@ describe('advice after an operation that is no migration', () => {
     expect(text('restore.drill', 'verification_failed')).not.toMatch(/force-release/)
     expect(text('backup.run', 'needs_attention')).toMatch(/retries the verification/)
     expect(text('backup.run', 'verification_failed')).not.toMatch(/retries/)
+    expect(text('node.agent.update', 'needs_attention')).toMatch(/retries the verification/)
     const named = (state: 'needs_attention' | 'verification_failed') =>
       failureOf(state, 'VERIFICATION_ERROR', null, 'backup_list_not_read', { kind: 'backup.run' })
         .failure?.remediation ?? ''

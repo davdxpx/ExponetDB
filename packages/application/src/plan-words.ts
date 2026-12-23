@@ -1751,6 +1751,37 @@ export const PLAN_WORDS: Readonly<Record<string, KindWords>> = {
         'A removed key cannot be accepted again. An added key can be removed only after a newer one has replaced it.',
       ),
   },
+  'node.agent.update': {
+    what: 'Update the agent {subject} from version {from} to {to}.',
+    shows: ['fromVersion', 'toVersion', 'clusterIds'],
+    facts: ({ content }) => [
+      fact('from', 'Installed version', text(content, 'fromVersion') ?? 'not stated'),
+      fact('to', 'New version', text(content, 'toVersion') ?? 'not stated'),
+      fact(
+        'clusters',
+        'Clusters on this server',
+        isJsonArray(content['clusterIds']) ? String(content['clusterIds'].length) : 'not stated',
+        false,
+      ),
+    ],
+    risks: () => [
+      warning(
+        'The new version gets full rights on the server. The server only takes a release that carries a valid signature.',
+      ),
+      warning(
+        'Other changes and backups in ExponetDB wait until the update has ended, also those of other servers. That takes a few minutes, and up to about 40 if the server stops answering.',
+      ),
+      warning(
+        'If the new version fails and the old one does not start again, a person has to repair the agent on the server.',
+      ),
+      info('PostgreSQL is not restarted, and the applications keep working.'),
+    ],
+    wayBack: () =>
+      back(
+        'partly',
+        'If ExponetDB cannot confirm within about 15 minutes that the new version works, the server goes back to the old one by itself. After that, only a person on the server can install an older version.',
+      ),
+  },
 
   'backup.repository.adopt': {
     what: 'Watch an existing backup store of {subject}.',
