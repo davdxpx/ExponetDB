@@ -163,9 +163,10 @@ without ExponetDB (§3.2) is the recovery path.
    built. The copy has the identifier of its source and cannot be
    registered beside it; [ADR-0047](../01-architecture/adr/0047-switch-to-a-restored-copy.md)
    decides how it takes the place of the old data. Until that is built, a
-   person switches on the host. **Take a new backup at once** and name the
-   timeline in every later restore: a restore "to the end" from a backup
-   before the switch can bring back the old data without an error.
+   person switches on the host. **Take a new backup at once**, and
+   restore any later point only from a backup taken after the switch. From an
+   older one PostgreSQL can bring back the old data or a mixture without an
+   error, also when the restore names the new timeline.
 8. Keep the old cluster stopped; discard it only by an explicit plan after
    the incident review.
 

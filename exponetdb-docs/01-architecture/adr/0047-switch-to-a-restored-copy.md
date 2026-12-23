@@ -217,15 +217,26 @@ timeline, timelines of the copy, time of the opening), and every restore plan na
 history it means and its timeline. "The newest" is always the newest of the history that
 goes on.
 
-This is not only a matter of display. We tried it with PostgreSQL 16 and 18
-(2026-12-23): a copy recovered without archiving, as today, then opened with it, and
-then a second restore "to the end" from a backup before the switch:
+This is not only a matter of display. We tried it with PostgreSQL 16 and 18, and with 18
+also with pgBackRest 2.60.2 as the archive (2026-12-23): a copy recovered without
+archiving, as today, then opened with it, and then a second restore "to the end" from a
+backup before the switch:
 
 | What the archive had of the copy's own timeline | What the second restore gave |
 |---|---|
 | nothing, which is what PostgreSQL does by itself: it archives only the history file of the timeline made by the opening | the **old** history, without an error, and it took the copy's timeline number a second time |
 | the history file, but not all WAL | **neither**: rows that had been given up, none of the new ones, no error |
+| either of the two, and the restore **names the newest timeline** | **neither** again, no error. Naming the timeline does not help |
 | the history file and all WAL from the point where it left the old history | the new history, complete (tried with 16, 17 and 18) |
+
+A restore from a backup taken **after** the opening gave the new history in every case.
+
+A timeline number that is used twice does damage too. PostgreSQL takes the first free
+number, also one in a gap below others, and the first line of the table leaves such a
+gap. A second switch then gets the numbers of the first one again. pgBackRest refuses a
+WAL segment whose name exists with other content (error 045): archiving stands still,
+and the WAL fills the disk. But it **overwrites the history file without a word**, and
+with it the way into the other history.
 
 So these are rules:
 
@@ -236,19 +247,22 @@ So these are rules:
    in the repository. That needs `archive_mode = on`: with `always` a read-only server
    archives too, so it is refused. The switch is finished only when the archive lists
    all of them.
-3. A copy can be opened only if its timeline numbers are its own. If the archive or a
-   member has a history file or a segment with the number of the copy's first timeline
-   or a higher one that is not the copy's, it is refused, **whenever that file
-   appeared**: PostgreSQL takes the first free number, also one in a gap below others.
-   Two histories with one number cannot be told apart. A member that does not answer
-   cannot be asked. No order of ExponetDB gives it a new timeline, and it is built again
-   before it follows. The way out of a gap is part of piece 2.
-4. A restore plan also chooses the backup out of the history it means, and never leaves
-   that to the engine.
+3. **The recovery gets numbers of its own.** Before it starts, the node lists every
+   timeline number that the archive or a member has, and puts an empty history file for
+   each number up to the highest into the copy's `pg_wal`. PostgreSQL then takes the
+   next one, at the end of the recovery and at the opening (tried with 16 and 18). These
+   files are never archived. Right before the opening the node lists again: a number
+   from the copy's first one upwards that somebody else has by now refuses the copy. A
+   member that does not answer cannot be asked. No order of ExponetDB gives it a new
+   timeline, and it is built again before it follows.
+4. A restore plan chooses the backup out of the history it means, and never leaves that
+   to the engine. For a point after the opening that is a backup taken after it. An
+   older one is allowed only when the archive has everything of rule 2.
 5. The copy has no `restore_command` until it is open. It could otherwise fetch WAL of
    another history with the same name.
 6. The offline runbook restores to the newest timeline when nobody names one. It is
-   generated again after a switch, and names both histories.
+   generated again after a switch, and names both histories and the first backup of the
+   new one.
 
 **Protection** reads "unproven" from the opening on, and says why. It counts again when
 WAL of the new timeline arrives and a backup **taken after the opening** was checked,
@@ -296,8 +310,8 @@ address, and ExponetDB does not change theirs: the plan lists who was connected 
 | 6 | Web App and CLI; the runbook for real servers | planned |
 
 Until piece 5 there is no switch through ExponetDB. Rule 6 of §6 matters earlier:
-whoever switches by hand has to take a new backup at once and name the timeline in every
-later restore.
+whoever switches by hand has to take a new backup at once, and restores a later point
+only from a backup taken after the switch.
 
 A rehearsal is steps 1 and 2 and a private, read-only start with the real configuration,
 without closing anything. It is part of piece 5, and a drill can include it.
@@ -331,13 +345,13 @@ without closing anything. It is part of piece 5, and a drill can include it.
 
 ## Evidence
 
-Tried for this decision with real servers: only the table in §6, with a script outside
-the repository and a plain copy as the archive, not pgBackRest. Piece 2 brings it into
-the lab. Nothing else here is proven.
+Tried for this decision with real servers: only what §6 says so of, with scripts outside
+the repository, first with a plain copy as the archive and then with pgBackRest 2.60.2
+(a repository on a local disk, archiving one file after the other). Piece 2 brings it
+into the lab. Nothing else here is proven.
 
-Not known: how pgBackRest answers when a history file or a segment of a used number
-arrives with other content, and whether a server closed by force can be released again
-after giving up. Piece 2 answers both.
+Not known: whether a server closed by force can be released again after giving up. Piece
+2 answers it.
 
 ## Sources
 
