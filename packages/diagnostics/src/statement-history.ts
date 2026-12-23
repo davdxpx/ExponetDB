@@ -35,7 +35,7 @@ export const HISTORY_RANGES = {
 export type HistoryRange = keyof typeof HISTORY_RANGES
 
 /** UTC days before today that are read from the deltas, not from the daily aggregates. */
-const FRESH_DAYS = 2
+export const FRESH_DAYS = 2
 /** Migrations and resets listed at most, the newest first. */
 export const HISTORY_CHANGES_MAX = 50
 /** Statement keys (one per role and database user) one answer adds up, the most recently run first. */
@@ -141,7 +141,7 @@ interface KnownStatement {
  * thirty days of deltas are never searched by it. What another generation of
  * the target recorded is another database's statement (see `dailyBuckets`).
  */
-async function statementsOfQueryId(
+export async function statementsOfQueryId(
   q: Queryable,
   target: TargetRecord,
   queryId: string,
@@ -201,7 +201,7 @@ async function statementsOfQueryId(
   }))
 }
 
-async function deltaBuckets(
+export async function deltaBuckets(
   q: Queryable,
   target: TargetRecord,
   keys: readonly string[],

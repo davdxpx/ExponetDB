@@ -13,8 +13,11 @@ import {
   type QueryStatsRequest,
   queryStats,
   runAdvisors,
+  type StatementAdvice,
+  type StatementAdviceRequest,
   type StatementHistory,
   type StatementHistoryRequest,
+  statementAdvice,
   statementHistory,
   type TableStats,
   type TableStatsRequest,
@@ -148,6 +151,19 @@ export class PerformanceUseCases {
       { ...request, reader: readerOf(caller), mayReadMigrations },
       this.#h.clock.nowMs(),
     )
+  }
+
+  /**
+   * Proposals for one statement: the samples of `query_stats.list` and a live
+   * read of its tables' catalog and statistics. Executes and changes nothing.
+   */
+  async statementAdvice(
+    caller: CallerLike,
+    ref: string,
+    request: StatementAdviceRequest,
+  ): Promise<StatementAdvice> {
+    const target = await this.#target('query_stats.list', caller, ref)
+    return statementAdvice(this.#services().observation, target, request, this.#h.clock.nowMs())
   }
 
   /** `table_stats.list`: table and index statistics, read live. */
