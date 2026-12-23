@@ -163,6 +163,7 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       'getBackupPolicy',
       'getClusterRetirement',
       'getFindingSummary',
+      'getObservationCost',
       'getProjectExecutionRoles',
       'getQueryStats',
       'getRestoreRunbook',

@@ -84,14 +84,14 @@ export interface StatementDeps {
   readonly installationId: string
 }
 
-const US = (column: TrustedSql) =>
+export const utcText = (column: TrustedSql) =>
   sql`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
 
-const EXTENSION = sql`SELECT n.nspname::text AS schema
+export const STATEMENTS_EXTENSION = sql`SELECT n.nspname::text AS schema
   FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
  WHERE e.extname = 'pg_stat_statements'`
 
-const COLUMNS = sql`SELECT a.attname::text AS name
+export const STATEMENTS_COLUMNS = sql`SELECT a.attname::text AS name
   FROM pg_catalog.pg_attribute a
   JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -110,12 +110,12 @@ const REQUIRED_COLUMNS = [
 ] as const
 
 const infoOf = (schema: string) =>
-  sql`SELECT ${US(sql`i.stats_reset`)} AS stats_reset, i.dealloc::text AS dealloc,
-       ${US(sql`pg_catalog.pg_postmaster_start_time()`)} AS postmaster_start
+  sql`SELECT ${utcText(sql`i.stats_reset`)} AS stats_reset, i.dealloc::text AS dealloc,
+       ${utcText(sql`pg_catalog.pg_postmaster_start_time()`)} AS postmaster_start
   FROM ${qualified(schema, 'pg_stat_statements_info')} i`
 
 function statementsOf(schema: string, columns: ReadonlySet<string>): TrustedSql {
-  const since = columns.has('stats_since') ? US(sql`s.stats_since`) : sql`NULL::text`
+  const since = columns.has('stats_since') ? utcText(sql`s.stats_since`) : sql`NULL::text`
   const toplevel = columns.has('toplevel') ? sql`AND s.toplevel` : sql``
   return sql`SELECT s.queryid::text AS queryid, s.userid::text AS userid, s.dbid::text AS dbid, s.query,
        s.calls::text AS calls, s.total_exec_time::text AS total_ms, s.rows::text AS rows,
@@ -188,7 +188,7 @@ const float = (row: TargetRow, column: string): number => {
   return Number.isFinite(n) && n >= 0 ? n : 0
 }
 
-const loadedFailure = (error: unknown) =>
+export const notLoaded = (error: unknown) =>
   // "pg_stat_statements must be loaded via shared_preload_libraries".
   error instanceof TargetError && error.sqlstate === '55000'
 
@@ -197,9 +197,11 @@ export async function readStatementSample(session: TargetSession): Promise<Sampl
   if (!(await statsVisible(session))) {
     return { outcome: 'not_permitted', errorCode: 'PERMISSION_DENIED' }
   }
-  const schema = (await session.query(EXTENSION))[0]?.textOrNull('schema') ?? null
+  const schema = (await session.query(STATEMENTS_EXTENSION))[0]?.textOrNull('schema') ?? null
   if (schema === null) return { outcome: 'extension_missing', errorCode: 'CAPABILITY_UNAVAILABLE' }
-  const columns = new Set((await session.query(COLUMNS, [schema])).map((r) => r.text('name')))
+  const columns = new Set(
+    (await session.query(STATEMENTS_COLUMNS, [schema])).map((r) => r.text('name')),
+  )
   if (!REQUIRED_COLUMNS.every((c) => columns.has(c))) {
     // An extension older than 1.8 (PostgreSQL 13) has none of these columns.
     return { outcome: 'failed', errorCode: 'CAPABILITY_UNAVAILABLE' }
@@ -210,7 +212,7 @@ export async function readStatementSample(session: TargetSession): Promise<Sampl
     info = (await session.query(infoOf(schema)))[0]
     rows = await session.query(statementsOf(schema, columns), [STATEMENT_TOP])
   } catch (error) {
-    if (loadedFailure(error)) {
+    if (notLoaded(error)) {
       return { outcome: 'extension_missing', errorCode: 'CAPABILITY_UNAVAILABLE' }
     }
     throw error

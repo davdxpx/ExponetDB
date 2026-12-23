@@ -2332,6 +2332,98 @@ export const RoleLimitsSchema = z
   })
   .meta({ id: 'RoleLimits' })
 
+/** What ExponetDB's own reading costs a database (performance.md §9). REST only. */
+export const OBSERVATION_SAMPLERS = [
+  'health',
+  'statements',
+  'activity',
+  'storage',
+  'schema',
+  'advisors',
+] as const
+
+export const ObservationCostSchema = z
+  .object({
+    targetId: TargetIdSchema,
+    window: z
+      .object({ from: TimestampSchema, to: TimestampSchema })
+      .meta({ description: 'The last 24 hours: the window of samplers and recent.' }),
+    verdict: z.enum(['light', 'noticeable', 'not_measured']).meta({
+      description:
+        'light: PostgreSQL itself counted the statements of the observer role, and together with the estimate for connections they take less than one percent of the time of one processor on average since the counters began; the samples of the last 24 hours, which can miss a statement, do not speak against it. With database.atLeast the count is not complete. not_measured: PostgreSQL did not count, or for less than an hour, which is too short to judge.',
+    }),
+    reasons: z
+      .array(z.enum(['database_time', 'slow_sampler']))
+      .max(2)
+      .meta({
+        description: 'database_time: one percent or more. slow_sampler: a sampler is slow.',
+      }),
+    samplers: z
+      .array(
+        z.object({
+          name: z.enum(OBSERVATION_SAMPLERS),
+          runs: z.int().min(1),
+          connections: z.int().min(1).meta({ description: 'Connections it tried to open.' }),
+          typicalMs: z.int().min(0).nullable().meta({
+            description:
+              'The median. Measured by ExponetDB, so the network is in it. health: only its two test queries for each address; its other reads record no time.',
+          }),
+          longestMs: z.int().min(0).nullable(),
+          totalMs: z.int().min(0),
+          slow: z.boolean().meta({
+            description:
+              'At least two runs and one in twenty took 2.5 seconds or longer (schema: 30 seconds; health: one test query), without attempts that never reached the database. Never for advisors, whose run is the sum of many rules.',
+          }),
+        }),
+      )
+      .max(OBSERVATION_SAMPLERS.length)
+      .meta({
+        description: 'The samplers and advisor runs of the last 24 hours, the longest first.',
+      }),
+    connectionMs: z.int().min(0).meta({
+      description:
+        'An estimate, 12 ms of processor time for each connection above: PostgreSQL counts no time for opening one. The verdict spreads it over the time in which health checks ran.',
+    }),
+    database: z
+      .discriminatedUnion('state', [
+        z.object({
+          state: z.literal('measured'),
+          since: TimestampSchema.meta({
+            description:
+              'When the counters were last emptied; they can be older than the observing.',
+          }),
+          elapsedMs: z.int().min(0),
+          calls: z.int().min(0),
+          executionMs: z.int().min(0),
+          blocksRead: z.int().min(0),
+          blocksHit: z.int().min(0),
+          allExecutionMs: z.int().min(0).meta({
+            description: 'The statements of every role in this database, ExponetDB included.',
+          }),
+          atLeast: z.boolean().meta({
+            description: 'PostgreSQL has dropped entries of rare statements, so more was run.',
+          }),
+        }),
+        z.object({ state: z.literal('extension_missing') }),
+        z.object({ state: z.literal('extension_outdated') }),
+        z.object({ state: z.literal('not_permitted') }),
+      ])
+      .meta({
+        description:
+          'What pg_stat_statements counted for the observer role in this database. Opening a connection is not in it.',
+      }),
+    recent: z
+      .object({ executionMs: z.int().min(0), coveredMs: z.int().min(1) })
+      .nullable()
+      .meta({
+        description:
+          'The same for the last 24 hours, from the samples of the statements with the most time, so at least this much. coveredMs is the time between samples that belong together; null: less than an hour of it.',
+      }),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'ObservationCost' })
+
 export const STORAGE_HISTORY_RANGES = ['30d', '90d', '1y'] as const
 const COUNTED = HISTORY_COUNT.meta({
   description:

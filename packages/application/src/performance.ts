@@ -10,6 +10,8 @@ import {
   type FindingSummary,
   findingSummary,
   listClusterFindings,
+  type ObservationCost,
+  observationCost,
   planCancel,
   planTerminate,
   type QueryStats,
@@ -190,6 +192,12 @@ export class PerformanceUseCases {
   async roleLimits(caller: CallerLike, ref: string): Promise<RoleLimits> {
     const target = await this.#target('pg_role.list', caller, ref)
     return roleLimits(this.#services().observation, target, this.#h.clock.nowMs())
+  }
+
+  /** What ExponetDB's own statements cost the target: a part of what `query_stats.list` shows. */
+  async observationCost(caller: CallerLike, ref: string): Promise<ObservationCost> {
+    const target = await this.#target('query_stats.list', caller, ref)
+    return observationCost(this.#services().observation, target, this.#h.clock.nowMs())
   }
 
   /** Growth over time: what `table_stats.list` shows, day by day. */

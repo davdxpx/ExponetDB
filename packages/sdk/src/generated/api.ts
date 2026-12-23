@@ -2706,6 +2706,49 @@ export type OAuthClientSummary = {
   readonly state: "pending" | "active" | "rejected" | "disabled"
 }
 
+export type ObservationCost = {
+  readonly connectionMs: number
+  readonly database: ({
+    readonly allExecutionMs: number
+    readonly atLeast: boolean
+    readonly blocksHit: number
+    readonly blocksRead: number
+    readonly calls: number
+    readonly elapsedMs: number
+    readonly executionMs: number
+    readonly since: string
+    readonly state: "measured"
+  }) | ({
+    readonly state: "extension_missing"
+  }) | ({
+    readonly state: "extension_outdated"
+  }) | ({
+    readonly state: "not_permitted"
+  })
+  readonly observedAt: string
+  readonly reasons: ReadonlyArray<"database_time" | "slow_sampler">
+  readonly recent: ({
+    readonly coveredMs: number
+    readonly executionMs: number
+  }) | null
+  readonly samplers: ReadonlyArray<{
+    readonly connections: number
+    readonly longestMs: number | null
+    readonly name: "health" | "statements" | "activity" | "storage" | "schema" | "advisors"
+    readonly runs: number
+    readonly slow: boolean
+    readonly totalMs: number
+    readonly typicalMs: number | null
+  }>
+  readonly source: string
+  readonly targetId: string
+  readonly verdict: "light" | "noticeable" | "not_measured"
+  readonly window: {
+    readonly from: string
+    readonly to: string
+  }
+}
+
 export type OfflineDrillRecordRequest = {
   readonly durationSeconds: number
   readonly notes: string
@@ -4967,6 +5010,12 @@ export interface Operations {
     readonly body: never
     readonly response: OAuthClient
   }
+  getObservationCost: {
+    readonly params: { readonly target: string }
+    readonly query: Record<string, never>
+    readonly body: never
+    readonly response: ObservationCost
+  }
   getOperation: {
     readonly params: { readonly operationId: string }
     readonly query: Record<string, never>
@@ -6196,6 +6245,7 @@ export const OPERATIONS = {
   getMyBreakGlassAvailability: { method: "GET", path: "/me/break-glass-availability", status: 200, wave: "M-BG", action: "me.breakglass.availability", shape: "object" },
   getNode: { method: "GET", path: "/nodes/{nodeId}", status: 200, wave: "5", action: "node.get", shape: "object" },
   getOAuthClient: { method: "GET", path: "/oauth-clients/{oauthClientId}", status: 200, wave: "3B", action: "oauth.client.get", shape: "object" },
+  getObservationCost: { method: "GET", path: "/targets/{target}/observation-cost", status: 200, wave: "9", action: "query_stats.list", shape: "object" },
   getOperation: { method: "GET", path: "/operations/{operationId}", status: 200, wave: "2", action: "operation.get", shape: "object" },
   getPlan: { method: "GET", path: "/plans/{planId}", status: 200, wave: "2", action: "plan.get", shape: "object" },
   getPolicySettings: { method: "GET", path: "/policy-settings", status: 200, wave: "3A", action: "policy_settings.get", shape: "object" },
