@@ -29,7 +29,12 @@ MCP and REST expose the same application services.
 
 - **Collections**: `GET /targets?limit=50&cursor=…` with cursor pagination
   (opaque cursor, `nextCursor` in the response, stable ordering by id). No
-  offset pagination.
+  offset pagination. **[OBSERVED]** `GET /identities`, `/grants`,
+  `/oauth-clients`, `/service-accounts` and `/api-keys` once cut their list at
+  `limit` with `nextCursor` null, so a cut list read as the whole one. They now
+  read one row more than asked for: `nextCursor` is set exactly when more exist,
+  and a foreign cursor is `422 VALIDATION_FAILED`
+  (`packages/auth/src/paging.ts`, `apps/server/test/http-auth.int.test.ts`).
 - **Filtering**: explicit query parameters per collection (documented in
   OpenAPI); no generic query language. **[DECIDED]** (Wave 4) An array
   parameter is exploded (`?kinds=table&kinds=view`, OpenAPI `style: form`,

@@ -164,9 +164,15 @@ describe('MCP tool definitions on the wire', () => {
   it('fit the whole Wave 7 list into one page under the token budget', () => {
     const wave7 = MCP_TOOL_LIST.filter((t) => t.wave === '7').map(mcpToolDefinition)
     expect(wave7.length).toBeLessThanOrEqual(40)
-    // Served: the Wave 7 tools and, since Wave 9 Part B, query_stats, table_stats, advisors_run and backups_list.
+    // Served: the Wave 7 tools and, since Wave 9 Part B, query_stats, table_stats, advisors_run, backups_list and restore_plan.
     const served9 = MCP_SERVED_TOOL_LIST.filter((t) => t.wave === '9').map((t) => t.name)
-    expect(served9.sort()).toEqual(['advisors_run', 'backups_list', 'query_stats', 'table_stats'])
+    expect(served9.sort()).toEqual([
+      'advisors_run',
+      'backups_list',
+      'query_stats',
+      'restore_plan',
+      'table_stats',
+    ])
     // The maturation initiative (2026-12, workstream AGT) adds agent tools of its own wave.
     const servedM = MCP_SERVED_TOOL_LIST.filter((t) => t.wave === 'M').map((t) => t.name)
     expect(MCP_SERVED_TOOL_LIST.length).toBeLessThanOrEqual(
