@@ -1025,7 +1025,7 @@ export const ROUTES = [
     action: 'database_access.get',
     pathParams: targetParams,
     response: { status: 200, schema: DatabaseAccessSchema },
-    errors: LIVE_TARGET_ERRORS,
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE'],
   },
   {
     operationId: 'getRoleAccess',
@@ -1036,7 +1036,7 @@ export const ROUTES = [
     action: 'database_access.get',
     pathParams: RoleAccessParamsSchema,
     response: { status: 200, schema: RoleAccessSchema },
-    errors: [...LIVE_TARGET_ERRORS, 'NOT_FOUND'],
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE', 'NOT_FOUND'],
   },
   {
     operationId: 'getRelationAccess',
@@ -1047,7 +1047,7 @@ export const ROUTES = [
     action: 'database_access.get',
     pathParams: RelationAccessParamsSchema,
     response: { status: 200, schema: RelationAccessSchema },
-    errors: [...LIVE_TARGET_ERRORS, 'NOT_FOUND'],
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE', 'NOT_FOUND'],
   },
   {
     operationId: 'getQueryStats',

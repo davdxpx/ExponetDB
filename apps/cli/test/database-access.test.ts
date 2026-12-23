@@ -31,11 +31,13 @@ const role = {
       tables: 3,
     },
   ],
-  canSwitchTo: ['service'],
-  canGrantItself: [],
+  canSwitchTo: names('service'),
+  canGrantItself: names(),
+  canSetPasswordOf: names('intern'),
   reads: 4,
   changes: 2,
   readsPastPolicies: 1,
+  readsPastPoliciesElsewhere: 2,
 }
 const held = {
   schemaUsage: true,
@@ -69,7 +71,10 @@ const past = {
   rows: { state: 'bypassed', because: 'bypass_rls', commands: [], notHeldBack: [] },
 }
 const notes = { schema: 'public', name: 'notes', kind: 'table' }
-const reaches = { asItself: held, bySwitching: [{ role: 'service', reach: past }] }
+const reaches = {
+  asItself: held,
+  bySwitching: { total: 3, items: [{ role: 'service', reach: past }] },
+}
 
 beforeAll(async () => {
   await api.open()
@@ -84,7 +89,16 @@ beforeAll(async () => {
     ok('getRoleAccess', {
       ...head,
       role,
-      relations: { total: 4, items: [{ ...notes, ...reaches }] },
+      relations: {
+        total: 4,
+        items: [
+          {
+            ...notes,
+            ...reaches,
+            leadsPast: { total: 1, items: [{ schema: 'public', name: 'letters' }] },
+          },
+        ],
+      },
       functions: {
         total: 1,
         items: [
@@ -94,6 +108,8 @@ beforeAll(async () => {
             arguments: 'integer',
             owner: 'postgres',
             ownerStandouts: ['superuser'],
+            trigger: true,
+            schemaUsage: true,
             bySwitchingTo: null,
           },
         ],
@@ -106,25 +122,56 @@ beforeAll(async () => {
     `/targets/${target}/access/relations/public.notes`,
     ok('getRelationAccess', {
       ...head,
-      relation: { ...notes, owner: 'app_owner', rowSecurity: true, forced: false },
+      relation: {
+        ...notes,
+        owner: 'app_owner',
+        schemaOwner: 'boss',
+        rowSecurity: true,
+        forced: false,
+      },
       roles: { total: 1, items: [{ role: 'web', login: true, ...reaches }] },
-      views: [
-        {
-          schema: 'public',
-          name: 'all_notes',
-          kind: 'view',
-          runsAs: 'owner',
-          rightsOf: 'app_owner',
-          rows: 'bypassed',
-          through: [],
-          readers: { total: 120, names: ['web'] },
-          writers: names(),
-        },
-      ],
-      parents: [],
-      children: [
-        { ...notes, name: 'notes_1', rowSecurity: false, readers: names('web'), writers: names() },
-      ],
+      views: {
+        total: 2,
+        items: [
+          {
+            schema: 'public',
+            name: 'all_notes',
+            kind: 'view',
+            on: notes,
+            runsAs: 'owner',
+            rightsOf: 'app_owner',
+            rows: 'bypassed',
+            through: [],
+            readers: { total: 120, names: ['web'] },
+            writers: names(),
+          },
+          {
+            schema: 'public',
+            name: 'copied',
+            kind: 'materialized_view',
+            on: notes,
+            runsAs: 'copy',
+            rightsOf: 'app_owner',
+            rows: null,
+            through: [],
+            readers: names('web'),
+            writers: names(),
+          },
+        ],
+      },
+      parents: { total: 0, items: [] },
+      children: {
+        total: 1,
+        items: [
+          {
+            ...notes,
+            name: 'notes_1',
+            rowSecurity: false,
+            readers: names('web'),
+            writers: names(),
+          },
+        ],
+      },
       functions: {
         total: 1,
         items: [
@@ -133,6 +180,7 @@ beforeAll(async () => {
             name: 'peek',
             arguments: '',
             owner: 'app_owner',
+            trigger: false,
             callers: names('web'),
             everyRole: true,
           },
@@ -167,6 +215,10 @@ describe('schema access', () => {
     expect(out).toContain('SELECT by policy, UPDATE none; TRUNCATE all')
     expect(out).toMatch(/SET ROLE service +every row, past the policies/)
     expect(out).toContain('Showing 1 of 4 tables and views.')
+    expect(out).toContain('- public.notes shows rows of public.letters')
+    expect(out).toContain('1 directly, 2 by another way')
+    expect(out).toContain('intern')
+    expect(out).toContain('attach to a table of its own')
     expect(out).toContain('superuser, no check applies')
     expect(out).toContain('any other')
   })
@@ -180,7 +232,12 @@ describe('schema access', () => {
     expect(out).toContain('because: granted through readers; granted to every role')
     expect(out).toContain('web, after SET ROLE service: SELECT')
     expect(out).toContain('rows: every row, policies do not hold this role')
-    expect(out).toMatch(/public\.all_notes +its owner, app_owner +none hold it +web/)
+    expect(out).toContain('boss, may drop it')
+    expect(out).toContain('the owner app_owner')
+    expect(out).toContain('none hold it')
+    expect(out).toContain('a copy, refreshed as app_owner')
+    expect(out).toContain('not known, a copy')
+    expect(out).toContain('web: 2 more roles it can take on reach it.')
     expect(out).toMatch(/public\.notes_1 +off +web/)
     expect(out).toMatch(/public\.peek\(\) +app_owner +every role/)
     expect(out).toContain('Not known from here:')

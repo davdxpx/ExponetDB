@@ -48,6 +48,7 @@ describe('access to a target database over REST', () => {
       reads: 1,
       changes: 0,
       readsPastPolicies: 0,
+      readsPastPoliciesElsewhere: 0,
       standouts: [],
     })
     expect(one?.status, one?.text).toBe(200)

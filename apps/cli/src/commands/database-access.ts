@@ -33,12 +33,15 @@ const STANDOUT: Readonly<Record<Standout['kind'], string>> = {
   owns_tables_with_policies: 'owns tables whose policies do not hold the owner',
   writes_all_data: 'may write every table',
   reads_all_data: 'may read every table',
+  reads_query_texts: 'sees the statements of every role',
 }
 
 const LIMIT: Readonly<Record<Database['limits'][number], string>> = {
   policy_text_not_judged: 'whether a policy lets through the right rows',
   code_not_read: 'what functions, triggers and rules do with the rights of their owner',
   connection_rules_not_read: 'whether the server lets a role connect (pg_hba.conf)',
+  indirect_changes_not_followed:
+    'changes through a foreign key, or by dropping a table as owner of its schema or database',
   schemas_not_covered: 'anything in the schemas outside the managed ones',
   list_incomplete: 'the rest of a catalog too large to read: a role or a way can be missing',
 }
@@ -80,11 +83,11 @@ function way(w: Way): string {
 
 /** Which rows, in words: `every row` only where nothing holds the role back. */
 function rows(reach: Reach): string {
-  if (!reach.schemaUsage) return 'none by name: no USAGE on the schema'
+  if (!reach.schemaUsage) return 'not by name: no USAGE on the schema'
   const { rows: r } = reach
   switch (r.state) {
     case 'not_applicable':
-      return 'no row policies here'
+      return 'no row policies of its own'
     case 'off':
       return 'every row, row security is off'
     case 'bypassed':
@@ -100,6 +103,7 @@ function rows(reach: Reach): string {
               : `${c.command}: policy ${c.policies.join(', ')}`,
           ),
           ...(r.notHeldBack.length === 0 ? [] : [`${r.notHeldBack.join(', ')}: no policy applies`]),
+          ...(reach.owner ? ['as the owner it can switch the policies off'] : []),
         ].join('; ') || 'nothing to hold back'
       )
   }
@@ -107,9 +111,10 @@ function rows(reach: Reach): string {
 
 /** The same in a few words for a table that must fit a terminal; `schema access table` says it in full. */
 function rowsInShort(reach: Reach): string {
-  if (!reach.schemaUsage) return 'none, no USAGE on the schema'
+  if (!reach.schemaUsage) return 'not by name, no USAGE on the schema'
   const { rows: r } = reach
   if (r.state === 'bypassed') return 'every row, past the policies'
+  if (r.state === 'not_applicable') return 'no policies of its own'
   if (r.state !== 'policies') return 'every row'
   const by = (noRows: boolean) =>
     r.commands.filter((c) => c.noRows === noRows).map((c) => c.command)
@@ -120,7 +125,11 @@ function rowsInShort(reach: Reach): string {
       : some.length === 0
         ? 'none'
         : `${some.join(', ')} by policy, ${none.join(', ')} none`
-  return r.notHeldBack.includes('TRUNCATE') ? `${held}; TRUNCATE all` : held
+  return [
+    held,
+    ...(r.notHeldBack.includes('TRUNCATE') ? ['TRUNCATE all'] : []),
+    ...(reach.owner ? ['can switch them off'] : []),
+  ].join('; ')
 }
 
 const because = (reach: Reach): string => reach.ways.map(way).join('; ') || 'owner'
@@ -128,16 +137,23 @@ const because = (reach: Reach): string => reach.ways.map(way).join('; ') || 'own
 /** The role as itself, then each role it can take on that reaches further. */
 const acting = (r: Reaches): { readonly as: string; readonly reach: Reach }[] => [
   ...(r.asItself === null ? [] : [{ as: 'itself', reach: r.asItself }]),
-  ...r.bySwitching.map((s) => ({ as: `SET ROLE ${s.role}`, reach: s.reach })),
+  ...r.bySwitching.items.map((s) => ({ as: `SET ROLE ${s.role}`, reach: s.reach })),
 ]
 
 /** Full sentences are lines of text: a table column would cut them on a narrow terminal. */
-const inFull = (who: string, r: Reaches): string[] =>
-  acting(r).flatMap(({ as, reach }) => [
+const inFull = (who: string, r: Reaches): string[] => [
+  ...acting(r).flatMap(({ as, reach }) => [
     `${who}, ${as === 'itself' ? 'as itself' : `after ${as}`}: ${held(reach)}`,
     `  rows: ${rows(reach)}`,
     `  because: ${because(reach)}`,
-  ])
+  ]),
+  ...moreSwitches(who, r),
+]
+
+const moreSwitches = (who: string, { bySwitching: s }: Reaches): string[] =>
+  s.total > s.items.length
+    ? [`${who}: ${s.total - s.items.length} more roles it can take on reach it.`]
+    : []
 
 const standingOut = (roles: readonly Role[]): Block => {
   const lines = roles.flatMap((r) => r.standouts.map((s) => `- ${r.name}: ${standout(s)}`))
@@ -169,27 +185,55 @@ const notKnown = (a: Pick<Database, 'limits' | 'schemasNotCovered'>): Block =>
 const roleFacts = (r: Role): [string, string | null][] => [
   ['Logs in', r.login ? 'yes' : 'no'],
   ['May connect', r.connect ? 'yes' : 'no'],
-  ['Can take on', dash(r.canSwitchTo.join(', '))],
-  ['Can grant itself', dash(r.canGrantItself.join(', '))],
-  ['Reads', `${r.reads}, ${r.readsPastPolicies} of them past the row policies`],
+  ['Can take on', some(r.canSwitchTo)],
+  ['Can grant itself', some(r.canGrantItself)],
+  ['Can set password of', some(r.canSetPasswordOf)],
+  ['Reads', String(r.reads)],
+  [
+    'Past policies',
+    `${r.readsPastPolicies} directly, ${r.readsPastPoliciesElsewhere} by another way`,
+  ],
   ['Changes', String(r.changes)],
 ]
+
+function switchesNotShown(items: OneRole['relations']['items']): Block[] {
+  const lines = items.flatMap((r) => moreSwitches(relation(r), r))
+  return lines.length === 0 ? [] : [text(lines)]
+}
+
+/** The ways around the policies of a table: the most important lines of the answer, never cut. */
+function pastPolicies(items: OneRole['relations']['items']): Block[] {
+  const lines = items.flatMap(({ leadsPast: l, ...r }) =>
+    l.items.length === 0
+      ? []
+      : [
+          `- ${relation(r)} shows rows of ${l.items.map(relation).join(', ')}${
+            l.total > l.items.length ? ` and ${l.total - l.items.length} more` : ''
+          }`,
+        ],
+  )
+  return lines.length === 0
+    ? []
+    : [text(['Past the row policies by another way, no policy of that table applies:', ...lines])]
+}
 
 const functionRows = (items: OneRole['functions']['items']): string[][] =>
   items.map((f) => [
     `${relation(f)}(${f.arguments})`,
     f.owner,
     f.bySwitchingTo === null ? 'itself' : `SET ROLE ${f.bySwitchingTo}`,
+    f.trigger ? 'attach to a table of its own' : f.schemaUsage ? 'call' : 'not call by name',
     dash(f.ownerStandouts.map((s) => STANDOUT[s]).join('; ')),
   ])
 
 const VIEW_RIGHTS = {
-  owner: 'its owner',
+  owner: 'the owner',
   caller: 'whoever asks',
-  copy: 'a copy made by its owner',
+  copy: 'a copy, refreshed as',
 } as const
 
-function relatives(title: string, items: Relation['parents']): Block[] {
+function relatives(title: string, what: string, list: Relation['parents']): Block[] {
+  const { total, items } = list
   return items.length === 0
     ? []
     : [
@@ -208,6 +252,7 @@ function relatives(title: string, items: Relation['parents']): Block[] {
             some(p.writers),
           ]),
         },
+        ...shown(what, total, items.length),
       ]
 }
 
@@ -240,6 +285,7 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
           { title: 'LOGIN' },
           { title: 'READS', align: 'right' },
           { title: 'PAST POLICIES', align: 'right' },
+          { title: 'BY ANOTHER WAY', align: 'right' },
           { title: 'CHANGES', align: 'right' },
         ],
         rows: a.roles.map((r) => [
@@ -247,6 +293,7 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
           r.login ? 'yes' : 'no',
           String(r.reads),
           String(r.readsPastPolicies),
+          String(r.readsPastPoliciesElsewhere),
           String(r.changes),
         ]),
         empty: 'No role besides the ones PostgreSQL defines.',
@@ -297,15 +344,18 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
         empty: 'It reaches no table or view of the managed schemas.',
       },
       ...shown('tables and views', a.relations.total, a.relations.items.length),
+      ...switchesNotShown(a.relations.items),
+      ...pastPolicies(a.relations.items),
       ...(a.functions.total === 0
         ? []
         : [
             {
               kind: 'table' as const,
               columns: [
-                { title: 'MAY CALL', flexible: true },
+                { title: 'FUNCTION', flexible: true },
                 { title: 'RUNS AS' },
                 { title: 'AS' },
+                { title: 'IT MAY' },
                 { title: 'THAT ROLE', flexible: true },
               ],
               rows: functionRows(a.functions.items),
@@ -353,6 +403,7 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
           ['Name', relation(a.relation)],
           ['Kind', a.relation.kind.replaceAll('_', ' ')],
           ['Owner', a.relation.owner],
+          ['Owner of the schema', `${a.relation.schemaOwner}, may drop it`],
           [
             'Row security',
             !a.relation.rowSecurity
@@ -370,35 +421,40 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
           : a.roles.items.flatMap((r) => inFull(r.role, r)),
       ),
       ...shown('roles', a.roles.total, a.roles.items.length),
-      ...(a.views.length === 0
+      ...(a.views.total === 0
         ? []
         : [
             {
               kind: 'table' as const,
               columns: [
-                { title: 'VIEW ON IT', flexible: true },
+                { title: 'VIEW', flexible: true },
+                { title: 'READS', flexible: true },
                 { title: 'READS WITH THE RIGHTS OF' },
                 { title: 'ROW POLICIES' },
                 { title: 'READ BY', flexible: true },
               ],
-              rows: a.views.map((v) => [
+              rows: a.views.items.map((v) => [
                 relation(v),
+                relation(v.on),
                 v.rightsOf === null
                   ? VIEW_RIGHTS[v.runsAs]
-                  : `${VIEW_RIGHTS[v.runsAs]}, ${v.rightsOf}`,
-                v.rows === null
-                  ? 'those of whoever asks'
-                  : v.rows === 'bypassed'
-                    ? 'none hold it'
-                    : v.rows === 'policies'
-                      ? 'those of that role'
-                      : 'none here',
+                  : `${VIEW_RIGHTS[v.runsAs]} ${v.rightsOf}`,
+                v.runsAs === 'copy'
+                  ? 'not known, a copy'
+                  : v.rows === null
+                    ? 'those of whoever asks'
+                    : v.rows === 'bypassed'
+                      ? 'none hold it'
+                      : v.rows === 'policies'
+                        ? 'those of that role'
+                        : 'none here',
                 some(v.readers),
               ]),
             },
+            ...shown('ways through views', a.views.total, a.views.items.length),
           ]),
-      ...relatives('PARENT TABLE', a.parents),
-      ...relatives('PARTITION OR CHILD', a.children),
+      ...relatives('PARENT TABLE', 'parent tables', a.parents),
+      ...relatives('PARTITION OR CHILD', 'partitions and children', a.children),
       ...(a.functions.total === 0
         ? []
         : [
@@ -407,17 +463,17 @@ export const databaseAccessCommands: readonly CommandSpec[] = [
               columns: [
                 { title: 'FUNCTION THAT COULD REACH IT', flexible: true },
                 { title: 'RUNS AS' },
-                { title: 'CALLED BY', flexible: true },
+                { title: 'EXECUTE HELD BY', flexible: true },
               ],
               rows: a.functions.items.map((f) => [
-                `${relation(f)}(${f.arguments})`,
+                `${relation(f)}(${f.arguments})${f.trigger ? ', a trigger function' : ''}`,
                 f.owner,
                 f.everyRole ? 'every role' : some(f.callers),
               ]),
             },
             ...shown('functions', a.functions.total, a.functions.items.length),
           ]),
-      ...(a.views.length + a.parents.length + a.children.length + a.functions.total === 0
+      ...(a.views.total + a.parents.total + a.children.total + a.functions.total === 0
         ? []
         : [text(['Superusers reach all of these too and are not named there.'])]),
       notKnown(a),

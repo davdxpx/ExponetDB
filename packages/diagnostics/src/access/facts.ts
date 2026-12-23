@@ -37,6 +37,7 @@ export interface RoleFact {
   readonly superuser: boolean
   readonly bypassRls: boolean
   readonly replication: boolean
+  readonly createRole: boolean
   /** A role PostgreSQL defines (`pg_…`). */
   readonly predefined: boolean
 }
@@ -59,6 +60,7 @@ export type RelationKind =
 export interface SchemaFact {
   readonly oid: string
   readonly name: string
+  readonly owner: string
   readonly acl: Acl
 }
 
@@ -91,6 +93,8 @@ export interface FunctionFact {
   readonly schema: string
   readonly name: string
   readonly args: string
+  /** Cannot be called, only attached to a table. */
+  readonly trigger: boolean
   readonly owner: string
   readonly acl: Acl
 }
@@ -149,6 +153,7 @@ const DATABASE = sql`SELECT d.datname::text AS name, d.datdba::text AS owner, d.
 
 const ROLES = sql`SELECT r.oid::text AS oid, r.rolname::text AS name, r.rolcanlogin AS login,
        r.rolsuper AS superuser, r.rolbypassrls AS bypassrls, r.rolreplication AS replication,
+       r.rolcreaterole AS createrole,
        (r.oid < 16384 AND r.rolname::text ~ '^pg_') AS predefined
   FROM pg_catalog.pg_roles r ORDER BY r.oid LIMIT $1`
 
@@ -158,7 +163,7 @@ const MEMBERSHIPS = sql`SELECT m.roleid::text AS role, m.member::text AS member,
   FROM pg_catalog.pg_auth_members m GROUP BY m.roleid, m.member
  ORDER BY m.roleid, m.member LIMIT $1`
 
-const SCHEMAS = sql`SELECT n.oid::text AS oid, n.nspname::text AS name,
+const SCHEMAS = sql`SELECT n.oid::text AS oid, n.nspname::text AS name, n.nspowner::text AS owner,
        (($1::text[] IS NULL OR n.nspname::text = ANY($1::text[]))
          AND NOT (n.nspname::text = ANY($2::text[]))) AS managed,
        ${aclJson(sql`COALESCE(n.nspacl, pg_catalog.acldefault('n', n.nspowner))`)} AS acl
@@ -178,7 +183,7 @@ const RELATIONS = sql`SELECT c.oid::text AS oid, c.relnamespace::text AS schema,
 
 const COLUMN_GRANTS = sql`SELECT a.attrelid::text AS rel, a.attname::text AS name, ${aclJson(sql`a.attacl`)} AS acl
   FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
- WHERE a.attacl IS NOT NULL AND a.attnum > 0 AND NOT a.attisdropped
+ WHERE a.attacl IS NOT NULL AND NOT a.attisdropped
    AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND c.relnamespace = ANY($1::oid[])
  ORDER BY a.attrelid, a.attnum LIMIT $2`
 
@@ -204,13 +209,17 @@ const PARENTS = sql`SELECT i.inhrelid::text AS child, i.inhparent::text AS paren
  WHERE c.relkind IN ('r', 'p', 'f') AND c.relnamespace = ANY($1::oid[]) AND t.relnamespace = ANY($1::oid[])
  ORDER BY i.inhrelid, i.inhseqno LIMIT $2`
 
-/** Trigger functions cannot be called by a role, so they are not a way in of their own. */
+/**
+ * A trigger function is part of it: a role that holds EXECUTE can attach it to a table of its own.
+ * An event trigger takes a superuser. The arguments are NULL for a function dropped meanwhile.
+ */
 const DEFINER_FUNCTIONS = sql`SELECT p.pronamespace::text AS schema, p.proname::text AS name,
        pg_catalog.pg_get_function_identity_arguments(p.oid) AS args, p.proowner::text AS owner,
+       p.prorettype = 'pg_catalog.trigger'::regtype AS trigger,
        ${aclJson(sql`COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))`)} AS acl
   FROM pg_catalog.pg_proc p
  WHERE p.prosecdef AND p.pronamespace = ANY($1::oid[])
-   AND p.prorettype NOT IN ('pg_catalog.trigger'::regtype, 'pg_catalog.event_trigger'::regtype)
+   AND p.prorettype <> 'pg_catalog.event_trigger'::regtype
  ORDER BY p.oid LIMIT $2`
 
 const DEFAULTS = sql`SELECT d.defaclrole::text AS creator, nullif(d.defaclnamespace, 0)::text AS schema,
@@ -304,7 +313,12 @@ export async function readAccessFacts(tx: AccessReader, scope: AccessScope): Pro
   const schemas = new Map(
     managed.map((r) => [
       r.text('oid'),
-      { oid: r.text('oid'), name: r.text('name'), acl: aclOf(r) } satisfies SchemaFact,
+      {
+        oid: r.text('oid'),
+        name: r.text('name'),
+        owner: r.text('owner'),
+        acl: aclOf(r),
+      } satisfies SchemaFact,
     ]),
   )
   const schemaName = (oid: string) => schemas.get(oid)?.name ?? broken()
@@ -329,6 +343,7 @@ export async function readAccessFacts(tx: AccessReader, scope: AccessScope): Pro
           superuser: r.bool('superuser'),
           bypassRls: r.bool('bypassrls'),
           replication: r.bool('replication'),
+          createRole: r.bool('createrole'),
           predefined: r.bool('predefined'),
         },
       ]),
@@ -370,14 +385,22 @@ export async function readAccessFacts(tx: AccessReader, scope: AccessScope): Pro
     ),
     viewReads: links(views),
     parents: links(parents),
-    functions: functions.map((r) => ({
-      schemaOid: r.text('schema'),
-      schema: schemaName(r.text('schema')),
-      name: r.text('name'),
-      args: r.text('args'),
-      owner: r.text('owner'),
-      acl: aclOf(r),
-    })),
+    functions: functions.flatMap((r) => {
+      const args = r.textOrNull('args')
+      return args === null
+        ? []
+        : [
+            {
+              schemaOid: r.text('schema'),
+              schema: schemaName(r.text('schema')),
+              name: r.text('name'),
+              args,
+              trigger: r.bool('trigger'),
+              owner: r.text('owner'),
+              acl: aclOf(r),
+            },
+          ]
+    }),
     defaults: defaults.map((r) => {
       const schema = r.textOrNull('schema')
       return {
@@ -386,10 +409,7 @@ export async function readAccessFacts(tx: AccessReader, scope: AccessScope): Pro
         acl: aclOf(r),
       }
     }),
-    // ExponetDB's own ledger schema is known to every reader of this document.
-    excludedSchemas: allSchemas
-      .filter((r) => !r.bool('managed') && !ALWAYS_EXCLUDED_SCHEMAS.includes(r.text('name')))
-      .map((r) => r.text('name')),
+    excludedSchemas: allSchemas.filter((r) => !r.bool('managed')).map((r) => r.text('name')),
     complete,
   }
 }

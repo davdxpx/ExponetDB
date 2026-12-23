@@ -1762,6 +1762,14 @@ export const ERRORS = {
     title: 'Sample stale',
     message: 'The diagnostics are older than the freshness threshold and a live read failed.',
   },
+  CATALOG_TOO_LARGE: {
+    group: 'queries_and_diagnostics',
+    status: 413,
+    retryable: false,
+    title: 'Catalog too large',
+    message: 'The catalog of this database is too large to answer this in one read.',
+    remediation: 'Ask about one role or one table, or narrow the managed schemas of the project.',
+  },
   // ----- Generic -----
   VALIDATION_FAILED: {
     group: 'generic',

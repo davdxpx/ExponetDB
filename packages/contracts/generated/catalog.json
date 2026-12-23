@@ -13527,6 +13527,17 @@
       "type": "https://db.exponet.cloud/errors/sample-stale"
     },
     {
+      "code": "CATALOG_TOO_LARGE",
+      "details": null,
+      "group": "queries_and_diagnostics",
+      "message": "The catalog of this database is too large to answer this in one read.",
+      "remediation": "Ask about one role or one table, or narrow the managed schemas of the project.",
+      "retryable": false,
+      "status": 413,
+      "title": "Catalog too large",
+      "type": "https://db.exponet.cloud/errors/catalog-too-large"
+    },
+    {
       "code": "VALIDATION_FAILED",
       "details": {
         "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",

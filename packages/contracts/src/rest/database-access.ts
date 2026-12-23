@@ -19,11 +19,16 @@ import {
 const ident = (description: string) => untrustedText(63, description)
 const count = z.int().min(0)
 
+const roleNames = z
+  .object({ total: count, names: z.array(ident('Role.')) })
+  .meta({ description: 'Role names, at most 100 of them; total counts all.' })
+
 /** What an answer of these reads never covers; the same codes in every interface. */
 export const DB_ACCESS_LIMITS = [
   'policy_text_not_judged',
   'code_not_read',
   'connection_rules_not_read',
+  'indirect_changes_not_followed',
   'schemas_not_covered',
   'list_incomplete',
 ] as const
@@ -31,7 +36,7 @@ export const DB_ACCESS_LIMITS = [
 export const DbAccessLimitSchema = z.enum(DB_ACCESS_LIMITS).meta({
   id: 'DbAccessLimit',
   description:
-    'policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.',
+    'policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.',
 })
 
 export const RELATION_PRIVILEGES = [
@@ -147,7 +152,9 @@ const reaches = {
   asItself: DbAccessReachSchema.nullable().meta({
     description: 'null: nothing as itself.',
   }),
-  bySwitching: z.array(DbAccessBySwitchSchema),
+  bySwitching: z
+    .object({ total: count, items: z.array(DbAccessBySwitchSchema) })
+    .meta({ description: 'At most 20 roles; total counts all.' }),
 }
 
 /** The furthest first. */
@@ -161,13 +168,14 @@ export const DB_ACCESS_STANDOUTS = [
   'owns_tables_with_policies',
   'writes_all_data',
   'reads_all_data',
+  'reads_query_texts',
 ] as const
 
 export const DbAccessStandoutSchema = z
   .object({
     kind: z.enum(DB_ACCESS_STANDOUTS).meta({
       description:
-        'superuser: no check applies; bypass_rls: no row policy applies; replication: can copy the whole cluster; runs_server_programs, writes_server_files, reads_server_files: pg_execute_server_program, pg_write_server_files, pg_read_server_files, which lead past every check in the database; owns_tables_with_policies: has the rights of the owner of tables whose policies are not forced on the owner; writes_all_data, reads_all_data: pg_write_all_data, pg_read_all_data (row policies still apply).',
+        'superuser: no check applies; bypass_rls: no row policy applies; replication: can copy the whole cluster; runs_server_programs, writes_server_files, reads_server_files: pg_execute_server_program, pg_write_server_files, pg_read_server_files, which lead past every check in the database; owns_tables_with_policies: has the rights of the owner of tables whose policies are not forced on the owner; writes_all_data, reads_all_data: pg_write_all_data, pg_read_all_data (row policies still apply); reads_query_texts: pg_read_all_stats, which shows the statements of every role. Other predefined roles are not judged.',
     }),
     bySwitchingTo: ident('Role.')
       .nullable()
@@ -187,10 +195,14 @@ export const DbAccessRoleSchema = z
     standouts: z.array(DbAccessStandoutSchema).meta({
       description: 'What reaches past the ordinary checks, the furthest first; empty: nothing.',
     }),
-    canSwitchTo: z.array(ident('Role.')),
-    canGrantItself: z.array(ident('Role.')).meta({
+    canSwitchTo: roleNames,
+    canGrantItself: roleNames.meta({
       description:
         'Roles the role cannot take on today and may make itself a member of (ADMIN option), one step only.',
+    }),
+    canSetPasswordOf: roleNames.meta({
+      description:
+        'Roles it cannot take on today and whose password it may set (CREATEROLE with the ADMIN option), so that it can log in as them.',
     }),
     reads: count.meta({
       description: 'Relations it may read at least one column of, switching included.',
@@ -199,7 +211,12 @@ export const DbAccessRoleSchema = z
       description: 'Relations it may insert into, update, delete from or empty.',
     }),
     readsPastPolicies: count.meta({
-      description: 'Tables with row level security it reads without any policy holding it.',
+      description:
+        'Tables with row level security it reads directly without any policy holding it.',
+    }),
+    readsPastPoliciesElsewhere: count.meta({
+      description:
+        'Further tables with row level security of which it reads rows that no policy of the table holds back, through a view, a copy, a parent table or a partition.',
     }),
   })
   .meta({ id: 'DbAccessRole' })
@@ -229,10 +246,29 @@ export const RoleAccessSchema = z
   .object({
     ...head,
     role: DbAccessRoleSchema,
-    relations: z.object({ total: count, items: z.array(z.object({ ...ref, ...reaches })) }).meta({
-      description:
-        'The relations the role reaches, at most 2000 of them; one it does not reach is not listed.',
-    }),
+    relations: z
+      .object({
+        total: count,
+        items: z.array(
+          z.object({
+            ...ref,
+            ...reaches,
+            leadsPast: z
+              .object({
+                total: count,
+                items: z.array(z.object({ schema: ident('Schema.'), name: ident('Table.') })),
+              })
+              .meta({
+                description:
+                  'Other tables with row level security of which this relation shows the role rows that no policy of that table holds back; at most 20.',
+              }),
+          }),
+        ),
+      })
+      .meta({
+        description:
+          'The relations the role reaches, at most 2000 of them; one it does not reach is not listed.',
+      }),
     functions: z
       .object({
         total: count,
@@ -243,13 +279,21 @@ export const RoleAccessSchema = z
             arguments: untrustedText(1024, 'Argument types.'),
             owner: ident('The role whose rights it runs with.'),
             ownerStandouts: z.array(z.enum(DB_ACCESS_STANDOUTS)),
+            trigger: z.boolean().meta({
+              description:
+                'A trigger function: it cannot be called, but whoever holds EXECUTE can attach it to a table of its own.',
+            }),
+            schemaUsage: z.boolean().meta({
+              description:
+                'false: not callable by name; what already refers to it (a view, a default) still runs it.',
+            }),
             bySwitchingTo: ident('Role.').nullable(),
           }),
         ),
       })
       .meta({
         description:
-          "SECURITY DEFINER functions the role may call: each runs with its owner's rights. What it does with them is not known.",
+          "SECURITY DEFINER functions the role holds EXECUTE on: each runs with its owner's rights. What it does with them is not known.",
       }),
     newTables: z
       .array(
@@ -266,9 +310,13 @@ export const RoleAccessSchema = z
   })
   .meta({ id: 'RoleAccess' })
 
-const names = z.object({ total: count, names: z.array(ident('Role.')) }).meta({
+const names = roleNames.meta({
   description:
-    'Roles, switching included; superusers are left out here because every list would name them.',
+    'Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.',
+})
+const relatives = z.object({
+  total: count,
+  items: z.array(z.object({ ...ref, rowSecurity: z.boolean(), readers: names, writers: names })),
 })
 
 export const RelationAccessSchema = z
@@ -277,6 +325,7 @@ export const RelationAccessSchema = z
     relation: z.object({
       ...ref,
       owner: ident('Owner.'),
+      schemaOwner: ident('The owner of the schema, who may drop the relation.'),
       rowSecurity: z.boolean(),
       forced: z.boolean().meta({ description: 'The policies hold the owner too.' }),
     }),
@@ -289,43 +338,46 @@ export const RelationAccessSchema = z
         description: 'The roles that reach the relation, the furthest first, at most 500 of them.',
       }),
     views: z
-      .array(
-        z.object({
-          ...ref,
-          runsAs: z.enum(['owner', 'caller', 'copy']).meta({
-            description:
-              "Whose rights read this relation: owner: the view's owner; caller: the role that queries it (security_invoker); copy: a materialized view, itself or on the way, which holds a copy no policy of this relation covers.",
+      .object({
+        total: count,
+        items: z.array(
+          z.object({
+            ...ref,
+            on: z.object(ref).meta({
+              description: 'What the view reads: this relation, or a parent or partition of it.',
+            }),
+            runsAs: z.enum(['owner', 'caller', 'copy']).meta({
+              description:
+                'Whose rights read it: owner: the owner of the view that names it; caller: the role that queries it (security_invoker); copy: a materialized view, itself or on the way, which holds a copy no policy covers.',
+            }),
+            rightsOf: ident('Role.').nullable().meta({
+              description:
+                'The role whose rights apply; for a copy the owner of the materialized view today; null: the caller.',
+            }),
+            rows: DbAccessRowsSchema.shape.state.nullable().meta({
+              description:
+                'What row level security does to that role. null: decided by the caller, or a copy: which rows it was filled with is not known.',
+            }),
+            through: z.array(z.object(ref)).meta({
+              description: 'Views between this one and what it reads, nearest to this one first.',
+            }),
+            readers: names,
+            writers: names,
           }),
-          rightsOf: ident('Role.')
-            .nullable()
-            .meta({ description: 'The role whose rights apply; null: the caller.' }),
-          rows: DbAccessRowsSchema.shape.state.nullable().meta({
-            description:
-              'What row level security of this relation does to that role; null: caller.',
-          }),
-          through: z.array(z.object(ref)).meta({
-            description: 'Views between this one and the relation, nearest to the relation last.',
-          }),
-          readers: names,
-          writers: names,
-        }),
-      )
+        ),
+      })
       .meta({
         description:
-          'Views whose query names this relation, directly or through other views. Whether a query through one succeeds also depends on what else it names.',
+          'Ways through views whose query names this relation, a parent or a partition of it, directly or through other views; a view with several ways is listed once for each. At most 100. Whether a query through one succeeds also depends on what else it names.',
       }),
-    parents: z
-      .array(z.object({ ...ref, rowSecurity: z.boolean(), readers: names, writers: names }))
-      .meta({
-        description:
-          'Tables this one is a partition or an inheritance child of: a query of the parent reaches these rows with the privileges and policies of the parent only.',
-      }),
-    children: z
-      .array(z.object({ ...ref, rowSecurity: z.boolean(), readers: names, writers: names }))
-      .meta({
-        description:
-          'Partitions and inheritance children: a query that names one of them is checked by its own privileges and policies, not by those of this relation.',
-      }),
+    parents: relatives.meta({
+      description:
+        'Tables this one is a partition or an inheritance child of, at most 100: a query of the parent reaches these rows with the privileges and policies of the parent only.',
+    }),
+    children: relatives.meta({
+      description:
+        'Partitions and inheritance children, at most 100: a query that names one of them is checked by its own privileges and policies, not by those of this relation.',
+    }),
     functions: z
       .object({
         total: count,
@@ -335,14 +387,18 @@ export const RelationAccessSchema = z
             name: ident('Function.'),
             arguments: untrustedText(1024, 'Argument types.'),
             owner: ident('The role whose rights it runs with.'),
-            callers: names,
+            trigger: z.boolean().meta({
+              description:
+                'A trigger function: it cannot be called, but whoever holds EXECUTE can attach it to a table of its own.',
+            }),
+            callers: names.meta({ description: 'Roles that hold EXECUTE, superusers left out.' }),
             everyRole: z.boolean().meta({ description: 'EXECUTE is granted to PUBLIC.' }),
           }),
         ),
       })
       .meta({
         description:
-          'SECURITY DEFINER functions whose owner reaches this relation. Whether they touch it is not known.',
+          'SECURITY DEFINER functions whose owner reaches this relation, a parent, a partition or a view on it. Whether they touch it is not known.',
       }),
   })
   .meta({ id: 'RelationAccess' })

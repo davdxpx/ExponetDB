@@ -25,7 +25,8 @@ over the system catalogs only (`packages/diagnostics/src/access/facts.ts`):
 `pg_proc` (SECURITY DEFINER only) and `pg_default_acl`. No row of a table is
 read, no other role is taken on (OD-15) and no function of the database runs.
 Nothing is stored. The schemas are the managed ones of the project; the names of
-the others are in the answer (`schemasNotCovered`).
+the others, ExponetDB's own included, are in the answer (`schemasNotCovered`);
+`pg_catalog`, `information_schema` and temporary schemas are never covered.
 
 ## 2. The rules
 
@@ -47,33 +48,50 @@ The calculation is a pure function over those facts
 - An owner can revoke its own privileges. It stays the owner and can give them
   back: `owner` is true and `privileges` is what it holds today.
 - A privilege on a table in a schema the role has no USAGE on cannot be used by
-  name: `schemaUsage` is false, and the table does not count as read or changed.
+  name: `schemaUsage` is false. It counts as read or changed when the role, or
+  any role it may take on, has the privilege, and one of them has USAGE.
 - **Row security.** It does not hold a superuser, a role with BYPASSRLS, or
   whoever has the rights of the owner unless the table forces it. For everybody
   else the policies that name the role, a role it uses, or `PUBLIC` apply.
   Without a permissive one the command reaches no row (`noRows`). TRUNCATE,
-  REFERENCES and TRIGGER are never held back by a policy.
+  REFERENCES and TRIGGER are never held back by a policy. An owner whom the
+  policies hold can switch them off (`owner` is true).
 - **Default privileges** say what a role will get by itself on tables created
   from now on. For one creating role the entry for every schema replaces
   PostgreSQL's own default, the entry of one schema is added to it.
 - **ADMIN option.** `canGrantItself` lists the roles a role cannot become today
   and may make itself a member of. One step only: what it could do from there is
-  not followed.
+  not followed. `canSetPasswordOf` lists the roles whose password it may set:
+  that takes CREATEROLE and the ADMIN option over any chain of memberships, and
+  lets it log in as them.
 
 ### Other ways to the rows of a table
 
+One walk over views, copies, parents and partitions
+(`packages/diagnostics/src/access/ways.ts`) answers it from both sides. For a
+role, `leadsPast` names on each relation the *other* tables whose rows it shows
+although no policy of that table holds them back, and
+`readsPastPoliciesElsewhere` counts those tables. For a table, `views`,
+`parents`, `children` and `functions` list the ways.
+
 - **Views.** A view reads with the rights of its owner; a `security_invoker` view
-  with those of whoever runs the query, also when another view stands above it.
-  What counts is the view that names the table (`runsAs`, `rightsOf`). An owner
-  the policies do not hold makes the view a way past them.
-- **Materialized views** hold a copy, read with the rights of the owner of the
-  materialized view when it was refreshed. No policy of the table covers it.
+  with those of the role that runs the query, also when another view stands above
+  it. What counts is the view that names the table (`runsAs`, `rightsOf`). An
+  owner the policies do not hold makes the view a way past them. A view with
+  several ways to the table is listed once for each.
+- **Materialized views** hold a copy, and no policy of the table covers it. Which
+  rows it was filled with is **not known**: the owner or the policies can have
+  changed since. The answer says `copy`, never that policies hold.
 - **Partitions and inheritance.** A query of the parent is checked by the
   privileges and policies of the parent only, a query that names a partition by
-  those of the partition only.
+  those of the partition only. The views and functions listed for a table include
+  those that read a parent or a partition of it.
 - **SECURITY DEFINER functions** run with the rights of their owner. The answer
-  lists the ones whose owner reaches the table and who may call them. Trigger
-  functions are left out, nobody can call them directly.
+  lists the ones whose owner reaches the table, a parent, a partition or a view on
+  it, and who holds EXECUTE. Without USAGE on the schema a function cannot be
+  called by name, but a view or a default that refers to it still runs it. A
+  **trigger function** cannot be called; whoever holds EXECUTE can attach it to a
+  table of its own, so it is listed too.
 
 ## 3. What is not known
 
@@ -85,6 +103,7 @@ reads as "nobody else":
 | `policy_text_not_judged` | whether a policy lets through the right rows; policies are named, never called safe |
 | `code_not_read` | what a function, a trigger or a rewrite rule does with the rights of its owner |
 | `connection_rules_not_read` | whether `pg_hba.conf` lets the role connect |
+| `indirect_changes_not_followed` | a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change |
 | `schemas_not_covered` | anything in the schemas outside the managed ones, ways that lead through them included |
 | `list_incomplete` | the catalog holds more than is read (2000 roles, 20,000 relations and similar caps in `ACCESS_CAPS`) |
 
@@ -92,9 +111,16 @@ Lists that are shown shortened carry their full number (`total`). The lists of w
 uses a view, a partition or a function leave superusers out, because every list
 would name them.
 
+A role reads `NOT_FOUND` only when the whole catalog was read. The calculation runs
+in the server's process: it gives way to other requests every 15 ms and refuses
+with `CATALOG_TOO_LARGE` after 10 s of its own time (`work.ts`). Measured with
+made-up catalogs: 300 roles and 10,000 partitions, or 2,000 roles and 20,000
+tables with a role for each tenant, take under 2 s.
+
 Large objects, foreign servers and their user mappings, sequences, and logical
 replication are not part of the answer; a role with REPLICATION stands out
-because it can copy the whole cluster.
+because it can copy the whole cluster. Of the predefined roles only those named in
+§4 stand out; the others are shown as memberships and not judged.
 
 ## 4. Who may ask
 
@@ -113,7 +139,8 @@ new permission and no MCP tool.
 
 "Stands out" has an order, the furthest first: superuser; server programs, server
 files; replication; BYPASSRLS; the owner of tables whose policies do not hold the
-owner; `pg_write_all_data`; `pg_read_all_data`.
+owner; `pg_write_all_data`; `pg_read_all_data`; `pg_read_all_stats`, which shows the
+statements of every role.
 
 ## 5. How it is proven
 
@@ -124,5 +151,8 @@ default privileges on PostgreSQL 16, 17 and 18 and compares every answer with
 `has_database_privilege`, `has_function_privilege`, `pg_has_role` and
 `row_security_active`. It then takes each role on in the test database and
 counts what it really reads, inserts, updates and deletes, creates a table as
-each creating role, and tries every self-grant. Views, copies and partitions have
-cases of their own whose rows are counted too.
+each creating role, and tries every self-grant and every password change. Random
+views, copies and inheritance on top of those tables are read as each role: every
+table holds one row that no policy lets through, so whoever sees it reads the
+table past its policies, and the answer must have said so. Hand-made cases count
+the rows for each way of §2, trigger functions included.

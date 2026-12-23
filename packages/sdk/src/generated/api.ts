@@ -1259,7 +1259,7 @@ export type DbAccessBySwitch = {
   readonly role: string
 }
 
-export type DbAccessLimit = "policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "schemas_not_covered" | "list_incomplete"
+export type DbAccessLimit = "policy_text_not_judged" | "code_not_read" | "connection_rules_not_read" | "indirect_changes_not_followed" | "schemas_not_covered" | "list_incomplete"
 
 export type DbAccessReach = {
   readonly columnPrivileges: ReadonlyArray<{
@@ -1274,14 +1274,25 @@ export type DbAccessReach = {
 }
 
 export type DbAccessRole = {
-  readonly canGrantItself: readonly string[]
-  readonly canSwitchTo: readonly string[]
+  readonly canGrantItself: {
+    readonly names: readonly string[]
+    readonly total: number
+  }
+  readonly canSetPasswordOf: {
+    readonly names: readonly string[]
+    readonly total: number
+  }
+  readonly canSwitchTo: {
+    readonly names: readonly string[]
+    readonly total: number
+  }
   readonly changes: number
   readonly connect: boolean
   readonly login: boolean
   readonly name: string
   readonly reads: number
   readonly readsPastPolicies: number
+  readonly readsPastPoliciesElsewhere: number
   readonly standouts: readonly DbAccessStandout[]
 }
 
@@ -1298,7 +1309,7 @@ export type DbAccessRows = {
 
 export type DbAccessStandout = {
   readonly bySwitchingTo: string | null
-  readonly kind: "superuser" | "runs_server_programs" | "writes_server_files" | "reads_server_files" | "replication" | "bypass_rls" | "owns_tables_with_policies" | "writes_all_data" | "reads_all_data"
+  readonly kind: "superuser" | "runs_server_programs" | "writes_server_files" | "reads_server_files" | "replication" | "bypass_rls" | "owns_tables_with_policies" | "writes_all_data" | "reads_all_data" | "reads_query_texts"
   readonly tables: number | null
   readonly through: readonly string[]
 }
@@ -3445,20 +3456,23 @@ export type RawStatement = {
 }
 
 export type RelationAccess = {
-  readonly children: ReadonlyArray<{
-    readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
-    readonly name: string
-    readonly readers: {
-      readonly names: readonly string[]
-      readonly total: number
-    }
-    readonly rowSecurity: boolean
-    readonly schema: string
-    readonly writers: {
-      readonly names: readonly string[]
-      readonly total: number
-    }
-  }>
+  readonly children: {
+    readonly items: ReadonlyArray<{
+      readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
+      readonly name: string
+      readonly readers: {
+        readonly names: readonly string[]
+        readonly total: number
+      }
+      readonly rowSecurity: boolean
+      readonly schema: string
+      readonly writers: {
+        readonly names: readonly string[]
+        readonly total: number
+      }
+    }>
+    readonly total: number
+  }
   readonly database: string
   readonly functions: {
     readonly items: ReadonlyArray<{
@@ -3471,25 +3485,29 @@ export type RelationAccess = {
       readonly name: string
       readonly owner: string
       readonly schema: string
+      readonly trigger: boolean
     }>
     readonly total: number
   }
   readonly limits: readonly DbAccessLimit[]
   readonly observedAt: string
-  readonly parents: ReadonlyArray<{
-    readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
-    readonly name: string
-    readonly readers: {
-      readonly names: readonly string[]
-      readonly total: number
-    }
-    readonly rowSecurity: boolean
-    readonly schema: string
-    readonly writers: {
-      readonly names: readonly string[]
-      readonly total: number
-    }
-  }>
+  readonly parents: {
+    readonly items: ReadonlyArray<{
+      readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
+      readonly name: string
+      readonly readers: {
+        readonly names: readonly string[]
+        readonly total: number
+      }
+      readonly rowSecurity: boolean
+      readonly schema: string
+      readonly writers: {
+        readonly names: readonly string[]
+        readonly total: number
+      }
+    }>
+    readonly total: number
+  }
   readonly relation: {
     readonly forced: boolean
     readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
@@ -3497,11 +3515,15 @@ export type RelationAccess = {
     readonly owner: string
     readonly rowSecurity: boolean
     readonly schema: string
+    readonly schemaOwner: string
   }
   readonly roles: {
     readonly items: ReadonlyArray<{
       readonly asItself: DbAccessReach | null
-      readonly bySwitching: readonly DbAccessBySwitch[]
+      readonly bySwitching: {
+        readonly items: readonly DbAccessBySwitch[]
+        readonly total: number
+      }
       readonly login: boolean
       readonly role: string
     }>
@@ -3510,27 +3532,35 @@ export type RelationAccess = {
   readonly schemasNotCovered: readonly string[]
   readonly source: string
   readonly targetId: string
-  readonly views: ReadonlyArray<{
-    readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
-    readonly name: string
-    readonly readers: {
-      readonly names: readonly string[]
-      readonly total: number
-    }
-    readonly rightsOf: string | null
-    readonly rows: "not_applicable" | "off" | "bypassed" | "policies" | null
-    readonly runsAs: "owner" | "caller" | "copy"
-    readonly schema: string
-    readonly through: ReadonlyArray<{
+  readonly views: {
+    readonly items: ReadonlyArray<{
       readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
       readonly name: string
+      readonly on: {
+        readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
+        readonly name: string
+        readonly schema: string
+      }
+      readonly readers: {
+        readonly names: readonly string[]
+        readonly total: number
+      }
+      readonly rightsOf: string | null
+      readonly rows: "not_applicable" | "off" | "bypassed" | "policies" | null
+      readonly runsAs: "owner" | "caller" | "copy"
       readonly schema: string
+      readonly through: ReadonlyArray<{
+        readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
+        readonly name: string
+        readonly schema: string
+      }>
+      readonly writers: {
+        readonly names: readonly string[]
+        readonly total: number
+      }
     }>
-    readonly writers: {
-      readonly names: readonly string[]
-      readonly total: number
-    }
-  }>
+    readonly total: number
+  }
 }
 
 export type RelationPrivilege = "SELECT" | "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE" | "REFERENCES" | "TRIGGER" | "MAINTAIN"
@@ -3779,8 +3809,10 @@ export type RoleAccess = {
       readonly bySwitchingTo: string | null
       readonly name: string
       readonly owner: string
-      readonly ownerStandouts: ReadonlyArray<"superuser" | "runs_server_programs" | "writes_server_files" | "reads_server_files" | "replication" | "bypass_rls" | "owns_tables_with_policies" | "writes_all_data" | "reads_all_data">
+      readonly ownerStandouts: ReadonlyArray<"superuser" | "runs_server_programs" | "writes_server_files" | "reads_server_files" | "replication" | "bypass_rls" | "owns_tables_with_policies" | "writes_all_data" | "reads_all_data" | "reads_query_texts">
       readonly schema: string
+      readonly schemaUsage: boolean
+      readonly trigger: boolean
     }>
     readonly total: number
   }
@@ -3794,8 +3826,18 @@ export type RoleAccess = {
   readonly relations: {
     readonly items: ReadonlyArray<{
       readonly asItself: DbAccessReach | null
-      readonly bySwitching: readonly DbAccessBySwitch[]
+      readonly bySwitching: {
+        readonly items: readonly DbAccessBySwitch[]
+        readonly total: number
+      }
       readonly kind: "table" | "partitioned_table" | "foreign_table" | "view" | "materialized_view"
+      readonly leadsPast: {
+        readonly items: ReadonlyArray<{
+          readonly name: string
+          readonly schema: string
+        }>
+        readonly total: number
+      }
       readonly name: string
       readonly schema: string
     }>

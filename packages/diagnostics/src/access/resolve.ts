@@ -48,6 +48,7 @@ const STANDOUT_ROLES: readonly (readonly [string, StandoutKind])[] = [
   ['pg_read_server_files', 'reads_server_files'],
   ['pg_write_all_data', 'writes_all_data'],
   ['pg_read_all_data', 'reads_all_data'],
+  ['pg_read_all_stats', 'reads_query_texts'],
 ]
 
 const NO_ROWS_RULE: DbAccessRows = {
@@ -69,10 +70,14 @@ export class AccessResolver {
   readonly privileges: readonly RelationPrivilege[]
   readonly #inherit: Edges
   readonly #set: Edges
+  /** Every membership, whatever its options: what the ADMIN option is looked for along. */
+  readonly #member: Edges
   readonly #named: ReadonlyMap<string, string>
   readonly #uses = new Map<string, ReadonlyMap<string, readonly string[]>>()
   readonly #switches = new Map<string, readonly RoleFact[]>()
+  readonly #selects = new Map<RelationFact, Map<string, boolean>>()
   readonly #ownedWithPolicies = new Map<string, number>()
+  readonly #standouts = new Map<string, readonly Omit<DbAccessStandout, 'bySwitchingTo'>[]>()
 
   constructor(facts: AccessFacts) {
     this.facts = facts
@@ -80,14 +85,14 @@ export class AccessResolver {
     this.#named = new Map(
       [...facts.roles.values()].filter((r) => r.predefined).map((r) => [r.name, r.oid]),
     )
-    const edges = (wanted: 'inherit' | 'set'): Edges => {
+    const edges = (wanted: 'inherit' | 'set' | null): Edges => {
       const map = new Map<string, string[]>()
       const add = (member: string, role: string) => {
         const list = map.get(member)
         if (list === undefined) map.set(member, [role])
         else list.push(role)
       }
-      for (const m of facts.memberships) if (m[wanted]) add(m.member, m.role)
+      for (const m of facts.memberships) if (wanted === null || m[wanted]) add(m.member, m.role)
       // The database's owner is a member of pg_database_owner without a catalog row.
       const implicit = this.#named.get('pg_database_owner')
       if (implicit !== undefined) add(facts.database.owner, implicit)
@@ -95,6 +100,7 @@ export class AccessResolver {
     }
     this.#inherit = edges('inherit')
     this.#set = edges('set')
+    this.#member = edges(null)
     for (const r of facts.relations.values()) {
       if (hasPolicies(r) && !r.forced) {
         this.#ownedWithPolicies.set(r.owner, (this.#ownedWithPolicies.get(r.owner) ?? 0) + 1)
@@ -279,12 +285,12 @@ export class AccessResolver {
     return this.#rows(role, rel, this.privileges)
   }
 
-  /** What `role` reaches as itself, and what more it reaches by switching. */
-  reaches(role: RoleFact, rel: RelationFact): Reaches {
+  /** What `role` reaches as itself, and what more by taking on one of `others`. */
+  reaches(role: RoleFact, rel: RelationFact, others = this.switches(role)): Reaches {
     const asItself = this.reach(role, rel)
     return {
       asItself,
-      bySwitching: this.switches(role).flatMap((other) => {
+      bySwitching: others.flatMap((other) => {
         const reach = this.reach(other, rel)
         return reach === null || (asItself !== null && covers(asItself, reach))
           ? []
@@ -293,20 +299,46 @@ export class AccessResolver {
     }
   }
 
-  /** Whether `role` holds one of `wanted` on `rel` and can use it, as itself or by switching. */
-  able(role: RoleFact, rel: RelationFact, wanted: readonly RelationPrivilege[]): boolean {
-    return [role, ...this.switches(role)].some((as) => {
-      const reach = this.reach(as, rel)
-      return reach !== null && usable(reach, wanted)
-    })
+  /** Whether `role`, as itself, holds something on every relation, named in its list or not. */
+  holdsEverywhere(role: RoleFact): boolean {
+    return (
+      role.superuser ||
+      Object.keys(PREDEFINED).some((name) => this.#predefinedPath(role, name) !== undefined)
+    )
   }
 
-  mayCall(role: RoleFact, fn: FunctionFact): boolean {
-    return this.holds(role, fn.acl, 'EXECUTE') && this.schemaUsage(role, fn.schemaOid)
+  /** Whether `role`, as itself, holds SELECT on `rel` or on a column of it. */
+  selects(role: RoleFact, rel: RelationFact): boolean {
+    let known = this.#selects.get(rel)
+    if (known === undefined) {
+      known = new Map()
+      this.#selects.set(rel, known)
+    }
+    let selects = known.get(role.oid)
+    if (selects === undefined) {
+      const reach = this.reach(role, rel)
+      selects = reach !== null && holdsOne(reach, READS)
+      known.set(role.oid, selects)
+    }
+    return selects
+  }
+
+  /** EXECUTE is all it takes: without USAGE on the schema a view or a default can still run it. */
+  mayExecute(role: RoleFact, fn: FunctionFact): boolean {
+    return this.holds(role, fn.acl, 'EXECUTE')
   }
 
   /** What reaches past the ordinary checks for `role` as itself, the furthest first. */
-  standoutsAsItself(role: RoleFact): Omit<DbAccessStandout, 'bySwitchingTo'>[] {
+  standoutsAsItself(role: RoleFact): readonly Omit<DbAccessStandout, 'bySwitchingTo'>[] {
+    let list = this.#standouts.get(role.oid)
+    if (list === undefined) {
+      list = this.#standoutsOf(role)
+      this.#standouts.set(role.oid, list)
+    }
+    return list
+  }
+
+  #standoutsOf(role: RoleFact): Omit<DbAccessStandout, 'bySwitchingTo'>[] {
     const list: Omit<DbAccessStandout, 'bySwitchingTo'>[] = []
     const own = (kind: StandoutKind) => list.push({ kind, through: [], tables: null })
     if (role.superuser) {
@@ -319,7 +351,7 @@ export class AccessResolver {
       const path = this.#predefinedPath(role, name)
       return path === undefined ? [] : [{ kind, through: this.#names(path), tables: null }]
     })
-    list.push(...viaRoles.filter((s) => !s.kind.endsWith('_all_data')))
+    list.push(...viaRoles.filter((s) => s.kind.includes('_server_')))
     let tables = 0
     let through: readonly string[] = []
     for (const [oid, path] of this.uses(role.oid)) {
@@ -330,7 +362,7 @@ export class AccessResolver {
     if (tables > 0) {
       list.push({ kind: 'owns_tables_with_policies', through: this.#names(through), tables })
     }
-    list.push(...viaRoles.filter((s) => s.kind.endsWith('_all_data')))
+    list.push(...viaRoles.filter((s) => !s.kind.includes('_server_')))
     return list
   }
 
@@ -372,6 +404,29 @@ export class AccessResolver {
     }
     return [...found.values()]
   }
+
+  /**
+   * Roles whose password `role`, as itself or after switching, may set: it
+   * takes CREATEROLE and the ADMIN option over any chain of memberships,
+   * whatever their INHERIT and SET options, and never works on a superuser.
+   */
+  canSetPasswordOf(role: RoleFact): RoleFact[] {
+    const acting = [role, ...this.switches(role)]
+    if (acting.some((r) => r.superuser)) return []
+    const have = new Set(acting.map((r) => r.oid))
+    const reached = new Set(
+      acting
+        .filter((r) => r.createRole)
+        .flatMap((r) => [...this.#closure(this.#member, r.oid).keys()]),
+    )
+    const found = new Map<string, RoleFact>()
+    for (const m of this.facts.memberships) {
+      const other = this.facts.roles.get(m.role)
+      if (!m.admin || !reached.has(m.member) || other === undefined || have.has(m.role)) continue
+      if (!other.superuser && !other.predefined) found.set(m.role, other)
+    }
+    return [...found.values()]
+  }
 }
 
 export const rank = (kind: StandoutKind): number => DB_ACCESS_STANDOUTS.indexOf(kind)
@@ -382,11 +437,10 @@ const keysOf = (acl: Acl): string[] => [...acl.keys()]
 export const hasPolicies = (r: RelationFact): boolean =>
   r.rowSecurity && (r.kind === 'table' || r.kind === 'partitioned_table')
 
-/** The privilege can be used: held on the relation or a column, in a schema the role may use. */
-export const usable = (reach: DbAccessReach, wanted: readonly RelationPrivilege[]): boolean =>
-  reach.schemaUsage &&
-  (reach.privileges.some((p) => wanted.includes(p)) ||
-    reach.columnPrivileges.some((c) => wanted.includes(c.privilege)))
+/** Whether one of `wanted` is held on the relation or on a column of it. */
+export const holdsOne = (reach: DbAccessReach, wanted: readonly RelationPrivilege[]): boolean =>
+  reach.privileges.some((p) => wanted.includes(p)) ||
+  reach.columnPrivileges.some((c) => wanted.includes(c.privilege))
 
 /** Whether `more` adds nothing to `base`. In doubt it does: the reader sees both. */
 export function covers(base: DbAccessReach, more: DbAccessReach): boolean {

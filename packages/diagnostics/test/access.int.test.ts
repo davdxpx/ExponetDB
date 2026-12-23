@@ -1,12 +1,20 @@
 import { randomBytes } from 'node:crypto'
-import type { DbAccessReach, RelationPrivilege } from '@exponetdb/contracts'
+import {
+  DatabaseAccessSchema,
+  type DbAccessReach,
+  RelationAccessSchema,
+  type RelationPrivilege,
+  type RoleAccess,
+  RoleAccessSchema,
+} from '@exponetdb/contracts'
 import { newId } from '@exponetdb/kernel'
 import { dropDatabase, matrix, runAsSuperuser, withSuperuser } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { open, prepareDatabase } from '../../postgres/test/targets.ts'
 import { type AccessFacts, readAccessFacts } from '../src/access/facts.ts'
-import { AccessResolver } from '../src/access/resolve.ts'
+import { AccessResolver, hasPolicies } from '../src/access/resolve.ts'
 import { databaseAccessView, relationAccessView, roleAccessView } from '../src/access/views.ts'
+import { Ways } from '../src/access/ways.ts'
 
 /**
  * Who may do what, held against PostgreSQL itself on every supported major
@@ -21,6 +29,7 @@ import { databaseAccessView, relationAccessView, roleAccessView } from '../src/a
  */
 type Client = Parameters<Parameters<typeof withSuperuser>[2]>[0]
 
+const OBSERVED = '2026-01-01T00:00:00.000Z'
 const TARGET = { targetId: newId('tgt', Date.now()) }
 
 /** A small seeded generator (mulberry32): a failure names its seed and repeats. */
@@ -67,6 +76,8 @@ async function acting<T>(c: Client, role: string, fn: () => Promise<T>): Promise
     const { code, message } = error as Error & { code?: string }
     // insufficient_privilege, invalid_grant_operation (a circle)
     if (code === '42501' || code === '0LP01') return null
+    // object_not_in_prerequisite_state: a copy that was never filled.
+    if (code === '55000') return null
     // The ADMIN option is reached only through a membership without INHERIT.
     if (message === 'no possible grantors') return null
     throw error
@@ -146,7 +157,7 @@ function world(seed: number, major: number, prefix: string, database: string): W
     const at = `${t.schema}.${t.name}`
     const owner = r.pick(roles)
     out.push(`CREATE TABLE ${at} (id integer, tag text, note text)`)
-    out.push(`INSERT INTO ${at} VALUES (0, 'none', '')`)
+    out.push(`INSERT INTO ${at} VALUES (0, '${t.name}/none', '')`)
     out.push(`ALTER TABLE ${at} OWNER TO ${owner}`)
     if (r.chance(0.25)) out.push(`REVOKE ALL ON ${at} FROM ${owner}`)
     for (let g = 0; g < 4; g++) {
@@ -165,12 +176,34 @@ function world(seed: number, major: number, prefix: string, database: string): W
       if (r.chance(0.2)) continue
       const command = r.pick(['ALL', 'SELECT', 'INSERT', 'UPDATE', 'DELETE'])
       const permissive = r.chance(0.75)
-      const test = permissive ? `tag = 'p${p}'` : `tag <> 'p${p}'`
-      out.push(`INSERT INTO ${at} VALUES (${p + 1}, 'p${p}', '')`)
+      const test = permissive ? `tag = '${t.name}/p${p}'` : `tag <> '${t.name}/p${p}'`
+      out.push(`INSERT INTO ${at} VALUES (${p + 1}, '${t.name}/p${p}', '')`)
       out.push(
         `CREATE POLICY ${permissive ? 'allow' : 'deny'}_p${p} ON ${at} AS ${permissive ? 'PERMISSIVE' : 'RESTRICTIVE'} FOR ${command} TO ${[grantee(), r.pick(roles)].join(', ')} ${command === 'INSERT' ? 'WITH CHECK' : 'USING'} (${test})`,
       )
     }
+  }
+  if (r.chance(0.7)) out.push('ALTER TABLE s1.t7 INHERIT s0.t6')
+  if (r.chance(0.7)) out.push('ALTER TABLE s2.t8 INHERIT s1.t7')
+  const sources = TABLES.map((t) => `${t.schema}.${t.name}`)
+  for (let i = 0; i < 9; i++) {
+    const at = `${r.pick(SCHEMAS)}.v${i}`
+    const query = `SELECT tag FROM ${r.pick(sources)}${r.chance(0.3) ? ` UNION ALL SELECT tag FROM ${r.pick(sources)}` : ''}`
+    const copy = r.chance(0.2)
+    out.push(
+      copy
+        ? `CREATE MATERIALIZED VIEW ${at} AS ${query} WITH NO DATA`
+        : `CREATE VIEW ${at} WITH (security_invoker = ${r.chance(0.4)}) AS ${query}`,
+      `ALTER ${copy ? 'MATERIALIZED ' : ''}VIEW ${at} OWNER TO ${r.pick(roles)}`,
+      `GRANT SELECT ON ${at} TO ${grantee()}, ${r.pick(roles)}`,
+    )
+    // It fails where the owner may not read what the query names; the copy then stays empty.
+    if (copy) {
+      out.push(
+        `DO $$ BEGIN REFRESH MATERIALIZED VIEW ${at}; EXCEPTION WHEN insufficient_privilege OR object_not_in_prerequisite_state THEN NULL; END $$`,
+      )
+    }
+    sources.push(at)
   }
   for (let i = 0; i < 4; i++) {
     const at = `${r.pick(SCHEMAS)}.f${i}`
@@ -192,11 +225,16 @@ function world(seed: number, major: number, prefix: string, database: string): W
 }
 
 /** The tags a command reaches by the policies the answer names. */
-function tagsBy(reach: DbAccessReach, command: string, tags: readonly string[]): string[] {
+function tagsBy(
+  reach: DbAccessReach,
+  command: string,
+  table: string,
+  tags: readonly string[],
+): string[] {
   if (reach.rows.state !== 'policies') return [...tags]
   const policies = reach.rows.commands.find((c) => c.command === command)?.policies ?? []
   const named = (kind: string) =>
-    policies.filter((p) => p.startsWith(kind)).map((p) => p.slice(kind.length))
+    policies.filter((p) => p.startsWith(kind)).map((p) => `${table}/${p.slice(kind.length)}`)
   return tags.filter((t) => named('allow_').includes(t) && !named('deny_').includes(t))
 }
 
@@ -348,7 +386,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
             ...mine.filter((m) => access.connects(m)).map((m) => `${m.name} connects`),
             ...mine.flatMap((m) =>
               facts.functions
-                .filter((f) => access.mayCall(m, f))
+                .filter((f) => access.mayExecute(m, f) && access.schemaUsage(m, f.schemaOid))
                 .map((f) => `${m.name} calls ${f.name}`),
             ),
           ]),
@@ -382,7 +420,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           }
           const can = (p: RelationPrivilege) => reach?.schemaUsage === true && holdingSome(reach, p)
           const expected = (p: RelationPrivilege) =>
-            reach !== null && can(p) ? tagsBy(reach, p, tags).length : null
+            reach !== null && can(p) ? tagsBy(reach, p, rel.name, tags).length : null
 
           const seen = await acting(c, role.name, async () =>
             Number((await c.query(`SELECT count(*) AS n FROM ${at}`)).rows[0]?.n),
@@ -420,9 +458,70 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
               if (done !== null) inserted.push(tag)
             }
             expect(lines(inserted), `${label}: inserts`).toEqual(
-              lines(tagsBy(reach, 'INSERT', tags)),
+              lines(tagsBy(reach, 'INSERT', rel.name, tags)),
             )
           }
+        }
+
+        // Views, copies, parents and children: the row `none` satisfies no policy, so whoever sees
+        // it reads the table past its policies.
+        const ways = new Ways(access)
+        const kin = (oid: string): string[] => [
+          oid,
+          ...[...facts.parents].filter(([, up]) => up.includes(oid)).flatMap(([down]) => kin(down)),
+        ]
+        let compared = 0
+        for (const role of mine) {
+          for (const from of facts.relations.values()) {
+            if (!access.selects(role, from) || !access.schemaUsage(role, from.schemaOid)) continue
+            const at = `${from.schema}.${from.name}`
+            const seen = await acting(c, role.name, async () =>
+              (await c.query<{ tag: string }>(`SELECT DISTINCT tag FROM ${at}`)).rows.map(
+                (x: { tag: string }) => x.tag,
+              ),
+            )
+            if (seen === null) continue
+            compared++
+            const leads = ways.leads(role, from)
+            const label = `${role.name} through ${at}`
+            for (const table of relations.filter(hasPolicies)) {
+              if (seen.includes(`${table.name}/none`)) {
+                expect(leads.has(table.oid), `${label}: sees all of ${table.name}`).toBe(true)
+              }
+              const copied = [...facts.relations.values()].some(
+                (r) => r.kind === 'materialized_view',
+              )
+              if (leads.has(table.oid) && !copied) {
+                const names = kin(table.oid).map((oid) => `${facts.relations.get(oid)?.name}/none`)
+                expect(
+                  names.some((n) => seen.includes(n)),
+                  `${label}: said to see rows of ${table.name}`,
+                ).toBe(true)
+              }
+              if (!leads.has(table.oid)) continue
+              expect(ways.sensitive.has(from.oid), label).toBe(true)
+            }
+          }
+        }
+        expect(compared).toBeGreaterThan(0)
+
+        // Whose password it says it can set, it can; and no other.
+        for (const role of mine) {
+          const as = [role, ...access.switches(role)]
+          if (as.some((r) => r.superuser)) continue
+          const already = new Set(as.map((r) => r.oid))
+          const set: string[] = []
+          for (const other of mine.filter((r) => !already.has(r.oid))) {
+            for (const by of as) {
+              const done = await acting(c, by.name, () =>
+                c.query(`ALTER ROLE ${other.name} PASSWORD NULL`),
+              )
+              if (done !== null) set.push(other.name)
+            }
+          }
+          expect(lines(access.canSetPasswordOf(role).map((r) => r.name)), role.name).toEqual(
+            lines(set),
+          )
         }
 
         // A role it says it can grant itself, it can; and no other.
@@ -452,6 +551,12 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         }
 
         // Default privileges: what a table created now would really carry.
+        const newTables = new Map<string, RoleAccess['newTables']>()
+        for (const name of roles) {
+          const view = await roleAccessView(TARGET, { facts, observedAt: OBSERVED }, name)
+          expect(RoleAccessSchema.safeParse(view).error, name).toBeUndefined()
+          newTables.set(name, view.newTables)
+        }
         for (const creator of mine) {
           for (const schema of SCHEMAS) {
             const real = await acting(c, creator.name, async () => {
@@ -481,9 +586,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
                 )
               })
             const told = roles.flatMap((m) => {
-              const all = roleAccessView(TARGET, { facts, observedAt: '' }, m).newTables.filter(
-                (n) => n.createdBy === creator.name,
-              )
+              const all = (newTables.get(m) ?? []).filter((n) => n.createdBy === creator.name)
               const entry =
                 all.find((n) => n.schema === schema) ?? all.find((n) => n.schema === null)
               return (entry?.privileges ?? []).filter((p) => !covered(m, p)).map((p) => `${m} ${p}`)
@@ -498,8 +601,9 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
       let database = ''
       let p = ''
       let facts: AccessFacts
-      const relation = (name: string) => relationAccessView(TARGET, { facts, observedAt: '' }, name)
-      const role = (name: string) => roleAccessView(TARGET, { facts, observedAt: '' }, name)
+      const relation = (name: string) =>
+        relationAccessView(TARGET, { facts, observedAt: OBSERVED }, name)
+      const role = (name: string) => roleAccessView(TARGET, { facts, observedAt: OBSERVED }, name)
       /** The rows a role really gets, `null` when refused. */
       const count = (as: string, from: string) =>
         withSuperuser(server, database, (c) =>
@@ -509,10 +613,12 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         )
 
       beforeAll(async () => {
-        const built = await build((_db, prefix) => {
+        const built = await build((db, prefix) => {
           p = prefix
-          const roles = ['owner', 'viewer', 'app', 'admin', 'bypass'].map((n) => `${prefix}_${n}`)
-          const [owner, viewer, app, admin, bypass] = roles
+          const roles = ['owner', 'viewer', 'app', 'admin', 'bypass', 'teller', 'nobody'].map(
+            (n) => `${prefix}_${n}`,
+          )
+          const [owner, viewer, app, admin, bypass, teller, nobody] = roles
           return {
             roles,
             statements: [
@@ -539,6 +645,11 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
               `ALTER MATERIALIZED VIEW public.copied OWNER TO ${owner}`,
               `REFRESH MATERIALIZED VIEW public.copied`,
               `GRANT SELECT ON public.copied TO ${app}`,
+              `CREATE VIEW public.both AS SELECT * FROM public.by_caller UNION ALL SELECT * FROM public.copied`,
+              `ALTER VIEW public.both OWNER TO ${owner}`,
+              `GRANT SELECT ON public.both TO ${app}`,
+              `GRANT SELECT ON public.by_owner TO ${teller}`,
+              `GRANT SELECT ON public.by_caller TO ${admin}, ${bypass}`,
               `CREATE TABLE public.logs (day integer, office integer) PARTITION BY LIST (day)`,
               `CREATE TABLE public.logs_1 PARTITION OF public.logs FOR VALUES IN (1)`,
               `INSERT INTO public.logs VALUES (1, 1), (1, 2)`,
@@ -546,7 +657,20 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
               `GRANT SELECT ON public.logs, public.logs_1 TO ${app}`,
               `CREATE FUNCTION public.peek() RETURNS bigint LANGUAGE sql SECURITY DEFINER SET search_path = '' AS 'SELECT count(*) FROM public.notes'`,
               `ALTER FUNCTION public.peek() OWNER TO ${owner}`,
-              `CREATE FUNCTION public.on_write() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS 'BEGIN RETURN NEW; END'`,
+              `CREATE FUNCTION public.peek_view() RETURNS bigint LANGUAGE sql SECURITY DEFINER SET search_path = '' AS 'SELECT count(*) FROM public.by_owner'`,
+              `ALTER FUNCTION public.peek_view() OWNER TO ${teller}`,
+              `CREATE TABLE public.events (day integer) PARTITION BY LIST (day)`,
+              `CREATE TABLE public.events_1 PARTITION OF public.events FOR VALUES IN (1)`,
+              `INSERT INTO public.events VALUES (1), (1)`,
+              `ALTER TABLE public.events_1 ENABLE ROW LEVEL SECURITY`,
+              `CREATE VIEW public.all_events AS SELECT * FROM public.events`,
+              `GRANT SELECT ON public.events_1, public.all_events TO ${app}`,
+              `GRANT SELECT (ctid) ON public.events TO ${nobody}`,
+              `CREATE FUNCTION public.on_ddl() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER AS 'BEGIN END'`,
+              `CREATE SCHEMA IF NOT EXISTS exponetdb`,
+              `CREATE FUNCTION public.on_write() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS 'BEGIN NEW.n := (SELECT count(*) FROM public.notes); RETURN NEW; END'`,
+              `ALTER FUNCTION public.on_write() OWNER TO ${owner}`,
+              `GRANT TEMPORARY ON DATABASE "${db}" TO ${nobody}`,
               `CREATE SCHEMA closed`,
               `CREATE TABLE closed.secret (id integer)`,
               `GRANT SELECT ON closed.secret TO ${app}`,
@@ -559,29 +683,51 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         facts = await factsOf(server, database)
       })
 
-      const view = (name: string) => {
-        const found = relation('public.notes').views.filter((v) => v.name === name)
+      const viewsNamed = async (name: string, on = 'public.notes') =>
+        (await relation(on)).views.items.filter((v) => v.name === name)
+      const view = async (name: string) => {
+        const found = await viewsNamed(name)
         expect(found, name).toHaveLength(1)
         return found[0]
       }
 
       it("reads a view with its owner's rights, past the policies when it owns the table", async () => {
-        expect(view('by_owner')).toMatchObject({
+        expect(await view('by_owner')).toMatchObject({
           runsAs: 'owner',
           rightsOf: `${p}_owner`,
           rows: 'bypassed',
+          on: { name: 'notes' },
           readers: { names: expect.arrayContaining([`${p}_app`]) },
         })
         expect(await count(`${p}_app`, 'public.by_owner')).toBe(5)
         // Its owner may read the table but no policy names it.
-        expect(view('by_viewer')).toMatchObject({ rightsOf: `${p}_viewer`, rows: 'policies' })
+        expect(await view('by_viewer')).toMatchObject({ rightsOf: `${p}_viewer`, rows: 'policies' })
         expect(await count(`${p}_app`, 'public.by_viewer')).toBe(0)
       })
 
+      it('says of the role that it reads past the policies through a view', async () => {
+        const app = await role(`${p}_app`)
+        const leads = (name: string) =>
+          app.relations.items.find((r) => r.name === name)?.leadsPast.items.map((t) => t.name)
+        expect(leads('by_owner')).toEqual(['notes'])
+        expect(leads('caller_over_owner')).toEqual(['notes'])
+        expect(leads('copied')).toEqual(['notes'])
+        expect(leads('by_viewer')).toEqual([])
+        expect(leads('by_caller')).toEqual([])
+        expect(leads('nested')).toEqual([])
+        // The partition without row security shows rows of its parent.
+        expect(leads('logs_1')).toEqual(['logs'])
+        expect(app.role).toMatchObject({ readsPastPolicies: 0, readsPastPoliciesElsewhere: 3 })
+      })
+
       it('reads a security_invoker view as the caller, also below another view', async () => {
-        expect(view('by_caller')).toMatchObject({ runsAs: 'caller', rightsOf: null, rows: null })
+        expect(await view('by_caller')).toMatchObject({
+          runsAs: 'caller',
+          rightsOf: null,
+          rows: null,
+        })
         expect(await count(`${p}_app`, 'public.by_caller')).toBe(1)
-        expect(view('nested')).toMatchObject({
+        expect(await view('nested')).toMatchObject({
           runsAs: 'caller',
           rightsOf: null,
           through: [{ name: 'by_caller' }],
@@ -590,7 +736,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
       })
 
       it('keeps the owner below a security_invoker view', async () => {
-        expect(view('caller_over_owner')).toMatchObject({
+        expect(await view('caller_over_owner')).toMatchObject({
           runsAs: 'owner',
           rightsOf: `${p}_owner`,
           rows: 'bypassed',
@@ -598,66 +744,139 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         expect(await count(`${p}_app`, 'public.caller_over_owner')).toBe(5)
       })
 
-      it('names a materialized view a copy made with the rights of its owner', async () => {
-        expect(view('copied')).toMatchObject({
+      it('names a copy and never says which rows it holds', async () => {
+        expect(await view('copied')).toMatchObject({
           runsAs: 'copy',
           rightsOf: `${p}_owner`,
-          rows: 'bypassed',
+          rows: null,
           through: [{ name: 'by_caller' }],
         })
         expect(await count(`${p}_app`, 'public.copied')).toBe(5)
       })
 
-      it('checks a partition by its own list and policies', async () => {
-        const children = relation('public.logs').children
-        expect(children).toMatchObject([{ name: 'logs_1', rowSecurity: false }])
-        expect(children[0]?.readers.names).toContain(`${p}_app`)
-        expect(await count(`${p}_app`, 'public.logs')).toBe(0)
-        expect(await count(`${p}_app`, 'public.logs_1')).toBe(2)
-        expect(relation('public.logs_1').parents).toMatchObject([
-          { name: 'logs', rowSecurity: true },
-        ])
+      it('lists every way of a view that reads the table and a copy of it', async () => {
+        const ways = await viewsNamed('both')
+        expect(ways.map((w) => w.runsAs).sort()).toEqual(['caller', 'copy'])
+        expect(await count(`${p}_app`, 'public.both')).toBe(6)
       })
 
-      it('lists the functions that run with the rights of the owner, never a trigger', () => {
-        const { functions } = relation('public.notes')
-        const names = functions.items.map((f) => f.name)
-        expect(names).toContain('peek')
-        expect(names).not.toContain('on_write')
-        expect(functions.items.find((f) => f.name === 'peek')).toMatchObject({
+      it('checks a partition by its own list and policies', async () => {
+        const { children } = await relation('public.logs')
+        expect(children).toMatchObject({
+          total: 1,
+          items: [{ name: 'logs_1', rowSecurity: false }],
+        })
+        expect(children.items[0]?.readers.names).toContain(`${p}_app`)
+        expect(await count(`${p}_app`, 'public.logs')).toBe(0)
+        expect(await count(`${p}_app`, 'public.logs_1')).toBe(2)
+      })
+
+      it('shows for a partition what leads through its parent', async () => {
+        const part = await relation('public.events_1')
+        expect(part.parents.items).toMatchObject([{ name: 'events', rowSecurity: false }])
+        expect(part.views.items).toMatchObject([
+          { name: 'all_events', on: { name: 'events' }, runsAs: 'owner', rows: 'off' },
+        ])
+        expect(await count(`${p}_app`, 'public.events_1')).toBe(0)
+        expect(await count(`${p}_app`, 'public.all_events')).toBe(2)
+        const app = await role(`${p}_app`)
+        expect(
+          app.relations.items.find((r) => r.name === 'all_events')?.leadsPast.items,
+        ).toMatchObject([{ name: 'events_1' }])
+      })
+
+      it('lists the functions that run with rights that reach the table, by whatever way', async () => {
+        const { functions } = await relation('public.notes')
+        const found = (name: string) => functions.items.find((f) => f.name === name)
+        expect(found('peek')).toMatchObject({
           owner: `${p}_owner`,
           everyRole: true,
+          trigger: false,
+        })
+        // Its owner reaches the view alone.
+        expect(found('peek_view')).toMatchObject({ owner: `${p}_teller` })
+        expect(found('on_write')).toMatchObject({ trigger: true })
+        // Nobody but a superuser can use an event trigger.
+        expect(found('on_ddl')).toBeUndefined()
+      })
+
+      it('proves that a trigger function is a way in', async () => {
+        const seen = await withSuperuser(server, database, (c) =>
+          acting(c, `${p}_nobody`, async () => {
+            await c.query('CREATE TEMP TABLE mine (n bigint)')
+            await c.query(
+              'CREATE TRIGGER t BEFORE INSERT ON mine FOR EACH ROW EXECUTE FUNCTION public.on_write()',
+            )
+            return Number((await c.query('INSERT INTO mine VALUES (0) RETURNING n')).rows[0]?.n)
+          }),
+        )
+        expect(seen).toBe(5)
+        const nobody = await role(`${p}_nobody`)
+        expect(nobody.functions.items.find((f) => f.name === 'on_write')).toMatchObject({
+          trigger: true,
+          owner: `${p}_owner`,
         })
       })
 
       it('takes BYPASSRLS on by switching only, never by inheritance', async () => {
-        const admin = role(`${p}_admin`)
+        const admin = await role(`${p}_admin`)
         expect(admin.role.standouts).toMatchObject([
           { kind: 'bypass_rls', bySwitchingTo: `${p}_bypass` },
         ])
+        // The same privilege on an invoker view, and yet more rows after switching.
+        const byCaller = admin.relations.items.find((r) => r.name === 'by_caller')
+        expect(byCaller?.bySwitching.total).toBe(0)
+        expect(byCaller?.leadsPast.items).toMatchObject([{ name: 'notes' }])
+        expect(await count(`${p}_admin`, 'public.by_caller')).toBe(1)
+        expect(await count(`${p}_bypass`, 'public.by_caller')).toBe(5)
         const notes = admin.relations.items.find((r) => r.name === 'notes')
         expect(notes?.asItself?.rows.state).toBe('policies')
-        expect(notes?.bySwitching).toMatchObject([
-          { role: `${p}_bypass`, reach: { rows: { state: 'bypassed', because: 'bypass_rls' } } },
-        ])
+        expect(notes?.bySwitching).toMatchObject({
+          total: 1,
+          items: [
+            {
+              role: `${p}_bypass`,
+              reach: { rows: { state: 'bypassed', because: 'bypass_rls' } },
+            },
+          ],
+        })
         expect(await count(`${p}_admin`, 'public.notes')).toBe(1)
         expect(await count(`${p}_bypass`, 'public.notes')).toBe(5)
       })
 
-      it('says that a privilege cannot be used without the schema', async () => {
-        const secret = role(`${p}_app`).relations.items.find((r) => r.name === 'secret')
+      it('says that a privilege cannot be used by name without the schema', async () => {
+        const app = await role(`${p}_app`)
+        const secret = app.relations.items.find((r) => r.name === 'secret')
         expect(secret?.asItself).toMatchObject({ schemaUsage: false, privileges: ['SELECT'] })
         expect(await count(`${p}_app`, 'closed.secret')).toBeNull()
       })
 
-      it('finds a relation by its quoted name and refuses an unknown one', () => {
-        expect(relation('public."odd "".name"').relation.name).toBe('odd ".name')
-        expect(() => relation('public.nothing')).toThrow()
-        expect(() => role(`${p}_nobody`)).toThrow()
+      it('counts a grant on a system column', async () => {
+        const nobody = await role(`${p}_nobody`)
+        expect(
+          nobody.relations.items.find((r) => r.name === 'events')?.asItself?.columnPrivileges,
+        ).toEqual([{ privilege: 'SELECT', names: ['ctid'] }])
       })
 
-      it('lists every role, the ones that stand out first', () => {
-        const all = databaseAccessView(TARGET, { facts, observedAt: '' })
+      it('finds a relation by its quoted name and refuses an unknown one', async () => {
+        expect((await relation('public."odd "".name"')).relation.name).toBe('odd ".name')
+        await expect(relation('public.nothing')).rejects.toMatchObject({ code: 'NOT_FOUND' })
+        await expect(role(`${p}_not_there`)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+        // A list that was cut cannot say that something does not exist.
+        await expect(
+          relationAccessView(
+            TARGET,
+            { facts: { ...facts, complete: false }, observedAt: OBSERVED },
+            'public.nothing',
+          ),
+        ).rejects.toMatchObject({ code: 'CATALOG_TOO_LARGE' })
+      })
+
+      it('lists every role, the ones that stand out first', async () => {
+        const all = await databaseAccessView(TARGET, { facts, observedAt: OBSERVED })
+        expect(DatabaseAccessSchema.safeParse(all).error).toBeUndefined()
+        const table = await relation('public.notes')
+        expect(RelationAccessSchema.safeParse(table).error).toBeUndefined()
         const first = all.roles.findIndex((r) => r.standouts.length === 0)
         expect(all.roles.slice(first).every((r) => r.standouts.length === 0)).toBe(true)
         expect(all.roles[0]?.standouts[0]?.kind).toBe('superuser')
@@ -665,6 +884,8 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           { kind: 'owns_tables_with_policies', tables: 1 },
         ])
         expect(all.limits).toContain('policy_text_not_judged')
+        // The ledger's own schema is outside the managed ones and named like any other.
+        expect(all.schemasNotCovered).toContain('exponetdb')
       })
     })
   },
