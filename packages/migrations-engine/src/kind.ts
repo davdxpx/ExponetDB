@@ -40,13 +40,7 @@ import { discardedBindings } from './discard.ts'
 import { MigrationError } from './errors.ts'
 import { evidenceTrust, readEvidenceTarget } from './evidence.ts'
 import { boundExceptionsHold, executionRolesFor } from './execution-roles.ts'
-import {
-  executionRolesChanged,
-  runNontransactional,
-  runTransactional,
-  type StepInput,
-  type StepResult,
-} from './executor.ts'
+import { executionRolesChanged, runNontransactional, runTransactional } from './executor.ts'
 import { endBetweenSlices, laterSlice, type PieceHost, type PieceResult } from './piece-runner.ts'
 import {
   type Fence,
@@ -61,6 +55,7 @@ import {
 import { NOTHING_RAN } from './recovery.ts'
 import { resumeLog, stoppedRunChanges } from './resume.ts'
 import { conditionOf } from './sqlstate.ts'
+import type { StepInput, StepResult } from './step.ts'
 import { appliedElsewhere, readRevision, type StoredRevision } from './store.ts'
 import { incompleteStarts, ledgerHashOf, readTargetState, schemaOfOthers } from './target.ts'
 import { type VerificationRun, verifyMigration } from './verification.ts'

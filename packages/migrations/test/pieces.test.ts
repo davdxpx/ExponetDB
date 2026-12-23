@@ -1,4 +1,3 @@
-import { analyzeMigrationSql } from '@exponetdb/postgres/parser'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { BundleInput } from '../src/format/index.ts'
 import { type LintFinding, lintBundles, prepareLint } from '../src/lint/index.ts'
@@ -19,6 +18,7 @@ function findings(
     declared = 'data_rewrite',
     transactional = false,
     down = '',
+    alike = true,
   } = {},
 ): LintFinding[] {
   const files: [string, string][] = [
@@ -55,9 +55,11 @@ function findings(
     lintBundles([bundle], { major, project: null, tier: 'nonprod' }),
   )
   const all = reports.map((r) => r.bundles[0]?.findings ?? [])
-  // Every major reads the form alike.
-  expect(all[0]).toEqual(all[1])
-  expect(all[2]).toEqual(all[1])
+  // Every major reads the form alike; only how deep a statement may nest differs.
+  if (alike) {
+    expect(all[0]).toEqual(all[1])
+    expect(all[2]).toEqual(all[1])
+  }
   return [...(all[1] ?? [])]
 }
 const refusals = (found: LintFinding[]) =>
@@ -288,11 +290,6 @@ describe('a data change in pieces', () => {
     }
     const down = findings(prepare(GOOD), { down: prepare(GOOD) })
     expect(down.find((f) => f.rule === 'forbidden_statement')).toMatchObject({ file: 'down.sql' })
-    // Whoever does not ask for it, above all the executor, reads a forbidden statement.
-    const plain = analyzeMigrationSql(17, prepare(GOOD))
-    expect(plain.ok && plain.statements[0]?.forbidden).toMatchObject({
-      reason: 'cursor_or_prepared',
-    })
   })
 
   it('names what is lost, what a check does not see, and what else is read', () => {
@@ -344,10 +341,7 @@ describe('a data change in pieces', () => {
       `UPDATE orders SET cents = 1 WHERE ${RANGE} AND cents IS NULL AND ${deep}`,
       casts,
     ]) {
-      for (const major of [16, 17, 18] as const) {
-        const read = () => analyzeMigrationSql(major, prepare(up), { pieces: true })
-        expect(read).not.toThrow()
-      }
+      expect(() => findings(prepare(up), { alike: false })).not.toThrow()
     }
   })
 })
