@@ -217,6 +217,21 @@ function bool(value: JsonValue | undefined): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined
 }
 
+/** The parameters of `approval.self-approval`, or undefined when they are no values it understands. */
+export function selfApprovalOf(
+  params: JsonObject,
+): { readonly allowed: boolean; readonly criticalCoolingSeconds: number } | undefined {
+  const allowed = bool(params['allowed'])
+  const cooling = params['criticalCoolingSeconds']
+  return allowed === undefined ||
+    typeof cooling !== 'number' ||
+    !Number.isSafeInteger(cooling) ||
+    cooling < 0 ||
+    cooling > 86_400
+    ? undefined
+    : { allowed, criticalCoolingSeconds: cooling }
+}
+
 /**
  * OD-9 (resolved 2026-10-05, option a). A human may approve their own plan
  * when `allowed`; the approvals service additionally requires the explicit
@@ -234,32 +249,25 @@ export const approvalSelfApproval: Rule = {
   overridableByBreakGlass: false,
   facts: [],
   defaults: { allowed: true, criticalCoolingSeconds: 600 },
+  checkParams: (params) => selfApprovalOf(params) !== undefined,
   requirements: none,
   evaluate({ request, params }) {
     const content: JsonObject | undefined = isJsonObject(request.content)
       ? request.content
       : undefined
     const self = bool(content?.['selfApproval'])
-    const allowed = bool(params['allowed'])
-    const cooling = params['criticalCoolingSeconds']
-    if (
-      self === undefined ||
-      allowed === undefined ||
-      typeof cooling !== 'number' ||
-      !Number.isSafeInteger(cooling) ||
-      cooling < 0 ||
-      cooling > 86_400
-    ) {
+    const setting = selfApprovalOf(params)
+    if (self === undefined || setting === undefined) {
       return { result: 'unknown', message: 'The approval facts or parameters are malformed.' }
     }
     if (!self) {
       return { result: 'not_applicable', message: 'Not a self-approval.' }
     }
-    return allowed
+    return setting.allowed
       ? {
           result: 'pass',
           message: 'Self-approval is allowed by policy.',
-          facts: { selfApproval: true, criticalCoolingSeconds: cooling },
+          facts: { selfApproval: true, criticalCoolingSeconds: setting.criticalCoolingSeconds },
         }
       : {
           result: 'fail',

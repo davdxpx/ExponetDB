@@ -14,6 +14,8 @@ import { lazy, type ReactNode, Suspense, useMemo, useState } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { ROW_LIMITS } from '../../lib/storage/sql-prefs.ts'
 import { nounPhrase } from '../target/phrases.ts'
+import { planWords } from './plan-words.ts'
+import { PlanWordsView } from './plan-words-view.tsx'
 import { markHidden, type RunScope, type StatementClass } from './sql-model.ts'
 
 /**
@@ -414,8 +416,10 @@ function ExplainResultView(props: {
 }): ReactNode {
   const { result } = props
   const { summary } = result
+  const words = useMemo(() => planWords(result.plan), [result.plan])
   return (
     <div className="flex min-w-0 flex-col gap-3">
+      {words === undefined ? null : <PlanWordsView words={words} />}
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-foreground-light">{t('sql.explain.totalCost')}</dt>
         <dd className="m-0">{formatCount(summary.totalCost)}</dd>

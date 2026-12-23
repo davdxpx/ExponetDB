@@ -145,6 +145,10 @@ func (b *Buffer) Park(jobID string) error {
 	return fsutil.SyncDir(b.dir)
 }
 
+// Sync makes the buffer's entries durable: a statement whose write failed at
+// the last step is in place, perhaps not on the disk.
+func (b *Buffer) Sync() error { return fsutil.SyncDir(b.dir) }
+
 // Pending lists buffered completions in job id order.
 func (b *Buffer) Pending() []string {
 	b.mu.Lock()

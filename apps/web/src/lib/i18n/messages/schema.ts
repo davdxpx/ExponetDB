@@ -34,6 +34,7 @@ export const schemaMessages = {
 
   // The name filter and the schema selector.
   'schema.search.label': 'Filter by name',
+  'schema.search.find': 'Find',
   'schema.search.apply': 'Show matching objects',
   'schema.search.hint': 'Optional. Enter part of a name (1 to 128 characters) to narrow the list.',
   'schema.selector.label': 'Schema',
@@ -237,7 +238,6 @@ export const schemaMessages = {
   'schema.actions.copyFailed':
     'Could not copy to the clipboard. Select the text and copy it yourself.',
   'schema.actions.queryTable': 'Query this table',
-  'schema.actions.queryView': 'Query this view',
   'schema.actions.queryMaterializedView': 'Query this materialized view',
   'schema.actions.openDefinition': 'Open definition in SQL editor',
   'schema.actions.definitionTooLong':
@@ -257,6 +257,21 @@ export const schemaMessages = {
   'schema.columns.fk': 'FK',
   'schema.columns.references': 'References',
 
+  // The data page: the tables of a database and the rows of one of them.
+  'schema.data.intro':
+    'Choose a table to read its first {count} rows. Nothing here can change a row, and every read is recorded with your name.',
+  'schema.data.who': 'Who has read data here',
+  'schema.data.tables': 'Tables',
+  'schema.data.search': 'Find a table by name',
+  'schema.data.list': 'Tables of this database',
+  'schema.data.kind.materialized_view': 'Materialized view',
+  'schema.data.another': 'Choose another table',
+  'schema.data.none': 'No table chosen yet',
+  'schema.data.noneBody': 'Its rows appear here once you choose one from the list.',
+  'schema.data.structure': 'See its structure',
+  'schema.data.notRows':
+    'Only the rows of tables are shown here. The rows of a view are not read, because a view can run code that is not visible.',
+
   // The row browser.
   'schema.browse.what': 'Rows',
   'schema.browse.title': 'Rows of this object',
@@ -274,6 +289,12 @@ export const schemaMessages = {
     'Could not read the data-read setting of this target ({reason}). The server decides when you read.',
   'schema.browse.read': 'Read rows',
   'schema.browse.readAgain': 'Read again',
+  'schema.browse.cancel': 'Cancel this read',
+  'schema.browse.cancelWaiting':
+    'The server is not running this read yet, or it has just ended. The cancel is held until it is answered.',
+  'schema.browse.canceled': 'The read was canceled. No rows were returned.',
+  'schema.browse.canceledMore': 'The read of the next page was canceled.',
+  'schema.browse.filterByValue': 'Filter by this value',
   'schema.browse.openSql': 'Open in SQL editor',
   'schema.browse.openSqlNote':
     'The editor gets the first page with the filter values written into the text. It opens and never runs.',
@@ -288,6 +309,7 @@ export const schemaMessages = {
 
   // Sort and filters.
   'schema.browse.filter.title': 'Filter rows',
+  'schema.browse.filter.count': 'Filters: {count}',
   'schema.browse.filter.column': 'Column',
   'schema.browse.filter.choose': 'Choose a column',
   'schema.browse.filter.operator': 'Operator',
@@ -334,6 +356,14 @@ export const schemaMessages = {
   'schema.browse.paging.fellBack':
     'The key value of the last row could not be sent back (it is masked, cut or missing), so the next page uses an offset and rows may shift.',
   'schema.browse.meta': '{rows} rows read in {ms} ms, {total} loaded so far.',
+  'schema.cost.title': 'Cost of this read',
+  'schema.cost.ask': 'What does this read cost?',
+  'schema.cost.failed': 'The cost could not be read: {message} ({code})',
+  'schema.cost.unreadable': 'The database sent a plan this page cannot read.',
+  'schema.cost.noIndex':
+    'If few rows match, an index can make this filter faster; it makes every write a little slower. No index starts with:',
+  'schema.browse.metaAll': 'All matching rows, read in {ms} ms.',
+  'schema.browse.metaFirst': 'The first {total} rows, read in {ms} ms. More rows exist.',
   'schema.browse.truncation.rows': 'The {cap} row limit',
   'schema.browse.truncation.bytes': 'The {cap} byte limit',
   'schema.browse.truncation.unknown': 'A limit of the server',

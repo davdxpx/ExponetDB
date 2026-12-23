@@ -2,7 +2,7 @@ import { EXDB_HASHED_LOCK_NAMESPACE, type Queryable, type Tx } from '@exponetdb/
 import { readPlan } from '@exponetdb/operations'
 import type { PlanContent } from './content.ts'
 import { MigrationError } from './errors.ts'
-import { didNothing } from './recovery.ts'
+import { didNothing, givenUpSince } from './recovery.ts'
 import { revisionsOf, storedStream } from './store.ts'
 
 /**
@@ -103,11 +103,12 @@ export async function discardBundle(
     })
   }
   // A non-transactional bundle that stopped part-way has no ledger row, but statements of it took
-  // effect and the target is blocked until a resume (review REV-MIG P2-1). Per target the newest
+  // effect and the target is blocked until it is resumed or given up (review REV-MIG P2-1). Per target the newest
   // attempt that ran decides, in the order they ran; one that did nothing changed nothing about it.
   const attempts = await tx.query(
     'migrations.discards.partial',
-    `SELECT p.target_id, om.apply_outcome, o.plan_id, ${didNothing('o')} AS did_nothing
+    `SELECT p.target_id, om.apply_outcome, o.plan_id, ${didNothing('o')} AS did_nothing,
+            ${givenUpSince('o', 'p.target_id')} AS given_up
        FROM migrations.operation_migrations om
        JOIN operations.operations o ON o.operation_id = om.operation_id
        JOIN operations.plans p ON p.plan_id = o.plan_id
@@ -123,6 +124,10 @@ export async function discardBundle(
   for (const r of attempts.rows) {
     const targetId = r.text('target_id')
     if (partial.has(targetId)) continue
+    if (r.bool('given_up')) {
+      partial.set(targetId, false)
+      continue
+    }
     const outcome = r.text('apply_outcome')
     if (outcome === 'not_started') {
       // Not reached in its plan, or lost before anyone could look: only a non-transactional

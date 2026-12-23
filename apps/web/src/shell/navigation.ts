@@ -13,6 +13,7 @@ import {
   Lightbulb,
   Lock,
   type LucideIcon,
+  Rows3,
   ScrollText,
   Server,
   Settings,
@@ -422,6 +423,15 @@ export interface TargetNavItem {
 /** The target sections, grouped as the target's rail shows them (information-architecture.md §2.2). */
 export const TARGET_NAV: readonly TargetNavItem[] = [
   { id: 'overview', label: 'Overview', suffix: '', requires: [], icon: House, group: 1 },
+  // The rows of a table, read-only (`features/schema/data-page.tsx`).
+  {
+    id: 'data',
+    label: 'Data',
+    suffix: '/data',
+    requires: ['target.reachable'],
+    icon: Rows3,
+    group: 1,
+  },
   {
     id: 'schema',
     label: 'Schema',

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { isDocsPath, needsHeavyJobs } from '../ci/changes.ts'
+import { isDocsPath, needsHeavyJobs, needsUpdateLab } from '../ci/changes.ts'
 import { REFUSED_STEP } from '../release/main.ts'
 
 /**
@@ -50,7 +50,7 @@ describe('ci.yml', () => {
   const all = jobs(ci)
 
   it('has the expected jobs', () => {
-    expect([...all.keys()].sort()).toEqual([...ALWAYS, ...HEAVY, 'ci-ok'].sort())
+    expect([...all.keys()].sort()).toEqual([...ALWAYS, ...HEAVY, 'update-lab', 'ci-ok'].sort())
   })
 
   it('makes ci-ok depend on every other job and always run', () => {
@@ -65,6 +65,21 @@ describe('ci.yml', () => {
     // Only heavy jobs may be skipped, and only for documentation-only changes.
     expect(ok).toContain('changes|workflows|typescript|unit) ;;')
     expect(ok).toContain('if [ "$heavy" = false ]; then may_skip=true; fi')
+  })
+
+  it('skips the update lab only when nothing of the node agent changed', () => {
+    expect(all.get('update-lab')).toContain(
+      "needs: changes\n    if: needs.changes.outputs.agent == 'true'\n",
+    )
+    expect(all.get('changes')).toContain('agent: $' + '{{ steps.classify.outputs.agent }}')
+    const ok = all.get('ci-ok') ?? ''
+    expect(ok).toContain('update-lab) if [ "$agent" = false ]; then may_skip=true; fi ;;')
+    expect(ok).toContain(`agent="$(jq -r '.changes.outputs.agent // "true"'`)
+    expect(needsUpdateLab(['apps/web/src/a.ts', 'exponetdb-docs/a.md'])).toBe(false)
+    expect(needsUpdateLab(['apps/web/src/a.ts', 'agent/node/go.mod'])).toBe(true)
+    expect(needsUpdateLab(['.github/workflows/ci.yml'])).toBe(true)
+    expect(needsUpdateLab([])).toBe(true)
+    expect(readFileSync(`${ROOT}tooling/ci/changes.ts`, 'utf8')).toContain("'--name-only', '-z',")
   })
 
   it('skips only the heavy jobs, and only by the changes job', () => {
@@ -174,6 +189,31 @@ describe('ci.yml', () => {
       ),
     ).toHaveLength(caches.length)
     expect(ci).not.toContain('restore-keys')
+  })
+})
+
+describe('ports of the test servers', () => {
+  // Linux lends the ports from 32768 on to outgoing connections: one of them can hold ours.
+  it('publishes no container on a port that a connection can take', () => {
+    const files = [
+      ...readdirSync(`${ROOT}.github/workflows`).map((f) => `.github/workflows/${f}`),
+      'tooling/dev/control-store.sh',
+      'tooling/dev/node-clusters.sh',
+      'tooling/dev/targets.sh',
+    ]
+    const ports = files.flatMap((file) =>
+      [
+        ...readFileSync(`${ROOT}${file}`, 'utf8').matchAll(
+          /-p (?:127\.0\.0\.1:)?(\d+):\d+|_PORT:-(\d+)\}|port="(\d+)\$v"/g,
+        ),
+      ].map((m) => {
+        const port = m[1] ?? m[2] ?? m[3] ?? ''
+        // Two scripts name the first three digits; the version follows.
+        return { file, port: Number(port.length === 3 ? `${port}99` : port) }
+      }),
+    )
+    expect(ports.length).toBeGreaterThan(8)
+    expect(ports.filter((p) => p.port >= 32768)).toEqual([])
   })
 })
 
