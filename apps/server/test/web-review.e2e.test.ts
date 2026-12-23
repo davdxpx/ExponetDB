@@ -331,8 +331,8 @@ describe('the plan review in Chromium', () => {
     expect(await statements.nth(1).getAttribute('class')).toContain('destructive')
     const policy = computed.locator('[data-check="policy"]')
     expect(await policy.textContent()).toContain('migration.agent-production')
-    expect(await policy.textContent()).toContain('failed')
-    expect(await policy.textContent()).toContain('the rule requires')
+    expect(await policy.textContent()).toContain('This plan was not made by a person')
+    expect(await policy.textContent()).toContain('Asks for more before it runs')
     // The technical details are closed until opened; the full hash and the client are in them.
     const details = review.locator('details[data-plan-details]')
     expect(await details.getAttribute('open')).toBeNull()

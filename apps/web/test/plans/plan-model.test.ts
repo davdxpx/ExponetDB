@@ -114,6 +114,21 @@ describe('the confirmation facts of a plan', () => {
     ).toBe('nod_01M4S9000000000000000000AF')
     expect(confirmFactsOf(plan({ subject })).targetPath).toBe(PLAN)
   })
+
+  it('calls an id by what it is, never a target path', () => {
+    const none = { targetId: null, targetPath: null, clusterId: null, nodeId: null, tier: null }
+    const named = (subject: Partial<PlanView['subject']>) => {
+      const facts = confirmFactsOf(plan({ subject: { ...none, ...subject } }))
+      return [facts.subjectLabel, facts.typedName]
+    }
+    expect(named({ clusterId: 'cls_01M4S9000000000000000000AF' })).toEqual([
+      'Cluster',
+      'the cluster id',
+    ])
+    expect(named({ nodeId: 'nod_01M4S9000000000000000000AF' })).toEqual(['Node', 'the node id'])
+    expect(named({})).toEqual(['Plan', 'the plan id'])
+    expect(named({ targetPath: 'shop/web/staging' })).toEqual([undefined, undefined])
+  })
 })
 
 describe('the analysis of a migration plan', () => {
@@ -323,6 +338,16 @@ describe('the analysis of a migration plan', () => {
     expect(analysisOf(access)).toBeUndefined()
     expect(evidenceOf(access)).toBeUndefined()
     expect(rulesOf(access)).toBeNull()
+  })
+
+  it('names the rules of such a plan by the ids the server gives, and claims nothing else', () => {
+    const access = {
+      ...plan({ kind: 'access.role_binding.create' as PlanView['kind'], policyRules: undefined }),
+      confirmation: { ruleIds: ['access.approval-above'] },
+    } as unknown as Parameters<typeof rulesOf>[0]
+    expect(rulesOf(access)).toEqual([
+      { id: 'access.approval-above', severity: null, result: null, message: null },
+    ])
   })
 
   it('reads the evidence, the bound fingerprint and the requirements', () => {

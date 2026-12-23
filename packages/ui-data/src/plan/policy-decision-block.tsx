@@ -25,7 +25,7 @@ export interface PolicyRequirementView {
   readonly rules?: readonly string[] | null
 }
 
-/** A rule that did not pass (`PolicyRuleResult`). */
+/** A rule that applies to the plan or could not be checked (`PolicyRuleResult`). */
 export interface PolicyRuleView {
   readonly id: string
   /** `deny`, `require`, `warn`. */
@@ -62,17 +62,17 @@ const DECISIONS: Readonly<
   deny: { label: 'Deny', meaning: 'The policy denies this plan. It cannot be applied.', icon: X },
 }
 
-const SEVERITIES: Readonly<Record<string, string>> = {
-  deny: 'the rule denies',
-  require: 'the rule requires',
-  warn: 'the rule warns',
+/** What the rule does to the plan, as long as it applies: a rule that asks for more is no failure. */
+const EFFECTS: Readonly<Record<string, string>> = {
+  deny: 'Does not allow this plan',
+  require: 'Asks for more before it runs',
+  warn: 'Warns, but does not stop it',
 }
 
-const RESULTS: Readonly<Record<string, string>> = {
-  pass: 'passed',
-  fail: 'failed',
-  not_applicable: 'not applicable',
-  unknown: 'could not be evaluated',
+/** The same for a rule that an emergency (break-glass) grant switched off for this plan. */
+const OVERRIDDEN: Readonly<Record<string, string>> = {
+  deny: 'Would not allow this plan, but is overridden by emergency access',
+  require: 'Would ask for more, but is overridden by emergency access',
 }
 
 function DecisionValue({ decision }: { readonly decision: string | null }): ReactNode {
@@ -195,50 +195,96 @@ function RequirementText({
   }
 }
 
-function LabeledEnum({
-  value,
-  labels,
-  what,
+/** The effect of a rule; a severity or a result this version does not know is shown by its name. */
+function RuleEffect({
+  rule,
+  overridden,
 }: {
-  readonly value: string | null
-  readonly labels: Readonly<Record<string, string>>
-  readonly what: string
+  readonly rule: PolicyRuleView
+  readonly overridden: boolean
 }): ReactNode {
-  if (value === null || value === '') {
-    return (
-      <span>
-        {what} <NotKnown />
-      </span>
-    )
-  }
-  const label = Object.hasOwn(labels, value) ? labels[value] : undefined
-  return label === undefined ? <Marked text={value} mono /> : <span>{label}</span>
+  const severity = knownText(rule.severity)
+  const effects = overridden ? { ...EFFECTS, ...OVERRIDDEN } : EFFECTS
+  const effect =
+    severity !== undefined && Object.hasOwn(effects, severity) ? effects[severity] : undefined
+  const result = knownText(rule.result)
+  return (
+    <Words>
+      {effect === undefined ? (
+        <span>
+          Its effect: {severity === undefined ? <NotKnown /> : <Marked text={severity} mono />}
+        </span>
+      ) : (
+        <span className={cn(severity === 'deny' && !overridden && 'font-medium text-destructive')}>
+          {effect}
+        </span>
+      )}
+      {result === 'fail' || result === 'unknown' ? null : (
+        <span>(result {result === undefined ? <NotKnown /> : <Marked text={result} mono />})</span>
+      )}
+      {rule.overridableByBreakGlass === true && !overridden ? (
+        <span>(break-glass can override it)</span>
+      ) : null}
+    </Words>
+  )
 }
 
-function RuleItem({ rule }: { readonly rule: PolicyRuleView }): ReactNode {
+/** A rule in plain words: what it wants, and why it applies to a plan it applied to. */
+export interface PolicyRuleWords {
+  readonly wants: string
+  readonly here: string
+}
+
+function RuleItem({
+  rule,
+  words,
+  overridden,
+}: {
+  readonly overridden: boolean
+  readonly rule: PolicyRuleView
+  readonly words: PolicyRuleWords | undefined
+}): ReactNode {
+  // Some reads name a rule by its id alone; there is nothing more to say about it then.
+  const nameOnly = rule.severity === null && rule.result === null && rule.message === null
   return (
     <li
       data-rule={rule.id}
       data-rule-result={rule.result ?? undefined}
-      className="flex min-w-0 flex-col gap-1 rounded-md border border-default px-3 py-2"
+      className="flex min-w-0 flex-col gap-1.5 rounded-md border border-default px-3 py-2"
     >
-      <Words>
-        <Marked text={rule.id} mono className="font-medium" />
-        <span className="text-foreground-light">
-          (<LabeledEnum value={rule.result} labels={RESULTS} what="result" />;{' '}
-          <LabeledEnum value={rule.severity} labels={SEVERITIES} what="severity" />)
-        </span>
-        {rule.overridableByBreakGlass === true ? (
-          <span className="text-xs text-foreground-light">break-glass can override it</span>
-        ) : null}
-      </Words>
-      {rule.message === null ? (
-        <span className="text-sm">
-          Message <NotKnown />
+      {words === undefined ? null : (
+        <p className="m-0" data-rule-words="">
+          <span className="font-medium text-foreground">{words.wants}</span>
+          {rule.result === 'fail' ? <> {words.here}</> : null}
+        </p>
+      )}
+      {rule.result === 'unknown' ? (
+        <p className="m-0">ExponetDB could not check this rule, so it counts as if it applied.</p>
+      ) : null}
+      {nameOnly ? (
+        <span className="text-xs text-foreground-light">
+          {overridden
+            ? 'Overridden by emergency access'
+            : 'Named for this plan. Whether it applied or could not be checked is not shown here.'}
         </span>
       ) : (
-        <UntrustedText text={rule.message} label="rule message" />
+        <span className="text-xs text-foreground-light">
+          <RuleEffect rule={rule} overridden={overridden} />
+        </span>
       )}
+      <div className="flex min-w-0 flex-col gap-0.5 text-xs text-foreground-light">
+        <Words>
+          <span>Rule</span>
+          <Marked text={rule.id} mono />
+        </Words>
+        {nameOnly ? null : rule.message === null ? (
+          <span>
+            Its message is <NotKnown />.
+          </span>
+        ) : (
+          <UntrustedText text={rule.message} label="rule message" />
+        )}
+      </div>
       {rule.remediation === undefined || rule.remediation === null ? null : (
         <div className="flex flex-col gap-0.5">
           <span className="text-xs text-foreground-lighter">What to do</span>
@@ -287,21 +333,33 @@ export function PolicyRequirementList({
 }
 
 /**
- * The rules that failed, warned or could not be evaluated, each with its id,
- * result and severity, its message and remediation as untrusted text.
+ * The rules that apply to the plan, warned or could not be evaluated: what each wants and why it
+ * applies in plain words where the app has them (`wordsOf`), what it does to the plan, then its id
+ * and its own message and remediation as untrusted text.
  */
 export function PolicyRuleList({
   rules,
+  wordsOf,
+  overriddenRules = [],
   ...rest
 }: {
   readonly rules: readonly PolicyRuleView[]
+  /** The plain words of a rule id; `undefined` for a rule the app does not know. */
+  readonly wordsOf?: ((id: string) => PolicyRuleWords | undefined) | undefined
+  /** The rules a break-glass grant overrode: they apply, but no longer hold the plan back. */
+  readonly overriddenRules?: readonly string[]
   readonly 'aria-labelledby'?: string
   readonly 'aria-label'?: string
 }): ReactNode {
   return (
     <ul {...rest} className="flex flex-col gap-2 text-sm">
       {keyedBy(rules, (rule) => rule.id).map(({ item: rule, key }) => (
-        <RuleItem key={key} rule={rule} />
+        <RuleItem
+          key={key}
+          rule={rule}
+          words={wordsOf?.(rule.id)}
+          overridden={overriddenRules.includes(rule.id)}
+        />
       ))}
     </ul>
   )
@@ -343,7 +401,7 @@ export function PolicyDecisionBlock({
       </div>
       <div className="flex flex-col gap-1">
         <p id={rulesId} className="text-xs text-foreground-lighter">
-          Rules that did not pass
+          Rules that apply here
         </p>
         {rules === null ? (
           <p className="text-sm">
@@ -352,7 +410,11 @@ export function PolicyDecisionBlock({
         ) : rules.length === 0 ? (
           <p className="text-sm">None</p>
         ) : (
-          <PolicyRuleList rules={rules} aria-labelledby={rulesId} />
+          <PolicyRuleList
+            overriddenRules={overriddenRules ?? []}
+            rules={rules}
+            aria-labelledby={rulesId}
+          />
         )}
       </div>
     </PlanBlock>

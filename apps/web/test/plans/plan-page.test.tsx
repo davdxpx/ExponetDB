@@ -578,6 +578,87 @@ describe('the plan review page', () => {
     expect(within(dialog).getByText(HASH)).toBeInTheDocument()
   })
 
+  it('asks an approver for the name of the person, not for an id, when a plan has no target', async () => {
+    const user = userEvent.setup()
+    const none = { targetId: null, targetPath: null, clusterId: null, nodeId: null, tier: null }
+    const role = { kind: 'access.role_binding.create', class: 'high', subject: none } as const
+    const item = hostileItem()
+    const review = item.review as NonNullable<ApprovalQueueItem['review']>
+    const world = queueWorld({
+      ...item,
+      review: { ...review, plan: { ...review.plan, ...role, policyRules: undefined } },
+    } as ApprovalQueueItem)
+    world.plans.set(
+      PLAN,
+      hostilePlan({
+        ...role,
+        policyRules: undefined,
+        confirmation: {
+          proof: { required: false, withinSeconds: null, sources: [] },
+          approvals: 1,
+          coolingSeconds: null,
+          humanOnly: false,
+          typed: 'path',
+          selfApproveInOneStep: false,
+          why: ['policy_requires_approval', 'class_typed_path'],
+          ruleIds: ['access.approval-above'],
+          subject: {
+            kind: 'person',
+            label: 'Dana',
+            typedName: 'the person’s name',
+            production: 'yes',
+          },
+          approve: null,
+          summary: { sentence: 'Give {person} a role.', facts: [] },
+        },
+      } as never),
+    )
+    const { header } = await openReview(world)
+    expect(await within(check('policy')).findByRole('list')).toHaveTextContent(
+      /a person whose own role reaches further has to agree.*access\.approval-above/,
+    )
+    await user.click(within(header).getByRole('button', { name: 'Approve' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Approve this plan?' })
+    const action = within(dialog).getByRole('button', { name: 'Approve plan' })
+    const field = within(dialog).getByLabelText(/To confirm, type the person’s name/)
+    expect(action).toHaveAttribute('aria-disabled', 'true')
+    await user.type(field, 'Dan')
+    expect(action).toHaveAttribute('aria-disabled', 'true')
+    await user.type(field, 'a')
+    await user.click(action)
+    await waitFor(() => expect(world.posts('/approve')).toHaveLength(1))
+    expect(world.posts('/approve')[0]?.body).toEqual({ planHash: HASH })
+  })
+
+  it('calls the plan id by its name when the read of the plan is of another hash', async () => {
+    const user = userEvent.setup()
+    const none = { targetId: null, targetPath: null, clusterId: null, nodeId: null, tier: null }
+    const role = { kind: 'access.role_binding.create', class: 'high', subject: none } as const
+    const item = hostileItem()
+    const review = item.review as NonNullable<ApprovalQueueItem['review']>
+    const world = queueWorld({
+      ...item,
+      review: { ...review, plan: { ...review.plan, ...role } },
+    } as ApprovalQueueItem)
+    world.plans.set(
+      PLAN,
+      hostilePlan({
+        ...role,
+        planHash: `sha256:${'9'.repeat(64)}`,
+        confirmation: { ruleIds: [], subject: { kind: 'person', label: 'Dana' } },
+      } as never),
+    )
+    const { header } = await openReview(world)
+    await user.click(within(header).getByRole('button', { name: 'Approve' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Approve this plan?' })
+    expect(within(dialog).getByLabelText(/To confirm, type the plan id/)).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent('Dana')
+    expect(within(dialog).getByRole('button', { name: 'Approve plan' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+  })
+
   it('needs the own-plan acknowledgement in the approvals row before approving, then sends it', async () => {
     const user = userEvent.setup()
     const world = queueWorld(hostileItem({ ownPlan: true, actorClient: 'web' }))

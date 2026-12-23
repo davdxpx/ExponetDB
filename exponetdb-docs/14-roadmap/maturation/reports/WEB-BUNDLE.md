@@ -248,3 +248,7 @@ It compared every word of the visible text and of `aria-label`, `title` and `pla
 ## Addendum 2026-12-23: the overview's own text chunk
 
 The history of a database and the new overview brought `catalog-data` close to its ceiling of 23 kB. The parts `targetOverview` and `timeline` now form `catalog-overview` (5.8 kB, ceiling 7 kB). It loads for the first page of a database, its Activity page and the pages that share the overview's page module (`features/target/section-page.tsx`): the schema browser, the data and the SQL editor. The other pages of a database, the project pages, `/changes` and `/backups` no longer load these words. `catalog-data` falls to 16.8 kB; its ceiling is unchanged.
+
+## Addendum 2026-12-23: the words of a decision and of the policy rules
+
+`catalog-app`, the words of the signed-in shell, had reached its ceiling of 40 kB. The checks of a plan and the dialogs that approve or reject it (part `planDecision`) now form `catalog-approvals` (1.4 kB, ceiling 2 kB), loaded with `/approvals` and `/changes`. The policy rules in plain words (part `policyRules`) are `catalog-policy-rules` (3.2 kB, ceiling 4 kB), loaded with the page of a plan only. No ceiling went up.
