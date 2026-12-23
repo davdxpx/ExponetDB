@@ -39,6 +39,17 @@ export type OverviewItem = BackupOverview['clusters'][number]
 export type RestorePreview = ResponseOf<'previewRestore'>
 export type Runbook = ResponseOf<'getRestoreRunbook'>
 
+// ----- the check of a backup -----
+
+export type BackupCheck = NonNullable<BackupEntry['latestCheck']>
+
+/** Whether a check of this backup waits, runs or needs a person: another one is not offered then. */
+export function isCheckOpen(check: BackupCheck | undefined): check is BackupCheck {
+  return (
+    check?.state === 'waiting' || check?.state === 'running' || check?.state === 'needs_attention'
+  )
+}
+
 // ----- statements -----
 
 export const WINDOWS = ['1h', '24h', '7d'] as const

@@ -517,6 +517,14 @@ export type BackupEntry = {
   readonly id: string
   readonly kind: "full" | "differential" | "incremental" | "logical"
   readonly lastSeenAt: string
+  readonly latestCheck?: {
+    readonly finishedAt: string | null
+    readonly operationId: string
+    readonly reason: string | null
+    readonly requestedAt: string
+    readonly startedAt: string | null
+    readonly state: string
+  }
   readonly lsnStart: string | null
   readonly lsnStop: string | null
   readonly postgresMajor: number | null

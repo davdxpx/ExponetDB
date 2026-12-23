@@ -5,8 +5,15 @@ import { describe, expect, it } from 'vitest'
 
 import { ComboboxTrigger } from '../src/combobox-trigger.tsx'
 import { Select, SelectTrigger, SelectValue } from '../src/select.tsx'
+import { selectTriggerVariants } from '../src/select-trigger.tsx'
 
 describe('ComboboxTrigger', () => {
+  it('gives the letters of its text room inside the cut line, like SelectTrigger', () => {
+    render(<ComboboxTrigger>Any schema</ComboboxTrigger>)
+    expect(screen.getByText('Any schema')).toHaveClass('truncate', 'py-0.5', '-my-0.5')
+    expect(selectTriggerVariants()).toContain('[&>span]:-my-0.5 [&>span]:py-0.5')
+  })
+
   it('shares the raised surface with SelectTrigger', () => {
     render(<ComboboxTrigger aria-expanded={false}>Select publication</ComboboxTrigger>)
 
