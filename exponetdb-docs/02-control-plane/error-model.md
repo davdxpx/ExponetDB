@@ -251,6 +251,8 @@ later without changes).
 | `BINDING_EXISTS` | 409 | no | A role binding plan names a role the identity already holds at that scope (Wave 3A). |
 | `LAST_FACTOR` | 409 | no | The last passkey cannot be removed without a replacement (Wave 3A). |
 | `OWNER_INVARIANT` | 409 | no | The change would leave no active owner (Wave 3A). |
+| `RESPONSIBILITIES_OPEN` | 409 | no | A person cannot be disabled or erased while service accounts they are responsible for, or keys and grants they set up, have no choice; or a client with a key of somebody who left would get a new grant or be approved again; `details` counts all of them and names at most 64 of each ([identity.md §5](../08-auth-and-security/identity.md#5-service-accounts)). |
+| `RESPONSIBLE_NOT_ELIGIBLE` | 409 | no | The person named for a service account is not active, is the one who gives it up, or lacks a permission of the account's roles; `details.reason`, `details.permissions`. |
 
 ### Targets, clusters, nodes
 

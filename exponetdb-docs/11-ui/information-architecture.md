@@ -147,7 +147,8 @@ Roles (`/access/roles`, the catalog and who holds each role where),
 `GET /access-review`: the live bindings that reach production, who, role,
 where, granted by, since, until, covered production targets, flags with
 "No end" first, last use shown as "Not recorded"; a switch lists every live
-binding; the audit event details show an "Access change" row with who got
+binding; above them, only while there are any, the service accounts
+somebody left behind, each with a link to decide; the audit event details show an "Access change" row with who got
 which role where, until when, which key, label and scopes, and that the
 worker executed it for the actor (F-3); the policies page shows an
 "Approvals" section with who may approve, self-approval, the changes that
@@ -457,6 +458,8 @@ else on this page still holds.
     48 hours, one that waited to start or was checked for over half an hour, a backup no restore has proven, a degraded part, and a
     suspended database (the system suspends one by itself when its identity does
     not match). A running change and an info finding are not.
+  - A service account somebody left behind is "worth a look" too: it, or a key
+    of a person who left, goes on working and nobody decided about it.
   - The server counts the changes (`GET /fleet`,
     [`health.md` §10](../10-observability/health.md#10-fleet-overview-and-findings-across-targets)):
     one that a recovery closed is not counted, nor are the regular backup list

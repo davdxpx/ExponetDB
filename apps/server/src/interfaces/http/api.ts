@@ -166,6 +166,7 @@ import {
   ServerIdSchema,
   ServerRetireRequestSchema,
   ServiceAccountCreateRequestSchema,
+  ServiceAccountResponsibleRequestSchema,
   ServiceClientKeysRequestSchema,
   SessionIdSchema,
   Sha256DigestSchema,
@@ -625,7 +626,14 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         call.meta,
         caller(call),
         IdentityIdSchema.parse(field(call.params, 'identityId')),
-        DisableIdentityRequestSchema.parse(call.body).reason,
+        DisableIdentityRequestSchema.parse(call.body),
+      ),
+    ),
+  getIdentityResponsibilities: async (app, call) =>
+    value(
+      await app.responsibilities(
+        caller(call),
+        IdentityIdSchema.parse(field(call.params, 'identityId')),
       ),
     ),
   planIdentityEnable: async (app, call) =>
@@ -1039,7 +1047,12 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     ),
   // ----- /api/v1: service accounts and API keys (Wave 3B) -----
   listServiceAccounts: async (app, call) =>
-    value(await app.serviceAccounts(caller(call), pageOf(call.query))),
+    value(
+      await app.serviceAccounts(caller(call), {
+        ...pageOf(call.query),
+        ...(field(call.query, 'leftBehind') === 'only' ? { leftBehind: true } : {}),
+      }),
+    ),
   getServiceAccount: async (app, call) =>
     value(
       await app.serviceAccount(
@@ -1056,6 +1069,15 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       }),
     )
   },
+  changeServiceAccountResponsible: async (app, call) =>
+    value(
+      await app.changeServiceAccountResponsible(
+        call.meta,
+        caller(call),
+        IdentityIdSchema.parse(field(call.params, 'identityId')),
+        ServiceAccountResponsibleRequestSchema.parse(call.body),
+      ),
+    ),
   registerServiceAccountClient: async (app, call) =>
     value(
       await app.registerServiceAccountClient(
