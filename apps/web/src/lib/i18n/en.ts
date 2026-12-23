@@ -26,6 +26,7 @@ import { draftExecutionMessages } from './messages/draft-execution.ts'
 import { errorCodeMessages } from './messages/error-codes.ts'
 import { executionRolesMessages } from './messages/execution-roles.ts'
 import { fleetMessages } from './messages/fleet.ts'
+import { fleetAnswerMessages } from './messages/fleet-answer.ts'
 import { infrastructureMessages } from './messages/infrastructure.ts'
 import { migrationFailureMessages } from './messages/migration-failure.ts'
 import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
@@ -33,6 +34,7 @@ import { migrationReviseMessages } from './messages/migration-revise.ts'
 import { nodeEnrollmentMessages } from './messages/node-enrollment.ts'
 import { oauthMessages } from './messages/oauth.ts'
 import { operationFailureMessages } from './messages/operation-failure.ts'
+import { performanceMessages } from './messages/performance.ts'
 import { planLineageMessages } from './messages/plan-lineage.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
@@ -66,6 +68,7 @@ export const CATALOG_PARTS = {
   access: accessMessages,
   plans: plansMessages,
   fleet: fleetMessages,
+  fleetAnswer: fleetAnswerMessages,
   projects: projectsMessages,
   targetOverview: targetOverviewMessages,
   schema: schemaMessages,
@@ -75,6 +78,7 @@ export const CATALOG_PARTS = {
   connections: connectionsMessages,
   connectSheet: connectSheetMessages,
   wave9: wave9Messages,
+  performance: performanceMessages,
   infrastructure: infrastructureMessages,
   accessAdmin: accessAdminMessages,
   audit: auditMessages,
@@ -114,6 +118,7 @@ export const en = {
   ...accessMessages,
   ...plansMessages,
   ...fleetMessages,
+  ...fleetAnswerMessages,
   ...projectsMessages,
   ...targetOverviewMessages,
   ...schemaMessages,
@@ -123,6 +128,7 @@ export const en = {
   ...connectionsMessages,
   ...connectSheetMessages,
   ...wave9Messages,
+  ...performanceMessages,
   ...infrastructureMessages,
   ...accessAdminMessages,
   ...auditMessages,

@@ -1,5 +1,6 @@
 import type { DriftCheck, DriftCheckSummary, DriftFinding } from '@exponetdb/contracts'
 import {
+  ControlStoreError,
   EXDB_LOCK_NAMESPACE,
   lockKey2,
   type Queryable,
@@ -45,6 +46,16 @@ import {
   type Severity,
 } from './findings.ts'
 import { objectLabel } from './objects.ts'
+import {
+  type ChangeOrigin,
+  confirmOrigins,
+  keptAttributes,
+  keptOrigins,
+  originDetails,
+  originsOf,
+  originText,
+  storeTime,
+} from './origin.ts'
 import { observeSchema, persistSnapshot, type SnapshotDeps, scopeOfHeader } from './snapshots.ts'
 
 /**
@@ -221,7 +232,11 @@ export interface DriftCheckRecord {
 export interface DriftResult {
   readonly check: DriftCheckRecord
   /** The drifted objects with their findings (at most {@link MAX_DRIFT_FINDINGS}). */
-  readonly items: readonly { readonly item: DriftItem; readonly findingId: string }[]
+  readonly items: readonly {
+    readonly item: DriftItem
+    readonly findingId: string
+    readonly origin?: ChangeOrigin | undefined
+  }[]
   readonly truncated: boolean
 }
 
@@ -330,31 +345,45 @@ function lockTarget(tx: Tx, targetId: string) {
   ])
 }
 
-function findingDetails(item: DriftItem, baseline: string, current: string): JsonObject {
+function findingDetails(
+  item: DriftItem,
+  origin: ChangeOrigin | undefined,
+  baseline: string,
+  current: string,
+): JsonObject {
   return {
     driftKind: 'C',
     bucket: 'drifted',
     class: item.entry.class,
     key: item.entry.key.slice(0, 8).map((k) => clip(k, 256)),
     object: objectLabel(item.entry),
-    attributes: item.attributes.slice(0, 64).map((a) => clip(a, 64)),
+    attributes: keptAttributes(item.attributes),
     securityRelevant: item.securityRelevant,
     expectedHash: item.expected?.hash ?? null,
     actualHash: item.actual?.hash ?? null,
     baselineFingerprint: baseline,
     currentFingerprint: current,
+    ...(origin === undefined ? {} : { origin: originDetails(origin) }),
   }
 }
 
-function summaryOf(item: DriftItem): string {
+function summaryOf(item: DriftItem, origin: ChangeOrigin | undefined): string {
+  const what = whatOf(item)
+  if (origin === undefined) return clip(what, 1024)
+  // The names can be long: the origin is never what is cut off.
+  const text = ` ${originText(item.code, origin)}`
+  return `${clip(`${what}.`, 1024 - text.length)}${text}`
+}
+
+function whatOf(item: DriftItem): string {
   const label = objectLabel(item.entry)
   switch (item.code) {
     case 'object_added':
-      return clip(`${label} exists but is not in the expected schema`, 1024)
+      return `${label} exists but is not in the expected schema`
     case 'object_removed':
-      return clip(`${label} is expected but missing`, 1024)
+      return `${label} is expected but missing`
     case 'object_changed':
-      return clip(`${label} changed: ${item.attributes.join(', ')}`, 1024)
+      return `${label} changed: ${item.attributes.join(', ')}`
   }
 }
 
@@ -398,6 +427,29 @@ export async function recordDriftFailure(
   })
 }
 
+/**
+ * Where the deviations come from: what open findings keep, and the rest dated now. It only explains
+ * them, so when that takes too long the rest is recorded without, and the next check dates them.
+ */
+async function originsOfItems(
+  deps: DriftDeps,
+  target: TargetRecord,
+  snapshot: Snapshot,
+  readAt: string,
+  open: ReadonlyMap<string, JsonObject>,
+  items: readonly DriftItem[],
+): Promise<ReadonlyMap<string, ChangeOrigin>> {
+  let kept = keptOrigins(open, items)
+  try {
+    kept = await confirmOrigins(deps.store, target, kept)
+    const undated = items.filter((i) => !kept.has(i.dedupKey))
+    return new Map([...kept, ...(await originsOf(deps.store, target, snapshot, readAt, undated))])
+  } catch (error) {
+    if (!(error instanceof ControlStoreError && error.code === 'control_store_timeout')) throw error
+    return kept
+  }
+}
+
 /** Runs one drift check of a target against its expected schema and records the outcome. */
 export async function runDriftCheck(
   deps: DriftDeps,
@@ -424,6 +476,7 @@ export async function runDriftCheck(
       errorCode,
     })
   let snapshot: Snapshot
+  let readAt: string
   for (let attempt = 1; ; attempt++) {
     let scope: ManagedScope
     try {
@@ -432,6 +485,7 @@ export async function runDriftCheck(
       if (!(error instanceof DocumentCorrupt)) throw error
       return failedCheck(chain.baseline.fingerprint, 'INTERNAL')
     }
+    readAt = await storeTime(deps.store)
     try {
       snapshot = await observeSchema(deps, target, 'drift_check', scope)
     } catch (error) {
@@ -500,6 +554,11 @@ export async function runDriftCheck(
   const items = driftItems(diff)
   const named = new Set(items.map((i) => objectKey(i.entry)))
   const unnamed = !whole || conflicts.some((c) => !named.has(objectKey(c)))
+  const known = new Map(
+    (await openFindings(deps.store, target.targetId, 'drift')).map((f) => [f.dedupKey, f.details]),
+  )
+  const toDate = capDriftItems(items, known, deps.maxFindings ?? MAX_DRIFT_FINDINGS).recorded
+  const origins = await originsOfItems(deps, target, snapshot, readAt, known, toDate)
   const checkId = newId('smp', Date.now())
   return deps.store.transaction('observation.drift.record', async (tx) => {
     await lockTarget(tx, target.targetId)
@@ -553,19 +612,20 @@ export async function runDriftCheck(
       updated,
       resolved: resolvedCount,
     })
-    const out: { item: DriftItem; findingId: string }[] = []
+    const out: { item: DriftItem; findingId: string; origin: ChangeOrigin | undefined }[] = []
     for (const item of recorded) {
+      const origin = origins.get(item.dedupKey)
       const f = await recordFinding(tx, {
         targetId: target.targetId,
         kind: 'drift',
         code: item.code,
         severity: item.severity,
         dedupKey: item.dedupKey,
-        summary: summaryOf(item),
-        details: findingDetails(item, compared, current),
+        summary: summaryOf(item, origin),
+        details: findingDetails(item, origin, compared, current),
         checkId,
       })
-      if (out.length < MAX_DRIFT_FINDINGS) out.push({ item, findingId: f.findingId })
+      if (out.length < MAX_DRIFT_FINDINGS) out.push({ item, findingId: f.findingId, origin })
     }
     if (unnamed) {
       await recordFinding(tx, {
@@ -644,7 +704,7 @@ function changedValues(entry: CanonicalEntry | null, attributes: readonly string
 /** The drift check as the contract shows it (for a caller holding `schema.read`). */
 export function driftCheckView(result: DriftResult): DriftCheck {
   const c = result.check
-  const findings: DriftFinding[] = result.items.map(({ item, findingId }) => ({
+  const findings: DriftFinding[] = result.items.map(({ item, findingId, origin }) => ({
     id: brand('fnd', findingId),
     driftKind: 'C',
     bucket: 'drifted',
@@ -653,7 +713,10 @@ export function driftCheckView(result: DriftResult): DriftCheck {
     object: objectLabel(item.entry),
     expected: changedValues(item.expected, item.attributes),
     actual: changedValues(item.actual, item.attributes),
-    explainedByOperationId: null,
+    explainedByOperationId:
+      origin?.operationId === undefined || origin.operationId === null
+        ? null
+        : brand('op', origin.operationId),
   }))
   return {
     id: brand('smp', c.checkId),

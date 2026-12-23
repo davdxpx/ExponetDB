@@ -26,6 +26,11 @@ export interface UntrustedTextProps extends Omit<HTMLAttributes<HTMLDivElement>,
    * unreachable; the full text is on the page the link opens.
    */
   expandable?: boolean
+  /**
+   * Default false: a lone carriage return ends a line like a line feed. True marks it by its code
+   * point instead, for text a person confirms.
+   */
+  markLoneCr?: boolean
 }
 
 /**
@@ -48,6 +53,7 @@ export function UntrustedText({
   maxLines = DEFAULT_MAX_LINES,
   label,
   expandable = true,
+  markLoneCr = false,
   className,
   ...rest
 }: UntrustedTextProps): ReactNode {
@@ -56,8 +62,8 @@ export function UntrustedText({
   const expanded = expandedText === text
 
   const collapsed = useMemo(
-    () => truncateText(text, { maxCodePoints, maxLines }),
-    [text, maxCodePoints, maxLines],
+    () => truncateText(text, { maxCodePoints, maxLines, keepLoneCr: markLoneCr }),
+    [text, maxCodePoints, maxLines, markLoneCr],
   )
   const shown = useMemo(
     () =>
@@ -65,9 +71,10 @@ export function UntrustedText({
         ? truncateText(text, {
             maxCodePoints: EXPANDED_CODE_POINT_LIMIT,
             maxLines: Number.POSITIVE_INFINITY,
+            keepLoneCr: markLoneCr,
           })
         : collapsed,
-    [expanded, text, collapsed],
+    [expanded, text, collapsed, markLoneCr],
   )
   const total = useMemo(() => codePointCount(text), [text])
 
