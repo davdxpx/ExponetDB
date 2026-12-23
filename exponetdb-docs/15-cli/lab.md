@@ -15,12 +15,14 @@ anything registered there.
 
 ## 1. Quick start
 
+Step by step, with a first database: [Getting started](../getting-started.md).
+
 ```sh
 exponetdb dev up                         # inside an ExponetDB checkout: builds the image at HEAD
 exponetdb dev test smoke                 # checks the running lab
 exponetdb profile add local --server http://localhost:8480
 exponetdb dev owner --email you@example.test --open
-exponetdb login --profile local
+exponetdb login --profile local --preset admin
 ```
 
 `dev up --image <ref>` uses an ExponetDB image built elsewhere instead of
@@ -69,7 +71,15 @@ lab's equivalent of the one-time superuser step of `bootstrap.md` §5.
 **[OPEN]** A node (the Go agent on a systemd host) is not part of `dev up`:
 the agent needs root and systemd on its database host. Node scenarios run
 with `dev test host:<scenario>` on a disposable systemd host as root
-(§5), the same entrypoint as CI.
+(§5), the same entrypoint as CI. To try the agent and a backup by hand,
+[`first-backup.md`](../first-backup.md) adds a systemd container to the lab's
+network.
+
+**[DECIDED]** `serve` and `worker` of a new lab run with
+`EXPONETDB_BACKUP_EXECUTION=nonprod` and `EXPONETDB_RESTORE_EXECUTION=scratch`:
+a lab holds only disposable data. An installation leaves both off
+([adoption §5](../09-backups-and-restore/adoption.md#5-activation)). A lab made
+by an older CLI gets them with `dev reset`.
 
 ## 3. Image and source
 

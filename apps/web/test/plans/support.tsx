@@ -6,14 +6,14 @@ import type {
   StepUp,
 } from '@exponetdb/sdk/operations'
 import type { QueryClient } from '@tanstack/react-query'
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { configure, render } from '@testing-library/react'
 import { vi } from 'vitest'
 import { AppProviders } from '../../src/app/providers.tsx'
+import { type AppRouter, createAppRouter } from '../../src/app/router.ts'
 import { createReauthBridge } from '../../src/features/reauth/reauth.tsx'
 import { ApiClient } from '../../src/lib/api/client.ts'
 import { createQueryClient } from '../../src/lib/query/client.ts'
-import { routeTree } from '../../src/routeTree.gen.ts'
 
 /**
  * A fake server for the plan review page, the approvals queue, the step-up
@@ -399,7 +399,7 @@ export function operationFor(id: string, over: Partial<OperationRead> = {}): Ope
 }
 
 export interface Mounted {
-  readonly router: ReturnType<typeof createRouter>
+  readonly router: AppRouter
   readonly queryClient: QueryClient
   readonly fetchFn: ReturnType<typeof vi.fn>
 }
@@ -422,10 +422,7 @@ export function mountApp(initialPath: string, world: World): Mounted {
     cookies: () => '__Host-exdb_csrf=t',
     onSessionGone: vi.fn(),
   })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [initialPath] }),
-  })
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }))
   const queryClient = createQueryClient()
   render(
     <AppProviders

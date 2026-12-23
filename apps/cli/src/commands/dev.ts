@@ -309,7 +309,7 @@ export const devCommands: readonly CommandSpec[] = [
       return statusResult('dev up', s, [
         `exponetdb profile add ${env.labId} --server ${s.server ?? ''}`,
         `exponetdb dev owner --lab ${env.labId} --email <you@example.test> --open`,
-        `exponetdb login --profile ${env.labId}`,
+        `exponetdb login --profile ${env.labId} --preset admin`,
         `exponetdb dev test smoke --lab ${env.labId}`,
       ])
     },
@@ -416,19 +416,24 @@ export const devCommands: readonly CommandSpec[] = [
       if (input.flags['open'] === true) ctx.io.openBrowser(link)
       return result({
         command: 'dev owner',
-        data: { labId: env.labId, file, validMinutes: 30, opened: input.flags['open'] === true },
+        data: {
+          labId: env.labId,
+          file,
+          validMinutes: 30,
+          openRequested: input.flags['open'] === true,
+        },
         blocks: [
           {
             kind: 'text',
             lines: [
               `The single-use setup link (30 minutes) is in ${file} (0600).`,
               input.flags['open'] === true
-                ? 'It was opened in your browser: register a passkey, set a password and confirm an authenticator app.'
+                ? 'Your browser was asked to open it; if no window appears, open the link from the file yourself. The page asks for a passkey, a password and an authenticator app.'
                 : 'Open it in a browser on this machine; it is never printed.',
             ],
           },
         ],
-        next: [`exponetdb login --server http://localhost:${lab.port}`],
+        next: [`exponetdb login --server http://localhost:${lab.port} --preset admin`],
       })
     },
   },

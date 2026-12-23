@@ -8,6 +8,7 @@ import {
   fleetFixture,
   healthFixture,
   iso,
+  json,
   mountApp,
   operationFixture,
   World,
@@ -15,243 +16,299 @@ import {
 
 afterEach(cleanup)
 
-/** A key-number card: a link while it is counted, named by its label first. */
-const kpiList = (): HTMLElement => screen.getByRole('list', { name: 'Key numbers' })
-const kpi = (label: string): HTMLElement =>
-  within(kpiList()).getByRole('link', { name: new RegExp(`^${label}`) })
-const findKpi = async (label: string): Promise<HTMLElement> =>
-  within(await screen.findByRole('list', { name: 'Key numbers' })).getByRole('link', {
-    name: new RegExp(`^${label}`),
-  })
-const kpiItem = (id: string): HTMLElement =>
-  document.querySelector(`[data-kpi="${id}"]`) as HTMLElement
+/** An overview of the backups: every cluster protected unless a test says otherwise. */
+function withBackups(world: World, over: Record<string, number> = {}): World {
+  world.handlers.push(({ method, path }) =>
+    method === 'GET' && path.startsWith('/api/v1/backups/overview')
+      ? json(200, {
+          clusters: [],
+          counts: { protected: 2, atRisk: 0, unprotected: 0, unproven: 0, unknown: 0, ...over },
+          nextCursor: null,
+          observedAt: iso(),
+          source: 'inferred',
+        })
+      : undefined,
+  )
+  return world
+}
 
-describe('the fleet overview', () => {
-  it('shows each key number as one card that is a link to the list that explains it', async () => {
-    const world = new World()
+const NO_WORK = {
+  available: true,
+  awaiting_approval: 0,
+  running: 0,
+  needs_attention: 0,
+  needs_reconciliation: 0,
+  slow: 0,
+  failed_recently: 0,
+  verification_failed_recently: 0,
+  lowerBound: false,
+  lowerBoundReason: null,
+  observedAt: iso(),
+  source: 'live',
+} as const
+
+const EVERY_READ = [
+  'targets.read',
+  'migrations.read',
+  'nodes.read',
+  'access.read',
+  'backups.read',
+  'diagnostics.read',
+  'schema.read',
+] as const
+
+/** A world in which every area is good and may be read. */
+function goodWorld(): World {
+  const world = withBackups(new World())
+  world.permissions = [...EVERY_READ]
+  const base = fleetFixture()
+  world.fleet = fleetFixture({
+    targets: {
+      ...base.targets,
+      total: 2,
+      byHealth: {
+        healthy: 2,
+        degraded: 0,
+        unhealthy: 0,
+        unreachable: 0,
+        unknown: 0,
+        suspended: 0,
+      },
+    },
+    operations: NO_WORK,
+    findings: {
+      ...NO_WORK,
+      open: 0,
+      bySeverity: { critical: 0, warning: 0, info: 0 },
+    } as never,
+  })
+  return world
+}
+
+const title = (name: string | RegExp) => screen.findByRole('heading', { level: 2, name })
+const row = (area: string): HTMLElement =>
+  document.querySelector(`[data-area="${area}"]`) as HTMLElement
+
+describe('the answer to "is everything all right?"', () => {
+  it('is one sentence with the five areas it rests on', async () => {
+    const world = goodWorld()
     mountApp('/', world)
-    const databases = await findKpi('Databases')
-    expect(databases).toHaveAttribute('href', '/targets')
-    expect(databases.textContent).toContain('7')
-    expect(databases.textContent).toContain('3 production · 4 non-production')
-    expect(kpi('Critical findings')).toHaveAttribute('href', '/findings?severity=critical')
-    expect(kpi('Critical findings').textContent).toContain('Of 9 open findings')
-    expect(kpi('Needs attention')).toHaveAttribute(
-      'href',
-      '/changes/operations?state=needs_attention',
-    )
-    expect(kpi('Awaiting approval')).toHaveAttribute('href', '/approvals')
-    expect(kpi('Running')).toHaveAttribute('href', '/changes/operations?state=running')
-    // A card is one link with nothing interactive inside, so it is reached once and opens in a
-    // new tab like any link; there is no separate underlined word at its foot.
-    for (const id of ['targets', 'critical', 'attention', 'approval', 'running']) {
-      const item = kpiItem(id)
-      expect(within(item).getAllByRole('link')).toHaveLength(1)
-      expect(item.querySelector('a a, a button')).toBeNull()
-    }
-    // Where the counts came from is said once, not on every card.
-    expect(document.querySelector('[data-fleet-as-of]')?.textContent).toContain(
-      'Counted by the server from sampled data',
-    )
-    // One request each, however many targets there are: no read per target. The worst targets
-    // come from one list read (the one the Databases page shares), never from a read per row.
+    await title('Everything is all right.')
+    const areas = screen.getByRole('list', { name: 'What was checked' })
+    expect(areas.querySelectorAll('[data-area]')).toHaveLength(5)
+    expect(areas.querySelectorAll('[data-level="ok"]')).toHaveLength(5)
+    expect(document.querySelector('[data-verdict-basis]')).toHaveTextContent(/^Checked just now/)
+    // Nothing is listed as needing a person, because nothing does.
+    expect(screen.queryByRole('heading', { name: 'Operations that need a person' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Newest open critical findings' })).toBeNull()
+    // No read grows with the number of databases (C-28).
     expect(world.gets('/api/v1/fleet')).toHaveLength(1)
-    expect(world.apiRequests.every((r) => !/\/targets\/[^?]/.test(r.path))).toBe(true)
-    await screen.findByText('Targets that need attention')
-    expect(world.gets('/api/v1/targets')).toHaveLength(1)
+    expect(world.gets('/api/v1/findings')).toHaveLength(0)
+    expect(world.gets('/api/v1/backups/overview')[0]?.path).toContain('limit=1')
   })
 
-  it('makes a non-zero count of work for a person loud and leaves zero quiet', async () => {
-    const world = new World()
-    world.fleet = fleetFixture({
-      operations: {
-        available: true,
-        awaiting_approval: 0,
-        running: 2,
-        needs_attention: 3,
-        lowerBound: false,
-        lowerBoundReason: null,
-        observedAt: iso(),
-        source: 'live',
-      },
-    })
+  it('names what is wrong, each line a link that says its level in words', async () => {
+    const world = withBackups(new World(), { unprotected: 1 })
+    world.permissions = ['nodes.read']
     mountApp('/', world)
-    await findKpi('Databases')
-    expect(kpi('Critical findings')).toHaveAttribute('data-tone', 'critical')
-    expect(kpi('Needs attention')).toHaveAttribute('data-tone', 'critical')
-    expect(kpi('Awaiting approval')).toHaveAttribute('data-tone', 'neutral')
-    expect(kpi('Running')).toHaveAttribute('data-tone', 'info')
-  })
-
-  it('says "at least N" when the server marks a count as a lower bound, with its reason', async () => {
-    const world = new World()
-    const base = fleetFixture()
-    world.fleet = fleetFixture({
-      targets: {
-        ...base.targets,
-        total: 1000,
-        lowerBound: true,
-        lowerBoundReason: 'The list is bounded at 1000 targets.',
-      },
-      operations: {
-        available: true,
-        awaiting_approval: 1,
-        running: 50,
-        needs_attention: 0,
-        lowerBound: true,
-        lowerBoundReason: 'Only the newest 50 operations were counted.',
-        observedAt: iso(),
-        source: 'live',
-      },
-    })
-    mountApp('/', world)
-    expect((await findKpi('Databases')).textContent).toContain('At least 1,000')
-    expect(screen.getByText('The list is bounded at 1000 targets.')).toBeInTheDocument()
-    expect(kpi('Running').textContent).toContain('At least 50')
-    expect(screen.getAllByText('Only the newest 50 operations were counted.')).toHaveLength(3)
-    // The health counts of a bounded fleet are floors too.
-    const health = screen.getByRole('list', { name: 'Targets by health state' })
-    expect(within(health).getAllByText(/^At least/)).not.toHaveLength(0)
-  })
-
-  it('renders an unavailable findings part with its reason as a plain card, never as zero or a link', async () => {
-    const world = new World()
-    world.fleet = fleetFixture({ findings: { available: false, reason: 'permission_denied' } })
-    mountApp('/', world)
-    const findings = await screen.findByRole('group', { name: 'Critical findings' })
-    expect(findings.textContent).toContain(
-      'You do not have permission to see this part. It is not zero.',
-    )
-    expect(findings.textContent).toContain('permission_denied')
-    expect(findings).toHaveAttribute('data-part', 'unavailable')
-    expect(within(findings).queryByText('0')).toBeNull()
-    expect(within(kpiItem('critical')).queryByRole('link')).toBeNull()
-    // The other parts are still counted, and the severity meter is not drawn from nothing:
-    // its place says why.
-    expect(kpi('Running').textContent).toContain('2')
-    expect(document.querySelector('[role="img"][aria-label*="critical"]')).toBeNull()
-    expect(document.querySelector('[data-severity-meter="unavailable"]')).toHaveTextContent(
-      'You do not have permission to see this part. It is not zero.',
-    )
-  })
-
-  it('renders an unavailable operations part with its reason, never as zero', async () => {
-    const world = new World()
-    world.fleet = fleetFixture({ operations: { available: false, reason: 'store_unavailable' } })
-    mountApp('/', world)
-    await screen.findByRole('group', { name: 'Awaiting approval' })
-    for (const name of ['Awaiting approval', 'Running', 'Needs attention']) {
-      const card = screen.getByRole('group', { name })
-      expect(card).toHaveAttribute('data-part', 'unavailable')
-      expect(card.textContent).toContain('The server could not count this part. It is not zero.')
-      expect(within(card).queryByText('0')).toBeNull()
-      expect(within(card).queryByRole('link')).toBeNull()
-    }
-  })
-
-  it('shows backup health in its own small slot; a failed read is named, with no number', async () => {
-    mountApp('/', new World())
-    const slot = (await screen.findByRole('heading', { name: 'Backups' })).closest(
-      '[data-slot="fleet-backups"]',
-    ) as HTMLElement
-    // This fake server has no backup overview: the slot says the read failed (test/wave9 covers the rest).
-    expect(await within(slot).findByText('Could not read backup protection')).toBeInTheDocument()
-    expect(slot.querySelector('[data-count]')).toBeNull()
-  })
-
-  it('shows a part counted long ago as stale, on that card only', async () => {
-    const world = new World()
-    world.fleet = fleetFixture({
-      operations: {
-        available: true,
-        awaiting_approval: 4,
-        running: 0,
-        needs_attention: 0,
-        lowerBound: false,
-        lowerBoundReason: null,
-        observedAt: iso(30 * 60_000),
-        source: 'cached',
-      },
-    })
-    mountApp('/', world)
-    await findKpi('Awaiting approval')
-    expect(kpi('Awaiting approval').querySelector('[data-stale]')).toHaveTextContent(/Out of date/)
-    expect(kpi('Databases').querySelector('[data-stale]')).toBeNull()
-  })
-
-  it('never shows unknown targets as healthy, and links each state to the filtered list', async () => {
-    mountApp('/', new World())
-    const states = await screen.findByRole('list', { name: 'Targets by health state' })
-    const unknown = states.querySelector('[data-health-row="unknown"]') as HTMLElement
-    expect(within(unknown).getByText('Unknown')).toBeInTheDocument()
-    expect(unknown.querySelector('[data-health="unknown"]')).not.toBeNull()
-    expect(unknown.querySelector('[data-health="healthy"]')).toBeNull()
+    // One unhealthy database, three stopped changes, two critical findings, one open cluster.
+    await title('7 things need you now.')
     expect(
-      // Named as it reads (the state, then the count), WCAG 2.5.3.
-      within(unknown).getByRole('link', { name: /^Unknown\s*2$/ }),
-    ).toHaveAttribute('href', '/targets?health=unknown')
-    // The bar is as wide per state as its share; unknown is its own segment.
-    const bar = screen.getByRole('img', { name: /^Targets by health:/ })
-    expect(bar.getAttribute('aria-label')).toBe(
-      'Targets by health: 1 unhealthy, 1 degraded, 2 unknown, 3 healthy',
-    )
-    expect(bar.querySelector('[data-health-segment="unknown"]')).not.toBeNull()
-    expect(bar.querySelector('[data-health-segment="unreachable"]')).toBeNull()
-    expect(screen.getByText(/Unknown means no recent sample/)).toBeInTheDocument()
+      within(row('databases')).getByRole('link', { name: /^Problem: ?1 database is/ }),
+    ).toHaveAttribute('href', '/targets?health=unhealthy')
+    expect(
+      within(row('databases')).getByRole('link', {
+        name: /^Not known: ?2 databases have no current/,
+      }),
+    ).toHaveAttribute('href', '/targets?sort=health')
+    expect(
+      within(row('backups')).getByRole('link', { name: /^Problem: ?1 cluster is not/ }),
+    ).toHaveAttribute('href', '/backups?state=unprotected')
+    expect(row('exponetdb')).toHaveAttribute('data-level', 'ok')
   })
 
-  it('shows a failed fleet read as an error and not as empty cards', async () => {
-    const world = new World()
-    world.failures.set('GET /api/v1/fleet', {
-      status: 500,
-      code: 'INTERNAL',
-      message: 'The store did not answer.',
-    })
+  it('does not say all right when a read failed: the area says it could not be read', async () => {
+    const world = goodWorld()
+    world.failures.set('GET /api/v1/backups/overview', { status: 500, code: 'INTERNAL' })
     mountApp('/', world)
-    expect(await screen.findByText(/Could not read Fleet overview/)).toBeInTheDocument()
-    expect(screen.getByText(/This does not mean there is no Fleet overview/)).toBeInTheDocument()
-    expect(screen.queryByRole('list', { name: 'Key numbers' })).toBeNull()
-    expect(screen.queryByRole('list', { name: 'Targets by health state' })).toBeNull()
+    await title('No problem found, but not everything could be checked.')
+    expect(row('backups')).toHaveTextContent('Could not be read. This does not mean it is fine.')
+    expect(row('backups')).toHaveAttribute('data-level', 'unknown')
+    expect(document.querySelector('[data-verdict-basis]')).toHaveTextContent(
+      'Some areas could not be read.',
+    )
   })
 
-  it('shows the loading state while the fleet is being read', async () => {
-    const world = new World()
+  it('does not say all right to a person who may not see an area', async () => {
+    const world = goodWorld()
+    world.permissions = EVERY_READ.filter((permission) => permission !== 'nodes.read')
+    mountApp('/', world)
+    await title('No problem found, but not everything could be checked.')
+    expect(row('exponetdb')).toHaveTextContent('You may not see this')
+    expect(world.gets('/api/v1/installation/health')).toHaveLength(0)
+  })
+
+  it('does not trust an old count (stale) or a partial one', async () => {
+    const world = goodWorld()
+    world.fleet = {
+      ...world.fleet,
+      operations: { ...NO_WORK, observedAt: iso(30 * 60_000) },
+      targets: { ...world.fleet.targets, lowerBound: true, lowerBoundReason: 'bounded' },
+    } as typeof world.fleet
+    mountApp('/', world)
+    await title('No problem found, but not everything could be checked.')
+    expect(row('changes')).toHaveTextContent('The last answer is old.')
+    expect(row('databases')).toHaveTextContent('Only part of it could be counted.')
+  })
+
+  it('names the changes that did not end well or do not move, from the one fleet read', async () => {
+    const world = goodWorld()
+    world.fleet = {
+      ...world.fleet,
+      operations: { ...NO_WORK, failed_recently: 2, slow: 1, verification_failed_recently: 1 },
+    }
+    mountApp('/', world)
+    await title('4 things are worth a look.')
+    expect(row('changes')).toHaveTextContent('2 changes failed in the last two days.')
+    expect(row('changes')).toHaveTextContent(
+      '1 change did not pass the check in the last two days.',
+    )
+    expect(row('changes')).toHaveTextContent('for over half an hour')
+    // The list below leaves out the system's own regular reads.
+    const lists = world.gets('/api/v1/operations').map((r) => r.path)
+    expect(lists).toHaveLength(1)
+    expect(lists[0]).toContain('routine=exclude')
+  })
+
+  it('stays with its answer while a failed read is asked again', async () => {
+    const world = goodWorld()
+    world.failures.set('GET /api/v1/fleet', { status: 403, code: 'PERMISSION_DENIED' })
+    world.operations = [operationFixture()]
+    const { queryClient } = mountApp('/', world)
+    await title('No problem found, but not everything could be checked.')
+    await screen.findByRole('heading', { name: 'Operations that need a person' })
+    let release: () => void = () => {}
+    world.delays.set('/api/v1/fleet', new Promise<void>((resolve) => (release = resolve)))
+    const asked = world.gets('/api/v1/fleet').length
+    void queryClient.refetchQueries({ queryKey: ['fleet', 'counts'] })
+    await expect.poll(() => queryClient.getQueryState(['fleet', 'counts'])?.status).toBe('pending')
+    expect(screen.queryByText('Checking…')).toBeNull()
+    expect(
+      screen.getByText('No problem found, but not everything could be checked.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Operations that need a person' })).toBeVisible()
+    release()
+    await expect.poll(() => world.gets('/api/v1/fleet').length).toBeGreaterThan(asked)
+  })
+
+  it('does not say all right to a person who may not see every kind of change', async () => {
+    const world = goodWorld()
+    // The server leaves out what this person may not read, without a word: a zero proves nothing.
+    world.permissionScopes.set('access.read', [
+      { kind: 'product', productId: 'prd_01M4S9000000000000000000P1' },
+    ])
+    mountApp('/', world)
+    await title('No problem found, but not everything could be checked.')
+    expect(row('changes')).toHaveTextContent('You may not see every kind of change')
+  })
+
+  it('still lists stopped changes and critical findings when the fleet read failed', async () => {
+    const world = goodWorld()
+    world.failures.set('GET /api/v1/fleet', { status: 500, code: 'INTERNAL' })
+    world.operations = [operationFixture()]
+    world.findings = [findingFixture('shop/platform/production')]
+    mountApp('/', world)
+    await screen.findByRole('list', { name: 'Operations that need attention, newest first' })
+    await screen.findByRole('list', { name: 'Newest open critical findings' })
+    expect(screen.queryByText('Everything is all right.')).toBeNull()
+  })
+
+  it('names what needs a person beside the first steps, while no database is connected', async () => {
+    const world = withBackups(goodWorld(), {})
+    world.handlers.unshift(({ path }) =>
+      path.startsWith('/api/v1/backups/overview')
+        ? json(200, {
+            clusters: [],
+            counts: { protected: 0, atRisk: 0, unprotected: 1, unproven: 0, unknown: 0 },
+            nextCursor: null,
+            observedAt: iso(),
+            source: 'inferred',
+          })
+        : undefined,
+    )
+    world.fleet = {
+      ...world.fleet,
+      targets: {
+        ...world.fleet.targets,
+        total: 0,
+        byHealth: { ...world.fleet.targets.byHealth, healthy: 0 },
+      },
+    }
+    mountApp('/', world)
+    const list = await screen.findByRole('list', { name: 'Also worth knowing' })
+    expect(list.querySelectorAll('[data-area]')).toHaveLength(1)
+    expect(list).toHaveTextContent('1 cluster is not protected.')
+    expect(screen.queryByText('Everything is all right.')).toBeNull()
+  })
+
+  it('says it is checking while the reads run, never a state', async () => {
+    const world = goodWorld()
     let release: () => void = () => {}
     world.delays.set('/api/v1/fleet', new Promise<void>((resolve) => (release = resolve)))
     mountApp('/', world)
-    expect(await screen.findAllByText(/Loading/)).not.toHaveLength(0)
-    expect(screen.queryByRole('list', { name: 'Key numbers' })).toBeNull()
+    await title('Checking…')
     release()
-    expect(await findKpi('Databases')).toBeInTheDocument()
+    await title('Everything is all right.')
   })
 
   it('reads every part again on Refresh', async () => {
-    const world = new World()
+    const world = goodWorld()
     mountApp('/', world)
-    await findKpi('Databases')
-    await screen.findByText('Targets that need attention')
-    const before = world.gets('/api/v1/fleet').length
+    await title('Everything is all right.')
+    const paths = ['/api/v1/fleet', '/api/v1/backups/overview', '/api/v1/installation/health']
+    const before = paths.map((path) => world.gets(path).length)
     screen.getByRole('button', { name: 'Refresh' }).click()
-    await findKpi('Databases')
-    await expect.poll(() => world.gets('/api/v1/fleet').length).toBeGreaterThan(before)
+    for (const [i, path] of paths.entries()) {
+      await expect.poll(() => world.gets(path).length).toBeGreaterThan(before[i] ?? 0)
+    }
   })
 })
 
-describe('the open findings by severity', () => {
-  it('splits the open findings by severity from the counts, each severity a link to its list', async () => {
-    const world = new World()
-    mountApp('/', world)
-    const meter = await screen.findByRole('img', { name: '2 critical, 3 warning, 4 info' })
-    expect(meter.querySelectorAll('[data-severity-segment]')).toHaveLength(3)
-    expect(screen.getByRole('link', { name: /^Warning\s*3$/ })).toHaveAttribute(
-      'href',
-      '/findings?severity=warning',
+describe('the recent changes', () => {
+  const world = (over: Record<string, unknown> = {}): World => {
+    const w = goodWorld()
+    w.handlers.push(({ path }) =>
+      path.startsWith('/api/v1/operations') && path.includes('routine=exclude')
+        ? json(200, {
+            items: [operationFixture({ state: 'succeeded', ...over })],
+            nextCursor: null,
+          })
+        : undefined,
     )
-    // Counting costs the fleet read only: the page never lists findings to aggregate them.
-    expect(world.gets('/api/v1/findings').every((r) => r.path.includes('limit=5'))).toBe(true)
-    expect(
-      screen.getByText(/needs a summary read the server does not offer yet/),
-    ).toBeInTheDocument()
+    return w
+  }
+
+  it('says what happened in plain words, with its state, linked to the change', async () => {
+    mountApp('/', world())
+    const list = await screen.findByRole('list', { name: 'Recent changes' })
+    expect(within(list).getByRole('link', { name: 'Migration' })).toHaveAttribute(
+      'href',
+      '/changes/operations/op_01M4S9000000000000000000Q1',
+    )
+    expect(list).toHaveTextContent('shop/platform/production')
+    expect(list).toHaveTextContent('Succeeded')
+  })
+
+  it('shows a kind it does not know as the server sent it, marked', async () => {
+    mountApp('/', world({ kind: `odd${BIDI}.kind` }))
+    const list = await screen.findByRole('list', { name: 'Recent changes' })
+    expect(list).toHaveTextContent('⟨U+202E⟩')
+    expect(list.textContent).not.toContain(BIDI)
+  })
+
+  it('says none has run only after a successful read (empty)', async () => {
+    mountApp('/', goodWorld())
+    expect(await screen.findByText(/^No change has run yet/)).toBeInTheDocument()
   })
 })
 
@@ -289,13 +346,6 @@ describe('the newest critical findings', () => {
     expect(list.textContent).toContain('<script>window.__x = 1</script>')
   })
 
-  it('says that no critical finding is open only after a successful read', async () => {
-    mountApp('/', new World())
-    expect(
-      await screen.findByText('The read succeeded and no critical finding is open.'),
-    ).toBeInTheDocument()
-  })
-
   it('shows a failed findings read as failed, not as none', async () => {
     const world = new World()
     world.failures.set('GET /api/v1/findings', {
@@ -306,8 +356,8 @@ describe('the newest critical findings', () => {
     mountApp('/', world)
     expect(await screen.findByText('You may not read findings.')).toBeInTheDocument()
     expect(screen.queryByText('The read succeeded and no critical finding is open.')).toBeNull()
-    // The counts above are unaffected.
-    expect(await findKpi('Databases')).toBeInTheDocument()
+    // The answer above is unaffected.
+    expect(row('findings')).toHaveTextContent('2 critical findings are open.')
   })
 
   it('names what is missing when more findings exist than the list shows', async () => {
@@ -340,7 +390,7 @@ describe('the Control Plane health', () => {
   it('lists the components with state, source and age', async () => {
     mountApp('/', cpWorld())
     const list = await screen.findByRole('list', { name: 'Control Plane components' })
-    expect(within(list).getByText('control-store')).toBeInTheDocument()
+    expect(within(list).getByText('control_store')).toBeInTheDocument()
     expect(within(list).getByText('live')).toBeInTheDocument()
     expect(screen.getByText('Overall: Operational')).toBeInTheDocument()
   })
@@ -397,7 +447,7 @@ describe('accessibility', () => {
       operations: { available: false, reason: 'permission_denied' },
     })
     mountApp('/', world)
-    await screen.findByRole('group', { name: 'Critical findings' })
+    await screen.findByText('1 database is unhealthy.', { selector: 'span' })
     expect(await axeViolations(document.body)).toEqual([])
   })
 })
@@ -409,15 +459,16 @@ describe('the operations that need a person', () => {
     mountApp('/', world)
     // Named by what it shows (kind, subject, tier, state), not by a label that hides it.
     const link = await screen.findByRole('link', {
-      name: /migration\.apply.*shop\/platform\/production/,
+      name: /^Migration.*shop\/platform\/production/,
     })
     expect(link).toHaveAttribute('href', '/changes/operations/op_01M4S9000000000000000000Q1')
-    expect(link.textContent).toContain('migration.apply')
+    expect(link.textContent).toContain('Migration')
     expect(link.textContent).toContain('shop/platform/production')
     expect(link.querySelector('a, button')).toBeNull()
-    const request = world.gets('/api/v1/operations')[0]?.path ?? ''
-    expect(request).toContain('state=needs_attention')
-    expect(request).toContain('limit=5')
+    const requests = world.gets('/api/v1/operations').map((r) => r.path)
+    expect(requests.some((p) => p.includes('state=needs_attention') && p.includes('limit=5'))).toBe(
+      true,
+    )
   })
 
   it('says none needs attention only after a successful read (empty)', async () => {
@@ -435,7 +486,9 @@ describe('the operations that need a person', () => {
       message: 'Operations could not be listed.',
     })
     mountApp('/', world)
-    expect(await screen.findByText('Operations could not be listed.')).toBeInTheDocument()
+    // The stopped ones and the recent ones are two reads; both say so.
+    await expect.poll(() => screen.queryAllByText('Operations could not be listed.').length).toBe(2)
+    expect(screen.queryByText(/^No change has run yet/)).toBeNull()
     expect(screen.queryByText('The read succeeded and no operation needs attention.')).toBeNull()
   })
 
