@@ -261,7 +261,7 @@ would read production data through `verify.sql` without the approval
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
 | `nodes_list` | `nodes.read` | RO | filters | nodes with state, versions, last heartbeat; a restricted grant sees the nodes whose server it covers ([authorization.md §1](../08-auth-and-security/authorization.md)) | `GET /nodes` | 7, served |
-| `node_status` | `nodes.read` | RO | `node` | capabilities, host metrics, PostgreSQL service status, configuration summary, certificate expiry, pending restart | `GET /nodes/{id}` | 7, served |
+| `node_status` | `nodes.read` | RO | `node` | capabilities, host metrics, PostgreSQL service status, configuration summary, certificate expiry, pending restart; since version 5 `serviceState`, `restart`, `notReported` and the inodes say what is not known | `GET /nodes/{id}` | 7, served |
 | `node_plan` | `nodes.plan` | — | **not offered through MCP** (OD-29, 2026-10-12): node changes are planned through REST and the CLI only (`POST /nodes/{id}/plans`) | — | — | not offered |
 
 ## 10. Audit

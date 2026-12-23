@@ -30,10 +30,18 @@ export interface NodeStatusRead extends NodeRead {
     clusterId: string | null
     localName: string
     running: boolean
+    serviceState: 'running' | 'stopped' | 'not_known'
     pendingRestart: boolean
+    restart: 'pending' | 'none' | 'not_known'
     serverCertificateExpiresAt: string | null
   }[]
-  readonly host: { loadAverage1m: number; memoryUsedBytes: number; diskUsedPercent: number } | null
+  readonly host: {
+    loadAverage1m: number
+    memoryUsedBytes: number
+    diskUsedPercent: number
+    diskInodesUsedPercent: number | null
+    notReported: ('load' | 'memory' | 'disk')[]
+  } | null
   readonly nodeCertificateExpiresAt: string | null
   readonly source: 'agent_reported' | 'inferred'
   readonly observedAt: string
@@ -102,17 +110,29 @@ function entriesOf(value: unknown): Map<string, Readonly<Record<string, unknown>
   return entries
 }
 
+/** What a heartbeat's `serviceState` says; every other word (starting, stopping, unknown) does not say it. */
+const SERVICE_STATES: ReadonlyMap<string | null, 'running' | 'stopped'> = new Map([
+  ['running', 'running'],
+  ['stopped', 'stopped'],
+  ['failed', 'stopped'],
+])
+
+/** States in which the gateway takes a node's heartbeats: in any other one the last is history. */
+const HEARD = new Set(['pending_binding', 'active', 'degraded'])
+
 /**
- * The clusters a node serves. The agent lists them in its hello (what runs, with the PostgreSQL
- * system identifier) and its heartbeat refines the state of each one it reports (service state,
- * pending restart, server certificate). The heartbeat alone was read before and the agent sends
- * none, so the view was always empty (TC-016). A cluster the node reports without a heartbeat
- * entry keeps the hello's running state; whether a restart is pending is then not reported and
- * reads `false` (the REST shape has no unknown), the certificate expiry reads `null`.
+ * The clusters a node serves (TC-016): those its hello lists (with the PostgreSQL system
+ * identifier) and those its heartbeat lists. What the hello says about running is as old as the
+ * session, so `serviceState` and `restart` come from the last heartbeat alone, while it is recent
+ * (`current`), and are `not_known` otherwise: agents up to 0.9.0 list no cluster there. An agent
+ * sends zeros for what it could not read; the WAL directory of a server is never empty, so without
+ * its size nothing else was read either (protocol.md §3). `running` and `pendingRestart` stay as
+ * released clients know them.
  */
 function clustersOf(
   row: Row,
   registryIds: ReadonlyMap<string, string>,
+  current: boolean,
 ): NodeStatusRead['clusters'] {
   const hello = entriesOf(row.json('clusters'))
   const beat = entriesOf(record(row.json('heartbeat'))['clusters'])
@@ -120,6 +140,7 @@ function clustersOf(
     const known = hello.get(localName)
     const reported = beat.get(localName)
     const systemIdentifier = str(known?.['systemIdentifier'])
+    const read = (num(reported?.['walDirectoryBytes']) ?? 0) > 0
     return {
       clusterId: systemIdentifier === null ? null : (registryIds.get(systemIdentifier) ?? null),
       localName,
@@ -127,7 +148,15 @@ function clustersOf(
         reported === undefined
           ? known?.['running'] === true
           : reported['serviceState'] === 'running',
+      serviceState:
+        (current ? SERVICE_STATES.get(str(reported?.['serviceState'])) : undefined) ?? 'not_known',
       pendingRestart: reported?.['pendingRestart'] === true,
+      restart:
+        !current || !read
+          ? 'not_known'
+          : reported?.['pendingRestart'] === true
+            ? 'pending'
+            : 'none',
       serverCertificateExpiresAt: str(reported?.['serverCertificateExpiresAt']),
     }
   })
@@ -142,22 +171,39 @@ function statusRead(
   const beat = row.dateOrNull('last_heartbeat_at')
   const host = record(heartbeat['host'])
   const mounts = Array.isArray(host['mounts']) ? host['mounts'] : []
-  const disk = mounts.reduce<number>((max, m) => {
-    const r = record(m)
-    const used = num(r['usedBytes'])
-    const total = num(r['totalBytes'])
-    return used !== null && total !== null && total > 0 ? Math.max(max, (100 * used) / total) : max
-  }, 0)
+  const fullest = (percentOf: (mount: Readonly<Record<string, unknown>>) => number | null) => {
+    const reported = mounts.map((m) => percentOf(record(m))).filter((p) => p !== null)
+    return reported.length === 0
+      ? null
+      : Math.min(100, Math.floor(Math.max(0, ...reported) * 10) / 10)
+  }
+  // The agent sends 0 for what it could not read. No host uses no memory, and a filesystem that
+  // counts no inodes reports 0 of them used; a load of 0 is real.
+  const load = num(host['load1'])
+  const memory = num(host['memoryUsedBytes']) || null
+  const disk = fullest((m) => {
+    const used = num(m['usedBytes'])
+    const total = num(m['totalBytes'])
+    return used !== null && total !== null && total > 0 ? (100 * used) / total : null
+  })
+  const current =
+    HEARD.has(row.text('state')) && beat !== null && nowMs - beat.getTime() <= OFFLINE_AFTER_MS
   return {
     ...nodeRead(row, nowMs),
-    clusters: clustersOf(row, registryIds),
+    clusters: clustersOf(row, registryIds, current),
     host:
       beat === null
         ? null
         : {
-            loadAverage1m: num(host['load1']) ?? 0,
-            memoryUsedBytes: num(host['memoryUsedBytes']) ?? 0,
-            diskUsedPercent: Math.min(100, Math.round(disk * 10) / 10),
+            loadAverage1m: load ?? 0,
+            memoryUsedBytes: memory ?? 0,
+            diskUsedPercent: disk ?? 0,
+            diskInodesUsedPercent: fullest((m) => num(m['inodesUsedPercent']) || null),
+            notReported: [
+              ...(load === null ? (['load'] as const) : []),
+              ...(memory === null ? (['memory'] as const) : []),
+              ...(disk === null ? (['disk'] as const) : []),
+            ],
           },
     nodeCertificateExpiresAt: row.dateOrNull('certificate_expires_at')?.toISOString() ?? null,
     source: beat === null ? 'inferred' : 'agent_reported',

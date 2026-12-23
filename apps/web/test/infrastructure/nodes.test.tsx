@@ -144,6 +144,39 @@ describe('the nodes page', () => {
 })
 
 describe('the node page', () => {
+  it('says that a cluster is not reported, neither running nor stopped, and shows no zero for the host', async () => {
+    const world = new World()
+    const [cluster] = nodeStatus().clusters
+    if (cluster === undefined) throw new Error('fixture')
+    world.status = nodeStatus({
+      clusters: [
+        { ...cluster, serviceState: 'not_known', restart: 'not_known' },
+        { ...cluster, localName: '17/busy', serviceState: 'running', restart: 'not_known' },
+        { ...cluster, localName: '17/down', serviceState: 'stopped', restart: 'not_known' },
+      ],
+      host: {
+        loadAverage1m: 0,
+        memoryUsedBytes: 0,
+        diskUsedPercent: 0,
+        diskInodesUsedPercent: null,
+        notReported: ['memory', 'disk'],
+      },
+    })
+    mountApp(DETAIL, world)
+    const status = await waitFor(() => {
+      const found = document.getElementById('node-status')
+      if (found?.textContent?.includes('17/main') !== true) throw new Error('wait')
+      return found
+    })
+    expect(status).toHaveTextContent('Not known whether it runs')
+    expect(status).toHaveTextContent('Running · not known whether a restart is pending')
+    expect(status).toHaveTextContent('Not running')
+    expect(status).not.toHaveTextContent('Restart pending')
+    expect(status).toHaveTextContent(
+      'Load: 0.00. Memory used: Not known. Fullest disk by space: Not known, by inodes: Not known.',
+    )
+  })
+
   it('shows status, capabilities, host, clusters and recent jobs, and passes axe', async () => {
     const world = new World()
     world.jobs = [

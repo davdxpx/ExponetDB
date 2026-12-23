@@ -43,6 +43,25 @@ function capabilityRows(n: Pick<NodeStatus, 'capabilities'>): string[][] {
   })
 }
 
+/** The host values of the last heartbeat (its age is the row "Observed" before them); what the agent did not report shows no number. */
+function hostRows(host: NodeStatus['host']): [string, string | null][] {
+  if (host === null) return []
+  const value = (key: string, text: string) =>
+    host.notReported?.includes(key) === true ? 'not reported' : text
+  const inodes = host.diskInodesUsedPercent
+  const bytes = value('disk', `${Math.floor(host.diskUsedPercent)} % of the bytes`)
+  return [
+    ['Load (1 min)', value('load', host.loadAverage1m.toFixed(2))],
+    ['Memory used', value('memory', `${(host.memoryUsedBytes / 1024 ** 3).toFixed(1)} GiB`)],
+    [
+      'Disk used',
+      inodes === undefined
+        ? bytes
+        : `${bytes}, ${inodes === null ? 'inodes not reported' : `${Math.floor(inodes)} % of the inodes`}`,
+    ],
+  ]
+}
+
 function statusBlocks(n: NodeStatus, now: number): Block[] {
   return [
     {
@@ -57,6 +76,7 @@ function statusBlocks(n: NodeStatus, now: number): Block[] {
         ['Clock skew', n.clockSkewMs === null ? null : `${n.clockSkewMs} ms`],
         ['Certificate until', n.nodeCertificateExpiresAt],
         ['Observed', `${n.source}, ${ago(n.observedAt, now)}`],
+        ...hostRows(n.host),
       ],
     },
     {
@@ -64,15 +84,15 @@ function statusBlocks(n: NodeStatus, now: number): Block[] {
       columns: [
         { title: 'CLUSTER' },
         { title: 'LOCAL NAME' },
-        { title: 'RUNNING' },
-        { title: 'RESTART PENDING' },
+        { title: 'STATE' },
+        { title: 'RESTART' },
         { title: 'TLS UNTIL' },
       ],
       rows: n.clusters.map((c) => [
         dash(c.clusterId),
         c.localName,
-        c.running ? 'yes' : 'no',
-        c.pendingRestart ? 'yes' : 'no',
+        (c.serviceState ?? 'not_known').replaceAll('_', ' '),
+        (c.restart ?? (c.pendingRestart ? 'pending' : 'not_known')).replaceAll('_', ' '),
         dash(c.serverCertificateExpiresAt),
       ]),
       empty: 'No clusters reported that you may read.',

@@ -1579,6 +1579,43 @@ describe('node plans create their own basis observation (TC-002)', () => {
   const order = () =>
     requests.filter((r) => r.method === 'POST').map((r) => r.path.replace(NOD, 'NOD'))
 
+  it('shows whether an instance runs, and no zero for a host value that was not reported', async () => {
+    const [status, body] = node([])
+    const cluster = {
+      clusterId: null,
+      running: true,
+      pendingRestart: false,
+      serverCertificateExpiresAt: null,
+    }
+    on('GET', `/nodes/${NOD}`, [
+      status,
+      {
+        ...(body as object),
+        clusters: [
+          { ...cluster, localName: '17/new', serviceState: 'not_known', restart: 'not_known' },
+          { ...cluster, localName: '17/old' },
+          { ...cluster, localName: '17/due', pendingRestart: true },
+        ],
+        host: {
+          loadAverage1m: 0.5,
+          memoryUsedBytes: 0,
+          diskUsedPercent: 61,
+          diskInodesUsedPercent: 100,
+          notReported: ['memory'],
+        },
+      },
+    ])
+    const out = await cli(['node', 'show', NOD])
+    expect(out.code, out.stderr).toBe(0)
+    expect(out.stdout).toMatch(/17\/new\s+not known\s+not known/)
+    // An older server sends only the two old members, which cannot say what is not known.
+    expect(out.stdout).toMatch(/17\/old\s+not known\s+not known/)
+    expect(out.stdout).toMatch(/17\/due\s+not known\s+pending/)
+    expect(out.stdout).toMatch(/Load \(1 min\):\s+0\.50/)
+    expect(out.stdout).toMatch(/Memory used:\s+not reported/)
+    expect(out.stdout).toMatch(/Disk used:\s+61 % of the bytes, 100 % of the inodes/)
+  })
+
   it('inspects the config plan with the changes as typed arguments, then plans', async () => {
     world()
     planned('postgres.config.apply')

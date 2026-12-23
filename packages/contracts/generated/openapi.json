@@ -16841,9 +16841,23 @@
                   "x-untrusted": true
                 },
                 "pendingRestart": {
+                  "description": "Kept for older clients: false also when it is not known. Read restart.",
                   "type": "boolean"
                 },
+                "restart": {
+                  "description": "Whether settings wait for a restart, as the last heartbeat says.",
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[a-z][a-z0-9_.:-]*$",
+                  "type": "string",
+                  "x-extensible-enum": [
+                    "pending",
+                    "none",
+                    "not_known"
+                  ]
+                },
                 "running": {
+                  "description": "Kept for older clients: it has no word for \"not known\" and may be as old as the connection of the agent. Read serviceState.",
                   "type": "boolean"
                 },
                 "serverCertificateExpiresAt": {
@@ -16857,6 +16871,18 @@
                     {
                       "type": "null"
                     }
+                  ]
+                },
+                "serviceState": {
+                  "description": "As the last heartbeat says; not_known: the agent does not report it, could not tell, or is no longer heard.",
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[a-z][a-z0-9_.:-]*$",
+                  "type": "string",
+                  "x-extensible-enum": [
+                    "running",
+                    "stopped",
+                    "not_known"
                   ]
                 }
               },
@@ -16875,7 +16901,21 @@
             "anyOf": [
               {
                 "properties": {
+                  "diskInodesUsedPercent": {
+                    "anyOf": [
+                      {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Share of the inodes in use on the filesystem that has used the largest share; at 100 no file can be created, however many bytes are free. null: not reported."
+                  },
                   "diskUsedPercent": {
+                    "description": "Bytes of the fullest filesystem the agent reports.",
                     "maximum": 100,
                     "minimum": 0,
                     "type": "number"
@@ -16888,6 +16928,23 @@
                     "maximum": 9007199254740991,
                     "minimum": 0,
                     "type": "integer"
+                  },
+                  "notReported": {
+                    "description": "Values the agent did not report; their number above is 0 and says nothing.",
+                    "items": {
+                      "description": "A host value.",
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "pattern": "^[a-z][a-z0-9_.:-]*$",
+                      "type": "string",
+                      "x-extensible-enum": [
+                        "load",
+                        "memory",
+                        "disk"
+                      ]
+                    },
+                    "maxItems": 8,
+                    "type": "array"
                   }
                 },
                 "required": [

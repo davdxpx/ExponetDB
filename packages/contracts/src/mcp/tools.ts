@@ -933,7 +933,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'node_status',
-    toolVersion: 4,
+    toolVersion: 5,
     title: 'Node status',
     description:
       'Capabilities, host metrics, PostgreSQL service status, certificate expiry and pending restart of a node (nod_ id from nodes_list).' +

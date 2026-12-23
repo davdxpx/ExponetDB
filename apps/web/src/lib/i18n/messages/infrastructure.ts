@@ -524,7 +524,10 @@ export const infrastructureMessages = {
   'infra.node.certificate': 'Node certificate',
   'infra.node.host': 'Host',
   'infra.node.host.none': 'Not reported',
-  'infra.node.host.value': 'Load {load}, {memory} GiB memory used, disk {disk} % used',
+  'infra.node.host.value':
+    'Load: {load}. Memory used: {memory}. Fullest disk by space: {disk}, by inodes: {inodes}.',
+  'infra.node.host.gib': '{count} GiB',
+  'infra.node.host.percent': '{count} %',
   'infra.node.reported': 'Source',
   'infra.node.capabilities.title': 'Capabilities',
   'infra.node.capabilities.none': 'No capabilities reported',
@@ -534,6 +537,8 @@ export const infrastructureMessages = {
   'infra.node.clusters.unmapped': 'Not mapped to a registry cluster',
   'infra.node.clusters.running': 'Running',
   'infra.node.clusters.stopped': 'Not running',
+  'infra.node.clusters.notKnown': 'Not known whether it runs',
+  'infra.node.clusters.restartNotKnown': 'not known whether a restart is pending',
   'infra.node.clusters.pendingRestart': 'Restart pending',
   'infra.node.jobs.title': 'Recent jobs',
   'infra.node.jobs.description':

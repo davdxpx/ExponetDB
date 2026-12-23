@@ -106,19 +106,19 @@ const PINNED: Record<string, { tools: number; digest: string }> = {
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:d1a29a8dec7eefbd884d7413d5a568e4920796c1abff937268bf0018b3aaac50',
+    digest: 'sha256:8eb494107e339f6124ec28aaaf1f68b92e202c09f58df34fa89a28aae9932261',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:84910249429f5aa525bb611641702dea929b68fac1e23522ebcceb3357e6302f',
+    digest: 'sha256:d01f8812c4031b643d19092911438a5c8a94904f78d0632c461bc1366646fb23',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:bf518282ee00eee4d8367c0306400a7a2c705e4b3788c384242288e9ce40e49d',
+    digest: 'sha256:c77649b3a3a5f6c813e0f1cb7d26a00332da9e2081c58894713dafde748f934a',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:6a579cbb0ff173c8b701257950280be782dc41974dca6de64690a402682b83d4',
+    digest: 'sha256:37798f43a067285d823ef1fda6bad19a20699ba57f88b123d15ecfcbbfff387f',
   },
 }
 

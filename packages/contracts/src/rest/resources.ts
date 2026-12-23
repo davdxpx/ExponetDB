@@ -2302,8 +2302,21 @@ export const NodeStatusSchema = NodeSchema.extend({
     z.object({
       clusterId: ClusterIdSchema.nullable(),
       localName: name(64, 'Local cluster name such as 17/main.'),
-      running: z.boolean(),
-      pendingRestart: z.boolean(),
+      running: z.boolean().meta({
+        description:
+          'Kept for older clients: it has no word for "not known" and may be as old as the connection of the agent. Read serviceState.',
+      }),
+      serviceState: openEnum(
+        ['running', 'stopped', 'not_known'],
+        'As the last heartbeat says; not_known: the agent does not report it, could not tell, or is no longer heard.',
+      ).optional(),
+      pendingRestart: z.boolean().meta({
+        description: 'Kept for older clients: false also when it is not known. Read restart.',
+      }),
+      restart: openEnum(
+        ['pending', 'none', 'not_known'],
+        'Whether settings wait for a restart, as the last heartbeat says.',
+      ).optional(),
       serverCertificateExpiresAt: TimestampSchema.nullable(),
     }),
   ),
@@ -2311,7 +2324,20 @@ export const NodeStatusSchema = NodeSchema.extend({
     .object({
       loadAverage1m: z.number().min(0),
       memoryUsedBytes: z.int().min(0),
-      diskUsedPercent: z.number().min(0).max(100),
+      diskUsedPercent: z.number().min(0).max(100).meta({
+        description: 'Bytes of the fullest filesystem the agent reports.',
+      }),
+      diskInodesUsedPercent: z.number().min(0).max(100).nullable().optional().meta({
+        description:
+          'Share of the inodes in use on the filesystem that has used the largest share; at 100 no file can be created, however many bytes are free. null: not reported.',
+      }),
+      notReported: z
+        .array(openEnum(['load', 'memory', 'disk'], 'A host value.'))
+        .max(8)
+        .optional()
+        .meta({
+          description: 'Values the agent did not report; their number above is 0 and says nothing.',
+        }),
     })
     .nullable(),
   nodeCertificateExpiresAt: TimestampSchema.nullable(),

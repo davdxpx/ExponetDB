@@ -243,13 +243,29 @@ reported (`null` when the registry does not know it). The view read only the
 heartbeat's list, and the agent sent an empty list by construction, so it was
 always empty and `clusterId` was hard-coded `null`. Agents after 0.9.0 report the
 state of every configured instance and whether a restart is pending with each
-heartbeat ([`protocol.md` §3](./protocol.md#3-heartbeat)). **Open limit:** the
-REST shape has no "unknown", so with an older agent `running` keeps the state of
-the hello and `pendingRestart` reads `false`, and an instance whose state the
-agent could not tell reads as not running, and `pendingRestart` also reads
-`false` when the agent could not read it; the certificate expiry is not
-reported yet and reads `null` (a nullable shape is a later, additive contract
-change).
+heartbeat ([`protocol.md` §3](./protocol.md#3-heartbeat)).
+
+**[DECIDED]** What is not reported is not a value. `clusters[].serviceState`
+(`running`, `stopped`, `not_known`) and `clusters[].restart` (`pending`, `none`,
+`not_known`) say what the last heartbeat says, and only while the node is still
+heard: at most 60 s old, and not revoked, decommissioned or refused. Agents up to
+0.9.0 list no instance in the heartbeat, so with them both are `not_known`;
+`unknown`, `starting` and `stopping` read `not_known` too, never `stopped`.
+`failed` reads `stopped`.
+`host.notReported` names the host values (`load`, `memory`, `disk`) without a
+report, and `host.diskInodesUsedPercent` is the share in use on the
+filesystem that has used the largest share of its inodes (`null` without a
+report). Both percentages are rounded down, so a value just below a limit does
+not read as having reached it, and both cover only the filesystems the agent
+reports: one it could not read is missing without a word. The agent sends `0` for memory and
+inodes it could not read, so `0` counts as not reported there; a load of `0` is
+real as well, so a load that could not be read reads as `0`. `running`,
+`pendingRestart` and the three host numbers keep their type and meaning, because
+released command lines refuse an answer in which one of them is `null`:
+`running` is what the last heartbeat or, without an entry in it, the hello said,
+however old, and `false` for every state other than `running`. New clients read
+the new members. The certificate expiry is not reported yet and reads `null`.
+
 Revocation and decommissioning cancel waiting
 jobs; running ones are left to their lease and reconciled (§6), never assumed
 undone.
