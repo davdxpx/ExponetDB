@@ -26,6 +26,7 @@ import { draftExecutionMessages } from './messages/draft-execution.ts'
 import { errorCodeMessages } from './messages/error-codes.ts'
 import { executionRolesMessages } from './messages/execution-roles.ts'
 import { fleetMessages } from './messages/fleet.ts'
+import { fleetAnswerMessages } from './messages/fleet-answer.ts'
 import { infrastructureMessages } from './messages/infrastructure.ts'
 import { migrationFailureMessages } from './messages/migration-failure.ts'
 import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
@@ -66,6 +67,7 @@ export const CATALOG_PARTS = {
   access: accessMessages,
   plans: plansMessages,
   fleet: fleetMessages,
+  fleetAnswer: fleetAnswerMessages,
   projects: projectsMessages,
   targetOverview: targetOverviewMessages,
   schema: schemaMessages,
@@ -114,6 +116,7 @@ export const en = {
   ...accessMessages,
   ...plansMessages,
   ...fleetMessages,
+  ...fleetAnswerMessages,
   ...projectsMessages,
   ...targetOverviewMessages,
   ...schemaMessages,
