@@ -21,10 +21,10 @@ export interface ErrorGuidance {
   >
   /**
    * Where the cause for `byReason` is read (maturation round 2): `details.reason` by default,
-   * `details.state` (the state that refused it), or `issue` (the first `details.errors[].code`
-   * that `byReason` names).
+   * `details.state` (the state that refused it), `issue` (the first `details.errors[].code`
+   * that `byReason` names), or `finding` (the same with `details.findings[].rule`).
    */
-  readonly reasonFrom?: 'state' | 'issue'
+  readonly reasonFrom?: 'state' | 'issue' | 'finding'
 }
 
 const ADMIN = 'ask_admin' as const
@@ -511,11 +511,31 @@ export const ERROR_GUIDANCE = {
   MIGRATION_BUNDLE_INVALID: {
     resolution: 'fix_input',
     remediation: 'Correct the bundle named in details (layout, encoding, files) and send it again.',
+    byReason: {
+      rollback_file_mismatch: {
+        resolution: 'fix_input',
+        remediation:
+          'down.sql and the manifest disagree. With a down.sql, migration.yaml needs "rollback:" with "script: down.sql" and "safety: safe", "lossy" or "unsafe" under it; without one, it must not name it. Correct it and send the bundle again.',
+      },
+      verify_file_mismatch: {
+        resolution: 'fix_input',
+        remediation:
+          'verify.sql and the manifest disagree. With a verify.sql, migration.yaml needs "verification:" with "runtimeChecks: verify.sql" under it; without one, "runtimeChecks: none". Correct it and send the bundle again.',
+      },
+    },
   },
   MIGRATION_LINT_BLOCKED: {
     resolution: 'fix_input',
     remediation:
       'Run migration_lint, fix the blocking findings in the bundle (the authoring guide shows the safe patterns) and plan again.',
+    reasonFrom: 'finding',
+    byReason: {
+      nontransactional_not_alone: {
+        resolution: 'fix_input',
+        remediation:
+          'The plan holds several bundles, and one of them, perhaps a pending dependency it pulls in, runs outside a transaction; what is in them was not checked yet. Each one with execution.transactional: false needs a plan of its own. Follow dependsOn: plan and apply what comes before it, then it alone, then the rest. Both are in migration.yaml, and in bundles_list for stored bundles.',
+      },
+    },
   },
   MIGRATION_ALREADY_APPLIED: {
     resolution: 'none',
@@ -542,12 +562,12 @@ export const ERROR_GUIDANCE = {
     // Round-2 UXT-1 N-09: the catalog text fits dependents_applied only; each reason its own.
     byReason: {
       dependents_applied: {
-        resolution: HUMAN,
+        resolution: 'fix_input',
         remediation:
           'Migrations that depend on it are applied: roll those back first (newest first), or write a forward migration.',
       },
       not_latest: {
-        resolution: HUMAN,
+        resolution: 'fix_input',
         remediation:
           'Only the newest applied migration can be rolled back: roll back the later ones first, or write a forward migration.',
       },
@@ -917,7 +937,7 @@ export const ERROR_GUIDANCE = {
   QUERY_CONSTRUCT_UNSUPPORTED: {
     resolution: 'fix_input',
     remediation:
-      'Rewrite the query without the unsupported construct (plain SELECT, no side-effecting functions).',
+      'details.construct names what was refused. A table or view without its schema: write the schema (public.orders). A function or operator that may have side effects or is not known: leave it out. Then send the query again.',
   },
   QUERY_TIMEOUT: {
     resolution: 'retry',
@@ -1013,23 +1033,25 @@ function reasonGuidance(
     guidance.reasonFrom === 'state'
       ? details?.['state']
       : guidance.reasonFrom === 'issue'
-        ? issueReason(details, byReason)
-        : details?.['reason']
+        ? listedReason(details?.['errors'], 'code', byReason)
+        : guidance.reasonFrom === 'finding'
+          ? listedReason(details?.['findings'], 'rule', byReason)
+          : details?.['reason']
   return typeof reason === 'string' && byReason !== undefined && Object.hasOwn(byReason, reason)
     ? byReason[reason]
     : undefined
 }
 
-/** The first `details.errors[].code` that has its own guidance. */
-function issueReason(
-  details: Readonly<Record<string, unknown>> | undefined,
+/** The first entry of a list in the details whose `field` has its own guidance. */
+function listedReason(
+  entries: unknown,
+  field: 'code' | 'rule',
   byReason: ErrorGuidance['byReason'],
 ): string | undefined {
-  const errors = details?.['errors']
-  if (!Array.isArray(errors) || byReason === undefined) return undefined
-  for (const e of errors) {
+  if (!Array.isArray(entries) || byReason === undefined) return undefined
+  for (const e of entries) {
     const c =
-      typeof e === 'object' && e !== null ? (e as Record<string, unknown>)['code'] : undefined
+      typeof e === 'object' && e !== null ? (e as Record<string, unknown>)[field] : undefined
     if (typeof c === 'string' && Object.hasOwn(byReason, c)) return c
   }
   return undefined

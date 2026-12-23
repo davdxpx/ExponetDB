@@ -798,7 +798,7 @@ export const ERRORS = {
     message:
       'A non-transactional migration on this target stopped part-way; no other schema change is planned until it is resolved.',
     remediation:
-      'Plan migration.resume for it, or a cleanup migration and a fresh plan when it never recorded applied.',
+      'Look at its operation (operation_list for the target, then operation_get). Still running: wait for its end. Ended: it says why it stopped; correct that cause first, then resume the migration in details.migrationId (migration_resume_plan; CLI: migration resume), with cleanup when a failed index build left an INVALID index. If no resume can be planned, report it to your human.',
     details: z.strictObject({ migrationId: MigrationIdSchema }),
   },
   MIGRATION_REVERTED: {

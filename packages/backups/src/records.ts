@@ -309,6 +309,8 @@ export interface CoverageRecord {
   readonly gapEnds: readonly string[]
   /** The last segment before each gap, in the order of `gapEnds`; null when only its end is known. */
   readonly gapStarts: readonly (string | null)[]
+  /** Gap ends that only say the node could not list the gaps. */
+  readonly unlistedEnds?: readonly string[]
   readonly observedAt: Date
 }
 
@@ -325,8 +327,14 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
   return rows.map((row) => {
     const stored = row.json('gaps')
     const gaps = (Array.isArray(stored) ? stored : []).flatMap((g: unknown) => {
-      const { from, to } = (g ?? {}) as { from?: unknown; to?: unknown }
-      return typeof to === 'string' ? [{ to, from: typeof from === 'string' ? from : null }] : []
+      const { from, to, unlisted } = (g ?? {}) as {
+        from?: unknown
+        to?: unknown
+        unlisted?: unknown
+      }
+      return typeof to === 'string'
+        ? [{ to, from: typeof from === 'string' ? from : null, unlisted: unlisted === true }]
+        : []
     })
     return {
       repositoryId: row.text('repository_id'),
@@ -337,6 +345,10 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
       maxArchivedAt: row.dateOrNull('max_archived_at'),
       gapEnds: gaps.map((g) => g.to),
       gapStarts: gaps.map((g) => g.from),
+      // An end that is also a listed gap's stays a gap.
+      unlistedEnds: gaps
+        .filter((g) => g.unlisted && !gaps.some((x) => !x.unlisted && x.to === g.to))
+        .map((g) => g.to),
       observedAt: row.date('observed_at'),
     }
   })

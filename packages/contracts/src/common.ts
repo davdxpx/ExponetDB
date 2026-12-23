@@ -4,7 +4,6 @@ import {
   isId,
   isMigrationId,
   type JsonValue,
-  MIGRATION_ID_PATTERN,
   type MigrationId,
   parseId,
   parseMigrationId,
@@ -75,7 +74,7 @@ export const MigrationIdSchema = z
   })
   .register(z.globalRegistry, {
     exponetdbMigrationId: true,
-    description: `Migration ULID \`${MIGRATION_ID_PATTERN}\`.`,
+    description: 'Migration ULID.',
   })
 
 export const ProductIdSchema = entityId('prd')
