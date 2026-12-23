@@ -595,3 +595,37 @@ describe('DataGrid: export', () => {
     expect(onExport).not.toHaveBeenCalled()
   })
 })
+
+describe('DataGrid: the action of the caller on the active cell', () => {
+  it('hands over the active cell, and is off where the caller or a mask says so', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    renderGrid({
+      columns: [
+        { name: 'id', type: 'int8' },
+        { name: 'name', type: 'text' },
+        { name: 'active', type: 'bool', masked: true },
+      ],
+      cellAction: { label: 'Use this value', isAvailable: (column) => column !== 0, onSelect },
+    })
+    const action = screen.getByRole('button', { name: 'Use this value' })
+    await user.click(cellAt(1, 0))
+    expect(action).toBeDisabled()
+    await user.click(cellAt(1, 2))
+    expect(action).toBeDisabled()
+    await user.click(cellAt(2, 1))
+    expect(action).toBeEnabled()
+    await user.click(action)
+    await user.click(cellAt(3, 1))
+    await user.click(action)
+    expect(onSelect.mock.calls).toEqual([
+      [1, 'Grace, "the admiral"'],
+      [1, null],
+    ])
+  })
+
+  it('shows no such button without the action', () => {
+    renderGrid()
+    expect(screen.queryByRole('button', { name: 'Use this value' })).toBeNull()
+  })
+})
