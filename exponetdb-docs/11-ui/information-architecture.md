@@ -461,7 +461,10 @@ else on this page still holds.
     (`GET /operations?state=needs_attention&limit=5`) and the newest critical
     findings. Then the databases as cards, worst health first, production
     before the rest; the newest changes in plain words; and the Control Plane's
-    parts, with those it could not observe.
+    parts in words: what is not operational stands open with its reasons, what is
+    operational is counted in one line that opens and carries the oldest of
+    their times. The parts it could not observe are always listed and never
+    counted as operational; the banner above them says why each is missing.
 - **Projects** (`/projects`): cards or a table, search over name and path,
   product filter, pages of 24 cards or 50 rows, everything in the address;
   three bounded reads (projects, products, targets), none per project.

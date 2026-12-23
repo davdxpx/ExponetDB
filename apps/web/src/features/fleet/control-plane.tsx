@@ -1,6 +1,6 @@
 import type { InstallationHealth } from '@exponetdb/sdk/operations'
 import { Card, cn } from '@exponetdb/ui'
-import { ObservedTime, ReadableView, UntrustedName, UntrustedText } from '@exponetdb/ui-patterns'
+import { ReadableView } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -8,16 +8,17 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { holds } from '../access/fields.tsx'
-import { inlineName } from '../consent/inline-name.ts'
+import { ControlPlaneParts } from './control-plane-parts.tsx'
 import { HealthChip } from './health.tsx'
 import { controlPlaneQuery } from './keys.ts'
+import { componentName, reasonText } from './verdict.ts'
 
 const CP_CHIP = { operational: 'healthy', degraded: 'degraded', down: 'unhealthy' } as const
 
 /**
  * How ExponetDB itself is doing (C-29: the Control Plane's health is not a target's): the overall
- * state, then each component with its state, reasons, source and age as one compact row, and the
- * components it could not observe, which are never shown as healthy.
+ * state, then its parts in words (`ControlPlaneParts`), and the parts it could not observe, which
+ * are never shown as healthy.
  */
 export function ControlPlane({ className }: { readonly className?: string }): ReactNode {
   // The health read is a `nodes.read` read: without it the overview says so quietly instead of
@@ -52,10 +53,10 @@ function ControlPlaneRead({ className }: { readonly className?: string }): React
             (value.unobserved ?? []).length === 0
               ? undefined
               : (value.unobserved ?? []).map((u) =>
-                  // Plain text: hidden and direction characters are shown by their code points.
+                  // Plain text: a word the page does not know has its hidden characters marked.
                   t('fleet.cp.unobserved.row', {
-                    component: inlineName(u.component, 64) ?? '',
-                    reason: inlineName(u.reason, 120) ?? '',
+                    component: componentName(u.component),
+                    reason: reasonText(u.reason),
                   }),
                 ),
         })}
@@ -81,50 +82,18 @@ function ControlPlaneBody({ health }: { readonly health: InstallationHealth }): 
       {health.components.length === 0 ? (
         <p className="m-0 px-4 py-3 text-sm text-foreground-light">{t('fleet.cp.none')}</p>
       ) : (
-        <ul aria-label={t('fleet.cp.caption')} className="m-0 flex list-none flex-col p-0">
-          {health.components.map((component) => (
-            <li
-              key={component.component}
-              data-component={component.component}
-              className="flex flex-wrap items-start gap-x-3 gap-y-1 border-b px-4 py-2.5 text-sm last:border-b-0"
-            >
-              <UntrustedName
-                name={component.component}
-                mono
-                label={t('fleet.cp.column.component')}
-              />
-              <HealthChip state={CP_CHIP[component.state]} />
-              <span className="ml-auto text-xs text-foreground-lighter">
-                <UntrustedName
-                  name={component.source}
-                  mono
-                  maxCodePoints={24}
-                  label={t('fleet.cp.column.source')}
-                />
-                {', '}
-                <ObservedTime observedAt={component.observedAt} />
-              </span>
-              {(component.reasons ?? []).length === 0 ? null : (
-                <span className="flex w-full flex-col gap-0.5">
-                  {(component.reasons ?? []).map((reason) => (
-                    <UntrustedText key={reason} text={reason} className="text-xs" />
-                  ))}
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
+        <ControlPlaneParts components={health.components} />
       )}
       {unobserved.length === 0 ? null : (
         <div data-unobserved className="flex flex-col gap-1 border-t border-strong px-4 py-3">
           <h3 className="m-0 text-sm font-medium">{t('fleet.cp.unobserved.title')}</h3>
           <p className="m-0 text-xs text-foreground-light">{t('fleet.cp.unobserved.body')}</p>
+          {/* Why each is missing stands once, in the banner above the card. */}
           <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm">
             {unobserved.map((u) => (
               <li key={u.component} className="flex flex-wrap items-center gap-2">
                 <HealthChip state="unknown" />
-                <UntrustedName name={u.component} mono label={t('fleet.cp.column.component')} />
-                <UntrustedText text={u.reason} className="text-xs" />
+                <span className="min-w-0 flex-1 break-words">{componentName(u.component)}</span>
               </li>
             ))}
           </ul>

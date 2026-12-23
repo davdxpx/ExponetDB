@@ -89,6 +89,10 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason:
       'a MessageKey parameter or field; the key literals are at its callers, which the analysis reaches',
   },
+  'src/features/fleet/control-plane-parts.tsx': {
+    calls: 1,
+    reason: 'a key looked up in the literal key map of this module (SOURCES)',
+  },
   'src/features/fleet/operation-words.ts': {
     calls: 2,
     reason: 'a key looked up in the literal key maps of this module (KINDS, FAMILIES)',
