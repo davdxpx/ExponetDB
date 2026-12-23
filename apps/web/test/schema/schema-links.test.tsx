@@ -154,7 +154,7 @@ describe('a link carries the object, the filter and the schema', () => {
     await detail()
     expect(router.state.location.search).toMatchObject({
       q: 'ord',
-      object: ['table', 'public', 'orders'],
+      object: '["table","public","orders"]',
     })
     // Names travel in the search, never in the path.
     expect(router.state.location.pathname).toBe(`${SCHEMA}/tables`)
@@ -207,7 +207,7 @@ describe('a link carries the object, the filter and the schema', () => {
     const user = userEvent.setup()
     await user.click(within(table).getByRole('button', { name: 'users' }))
     await waitFor(() =>
-      expect(router.state.location.search.object).toEqual(['table', 'public', 'users']),
+      expect(router.state.location.search.object).toBe('["table","public","users"]'),
     )
     const search = router.state.location.search
     expect(search.tab).toBeUndefined()
@@ -454,7 +454,7 @@ describe('key tokens and the jump along a foreign key', () => {
     )
     await userEvent.setup().click(jump)
     await waitFor(() =>
-      expect(router.state.location.search.object).toEqual(['table', 'public', 'users']),
+      expect(router.state.location.search.object).toBe('["table","public","users"]'),
     )
     await waitFor(() =>
       expect(

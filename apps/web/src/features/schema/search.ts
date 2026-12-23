@@ -1,4 +1,4 @@
-import { defaultStringifySearch } from '@tanstack/react-router'
+import { stringifySearch } from '../../lib/navigation/search.ts'
 import { targetHref } from '../../shell/navigation.ts'
 import type { SchemaKind } from '../target/params.ts'
 import type { ObjectKey } from './schema-model.ts'
@@ -29,6 +29,8 @@ export const FILTER_VALUE_MAX = 1_000
 export const NAME_MAX = 2_048
 /** The most parts of an object's canonical key (the contract's `maxItems`). */
 export const OBJECT_KEY_MAX_PARTS = 8
+/** The longest `object` of a link: every part at its longest, with room for JSON escapes. */
+const OBJECT_TEXT_MAX = 6 * NAME_MAX * (OBJECT_KEY_MAX_PARTS + 1)
 /** The longest name filter (the contract's `q` is 1 to 128 characters). */
 export const SEARCH_Q_MAX = 128
 
@@ -69,8 +71,11 @@ export interface SchemaSearch {
   readonly q?: string | undefined
   /** The schema the list is narrowed to. */
   readonly schema?: string | undefined
-  /** The selected object: its kind, then the parts of its canonical key. */
-  readonly object?: readonly string[] | undefined
+  /**
+   * The selected object as JSON text: its kind, then the parts of its canonical key. A text and
+   * not a list, because the app's router keeps plain strings only (`lib/navigation/search.ts`).
+   */
+  readonly object?: string | undefined
   /** `rows` opens the row browser of the selected object; `details` is the default. */
   readonly tab?: DetailTab | undefined
   /** The column the row browser sorts by (matched against the object's columns before it is used). */
@@ -117,13 +122,20 @@ function queryOf(raw: unknown): string | undefined {
 }
 
 /**
- * The object's key from a link: `[kind, ...key]`. The kind has the shape the
+ * The object's key from a link: `[kind, ...key]` as JSON text. The kind has the shape the
  * contract allows; the key has one to eight parts, each bounded and free of
  * NUL (a name with hidden characters is still a name, and is shown with them
  * marked); the first two parts, schema and name, are not empty (the third
  * of a function is its argument list, which may be).
  */
-function objectOf(raw: unknown): readonly string[] | undefined {
+function partsOf(text: unknown): readonly string[] | undefined {
+  if (typeof text !== 'string' || text.length > OBJECT_TEXT_MAX) return undefined
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return undefined
+  }
   if (!Array.isArray(raw) || raw.length < 2 || raw.length > OBJECT_KEY_MAX_PARTS + 1) {
     return undefined
   }
@@ -145,7 +157,9 @@ function objectOf(raw: unknown): readonly string[] | undefined {
 }
 
 export function schemaSearch(raw: Readonly<Record<string, unknown>>): SchemaSearch {
-  const object = objectOf(raw['object'])
+  const parts = partsOf(raw['object'])
+  // Written again from what was read, so one object has one address.
+  const object = parts === undefined ? undefined : JSON.stringify(parts)
   const sort = object === undefined ? undefined : nameOf(raw['sort'])
   return {
     q: queryOf(raw['q']),
@@ -161,13 +175,13 @@ export function schemaSearch(raw: Readonly<Record<string, unknown>>): SchemaSear
 
 /** The object a search selects. */
 export function objectKeyOf(search: SchemaSearch): ObjectKey | undefined {
-  const [kind, ...key] = search.object ?? []
+  const [kind, ...key] = partsOf(search.object) ?? []
   return kind === undefined || key.length === 0 ? undefined : { kind, key }
 }
 
 /** The `object` value of a link for an object. */
-export function objectParam(object: ObjectKey): readonly string[] {
-  return [object.kind, ...object.key]
+export function objectParam(object: ObjectKey): string {
+  return JSON.stringify([object.kind, ...object.key])
 }
 
 /**
@@ -252,13 +266,13 @@ export function schemaPageHref(
   page: SchemaKind,
   search: SchemaSearch = {},
 ): string {
-  return `${targetHref(target, '/schema')}/${page}${defaultStringifySearch(cleanSearch(search))}`
+  return `${targetHref(target, '/schema')}/${page}${stringifySearch({ ...cleanSearch(search) })}`
 }
 
 /**
  * The link to an object, on the page of its kind, or `undefined` for a kind
  * that has no page. Names travel in the search as JSON text, percent-encoded
- * by the router's own serializer, never in the path.
+ * by the app's own serializer, never in the path.
  */
 export function objectHref(
   target: TargetPathParts,
