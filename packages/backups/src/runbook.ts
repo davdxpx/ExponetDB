@@ -71,7 +71,14 @@ const HEADER = (r: RunbookRepository) => `#!/bin/sh
 #
 # Run it on a disposable or recovery host as the PostgreSQL OS user. It never
 # restores into an existing, non-empty directory and starts the restored
-# cluster on a localhost-only port. Read the whole script before running it.
+# cluster on a localhost-only port. Read the whole script before running it.${
+  r.engine === 'pgbackrest'
+    ? ''
+    : `
+#
+# Loading a dump runs functions stored in it as the superuser of the new cluster, so with the
+# rights of the OS user of this script. Use a host and a user that hold nothing else.`
+}
 set -eu
 umask 077
 
@@ -105,7 +112,7 @@ chmod 700 "$CONF_DIR"
 // The new history file names the timeline that was asked for, not the one the replay ended on;
 // the checkpoint at the end of recovery names the latter, until the next checkpoint. So only another
 // timeline that was really read is a reason to stop; not knowing is said and stops nothing.
-const WHICH_HISTORY = `ENDED_ON="$("$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SELECT prev_timeline_id FROM pg_control_checkpoint() WHERE prev_timeline_id <> timeline_id' || :)"
+const WHICH_HISTORY = `ENDED_ON="$("$PG_BIN/psql" -X -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SELECT prev_timeline_id FROM pg_control_checkpoint() WHERE prev_timeline_id <> timeline_id' || :)"
 if [ -z "$ENDED_ON" ]; then
   printf 'the timeline the replay ended on could not be read: compare the position above\\n'
 else
@@ -126,6 +133,89 @@ The cluster runs and its recovery has ended. Compare the replayed position above
 newest archived WAL the engine listed at the start: a replay that stops well before it lost data.
 `
 
+/** Shell functions for every database of the restored cluster, with PG_BIN, PGHOST and PGPORT set. */
+const DATABASES = `# By number: a database name may hold anything, also a line break or a connection string.
+database_numbers() {
+  "$PG_BIN/psql" -X -d postgres -Atc 'SELECT oid FROM pg_database WHERE datallowconn AND datconnlimit <> -2 ORDER BY oid'
+}
+# template0 never accepts connections; every other one that does not is worth a word.
+closed_numbers() {
+  "$PG_BIN/psql" -X -d postgres -Atc "SELECT oid FROM pg_database WHERE NOT (datallowconn AND datconnlimit <> -2) AND datname <> 'template0' ORDER BY oid"
+}
+use_database() {
+  NAME="$("$PG_BIN/psql" -X -d postgres -Atc "SELECT datname::text || '.' FROM pg_database WHERE oid = $1")" || return 1
+  NAME="\${NAME%.}"
+  SHOWN="$(printf '%s' "$NAME" | tr '[:cntrl:]' '?')"
+}
+# Names the databases with an event trigger that session_replication_role=replica does not stop;
+# fails when there is one, or when a database cannot be looked at.
+name_event_triggers() {
+  numbers="$(database_numbers)" || { printf 'runbook: warning: the databases cannot be listed\\n' >&2; return 1; }
+  found=0
+  for number in $numbers; do
+    use_database "$number" || { printf 'runbook: warning: database number %s cannot be looked at\\n' "$number" >&2; found=1; continue; }
+    count="$(PGDATABASE="$NAME" "$PG_BIN/psql" -X -Atc "SELECT count(*) FROM pg_event_trigger WHERE evtenabled IN ('A', 'R')")" || count='an unknown number of'
+    [ "$count" != 0 ] || continue
+    found=1
+    printf 'runbook: warning: database %s has %s event trigger(s) that these settings do not stop\\n' "$SHOWN" "$count" >&2
+  done
+  return "$found"
+}
+`
+
+/**
+ * pg_amcheck calls the functions of an amcheck that is installed already by the name of its
+ * schema. Where others can write to that schema, they can add a function that is taken instead,
+ * so the extension moves to pg_catalog first.
+ */
+const CHECK_INDEXES = `# Usage: check-indexes.sh <directory of the PostgreSQL programs> <socket directory> <port>
+set -eu
+PG_BIN="$1"; PGHOST="$2"; PGPORT="$3"
+export PGHOST PGPORT
+. "$(dirname "$0")/databases.sh"
+if [ "$MAJOR" -lt 17 ] && ! name_event_triggers; then
+  printf 'runbook: nothing was checked: disable those event triggers first\\n' >&2
+  exit 1
+fi
+numbers="$(database_numbers)"
+closed="$(closed_numbers)"
+for number in $numbers; do
+  use_database "$number"
+  changed="$(PGDATABASE="$NAME" "$PG_BIN/psql" -X -v ON_ERROR_STOP=1 -At <<'SQL'
+SELECT count(*) FROM pg_extension e
+  LEFT JOIN pg_depend d ON d.refclassid = 'pg_extension'::regclass AND d.refobjid = e.oid
+       AND d.deptype = 'e' AND d.classid = 'pg_proc'::regclass
+  LEFT JOIN pg_proc p ON p.oid = d.objid
+  LEFT JOIN pg_language l ON l.oid = p.prolang
+ WHERE e.extname = 'amcheck'
+   AND (NOT (SELECT rolsuper FROM pg_roles WHERE oid = e.extowner) OR p.oid IS NULL
+        OR NOT (SELECT rolsuper FROM pg_roles WHERE oid = p.proowner)
+        OR l.lanname <> 'c' OR p.probin IS DISTINCT FROM '$libdir/amcheck')
+SQL
+)"
+  if [ "$changed" != 0 ]; then
+    printf 'runbook: nothing was checked: the extension amcheck of database %s belongs to a role without superuser rights or was changed. Drop it there first (DROP EXTENSION amcheck)\\n' "$SHOWN" >&2
+    exit 1
+  fi
+done
+for number in $numbers; do
+  use_database "$number"
+  PGDATABASE="$NAME" "$PG_BIN/psql" -X -q -v ON_ERROR_STOP=1 -At >/dev/null <<'SQL'
+SELECT 'ALTER EXTENSION amcheck SET SCHEMA pg_catalog'
+  FROM pg_extension WHERE extname = 'amcheck' AND extnamespace <> 'pg_catalog'::regnamespace
+\\gexec
+SELECT 'ALTER EXTENSION amcheck UPDATE' FROM pg_extension WHERE extname = 'amcheck'
+\\gexec
+SQL
+done
+"$PG_BIN/pg_amcheck" --all --install-missing
+printf 'runbook: pg_amcheck found nothing wrong in the tables and B-tree indexes of the databases it can reach\\n'
+for number in $closed; do
+  use_database "$number"
+  printf 'runbook: not checked, because it accepts no connections: database %s\\n' "$SHOWN"
+done
+`
+
 const START_AND_CHECK = `
 # Start the restored cluster with a configuration of its own: localhost only, its own socket,
 # client authentication by the OS user only, no archiving. A restored data directory may hold
@@ -133,8 +223,9 @@ const START_AND_CHECK = `
 # override what the restored postgresql.auto.conf says (it is read after the configuration file,
 # so only the command line wins over it): no preloaded library and no logical
 # replication worker runs restored code, so a restored subscription never connects to its
-# publisher and never moves its replication slot. No timed checkpoint either: the next one
-# overwrites which timeline the replay ended on.
+# publisher and never moves its replication slot. From PostgreSQL 17 on no event trigger runs
+# either, until you start the cluster with a configuration of your own. No timed checkpoint
+# either: the next one overwrites which timeline the replay ended on.
 mkdir -p "$CONF_DIR/socket"
 printf 'local all all peer\\n' > "$CONF_DIR/pg_hba.conf"
 : > "$CONF_DIR/pg_ident.conf"
@@ -146,28 +237,67 @@ hba_file = '$CONF_DIR/pg_hba.conf'
 ident_file = '$CONF_DIR/pg_ident.conf'
 archive_mode = off
 CONF
+# What the owner of a restored database stored can run with the rights of whoever connects: the
+# settings of the database choose which operators a query uses, and an event trigger runs its
+# function as the user of the session. So every session of this script brings its own settings.
+MAJOR="$(cat "$TARGET_DIR/PG_VERSION")"
+case "$MAJOR" in ''|*[!0-9]*) fail "the PostgreSQL version of $TARGET_DIR cannot be read" ;; esac
+FROM_17=''
+if [ "$MAJOR" -ge 17 ]; then FROM_17=' -c event_triggers=off -c transaction_timeout=0'; fi
+PGOPTIONS="-c search_path=pg_catalog -c role=none -c session_preload_libraries= -c local_preload_libraries= -c statement_timeout=0 -c lock_timeout=0 -c idle_session_timeout=0 -c idle_in_transaction_session_timeout=0$FROM_17"
+export PGOPTIONS
 "$PG_BIN/pg_ctl" -D "$TARGET_DIR" -l "$CONF_DIR/restore.log" -w -t "$RECOVERY_WAIT_SECONDS" \\
-  -o "-c config_file=$CONF_DIR/postgresql.conf -c port=$PORT -c listen_addresses=localhost -c unix_socket_directories=$CONF_DIR/socket -c hba_file=$CONF_DIR/pg_hba.conf -c ident_file=$CONF_DIR/pg_ident.conf -c archive_mode=off -c hot_standby=off -c checkpoint_timeout=86400 -c shared_preload_libraries= -c session_preload_libraries= -c local_preload_libraries= -c max_logical_replication_workers=0 -c max_wal_senders=0" start
+  -o "-c config_file=$CONF_DIR/postgresql.conf -c port=$PORT -c listen_addresses=localhost -c unix_socket_directories=$CONF_DIR/socket -c hba_file=$CONF_DIR/pg_hba.conf -c ident_file=$CONF_DIR/pg_ident.conf -c archive_mode=off -c hot_standby=off -c checkpoint_timeout=86400 -c shared_preload_libraries= -c session_preload_libraries= -c local_preload_libraries= -c max_logical_replication_workers=0 -c max_wal_senders=0$FROM_17" start
 
 # Without hot standby the server accepts no connection before recovery has ended (and PostgreSQL
 # does not compare these settings with the source's). Wait until it is promoted, so nothing this
 # script set up is gone while it still needs it.
 waited=0
-until [ "$("$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SELECT pg_is_in_recovery()' 2>/dev/null)" = f ]; do
+until [ "$("$PG_BIN/psql" -X -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc 'SELECT pg_is_in_recovery()' 2>/dev/null)" = f ]; do
   waited=$((waited + 1))
   [ "$waited" -le "$RECOVERY_WAIT_SECONDS" ] || fail "recovery has not ended after $RECOVERY_WAIT_SECONDS seconds; the cluster still runs, see $CONF_DIR/restore.log"
   sleep 1
 done
-"$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc "SELECT 'recovery ended; replayed to ' || coalesce(pg_last_wal_replay_lsn()::text, 'no WAL')"
+"$PG_BIN/psql" -X -h "$CONF_DIR/socket" -p "$PORT" -d postgres -Atc "SELECT 'recovery ended; replayed to ' || coalesce(pg_last_wal_replay_lsn()::text, 'no WAL')"
 
+# For the commands that change something. PostgreSQL 16 cannot turn event triggers off for a
+# session: those of the usual kind stay quiet with session_replication_role=replica, one that is
+# enabled ALWAYS or for a replica does not and is named here.
+CHANGING="$PGOPTIONS -c session_replication_role=replica -c default_transaction_read_only=off"
+cat > "$CONF_DIR/databases.sh" <<'DATABASES'
+${DATABASES}DATABASES
+printf 'MAJOR=%s\\nPGOPTIONS="%s"\\nexport PGOPTIONS\\n' "$MAJOR" "$CHANGING" >> "$CONF_DIR/databases.sh"
+cat > "$CONF_DIR/check-indexes.sh" <<'CHECK'
+${CHECK_INDEXES}CHECK
+warn_event_triggers() {
+  [ "$MAJOR" -lt 17 ] || return 0
+  ( PGHOST="$CONF_DIR/socket"; PGPORT="$PORT"; export PGHOST PGPORT; . "$CONF_DIR/databases.sh"; name_event_triggers ) ||
+    printf 'runbook: warning: with these event triggers enabled, their functions run with your rights in every command that changes something\\n' >&2
+}
+
+warn_event_triggers
 cat <<NEXT
 The cluster runs.
+Code stored in the restored databases can run with your rights. Until you trust what you restored,
+connect only with the settings given here. They do not stop everything: a SELECT still runs the
+functions behind a view or an index of the table it reads.
 Check it before you trust it (restore.md §3):
-  1. index integrity:  CREATE EXTENSION IF NOT EXISTS amcheck; SELECT bt_index_check(c.oid) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am a ON a.oid = c.relam WHERE a.amname = 'btree';
-  2. data:             row counts of the tables you know, and your application's own checks.
+  1. index integrity (installs the extension amcheck in every database, templates too, or moves it
+                       to pg_catalog):
+                       sh "$CONF_DIR/check-indexes.sh" "$PG_BIN" "$CONF_DIR/socket" "$PORT"
+  2. data:             the rows of the tables you know, and your application's own checks. This counts
+                       without calling functions of the table and refuses a view; of a partitioned
+                       table, or one that others inherit from, name each:
+                       PGOPTIONS="$PGOPTIONS -c default_transaction_read_only=on" "$PG_BIN/psql" -X -h "$CONF_DIR/socket" -p "$PORT" -d <database> -c '\\copy <schema>.<table> TO /dev/null'
   3. subscriptions:    the restored catalog keeps its subscriptions; disable or drop them before the
-                       cluster serves anything (ALTER SUBSCRIPTION ... DISABLE).
-Connect with: "$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres
+                       cluster serves anything:
+                       PGOPTIONS="$CHANGING" "$PG_BIN/psql" -X -h "$CONF_DIR/socket" -p "$PORT" -d <database> -c 'ALTER SUBSCRIPTION <name> DISABLE'
+  4. PostgreSQL 16:    where a database was named above, list its event triggers with \\dy, and before
+                       steps 1 and 3 run ALTER EVENT TRIGGER <name> DISABLE there. Before the cluster
+                       serves anything, give each its state back (ENABLE ALWAYS or ENABLE REPLICA):
+                       PGOPTIONS="$CHANGING" "$PG_BIN/psql" -X -h "$CONF_DIR/socket" -p "$PORT" -d <database>
+To look (read only; write table names with their schema):
+  PGOPTIONS="$PGOPTIONS -c default_transaction_read_only=on" "$PG_BIN/psql" -X -h "$CONF_DIR/socket" -p "$PORT" -d postgres
 Record the result afterwards in ExponetDB (POST /clusters/{id}/drills/offline): it is an attestation.
 Stop it with: "$PG_BIN/pg_ctl" -D "$TARGET_DIR" stop
 Remove $CONF_DIR only after the cluster is stopped or reconfigured.
@@ -507,21 +637,22 @@ mkdir -p "$TARGET_DIR"
 "$PG_BIN/initdb" -D "$TARGET_DIR" --auth=peer >/dev/null
 `
   lines += START_AND_CHECK.replace(
-    'cat <<NEXT',
+    'warn_event_triggers\ncat <<NEXT',
     `# The roles first. A role that exists already (the OS user's own) is reported and skipped; a
 # role that could not be created makes the restore below fail, which stops the cluster.
 printf 'runbook: creating the roles of %s\\n' "$globals" >&2
-"$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -X -q -f "$globals" >"$CONF_DIR/globals.log" 2>&1 || true
+"$PG_BIN/psql" -X -h "$CONF_DIR/socket" -p "$PORT" -d postgres -q -f "$globals" >"$CONF_DIR/globals.log" 2>&1 || true
 grep 'ERROR' "$CONF_DIR/globals.log" >&2 || true
 for dump in $(find "$WORK/dump" -name '*.dump' -type f); do
   name="$(basename "$dump" .dump)"
-  "$PG_BIN/psql" -h "$CONF_DIR/socket" -p "$PORT" -d postgres -c "CREATE DATABASE \\"$name\\"" || true
+  "$PG_BIN/psql" -X -h "$CONF_DIR/socket" -p "$PORT" -d postgres -c "CREATE DATABASE \\"$name\\"" || true
   if ! "$PG_BIN/pg_restore" -h "$CONF_DIR/socket" -p "$PORT" -d "$name" --no-owner --exit-on-error "$dump"; then
     # A half-restored cluster never keeps running (VC-059): it would look like a restore.
     "$PG_BIN/pg_ctl" -D "$TARGET_DIR" -m fast -w stop >/dev/null 2>&1 || true
     fail "pg_restore failed for database $name (see above); the cluster was stopped: it holds a partial restore, never use it"
   fi
 done
+warn_event_triggers
 cat <<NEXT
 Every dump was restored, after the roles of $globals. The node dumps roles without passwords
 (--no-role-passwords): set them before any client connects.`,

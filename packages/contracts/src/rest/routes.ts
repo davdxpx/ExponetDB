@@ -2529,6 +2529,7 @@ export const NODE_ROUTES = [
       'NODE_OBSERVATION_STALE',
       'REGISTRY_CONFLICT',
       'HBA_WOULD_LOCK_OUT',
+      'EVENT_TRIGGERS_ENABLED',
     ],
   },
   {
@@ -2773,7 +2774,7 @@ export const MIGRATION_ROUTES = [
     method: 'post',
     path: '/targets/{target}/migrations/{migrationId}/resume-plans',
     summary:
-      'Plan resuming a non-transactional bundle that stopped part-way (migration.resume), bound to its event log and partial state.',
+      'Plan resuming a non-transactional bundle that stopped part-way (migration.resume), or giving it up (migration.give_up, `giveUp`), bound to its event log and partial state.',
     action: 'migration.resume.plan',
     pathParams: migrationParams,
     body: MigrationResumeRequestSchema,

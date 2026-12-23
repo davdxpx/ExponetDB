@@ -32,7 +32,7 @@ import {
   type RepositoryRecord,
 } from './records.ts'
 import { RUN_OPEN } from './released.ts'
-import { previewRestore } from './restore-preview.ts'
+import { previewRestore, refusedSelection } from './restore-preview.ts'
 import { selectable } from './selectable.ts'
 import { type SourceRequest, selectSource } from './selection.ts'
 
@@ -530,7 +530,7 @@ async function planRestoreLike(
   const backups = await selectable(tx, r.repositoryId)
   const coverage = await listCoverage(tx, d.clusterId)
   const selection = selectSource(backups, coverage, d.request, context.random)
-  if (!selection.ok) throw conflict(selection.reason)
+  if (!selection.ok) throw refusedSelection(selection.reason, backups, coverage)
   const s = selection.source
   // The node restores the label it is told; a label it cannot take never becomes "the engine's latest".
   if (!PGBACKREST_LABEL.test(s.label)) throw conflict('backup_not_found')

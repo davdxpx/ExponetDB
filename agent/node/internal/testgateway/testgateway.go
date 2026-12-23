@@ -83,6 +83,8 @@ type Gateway struct {
 	loseAcks     int
 	refuseFor    map[string]bool
 	seenKeys     []string
+	renewals     int
+	identity     tls.Certificate
 	// claiming: the start times of the claims being answered, by number.
 	claiming  map[int]time.Time
 	nextClaim int
@@ -147,6 +149,7 @@ func New(t *testing.T, now time.Time) *Gateway {
 		bodies: map[string][][]byte{}, refuseFor: map[string]bool{},
 		conns: map[string]bool{}, retired: map[string]bool{},
 	}
+	g.identity = g.PKI.GatewayTLS()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/agent/v1/enroll", g.enroll)
 	mux.HandleFunc("/agent/v1/hello", g.hello)
@@ -178,8 +181,14 @@ func New(t *testing.T, now time.Time) *Gateway {
 	g.srv.TLS = &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{g.PKI.GatewayTLS()},
-		ClientAuth:   tls.VerifyClientCertIfGiven,
-		ClientCAs:    g.PKI.ClientCAs(),
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			identity := g.identity
+			return &identity, nil
+		},
+		ClientAuth: tls.VerifyClientCertIfGiven,
+		ClientCAs:  g.PKI.ClientCAs(),
 	}
 	g.srv.StartTLS()
 	t.Cleanup(g.srv.Close)
@@ -357,6 +366,9 @@ func (g *Gateway) renew(w http.ResponseWriter, r *http.Request) {
 		g.fail(w, 400, "NODE_PROOF_INVALID", false)
 		return
 	}
+	g.mu.Lock()
+	g.renewals++
+	g.mu.Unlock()
 	cert := g.PKI.Node(ed25519.PublicKey(tlsKey), Installation, NodeID, testpki.NodeOptions{})
 	g.answer(w, protocol.RenewResponse{
 		CertificateChain:     []string{nodecrypto.B64U(cert.DER), nodecrypto.B64U(g.PKI.IssuingCA.DER)},
@@ -513,6 +525,24 @@ func (g *Gateway) Hellos() []protocol.HelloRequest {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]protocol.HelloRequest{}, g.hellos...)
+}
+
+// Present ends every connection and presents a gateway certificate issued at
+// the given time from now on: to an agent, a gateway whose certificate is not
+// valid yet or not any more is the same as a clock of its own that is wrong.
+func (g *Gateway) Present(issued time.Time) {
+	identity := g.PKI.GatewayAt(issued)
+	g.mu.Lock()
+	g.identity = identity
+	g.mu.Unlock()
+	g.srv.CloseClientConnections()
+}
+
+// Renewals is the number of renewals the gateway answered.
+func (g *Gateway) Renewals() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.renewals
 }
 
 // Heartbeats returns how many heartbeats arrived.
