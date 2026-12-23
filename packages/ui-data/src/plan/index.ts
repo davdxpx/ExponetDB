@@ -1,6 +1,7 @@
 // The plan review blocks (information-architecture.md §5, design-system.md §3 "Plan/apply UX").
 // All of them are light (no editor, grid or graph library) and render on the first paint.
 export * from './apply-verify-indicators.tsx'
+export * from './approval-words.tsx'
 export * from './approvals-block.tsx'
 export * from './confirmation-requirements.tsx'
 export {

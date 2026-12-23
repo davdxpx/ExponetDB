@@ -5,7 +5,8 @@ export type ControlSize = 'tiny' | 'small' | 'medium' | 'large'
 export const SIZE = {
   text: {
     tiny: 'text-xs',
-    small: 'text-base md:text-sm leading-4',
+    // 16 px text needs more than a 16 px line: a label that is cut with an ellipsis clips g, j and p.
+    small: 'text-base leading-6 md:text-sm md:leading-4',
     medium: 'text-base md:text-sm',
     large: 'text-base',
     xlarge: 'text-base',
