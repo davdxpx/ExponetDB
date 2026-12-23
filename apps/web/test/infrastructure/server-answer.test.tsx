@@ -221,6 +221,20 @@ describe('the top of the server page', () => {
     expect(within(root).getByText(/did not answer the agent/)).toBeInTheDocument()
   })
 
+  it('is not good while the list of clusters is cut or cannot be read', async () => {
+    const cut = new World()
+    cut.clustersNextCursor = 'more'
+    mountApp(PAGE, cut)
+    expect(await within(await block()).findByText(/could not all be read/)).toBeInTheDocument()
+    cleanup()
+    const failed = new World()
+    failed.failures.set('GET /api/v1/clusters', { status: 503, code: 'CONTROL_PLANE_DEGRADED' })
+    mountApp(PAGE, failed)
+    expect(
+      await within(await block()).findByText(/could not all be read/, {}, { timeout: 15_000 }),
+    ).toBeInTheDocument()
+  })
+
   it('never shows a disk at a limit it has not reached', async () => {
     const world = new World()
     world.status = nodeStatus({ host: host(79.6) })

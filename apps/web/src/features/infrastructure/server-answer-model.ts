@@ -108,7 +108,7 @@ const unknown = (text: MessageKey): ServerAnswer => ({ level: 'unknown', text, c
 const LOADING: ServerAnswer = { level: 'loading', text: 'infra.server.answer.loading', causes: [] }
 
 /**
- * The answer from two reads: the list that names the server's node (`GET /nodes`) and that node's
+ * The answer from three reads: the list that names the server's node (`GET /nodes`) and that node's
  * status (`GET /nodes/{id}`), which is only looked at once the list named one. The third read, the
  * registered clusters, names those the agent should reach.
  */

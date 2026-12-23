@@ -316,7 +316,7 @@ context.
 sentence with its causes, and under it the load, the memory and the fullest
 disk its agent watches, with the time of the report. **[DECIDED]** The answer is
 good only when the agent was read now, is active and reported a disk below
-80 %; from 80 % it asks for a look, from 90 % for help (`disk_high`,
+80 %, and the clusters registered on the server were read in full; from 80 % it asks for a look, from 90 % for help (`disk_high`,
 [`health.md` §3](../10-observability/health.md#3-named-conditions)). A silent
 agent is a problem and leaves the server's state unknown: its values stay as the
 last ones, without a color. A server without an agent, a read that failed or
