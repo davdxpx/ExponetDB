@@ -293,10 +293,45 @@ describe('a data change in pieces', () => {
     expect(left.rows[0].met).toBeGreaterThan(0)
   })
 
+  it('takes a piece back and tries it again when an application holds a row that is new', async () => {
+    await table('new_held', 1000, '', 'uuid')
+    const b = bundle('new_held', fill('new_held', 'uuid'))
+    const id = await start(b)
+    let free: Promise<unknown> = Promise.resolve()
+    const op = await toEnd(id, {
+      pace: { largest: 100 },
+      // The second execution of the first piece: the new row has the lowest key.
+      wrap: instead(
+        (text) => /^EXECUTE/.test(text),
+        2,
+        async (run) => {
+          let held = () => {}
+          const holds = new Promise<void>((r) => {
+            held = r
+          })
+          free = admin(async (c) => {
+            const key = `'00000000-0000-0000-0000-000000000001'`
+            await c.query(`INSERT INTO new_held (id, total) VALUES (${key}, 1)`)
+            await c.query('BEGIN')
+            await c.query(`UPDATE new_held SET total = 2 WHERE id = ${key}`)
+            held()
+            await new Promise((r) => setTimeout(r, 600))
+            await c.query('COMMIT')
+          })
+          await holds
+          return run()
+        },
+      ),
+    })
+    await free
+    expect(op).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
+    expect(await state('new_held')).toMatchObject({ rows: 1001, old: 0 })
+  })
+
   it.each([
     ['always', 'NEW.cents := NULL;', 1],
     [
-      'for one row, in a transaction of its own',
+      'for one row, in a block that catches errors',
       'BEGIN IF OLD.total = 7 THEN NEW.cents := NULL; END IF; PERFORM 1 / 0; EXCEPTION WHEN division_by_zero THEN NEW.cents := CASE WHEN OLD.total = 7 THEN NULL ELSE NEW.cents END; END;',
       2,
     ],

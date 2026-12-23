@@ -57,7 +57,7 @@ import { drainDeferredTriggers, type NontxResult, type StepInput, sqlstateOf } f
  *
  * One call is one slice: at most about ten seconds of work, then the worker is given back. A piece
  * whose reviewed statement ran and failed is never run again by itself (C-16): the run stops there.
- * Only locks that were refused before it are asked for again.
+ * Only locks that were refused before it, or in the engine's own second execution, are asked for again.
  */
 
 /** How far a run is, as its last event in the target says. */
@@ -523,7 +523,7 @@ export async function runPieces(
   const whole = () => readLedgerGuard(reader, { upTo: since })
   const atStart = await whole()
 
-  /** One piece: `locked` ran nothing of the reviewed statement. */
+  /** One piece: `locked` was refused before the reviewed statement, or in the check after it. */
   const piece = async (
     size: number,
   ): Promise<{ readonly done: PieceMark } | 'locked' | 'lease' | 'unknown' | Failure> => {

@@ -246,7 +246,7 @@ function effects(
   )
   if (form.verb === 'update') {
     tell(
-      `Rows that are added or changed from the start on are the application's: every insert and every update has to keep ${list(form.sets.map(quoted))} right by itself. What it writes in the old form where the run has already been stays so, and verify.sql finds it at the end.`,
+      `Rows that are added or changed from the start on are the application's: every insert and every update has to keep ${list(form.sets.map(quoted))} right by itself. What it writes in the old form where the run has already been stays so; verify.sql has to look for it.`,
       'Let the application, a trigger or a generated column write the new form before this migration runs.',
     )
   } else {

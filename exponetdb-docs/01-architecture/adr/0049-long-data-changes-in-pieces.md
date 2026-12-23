@@ -81,9 +81,6 @@ same constant in `SET`, for a column that the statement sets.
 `SET price = price * 100` without one is refused at planning. Rows for which the new value is null
 are left out by the statement itself (`AND total IS NOT NULL`).
 
-When the condition reads another table, a row can come to meet it between the two executions. The run
-then stops, although nothing is wrong; the plan says so for such a statement.
-
 A `DELETE` is executed once per piece: a row that is gone cannot be deleted twice. It needs a condition beside the bounds. It removes the rows that meet
 the condition **when their piece runs**, also ones that came to meet it after
 the approval; the plan says so and shows the condition. Its check in `verify.sql` must leave out
@@ -269,7 +266,11 @@ when a piece does not go through depends on how far it came:
 
 - **The locks were refused.** Nothing of the reviewed statement has run. The run waits 1, 2, 4 … up to 60
   seconds, looks at the measurements again and asks for the locks of a smaller range. That is waiting for a start.
-- **The statement itself failed** after it had its locks, whatever the reason: a timeout, a deadlock, a serialization conflict (each
+- **The second execution did not get a lock**, or met a deadlock, because somebody else holds a row that was added after
+  the piece took its locks. It waits at most 200 ms for a lock, because the piece holds its rows meanwhile. The
+  reviewed statement has not failed; the engine's own check could not be finished. The piece is rolled back and tried
+  again like one whose locks were refused.
+- **The statement itself failed** in its first execution, after it had its locks, whatever the reason: a timeout, a deadlock, a serialization conflict (each
   is possible through a foreign key, a unique index or a trigger), or an error of its own. PostgreSQL has
   rolled the piece back. **The run ends at the last bound as `partially_applied`** and says why. Nothing is
   executed again by itself, and "continue" is not offered: going on is a new, planned operation with its own
