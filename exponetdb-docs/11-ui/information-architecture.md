@@ -464,7 +464,8 @@ else on this page still holds.
     parts in words: what is not operational stands open with its reasons, what is
     operational is counted in one line that opens and carries the oldest of
     their times. The parts it could not observe are always listed and never
-    counted as operational; the banner above them says why each is missing.
+    counted as operational; why each is missing is said once, in the
+    banner above, or beside the part while the values are old.
 - **Projects** (`/projects`): cards or a table, search over name and path,
   product filter, pages of 24 cards or 50 rows, everything in the address;
   three bounded reads (projects, products, targets), none per project.

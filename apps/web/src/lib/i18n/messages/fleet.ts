@@ -60,6 +60,8 @@ export const fleetMessages = {
   'fleet.cp.oldest': 'Oldest observation:',
   'fleet.cp.source.live': 'Read directly',
   'fleet.cp.source.sampled': 'Last sample',
+  'fleet.cp.source.cached': 'Kept from an earlier read',
+  'fleet.cp.source.agentReported': 'Reported by an agent',
   'fleet.cp.source.inferred': 'Concluded from other signals',
   'fleet.cp.unobserved.title': 'Not observed',
   'fleet.cp.unobserved.body':

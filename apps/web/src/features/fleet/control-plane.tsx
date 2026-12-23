@@ -65,13 +65,22 @@ function ControlPlaneRead({ className }: { readonly className?: string }): React
         onRefresh={() => void health.refetch()}
         busy={health.isFetching}
         headingLevel={3}
-        ready={(value) => <ControlPlaneBody health={value} />}
+        ready={(value, read) => (
+          <ControlPlaneBody health={value} bannerSaysWhy={read.state === 'partial'} />
+        )}
       />
     </section>
   )
 }
 
-function ControlPlaneBody({ health }: { readonly health: InstallationHealth }): ReactNode {
+function ControlPlaneBody({
+  health,
+  bannerSaysWhy,
+}: {
+  readonly health: InstallationHealth
+  /** The banner above names each missing part with its reason; that of an old value does not. */
+  readonly bannerSaysWhy: boolean
+}): ReactNode {
   const unobserved = health.unobserved ?? []
   return (
     <Card className="flex flex-col">
@@ -88,12 +97,16 @@ function ControlPlaneBody({ health }: { readonly health: InstallationHealth }): 
         <div data-unobserved className="flex flex-col gap-1 border-t border-strong px-4 py-3">
           <h3 className="m-0 text-sm font-medium">{t('fleet.cp.unobserved.title')}</h3>
           <p className="m-0 text-xs text-foreground-light">{t('fleet.cp.unobserved.body')}</p>
-          {/* Why each is missing stands once, in the banner above the card. */}
           <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm">
             {unobserved.map((u) => (
               <li key={u.component} className="flex flex-wrap items-center gap-2">
                 <HealthChip state="unknown" />
                 <span className="min-w-0 flex-1 break-words">{componentName(u.component)}</span>
+                {bannerSaysWhy ? null : (
+                  <span className="w-full text-xs text-foreground-light wrap-anywhere">
+                    {reasonText(u.reason)}
+                  </span>
+                )}
               </li>
             ))}
           </ul>

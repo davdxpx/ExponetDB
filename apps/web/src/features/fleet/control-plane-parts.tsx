@@ -18,6 +18,8 @@ const CHIP: Readonly<Record<Component['state'], string>> = {
 const SOURCES: Readonly<Record<string, MessageKey>> = {
   live: 'fleet.cp.source.live',
   sampled: 'fleet.cp.source.sampled',
+  cached: 'fleet.cp.source.cached',
+  agent_reported: 'fleet.cp.source.agentReported',
   inferred: 'fleet.cp.source.inferred',
 }
 
@@ -59,7 +61,7 @@ export function ControlPlaneParts({
       )}
       {good.length === 0 ? null : (
         <details data-operational={good.length} className={cn(rest.length > 0 && 'border-t')}>
-          <summary className="cursor-pointer px-4 py-3 text-sm focus-ring">
+          <summary className="cursor-pointer px-4 py-3 text-sm focus-inset">
             {t(rest.length === 0 ? 'fleet.cp.good.all' : 'fleet.cp.good', { count: good.length })}{' '}
             <span className="text-xs text-foreground-lighter">
               {t('fleet.cp.oldest')} <ObservedTime observedAt={oldest(good)} />
@@ -94,7 +96,11 @@ function Part({ component }: { readonly component: Component }): ReactNode {
         <ObservedTime observedAt={component.observedAt} />
       </span>
       {reasons.length === 0 ? null : (
-        <span className="w-full text-xs text-foreground-light">{reasons.join(' ')}</span>
+        <span className="flex w-full min-w-0 flex-col gap-0.5 text-xs text-foreground-light wrap-anywhere">
+          {reasons.map((reason) => (
+            <span key={reason}>{reason}</span>
+          ))}
+        </span>
       )}
     </li>
   )

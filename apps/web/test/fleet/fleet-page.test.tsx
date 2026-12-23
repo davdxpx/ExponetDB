@@ -482,6 +482,44 @@ describe('the Control Plane health', () => {
     expect(section).toHaveTextContent('Regular tasks: It has never run yet.')
     expect(section.textContent?.split('No heartbeat was received.')).toHaveLength(2)
     expect(region.closest('details')).toBeNull()
+    expect(screen.getByText(/The one part observed is operational\./)).toBeInTheDocument()
+  })
+
+  it('still says why a part is missing while the values are old', async () => {
+    const world = cpWorld()
+    world.controlPlane = healthFixture({
+      observedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+      unobserved: [
+        { component: 'gateway', reason: 'not_applicable' },
+        { component: 'maintenance', reason: 'never_registered' },
+      ],
+    })
+    mountApp('/', world)
+    const box = await screen.findByText('Not observed')
+    const region = box.closest('[data-unobserved]') as HTMLElement
+    expect(document.querySelector('#fleet-cp ~ * [data-state="partial"]')).toBeNull()
+    const [gateway, tasks] = within(region).getAllByRole('listitem')
+    expect(gateway).toHaveTextContent('Not needed here.')
+    expect(tasks).toHaveTextContent('It has never run yet.')
+  })
+
+  it('takes an unreadable time for the oldest, and shows a source it does not know as it came', async () => {
+    const world = cpWorld()
+    world.controlPlane = healthFixture({
+      components: [
+        { component: 'keyring', state: 'operational', source: 'live', observedAt: at },
+        {
+          component: 'workers',
+          state: 'operational',
+          source: `guess${BIDI}` as 'live',
+          observedAt: 'never',
+        },
+      ],
+    })
+    mountApp('/', world)
+    const line = await screen.findByText(/All 2 parts observed are operational\./)
+    expect(line).toHaveTextContent('Oldest observation: time unknown')
+    expect(parts('Operational parts')).toHaveTextContent('guess⟨U+202E⟩')
   })
 
   it('shows a failed read as failed', async () => {
