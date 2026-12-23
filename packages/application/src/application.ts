@@ -14,6 +14,7 @@ import {
   approveBatch,
   auditRequest,
   cancelStepUp,
+  changeResponsible,
   confirmStepUp,
   coolingOperationOfPlan,
   createStepUp,
@@ -59,6 +60,7 @@ import {
   policySettingsView,
   type RequestMeta,
   readPage,
+  readResponsibilities,
   readStepUp,
   recoveryCodeLogin,
   redeemReceipt,
@@ -110,6 +112,7 @@ import {
   type ConsentView,
   type CreationOptions,
   type DeviceAuthorizationResponse,
+  type DisableIdentityRequest,
   type EnrollmentComplete,
   type EnrollmentState,
   type FactorView,
@@ -129,7 +132,6 @@ import {
   type PlanExplanation,
   type PlanSetImpact,
   type PlanView,
-  PlanViewSchema,
   type PolicySettingsView,
   type ProtectedResourceMetadata,
   type PublicJwk,
@@ -138,6 +140,7 @@ import {
   type RecoveryCodesView,
   type RegistrationCredential,
   type RequestOptions,
+  type Responsibilities,
   type RoleBindingView,
   readPermissionOfKind,
   type Scope,
@@ -662,6 +665,19 @@ function json(value: unknown): JsonValue {
     throw new AuthError('INTERNAL')
   }
   return checked.value
+}
+
+/** Well below what the key's row takes (65,536 bytes of jsonb text, which writes more spaces). */
+const REMEMBERED_BYTES = 32_768
+
+/**
+ * What an idempotency key keeps of a plan. Only the id is read, the answer is built from the plan; a
+ * plan can be megabytes. A small one is kept whole all the same, because the build before this one
+ * answers a repeat with what is stored: after a rollback only repeats of large plans fail there.
+ */
+export function rememberedPlan(view: PlanView): JsonValue {
+  const whole = json(view)
+  return Buffer.byteLength(JSON.stringify(whole)) <= REMEMBERED_BYTES ? whole : { id: view.id }
 }
 
 export class Application {
@@ -1712,7 +1728,9 @@ export class Application {
   }
 
   async approvals(caller: Caller): Promise<{ items: ApprovalQueueItem[] }> {
-    await this.#authorize(this.#d.auth.store, 'approval.list', caller, INSTALLATION)
+    // Phase 1 only: a person who approves for one product, project or environment has a queue
+    // too. Which operations are in it is decided below, for each plan on its recorded subject.
+    await this.#admit(this.#d.auth.store, 'approval.list', caller)
     const items = await approvalQueue(this.#d.auth.store, sessionOf(caller))
     // Only what the caller may decide on: the engine on each plan's recorded subject.
     const decidable: ApprovalQueueItem[] = []
@@ -3321,8 +3339,9 @@ export class Application {
     meta: RequestMeta,
     caller: Caller,
     identityId: IdentityId,
-    reason: string | undefined,
+    body: DisableIdentityRequest,
   ): Promise<IdentityView> {
+    const { reason, ...choices } = body
     const request = await auditRequest(this.#d.auth.keys, meta)
     const result = await this.#d.auth.store.transaction('application.disable', async (tx) => {
       const authorization = await this.#d.authorizer.authorize(
@@ -3346,10 +3365,18 @@ export class Application {
       if (decision.decision !== 'allow' || session === undefined) {
         throw decision.decision === 'deny' ? decision.error : new AuthError('APPROVAL_REQUIRED')
       }
-      return disableIdentity(tx, this.#d.auth, session, request, identityId, reason)
+      return disableIdentity(tx, this.#d.auth, session, request, identityId, reason, choices)
     })
     await dispatchNotifications(this.#d.auth.store, this.#d.auth.channel, [result.delivery])
     return result.identity
+  }
+
+  /** What a person would leave behind: every account they answer for, every live key or grant they set up. */
+  async responsibilities(caller: Caller, identityId: IdentityId): Promise<Responsibilities> {
+    const store = this.#d.auth.store
+    await this.#authorize(store, 'access.identity.responsibilities.get', caller, INSTALLATION)
+    await getIdentity(store, identityId)
+    return readResponsibilities(store, identityId)
   }
 
   // ----- planned access changes -----
@@ -3372,7 +3399,7 @@ export class Application {
           requestHash: idempotency.requestHash,
         })
         if (started.status === 'replay') {
-          return PlanViewSchema.parse(started.response)
+          return this.#planAgain(tx, started.response)
         }
       }
       const view = await planView(tx, await create(tx, actor))
@@ -3388,12 +3415,25 @@ export class Application {
           await completeIdempotent(tx, {
             principal: idempotencyPrincipal(caller),
             key: idempotency.key,
-            response: json(view),
+            response: rememberedPlan(view),
           })
         }
       }
       return view
     })
+  }
+
+  /**
+   * The answer to a repeated request for a plan: that plan as it is now, applied or withdrawn too.
+   * It names the operation that applied it, so a caller who lost both answers finds it.
+   */
+  async #planAgain(tx: Tx, response: JsonValue): Promise<PlanView> {
+    const id = isJsonObject(response) ? response['id'] : undefined
+    const plan = typeof id === 'string' && isId('pln', id) ? await readPlan(tx, id) : undefined
+    if (plan === undefined) throw new OperationError('PLAN_NOT_FOUND')
+    const view = await planView(tx, plan)
+    const operationId = (await operationsOfPlans(tx, [plan.planId])).get(plan.planId)
+    return operationId === undefined ? view : planRead(view, operationId)
   }
 
   /**
@@ -4183,6 +4223,7 @@ export class Application {
     return this.#d.auth.store.transaction('application.oauth.revoke', async (tx) => {
       await this.#authorize(tx, 'oauth.grant.revoke', caller, INSTALLATION)
       const session = sessionOf(caller)
+      await oauth.holdEndingPerson(tx, session.identityId)
       const grant = await oauth.readGrant(tx, grantId, { forUpdate: true })
       if (grant === undefined) {
         throw new AuthError('NOT_FOUND')
@@ -4298,10 +4339,17 @@ export class Application {
 
   // ----- service accounts and API keys (identity.md §5) -----
 
-  async serviceAccounts(caller: Caller, query: PageRequest): Promise<Page<ServiceAccountView>> {
+  async serviceAccounts(
+    caller: Caller,
+    query: PageRequest & { readonly leftBehind?: boolean | undefined },
+  ): Promise<Page<ServiceAccountView>> {
     await this.#authorize(this.#d.auth.store, 'service_account.list', caller, INSTALLATION)
     return readPage('service_accounts', query, (limit, after) =>
-      oauth.serviceAccountViews(this.#d.auth.store, this.publicOrigin, { limit, after }),
+      oauth.serviceAccountViews(this.#d.auth.store, this.publicOrigin, {
+        limit,
+        after,
+        leftBehind: query.leftBehind,
+      }),
     )
   }
 
@@ -4342,6 +4390,37 @@ export class Application {
       'service_account.create',
       (tx, session, request) =>
         oauth.createServiceAccount(tx, this.#d.auth, session, request, body),
+    )
+    const [view] = await oauth.serviceAccountViews(this.#d.auth.store, this.publicOrigin, {
+      identityId,
+      limit: 1,
+    })
+    if (view === undefined) {
+      throw new AuthError('NOT_FOUND')
+    }
+    return view
+  }
+
+  async changeServiceAccountResponsible(
+    meta: RequestMeta,
+    caller: Caller,
+    identityId: IdentityId,
+    body: { readonly responsibleIdentityId: IdentityId; readonly reason?: string | undefined },
+  ): Promise<ServiceAccountView> {
+    await this.#serviceChange(
+      meta,
+      caller,
+      'service_account.responsible.change',
+      (tx, session, request) =>
+        changeResponsible(
+          tx,
+          this.#d.auth,
+          session,
+          request,
+          identityId,
+          body.responsibleIdentityId,
+          body.reason,
+        ),
     )
     const [view] = await oauth.serviceAccountViews(this.#d.auth.store, this.publicOrigin, {
       identityId,

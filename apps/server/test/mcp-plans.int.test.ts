@@ -91,6 +91,17 @@ afterAll(async () => {
   await w?.stop()
 })
 
+/** What the record of an idempotency key holds. */
+async function remembered(key: string): Promise<unknown> {
+  return w.db.asSuperuser(async (c) => {
+    const { rows } = await c.query(
+      'SELECT response FROM operations.idempotency_keys WHERE idem_key = $1',
+      [key],
+    )
+    return rows[0]?.response
+  })
+}
+
 /** Lets the worker run, then reads the operation through MCP. */
 async function settle(caller: McpCaller, operationId: string) {
   await w.drive()
@@ -99,6 +110,8 @@ async function settle(caller: McpCaller, operationId: string) {
 
 describe('plan tools over the real program', () => {
   const first = newUlid(Date.now())
+  /** Applied on staging only. */
+  const again = newUlid(Date.now() + 1)
 
   it('plans, applies and verifies on staging; a retry gets the same plan and the same operation', async () => {
     const planned = await agent.call('migration_plan', {
@@ -167,6 +180,59 @@ describe('plan tools over the real program', () => {
       migrationId: first,
     })
     expect(verify.isError, verify.content[0]?.text.slice(0, 300)).toBeUndefined()
+  })
+
+  it('answers a retry of a large plan with the same plan, as it is by then', async () => {
+    const columns = Array.from({ length: 12 }, (_, i) =>
+      Array.from({ length: 6 }, (_, k) => `large_${i}_${k}`),
+    )
+    const request = {
+      target: w.ids.stagingTarget,
+      bundles: columns.map((names, i) =>
+        bundle({
+          id: newUlid(Date.now() + i),
+          name: `large-${i}`,
+          up: names.map((c) => `ALTER TABLE public.accounts ADD COLUMN ${c} text;\n`).join(''),
+          verify: NOTES_VERIFY.replaceAll('notes', String(names[0])),
+        }),
+      ),
+      defaults: DEFAULTS,
+      idempotencyKey: 'large-staging-1',
+    }
+    const planned = await agent.call('migration_plan', request)
+    expect(planned.isError, planned.content[0]?.text.slice(0, 400)).toBeUndefined()
+    const plan = planned.structuredContent ?? {}
+    expect(JSON.stringify(plan).length).toBeGreaterThan(65_536)
+
+    const again = await agent.call('migration_plan', request)
+    expect(again.structuredContent).toEqual(plan)
+    // Only the id fits into the key's record.
+    expect(await remembered('large-staging-1')).toEqual({ id: plan['id'] })
+
+    const withdrawn = await agent.call('plan_withdraw', { planId: plan['id'] })
+    expect(withdrawn.isError, withdrawn.content[0]?.text.slice(0, 400)).toBeUndefined()
+    const later = await agent.call('migration_plan', request)
+    expect(later.structuredContent).toMatchObject({ id: plan['id'], state: 'withdrawn' })
+  })
+
+  it('answers a retry after the apply with the applied plan', async () => {
+    const request = {
+      target: w.ids.stagingTarget,
+      bundles: [notesBundle(again, 'notes_again')],
+      defaults: DEFAULTS,
+      idempotencyKey: 'again-staging-1',
+    }
+    const plan = (await agent.call('migration_plan', request)).structuredContent ?? {}
+    // A small plan is stored whole: the build before answers from it after a rollback, and a record
+    // that build wrote looks the same.
+    expect(await remembered('again-staging-1')).toEqual(plan)
+
+    const applied = await agent.call('plan_apply', { planId: plan['id'] })
+    await settle(agent, applied.structuredContent?.['id'])
+    const later = await agent.call('migration_plan', request)
+    const operationId = applied.structuredContent?.['id']
+    expect(later.structuredContent).toEqual({ ...plan, state: 'consumed', operationId })
+    expect(later.content[0]?.text).toContain(`It was accepted as operation ${operationId}:`)
   })
 
   it('production by an agent waits for a person, with the approval link in the result', async () => {
@@ -657,6 +723,25 @@ describe('plan tools over the real program', () => {
     expect(events.some((e) => e.denial?.action === 'audit.search')).toBe(false)
     // No argument value is recorded: the migration id appears nowhere in the event.
     expect(JSON.stringify(plan[0])).not.toContain(first)
+  })
+
+  it('checks the right again before it answers a retry', async () => {
+    // After the test above, which counts the denials.
+    const production = {
+      target: w.ids.productionTarget,
+      migrationIds: [again],
+      defaults: DEFAULTS,
+      idempotencyKey: 'again-production-1',
+    }
+    const planned = await prodAgent.call('migration_plan', production)
+    expect(planned.isError, planned.content[0]?.text.slice(0, 400)).toBeUndefined()
+    expect(await remembered('again-production-1')).toMatchObject({
+      id: planned.structuredContent?.['id'],
+    })
+    // The same person and key; this grant does not cover production.
+    const refused = await agent.call('migration_plan', production)
+    expect(refused.isError).toBe(true)
+    expect(refused.content[0]?.text).not.toContain(String(planned.structuredContent?.['id']))
   })
 
   it('keeps the last use of each grant: the minute and the class, at most one write a minute', async () => {

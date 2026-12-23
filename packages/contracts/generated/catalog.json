@@ -4927,6 +4927,37 @@
       "wave": "3A"
     },
     {
+      "basis": "resources.md (Access)",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "access.identity.responsibilities.get",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "access.read"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "access.read"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "List the service accounts, keys and grants a person would leave behind",
+      "verification": "none",
+      "wave": "3A"
+    },
+    {
       "basis": "identity.md §7; restoring access is a privilege increase, so it is planned",
       "class": {
         "class": "standard",
@@ -7397,6 +7428,38 @@
       "subject": "identity",
       "tierSemantics": "none",
       "title": "Create a service account (no role, no credential)",
+      "verification": "required",
+      "wave": "3B"
+    },
+    {
+      "basis": "identity.md §5",
+      "class": {
+        "class": "low",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "consequential",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "service_account.responsible.change",
+      "mechanism": "inline_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "access.manage"
+      },
+      "reauthWithinSeconds": 300,
+      "reauthentication": true,
+      "scope": {
+        "kind": "fixed",
+        "scope": "access.manage"
+      },
+      "subject": "identity",
+      "tierSemantics": "none",
+      "title": "Name another person responsible for a service account",
       "verification": "required",
       "wave": "3B"
     },
@@ -12541,6 +12604,101 @@
       "status": 409,
       "title": "Owner invariant",
       "type": "https://db.exponet.cloud/errors/owner-invariant"
+    },
+    {
+      "code": "RESPONSIBILITIES_OPEN",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/RESPONSIBILITIES_OPEN",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "credentialIds": {
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "credentials": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "serviceAccountIds": {
+            "items": {
+              "description": "idn_ id (ULID).",
+              "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "serviceAccounts": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "serviceAccounts",
+          "credentials",
+          "serviceAccountIds",
+          "credentialIds"
+        ],
+        "type": "object"
+      },
+      "group": "authentication_and_authorization",
+      "message": "Somebody who leaves or has left is responsible for service accounts, or set up keys, that would go on without them. Nothing was changed.",
+      "retryable": false,
+      "status": 409,
+      "title": "Responsibilities open",
+      "type": "https://db.exponet.cloud/errors/responsibilities-open"
+    },
+    {
+      "code": "RESPONSIBLE_NOT_ELIGIBLE",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/RESPONSIBLE_NOT_ELIGIBLE",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "permissions": {
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "reason": {
+            "enum": [
+              "not_active",
+              "same_person",
+              "missing_permissions"
+            ],
+            "type": "string"
+          },
+          "serviceAccountId": {
+            "description": "idn_ id (ULID).",
+            "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "serviceAccountId",
+          "reason",
+          "permissions"
+        ],
+        "type": "object"
+      },
+      "group": "authentication_and_authorization",
+      "message": "This person cannot take over the service account.",
+      "retryable": false,
+      "status": 409,
+      "title": "Responsible person not eligible",
+      "type": "https://db.exponet.cloud/errors/responsible-not-eligible"
     },
     {
       "code": "TARGET_NOT_FOUND",
