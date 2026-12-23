@@ -140,6 +140,35 @@ function pitrBase(
   return undefined
 }
 
+/**
+ * Why no backup that passed its verification counts, from the newest of them: without it a
+ * passed check would read as "never checked". A physical backup speaks before a logical one,
+ * whose kind alone would hide what the physical one lacks.
+ */
+function uncountedReason(
+  backups: readonly BackupFact[],
+  live: readonly RepositoryFact[],
+  nowMs: number,
+): string | undefined {
+  const repositories = new Map(live.map((r) => [r.id, r]))
+  const checked = backups
+    .filter(
+      (b) =>
+        b.state === 'succeeded' &&
+        b.finishedAtMs !== null &&
+        b.verification === 'passed' &&
+        repositories.has(b.repositoryId),
+    )
+    .sort((a, b) => (b.finishedAtMs ?? 0) - (a.finishedAtMs ?? 0))
+  const newest = checked.find((b) => b.kind !== 'logical')
+  if (newest === undefined) return checked.length === 0 ? undefined : 'checked_logical_only'
+  if (newest.divergence !== 'none') return 'checked_not_listed'
+  const repository = repositories.get(newest.repositoryId)
+  if (repository === undefined) return undefined
+  if (!offHost(repository)) return 'checked_not_off_host'
+  return fresh(repository, nowMs) ? undefined : 'checked_catalog_stale'
+}
+
 export function computeProtection(input: ProtectionInput): BackupProtection {
   const { nowMs } = input
   const reasons = new Set<Reason>()
@@ -178,7 +207,11 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
       best === undefined || (b.finishedAtMs ?? 0) > (best.finishedAtMs ?? 0) ? b : best,
     undefined,
   )
-  if (lastVerified === undefined) reasons.add('no_verified_backup')
+  if (lastVerified === undefined) {
+    reasons.add('no_verified_backup')
+    const uncounted = uncountedReason(input.backups, live, nowMs)
+    if (uncounted !== undefined) reasons.add(uncounted)
+  }
 
   // WAL: the archive must be observed recently and not failing to count as a basis.
   const archiveOk =
@@ -267,10 +300,13 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
   } else if (lastPassed === undefined) {
     drillState = 'never'
     reasons.add(measured.some((d) => d.outcome === 'passed') ? 'drill_not_counted' : 'drill_never')
-  } else if (
-    cadenceDays === null ||
-    nowMs - (lastPassed.finishedAtMs ?? 0) > cadenceDays * 86_400_000
-  ) {
+  } else if (cadenceDays === null) {
+    // Nothing is late without a cadence, and nothing shows that the next drill will come: the
+    // reason and the null cadence say so. The state stays one of the closed list, because a
+    // released CLI refuses an answer with a value it does not know.
+    drillState = 'overdue'
+    reasons.add('drill_cadence_missing')
+  } else if (nowMs - (lastPassed.finishedAtMs ?? 0) > cadenceDays * 86_400_000) {
     drillState = 'overdue'
     reasons.add('drill_overdue')
   } else {
