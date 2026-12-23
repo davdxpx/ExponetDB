@@ -32,6 +32,7 @@ import {
   analyzeVerifyFile,
   COMPATIBILITY_ORDER,
   type CompatibilityClass,
+  cutLockName,
   type LockSeverity,
   mergeProceduralReasons,
   proceduralReasons,
@@ -361,13 +362,13 @@ function lockBehind(
     const path = searchPathOf(r)
     for (const s of statements) {
       for (const l of s.locks) {
-        if (r.transactional && onNewTable(statements, path, s.index, l.on)) continue
+        if (r.transactional && onNewTable(statements, path, s.index, l)) continue
         if (l.severity !== severity) continue
         return {
           migrationId: r.migrationId,
           statement: s.index + 1,
           mode: l.mode,
-          on: l.on.slice(0, 130),
+          on: cutLockName(l.on, 130),
           duration: l.duration,
         }
       }
@@ -402,8 +403,8 @@ function strongestLockOf(order: readonly StoredRevision[], report: LintReport) {
           statement: s.index + 1,
           mode: l.mode.slice(0, 40),
           severity: l.severity,
-          on: l.on.slice(0, 130),
-          onNewTable: r.transactional && onNewTable(statements, path, s.index, l.on),
+          on: cutLockName(l.on, 130),
+          onNewTable: r.transactional && onNewTable(statements, path, s.index, l),
         }
       }
     }
@@ -1037,6 +1038,7 @@ export async function planMigrationApply(
       ),
       provenNotNull: state.provenNotNull,
       storedCode: live.storedCode,
+      ...(state.links === null ? {} : { links: state.links }),
     },
   })
   const requirementsUnmet = new Set<'postgres' | 'extensions' | 'execution_role'>()

@@ -58,6 +58,7 @@ export {
   type Token,
   type TokenKind,
 } from './lexer.ts'
+export { cutLockName, lockedRelation, lockName } from './lock-name.ts'
 export { isSupportedMajor, SUPPORTED_MAJORS, type SupportedMajor } from './majors.ts'
 export {
   type AnalyzeOptions,
@@ -65,9 +66,11 @@ export {
   COMPATIBILITY_ORDER,
   type CompatibilityClass,
   type Coverage,
+  DURATION_ORDER,
   ENGINE_SETTINGS,
   type Expectation,
   type ForbiddenReason,
+  LOCK_ORDER,
   type LockFact,
   type LockMode,
   type LockSeverity,
@@ -80,6 +83,7 @@ export {
   SEVERITY_ORDER,
   type StatementDetails,
   type StatementFacts,
+  stronger,
   survivingExpectations,
   worstSeverity,
 } from './migration.ts'
@@ -122,6 +126,7 @@ export {
   redactStatement,
   redactStatementSync,
 } from './redact.ts'
+export type { RelationLinks } from './relation-links.ts'
 export {
   RAW_MAX_LENGTH,
   REDACTED,

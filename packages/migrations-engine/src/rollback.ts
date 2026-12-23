@@ -1,6 +1,7 @@
 import type { Tx } from '@exponetdb/control-store'
 import { decodeUtf8, type JsonObject } from '@exponetdb/kernel'
 import { normalizeSqlSource, parseStrictYaml } from '@exponetdb/migrations/format'
+import { LinkedLocks } from '@exponetdb/migrations/lint'
 import {
   type ChangedBinding,
   createPlan,
@@ -22,6 +23,7 @@ import {
   readLedgerMeta,
   readLedgerRows,
   readStoredCode,
+  relationLinks,
   relationSizes,
   TargetError,
   takeTargetLock,
@@ -29,11 +31,14 @@ import {
 import {
   analyzeMigrationSql,
   type CompatibilityClass,
+  cutLockName,
   type LockSeverity,
   loadParser,
+  lockedRelation,
   mostSevere,
   planCode,
   proceduralReasons,
+  type RelationLinks,
   SEVERITY_ORDER,
   type StatementFacts,
   type StoredCodeCatalog,
@@ -211,14 +216,20 @@ export async function planMigrationRollback(
   const resolved = await executionRolesFor(tx, target)
   const role = resolved.roles[execution.role ?? '']
   const stored = await rollbackStoredCode(ctx, target)
-  const analysis = down.ok
+  const parsed = down.ok
     ? analyzeMigrationSql(major, down.value, {
         trustedExtensions: project.trustedExtensions,
         searchPath: execution.searchPath ?? [],
         ...(stored === null ? {} : { code: planCode(major, stored) }),
       })
     : null
-  if (analysis === null || !analysis.ok) throw new MigrationError('MIGRATION_STATEMENT_FORBIDDEN')
+  if (parsed === null || !parsed.ok) throw new MigrationError('MIGRATION_STATEMENT_FORBIDDEN')
+  const linked =
+    sizes.status === 'read' ? new LinkedLocks(sizes.sizes, sizes.links) : new LinkedLocks(new Map())
+  const analysis = {
+    ...parsed,
+    statements: linked.apply(parsed.statements, execution.searchPath ?? []),
+  }
   const forbidden = analysis.statements.filter(
     (s) => s.forbidden !== null || s.autocommitOnly,
   ).length
@@ -870,7 +881,7 @@ function rollbackAnalysis(
         statement: s.index + 1,
         mode: l.mode.slice(0, 40),
         severity: l.severity,
-        on: l.on.slice(0, 130),
+        on: cutLockName(l.on, 130),
         onNewTable: false,
       }
     }
@@ -885,13 +896,14 @@ function rollbackAnalysis(
   for (const s of statements) {
     if (s.rewrite !== 'table' && s.rewrite !== 'possible') continue
     for (const l of s.locks) {
-      const [schema, name] = l.on.includes('.') ? l.on.split('.', 2) : [null, l.on]
+      if (l.duration !== 'rewrite') continue
+      const { schema, name } = lockedRelation(l.on) ?? { schema: null, name: l.on }
       const facts =
-        schema !== null && schema !== undefined
+        schema !== null
           ? sizes.get(`${schema}.${name}`)
           : searchPath.map((p) => sizes.get(`${p}.${name}`)).find((f) => f !== undefined)
       rewriteRisk.push({
-        relation: l.on.slice(0, 300),
+        relation: cutLockName(l.on, 300),
         bytes: facts?.bytes ?? null,
         rows: facts?.rows ?? null,
         estimate: true,
@@ -935,6 +947,7 @@ type RollbackSizes =
         string,
         { readonly bytes: number | null; readonly rows: number | null }
       >
+      readonly links: RelationLinks | null
     }
   | { readonly status: 'unknown'; readonly reason: string }
 
@@ -974,12 +987,14 @@ async function rollbackSizes(
       `rollback-sizes/${target.targetId}`,
     )
     try {
-      return {
-        status: 'read',
-        sizes: await opened.session.readOnly((rtx) => relationSizes(rtx), {
-          statementTimeoutMs: 10_000,
+      return await opened.session.readOnly(
+        async (rtx) => ({
+          status: 'read' as const,
+          sizes: await relationSizes(rtx),
+          links: await relationLinks(rtx),
         }),
-      }
+        { statementTimeoutMs: 10_000 },
+      )
     } finally {
       await opened.session.close()
     }

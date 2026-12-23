@@ -161,6 +161,7 @@ export {
   REACHES_PROTECTED_ROLE,
   type RelationSize,
   readEngineGuards,
+  relationLinks,
   relationSizes,
 } from './migration-facts.ts'
 export {
