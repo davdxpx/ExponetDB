@@ -195,15 +195,22 @@ describe('the objects of a database', () => {
     ])
   })
 
-  it('carries a hostile name in the query of the link, never in its path', () => {
-    const [hit] = objectHits(
-      route,
-      [object('table', 'public', '../../orders?y#z')],
-      schemaPlan('orders', [], []).words,
-      false,
-    )
-    const url = new URL(hit?.href ?? '', 'http://localhost')
-    expect(url.pathname).toBe('/t/shop/app/staging/schema/tables')
-    expect(url.hash).toBe('')
-  })
+  it.each([
+    [false, 'schema/tables'],
+    [true, 'data'],
+  ])(
+    'carries a hostile name in the query of the link, never in its path (rows: %s)',
+    (rows, page) => {
+      const [hit] = objectHits(
+        route,
+        [object('table', 'public', '../../orders?y#z')],
+        schemaPlan('orders', [], []).words,
+        rows,
+      )
+      const url = new URL(hit?.href ?? '', 'http://localhost')
+      expect(url.pathname).toBe(`/t/shop/app/staging/${page}`)
+      expect(url.hash).toBe('')
+      expect(url.searchParams.get('object')).toContain('../../orders?y#z')
+    },
+  )
 })
