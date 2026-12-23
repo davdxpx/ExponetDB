@@ -1,4 +1,4 @@
-import type { QueryResult, SchemaObject } from '@exponetdb/sdk/operations'
+import type { ExplainResult, QueryResult, SchemaObject } from '@exponetdb/sdk/operations'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { configure, render } from '@testing-library/react'
 import { vi } from 'vitest'
@@ -60,6 +60,11 @@ export class BrowseWorld extends OverviewWorld {
     status: 200,
     body: resultFixture({ queryId: body.queryId }),
   })
+  /** The answer to a question about the cost of a read. */
+  explain: (body: RunBody) => Answer = (body) => ({
+    status: 200,
+    body: explainFixture(body.queryId),
+  })
   /** The answer to a cancel of a running read, by its id. */
   cancel: (queryId: string) => Answer = (queryId) => ({
     status: 200,
@@ -69,6 +74,10 @@ export class BrowseWorld extends OverviewWorld {
   policy: unknown
   /** The grants of the person with their scopes; absent keeps the world's permissions with no scope. */
   grants: Grant[] | undefined
+
+  explains(): Sent[] {
+    return this.sent.filter((s) => s.method === 'POST' && s.path.endsWith('/explain'))
+  }
 
   runs(): Sent[] {
     return this.sent.filter((s) => s.method === 'POST' && s.path.endsWith('/queries'))
@@ -96,6 +105,10 @@ export function mountBrowse(initialPath: string, world: BrowseWorld) {
       world.requests.push(url.pathname)
       calls += 1
       const answer = await world.run(body as RunBody, calls)
+      return json(answer.status, answer.body)
+    }
+    if (method === 'POST' && /^\/api\/v1\/targets\/[^/]+\/explain$/.test(url.pathname)) {
+      const answer = world.explain(body as RunBody)
       return json(answer.status, answer.body)
     }
     const canceled = /^\/api\/v1\/targets\/[^/]+\/queries\/([^/]+)\/cancel$/.exec(url.pathname)
@@ -170,6 +183,40 @@ export function resultFixture(over: Partial<QueryResult> = {}): QueryResult {
     statementDigest: `sha256:${'ab'.repeat(32)}`,
     ...over,
   } as QueryResult
+}
+
+/** The plan of a page of the orders with a filter on a column without an index. */
+export function explainFixture(queryId: string, totalCost = 4_580): ExplainResult {
+  return {
+    queryId,
+    plan: [
+      {
+        Plan: {
+          'Node Type': 'Limit',
+          'Total Cost': totalCost,
+          'Plan Rows': 101,
+          Plans: [
+            {
+              'Node Type': 'Seq Scan',
+              'Relation Name': 'orders',
+              Schema: 'public',
+              Filter: "(status = '?'::text)",
+              'Total Cost': totalCost,
+              'Plan Rows': 66_000,
+            },
+          ],
+        },
+      },
+    ],
+    summary: {
+      totalCost,
+      planRows: 101,
+      actualRows: null,
+      sequentialScans: ['public.orders'],
+      misestimates: [],
+    },
+    durationMs: 2,
+  } as ExplainResult
 }
 
 function column(name: string, type: string) {

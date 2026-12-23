@@ -413,6 +413,16 @@ else on this page still holds.
   A person with `audit.read` gets a link to the reads of
   this database in the audit. A schema change shows in the list after at most
   30 seconds (the reuse of a schema read).
+- **What a read costs.** **[DECIDED]** (2026-12-23) "What does this read
+  cost?" on the row browser sends the same statement with the same values to
+  `/explain` (a plain `EXPLAIN`, never `ANALYZE`, so no row is read; an audited
+  `data.read` like the others) and says the plan in words: how each table is
+  read, whether the rows are sorted, about how many match, and whether the read
+  is light, noticeable (total cost from 1,000) or heavy (from 100,000). It is
+  called an estimate and never a time. When the read is not light, walks
+  through the table and no index starts with a filtered column, it names that
+  column. The Explain result of the SQL page opens with the same words
+  (`apps/web/src/features/sql/plan-words.ts`).
 - **Migrations and changes.** "Plan on <environment>" plans bundles that are
   already in the bundle store by their ids on another environment (the
   promotion of a migration verified on staging), after showing each bundle's

@@ -72,6 +72,7 @@ import {
   PAGE_SIZE,
 } from './browse-sql.ts'
 import { PlainName } from './plain-name.tsx'
+import { ReadCost } from './read-cost.tsx'
 import { primaryKeyOf } from './schema-model.ts'
 import {
   FILTER_OPS,
@@ -629,6 +630,15 @@ export function BrowseBody(props: {
           </Button>
         )}
       </div>
+      {preview.ok ? (
+        <ReadCost
+          key={JSON.stringify([preview.plan.sql, preview.plan.params])}
+          path={route.path}
+          object={object}
+          plan={preview.plan}
+          filters={filters}
+        />
+      ) : null}
       {onPage && preview.ok ? null : statement}
       {preview.ok && preview.plan.sortIgnored ? (
         <p role="note" className="text-xs text-foreground-light" data-slot="sort-ignored">

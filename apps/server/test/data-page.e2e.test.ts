@@ -187,6 +187,20 @@ describe('the data page', () => {
     await page.getByText('1 row loaded, 4 columns').waitFor()
   })
 
+  it('says what a read costs before it is made', async () => {
+    await visit(`${staging}/data`)
+    await tables()
+      .getByRole('button', { name: /^orders/ })
+      .click()
+    await grid().getByText('canceled').first().click()
+    await page.getByRole('button', { name: 'Filter by this value' }).click()
+    await page.getByText('100 rows loaded, 5 columns').waitFor()
+    await page.getByRole('button', { name: 'What does this read cost?' }).click()
+    await page.getByText('An estimate of the database.').waitFor()
+    await page.getByText(/^About [0-9,]+ rows match\.$/).waitFor()
+    await shot('desktop-light-5-cost')
+  })
+
   it('opens the object a person presses in the schema browser', async () => {
     await visit(`${staging}/schema/tables`)
     await page.getByRole('button', { name: 'customers' }).click()
