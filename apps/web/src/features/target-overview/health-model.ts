@@ -81,6 +81,7 @@ const KNOWN_CONDITIONS: ReadonlySet<string> = new Set([
   'pending_restart',
   'plaintext_connections',
   'activity_unreadable',
+  'disk_unreadable',
 ])
 
 /**

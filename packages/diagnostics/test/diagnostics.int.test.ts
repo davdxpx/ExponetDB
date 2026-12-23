@@ -1,4 +1,5 @@
 import { gzipSync } from 'node:zlib'
+import { newId } from '@exponetdb/kernel'
 import { WORKER_ACTOR } from '@exponetdb/operations'
 import { TargetError } from '@exponetdb/postgres'
 import {
@@ -672,6 +673,125 @@ describe('health sampler', () => {
     )
     expect(rows[0]?.int('n')).toBeGreaterThan(0)
   }, 240_000)
+
+  it('judges the disk under the data directory by what the agent on the server reports, and only while it reports', async () => {
+    const nodeId = newId('nod', Date.now())
+    const serverId = newId('srv', Date.now())
+    const DATA = '/srv/pg/main'
+    const listed = {
+      localName: '17-main',
+      systemIdentifier: '',
+      dataDirectory: DATA,
+      running: true,
+    }
+    const mount = (path: string, usedPercent: number, inodesUsedPercent = 1) => ({
+      path,
+      usedBytes: usedPercent * 1000,
+      totalBytes: 100_000,
+      inodesUsedPercent,
+    })
+    /** What the agent sends: the clusters when it connects, the mounts with every heartbeat. */
+    const report = (mounts: readonly object[], ageSeconds = 0) =>
+      h.db.asSuperuser((c) =>
+        c.query(
+          `UPDATE nodes.nodes SET heartbeat = $2::jsonb,
+                  last_heartbeat_at = clock_timestamp() - make_interval(secs => $3) WHERE node_id = $1`,
+          [nodeId, JSON.stringify({ host: { mounts }, clusters: [] }), ageSeconds],
+        ),
+      )
+    const disk = async () => {
+      const o = await sampleTarget(healthDeps(), await fresh(target))
+      return o?.result.conditions.find((c) => c.condition.startsWith('disk_'))
+    }
+    const setNode = (assignment: string, ...params: readonly string[]) =>
+      h.db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query("SET LOCAL session_replication_role = 'replica'")
+        await c.query(`UPDATE nodes.nodes SET ${assignment} WHERE node_id = $1`, [
+          nodeId,
+          ...params,
+        ])
+        await c.query('COMMIT')
+      })
+    const lists = (clusters: readonly object[]) =>
+      setNode('clusters = $2::jsonb', JSON.stringify(clusters))
+    const before = await h.db.asSuperuser(async (c) => {
+      const { rows } = await c.query(
+        'SELECT server_id, system_identifier FROM registry.clusters WHERE cluster_id = $1',
+        [clusterId],
+      )
+      listed.systemIdentifier = rows[0].system_identifier
+      await c.query('BEGIN')
+      await c.query("SET LOCAL session_replication_role = 'replica'")
+      await c.query('UPDATE registry.clusters SET server_id = $2 WHERE cluster_id = $1', [
+        clusterId,
+        serverId,
+      ])
+      await c.query(
+        `INSERT INTO nodes.nodes (node_id, server_id, token_id, state, tls_key, node_signing_key, node_encryption_key,
+           bind_proof, bound_at, certificate, certificate_expires_at, host, agent_version, protocol_major,
+           capabilities, clusters, in_flight, last_hello_at, enrolled_at, state_changed_at, trusted_job_keys)
+         VALUES ($1, $2, $3, 'active', decode(repeat('01', 32), 'hex'), decode(repeat('02', 32), 'hex'),
+                 decode(repeat('03', 32), 'hex'), NULL, now(), decode(repeat('ab', 100), 'hex'),
+                 now() + interval '30 days', '{}', '1.0.0', 1, '[]', $4::jsonb, '[]', now(), now(), now(), '["k1"]')`,
+        [nodeId, serverId, newId('ent', Date.now()), JSON.stringify([listed])],
+      )
+      await c.query('COMMIT')
+      return rows[0].server_id
+    })
+    try {
+      const unreadable = (agentSilent: boolean) => ({
+        condition: 'disk_unreadable',
+        severity: 'info',
+        values: { agentSilent },
+      })
+      const other = { localName: '16-old', systemIdentifier: '1', dataDirectory: '/srv/pg/old' }
+      // Enrolled, but no heartbeat yet.
+      expect(await disk()).toMatchObject(unreadable(true))
+      await report([mount('/', 99), mount('/srv/pg/old', 99), mount(DATA, 79)])
+      expect(await disk()).toBeUndefined()
+      await report([mount('/', 5), mount(DATA, 85)], 20)
+      const high = await disk()
+      expect(high).toMatchObject({
+        severity: 'warning',
+        values: { usedPercent: 85, inodesUsedPercent: 1 },
+      })
+      expect(high?.values?.['reportAgeSeconds']).toBeGreaterThanOrEqual(20)
+      await report([mount(DATA, 20, 95)])
+      expect(await disk()).toMatchObject({ condition: 'disk_high', severity: 'critical' })
+      const status = (await readStatuses(h.serve, [target.targetId])).get(target.targetId)
+      expect(targetHealthView(await fresh(target), status).state).toBe('unhealthy')
+      // The filesystem of the data directory is missing in the report.
+      await report([mount('/', 99)])
+      expect(await disk()).toMatchObject(unreadable(false))
+      // PostgreSQL did not answer the agent when it connected: the cluster is not in its list.
+      await report([mount(DATA, 99)])
+      await lists([other])
+      expect(await disk()).toMatchObject(unreadable(false))
+      // A copy with the same identifier beside it: which disk is meant is not known.
+      await lists([listed, { ...listed, localName: 'copy', dataDirectory: '/srv/pg/old' }])
+      expect(await disk()).toMatchObject(unreadable(false))
+      await lists([other, listed])
+      expect(await disk()).toMatchObject({ condition: 'disk_high', severity: 'critical' })
+      // The agent went silent: its last figures are no statement about now.
+      await report([mount(DATA, 99)], 61)
+      expect(await disk()).toMatchObject(unreadable(true))
+      await report([mount(DATA, 99)])
+      await setNode("state = 'revoked'")
+      expect(await disk()).toBeUndefined()
+    } finally {
+      await h.db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query("SET LOCAL session_replication_role = 'replica'")
+        await c.query('DELETE FROM nodes.nodes WHERE node_id = $1', [nodeId])
+        await c.query('UPDATE registry.clusters SET server_id = $2 WHERE cluster_id = $1', [
+          clusterId,
+          before,
+        ])
+        await c.query('COMMIT')
+      })
+    }
+  }, 120_000)
 
   it('never shows a target as healthy when a pooler path passes SELECT 1 but hangs parameterized queries', async () => {
     proxy.setMode({ kind: 'pass' })

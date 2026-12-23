@@ -538,7 +538,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "target.health.get",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 5
       },
       "annotations": {
         "destructiveHint": false,
@@ -650,7 +650,8 @@
                     "node_offline",
                     "identity_unverified",
                     "settings_unreadable",
-                    "activity_unreadable"
+                    "activity_unreadable",
+                    "disk_unreadable"
                   ]
                 },
                 "count": {

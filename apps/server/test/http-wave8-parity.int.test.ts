@@ -811,6 +811,7 @@ const sample = (over: Partial<HealthSample> = {}): HealthSample => ({
     },
   },
   activity: { status: 'ok', value: activity() },
+  disk: null,
   observedAt: new Date().toISOString(),
   ...over,
 })

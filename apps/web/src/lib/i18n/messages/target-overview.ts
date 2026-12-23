@@ -73,9 +73,11 @@ export const targetOverviewMessages = {
   'overview.health.condition.xid_age_high': 'The transaction ID age is high',
   'overview.health.condition.replication_lag': 'Replication lags, or a slot retains WAL',
   'overview.health.condition.wal_archive_failing': 'WAL archiving is failing or late',
-  'overview.health.condition.disk_high': 'The data or WAL filesystem is filling up',
+  'overview.health.condition.disk_high': 'The filesystem of the data directory is filling up',
   'overview.health.condition.pending_restart': 'Settings changed that need a restart',
   'overview.health.condition.plaintext_connections': 'Clients connect without TLS',
+  'overview.health.condition.disk_unreadable':
+    'The node agent did not report how full the disk of this database is. This does not mean there is room.',
   'overview.health.condition.activity_unreadable':
     'Sessions could not be read. This does not mean nothing is stuck',
   'overview.health.condition.node_offline': 'The node agent is offline',
