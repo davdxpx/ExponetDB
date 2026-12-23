@@ -2,7 +2,16 @@ import type { PageBreadcrumbItem } from '@exponetdb/ui-patterns'
 import { isSchemaKind, isSlug, parseTargetParams } from '../features/target/params.ts'
 import { t } from '../lib/i18n/i18n.ts'
 import { ULID } from '../lib/navigation/links.ts'
-import { GLOBAL_NAV, NAV_SECTIONS, projectHref, TARGET_NAV, targetHref } from './navigation.ts'
+import {
+  GLOBAL_NAV,
+  isCurrent,
+  NAV_SECTIONS,
+  type NavSection,
+  projectHref,
+  sectionOf,
+  TARGET_NAV,
+  targetHref,
+} from './navigation.ts'
 
 /**
  * The breadcrumb trail of a detail page, derived from the route that is
@@ -153,4 +162,36 @@ export function breadcrumbTrail(
 
 function strOrUndefined(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
+}
+
+/**
+ * The path of a fleet page for the header: the section, then the page, and on a detail page the
+ * whole of its trail. Every step above the page links to its page. The overview has no step of its
+ * own, and a section whose only page carries its name is one step. What the address has below a
+ * known page and its grammar does not accept is never shown: the path ends at the page above it,
+ * as a link. `sections` are the rail sections the person is offered, so a section leads where the
+ * rail leads; one that is not offered stays as text.
+ */
+export function fleetPath(
+  pathname: string,
+  detail: readonly PageBreadcrumbItem[] | undefined,
+  sections: readonly NavSection[],
+): readonly PageBreadcrumbItem[] {
+  if (detail !== undefined) return detail
+  const section = sectionOf(pathname)
+  if (section === undefined || pathname === '/') return []
+  const step = (label: string, href: string | undefined): PageBreadcrumbItem =>
+    href === undefined || href === pathname ? { label } : { label, href }
+  const first = step(section.label, sections.find((entry) => entry.id === section.id)?.path)
+  // The longest match is the page (`/changes` and `/changes/plans`).
+  const page = GLOBAL_NAV.filter(
+    (item) => item.section === section.id && isCurrent(item.path, pathname),
+  ).sort((a, b) => b.path.length - a.path.length)[0]
+  if (page === undefined || page.label === section.label) return [first]
+  // `/changes` has the section's other pages below it: an unknown address there is not its page.
+  const holdsPages = GLOBAL_NAV.some(
+    (item) => item.path !== page.path && isCurrent(page.path, item.path),
+  )
+  if (holdsPages && page.path !== pathname) return [first]
+  return withoutRepeatedLinks([first, step(page.label, page.path)])
 }

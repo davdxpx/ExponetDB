@@ -1,0 +1,115 @@
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+  cn,
+} from '@exponetdb/ui'
+import { type PageBreadcrumbItem, useLinkComponent } from '@exponetdb/ui-patterns'
+import { useRouterState } from '@tanstack/react-router'
+import { Fragment, type ReactNode, useMemo } from 'react'
+import { ACCOUNT_TABS } from '../features/account/account-area.tsx'
+import { isRecoverySession } from '../features/account/account-model.ts'
+import { t } from '../lib/i18n/i18n.ts'
+import { useMe } from '../lib/session/guard.tsx'
+import { heldPermissions } from '../lib/session/holds-at.ts'
+import { breadcrumbTrail, fleetPath } from './breadcrumb-trail.ts'
+import { shownSections } from './navigation.ts'
+import { PathSeparator } from './path-separator.tsx'
+
+/**
+ * Where the page is, in the header of every page outside a database: the installation, the
+ * section, the page and, on a detail page, its id ("ExponetDB / Changes / Plans / pln_…"). Each
+ * step above the page leads there, so the way back up is in the same place on every page and stays
+ * while the page scrolls. On a phone the last two steps have the room: the page, and the one above
+ * it to go back to; the mark before them leads to the fleet.
+ */
+export function HeaderPath({
+  level,
+  pathname,
+}: {
+  readonly level: 'fleet' | 'account'
+  readonly pathname: string
+}): ReactNode {
+  const Link = useLinkComponent()
+  const me = useMe()
+  const match = useRouterState({ select: (state) => state.matches.at(-1) })
+  const sections = useMemo(() => shownSections(heldPermissions(me)), [me])
+  const steps =
+    level === 'account'
+      ? accountPath(pathname, isRecoverySession(me))
+      : fleetPath(
+          pathname,
+          match === undefined ? undefined : breadcrumbTrail(match.routeId, match.params),
+          sections,
+        )
+  const last = steps.length - 1
+  return (
+    <Breadcrumb className="min-w-0">
+      <BreadcrumbList className="flex-nowrap gap-1 sm:gap-1">
+        <Separator className={cn(steps.length > 0 && 'max-md:hidden')} />
+        <BreadcrumbItem className={cn('shrink-0', steps.length > 0 && 'max-md:hidden')}>
+          <Link href="/" className={cn(STEP, 'font-medium text-foreground')}>
+            {t('app.name')}
+          </Link>
+        </BreadcrumbItem>
+        {steps.map((step, index) => {
+          const hidden = index < last - 1 && 'max-md:hidden'
+          return (
+            <Fragment key={`${step.href ?? ''}|${step.label}`}>
+              <Separator className={cn(hidden)} />
+              {/* The page keeps its room; the step above it gives way first. */}
+              <BreadcrumbItem className={cn('min-w-[4ch]', index === last && 'shrink', hidden)}>
+                <Step step={step} current={index === last} />
+              </BreadcrumbItem>
+            </Fragment>
+          )
+        })}
+      </BreadcrumbList>
+    </Breadcrumb>
+  )
+}
+
+const STEP = 'block truncate rounded-md px-1 text-sm focus-ring'
+
+function Separator({ className }: { readonly className?: string }): ReactNode {
+  return (
+    <BreadcrumbSeparator className={cn('[&>svg]:size-4', className)}>
+      <PathSeparator />
+    </BreadcrumbSeparator>
+  )
+}
+
+/** One step: a link to a page above this one, the page itself, or a section that has no page. */
+function Step({
+  step,
+  current,
+}: {
+  readonly step: PageBreadcrumbItem
+  readonly current: boolean
+}): ReactNode {
+  const Link = useLinkComponent()
+  if (step.href !== undefined) {
+    return (
+      <BreadcrumbLink asChild>
+        <Link href={step.href} className={STEP}>
+          {step.label}
+        </Link>
+      </BreadcrumbLink>
+    )
+  }
+  if (current) return <BreadcrumbPage className={STEP}>{step.label}</BreadcrumbPage>
+  return <span className={STEP}>{step.label}</span>
+}
+
+/** The account and its page; a recovery session has one page, on every path of the area. */
+function accountPath(pathname: string, recovery: boolean): readonly PageBreadcrumbItem[] {
+  const account = { label: t('shell.account') }
+  const tab = recovery ? undefined : ACCOUNT_TABS.find((entry) => entry.path === pathname)
+  if (tab === undefined) return [account]
+  return tab.path === '/account'
+    ? [account, { label: tab.label() }]
+    : [{ ...account, href: '/account' }, { label: tab.label() }]
+}

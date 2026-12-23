@@ -4,15 +4,15 @@ import type { ReactNode } from 'react'
 import { breadcrumbTrail } from './breadcrumb-trail.ts'
 
 /**
- * The breadcrumb row above a detail page ("Changes › Plans › pln_…",
- * "Infrastructure › Servers › srv_…", "Databases › shop/platform/staging ›
- * Schema › tables"), drawn by the shell from the route that is matched, so
- * the pages themselves stay as they are. A page that has no trail (every
- * list and section page), or whose id or slug fails its grammar, gets no row.
+ * The breadcrumb row above a schema kind of a database ("Databases ›
+ * shop/platform/staging › Schema › tables"), drawn by the shell from the route
+ * that is matched, so the page itself stays as it is. Every other detail page
+ * has its trail in the header (`header-path.tsx`); a page without a trail, or
+ * whose slug or kind fails its grammar, gets no row.
  */
 export function ShellBreadcrumbs(): ReactNode {
   const match = useRouterState({ select: (state) => state.matches.at(-1) })
-  if (match === undefined) return null
+  if (match === undefined || !match.routeId.startsWith('/_app/t/')) return null
   const params: Readonly<Record<string, unknown>> = match.params
   const trail = breadcrumbTrail(match.routeId, params)
   if (trail === undefined) return null

@@ -21,28 +21,28 @@ describe('the breadcrumbs of detail pages', () => {
   it.each([
     [
       `/changes/plans/pln_${ULID}`,
-      ['Changes', 'Plans', `pln_${ULID}`],
-      ['/changes', '/changes/plans'],
+      ['ExponetDB', 'Changes', 'Plans', `pln_${ULID}`],
+      ['/', '/changes', '/changes/plans'],
     ],
     [
       `/changes/operations/op_${ULID}`,
-      ['Changes', 'Operations', `op_${ULID}`],
-      ['/changes', '/changes/operations'],
+      ['ExponetDB', 'Changes', 'Operations', `op_${ULID}`],
+      ['/', '/changes', '/changes/operations'],
     ],
     [
       `/infrastructure/servers/srv_${ULID}`,
-      ['Infrastructure', 'Servers', `srv_${ULID}`],
-      ['/infrastructure/servers'],
+      ['ExponetDB', 'Infrastructure', 'Servers', `srv_${ULID}`],
+      ['/', '/infrastructure/servers'],
     ],
     [
       `/infrastructure/clusters/cls_${ULID}`,
-      ['Infrastructure', 'Clusters', `cls_${ULID}`],
-      ['/infrastructure/servers', '/infrastructure/clusters'],
+      ['ExponetDB', 'Infrastructure', 'Clusters', `cls_${ULID}`],
+      ['/', '/infrastructure/servers', '/infrastructure/clusters'],
     ],
     [
       `/infrastructure/nodes/nod_${ULID}`,
-      ['Infrastructure', 'Nodes', `nod_${ULID}`],
-      ['/infrastructure/servers', '/infrastructure/nodes'],
+      ['ExponetDB', 'Infrastructure', 'Nodes', `nod_${ULID}`],
+      ['/', '/infrastructure/servers', '/infrastructure/nodes'],
     ],
   ] as const)('shows the trail of %s, linking only the parents', async (path, labels, hrefs) => {
     mountApp(path, new World())
@@ -54,7 +54,7 @@ describe('the breadcrumbs of detail pages', () => {
         .map((link) => link.getAttribute('href')),
     ).toEqual([...hrefs])
     // The last crumb is the current page and is not a link.
-    const current = within(nav).getByText(labels[2])
+    const current = within(nav).getByText(labels[3])
     expect(current).toHaveAttribute('aria-current', 'page')
     expect(current.closest('a')).toBeNull()
   })
@@ -84,26 +84,45 @@ describe('the breadcrumbs of detail pages', () => {
     await user.click(within(nav).getByRole('link', { name: 'Plans' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/changes/plans'))
     await screen.findByRole('heading', { level: 1, name: 'Plans' })
-    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull()
+    expect(names(await crumbs())).toEqual(['ExponetDB', 'Changes', 'Plans'])
   })
 
-  it('draws the row inside the shell, above the page, beside the section menu', async () => {
+  it('stands in the header once, not again above the page', async () => {
     mountApp(`/changes/plans/pln_${ULID}`, new World())
     const nav = await crumbs()
-    expect(screen.getByRole('main')).toContainElement(nav)
+    expect(screen.getByRole('banner')).toContainElement(nav)
+    expect(screen.getByRole('main')).not.toContainElement(nav)
+    expect(screen.getAllByRole('navigation', { name: 'Breadcrumb' })).toHaveLength(1)
     expect(screen.getByRole('navigation', { name: 'Changes pages' })).toBeInTheDocument()
   })
 
   it.each([
-    '/',
-    '/changes/plans',
-    '/changes/operations',
-    '/infrastructure/servers',
-    '/targets',
+    ['/', ['ExponetDB'], ['/']],
+    ['/findings', ['ExponetDB', 'Overview', 'Findings'], ['/', '/']],
+    ['/changes', ['ExponetDB', 'Changes', 'All changes'], ['/']],
+    ['/changes/plans', ['ExponetDB', 'Changes', 'Plans'], ['/', '/changes']],
+    ['/approvals', ['ExponetDB', 'Changes', 'Approvals'], ['/', '/changes']],
+    ['/infrastructure/servers', ['ExponetDB', 'Infrastructure', 'Servers'], ['/']],
+    ['/targets', ['ExponetDB', 'Databases'], ['/']],
+    ['/settings/projects', ['ExponetDB', 'Settings', 'Projects'], ['/', '/settings/products']],
+    ['/account', ['ExponetDB', 'Account', 'Profile'], ['/']],
+    ['/account/security', ['ExponetDB', 'Account', 'Security'], ['/', '/account']],
+  ] as const)('says where %s is, and links the steps above it', async (path, labels, hrefs) => {
+    mountApp(path, new World())
+    const nav = await crumbs()
+    expect(names(nav)).toEqual([...labels])
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual([...hrefs])
+  })
+
+  it.each([
     '/t/shop/platform/staging',
     '/t/shop/platform/staging/locks',
     '/t/shop/platform/staging/schema',
-  ])('has no breadcrumb row on %s, a page of its own list or section', async (path) => {
+  ])('has no trail on %s, whose place the database bar names', async (path) => {
     const world = new World()
     project(world)
     mountApp(path, world)
@@ -112,23 +131,34 @@ describe('the breadcrumbs of detail pages', () => {
   })
 
   it.each([
-    '/changes/plans/pln_short',
-    `/changes/plans/op_${ULID}`,
-    `/changes/operations/OP_${ULID}`,
-    `/infrastructure/servers/${ULID}`,
-    '/infrastructure/nodes/nod_%3Cscript%3E',
-    '/t/shop/platform/staging/schema/public.users',
-    '/t/Shop/platform/staging/schema/tables',
-    '/t/shop/%3Cscript%3E/staging/schema/tables',
+    ['/changes/plans/pln_short', 'Plans'],
+    [`/changes/plans/op_${ULID}`, 'Plans'],
+    [`/changes/operations/OP_${ULID}`, 'Operations'],
+    [`/infrastructure/servers/${ULID}`, 'Servers'],
+    ['/infrastructure/nodes/nod_%3Cscript%3E', 'Nodes'],
   ])(
-    'shows no trail for %s, whose parameter fails its grammar, and nothing of the address',
-    async (path) => {
+    'ends at the list above %s, whose id fails its grammar, and shows nothing of the address',
+    async (path, list) => {
       mountApp(path, new World())
       await screen.findByRole('heading', { name: 'Page not found' })
-      expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull()
+      const nav = await crumbs()
+      expect(names(nav).at(-1)).toBe(list)
+      expect(within(nav).getByRole('link', { name: list })).toBeInTheDocument()
+      expect(nav.querySelector('[aria-current]')).toBeNull()
       expect(document.body.textContent).not.toContain('script')
     },
   )
+
+  it.each([
+    '/t/shop/platform/staging/schema/public.users',
+    '/t/Shop/platform/staging/schema/tables',
+    '/t/shop/%3Cscript%3E/staging/schema/tables',
+  ])('shows no trail for %s, whose slug or kind fails its grammar', async (path) => {
+    mountApp(path, new World())
+    await screen.findByRole('heading', { name: 'Page not found' })
+    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull()
+    expect(document.body.textContent).not.toContain('script')
+  })
 
   it('has no accessibility violations with the trail', async () => {
     mountApp(`/changes/operations/op_${ULID}`, new World())
