@@ -71,13 +71,20 @@ function backups(over: Partial<BackupOverview['counts']> = {}): BackupOverview {
   }
 }
 
-const NO_ENDS: LooseEnds = { unsettled: 0, unproven: 0, more: false }
+const NO_ENDS: LooseEnds = {
+  unsettled: 0,
+  slow: 0,
+  failed: 0,
+  unproven: 0,
+  more: false,
+}
 
 function reads(over: Partial<VerdictReads> = {}): VerdictReads {
   return {
     fleet: ready(goodFleet()),
     backups: ready(backups()),
     looseEnds: ready(NO_ENDS),
+    seesEveryChange: true,
     controlPlane: ready(healthFixture()),
     ...over,
   }
@@ -138,6 +145,7 @@ describe('"everything is all right"', () => {
         looseEnds: { state: 'stale', value: NO_ENDS, source: 'live', observedAt: iso() },
       },
       'more loose ends than read': { looseEnds: ready({ ...NO_ENDS, more: true }) },
+      'changes the person may not see': { seesEveryChange: false },
       'health not permitted': { controlPlane: 'not_permitted' },
       'health failed': { controlPlane: FAILED },
       'health without components': { controlPlane: ready(healthFixture({ components: [] })) },
@@ -179,7 +187,7 @@ describe('what needs a person', () => {
     })
     expect(answer({ fleet: one, backups: ready(backups({ unprotected: 2 })) })).toMatchObject({
       level: 'problem',
-      title: '2 things need you now.',
+      title: '3 things need you now.',
     })
   })
 
@@ -193,24 +201,54 @@ describe('what needs a person', () => {
     )
   })
 
-  it('calls what is not broken but open "worth a look"', () => {
+  it('calls what is open or did not work "worth a look", and never says that nothing is broken', () => {
     const cases: Partial<VerdictReads>[] = [
       { fleet: ready(goodFleet({ targets: { byHealth: byHealth({ healthy: 2, degraded: 1 }) } })) },
       { fleet: ready(goodFleet({ operations: { awaiting_approval: 1 } })) },
       {
-        fleet: ready(goodFleet({ findings: { bySeverity: { critical: 0, warning: 4, info: 0 } } })),
+        fleet: ready(goodFleet({ findings: { bySeverity: { critical: 0, warning: 1, info: 0 } } })),
       },
       { backups: ready(backups({ atRisk: 1 })) },
       { backups: ready(backups({ unproven: 1 })) },
-      { looseEnds: ready({ ...NO_ENDS, unproven: 1 }) },
+      { looseEnds: ready({ ...NO_ENDS, failed: 1 }) },
+      { looseEnds: ready({ ...NO_ENDS, slow: 1 }) },
       { looseEnds: ready({ ...NO_ENDS, unsettled: 1 }) },
     ]
     for (const over of cases) {
       expect(answer(over)).toMatchObject({
         level: 'attention',
-        title: 'Nothing is broken. One thing is worth a look.',
+        title: 'One thing is worth a look.',
       })
     }
+  })
+
+  it('says both when something is worth a look and something could not be checked', () => {
+    expect(answer({ looseEnds: ready({ ...NO_ENDS, failed: 2 }), backups: FAILED })).toMatchObject({
+      level: 'attention',
+      title: '2 things are worth a look, and not everything could be checked.',
+    })
+  })
+
+  it('calls a change that did not pass its check a problem', () => {
+    expect(answer({ looseEnds: ready({ ...NO_ENDS, unproven: 1 }) })).toMatchObject({
+      level: 'problem',
+      title: '1 change did not pass the check afterwards.',
+    })
+  })
+
+  it('keeps what is known when the second read of the changes failed', () => {
+    const fleet = ready(goodFleet({ operations: { awaiting_approval: 2 } }))
+    const lines = area('changes', { fleet, looseEnds: FAILED }).lines
+    expect(lines.map((line) => line.text)).toEqual([
+      '2 changes wait for approval.',
+      'Only part of it could be counted.',
+    ])
+  })
+
+  it('does not call it good when every database is suspended', () => {
+    const fleet = ready(goodFleet({ targets: { byHealth: byHealth({ suspended: 3 }) } }))
+    expect(answer({ fleet })).toMatchObject({ level: 'attention' })
+    expect(area('databases', { fleet }).lines[0]?.text).toBe('All 3 databases are suspended.')
   })
 
   it('leads each line to the list that explains it', () => {
@@ -225,13 +263,13 @@ describe('what needs a person', () => {
     expect(hrefs('databases')).toEqual([
       '/targets?health=unhealthy',
       '/targets?health=degraded',
-      '/targets?health=unknown',
+      '/targets?sort=health',
     ])
     expect(hrefs('changes')).toEqual(['/changes/operations?state=needs_attention', '/approvals'])
     expect(hrefs('findings')).toEqual(['/findings?severity=critical', '/findings?severity=warning'])
   })
 
-  it('does not call a database suspended on purpose, a running change or a note a problem', () => {
+  it('does not call a suspended database, a running change or a note a problem', () => {
     const fleet = ready(
       goodFleet({
         targets: { byHealth: byHealth({ healthy: 2, suspended: 1 }) },
@@ -240,7 +278,7 @@ describe('what needs a person', () => {
       }),
     )
     expect(answer({ fleet }).level).toBe('ok')
-    expect(area('databases', { fleet }).lines[0]?.text).toBe('2 healthy, 1 suspended on purpose.')
+    expect(area('databases', { fleet }).lines[0]?.text).toBe('2 healthy, 1 suspended.')
     expect(area('changes', { fleet }).lines[0]?.text).toBe('1 change is running. Nothing is stuck.')
     expect(area('findings', { fleet }).lines[0]?.text).toBe('No warning is open, only 2 notes.')
   })
@@ -267,6 +305,22 @@ describe('ExponetDB itself', () => {
       ['problem', 'Workers that carry out changes: No worker is running, so no change can run.'],
       ['attention', 'Audit log: No copy is kept in a second place.'],
     ])
+  })
+
+  it('calls broken what is broken, although the server calls the part degraded', () => {
+    for (const [name, reason] of [
+      ['workers', 'no_live_worker'],
+      ['audit_chain', 'full_verification_failed'],
+      ['audit_chain', 'incremental_verification_failed'],
+      ['keyring', 'keyring_missing_key'],
+      ['control_store_volume', 'ingest_refused'],
+    ] as const) {
+      const controlPlane = health({
+        state: 'degraded',
+        components: [component(name, 'degraded', [reason])],
+      })
+      expect(answer({ controlPlane }).level, reason).toBe('problem')
+    }
   })
 
   it('never says better than the overall state of the server', () => {

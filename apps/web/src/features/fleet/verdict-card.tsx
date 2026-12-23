@@ -20,6 +20,7 @@ import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsAt } from '../../lib/session/holds-at.ts'
 import { holds } from '../access/fields.tsx'
 import { overviewCountsQuery } from '../wave9/keys.ts'
 import { controlPlaneQuery, fleetQuery, looseEndsQuery } from './keys.ts'
@@ -82,6 +83,62 @@ const AREA_NAME: Readonly<Record<Area, MessageKey>> = {
   exponetdb: 'verdict.area.exponetdb',
 }
 
+/** The permissions that read the changes of every kind (`readPermissionOfKind` of the contracts). */
+const CHANGE_READS = [
+  'targets.read',
+  'migrations.read',
+  'nodes.read',
+  'access.read',
+  'backups.read',
+  'diagnostics.read',
+  'schema.read',
+] as const
+
+function useAreas(): readonly Check[] {
+  const { client } = useApi()
+  const me = useMe()
+  const mayReadHealth = holds(me, 'nodes.read')
+  const now = useResolvedNow()
+  const fleet = useQuery(fleetQuery(client))
+  const backups = useQuery(overviewCountsQuery(client))
+  const looseEnds = useQuery(looseEndsQuery(client))
+  const health = useQuery({ ...controlPlaneQuery(client), enabled: mayReadHealth })
+  return checks(
+    {
+      fleet: toReadable(fleet),
+      backups: toReadable(backups),
+      looseEnds: toReadable(looseEnds),
+      controlPlane: mayReadHealth ? toReadable(health) : 'not_permitted',
+      seesEveryChange: CHANGE_READS.every((permission) => holdsAt(me, permission, {})),
+    },
+    now,
+  )
+}
+
+/**
+ * What needs a person while no database is connected, beside the first steps: only the areas with
+ * a problem or something worth a look, without an answer, because there is nothing to answer for.
+ */
+export function OpenPoints(): ReactNode {
+  const open = useAreas().filter((area) => area.level === 'problem' || area.level === 'attention')
+  if (open.length === 0) return null
+  return (
+    <section aria-labelledby="open-points" className="flex min-w-0 flex-col gap-3">
+      <h2 id="open-points" className="m-0 text-base font-medium">
+        {t('verdict.open')}
+      </h2>
+      <ul
+        aria-labelledby="open-points"
+        className="m-0 flex list-none flex-col overflow-hidden rounded-xl border bg-surface-100 p-0 shadow-xs"
+      >
+        {open.map((area) => (
+          <AreaRow key={area.area} check={area} />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 /**
  * The top of the overview: "is everything all right?" in one sentence, and beside it the five
  * areas the sentence rests on, each with what was measured and a link to its page. The sentence
@@ -89,29 +146,14 @@ const AREA_NAME: Readonly<Record<Area, MessageKey>> = {
  * says so on its own line and never turns green.
  */
 export function VerdictCard(): ReactNode {
-  const { client } = useApi()
-  const mayReadHealth = holds(useMe(), 'nodes.read')
-  const now = useResolvedNow()
-  const fleet = useQuery(fleetQuery(client))
-  const backups = useQuery(overviewCountsQuery(client))
-  const looseEnds = useQuery(looseEndsQuery(client))
-  const health = useQuery({ ...controlPlaneQuery(client), enabled: mayReadHealth })
-  const areas = checks(
-    {
-      fleet: toReadable(fleet),
-      backups: toReadable(backups),
-      looseEnds: toReadable(looseEnds),
-      controlPlane: mayReadHealth ? toReadable(health) : 'not_permitted',
-    },
-    now,
-  )
+  const areas = useAreas()
   const verdict = verdictOf(areas)
   const Icon = LEVEL_ICON[verdict.level]
   return (
     <section
       aria-labelledby="verdict"
       data-verdict={verdict.level}
-      className="grid overflow-hidden rounded-xl border bg-surface-100 shadow-xs lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]"
+      className="grid grid-cols-[minmax(0,1fr)] overflow-hidden rounded-xl border bg-surface-100 shadow-xs lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]"
     >
       <div
         className={cn(
@@ -198,7 +240,7 @@ function AreaRow({ check }: { readonly check: Check }): ReactNode {
                   )}
                 />
                 <span className="sr-only">{t(LEVEL_WORD[line.level])}</span>
-                <span className="min-w-0 flex-1">{line.text}</span>
+                <span className="min-w-0 flex-1 break-words">{line.text}</span>
                 <ChevronRight
                   aria-hidden="true"
                   strokeWidth={1.5}

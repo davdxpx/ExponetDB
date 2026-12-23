@@ -19,15 +19,22 @@ import { SectionHeading } from './section-heading.tsx'
 
 /**
  * The newest open critical findings, each a whole-row link to the findings of its database. The
- * section exists only while the fleet's counts name a critical finding; that none is open is
- * said by the answer at the top of the page, once.
+ * section is hidden while the fleet's counts say that none is open, which the answer at the top
+ * of the page says.
  */
 export function CriticalFindings(): ReactNode {
   const { client } = useApi()
-  const part = useQuery(fleetQuery(client)).data?.findings
-  const open = part?.available === true && part.bySeverity.critical > 0
-  const findings = useQuery({ ...criticalFindingsQuery(client), enabled: open })
-  if (!open) return null
+  const counts = useQuery(fleetQuery(client))
+  const part = counts.data?.findings
+  // A counted zero hides the list, and so does a refusal, which the answer above already says.
+  // While the count is missing for another reason the list says what it finds.
+  const none =
+    part?.available === true
+      ? part.bySeverity.critical === 0 && !part.lowerBound
+      : part?.reason === 'permission_denied'
+  const hidden = none || (counts.data === undefined && !counts.isError)
+  const findings = useQuery({ ...criticalFindingsQuery(client), enabled: !hidden })
+  if (hidden) return null
   return (
     <section aria-labelledby="fleet-critical" className="flex min-w-0 flex-col gap-3">
       <SectionHeading

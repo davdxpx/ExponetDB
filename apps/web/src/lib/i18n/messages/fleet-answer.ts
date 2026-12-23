@@ -5,7 +5,10 @@
 export const fleetAnswerMessages = {
   'verdict.title.ok': 'Everything is all right.',
   'verdict.title.attention':
-    'Nothing is broken. {count, plural, one {One thing is} other {# things are}} worth a look.',
+    '{count, plural, one {One thing is} other {# things are}} worth a look.',
+  'verdict.title.attentionUnknown':
+    '{count, plural, one {One thing is} other {# things are}} worth a look, and not everything could be checked.',
+  'verdict.open': 'Also worth knowing',
   'verdict.title.unknown': 'No problem found, but not everything could be checked.',
   'verdict.title.problems': '{count, plural, one {# thing needs} other {# things need}} you now.',
   'verdict.title.loading': 'Checking…',
@@ -29,7 +32,7 @@ export const fleetAnswerMessages = {
   'verdict.stale': 'The last answer is old. Refresh to check again.',
   'verdict.partly': 'Only part of it could be counted.',
   'verdict.databases.ok': '{count, plural, one {The database is} other {All # are}} healthy.',
-  'verdict.databases.okSuspended': '{healthy} healthy, {suspended} suspended on purpose.',
+  'verdict.databases.okSuspended': '{healthy} healthy, {suspended} suspended.',
   'verdict.databases.unreachable':
     '{count, plural, one {# database does} other {# databases do}} not answer.',
   'verdict.databases.unhealthy':
@@ -37,7 +40,9 @@ export const fleetAnswerMessages = {
   'verdict.databases.degraded':
     '{count, plural, one {# database works} other {# databases work}} with a warning.',
   'verdict.databases.unknown':
-    '{count, plural, one {# database was} other {# databases were}} not measured lately.',
+    '{count, plural, one {# database has} other {# databases have}} no current measurement.',
+  'verdict.databases.allSuspended':
+    '{count, plural, one {The database is} other {All # databases are}} suspended.',
   'verdict.backups.ok':
     '{count, plural, one {The cluster is} other {All # clusters are}} protected.',
   'verdict.backups.unprotected':
@@ -58,9 +63,14 @@ export const fleetAnswerMessages = {
     '{count, plural, one {# change} other {# changes}} did not pass the check afterwards.',
   'verdict.changes.unsettled':
     'The outcome of {count, plural, one {# change} other {# changes}} is not settled yet.',
+  'verdict.changes.failed':
+    '{count, plural, one {# change} other {# changes}} failed in the last two days.',
+  'verdict.changes.slow':
+    '{count, plural, one {# change has} other {# changes have}} waited or been checked for over half an hour.',
+  'verdict.changes.hidden': 'You may not see every kind of change, so some may be missing here.',
   'verdict.changes.approval':
     '{count, plural, one {# change waits} other {# changes wait}} for approval.',
-  'verdict.findings.ok': 'No finding is open.',
+  'verdict.findings.ok': 'No finding is open on your databases.',
   'verdict.findings.info':
     'No warning is open, only {count, plural, one {# note} other {# notes}}.',
   'verdict.findings.critical':
@@ -103,8 +113,12 @@ export const fleetAnswerMessages = {
   'component.reason.volume_above_90_percent': 'More than 90 percent is used.',
   'component.reason.ingest_refused': 'New migrations are refused until there is room.',
   'component.reason.volume_size_not_configured':
-    'How full it is cannot be measured: its size is not configured.',
+    'How full it is cannot be measured until its size is set (EXPONETDB_CONTROL_STORE_VOLUME_BYTES).',
   'component.reason.not_applicable': 'Not needed here.',
+  'component.reason.not_recorded': 'Nothing is recorded about it yet.',
+  'component.reason.export_skipped': 'The copy to the second place was skipped.',
+  'component.reason.schema': 'Its structure is not the one this version expects.',
+  'component.reason.role_credential': 'ExponetDB’s own sign-in to it has a problem.',
   'component.reason.never_registered': 'It has never run yet.',
   'fleet.databases.title': 'Databases',
   'fleet.databases.open': 'Open databases',

@@ -20,15 +20,18 @@ import { SectionHeading } from './section-heading.tsx'
 /**
  * The operations that stopped and wait for a person (`needs_attention`), newest first, each a
  * whole-row link to its operation page, where the next action is. Nothing runs again by itself
- * (C-14); this list only makes the work findable. The section exists only while the fleet's
- * counts name such an operation; that none waits is said by the answer at the top of the page.
+ * (C-14); this list only makes the work findable. The section is hidden only while the
+ * fleet's counts say that none waits, which the answer at the top of the page says.
  */
 export function WorkQueue(): ReactNode {
   const { client } = useApi()
-  const part = useQuery(fleetQuery(client)).data?.operations
-  const waits = part?.available === true && part.needs_attention > 0
-  const work = useQuery({ ...workQueueQuery(client), enabled: waits })
-  if (!waits) return null
+  const counts = useQuery(fleetQuery(client))
+  const part = counts.data?.operations
+  // Only a counted zero hides the list: while the count is missing the list says what it finds.
+  const none = part?.available === true && part.needs_attention === 0 && !part.lowerBound
+  const hidden = none || (counts.data === undefined && !counts.isError)
+  const work = useQuery({ ...workQueueQuery(client), enabled: !hidden })
+  if (hidden) return null
   return (
     <section aria-labelledby="fleet-work" className="flex min-w-0 flex-col gap-3">
       <SectionHeading

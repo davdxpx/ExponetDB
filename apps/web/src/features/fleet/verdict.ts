@@ -32,6 +32,8 @@ export interface Line {
   readonly level: Level
   readonly text: string
   readonly href: string
+  /** How many things the line speaks of; the headline adds them up. */
+  readonly count: number
 }
 
 export interface Check {
@@ -54,6 +56,10 @@ export const AREA_PATHS: Readonly<Record<Area, string>> = {
 
 /** What the changes area needs beside the fleet's counts. */
 export interface LooseEnds {
+  /** Changes that ended `failed` recently. */
+  readonly failed: number
+  /** Changes that have waited to start, or been checked, for longer than is normal. */
+  readonly slow: number
   /** Changes whose outcome is not known yet (`needs_reconciliation`). */
   readonly unsettled: number
   /** Changes that did not pass their check recently (`verification_failed`). */
@@ -66,6 +72,11 @@ export interface VerdictReads {
   readonly fleet: Readable<Fleet>
   readonly backups: Readable<BackupOverview>
   readonly looseEnds: Readable<LooseEnds>
+  /**
+   * Whether the person may read every kind of change of the whole installation. The server leaves
+   * out what a person may not read without saying so, so a zero proves nothing without this.
+   */
+  readonly seesEveryChange: boolean
   /** `not_permitted`: the person may not read it, so nothing was asked. */
   readonly controlPlane: Readable<InstallationHealth> | 'not_permitted'
 }
@@ -79,14 +90,25 @@ function check(area: Area, lines: readonly Line[], observedAt: string | undefine
 function unread(area: Area, readable: Readable<unknown> | 'not_permitted'): Check {
   const href = AREA_PATHS[area]
   if (readable !== 'not_permitted' && readable.state === 'loading') {
-    return check(area, [{ level: 'loading', text: t('verdict.loading'), href }], undefined)
+    return check(
+      area,
+      [{ level: 'loading', text: t('verdict.loading'), href, count: 1 }],
+      undefined,
+    )
   }
   const refused =
     readable === 'not_permitted' ||
     (readable.state === 'failed' && readable.error.code === 'PERMISSION_DENIED')
   return check(
     area,
-    [{ level: 'unknown', text: t(refused ? 'verdict.notPermitted' : 'verdict.failed'), href }],
+    [
+      {
+        level: 'unknown',
+        text: t(refused ? 'verdict.notPermitted' : 'verdict.failed'),
+        href,
+        count: 1,
+      },
+    ],
     undefined,
   )
 }
@@ -107,14 +129,15 @@ function judged(
 ): Check {
   const href = AREA_PATHS[area]
   const all: Line[] = [...lines]
-  if (old || read.state === 'stale') all.push({ level: 'unknown', text: t('verdict.stale'), href })
-  if (all.length === 0) all.push({ level: 'ok', text: good, href })
+  if (old || read.state === 'stale')
+    all.push({ level: 'unknown', text: t('verdict.stale'), href, count: 1 })
+  if (all.length === 0) all.push({ level: 'ok', text: good, href, count: 1 })
   return check(area, all, read.observedAt)
 }
 
 /** A line for a count above zero; a count of zero says nothing. */
 function counted(level: Level, key: MessageKey, count: number, href: string): readonly Line[] {
-  return count > 0 ? [{ level, text: t(key, { count }), href }] : []
+  return count > 0 ? [{ level, text: t(key, { count }), href, count }] : []
 }
 
 function databases(fleet: Readable<Fleet>, now: number): Check {
@@ -136,9 +159,20 @@ function databases(fleet: Readable<Fleet>, now: number): Check {
       ...counted('problem', 'verdict.databases.unreachable', by.unreachable, at('unreachable')),
       ...counted('problem', 'verdict.databases.unhealthy', by.unhealthy, at('unhealthy')),
       ...counted('attention', 'verdict.databases.degraded', by.degraded, at('degraded')),
-      ...counted('unknown', 'verdict.databases.unknown', by.unknown, at('unknown')),
+      // The count holds databases with an old sample and with none; the list has a filter for
+      // each, so the link sorts instead: whichever they are, they are near the top.
+      ...counted('unknown', 'verdict.databases.unknown', by.unknown, '/targets?sort=health'),
+      // Nothing is left that works: not a fault by itself, but not "good" either.
+      ...(by.healthy === 0
+        ? counted(
+            'attention',
+            'verdict.databases.allSuspended',
+            by.suspended === targets.total ? by.suspended : 0,
+            at('suspended'),
+          )
+        : []),
       ...(targets.lowerBound
-        ? [{ level: 'unknown' as const, text: t('verdict.partly'), href: '/targets' }]
+        ? [{ level: 'unknown' as const, text: t('verdict.partly'), href: '/targets', count: 1 }]
         : []),
     ],
     good,
@@ -161,18 +195,33 @@ function backups(overview: Readable<BackupOverview>): Check {
       ...counted('attention', 'verdict.backups.unproven', counts.unproven, at('unproven')),
       ...counted('unknown', 'verdict.backups.unknown', counts.unknown, at('unknown')),
       ...(total === 0
-        ? [{ level: 'unknown' as const, text: t('verdict.backups.none'), href: '/backups' }]
+        ? [
+            {
+              level: 'unknown' as const,
+              text: t('verdict.backups.none'),
+              href: '/backups',
+              count: 1,
+            },
+          ]
         : []),
     ],
     t('verdict.backups.ok', { count: total }),
   )
 }
 
-function changes(fleet: Readable<Fleet>, loose: Readable<LooseEnds>, now: number): Check {
+function changes(
+  fleet: Readable<Fleet>,
+  loose: Readable<LooseEnds>,
+  seesEveryChange: boolean,
+  now: number,
+): Check {
   if (!wasRead(fleet)) return unread('changes', fleet)
   const { operations } = fleet.value
   if (!operations.available) return unavailable('changes', operations.reason, fleet.observedAt)
-  if (!wasRead(loose) && operations.needs_attention === 0) return unread('changes', loose)
+  // Nothing is known to wait: the area is as unread as its second read. Else what is known is said.
+  if (!wasRead(loose) && operations.needs_attention + operations.awaiting_approval === 0) {
+    return unread('changes', loose)
+  }
   const at = (state: string) => `${OPERATIONS_PATH}?state=${state}`
   const ends = wasRead(loose) ? loose : undefined
   const lines: Line[] = [
@@ -183,11 +232,13 @@ function changes(fleet: Readable<Fleet>, loose: Readable<LooseEnds>, now: number
       at('needs_attention'),
     ),
     ...counted(
-      'attention',
+      'problem',
       'verdict.changes.unproven',
       ends?.value.unproven ?? 0,
       at('verification_failed'),
     ),
+    ...counted('attention', 'verdict.changes.failed', ends?.value.failed ?? 0, at('failed')),
+    ...counted('attention', 'verdict.changes.slow', ends?.value.slow ?? 0, OPERATIONS_PATH),
     ...counted(
       'attention',
       'verdict.changes.unsettled',
@@ -202,7 +253,15 @@ function changes(fleet: Readable<Fleet>, loose: Readable<LooseEnds>, now: number
     ),
   ]
   if (operations.lowerBound || ends === undefined || ends.state === 'stale' || ends.value.more) {
-    lines.push({ level: 'unknown', text: t('verdict.partly'), href: OPERATIONS_PATH })
+    lines.push({ level: 'unknown', text: t('verdict.partly'), href: OPERATIONS_PATH, count: 1 })
+  }
+  if (!seesEveryChange) {
+    lines.push({
+      level: 'unknown',
+      text: t('verdict.changes.hidden'),
+      href: OPERATIONS_PATH,
+      count: 1,
+    })
   }
   return judged(
     'changes',
@@ -228,7 +287,7 @@ function findings(fleet: Readable<Fleet>, now: number): Check {
       ...counted('problem', 'verdict.findings.critical', critical, at('critical')),
       ...counted('attention', 'verdict.findings.warning', warning, at('warning')),
       ...(part.lowerBound
-        ? [{ level: 'unknown' as const, text: t('verdict.partly'), href: FINDINGS_PATH }]
+        ? [{ level: 'unknown' as const, text: t('verdict.partly'), href: FINDINGS_PATH, count: 1 }]
         : []),
     ],
     info > 0 ? t('verdict.findings.info', { count: info }) : t('verdict.findings.ok'),
@@ -245,6 +304,7 @@ function unavailable(area: Area, reason: string, observedAt: string): Check {
         level: 'unknown',
         text: t(reason === 'permission_denied' ? 'verdict.notPermitted' : 'verdict.failed'),
         href: AREA_PATHS[area],
+        count: 1,
       },
     ],
     observedAt,
@@ -290,8 +350,25 @@ const REASONS: Readonly<Record<string, MessageKey>> = {
   ingest_refused: 'component.reason.ingest_refused',
   volume_size_not_configured: 'component.reason.volume_size_not_configured',
   not_applicable: 'component.reason.not_applicable',
+  not_recorded: 'component.reason.not_recorded',
+  export_skipped: 'component.reason.export_skipped',
+  schema: 'component.reason.schema',
+  role_credential: 'component.reason.role_credential',
   never_registered: 'component.reason.never_registered',
 }
+
+/**
+ * Reasons that mean something is broken although the server calls the part `degraded`: no change
+ * can run, a key or the audit log cannot be trusted, or new migrations are refused.
+ */
+const BROKEN: ReadonlySet<string> = new Set([
+  'no_live_worker',
+  'keyring_mismatch',
+  'keyring_missing_key',
+  'full_verification_failed',
+  'incremental_verification_failed',
+  'ingest_refused',
+])
 
 /** A word of the server the page has no text for: marked, cut, never guessed at. */
 const raw = (word: string): string => inlineName(word, 80) ?? ''
@@ -333,7 +410,12 @@ function exponetdb(health: VerdictReads['controlPlane']): Check {
     ...components
       .filter((component) => component.state !== 'operational')
       .map((component) => ({
-        level: component.state === 'down' ? ('problem' as const) : ('attention' as const),
+        level:
+          component.state === 'down' ||
+          (component.reasons ?? []).some((reason) => BROKEN.has(reason))
+            ? ('problem' as const)
+            : ('attention' as const),
+        count: 1,
         text: sentence(
           component.component,
           component.reasons ?? [],
@@ -345,6 +427,7 @@ function exponetdb(health: VerdictReads['controlPlane']): Check {
       level: 'unknown' as const,
       text: sentence(part.component, [part.reason], 'verdict.exponetdb.unobserved'),
       href,
+      count: 1,
     })),
   ]
   // The server's own overall word is never better than what the page says.
@@ -353,10 +436,11 @@ function exponetdb(health: VerdictReads['controlPlane']): Check {
       level: state === 'down' ? 'problem' : 'attention',
       text: t(state === 'down' ? 'verdict.exponetdb.down' : 'verdict.exponetdb.degraded'),
       href,
+      count: 1,
     })
   }
   if (components.length === 0) {
-    lines.push({ level: 'unknown', text: t('fleet.cp.none'), href })
+    lines.push({ level: 'unknown', text: t('fleet.cp.none'), href, count: 1 })
   }
   return judged('exponetdb', health, lines, t('verdict.exponetdb.ok'))
 }
@@ -365,7 +449,7 @@ export function checks(reads: VerdictReads, now: number): readonly Check[] {
   return [
     databases(reads.fleet, now),
     backups(reads.backups),
-    changes(reads.fleet, reads.looseEnds, now),
+    changes(reads.fleet, reads.looseEnds, reads.seesEveryChange, now),
     findings(reads.fleet, now),
     exponetdb(reads.controlPlane),
   ]
@@ -389,6 +473,7 @@ export function verdictOf(areas: readonly Check[]): Verdict {
   const observedAt = times.some((time) => time === undefined)
     ? undefined
     : (times as readonly string[]).reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b))
+  const sum = (level: Level) => of(level).reduce((total, line) => total + line.count, 0)
   const problems = of('problem')
   if (problems.length > 0) {
     const [only] = problems
@@ -397,23 +482,24 @@ export function verdictOf(areas: readonly Check[]): Verdict {
       title:
         problems.length === 1 && only !== undefined
           ? only.text
-          : t('verdict.title.problems', { count: problems.length }),
+          : t('verdict.title.problems', { count: sum('problem') }),
       observedAt,
     }
   }
   if (lines.length === 0 || of('loading').length > 0) {
     return { level: 'loading', title: t('verdict.title.loading'), observedAt }
   }
-  if (of('unknown').length > 0) {
-    return { level: 'unknown', title: t('verdict.title.unknown'), observedAt }
-  }
-  const attention = of('attention').length
+  const unknown = of('unknown').length > 0
+  const attention = sum('attention')
   if (attention > 0) {
     return {
       level: 'attention',
-      title: t('verdict.title.attention', { count: attention }),
+      title: t(unknown ? 'verdict.title.attentionUnknown' : 'verdict.title.attention', {
+        count: attention,
+      }),
       observedAt,
     }
   }
+  if (unknown) return { level: 'unknown', title: t('verdict.title.unknown'), observedAt }
   return { level: 'ok', title: t('verdict.title.ok'), observedAt }
 }

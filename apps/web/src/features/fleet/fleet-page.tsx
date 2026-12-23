@@ -13,7 +13,7 @@ import { Databases } from './databases.tsx'
 import { FirstDatabase } from './first-database.tsx'
 import { fleetQuery } from './keys.ts'
 import { RecentChanges } from './recent-changes.tsx'
-import { VerdictCard } from './verdict-card.tsx'
+import { OpenPoints, VerdictCard } from './verdict-card.tsx'
 import { WorkQueue } from './work-queue.tsx'
 
 /**
@@ -21,8 +21,7 @@ import { WorkQueue } from './work-queue.tsx'
  * everything all right?", in one sentence with the five areas it rests on (`VerdictCard`); then
  * what stopped or is critical, only while there is such a thing; then the databases, what
  * happened lately and how ExponetDB itself is doing. While no database is connected the steps to
- * the first one take the place of the answer: there is nothing to be all right yet. Every part
- * reads and fails on its own, and no read grows with the number of databases (C-28).
+ * the first one take the place of the answer: there is nothing to be all right yet. No read grows with the number of databases (C-28).
  */
 export function FleetPage(): ReactNode {
   const { client } = useApi()
@@ -52,7 +51,14 @@ export function FleetPage(): ReactNode {
           {t('fleet.refresh')}
         </Button>
       </div>
-      {none ? <FirstDatabase /> : <VerdictCard />}
+      {none ? (
+        <>
+          <FirstDatabase />
+          <OpenPoints />
+        </>
+      ) : (
+        <VerdictCard />
+      )}
       <WorkQueue />
       <CriticalFindings />
       {none ? null : <Databases />}

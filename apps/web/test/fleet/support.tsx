@@ -187,7 +187,7 @@ export function healthFixture(over: Partial<InstallationHealth> = {}): Installat
     observedAt: iso(),
     components: [
       {
-        component: 'control-store',
+        component: 'control_store',
         state: 'operational',
         source: 'live',
         observedAt: iso(),

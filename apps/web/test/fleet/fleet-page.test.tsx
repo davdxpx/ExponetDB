@@ -43,10 +43,20 @@ const NO_WORK = {
   source: 'live',
 } as const
 
+const EVERY_READ = [
+  'targets.read',
+  'migrations.read',
+  'nodes.read',
+  'access.read',
+  'backups.read',
+  'diagnostics.read',
+  'schema.read',
+] as const
+
 /** A world in which every area is good and may be read. */
 function goodWorld(): World {
   const world = withBackups(new World())
-  world.permissions = ['nodes.read']
+  world.permissions = [...EVERY_READ]
   const base = fleetFixture()
   world.fleet = fleetFixture({
     targets: {
@@ -97,14 +107,16 @@ describe('the answer to "is everything all right?"', () => {
     const world = withBackups(new World(), { unprotected: 1 })
     world.permissions = ['nodes.read']
     mountApp('/', world)
-    // The default fleet: one unhealthy database, three stopped changes, two critical findings.
-    await title('4 things need you now.')
+    // One unhealthy database, three stopped changes, two critical findings, one open cluster.
+    await title('7 things need you now.')
     expect(
       within(row('databases')).getByRole('link', { name: /^Problem: ?1 database is/ }),
     ).toHaveAttribute('href', '/targets?health=unhealthy')
     expect(
-      within(row('databases')).getByRole('link', { name: /^Not known: ?2 databases were/ }),
-    ).toHaveAttribute('href', '/targets?health=unknown')
+      within(row('databases')).getByRole('link', {
+        name: /^Not known: ?2 databases have no current/,
+      }),
+    ).toHaveAttribute('href', '/targets?sort=health')
     expect(
       within(row('backups')).getByRole('link', { name: /^Problem: ?1 cluster is not/ }),
     ).toHaveAttribute('href', '/backups?state=unprotected')
@@ -125,7 +137,7 @@ describe('the answer to "is everything all right?"', () => {
 
   it('does not say all right to a person who may not see an area', async () => {
     const world = goodWorld()
-    world.permissions = []
+    world.permissions = EVERY_READ.filter((permission) => permission !== 'nodes.read')
     mountApp('/', world)
     await title('No problem found, but not everything could be checked.')
     expect(row('exponetdb')).toHaveTextContent('You may not see this')
@@ -145,30 +157,116 @@ describe('the answer to "is everything all right?"', () => {
     expect(row('databases')).toHaveTextContent('Only part of it could be counted.')
   })
 
-  it('counts a change that did not pass its check lately, and forgets it after two days', async () => {
-    const failedChange = (hoursAgo: number) => {
-      const world = goodWorld()
-      world.handlers.push(({ path }) =>
-        path.startsWith('/api/v1/operations') && path.includes('state=verification_failed')
-          ? json(200, {
-              items: [
-                operationFixture({
-                  state: 'verification_failed',
-                  updatedAt: iso(hoursAgo * 3_600_000),
-                }),
-              ],
-              nextCursor: null,
-            })
-          : undefined,
-      )
-      return world
-    }
-    mountApp('/', failedChange(3))
-    await title('Nothing is broken. One thing is worth a look.')
-    expect(row('changes')).toHaveTextContent('1 change did not pass the check afterwards.')
+  /** A good world in which `state` has these changes, given as [made, ended] in hours ago. */
+  function withChanges(
+    state: string,
+    changes: readonly (readonly [number, number])[],
+    nextCursor: string | null = null,
+  ): World {
+    const world = goodWorld()
+    world.handlers.push(({ path }) =>
+      path.startsWith('/api/v1/operations') && path.includes(`state=${state}&`)
+        ? json(200, {
+            items: changes.map(([made, ended], i) =>
+              operationFixture({
+                id: `op_01M4S9000000000000000000Q${i}`,
+                state,
+                createdAt: iso(made * 3_600_000),
+                updatedAt: iso(ended * 3_600_000),
+              }),
+            ),
+            nextCursor,
+          })
+        : undefined,
+    )
+    return world
+  }
+
+  it('counts a change that failed or did not pass its check, and forgets it after two days', async () => {
+    mountApp('/', withChanges('failed', [[4, 3]]))
+    await title('One thing is worth a look.')
+    expect(row('changes')).toHaveTextContent('1 change failed in the last two days.')
     cleanup()
-    mountApp('/', failedChange(72))
+    // Made long ago, ended lately: the end counts, wherever it stands in the list.
+    const mixed = [
+      [60, 59],
+      [90, 2],
+    ] as const
+    mountApp('/', withChanges('verification_failed', mixed))
+    await title('1 change did not pass the check afterwards.')
+    cleanup()
+    mountApp('/', withChanges('failed', [[73, 72]]))
     await title('Everything is all right.')
+  })
+
+  it('does not trust a list of ended changes that was cut short (partial)', async () => {
+    mountApp('/', withChanges('failed', [[73, 72]], 'next'))
+    await title('No problem found, but not everything could be checked.')
+    cleanup()
+    // A page that reaches two weeks back is complete enough.
+    mountApp('/', withChanges('failed', [[24 * 20, 24 * 20]], 'next'))
+    await title('Everything is all right.')
+  })
+
+  it('notices a change that waits to start or is checked for too long', async () => {
+    for (const state of ['queued', 'verifying']) {
+      mountApp('/', withChanges(state, [[1, 1]]))
+      await title('One thing is worth a look.')
+      expect(row('changes')).toHaveTextContent('for over half an hour')
+      cleanup()
+    }
+    mountApp('/', withChanges('queued', [[0.1, 0.1]]))
+    await title('Everything is all right.')
+  })
+
+  it('does not say all right to a person who may not see every kind of change', async () => {
+    const world = goodWorld()
+    // The server leaves out what this person may not read, without a word: a zero proves nothing.
+    world.permissionScopes.set('access.read', [
+      { kind: 'product', productId: 'prd_01M4S9000000000000000000P1' },
+    ])
+    mountApp('/', world)
+    await title('No problem found, but not everything could be checked.')
+    expect(row('changes')).toHaveTextContent('You may not see every kind of change')
+  })
+
+  it('still lists stopped changes and critical findings when the fleet read failed', async () => {
+    const world = goodWorld()
+    world.failures.set('GET /api/v1/fleet', { status: 500, code: 'INTERNAL' })
+    world.operations = [operationFixture()]
+    world.findings = [findingFixture('shop/platform/production')]
+    mountApp('/', world)
+    await screen.findByRole('list', { name: 'Operations that need attention, newest first' })
+    await screen.findByRole('list', { name: 'Newest open critical findings' })
+    expect(screen.queryByText('Everything is all right.')).toBeNull()
+  })
+
+  it('names what needs a person beside the first steps, while no database is connected', async () => {
+    const world = withBackups(goodWorld(), {})
+    world.handlers.unshift(({ path }) =>
+      path.startsWith('/api/v1/backups/overview')
+        ? json(200, {
+            clusters: [],
+            counts: { protected: 0, atRisk: 0, unprotected: 1, unproven: 0, unknown: 0 },
+            nextCursor: null,
+            observedAt: iso(),
+            source: 'inferred',
+          })
+        : undefined,
+    )
+    world.fleet = {
+      ...world.fleet,
+      targets: {
+        ...world.fleet.targets,
+        total: 0,
+        byHealth: { ...world.fleet.targets.byHealth, healthy: 0 },
+      },
+    }
+    mountApp('/', world)
+    const list = await screen.findByRole('list', { name: 'Also worth knowing' })
+    expect(list.querySelectorAll('[data-area]')).toHaveLength(1)
+    expect(list).toHaveTextContent('1 cluster is not protected.')
+    expect(screen.queryByText('Everything is all right.')).toBeNull()
   })
 
   it('says it is checking while the reads run, never a state', async () => {
@@ -310,7 +408,7 @@ describe('the Control Plane health', () => {
   it('lists the components with state, source and age', async () => {
     mountApp('/', cpWorld())
     const list = await screen.findByRole('list', { name: 'Control Plane components' })
-    expect(within(list).getByText('control-store')).toBeInTheDocument()
+    expect(within(list).getByText('control_store')).toBeInTheDocument()
     expect(within(list).getByText('live')).toBeInTheDocument()
     expect(screen.getByText('Overall: Operational')).toBeInTheDocument()
   })

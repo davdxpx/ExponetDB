@@ -209,7 +209,7 @@ distinct states (§6); a failed read is never an empty list.
 |---|---|---|
 | `/projects`, `/p/<product>/<project>` | `features/projects/` | Projects portfolio and a project's home (§2.5, ADR-0035, proposed) |
 | `/p/<product>/<project>/execution-roles[?show=all]` | `features/projects/execution-roles-page.tsx` | A project's execution roles (ADR-0034): the project map, each environment's bindings with "Change roles", the BYPASSRLS exceptions in force (`show=all` adds revoked ones) with "Declare an exception" and "Revoke"; each a plan that opens its review page |
-| `/` | `features/fleet/` | Fleet overview from one `GET /fleet`: counts across every target the person may see, each with its source, age and a "at least" mark when it is a floor; a part the server could not count says why and is never zero; what needs a person (approvals, findings) and the Control Plane's own health |
+| `/` | `features/fleet/` | Overview: the answer to "is everything all right?" with the areas it rests on, what stopped or is critical, the databases, the latest changes and the Control Plane's own health (§2.5) |
 | `/targets` | `features/targets/` | Databases: search, filters and sort kept in the URL (validated), table and grid, cursor followed to a bound with a note when more exist; health per row is the one the list carries |
 | `/targets/register` | `features/targets/register-page.tsx` | Register a target: product, project, environment, cluster and database; shows the cluster's declared tier; creates a registration plan (`POST /targets`) and opens it for review |
 | `/changes` | `features/changes/changes-page.tsx` | Entry page to plans, operations and promotion; reads nothing itself |
@@ -431,17 +431,33 @@ else on this page still holds.
   words, with a link to the list filtered the same way.
   - "Everything is all right." is said only when all five were read now and all
     are good. An area that could not be read, that the person may not see, that
-    was counted more than two minutes ago or only in part is "not known": it
-    never counts as good, and the sentence then says that not everything could
-    be checked.
-  - A problem (a database that does not answer or is unhealthy, a cluster
-    without protection, a stopped change, a critical finding, a part of
-    ExponetDB that is down) is said as soon as it is known, even while other
-    areas still load. What is open but not broken (a warning, a plan that waits
-    for approval, a backup no restore has proven, a change of the last 48 hours
-    that did not pass its check) is "worth a look". A database suspended on
-    purpose, a running change and an info finding are neither.
-  - Below it, only while the counts name one: the changes that stopped
+    is old (the fleet's counts after two minutes, the other reads after one) or
+    was counted only in part is "not known": it never counts as good, and the
+    sentence then says that not everything could be checked. The server leaves
+    out changes a person may not read without saying so; whoever cannot read
+    every kind of change for the whole installation is told so and never sees
+    "all right".
+  - A problem is said as soon as it is known, even while other areas still load:
+    a database that does not answer or is unhealthy, a cluster without
+    protection, a stopped change, a change that did not pass its check, a
+    critical finding, and a part of ExponetDB that is down or cannot do its work
+    (no worker, a missing key, an audit log that failed its check, refused
+    migrations).
+  - "Worth a look" is what is open or did not work: a warning, a plan that
+    waits for approval, a failed change, one that waited to start or was checked
+    for over half an hour, a backup no restore has proven, a degraded part, and
+    databases that are all suspended. A running change, a suspended database
+    beside healthy ones and an info finding are not.
+  - Failed changes and those that did not pass their check count for 48 hours
+    after they ended. The list is ordered by when a change was made; one made
+    more than 14 days ago, with 50 newer ones of its state, that ends only now is
+    not seen here. Findings are those of databases; what concerns a whole
+    cluster shows through its protection.
+  - Two settings are needed for "all right": the size of ExponetDB's own volume
+    (`EXPONETDB_CONTROL_STORE_VOLUME_BYTES`) and a second place for the audit log.
+  - While no database is connected the first steps take the place of the answer;
+    areas with a problem or something worth a look are listed below them.
+  - Below it, unless the counts say there is none: the changes that stopped
     (`GET /operations?state=needs_attention&limit=5`) and the newest critical
     findings. Then the databases as cards, worst health first, production
     before the rest; the newest changes in plain words; and the Control Plane's
