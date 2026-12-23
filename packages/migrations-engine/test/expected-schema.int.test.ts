@@ -553,6 +553,7 @@ describe('where a deviation comes from', () => {
     expect(new Set(explained.map((f) => f.explainedByOperationId))).toEqual(new Set([operation]))
     expect(explained.map((f) => f.object).filter((o) => !o?.includes('oc_two'))).toEqual([])
     // Verified again, and changed by hand before the next check: not that operation any more.
+    await byHand(t, 'DROP TABLE public.oc_hand')
     await correct(t, id, 'oc_two')
     await byHand(t, 'GRANT SELECT ON public.oc_two TO PUBLIC')
     expect(origins(await check(t))['oc_two']).toMatchObject({ operationId: null })
