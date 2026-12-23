@@ -50,6 +50,7 @@ Something pretends to be a node, the gateway or the Control Plane.
 | A gateway in the wrong hands reports results itself | its word is no proof once the job was handed out | `packages/nodes/test/nodes.int.test.ts` "takes a job state the gateway wrote as proof only before the hand-out, and settles a job before its host is judged" |
 | A job that the Control Plane did not sign | the agent refuses it and records nothing as done | `agent/node/internal/agent/agent_test.go` "TestForgedJobIsRefusedAndNotJournaled" |
 | A signed job that was changed, is for another node or carries an unknown member | each has its own refusal | `agent/node/internal/verify/verify_test.go` "TestEveryRejectionReason" |
+| A database carries event triggers of its own when the agent changes an extension or only connects | none of them runs, on every supported version | `agent/node/internal/capabilities/extensions_pgit_test.go` "TestExtensionChangesRunNoEventTrigger" |
 | Another program on the host talks to the privileged helper | refused before its request is read | `agent/node/internal/helper/server_test.go` "TestAnotherUIDIsRefusedBeforeReading" |
 
 ## 3. Repeated order

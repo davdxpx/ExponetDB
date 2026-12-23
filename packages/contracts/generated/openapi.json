@@ -12508,6 +12508,7 @@
           "postgres.roles.inspect@2",
           "postgres.roles.plan@2",
           "postgres.extensions.inspect@1",
+          "postgres.extensions.inspect@2",
           "system.health@1",
           "system.reboot_required@1",
           "disk.stats@1",
@@ -22993,6 +22994,7 @@
               "NODE_CERTIFICATE_REFUSED",
               "NODE_CAPABILITY_FAILED",
               "HBA_WOULD_LOCK_OUT",
+              "EVENT_TRIGGERS_ENABLED",
               "NODE_OBSERVATION_STALE",
               "BACKUP_FAILED",
               "BACKUP_REPOSITORY_UNAVAILABLE",
@@ -41042,7 +41044,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CAPABILITY_UNAVAILABLE, HBA_WOULD_LOCK_OUT, NODE_OBSERVATION_STALE, NODE_REVOKED, REGISTRY_CONFLICT."
+            "description": "Error codes: CAPABILITY_UNAVAILABLE, EVENT_TRIGGERS_ENABLED, HBA_WOULD_LOCK_OUT, NODE_OBSERVATION_STALE, NODE_REVOKED, REGISTRY_CONFLICT."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -41084,6 +41086,7 @@
           "CAPABILITY_UNAVAILABLE",
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",
+          "EVENT_TRIGGERS_ENABLED",
           "GRANT_REVOKED",
           "HBA_WOULD_LOCK_OUT",
           "IDEMPOTENCY_KEY_REUSED",

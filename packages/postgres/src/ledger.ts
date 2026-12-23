@@ -315,6 +315,8 @@ export type StampRefusal =
   | 'lock_unavailable'
   // Maturation DBX (UXT-2 round 2, F-N1): the per-database grant of the bootstrap SQL is missing.
   | 'ledger_owner_cannot_create'
+  // An enabled event trigger calls a function of a role that is not a superuser.
+  | 'event_trigger_function_owner'
   // The stamp transaction failed before COMMIT: rolled back, nothing written (details.sqlstate).
   | 'stamp_failed'
 
@@ -428,6 +430,11 @@ export async function takeTargetLock(
 // The ledger owner creates the exponetdb schema (SET LOCAL ROLE in the stamp): it needs CREATE on
 // the database, which the cluster's bootstrap SQL grants per registered database.
 const LEDGER_OWNER_CAN_CREATE = sql`SELECT pg_catalog.has_database_privilege(${literal(LEDGER_OWNER_ROLE)}, pg_catalog.current_database(), 'CREATE') AS can_create`
+const EVENT_TRIGGER_FUNCTIONS_FOREIGN = sql`SELECT EXISTS (
+  SELECT 1 FROM pg_catalog.pg_event_trigger e
+    JOIN pg_catalog.pg_proc p ON p.oid = e.evtfoid
+    JOIN pg_catalog.pg_roles r ON r.oid = p.proowner
+   WHERE e.evtenabled <> 'D' AND NOT r.rolsuper) AS present`
 const SCHEMA_EXISTS = sql`SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'exponetdb') AS present`
 const SET_OWNER = sql`SET LOCAL ROLE ${ident(LEDGER_OWNER_ROLE)}`
 const RESET = sql`RESET ROLE`
@@ -467,7 +474,9 @@ export async function takeSchemaLock(
  * 3. an existing marker of another installation, another target, or this
  *    target at another generation is refused; the same marker is a retry;
  * 4. an `exponetdb` schema without a marker is refused (someone else's
- *    object, or a half-made one: a human decides).
+ *    object, or a half-made one: a human decides);
+ * 5. an enabled event trigger whose function belongs to a role that is not
+ *    a superuser is refused: the ledger is created with rights of its own.
  */
 export async function preflightStamp(
   session: TargetSession,
@@ -514,6 +523,9 @@ export async function preflightStamp(
   if (!(await ledgerOwnerCanCreate(session))) {
     throw new StampRefused('ledger_owner_cannot_create')
   }
+  if (await eventTriggerFunctionsForeign(session)) {
+    throw new StampRefused('event_trigger_function_owner')
+  }
   return { status: 'fresh' }
 }
 
@@ -525,6 +537,15 @@ export async function preflightStamp(
 export async function ledgerOwnerCanCreate(session: TargetSession): Promise<boolean> {
   const grant = await session.query(LEDGER_OWNER_CAN_CREATE)
   return grant[0]?.bool('can_create') === true
+}
+
+/**
+ * Whether an enabled event trigger of the session's database calls a function that a role other
+ * than a superuser owns. The ledger is not created in such a database. Any role may ask; registration planning asks it as the observer.
+ */
+export async function eventTriggerFunctionsForeign(session: TargetSession): Promise<boolean> {
+  const rows = await session.query(EVENT_TRIGGER_FUNCTIONS_FOREIGN)
+  return rows[0]?.bool('present') === true
 }
 
 /**

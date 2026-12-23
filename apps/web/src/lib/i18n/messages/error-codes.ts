@@ -72,6 +72,8 @@ export const errorCodeMessages = {
     'Data reads are disabled on this target or tier for this client.',
   'errorCode.ENROLLMENT_INCOMPLETE':
     'Set up a passkey, the fallback credential and the authenticator first.',
+  'errorCode.EVENT_TRIGGERS_ENABLED':
+    'The database has enabled event triggers, and its PostgreSQL version (16) cannot keep them from running for one extension change.',
   'errorCode.EVIDENCE_CHAIN_MISCONFIGURED':
     'The evidence configuration of the project or environment is invalid.',
   'errorCode.FEATURE_NOT_ACTIVATED':

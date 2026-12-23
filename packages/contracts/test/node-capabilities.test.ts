@@ -56,6 +56,12 @@ describe('node capability catalog (capabilities.md, G5 record §2)', () => {
     expect(files.sort()).toEqual(expected.sort())
   })
 
+  it('names each capability by the key it is listed under (a job takes its major from there)', () => {
+    for (const key of NODE_CAPABILITY_KEYS) {
+      expect(`${NODE_CAPABILITIES[key].name}@${NODE_CAPABILITIES[key].major}`).toBe(key)
+    }
+  })
+
   it('validates every fixture and refuses an unknown member in each', () => {
     for (const key of NODE_CAPABILITY_KEYS) {
       for (const part of ['args', 'result'] as const) {

@@ -571,3 +571,40 @@ installation.
 3. **Verify:** the census reads zero, `exponetdb control-store migrate`
    reports the store current, and the audit chain verifies. Start the
    worker and the server again.
+
+## 11. A newer node agent after a server update
+
+A server release can need a newer agent for single capabilities. Until the
+agent is updated they are refused with `CAPABILITY_UNAVAILABLE`
+(`capability_unsupported`). That is no fault, and nothing was changed; everything
+else keeps working. The same refusal comes from a current agent whose operator
+turned the capability off (`disabledCapabilities`, §2).
+
+**Update the agent**, as root on the database host:
+
+1. Install the files of the new release (§2 step 1).
+2. `systemctl restart exponetdb-node-helper.service exponetdb-node.service`.
+   Until then the old agent keeps running.
+3. The node's page and `exponetdb node list` show the version that runs.
+
+### 11.1 Extensions
+
+**[DECIDED]** (2026-12-23) The server inspects and changes extensions only
+through `postgres.extensions.inspect@2` and `postgres.extensions.apply@2`,
+which node agents up to 0.9.0 do not have. With such an agent, extensions can
+be neither inspected nor changed through ExponetDB after the server update.
+Backups, restores, roles, configuration and every other capability keep
+working.
+
+- Where the new agent is released already, update the agents first and the
+  server after them: the new agent still answers an earlier server, and there
+  is no time without extension changes. The other order is safe too.
+- Finish extension operations before the server update. One planned before it
+  is stale afterwards (`PLAN_STALE`) with an old agent: update the agent, then
+  plan again. One that was applied but not yet verified needs the new agent
+  for the check: update it, then verify again.
+- Update the `exponetdb` CLI where it is used. An older one asks for the
+  earlier inspection and is told so.
+
+**Verify:** `exponetdb node inspect` with `postgres.extensions.inspect@2`
+succeeds.
