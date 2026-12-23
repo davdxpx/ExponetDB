@@ -378,6 +378,11 @@ export interface StatementDetails {
   readonly callsFunctions?: boolean
   /** What of the database it sets off that is not proven quiet, by name (live catalog only). */
   readonly runsExisting?: readonly string[]
+  /**
+   * Triggers and rules of a table that it switches: `off` when they no longer run for ordinary
+   * writes, also when they run for replicated ones from now on.
+   */
+  readonly switches?: readonly { readonly what: 'trigger' | 'rule'; readonly on: boolean }[]
   /** A view's `security_invoker` or `security_barrier` is set or reset. */
   readonly viewSecurity?: boolean
   readonly securityDefiner?: boolean
@@ -1518,8 +1523,25 @@ function alterTable(d: Draft, body: JsonNode): void {
       case 'AT_DisableTrigUser':
         lock = 'SHARE ROW EXCLUSIVE'
         severity = 'medium'
+        d.details.switches = [
+          ...(d.details.switches ?? []),
+          { what: 'trigger', on: !/^AT_(Disable|EnableReplica)/.test(sub) },
+        ]
         d.compatibility.push('potentially_breaking')
         d.underivedParts = true
+        break
+      case 'AT_EnableRule':
+      case 'AT_DisableRule':
+      case 'AT_EnableAlwaysRule':
+      case 'AT_EnableReplicaRule':
+        d.details.switches = [
+          ...(d.details.switches ?? []),
+          { what: 'rule', on: !/^AT_(Disable|EnableReplica)/.test(sub) },
+        ]
+        // What a rule makes of later reads and writes is not derived.
+        d.compatibility.push('unknown')
+        d.underivedParts = true
+        severity = 'unknown'
         break
       case 'AT_AttachPartition': {
         if (objtype === 'OBJECT_INDEX') {

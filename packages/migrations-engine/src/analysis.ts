@@ -54,12 +54,15 @@ export function droppedObjects(statements: readonly StatementFacts[]): string[] 
 
 /** The longest `kind` the contract of a plan's analysis takes. */
 const KIND_LENGTH = 64
+/** The end of a kind that does not say everything. */
+const MORE = ' AND MORE'
 
 /**
  * The readable kind, with what a person must not miss and the bare kind does not say: that a drop
  * takes everything along that depends on it, that a compound statement deletes or overwrites rows
  * its verb does not name, that a partition leaves, that the owner or the security of an object
- * changes.
+ * changes, that triggers or rules no longer run. What does not fit is never dropped unseen: the
+ * kind then ends in `AND MORE`.
  */
 export function statementKind(s: StatementFacts): string {
   const security = s.expectations.flatMap((e) => {
@@ -67,23 +70,33 @@ export function statementKind(s: StatementFacts): string {
     if (e.enabled !== undefined) return [`ROW SECURITY ${e.enabled ? 'ON' : 'OFF'}`]
     return e.forced === undefined ? [] : [`${e.forced ? '' : 'NO '}FORCE ROW SECURITY`]
   })
+  const switched = (what: 'trigger' | 'rule', on: boolean) =>
+    s.details.switches?.some((x) => x.what === what && x.on === on) === true
+      ? [`${what.toUpperCase()} ${on ? 'ON' : 'OFF'}`]
+      : []
   const words = [
     ...(s.cascade ? ['CASCADE'] : []),
     ...(s.details.alsoChanges === 'delete' ? ['WITH DELETE'] : []),
     ...(s.details.detachesPartition === true ? ['DETACH PARTITION'] : []),
     ...security,
+    ...switched('trigger', false),
+    ...switched('rule', false),
     ...(s.details.ownerChange === true ? ['OWNER'] : []),
     ...(s.details.securityDefiner === true ? ['SECURITY DEFINER'] : []),
     ...(s.details.viewSecurity === true ? ['VIEW SECURITY'] : []),
     ...(s.details.alsoChanges === 'update' ? ['WITH UPDATE'] : []),
     ...(s.details.callsFunctions === true ? ['WITH FUNCTION CALL'] : []),
+    ...switched('trigger', true),
+    ...switched('rule', true),
   ]
+  const whole = [s.kind, ...words].join(' ')
+  if (whole.length <= KIND_LENGTH) return whole
   // The most important words come first; one that does not fit is left out, never cut in half.
-  let kind = s.kind.slice(0, KIND_LENGTH)
+  let kind = s.kind.slice(0, KIND_LENGTH - MORE.length)
   for (const word of words) {
-    if (kind.length + 1 + word.length <= KIND_LENGTH) kind += ` ${word}`
+    if (kind.length + 1 + word.length + MORE.length <= KIND_LENGTH) kind += ` ${word}`
   }
-  return kind
+  return `${kind}${MORE}`
 }
 
 export function statementAnalysis(

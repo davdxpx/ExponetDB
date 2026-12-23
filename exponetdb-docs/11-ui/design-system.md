@@ -268,8 +268,10 @@ component with a demo page and states.
     a way back this build does not know counts as danger and as not known.
   - A migration is read statement by statement: a deletion or overwrite inside
     another statement (`WITH`, `MERGE`, an upsert, `EXPLAIN ANALYZE`), a cascade,
-    a change of owner, row security or view security, and a function or rule
-    ExponetDB does not look into are said. The compatibility class is unchanged
+    a change of owner, row security or view security, triggers or rules switched
+    off or on, and a function or rule ExponetDB does not look into are said. The
+    short name of a statement holds 64 characters; one that does not say
+    everything ends in `AND MORE`, and the words tell the reader to open it. The compatibility class is unchanged
     by this. A statement is named in plain words with its SQL command behind it:
     "change the structure of public.accounts (ALTER TABLE)".
   - What is deleted for good by name stands in "What happens" and again under

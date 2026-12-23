@@ -188,6 +188,15 @@ const PLAIN: readonly (readonly [RegExp, string])[] = [
   [/^REVOKE\b/, 'take rights away'],
 ]
 
+/** What a statement does beside its verb, in the order it is said. */
+const ALSO: readonly (readonly [RegExp, string])[] = [
+  [/\bWITH DELETE\b/, 'delete rows'],
+  [/\bWITH UPDATE\b/, 'change rows'],
+  [/\bTRIGGER OFF\b/, 'switch triggers off'],
+  [/\bRULE OFF\b/, 'switch rules off'],
+  [/ AND MORE$/, 'more'],
+]
+
 /**
  * `change the structure of public.accounts (ALTER TABLE)`; a kind without words as it is. Only the
  * statement's own table, its first lock, is what the words speak of: the others are locked along.
@@ -202,11 +211,9 @@ function plainStatement(s: JsonObject): string {
   const first = names.slice(0, count).join(' and ')
   const rest = names.slice(count).join(' and ')
   const along = rest === '' ? '' : `, ${count > 0 ? 'also ' : ''}locks ${rest}`
-  const inside = /\bWITH DELETE\b/.test(kind)
-    ? ' and delete rows'
-    : /\bWITH UPDATE\b/.test(kind)
-      ? ' and change rows'
-      : ''
+  const inside = ALSO.filter(([pattern]) => pattern.test(kind))
+    .map(([, also]) => ` and ${also}`)
+    .join('')
   return `${words}${own ? ` ${first === '' ? 'a table' : first}` : ''}${inside} (${kind}${along})`
 }
 
@@ -421,6 +428,11 @@ interface Effects {
   /** Statements that run functions, or make a rule that turns later writes into others. */
   readonly calls: readonly JsonObject[]
   readonly rules: readonly JsonObject[]
+  /** Statements that switch triggers or rules of a table off, or on. */
+  readonly off: readonly JsonObject[]
+  readonly on: readonly JsonObject[]
+  /** Statements whose kind does not have room for everything they do. */
+  readonly more: readonly JsonObject[]
   /** Views written anew: PostgreSQL drops the security options the new text does not repeat. */
   readonly replacedViews: readonly JsonObject[]
   /** Whether every statement could be classified; false also for a plan without an analysis. */
@@ -479,6 +491,9 @@ function effects(analysis: JsonObject): Effects {
     unread,
     calls: kinds(/\bWITH FUNCTION CALL\b/),
     rules: kinds(/^CREATE RULE\b/),
+    off: kinds(/\b(TRIGGER|RULE) OFF\b/),
+    on: kinds(/\b(TRIGGER|RULE) ON\b/),
+    more: kinds(/ AND MORE$/),
     replacedViews: kinds(/^CREATE OR REPLACE VIEW$/),
     known:
       summary !== undefined &&
@@ -569,6 +584,30 @@ function statementRisks(analysis: JsonObject): Risk[] {
           danger(
             'Changes who may read or change data: {access}. Read these statements before you approve.',
             says('access', 'Changes access', does.access),
+          ),
+        ]),
+    ...(does.off.length === 0
+      ? []
+      : [
+          danger(
+            'Switches triggers or rules off: {off}. What they do at every write, such as checks or a record of changes, then no longer happens until somebody switches them on again.',
+            says('off', 'Switched off', does.off),
+          ),
+        ]),
+    ...(does.more.length === 0
+      ? []
+      : [
+          danger(
+            'Does more than this short name says: {more}. Read these statements before you approve.',
+            says('more', 'Not said in full', does.more),
+          ),
+        ]),
+    ...(does.on.length === 0
+      ? []
+      : [
+          warning(
+            'Switches triggers or rules on: {on}. Every later write then also does what they say.',
+            says('on', 'Switched on', does.on),
           ),
         ]),
     ...(does.calls.length === 0

@@ -304,8 +304,33 @@ describe('the approval words of a migration', () => {
       'ALTER INDEX on table of public.i and "x, y"',
     ],
     [{ kind: 'UPDATE', lock: null }, 'change rows of a table (UPDATE)'],
+    [
+      { kind: 'ALTER TABLE TRIGGER OFF', lock: { objects: ['a.b'] } },
+      'change the structure of a.b and switch triggers off (ALTER TABLE TRIGGER OFF)',
+    ],
+    [
+      { kind: 'ALTER TABLE CASCADE ROW SECURITY OFF OWNER AND MORE', lock: { objects: ['a.b'] } },
+      'change who controls or sees a.b and more (ALTER TABLE CASCADE ROW SECURITY OFF OWNER AND MORE)',
+    ],
   ])('a statement speaks of its own table only: %j', (statement, expected) => {
     expect(statementsText({ perMigration: [{ statements: [statement] }] })).toBe(expected)
+  })
+
+  it.each([
+    ['ALTER TABLE TRIGGER OFF', 'danger', 'Switches triggers or rules off: {off}.'],
+    ['ALTER TABLE RULE OFF', 'danger', 'Switches triggers or rules off: {off}.'],
+    ['ALTER TABLE TRIGGER ON', 'warning', 'Switches triggers or rules on: {on}.'],
+    ['ALTER TABLE OWNER AND MORE', 'danger', 'Does more than this short name says: {more}.'],
+  ])('says it of %s', async (kind, severity, sentence) => {
+    const summary = await migration({
+      statements: [
+        { kind, compatibility: 'potentially_breaking', lock: { objects: ['public.orders'] } },
+      ],
+    })
+    const found = summary.risks?.filter((r) => r.sentence.startsWith(sentence))
+    expect(found).toMatchObject([
+      { severity, facts: [{ value: `${kind} on public.orders`, data: true }] },
+    ])
   })
 
   it('counts the points that do not fit instead of cutting them unseen', async () => {
