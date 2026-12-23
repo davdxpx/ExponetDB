@@ -56,6 +56,57 @@ describe('the chain verification indicator', () => {
     expect(await axeViolations(container)).toEqual([])
   })
 
+  it('shows a break the worker found beside a later try, never a verified chain', async () => {
+    const world = auditWorld()
+    const base = chain({
+      anchorCheckpointSeq: 100,
+      fromSeq: 101,
+      scope: 'from_checkpoint',
+      status: 'verified',
+      throughSeq: 120,
+      verifiedAt: T0,
+      verifiedEvents: 20,
+    })
+    world.on('GET', '/api/v1/audit-events/chain', {
+      ...base,
+      workerVerification: {
+        ...base.workerVerification,
+        full: {
+          consecutiveFailures: 2,
+          finishedAt: T0,
+          nextRunAt: '2026-10-13T10:00:00Z',
+          outcome: 'failed',
+          reason: 'checkpoint_copies_unreadable',
+        },
+        standingBreaks: [
+          {
+            confirmedAt: T0,
+            foundAt: T0,
+            foundBy: 'full',
+            reason: 'checkpoint_mismatch',
+            scope: 'copies',
+            seq: 96,
+          },
+        ],
+      },
+    })
+    const { container } = mountApp('/audit', world)
+    await waitFor(() => expect(indicator()).toHaveAttribute('data-chain', 'broken'))
+    expect(indicator()).toHaveAttribute('role', 'alert')
+    expect(indicator().textContent).toContain(
+      'An earlier check found a break in the audit log or its copies',
+    )
+    expect(document.querySelector('[data-chain="verified"]')).toBeNull()
+    const panel = document.querySelector('#audit-chain')?.textContent
+    expect(panel).toContain(
+      'The full check found: The exported copy of sequence 96 does not match the audit log. First found:',
+    )
+    expect(panel).toContain('The check made for this read met no break.')
+    expect(panel).toContain('This stays until a full check has looked at that place')
+    expect(panel).toContain('checkpoint_copies_unreadable')
+    expect(await axeViolations(container)).toEqual([])
+  })
+
   it('announces a broken chain with its sequence and reason', async () => {
     const world = auditWorld()
     world.on(

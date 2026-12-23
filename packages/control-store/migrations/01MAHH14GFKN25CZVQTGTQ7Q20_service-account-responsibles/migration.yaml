@@ -1,0 +1,30 @@
+schema: exponetdb.migration/v1
+id: 01MAHH14GFKN25CZVQTGTQ7Q20
+name: service-account-responsibles
+description: |
+  A service account names the person responsible for it once, at creation, and
+  that row never changes. When the person leaves, the account needs another
+  one. An append-only record names each new responsible person (account, whom
+  it was taken from, whom it was given to, by whom, when); the view
+  oauth.current_responsibles answers who is responsible now. A guard accepts
+  only an active person who is not the current one. The record
+  oauth.client_key_holders names, by trigger, who registered each public key of
+  a service client, so a rotation by somebody else does not hide them; for the
+  keys that exist already, the person who registered the client and the last
+  one who replaced its keys count. The append-only
+  oauth.kept_credentials records a decision to keep a credential of a person
+  who left. The view
+  oauth.live_service_credentials joins them, without a hash of a secret.
+  Additive: three tables, their guards and triggers, two views, one function
+  and grants. No column or earlier function changes; the queries of a release
+  that does not know the tables keep working, and its key registrations are
+  recorded by the trigger.
+dependsOn:
+  - 01M969TV2ZSQF76DTK1NA6PF2X
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql
