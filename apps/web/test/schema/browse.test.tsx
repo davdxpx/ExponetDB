@@ -596,6 +596,7 @@ describe('a refusal or a failure is never an empty table', () => {
     await user.click(screen.getByRole('button', { name: 'Read rows' }))
     expect(await screen.findByText(/The reader is down\./)).toBeInTheDocument()
     expect(screen.getByText('INTERNAL_ERROR')).toBeInTheDocument()
+    expect(screen.getByText(/^Could not read .*rows/)).toBeInTheDocument()
     expect(screen.getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
     expect(screen.queryByTestId('grid')).toBeNull()
     expect(screen.queryByText('No rows')).toBeNull()

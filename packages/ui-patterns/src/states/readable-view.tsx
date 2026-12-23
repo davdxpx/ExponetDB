@@ -22,9 +22,9 @@ export interface ReadMeta {
 export interface ReadableViewProps<T> {
   readable: Readable<T>
   /**
-   * What is read, as a noun phrase that works after "no": "backup inventory",
-   * "schema", "target list". It is used in "Could not read X" and "This does
-   * not mean there is no X".
+   * What is read, as a noun phrase: "Backup inventory", "schema", "target list". It is used in
+   * "Could not read X" and "found no X", written as it reads inside a sentence (`inSentence`), so
+   * never pass a name that a person or a database gave.
    */
   what: string
   /** Renders the value of a read that produced one (ready, stale or partial). */

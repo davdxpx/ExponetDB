@@ -64,6 +64,7 @@ describe('the operations list', () => {
     })
     await openList(world)
     expect(await screen.findByText('The operation store is unavailable.')).toBeInTheDocument()
+    expect(screen.getByText('Could not read operations')).toBeInTheDocument()
     expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.queryByText('No operations yet')).toBeNull()
     expect(screen.queryByRole('table')).toBeNull()

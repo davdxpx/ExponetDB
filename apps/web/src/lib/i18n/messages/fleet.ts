@@ -256,5 +256,5 @@ export const fleetMessages = {
   'register.confirm.cancel': 'Cancel',
   'register.choose': 'Choose one.',
   'register.choices.more':
-    'More {what} exist than the server listed. Only the listed ones can be chosen here.',
+    'More entries exist than the server listed. Only the listed ones can be chosen here.',
 } as const satisfies Readonly<Record<string, string>>

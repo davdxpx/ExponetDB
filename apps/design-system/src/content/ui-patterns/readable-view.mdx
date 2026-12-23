@@ -33,8 +33,10 @@ Do not use it for a value the page owns, such as the text in a form field.
 | `partial` | `PartialBanner` (what is missing and why), then the value. | The value, with `state: 'partial'`. |
 | `ready` | The value, or the empty content if `empty.isEmpty(value)`. | The value, with source and time. |
 
-The `what` prop is a noun phrase that works after "no": "backup inventory",
-"target list". It fills "Could not read X" and "This does not mean that nothing is there".
+The `what` prop is a noun phrase: "Backup inventory", "target list". It fills "Could not read X"
+and "found no X". A label may start with a capital: the states write it as it reads inside a
+sentence and keep names such as "API keys". A name a person or a database gave never goes here,
+because its first letter could change.
 
 <Demo id="ui-patterns/readable-view/loading" />
 
