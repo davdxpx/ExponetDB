@@ -77,7 +77,7 @@ describe('the next step of an operation that needs attention', () => {
   it('offers retry-verification only when the server says the operation is retryable', () => {
     const id = 'op_01M61X63D5HKCSD5HSRY5JH14P'
     expect(operationNext(stuck({ retryable: true }))).toContain(
-      `exponetdb operation retry-verification ${id}`,
+      `exponetdb operation verify-again ${id}`,
     )
     for (const retryable of [false, undefined]) {
       const next = operationNext(stuck({ ...(retryable === undefined ? {} : { retryable }) }))

@@ -418,3 +418,41 @@ fake server only, not yet against a running installation.)
   (only `plan.apply` and `node.enrollment_token.reveal`), so from the CLI it
   ends with `REAUTH_REQUIRED` and points to the Web App until one exists.
 
+
+## 11. The CLI and the Web App
+
+**[DECIDED]** (2026-12-23, under the owner's delegation) The CLI and the Web
+App are meant to offer the same reads and actions, and to call them the same. What one side
+offers and the other does not is written down with its reason in
+`apps/cli/test/web-app-parity/registry.ts`; `web-app-parity.test.ts` compares
+the operations the two sources name and the pages of the navigation with it,
+and fails when one side gains an operation or a page the other lacks. It does
+not compare flags, filters or what a page shows.
+
+Differences that stay:
+
+- **Actions of the browser session**, such as approving, passkeys and other
+  factors, your own profile, sessions and connected applications, typing a
+  password, saving a query, raw statement text and the audit export. The
+  server refuses these actions to the CLI (`clientKinds` in
+  `packages/contracts`): a person does them in the browser.
+- **SQL on a database and its rows.** The CLI runs none (§8).
+- **Actions that ask for a proof made moments ago** and that the step-up
+  hand-off (ADR-0026) is not built for, such as inviting a person or creating an
+  API key.
+
+Everything else without a counterpart is marked `open` in the registry.
+
+**Names.** The plain word of the Web App wins. A renamed command keeps its old
+name as an alias, for the command and its help. The `command` field of the JSON
+output (§4) shows the new name, also when the old one was typed.
+
+| Command | Old name, still accepted |
+|---|---|
+| `server remove`, `cluster remove` | `server retire`, `cluster retire` |
+| `operation verify-again` | `operation retry-verification` |
+| `schema compare` | `schema diff` |
+| `access oauth-clients` | `access clients` |
+
+`database list` and `database show` are aliases of `target list` and `target
+show`: the Web App says "Databases".

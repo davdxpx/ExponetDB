@@ -263,7 +263,8 @@ export const accessCommands: readonly CommandSpec[] = [
     ],
   }),
   listCommand({
-    path: ['access', 'clients'],
+    path: ['access', 'oauth-clients'],
+    aliases: [['access', 'clients']],
     summary: 'Registered OAuth clients (names are untrusted text).',
     group: 'access',
     action: 'oauth.client.list',

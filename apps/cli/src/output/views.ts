@@ -457,7 +457,7 @@ export function operationNext(o: Operation & { readonly retryable?: boolean }): 
       // by a person once they know what happened to the change (VC-006).
       if (o.state !== 'needs_attention') return [inspect]
       return o.retryable === true
-        ? [inspect, `exponetdb operation retry-verification ${o.id}`]
+        ? [inspect, `exponetdb operation verify-again ${o.id}`]
         : [
             inspect,
             `exponetdb operation force-release ${o.id} --outcome <applied|not_applied|unknown> --reason "<why>"`,

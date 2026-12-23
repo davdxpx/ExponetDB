@@ -1,6 +1,6 @@
 import { EXIT } from '../cli/exit.ts'
 import { commandHelp, groupHelp, rootHelp } from '../cli/help.ts'
-import { type CommandSpec, commandName } from '../cli/spec.ts'
+import { type CommandSpec, commandName, namesOf } from '../cli/spec.ts'
 import { completionScript } from '../local/completion.ts'
 import { result } from '../output/model.ts'
 import { BUILD } from '../version.ts'
@@ -20,7 +20,7 @@ export const generalCommands: readonly CommandSpec[] = [
     examples: ['exponetdb help', 'exponetdb help migration plan'],
     async run(ctx, input) {
       const words = (input.args['command'] as readonly string[] | undefined) ?? []
-      const exact = ctx.commands.find((c) => commandName(c) === words.join(' '))
+      const exact = ctx.commands.find((c) => namesOf(c).includes(words.join(' ')))
       const text =
         words.length === 0
           ? rootHelp(ctx.commands)

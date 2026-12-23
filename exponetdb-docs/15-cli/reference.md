@@ -60,7 +60,7 @@ exit codes are in [`README.md`](./README.md).
 | [`target decommission`](#target-decommission) | remote | plan | Plan to decommission a target (with a reason). |
 | [`server list`](#server-list) | remote | read | List servers. |
 | [`server show`](#server-show) | remote | read | Show a server and the facts its node reported. |
-| [`server retire`](#server-retire) | remote | plan | Plan retiring a server record (registry.md §4.4): only when every cluster on it is retired, every node decommissioned and no job or token is open; the machine is not touched. |
+| [`server remove`](#server-remove) | remote | plan | Plan removing a server from ExponetDB (registry.md §4.4): only when every cluster on it is removed, every node decommissioned and no job or token is open; the machine is not touched. |
 | [`server create`](#server-create) | remote | plan | Plan a server record. |
 | [`cluster list`](#cluster-list) | remote | read | List clusters. |
 | [`cluster show`](#cluster-show) | remote | read | Show a cluster. |
@@ -73,7 +73,7 @@ exit codes are in [`README.md`](./README.md).
 | [`cluster endpoint add`](#cluster-endpoint-add) | remote | plan | Plan a new endpoint of a cluster. |
 | [`cluster endpoint retire`](#cluster-endpoint-retire) | remote | plan | Plan retiring an endpoint. |
 | [`cluster database retire`](#cluster-database-retire) | remote | plan | Plan retiring a registered database record that is no current placement (decommission its target first); the database itself is not touched. |
-| [`cluster retire`](#cluster-retire) | remote | plan | Plan retiring a cluster record with its endpoint and credential records (registry.md §4.4): only when no database is registered on it; nothing changes on the PostgreSQL cluster. |
+| [`cluster remove`](#cluster-remove) | remote | plan | Plan removing a cluster from ExponetDB with its endpoint and credential records (registry.md §4.4): only when no database is registered on it; nothing changes on the PostgreSQL cluster. |
 | [`cluster declare-tier`](#cluster-declare-tier) | remote | plan | Plan declaring the tier a cluster is meant for (OD-22): prod makes every database registered on it need production authority; nonprod leaves it to the environment. |
 | [`cluster adopt-agent`](#cluster-adopt-agent) | remote | plan | Plan handing an external cluster to the node agent of its server (one way). |
 | [`cluster declare-memory-limit`](#cluster-declare-memory-limit) | remote | plan | Plan declaring whether a cluster’s PostgreSQL runs under a memory limit (OD-68): without cgroup or overcommit, agents read no rows of its targets and people are warned. |
@@ -130,7 +130,7 @@ exit codes are in [`README.md`](./README.md).
 | [`operation show`](#operation-show) | remote | read | Show an operation: state, apply and verification outcomes, steps and migrations. |
 | [`operation watch`](#operation-watch) | remote | read | Watch an operation until it is final (exit 0 only when applied and verified). |
 | [`operation cancel`](#operation-cancel) | remote | mutation | Cancel an operation that has not started (awaiting approval or queued). |
-| [`operation retry-verification`](#operation-retry-verification) | remote | mutation | Verify again an operation that needs attention after an applied change. |
+| [`operation verify-again`](#operation-verify-again) | remote | mutation | Verify again an operation that needs attention after an applied change. |
 | [`operation force-release`](#operation-force-release) | remote | plan | Plan releasing an operation that needs attention, of any kind. |
 | [`approval list`](#approval-list) | remote | read | List operations awaiting approval that you may read. |
 | [`approval show`](#approval-show) | remote | read | Show what an approval decides: the operation, its plan and the plan hash. |
@@ -151,7 +151,7 @@ exit codes are in [`README.md`](./README.md).
 | [`schema search`](#schema-search) | remote | read | Search a target’s catalog by name. |
 | [`schema show`](#schema-show) | remote | read | One catalog object: columns, constraints, indexes, grants, policies (definitions are untrusted text). |
 | [`schema fingerprint`](#schema-fingerprint) | remote | read | A target’s schema fingerprint (what plans and evidence bind). |
-| [`schema diff`](#schema-diff) | remote | read | Compare two targets (or a target and a fingerprint) object by object. |
+| [`schema compare`](#schema-compare) | remote | read | Compare two targets (or a target and a fingerprint) object by object. |
 | [`drift check`](#drift-check) | remote | plan | Run a drift check of a target now (expected vs. live schema). |
 | [`diagnose query-stats`](#diagnose-query-stats) | remote | read | Normalized statements of a target with calls, time, rows and I/O over a window (pg_stat_statements). |
 | [`diagnose table-stats`](#diagnose-table-stats) | remote | read | Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target. |
@@ -185,7 +185,7 @@ exit codes are in [`README.md`](./README.md).
 | [`access identities`](#access-identities) | remote | read | Identities (people and service accounts). |
 | [`access roles`](#access-roles) | remote | read | The built-in roles and their permissions. |
 | [`access bindings`](#access-bindings) | remote | read | Role bindings (who holds which role where). |
-| [`access clients`](#access-clients) | remote | read | Registered OAuth clients (names are untrusted text). |
+| [`access oauth-clients`](#access-oauth-clients) | remote | read | Registered OAuth clients (names are untrusted text). |
 | [`dev up`](#dev-up) | local | local | Create or start a local lab: Control Store, staging and production targets, serve, worker and gateway. |
 | [`dev status`](#dev-status) | local | read | The lab’s roles and readiness, its image against the source, the active and the last run (exit 0 only when ready). |
 | [`dev owner`](#dev-owner) | local | local | Issue the first-owner setup link of the lab into a new private file (or open it in the browser). |
@@ -897,6 +897,8 @@ exponetdb target list [flags]
 
 Runs: against the server; effect: read; action: `target.list`; scopes: `targets.read`; output: `TargetList`.
 
+Aliases: `database list`.
+
 | Argument or flag | Meaning |
 |---|---|
 | `--product <slug>` | Only this product. |
@@ -918,7 +920,7 @@ exponetdb target show <target>
 
 Runs: against the server; effect: read; action: `target.get`; scopes: `targets.read`; output: `Target`.
 
-Aliases: `target resolve`.
+Aliases: `target resolve`, `database show`.
 
 | Argument or flag | Meaning |
 |---|---|
@@ -1034,15 +1036,17 @@ Runs: against the server; effect: read; action: `server.get`; scopes: `nodes.rea
 |---|---|
 | `server` (required) | A server id (srv_…). |
 
-### server retire
+### server remove
 
-Plan retiring a server record (registry.md §4.4): only when every cluster on it is retired, every node decommissioned and no job or token is open; the machine is not touched.
+Plan removing a server from ExponetDB (registry.md §4.4): only when every cluster on it is removed, every node decommissioned and no job or token is open; the machine is not touched.
 
 ```text
-exponetdb server retire <server> [flags]
+exponetdb server remove <server> [flags]
 ```
 
 Runs: against the server; effect: plan; action: `registry.server.retire.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+Aliases: `server retire`.
 
 | Argument or flag | Meaning |
 |---|---|
@@ -1274,15 +1278,17 @@ Runs: against the server; effect: plan; action: `registry.database.retire.plan`;
 | `--no-wait` | With --apply: return once the server accepted the operation. |
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
 
-### cluster retire
+### cluster remove
 
-Plan retiring a cluster record with its endpoint and credential records (registry.md §4.4): only when no database is registered on it; nothing changes on the PostgreSQL cluster.
+Plan removing a cluster from ExponetDB with its endpoint and credential records (registry.md §4.4): only when no database is registered on it; nothing changes on the PostgreSQL cluster.
 
 ```text
-exponetdb cluster retire <cluster> [flags]
+exponetdb cluster remove <cluster> [flags]
 ```
 
 Runs: against the server; effect: plan; action: `registry.cluster.retire.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+Aliases: `cluster retire`.
 
 | Argument or flag | Meaning |
 |---|---|
@@ -2361,17 +2367,19 @@ Runs: against the server; effect: mutation; action: `operation.cancel`; output: 
 |---|---|
 | `operation` (required) | The operation id (op_…). |
 
-### operation retry-verification
+### operation verify-again
 
 Verify again an operation that needs attention after an applied change.
 
 For an operation in needs_attention whose change was applied but whose verification errored or never finished (a timeout, the target unreachable). The change is never run again: the worker re-runs the read-only verification. Waits by default; exit 0 only when the verification passed.
 
 ```text
-exponetdb operation retry-verification <operation> [flags]
+exponetdb operation verify-again <operation> [flags]
 ```
 
 Runs: against the server; effect: mutation; action: `operation.retry_verification`; output: `Operation`.
+
+Aliases: `operation retry-verification`.
 
 | Argument or flag | Meaning |
 |---|---|
@@ -2381,7 +2389,7 @@ Runs: against the server; effect: mutation; action: `operation.retry_verificatio
 | `--timeout-wait <duration>` | How long to wait for the outcome (default 15m). (default 900000) |
 
 ```sh
-exponetdb operation retry-verification op_01… --wait
+exponetdb operation verify-again op_01… --wait
 ```
 
 ### operation force-release
@@ -2741,15 +2749,17 @@ Runs: against the server; effect: read; action: `schema.fingerprint.get`; scopes
 |---|---|
 | `target` (required) | A target id or path. |
 
-### schema diff
+### schema compare
 
 Compare two targets (or a target and a fingerprint) object by object.
 
 ```text
-exponetdb schema diff <left> <right>
+exponetdb schema compare <left> <right>
 ```
 
 Runs: against the server; effect: read; action: `schema.diff`; scopes: `schema.read`; output: `SchemaDiff`.
+
+Aliases: `schema diff`.
 
 | Argument or flag | Meaning |
 |---|---|
@@ -3421,15 +3431,17 @@ Runs: against the server; effect: read; action: `role_binding.list`; scopes: `ac
 | `--all` | Every page (at most 10000 items). |
 | `--cursor <cursor>` | Continue after a previous page. |
 
-### access clients
+### access oauth-clients
 
 Registered OAuth clients (names are untrusted text).
 
 ```text
-exponetdb access clients [flags]
+exponetdb access oauth-clients [flags]
 ```
 
 Runs: against the server; effect: read; action: `oauth.client.list`; scopes: `access.read`; output: `OAuthClientList`.
+
+Aliases: `access clients`.
 
 | Argument or flag | Meaning |
 |---|---|
