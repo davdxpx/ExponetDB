@@ -176,19 +176,41 @@ describe('round 2: the rejection reason, who decided, who canceled (UXT-5 N2, N6
 
 describe('nextActionOf for canceled operations', () => {
   it('is replan after a rejected or expired approval, none after the requester canceled', () => {
-    expect(nextActionOf('canceled', 'not_started', 'not_applicable', null, 'rejected')).toBe(
-      'replan',
-    )
-    expect(nextActionOf('canceled', 'not_started', 'not_applicable', null, 'expired')).toBe(
-      'replan',
-    )
-    expect(nextActionOf('canceled', 'not_started', 'not_applicable', 'APPROVAL_EXPIRED')).toBe(
-      'replan',
-    )
     expect(
-      nextActionOf('canceled', 'not_started', 'not_applicable', 'OPERATION_CANCELLED', 'withdrawn'),
+      nextActionOf(
+        'canceled',
+        'not_started',
+        'not_applicable',
+        null,
+        'migration.apply',
+        'rejected',
+      ),
+    ).toBe('replan')
+    expect(
+      nextActionOf('canceled', 'not_started', 'not_applicable', null, 'migration.apply', 'expired'),
+    ).toBe('replan')
+    expect(
+      nextActionOf(
+        'canceled',
+        'not_started',
+        'not_applicable',
+        'APPROVAL_EXPIRED',
+        'migration.apply',
+      ),
+    ).toBe('replan')
+    expect(
+      nextActionOf(
+        'canceled',
+        'not_started',
+        'not_applicable',
+        'OPERATION_CANCELLED',
+        'migration.apply',
+        'withdrawn',
+      ),
     ).toBe('none')
-    expect(nextActionOf('canceled', 'not_started', 'not_applicable', null)).toBe('none')
+    expect(nextActionOf('canceled', 'not_started', 'not_applicable', null, 'migration.apply')).toBe(
+      'none',
+    )
   })
 })
 
@@ -497,5 +519,88 @@ describe('explainPlan', () => {
     )
     expect(windowed.requirements[0]?.satisfiedBy).toBe('agent')
     expect(windowed.resolution.kind).toBe('none')
+  })
+})
+
+describe('advice after an operation that is no migration', () => {
+  const KINDS = [
+    'restore.drill',
+    'restore.execute',
+    'restore.discard',
+    'backup.run',
+    'backup.verify',
+    'backup.catalog.refresh',
+    'node.config.update',
+    'credential.rotate',
+    'postgres.roles.apply',
+  ]
+  const MIGRATION_WORDS = /migration|verify\.sql|forward fix|fix forward|resume/i
+
+  it('never speaks of migrations, whatever state it ended in', () => {
+    for (const kind of KINDS) {
+      for (const [state, applyOutcome, verificationOutcome, errorCode] of [
+        ['verification_failed', 'applied', 'failed', 'VERIFICATION_FAILED'],
+        ['verification_failed', 'partially_applied', 'failed', 'VERIFICATION_FAILED'],
+        ['needs_attention', 'applied', 'error', 'VERIFICATION_ERROR'],
+        ['needs_attention', 'applied', 'pending', 'OPERATION_CANCELLED'],
+        ['needs_attention', 'partially_applied', 'pending', 'OPERATION_CANCELLED'],
+        ['failed', 'partially_applied', 'pending', 'OPERATION_CANCELLED'],
+        ['failed', 'applied', 'failed', 'VERIFICATION_FAILED'],
+      ] as const) {
+        const next = nextActionOf(state, applyOutcome, verificationOutcome, errorCode, kind)
+        const resolution = resolutionOfOperation({
+          state,
+          applyOutcome,
+          verificationOutcome,
+          errorCode,
+          kind,
+          approval: undefined,
+          blockedBy: undefined,
+          waitingFor: null,
+        })
+        const failure = failureOf(state, errorCode, null, null, { kind, applyOutcome }).failure
+        expect([kind, state, next]).toEqual([kind, state, 'inspect'])
+        expect(resolution.reason, `${kind} ${state}`).not.toMatch(MIGRATION_WORDS)
+        expect(failure?.remediation, `${kind} ${state} ${errorCode}`).toBeDefined()
+        expect(failure?.remediation, `${kind} ${state}`).not.toMatch(MIGRATION_WORDS)
+      }
+    }
+  })
+
+  it('says what a failed drill means and what comes next', () => {
+    const { failure } = failureOf('verification_failed', 'VERIFICATION_FAILED', null, null, {
+      kind: 'restore.drill',
+    })
+    expect(failure?.remediation).toMatch(/databases and the backup were not changed/)
+    expect(failure?.remediation).toMatch(/plan a new drill/)
+  })
+
+  it('gives an unfinished check the step its state allows', () => {
+    const text = (kind: string, state: 'needs_attention' | 'verification_failed') =>
+      failureOf(state, 'VERIFICATION_ERROR', null, null, { kind }).failure?.remediation ?? ''
+    // The open operation holds the cluster: it ends first, then the copy can be discarded.
+    expect(text('restore.drill', 'needs_attention')).toMatch(/force-release.*minutes.*discard/)
+    expect(text('restore.drill', 'verification_failed')).toMatch(/discard.*new drill/)
+    expect(text('restore.drill', 'verification_failed')).not.toMatch(/force-release/)
+    expect(text('backup.run', 'needs_attention')).toMatch(/retries the verification/)
+    expect(text('backup.run', 'verification_failed')).not.toMatch(/retries/)
+    const named = (state: 'needs_attention' | 'verification_failed') =>
+      failureOf(state, 'VERIFICATION_ERROR', null, 'backup_list_not_read', { kind: 'backup.run' })
+        .failure?.remediation ?? ''
+    expect(named('needs_attention')).toMatch(/retries the verification/)
+    expect(named('verification_failed')).not.toMatch(/retries|force-release/)
+  })
+
+  it('keeps the fix of a named reason, and the migration text for migrations', () => {
+    const remediation = (kind: string, reason: string | null) =>
+      failureOf('verification_failed', 'VERIFICATION_FAILED', null, reason, { kind }).failure
+        ?.remediation
+    expect(remediation('backup.verify', 'backup_damaged')).not.toBe(
+      remediation('backup.verify', null),
+    )
+    expect(remediation('migration.apply', null)).toMatch(/verify\.sql/)
+    expect(nextActionOf('verification_failed', 'applied', 'failed', null, 'migration.apply')).toBe(
+      'forward_fix',
+    )
   })
 })
