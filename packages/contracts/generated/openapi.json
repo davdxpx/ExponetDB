@@ -2053,12 +2053,81 @@
               },
               "resultPersisted": {
                 "const": false,
-                "description": "A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below.",
+                "description": "A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below and the breaks that stand.",
                 "type": "boolean"
               },
               "runsIn": {
                 "const": "worker",
                 "type": "string"
+              },
+              "standingBreaks": {
+                "description": "Breaks a worker check found, oldest first, kept until a full check has looked at the place and found it whole. A later run that fails for another reason, or passes without covering the place, does not remove it.",
+                "items": {
+                  "properties": {
+                    "confirmedAt": {
+                      "description": "The last check that found it again.",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    "foundAt": {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    "foundBy": {
+                      "description": "The worker check that found it.",
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "pattern": "^[a-z][a-z0-9_.:-]*$",
+                      "type": "string",
+                      "x-extensible-enum": [
+                        "incremental",
+                        "full"
+                      ]
+                    },
+                    "reason": {
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                      "type": "string"
+                    },
+                    "scope": {
+                      "description": "The stored chain, or its exported copies.",
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "pattern": "^[a-z][a-z0-9_.:-]*$",
+                      "type": "string",
+                      "x-extensible-enum": [
+                        "chain",
+                        "copies"
+                      ]
+                    },
+                    "seq": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The sequence of the event or the exported copy; null when it is not known."
+                    }
+                  },
+                  "required": [
+                    "scope",
+                    "foundBy",
+                    "reason",
+                    "seq",
+                    "foundAt",
+                    "confirmedAt"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 16,
+                "type": "array"
               }
             },
             "required": [

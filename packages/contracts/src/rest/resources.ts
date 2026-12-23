@@ -2820,10 +2820,32 @@ export const AuditChainSchema = z
       runsIn: z.literal('worker'),
       resultPersisted: z.literal(false).meta({
         description:
-          'A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below.',
+          'A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below and the breaks that stand.',
       }),
       incremental: AuditChainRunSchema.nullable(),
       full: AuditChainRunSchema.nullable(),
+      standingBreaks: z
+        .array(
+          z.object({
+            scope: openEnum(['chain', 'copies'], 'The stored chain, or its exported copies.'),
+            foundBy: openEnum(['incremental', 'full'], 'The worker check that found it.'),
+            reason: ReasonCodeSchema,
+            seq: z.int().nonnegative().nullable().meta({
+              description:
+                'The sequence of the event or the exported copy; null when it is not known.',
+            }),
+            foundAt: TimestampSchema,
+            confirmedAt: TimestampSchema.meta({
+              description: 'The last check that found it again.',
+            }),
+          }),
+        )
+        .max(16)
+        .optional()
+        .meta({
+          description:
+            'Breaks a worker check found, oldest first, kept until a full check has looked at the place and found it whole. A later run that fails for another reason, or passes without covering the place, does not remove it.',
+        }),
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,

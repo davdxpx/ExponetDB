@@ -72,8 +72,8 @@ times themselves.
   self-service actions; every other action still needs its permission at a
   covering scope, so "session has `api`" never allows anything by itself.
 - **Subject resolution** is a port (`AuthorizationSubjectResolver`): Wave 3A
-  resolves installation-wide subjects (identities, roles, policy settings,
-  the approval queue) and plans with the tier recorded at planning; targets
+  resolves installation-wide subjects (identities, roles, policy settings)
+  and plans with the tier recorded at planning; targets
   need the registry and were refused until Wave 4 supplied it (below). Coverage:
   `global` ⊇ everything; `product:P`, `project:J`, `environment:E` and
   `target:T` cover subjects whose chain contains that id; installation-wide
@@ -103,7 +103,12 @@ times themselves.
   scopes lie in; clusters and servers need a `global` binding. An approval
   counts only when its approver holds `plans.approve` at a scope covering
   the plan's **recorded** subject chain; the approval queue lists only the
-  plans the caller may decide on.
+  plans the caller may decide on. A binding at any scope opens the queue: who
+  approves for one project sees what waits there and nothing of another. A plan
+  for an execution role names an environment and no project of its own, so a
+  binding on one project does not cover it: it is neither listed there nor
+  decided from there, and needs a binding on the environment, the product or
+  the installation.
 
 ### 1.2 Delegated principals (Wave 3B)
 
