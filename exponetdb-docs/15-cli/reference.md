@@ -2942,7 +2942,7 @@ Runs: against the server; effect: read; action: `lock.list`; scopes: `diagnostic
 
 The PostgreSQL settings of a target’s cluster, read live.
 
-A setting that can carry a secret is listed without its values. --search and --changed narrow the answer after it was read; the JSON output then holds only those settings.
+A setting that can carry a secret is listed without its values. "Not visible": ExponetDB’s own read session sets it, so the value of the cluster cannot be seen. --search and --changed narrow the answer after it was read; `filtered` in the JSON output then says how many settings there are.
 
 ```text
 exponetdb target settings <target> [flags]
@@ -2954,7 +2954,7 @@ Runs: against the server; effect: read; action: `pg_setting.list`; scopes: `diag
 |---|---|
 | `target` (required) | A target id or path. |
 | `--search <text>` | Only settings whose name or category contains this text. |
-| `--changed` | Only settings whose value does not come from PostgreSQL’s defaults. |
+| `--changed` | Only settings somebody set: neither a default nor a value PostgreSQL computes itself. |
 
 ### target roles
 
@@ -2994,6 +2994,8 @@ Runs: against the server; effect: read; action: `schema.search`; scopes: `schema
 ### drift list
 
 Past drift checks of a target, newest first.
+
+Only "clean" and "drifted" compared the schema. "incomplete": a part could not be read. "no baseline": there was nothing to compare with. "not comparable": another PostgreSQL major version or canonical form. GENERATION tells the copies of a database apart: a check of an earlier one says nothing about the present one.
 
 ```text
 exponetdb drift list <target> [flags]

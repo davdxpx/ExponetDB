@@ -110,6 +110,14 @@ function migrationFacts(p: PlanView): [string, string][] {
   ]
 }
 
+/** How many findings an accepted drift settles: all open ones of the target, not only the named one. */
+function driftFacts(p: PlanView): [string, string][] {
+  const covered = obj(p.change?.content)?.['covered']
+  return p.kind === 'drift.accept' && Array.isArray(covered)
+    ? [['Accepts', `${covered.length} open drift finding${covered.length === 1 ? '' : 's'}`]]
+    : []
+}
+
 export function planBlocks(p: PlanView): Block[] {
   const blocks: Block[] = []
   blocks.push({
@@ -130,6 +138,7 @@ export function planBlocks(p: PlanView): Block[] {
       ['Expires', p.expiresAt],
       ['Plan hash', p.planHash],
       ...migrationFacts(p),
+      ...driftFacts(p),
       ...(p.approvals.required > 0
         ? [['Approvals', `${p.approvals.given} of ${p.approvals.required}`] as [string, string]]
         : []),

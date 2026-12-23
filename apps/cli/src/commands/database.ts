@@ -1,8 +1,10 @@
+import { SchemaObjectKindSchema } from '@exponetdb/contracts'
 import type { Operations } from '@exponetdb/sdk'
 import { planCommand } from '../cli/planning.ts'
 import { arg, fieldListCommand, flag, listCommand, showCommand } from '../cli/reads.ts'
 import { must } from '../cli/remote.ts'
 import type { CommandSpec, FlagSpec } from '../cli/types.ts'
+import { UsageError } from '../cli/usage.ts'
 import { ago, dash, header, seconds } from '../output/format.ts'
 import { type Block, result } from '../output/model.ts'
 
@@ -10,7 +12,7 @@ import { type Block, result } from '../output/model.ts'
  * What the pages of one database in the Web App show: locks, health over time, past drift
  * checks and their acceptance, schema objects, and the settings and roles of its cluster
  * ([`15-cli/README.md` §11](../../../../exponetdb-docs/15-cli/README.md#11-the-cli-and-the-web-app)).
- * Every read carries its source and time and says when the server cut it.
+ * What the server reads carries its source and time; an answer it cut says so.
  */
 const DIAG = ['diagnostics.read']
 const TARGET_ARG = { name: 'target', description: 'A target id or path.', required: true }
@@ -24,12 +26,32 @@ const read = (r: Read, now: number): readonly [string, string] => [
   `${r.source}, ${ago(r.observedAt, now)}`,
 ]
 /** The row that says a list is not whole; nothing when it is. */
-const cut = (truncated: boolean, what: string): readonly (readonly [string, string])[] =>
-  truncated ? [['Note', `not complete: the server listed only the first ${what}`]] : []
+const cut = (truncated: boolean): readonly (readonly [string, string])[] =>
+  truncated ? [['Note', 'not complete: there are more than the server lists']] : []
 
 type Setting = Operations['listTargetSettings']['response']['settings'][number]
-const settingValue = (s: Setting): string =>
-  s.withheld ? '(withheld)' : `${dash(s.value)}${s.unit === null ? '' : ` ${s.unit}`}`
+/** ExponetDB's read session sets some settings itself; the cluster's value is then not visible. */
+const settingValue = (s: Setting): string => {
+  if (s.source === 'read_session') return '(not visible)'
+  if (s.withheld) return '(withheld)'
+  // A negative value is a switch ("off", "as another setting"), not an amount.
+  if (s.value === null || s.unit === null || s.value.startsWith('-')) return dash(s.value)
+  const memory = /^(\d*)(kB|MB)$/.exec(s.unit)
+  if (memory === null || !/^\d+$/.test(s.value)) return `${s.value} ${s.unit}`
+  const raw = memory[1] === '' ? `${s.value} ${s.unit}` : `${s.value} x ${s.unit}`
+  let amount = Number(s.value) * Number(memory[1] || 1)
+  let unit = MEMORY.indexOf(memory[2] ?? '')
+  // Only a larger unit that says exactly the same.
+  while (amount > 0 && amount % 1024 === 0 && unit < MEMORY.length - 1) {
+    amount /= 1024
+    unit++
+  }
+  const readable = `${amount} ${MEMORY[unit]}`
+  return readable === raw ? raw : `${readable} (${raw})`
+}
+const MEMORY = ['kB', 'MB', 'GB', 'TB']
+/** PostgreSQL computes a value of source `override` itself: nobody changed it. */
+const UNCHANGED = new Set(['default', 'override'])
 
 const role = (r: Operations['listTargetRoles']['response']['roles'][number]): readonly string[] => [
   r.name,
@@ -52,27 +74,52 @@ const role = (r: Operations['listTargetRoles']['response']['roles'][number]): re
 
 type History = Operations['getTargetHealthHistory']['response']
 
+/** Until when the gaps of the range are known: the server lists the oldest ones when it cuts them. */
+const gapsKnownUntil = (h: Pick<History, 'from' | 'to' | 'gaps' | 'gapsTruncated'>): string =>
+  h.gapsTruncated ? (h.gaps.at(-1)?.to ?? h.from) : h.to
+
 /**
- * The buckets as stretches of one worst state. A missing bucket ends a stretch: nobody looked
- * then, so the state before it is not carried over.
+ * The buckets as stretches of one worst state, inside the range the server served. A missing
+ * bucket and a gap end a stretch, also a gap inside a bucket: nobody looked then, so the state
+ * before it is not carried over. The stretches end where the gaps are no longer known.
  */
-export function healthStretches(h: Pick<History, 'buckets' | 'bucketSeconds'>) {
-  const out: { from: string; to: string; worst: string; samples: number }[] = []
-  for (const b of h.buckets) {
-    const end = new Date(Date.parse(b.start) + h.bucketSeconds * 1000).toISOString()
+export function healthStretches(
+  h: Pick<History, 'from' | 'to' | 'buckets' | 'bucketSeconds' | 'gaps' | 'gapsTruncated'>,
+): { from: string; to: string; worst: string }[] {
+  const first = Date.parse(h.from)
+  const end = Math.min(Date.parse(h.to), Date.parse(gapsKnownUntil(h)))
+  const out: { from: number; to: number; worst: string }[] = []
+  const add = (from: number, to: number, worst: string) => {
+    if (from >= to) return
     const last = out.at(-1)
-    if (
-      last !== undefined &&
-      last.worst === b.worst &&
-      Date.parse(last.to) === Date.parse(b.start)
-    ) {
-      last.to = end
-      last.samples += b.samples
-    } else {
-      out.push({ from: b.start, to: end, worst: b.worst, samples: b.samples })
-    }
+    if (last !== undefined && last.worst === worst && last.to === from) last.to = to
+    else out.push({ from, to, worst })
   }
-  return out
+  for (const b of h.buckets) {
+    let at = Math.max(Date.parse(b.start), first)
+    const stop = Math.min(Date.parse(b.start) + h.bucketSeconds * 1000, end)
+    for (const g of h.gaps) {
+      const [from, to] = [Date.parse(g.from), Date.parse(g.to)]
+      if (to <= at || from >= stop) continue
+      add(at, from, b.worst)
+      at = to
+    }
+    add(at, stop, b.worst)
+  }
+  const iso = (t: number) => new Date(t).toISOString()
+  return out.map((x) => ({ from: iso(x.from), to: iso(x.to), worst: x.worst }))
+}
+
+const KINDS = (SchemaObjectKindSchema.meta()?.['x-extensible-enum'] ?? []) as readonly string[]
+
+/** The kinds as given; a word that is no kind is an error, because the server would find nothing. */
+function objectKinds(value: unknown): readonly string[] {
+  const given = Array.isArray(value) ? value.map(String) : [String(value)]
+  const unknown = given.filter((k) => !KINDS.includes(k))
+  if (unknown.length > 0) {
+    throw new UsageError(`No object kind ${unknown.join(', ')}. Kinds: ${KINDS.join(', ')}.`)
+  }
+  return given
 }
 
 const time = (name: string, description: string): FlagSpec => ({
@@ -107,19 +154,25 @@ export const databaseCommands: readonly CommandSpec[] = [
         rows: [
           ['Range', `${h.from} to ${h.to}`],
           ['First sample', dash(h.firstSampleAt)],
-          ['Sampled', `every ${seconds(h.samplePeriodSeconds)}`],
+          [
+            'Sampled',
+            `every ${seconds(h.samplePeriodSeconds)}, in steps of ${seconds(h.bucketSeconds)}`,
+          ],
+          ...(h.gapsTruncated
+            ? [
+                [
+                  'Note',
+                  `not complete: too many gaps, so nothing is shown after ${gapsKnownUntil(h)}; choose a shorter range`,
+                ] as [string, string],
+              ]
+            : []),
           read(h, now),
         ],
       },
       {
         kind: 'table',
-        columns: [
-          { title: 'FROM' },
-          { title: 'TO' },
-          { title: 'WORST STATE' },
-          { title: 'SAMPLES', align: 'right' },
-        ],
-        rows: healthStretches(h).map((s) => [s.from, s.to, s.worst, String(s.samples)]),
+        columns: [{ title: 'FROM' }, { title: 'TO' }, { title: 'WORST STATE' }],
+        rows: healthStretches(h).map((s) => [s.from, s.to, s.worst]),
         empty: 'No samples in this range.',
       },
       ...(h.gaps.length === 0
@@ -141,9 +194,6 @@ export const databaseCommands: readonly CommandSpec[] = [
               ]),
             },
           ]),
-      ...(h.gapsTruncated
-        ? [{ kind: 'fields' as const, rows: cut(true, `${h.gaps.length} gaps`) }]
-        : []),
     ],
   }),
   showCommand({
@@ -158,7 +208,7 @@ export const databaseCommands: readonly CommandSpec[] = [
     operation: 'getLockGraph',
     params: (i) => ({ target: arg(i, 'target') }),
     view: (l, now) => [
-      { kind: 'fields', rows: [read(l, now), ...cut(l.truncated, `${l.waits.length} waits`)] },
+      { kind: 'fields', rows: [read(l, now), ...cut(l.truncated)] },
       {
         kind: 'table',
         columns: [
@@ -193,7 +243,7 @@ export const databaseCommands: readonly CommandSpec[] = [
     path: ['target', 'settings'],
     summary: 'The PostgreSQL settings of a target’s cluster, read live.',
     description:
-      'A setting that can carry a secret is listed without its values. --search and --changed narrow the answer after it was read; the JSON output then holds only those settings.',
+      'A setting that can carry a secret is listed without its values. "Not visible": ExponetDB’s own read session sets it, so the value of the cluster cannot be seen. --search and --changed narrow the answer after it was read; `filtered` in the JSON output then says how many settings there are.',
     group: 'diagnose',
     args: [TARGET_ARG],
     flags: [
@@ -206,7 +256,8 @@ export const databaseCommands: readonly CommandSpec[] = [
       {
         name: 'changed',
         type: 'boolean',
-        description: 'Only settings whose value does not come from PostgreSQL’s defaults.',
+        description:
+          'Only settings somebody set: neither a default nor a value PostgreSQL computes itself.',
       },
     ],
     locality: 'remote',
@@ -220,11 +271,14 @@ export const databaseCommands: readonly CommandSpec[] = [
         await remote.sdk.call('listTargetSettings', { params: { target: arg(input, 'target') } }),
       )
       const text = flag(input, 'search')?.toLowerCase()
-      const settings = all.settings.filter(
-        (s) =>
-          (text === undefined || `${s.name}\n${s.category}`.toLowerCase().includes(text)) &&
-          (input.flags['changed'] !== true || s.source !== 'default'),
-      )
+      const hidden = (s: Setting) => Number(s.source === 'read_session')
+      const settings = all.settings
+        .filter(
+          (s) =>
+            (text === undefined || `${s.name}\n${s.category}`.toLowerCase().includes(text)) &&
+            (input.flags['changed'] !== true || !UNCHANGED.has(s.source)),
+        )
+        .toSorted((a, b) => hidden(a) - hidden(b))
       const pending = settings.filter((s) => s.pendingRestart).length
       const blocks: Block[] = [
         header('settings', remote.context),
@@ -236,7 +290,7 @@ export const databaseCommands: readonly CommandSpec[] = [
               ? []
               : [['Waiting for a restart', String(pending)] as [string, string]]),
             read(all, ctx.io.now()),
-            ...cut(all.truncated, `${all.cap} settings`),
+            ...cut(all.truncated),
           ],
         },
         {
@@ -251,14 +305,23 @@ export const databaseCommands: readonly CommandSpec[] = [
           rows: settings.map((s) => [
             s.name,
             settingValue(s),
-            s.source,
+            s.source === 'read_session' ? 'read session' : s.source,
             s.context,
             s.pendingRestart ? 'pending' : '-',
           ]),
           empty: 'No setting matches.',
         },
       ]
-      return result({ command: 'target settings', data: { ...all, settings }, blocks })
+      const narrowed = text !== undefined || input.flags['changed'] === true
+      return result({
+        command: 'target settings',
+        data: {
+          ...all,
+          settings,
+          ...(narrowed ? { filtered: { shown: settings.length, of: all.settings.length } } : {}),
+        },
+        blocks,
+      })
     },
   },
   showCommand({
@@ -273,7 +336,7 @@ export const databaseCommands: readonly CommandSpec[] = [
     operation: 'listTargetRoles',
     params: (i) => ({ target: arg(i, 'target') }),
     view: (r, now) => [
-      { kind: 'fields', rows: [read(r, now), ...cut(r.truncated, `${r.cap} roles`)] },
+      { kind: 'fields', rows: [read(r, now), ...cut(r.truncated)] },
       {
         kind: 'table',
         columns: [
@@ -324,7 +387,7 @@ export const databaseCommands: readonly CommandSpec[] = [
     noun: 'object',
     params: (i) => ({ target: arg(i, 'target') }),
     query: (i) => ({
-      ...(i.flags['kinds'] === undefined ? {} : { kinds: i.flags['kinds'] }),
+      ...(i.flags['kinds'] === undefined ? {} : { kinds: objectKinds(i.flags['kinds']) }),
       ...(flag(i, 'schema') === undefined ? {} : { schema: flag(i, 'schema') }),
       ...(flag(i, 'parent') === undefined ? {} : { parent: flag(i, 'parent') }),
       ...(flag(i, 'name') === undefined ? {} : { q: flag(i, 'name') }),
@@ -356,6 +419,8 @@ export const databaseCommands: readonly CommandSpec[] = [
   listCommand({
     path: ['drift', 'list'],
     summary: 'Past drift checks of a target, newest first.',
+    description:
+      'Only "clean" and "drifted" compared the schema. "incomplete": a part could not be read. "no baseline": there was nothing to compare with. "not comparable": another PostgreSQL major version or canonical form. GENERATION tells the copies of a database apart: a check of an earlier one says nothing about the present one.',
     group: 'diagnose',
     args: [TARGET_ARG],
     action: 'target.finding.list',
@@ -368,8 +433,10 @@ export const databaseCommands: readonly CommandSpec[] = [
     columns: [
       { title: 'CHECKED' },
       { title: 'RUN BY' },
+      { title: 'GENERATION', align: 'right' },
       { title: 'STATUS' },
       { title: 'DRIFTED', align: 'right' },
+      { title: 'UNMANAGED', align: 'right' },
       { title: 'OPENED', align: 'right' },
       { title: 'RESOLVED', align: 'right' },
       { title: 'ERROR', flexible: true },
@@ -377,11 +444,12 @@ export const databaseCommands: readonly CommandSpec[] = [
     row: (c, now) => [
       ago(c.finishedAt, now),
       c.requestedBy.kind === 'schedule' ? 'schedule' : c.requestedBy.identityId,
+      String(c.generation),
       c.status.replaceAll('_', ' '),
       // Only a check that compared something counted anything.
       ...(c.status === 'clean' || c.status === 'drifted'
-        ? [String(c.counts.drifted), String(c.counts.opened), String(c.counts.resolved)]
-        : ['-', '-', '-']),
+        ? [c.counts.drifted, c.counts.unmanaged, c.counts.opened, c.counts.resolved].map(String)
+        : ['-', '-', '-', '-']),
       dash(c.errorCode),
     ],
     empty: 'No drift check ran on this target yet.',
@@ -412,7 +480,8 @@ export const databaseCommands: readonly CommandSpec[] = [
     scopes: ['schema.manage'],
     operation: 'planDriftAcceptance',
     params: (i) => ({ finding: arg(i, 'finding') }),
-    body: (i) => (flag(i, 'reason') === undefined ? {} : { reason: flag(i, 'reason') }),
+    // Blanks are no reason.
+    body: (i) => (flag(i, 'reason') === undefined ? {} : { reason: flag(i, 'reason')?.trim() }),
     file: false,
     examples: ['exponetdb drift accept fnd_01… --reason "Index added by hand during the incident"'],
   }),

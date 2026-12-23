@@ -43,7 +43,7 @@ describe('lock list', () => {
     )
     const text = await show('lock', 'list', TGT)
     expect(text).toMatch(/101\s+77, 78\s+AccessExclusiveLock\s+public\.leads\s+1m 30s/)
-    expect(text).toContain('not complete: the server listed only the first 1 waits')
+    expect(text).toContain('not complete: there are more than the server lists')
     expect(text).toContain(`exponetdb session list ${TGT}`)
   })
 
@@ -99,17 +99,66 @@ describe('target settings', () => {
       withheld: true,
     }),
   ]
-  beforeEach(() =>
+  const serve = (list: unknown[], truncated = false) =>
     api.on('GET', `/targets/${TGT}/settings`, () =>
-      ok('listTargetSettings', { ...live, settings, truncated: false, cap: 1000 }),
-    ),
-  )
+      ok('listTargetSettings', { ...live, settings: list, truncated, cap: 1000 }),
+    )
+  beforeEach(() => serve(settings))
 
   it('shows value, unit, source and a pending restart; a withheld value stays withheld', async () => {
     const text = await show('target', 'settings', TGT)
-    expect(text).toMatch(/shared_buffers\s+16384 8kB\s+configuration file\s+postmaster\s+pending/)
+    expect(text).toMatch(
+      /shared_buffers\s+128 MB \(16384 x 8kB\)\s+configuration file\s+postmaster\s+pending/,
+    )
     expect(text).toMatch(/archive_command\s+\(withheld\)/)
     expect(text).toContain('3 of 3')
+    expect(text).toMatch(/work_mem\s+4 MB \(4096 kB\)/)
+    expect(text).not.toContain('not complete')
+  })
+
+  it.each([
+    ['0', 'kB', '0 kB'],
+    ['1000', 'kB', '1000 kB'],
+    ['-1', 'kB', '-1'],
+    ['60', 's', '60 s'],
+    [null, 'kB', '-'],
+  ])('shows %s with the unit %s as %s', async (value, unit, shown) => {
+    serve([setting({ name: 'one', value, unit })])
+    expect(await show('target', 'settings', TGT)).toMatch(new RegExp(`one +${shown} +default`))
+  })
+
+  it('does not pass off a value of ExponetDB’s own session as the cluster’s, and shows it last', async () => {
+    serve([
+      setting({ name: 'statement_timeout', value: '5000', unit: 'ms', source: 'read_session' }),
+      setting({ name: 'work_mem' }),
+    ])
+    const text = await show('target', 'settings', TGT)
+    expect(text).toMatch(/work_mem[\s\S]*statement_timeout\s+\(not visible\)\s+read session/)
+    expect(text).not.toContain('5000')
+  })
+
+  it('counts neither a default nor a computed value as changed, but keeps what it cannot see', async () => {
+    serve(
+      ['default', 'override', 'read_session', 'database'].map((source) =>
+        setting({ name: `from_${source}`, source }),
+      ),
+    )
+    const all = await data('target', 'settings', TGT, '--changed')
+    expect(all.settings.map((x: { name: string }) => x.name)).toEqual([
+      'from_database',
+      'from_read_session',
+    ])
+    expect(all.filtered).toEqual({ shown: 2, of: 4 })
+    expect(await data('target', 'settings', TGT)).not.toHaveProperty('filtered')
+  })
+
+  it('says when the server cut the list, and reports a failed read as an error', async () => {
+    serve(settings, true)
+    expect(await show('target', 'settings', TGT)).toContain('not complete')
+    api.on('GET', `/targets/${TGT}/settings`, refusal(503, 'TARGET_UNREACHABLE'))
+    const out = await api.cli(['target', 'settings', TGT])
+    expect(out.code).not.toBe(0)
+    expect(out.stdout).not.toContain('No setting matches')
   })
 
   it('narrows by text and to what was changed, and says of how many', async () => {
@@ -149,7 +198,7 @@ describe('target roles', () => {
     expect(text).toMatch(
       /app_owner\s+yes\s+create database, bypass row security, no inherit\s+none\s+no expiry\s+app_read, app_write \(admin\)/,
     )
-    expect(text).toContain('not complete: the server listed only the first 1 roles')
+    expect(text).toContain('not complete: there are more than the server lists')
   })
 })
 
@@ -189,6 +238,54 @@ describe('schema list', () => {
       'pkey',
     ])
   })
+
+  it('refuses a kind that does not exist before anything is sent', async () => {
+    const out = await api.cli(['schema', 'list', TGT, '--kinds', 'table,tabel'])
+    expect(out.code).toBe(EXIT.usage)
+    expect(out.stderr).toContain('No object kind tabel.')
+    expect(api.requests).toEqual([])
+  })
+
+  it('goes on behind the last object shown, with the same filters', async () => {
+    const all = Array.from({ length: 450 }, (_, n) => ({
+      kind: 'table',
+      schema: 'public',
+      name: `t${n}`,
+      signature: null,
+      parent: null,
+      key: ['public', `t${n}`],
+    }))
+    api.on('GET', `/targets/${TGT}/schema/objects`, (req) => {
+      const from = Number(req.query.get('cursor') ?? 0)
+      const to = from + Number(req.query.get('limit'))
+      return ok('listSchemaObjects', {
+        items: all.slice(from, to),
+        nextCursor: to < all.length ? String(to) : null,
+        total: all.length,
+        fingerprint: FP,
+        complete: true,
+        source: 'cached',
+        observedAt: T,
+      })
+    })
+    const page = async (...flags: string[]) =>
+      JSON.parse(
+        await show(
+          ...['schema', 'list', TGT, '--kinds', 'table,view', '--name', "it's $x"],
+          ...['--limit', '250', ...flags, '--output', 'json'],
+        ),
+      )
+    const first = await page()
+    expect(first.data.items).toHaveLength(250)
+    expect(first.next).toEqual([
+      `exponetdb schema list ${TGT} --kinds table,view --name 'it'\\''s $x' --limit 250 --cursor 250`,
+    ])
+    const second = await page('--cursor', '250')
+    expect(second.data.items.map((o: { name: string }) => o.name)).toEqual(
+      all.slice(250).map((o) => o.name),
+    )
+    expect(second.next).toBeUndefined()
+  })
 })
 
 describe('health history', () => {
@@ -207,33 +304,67 @@ describe('health history', () => {
     counts,
   })
 
-  it('joins neighbors of one state, and never across a time nobody looked', () => {
+  const at = (time: string) => `2026-10-26T10:${time}.000Z`
+  const history = (over: Record<string, unknown>) =>
+    healthStretches({
+      from: at('00:00'),
+      to: at('30:00'),
+      bucketSeconds: 300,
+      buckets: [bucket('00', 'healthy'), bucket('05', 'healthy'), bucket('10', 'healthy')],
+      gaps: [],
+      gapsTruncated: false,
+      ...over,
+    } as never).map((x) => [x.from.slice(14, 19), x.to.slice(14, 19), x.worst])
+  const gap = (from: string, to: string) => ({ from: at(from), to: at(to) })
+
+  it('joins neighbors of one state, and never across a bucket without samples', () => {
     const buckets = [
       bucket('00', 'healthy'),
       bucket('05', 'healthy'),
       bucket('20', 'healthy'),
       bucket('25', 'degraded'),
-    ] as never
-    expect(healthStretches({ bucketSeconds: 300, buckets })).toEqual([
-      {
-        from: '2026-10-26T10:00:00.000Z',
-        to: '2026-10-26T10:10:00.000Z',
-        worst: 'healthy',
-        samples: 4,
-      },
-      {
-        from: '2026-10-26T10:20:00.000Z',
-        to: '2026-10-26T10:25:00.000Z',
-        worst: 'healthy',
-        samples: 2,
-      },
-      {
-        from: '2026-10-26T10:25:00.000Z',
-        to: '2026-10-26T10:30:00.000Z',
-        worst: 'degraded',
-        samples: 2,
-      },
+    ]
+    expect(history({ buckets })).toEqual([
+      ['00:00', '10:00', 'healthy'],
+      ['20:00', '25:00', 'healthy'],
+      ['25:00', '30:00', 'degraded'],
     ])
+  })
+
+  it('leaves out a gap inside a bucket and across two', () => {
+    expect(history({ gaps: [gap('01:00', '03:00'), gap('09:00', '11:00')] })).toEqual([
+      ['00:00', '01:00', 'healthy'],
+      ['03:00', '09:00', 'healthy'],
+      ['11:00', '15:00', 'healthy'],
+    ])
+  })
+
+  it('stays inside the range the server served', () => {
+    expect(history({ from: at('02:00'), to: at('12:30') })).toEqual([['02:00', '12:30', 'healthy']])
+  })
+
+  it('ends where the server cut the list of gaps', () => {
+    expect(history({ gaps: [gap('03:00', '07:00')], gapsTruncated: true })).toEqual([
+      ['00:00', '03:00', 'healthy'],
+    ])
+  })
+
+  it('says that a range without samples has none', async () => {
+    api.on('GET', `/targets/${TGT}/health/history`, () =>
+      ok('getTargetHealthHistory', {
+        ...live,
+        from: at('00:00'),
+        to: at('30:00'),
+        bucketSeconds: 300,
+        samplePeriodSeconds: 60,
+        gapThresholdSeconds: 120,
+        firstSampleAt: null,
+        buckets: [],
+        gaps: [],
+        gapsTruncated: false,
+      }),
+    )
+    expect(await show('health', 'history', TGT)).toContain('No samples in this range.')
   })
 
   it('shows the stretches and the gaps with their cause, and sends the range', async () => {
@@ -260,9 +391,10 @@ describe('health history', () => {
       }),
     )
     const text = await show('health', 'history', TGT, '--from', '2026-10-26T10:00:00Z')
-    expect(text).toContain('unreachable')
+    expect(text).not.toContain('unreachable')
+    expect(text).toContain('in steps of 5m 0s')
     expect(text).toMatch(/15m 0s\s+control plane down \(no_live_worker\)/)
-    expect(text).toContain('not complete: the server listed only the first 1 gaps')
+    expect(text).toContain('nothing is shown after 2026-10-26T10:20:00.000Z')
     expect(api.requests.at(-1)?.query.get('from')).toBe('2026-10-26T10:00:00Z')
     expect(api.requests.at(-1)?.query.has('to')).toBe(false)
   })
@@ -275,7 +407,7 @@ describe('drift list and drift accept', () => {
     status: 'clean',
     baselineFingerprint: FP,
     currentFingerprint: FP,
-    counts: { drifted: 0, matched: 9, unmanaged: 0, opened: 0, updated: 0, resolved: 2 },
+    counts: { drifted: 0, matched: 9, unmanaged: 3, opened: 0, updated: 0, resolved: 2 },
     errorCode: null,
     generation: 1,
     requestedBy: { kind: 'schedule' },
@@ -295,21 +427,64 @@ describe('drift list and drift accept', () => {
       }),
     )
     const text = await show('drift', 'list', TGT)
-    expect(text).toMatch(/schedule\s+failed\s+-\s+-\s+-\s+TARGET_UNREACHABLE/)
-    expect(text).toMatch(new RegExp(`${ulid('idn', 3)}\\s+clean\\s+0\\s+0\\s+2`))
+    expect(text).toMatch(/schedule\s+1\s+failed\s+-\s+-\s+-\s+-\s+TARGET_UNREACHABLE/)
+    expect(text).toMatch(new RegExp(`${ulid('idn', 3)}\\s+1\\s+clean\\s+0\\s+3\\s+0\\s+2`))
   })
 
-  it('plans the acceptance and applies nothing by itself', async () => {
-    api.on('POST', `/findings/${FND}/accept`, refusal(409, 'PLAN_STALE'))
-    const out = await api.cli(['drift', 'accept', FND, '--reason', 'Index added by hand'])
+  const HASH = `sha256:${'a'.repeat(64)}`
+  const plan = (over: Record<string, unknown> = {}) =>
+    ok('planDriftAcceptance', {
+      id: ulid('pln', 8),
+      kind: 'drift.accept',
+      kindVersion: 1,
+      class: 'high',
+      state: 'active',
+      planHash: HASH,
+      createdAt: T,
+      expiresAt: '2026-10-26T12:15:00.000Z',
+      actor: { identityId: ulid('idn', 7), kind: 'human', via: 'cli' },
+      clientId: null,
+      subject: {
+        targetId: TGT,
+        targetPath: 'acme/shop/staging',
+        clusterId: null,
+        nodeId: null,
+        tier: 'nonprod',
+      },
+      contentChecksum: HASH,
+      decision: 'allow',
+      requirements: [],
+      overriddenRules: [],
+      approvals: { required: 0, given: 0 },
+      change: { content: { covered: [FND, ulid('fnd', 9)] }, analysis: null },
+      ...over,
+    })
+  const sent = () => api.requests.map((q) => [q.method, q.path, q.body])
+
+  it('plans the acceptance, says how many findings it settles, and applies nothing by itself', async () => {
+    api.on('POST', `/findings/${FND}/accept`, plan())
+    const text = await show('drift', 'accept', FND, '--reason', '  Index added by hand ')
+    expect(text).toMatch(/Accepts:?\s+2 open drift findings/)
+    expect(text).toContain(`exponetdb plan apply ${ulid('pln', 8)}`)
+    expect(sent()).toEqual([['POST', `/findings/${FND}/accept`, { reason: 'Index added by hand' }]])
+  })
+
+  it('applies no plan that policy denies, also with --apply', async () => {
+    api.on('POST', `/findings/${FND}/accept`, plan({ decision: 'deny' }))
+    const out = await api.cli(['drift', 'accept', FND, '--apply'])
     expect(out.code).not.toBe(EXIT.ok)
-    expect(api.requests.map((r) => [r.method, r.path, r.body])).toEqual([
-      ['POST', `/findings/${FND}/accept`, { reason: 'Index added by hand' }],
-    ])
+    expect(sent()).toEqual([['POST', `/findings/${FND}/accept`, {}]])
+  })
+
+  it('passes a refusal of the server on', async () => {
+    api.on('POST', `/findings/${FND}/accept`, refusal(422, 'VALIDATION_FAILED'))
+    const out = await api.cli(['drift', 'accept', FND])
+    expect(out.code).not.toBe(EXIT.ok)
+    expect(out.stderr + out.stdout).toContain('VALIDATION_FAILED')
   })
 
   it('refuses a reason that is too short before anything is sent', async () => {
-    const out = await api.cli(['drift', 'accept', FND, '--reason', 'ok'])
+    const out = await api.cli(['drift', 'accept', FND, '--reason', ' ok         '])
     expect(out.code).toBe(EXIT.usage)
     expect(api.requests).toEqual([])
   })

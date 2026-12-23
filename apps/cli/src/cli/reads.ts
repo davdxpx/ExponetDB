@@ -9,6 +9,7 @@ import {
   LIST_FLAGS,
   type ListId,
   listingFailure,
+  nextPage,
 } from './lists.ts'
 import { must } from './remote.ts'
 import type { CommandInput, CommandSpec, FlagSpec, Remote } from './types.ts'
@@ -82,7 +83,9 @@ export function listCommand<Id extends ListId>(spec: ListSpec<Id>): CommandSpec 
           items: listing.items,
           blocks,
           next:
-            listing.nextCursor === null ? [] : [`exponetdb ${name} --cursor ${listing.nextCursor}`],
+            listing.nextCursor === null
+              ? []
+              : [nextPage(rest.path, rest.args ?? [], input, listing.nextCursor)],
         })
       )
     },
@@ -169,10 +172,6 @@ export function fieldListCommand<
               nextCursor: listing.nextCursor,
               ...(listing.partial ? { partial: true } : {}),
             }
-      const words = (rest.args ?? []).flatMap((a) => {
-        const v = input.args[a.name]
-        return typeof v === 'string' ? [v] : []
-      })
       return (
         listingFailure(name, listing, { blocks, ...(data === undefined ? {} : { data }) }) ??
         result({
@@ -183,7 +182,7 @@ export function fieldListCommand<
           next:
             listing.nextCursor === null
               ? []
-              : [`exponetdb ${[name, ...words].join(' ')} --cursor ${listing.nextCursor}`],
+              : [nextPage(rest.path, rest.args ?? [], input, listing.nextCursor)],
         })
       )
     },
