@@ -6,6 +6,7 @@ import {
   reosaShapedRoleStatements,
   reosaShapedStatements,
   runAsSuperuser,
+  withSuperuser,
 } from '@exponetdb/testkit'
 import { describe, expect, it } from 'vitest'
 import {
@@ -253,6 +254,47 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         }
       } finally {
         await dropDatabase(server, db)
+      }
+    })
+
+    it('writes nothing while an event trigger calls a function of a role that is not a superuser', async () => {
+      const db = await prepareDatabase(server, `reg_evo_${server.major}`)
+      const owner = `exdb_evo_${server.major}`
+      const superuser = (statements: string[]) => runAsSuperuser(server, db, statements)
+      try {
+        await superuser([
+          `DROP ROLE IF EXISTS ${owner}`,
+          `CREATE ROLE ${owner}`,
+          'CREATE TABLE public.ran (who text)',
+          `GRANT INSERT ON public.ran TO PUBLIC`,
+          `CREATE FUNCTION public.note() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.ran VALUES (current_user); END $$`,
+          `ALTER FUNCTION public.note() OWNER TO ${owner}`,
+          'CREATE EVENT TRIGGER note_ddl ON ddl_command_end EXECUTE FUNCTION public.note()',
+          'DELETE FROM public.ran',
+        ])
+        const migrator = await open(server, db, 'migrator')
+        try {
+          const attempt = () =>
+            stampTarget(migrator, stamp(migrator, target), migrator.facts.systemIdentifier)
+          const e = await refusal(attempt())
+          expect(e).toBeInstanceOf(StampRefused)
+          expect((e as StampRefused).reason).toBe('event_trigger_function_owner')
+          const left = await withSuperuser(server, db, (c) =>
+            c.query(
+              `SELECT (SELECT count(*)::int FROM public.ran) AS ran,
+                      EXISTS (SELECT FROM pg_catalog.pg_namespace WHERE nspname = 'exponetdb') AS schema`,
+            ),
+          )
+          expect(left.rows[0]).toEqual({ ran: 0, schema: false })
+          // Disabled, or a superuser's function: the ledger is created.
+          await superuser(['ALTER EVENT TRIGGER note_ddl DISABLE'])
+          expect((await attempt()).status).toBe('stamped')
+        } finally {
+          await migrator.close()
+        }
+      } finally {
+        await dropDatabase(server, db)
+        await runAsSuperuser(server, 'postgres', [`DROP ROLE IF EXISTS ${owner}`])
       }
     })
 

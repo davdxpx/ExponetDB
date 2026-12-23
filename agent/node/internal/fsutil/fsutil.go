@@ -5,6 +5,7 @@
 package fsutil
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,11 @@ var ErrTooLarge = errors.New("file too large")
 // file in the same directory, synced, renamed over path, and the directory is
 // synced, so a crash leaves either the old or the new content, never a mix.
 func WriteAtomic(path string, data []byte, perm os.FileMode) error {
+	return WriteAtomicFrom(path, bytes.NewReader(data), perm)
+}
+
+// WriteAtomicFrom is WriteAtomic with the content read from r.
+func WriteAtomicFrom(path string, r io.Reader, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
@@ -35,7 +41,7 @@ func WriteAtomic(path string, data []byte, perm os.FileMode) error {
 		_ = tmp.Close()
 		return err
 	}
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := io.Copy(tmp, r); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -195,4 +201,26 @@ func CheckParent(path string, ownerUID int) error {
 		return fmt.Errorf("%s is writable by group or others", dir)
 	}
 	return nil
+}
+
+// HasRoom proves that dir takes n more bytes durably: it writes and syncs
+// them to a temporary file there and removes it.
+func HasRoom(dir string, n int64) error {
+	tmp, err := os.CreateTemp(dir, ".room.tmp-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, err = io.CopyN(tmp, zeros{}, n)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	return errors.Join(err, tmp.Close())
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
 }

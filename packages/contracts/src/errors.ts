@@ -1367,6 +1367,7 @@ export const ERRORS = {
             'credential_missing',
             'lock_unavailable',
             'ledger_owner_cannot_create',
+            'event_trigger_function_owner',
             'stamp_failed',
           ],
         }),
@@ -1506,7 +1507,9 @@ export const ERRORS = {
           extension: z.enum(['pg_stat_statements']),
         }),
         // Additive: the node refused the job itself.
-        z.strictObject({ reason: z.enum(['capability_unsupported', 'capability_disabled']) }),
+        z.strictObject({
+          reason: z.enum(['capability_unsupported', 'capability_disabled', 'capability_replaced']),
+        }),
       ])
       .optional(),
   },
@@ -1589,6 +1592,23 @@ export const ERRORS = {
         .min(1)
         .max(64)
         .meta({ description: 'The 1-based planned rule that decides it.' }),
+    }),
+  },
+  EVENT_TRIGGERS_ENABLED: {
+    group: 'targets_clusters_nodes',
+    status: 409,
+    retryable: false,
+    title: 'Event triggers are enabled',
+    message:
+      'The database has enabled event triggers, and its PostgreSQL version (16) cannot keep them from running for one extension change.',
+    remediation:
+      'As a superuser, disable the named event triggers in that database (ALTER EVENT TRIGGER <name> DISABLE), inspect and plan the extension change again, apply it, then enable them again (ALTER EVENT TRIGGER <name> ENABLE). From PostgreSQL 17 on this is not needed.',
+    details: z.strictObject({
+      eventTriggers: z
+        .array(z.string().max(256))
+        .min(1)
+        .max(64)
+        .meta({ description: 'The enabled event triggers by name, the first 64.' }),
     }),
   },
   NODE_OBSERVATION_STALE: {

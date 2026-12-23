@@ -19,8 +19,10 @@ on:
       - apps/server/vitest.drill.config.ts
       - packages/testkit/src/proxy.ts
       - agent/node/internal/helper/storage_drill_test.go
-      - agent/node/internal/agent/agent_test.go
-      - agent/node/internal/journal/journal_test.go
+      - agent/node/internal/helper/ledger_test.go
+      - agent/node/internal/agent/**
+      - agent/node/internal/journal/**
+      - agent/node/internal/testdisk/**
 
 permissions:
   contents: read
@@ -113,7 +115,10 @@ jobs:
           cache: false
 
       - name: Agent, its journal and its clock
-        run: go test -count=1 ./internal/agent ./internal/journal
+        # As root: the drills of the full disk mount a filesystem.
+        run: |
+          sudo -E env "PATH=$PATH" go test -count=1 ./internal/agent ./internal/journal
+          sudo -E env "PATH=$PATH" go test -count=1 -run '^TestAFullDiskHealsTheLedger$' ./internal/helper
 
       - name: PostgreSQL 17 from PGDG and pgBackRest
         run: |
