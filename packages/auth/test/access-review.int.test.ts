@@ -219,6 +219,8 @@ describe('the access review', () => {
       identityId: owner.identityId as never,
     })
     expect(rules.approvals?.selfApproval).toMatchObject({ allowed: true, revision: 2 })
+    // It stays readable and is marked: this rule is never decided for one target.
+    expect(rules.rules[0]?.takesTargetSettings).toBe(false)
   })
 
   it('pages truthfully past the largest page: limit + 1 rows, a real cursor, nothing lost (REV-ACC R-2)', async () => {
