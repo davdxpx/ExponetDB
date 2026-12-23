@@ -159,7 +159,7 @@ function ObjectBody(props: {
   readonly onState: OnPanelState
 }): ReactNode {
   const { object, target, state, onState } = props
-  // The rows of a table, view or materialized view can be browsed when the read lists its columns.
+  // The rows of a table or materialized view can be browsed when the read lists its columns.
   const browsable = isBrowsableKind(object.ref.kind) && object.columns !== null
   return (
     <div className="flex flex-col gap-4" data-slot="object-detail" data-kind={object.ref.kind}>

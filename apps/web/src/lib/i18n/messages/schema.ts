@@ -238,7 +238,6 @@ export const schemaMessages = {
   'schema.actions.copyFailed':
     'Could not copy to the clipboard. Select the text and copy it yourself.',
   'schema.actions.queryTable': 'Query this table',
-  'schema.actions.queryView': 'Query this view',
   'schema.actions.queryMaterializedView': 'Query this materialized view',
   'schema.actions.openDefinition': 'Open definition in SQL editor',
   'schema.actions.definitionTooLong':
@@ -262,16 +261,16 @@ export const schemaMessages = {
   'schema.data.intro':
     'Choose a table to read its first {count} rows. Nothing here can change a row, and every read is recorded with your name.',
   'schema.data.who': 'Who has read data here',
-  'schema.data.tables': 'Tables and views',
+  'schema.data.tables': 'Tables',
   'schema.data.search': 'Find a table by name',
-  'schema.data.list': 'Tables and views of this database',
-  'schema.data.kind.view': 'View',
+  'schema.data.list': 'Tables of this database',
   'schema.data.kind.materialized_view': 'Materialized view',
   'schema.data.another': 'Choose another table',
   'schema.data.none': 'No table chosen yet',
   'schema.data.noneBody': 'Its rows appear here once you choose one from the list.',
   'schema.data.structure': 'See its structure',
-  'schema.data.notRows': 'This page shows the rows of tables and views only.',
+  'schema.data.notRows':
+    'Only the rows of tables are shown here. The rows of a view are not read, because a view can run code that is not visible.',
 
   // The row browser.
   'schema.browse.what': 'Rows',
@@ -291,7 +290,8 @@ export const schemaMessages = {
   'schema.browse.read': 'Read rows',
   'schema.browse.readAgain': 'Read again',
   'schema.browse.cancel': 'Cancel this read',
-  'schema.browse.cancelMissed': 'The cancel did not reach the read. Try again.',
+  'schema.browse.cancelWaiting':
+    'The server is not running this read yet, or it has just ended. The cancel is held until it is answered.',
   'schema.browse.canceled': 'The read was canceled. No rows were returned.',
   'schema.browse.canceledMore': 'The read of the next page was canceled.',
   'schema.browse.filterByValue': 'Filter by this value',

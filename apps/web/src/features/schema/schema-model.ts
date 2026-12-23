@@ -484,9 +484,13 @@ export function columnKeys(object: SchemaObject): ReadonlyMap<string, ColumnKeys
   return keys
 }
 
-/** The kinds whose rows the row browser reads: a table, a view or a materialized view. */
+/**
+ * The kinds whose rows the row browser reads: a table or a materialized view. The server refuses
+ * every read of a plain view, because a view can run code the statement does not name
+ * (`READABLE_RELKINDS` of the read admission), so none is offered.
+ */
 export function isBrowsableKind(kind: string): boolean {
-  return kind === 'table' || kind === 'view' || kind === 'materialized_view'
+  return kind === 'table' || kind === 'materialized_view'
 }
 
 /**

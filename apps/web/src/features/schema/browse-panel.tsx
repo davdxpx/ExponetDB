@@ -85,7 +85,7 @@ import {
 } from './search.ts'
 
 /**
- * The row browser: one page of rows of a table, view or materialized view,
+ * The row browser: one page of rows of a table or materialized view,
  * read with the one read-only `SELECT` of `browse-sql.ts` through the
  * data-read endpoint, which admits it as a `data.read` (permission and tier,
  * the target's data-read setting, the parser), audits it, masks sensitive
@@ -110,8 +110,12 @@ const DataGrid = lazy(async () => {
 /** Rows read this long ago are shown as an earlier read, with a refresh. */
 export const BROWSE_STALE_MS = 5 * 60_000
 const HEADING = 5
-const CANCEL_ATTEMPTS = 10
+/** The pause between two requests to cancel the same read, growing to the second value. */
 const CANCEL_RETRY_MS = 300
+const CANCEL_RETRY_MAX_MS = 2_000
+/** After this many requests the page says that the read has not begun. */
+const CANCEL_EXPLAIN_AFTER = 3
+const CANCEL_FAILURES = 3
 
 interface Failure {
   readonly failure: ReadFailure
@@ -227,6 +231,9 @@ export interface BrowseSession {
   readonly running: MutableRefObject<Set<string>>
   /** Ends a read nobody waits for any more, on the database. */
   readonly end: (queryId: string) => void
+  /** The person's cancel of a read: held here, so that another tab of the object does not drop it. */
+  readonly cancel: (queryId: string) => void
+  readonly cancelOf: (queryId: string) => CancelState
   /** The sort and filters the rows (or the idle statement) are for; unset until the panel first shows. */
   readonly signature: MutableRefObject<string | undefined>
 }
@@ -241,23 +248,44 @@ export function useBrowseSession(path: string): BrowseSession {
   const running = useRef(new Set<string>())
   const signature = useRef<string | undefined>(undefined)
 
-  const end = useCallback(
-    (queryId: string): void => {
-      const ask = async (): Promise<void> => {
-        // "finished" also means "not started yet": asked again for as long as the read has no answer.
-        for (let n = 1; n <= CANCEL_ATTEMPTS && running.current.has(queryId); n += 1) {
-          const { outcome } = await client.operation('cancelQuery', {
-            params: { target: path, queryId },
-          })
-          if (outcome === 'canceled') return
-          await new Promise((resolve) => setTimeout(resolve, CANCEL_RETRY_MS))
-        }
-      }
-      // If no cancel arrives, the read ends at its own time limit.
-      ask().catch(() => undefined)
-    },
+  const [asked, setAsked] = useState<{ readonly queryId: string; readonly state: CancelState }>()
+
+  const untilOver = useCallback(
+    (queryId: string, onEarly?: (attempts: number) => void) =>
+      cancelUntilOver(
+        () => client.operation('cancelQuery', { params: { target: path, queryId } }),
+        () => !running.current.has(queryId),
+        onEarly,
+      ),
     [client, path],
   )
+  const end = useCallback(
+    (queryId: string): void => {
+      // If no cancel arrives, the read ends at its own time limit.
+      untilOver(queryId).catch(() => undefined)
+    },
+    [untilOver],
+  )
+  const cancel = useCallback(
+    (queryId: string): void => {
+      const show = (state: CancelState): void => setAsked({ queryId, state })
+      show({ kind: 'requested' })
+      untilOver(queryId, (attempts) => {
+        if (attempts === CANCEL_EXPLAIN_AFTER) show({ kind: 'waiting' })
+      }).then(
+        (canceled) => {
+          if (canceled) show({ kind: 'canceled' })
+        },
+        (error: unknown) => {
+          const answer = actionError(error)
+          show({ kind: 'failed', message: answer.message, code: answer.code })
+        },
+      )
+    },
+    [untilOver],
+  )
+  const cancelOf = (queryId: string): CancelState =>
+    asked?.queryId === queryId ? asked.state : { kind: 'none' }
 
   // Another table or another page: a person may run two reads at once, and one that is left
   // behind would take a place from the next. Deferred, because StrictMode mounts twice.
@@ -282,6 +310,8 @@ export function useBrowseSession(path: string): BrowseSession {
     inFlight,
     running,
     end,
+    cancel,
+    cancelOf,
     signature,
   }
 }
@@ -515,12 +545,6 @@ export function BrowseBody(props: {
     [client, object, route.path, state, filters, setPhase, generation, inFlight, running],
   )
 
-  const cancelRead = useCallback(
-    (queryId: string) =>
-      client.operation('cancelQuery', { params: { target: route.path, queryId } }),
-    [client, route.path],
-  )
-
   const readFirst = useCallback((): void => {
     started.current = true
     generation.current += 1
@@ -653,7 +677,7 @@ export function BrowseBody(props: {
             onState={onState}
             onRefresh={readFirst}
             onMore={loadMore}
-            onCancel={cancelRead}
+            session={props.session}
             onPage={onPage}
             onFilterValue={
               filters.length >= MAX_FILTERS
@@ -887,7 +911,7 @@ function Results(props: {
   readonly onState: (next: PanelState, options?: { readonly replace?: boolean }) => void
   readonly onRefresh: () => void
   readonly onMore: () => void
-  readonly onCancel: CancelRead
+  readonly session: BrowseSession
   readonly onPage: boolean
   readonly onFilterValue: ((filter: RowFilter) => void) | undefined
 }): ReactNode {
@@ -896,7 +920,7 @@ function Results(props: {
     case 'reading':
       return (
         <div className="flex flex-col gap-3">
-          <RunningRead key={phase.queryId} queryId={phase.queryId} onCancel={props.onCancel} />
+          <RunningRead key={phase.queryId} queryId={phase.queryId} session={props.session} />
           <LoadingState what={nounPhrase('schema.browse.what')} lines={4} />
         </div>
       )
@@ -911,7 +935,7 @@ function Results(props: {
           onState={props.onState}
           onRefresh={props.onRefresh}
           onMore={props.onMore}
-          onCancel={props.onCancel}
+          session={props.session}
           onPage={props.onPage}
           onFilterValue={props.onFilterValue}
         />
@@ -919,57 +943,59 @@ function Results(props: {
   }
 }
 
-type CancelRead = (queryId: string) => Promise<{ readonly outcome: 'canceled' | 'finished' }>
+type CancelAnswer = Promise<{ readonly outcome: 'canceled' | 'finished' }>
+
+/**
+ * Cancels a read however late it begins. The server answers "finished" both for a read that has
+ * ended and for one that has not reached it yet (a slow line, a busy server), so the cancel is
+ * asked for again until the server took it (`true`) or the read has its answer (`false`). A
+ * request that fails is repeated too; it throws when `CANCEL_FAILURES` in a row have failed.
+ */
+async function cancelUntilOver(
+  ask: () => CancelAnswer,
+  isOver: () => boolean,
+  onEarly?: (attempts: number) => void,
+): Promise<boolean> {
+  let pause = CANCEL_RETRY_MS
+  let failures = 0
+  for (let attempts = 1; !isOver(); attempts += 1) {
+    try {
+      if ((await ask()).outcome === 'canceled') return true
+      failures = 0
+    } catch (error) {
+      failures += 1
+      if (failures >= CANCEL_FAILURES) throw error
+    }
+    if (isOver()) return false
+    onEarly?.(attempts)
+    await new Promise((resolve) => setTimeout(resolve, pause))
+    pause = Math.min(pause * 1.5, CANCEL_RETRY_MAX_MS)
+  }
+  return false
+}
 
 type CancelState =
   | { readonly kind: 'none' }
   | { readonly kind: 'requested' }
   | { readonly kind: 'canceled' }
-  | { readonly kind: 'missed' }
+  /** Asked for, and the read has not begun on the server: asked again until it has. */
+  | { readonly kind: 'waiting' }
   | { readonly kind: 'failed'; readonly message: string; readonly code: string }
 
 /** A read that is running and the button that ends it on the database, not only on the page. */
 function RunningRead(props: {
   readonly queryId: string
-  readonly onCancel: CancelRead
+  readonly session: BrowseSession
 }): ReactNode {
-  const [cancel, setCancel] = useState<CancelState>({ kind: 'none' })
-  const shown = useRef(true)
-  useEffect(() => {
-    shown.current = true
-    return () => {
-      shown.current = false
-    }
-  }, [])
-  const press = async (): Promise<void> => {
-    setCancel({ kind: 'requested' })
-    try {
-      // "finished" also means "not started yet". While this is shown the read has not ended, so
-      // the cancel came too early for it and is asked for again.
-      for (let attempt = 1; attempt <= CANCEL_ATTEMPTS; attempt += 1) {
-        const { outcome } = await props.onCancel(props.queryId)
-        if (!shown.current) return
-        if (outcome === 'canceled') {
-          setCancel({ kind: 'canceled' })
-          return
-        }
-        await new Promise((resolve) => setTimeout(resolve, CANCEL_RETRY_MS))
-        if (!shown.current) return
-      }
-      setCancel({ kind: 'missed' })
-    } catch (error) {
-      const answer = actionError(error)
-      setCancel({ kind: 'failed', message: answer.message, code: answer.code })
-    }
-  }
+  const cancel = props.session.cancelOf(props.queryId)
   return (
     <div className="flex flex-wrap items-center gap-3 text-sm" data-slot="running-read">
       <Button
         type="button"
         size="tiny"
         variant="outline"
-        disabled={cancel.kind === 'requested' || cancel.kind === 'canceled'}
-        onClick={() => void press()}
+        disabled={cancel.kind !== 'none' && cancel.kind !== 'failed'}
+        onClick={() => props.session.cancel(props.queryId)}
       >
         {t('schema.browse.cancel')}
       </Button>
@@ -980,8 +1006,8 @@ function RunningRead(props: {
             ? t('sql.cancel.requested')
             : cancel.kind === 'canceled'
               ? t('sql.cancel.canceled')
-              : cancel.kind === 'missed'
-                ? t('schema.browse.cancelMissed')
+              : cancel.kind === 'waiting'
+                ? t('schema.browse.cancelWaiting')
                 : t('sql.cancel.failed', { message: cancel.message, code: cancel.code })}
       </p>
     </div>
@@ -1030,7 +1056,7 @@ function LoadedRows(props: {
   readonly onState: (next: PanelState, options?: { readonly replace?: boolean }) => void
   readonly onRefresh: () => void
   readonly onMore: () => void
-  readonly onCancel: CancelRead
+  readonly session: BrowseSession
   readonly onPage: boolean
   readonly onFilterValue: ((filter: RowFilter) => void) | undefined
 }): ReactNode {
@@ -1161,7 +1187,7 @@ function LoadedRows(props: {
         />
       </Suspense>
       {more.kind === 'reading' ? (
-        <RunningRead key={more.queryId} queryId={more.queryId} onCancel={props.onCancel} />
+        <RunningRead key={more.queryId} queryId={more.queryId} session={props.session} />
       ) : null}
       {props.onPage ? notes : null}
       {capped && data.hasMore ? (

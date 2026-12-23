@@ -40,7 +40,7 @@ import { SearchForm } from './search-controls.tsx'
 
 const HEADING = 3
 /** The kinds whose rows can be read; the same as `isBrowsableKind`. */
-const KINDS: readonly string[] = ['table', 'view', 'materialized_view']
+const KINDS: readonly string[] = ['table', 'materialized_view']
 
 /** The search with another table chosen: the sort of the old one leaves with it. */
 function choosing(search: SchemaSearch, key: ObjectKey): SchemaSearch {
@@ -48,7 +48,7 @@ function choosing(search: SchemaSearch, key: ObjectKey): SchemaSearch {
 }
 
 /**
- * The data page of a database: its tables and views, and the rows of the one
+ * The data page of a database: its tables and materialized views, and the rows of the one
  * that is chosen, through the row browser of the schema pages (one read-only
  * `SELECT` a press, admitted, masked, capped and audited by the server).
  *
@@ -65,6 +65,7 @@ export function DataBody(props: {
   const { search, setSearch } = useSchemaSearch()
   const selected = objectKeyOf(search)
   const selectedKey = selected === undefined ? undefined : refKey(selected)
+  const structure = selected === undefined ? undefined : objectHref(props.route, selected)
   const pressed = useRef<string | undefined>(undefined)
   // A press counts for the table it chose while that table is shown, not when a person comes back to it.
   useEffect(() => {
@@ -139,7 +140,12 @@ export function DataBody(props: {
               />
             ) : (
               <p role="note" className="text-sm">
-                {t('schema.data.notRows')}
+                {t('schema.data.notRows')}{' '}
+                {structure === undefined ? null : (
+                  <Link href={structure} className="underline">
+                    {t('schema.data.structure')}
+                  </Link>
+                )}
               </p>
             )}
           </section>
@@ -149,7 +155,7 @@ export function DataBody(props: {
   )
 }
 
-/** The tables and views by name, 100 at a time, with the name filter and the schema of the schema pages. */
+/** The tables by name, 100 at a time, with the name filter and the schema of the schema pages. */
 function TableList(props: {
   readonly route: TargetRoute
   readonly search: SchemaSearch
@@ -277,8 +283,8 @@ function TableItem(props: {
         <PlainName text={item.name} mono max={80} />
         <span className="text-xs font-normal text-foreground-light">
           <PlainName text={item.schema} max={48} />
-          {item.kind === 'view' || item.kind === 'materialized_view'
-            ? `, ${nounPhrase(`schema.data.kind.${item.kind}`)}`
+          {item.kind === 'materialized_view'
+            ? `, ${nounPhrase('schema.data.kind.materialized_view')}`
             : null}
         </span>
       </button>

@@ -56,7 +56,7 @@ function sql(w: BrowseWorld, index: number): RunBody {
   return w.runs()[index]?.body as RunBody
 }
 
-const list = () => screen.findByRole('list', { name: 'Tables and views of this database' })
+const list = () => screen.findByRole('list', { name: 'Tables of this database' })
 const table = async (name: RegExp) => within(await list()).findByRole('button', { name })
 const grid = () => screen.findByRole('grid', { name: 'Rows of the object' })
 
@@ -70,15 +70,11 @@ function held(): { readonly answer: Promise<Answer>; readonly give: (answer: Ans
 }
 
 describe('the data page', () => {
-  it('lists tables and views only, and reads no row until one is chosen', async () => {
+  it('lists tables only (the server reads no view), and reads no row until one is chosen', async () => {
     const w = world()
     mountBrowse(PAGE, w)
     const items = within(await list()).getAllByRole('button')
-    expect(items.map((item) => item.textContent)).toEqual([
-      'orderspublic',
-      'userspublic',
-      'open_orderspublic, view',
-    ])
+    expect(items.map((item) => item.textContent)).toEqual(['orderspublic', 'userspublic'])
     expect(screen.getByText('No table chosen yet')).toBeInTheDocument()
     expect(w.runs()).toHaveLength(0)
     expect(screen.queryByRole('link', { name: 'Who has read data here' })).toBeNull()
@@ -125,9 +121,7 @@ describe('the data page', () => {
   it('says so for a link to something that has no rows', async () => {
     const w = world()
     mountBrowse(`${PAGE}?object=%5B%22index%22%2C%22public%22%2C%22orders_idx%22%5D`, w)
-    expect(
-      await screen.findByText('This page shows the rows of tables and views only.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(/Only the rows of tables are shown here/)).toBeInTheDocument()
     expect(w.runs()).toHaveLength(0)
   })
 
@@ -193,6 +187,79 @@ describe('the data page', () => {
     expect(asked).toBe(2)
   })
 
+  it('holds a pressed cancel until the read begins, and says what it waits for', async () => {
+    const w = world()
+    const running = held()
+    w.run = () => running.answer
+    let begun = false
+    w.cancel = (queryId) => {
+      if (!begun) return { status: 200, body: { queryId, outcome: 'finished' } }
+      running.give({ status: 409, body: { code: 'QUERY_CANCELED', message: 'Canceled.' } })
+      return { status: 200, body: { queryId, outcome: 'canceled' } }
+    }
+    mountBrowse(PAGE, w)
+    const user = userEvent.setup()
+    await user.click(await table(/^orders/))
+    await user.click(await screen.findByRole('button', { name: 'Cancel this read' }))
+    expect(await screen.findByText(/The server is not running this read yet/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancel this read' })).toBeDisabled()
+    begun = true
+    expect(
+      await screen.findByText('The read was canceled. No rows were returned.'),
+    ).toBeInTheDocument()
+  })
+
+  it('repeats a cancel that fails, and says so when it goes on failing', async () => {
+    const w = world()
+    const running = held()
+    w.run = () => running.answer
+    let failing = 2
+    w.cancel = (queryId) => {
+      failing -= 1
+      if (failing >= 0) return { status: 503, body: { code: 'UNAVAILABLE', message: 'Busy.' } }
+      running.give({ status: 409, body: { code: 'QUERY_CANCELED', message: 'Canceled.' } })
+      return { status: 200, body: { queryId, outcome: 'canceled' } }
+    }
+    mountBrowse(PAGE, w)
+    const user = userEvent.setup()
+    await user.click(await table(/^orders/))
+    await user.click(await screen.findByRole('button', { name: 'Cancel this read' }))
+    expect(
+      await screen.findByText('The read was canceled. No rows were returned.'),
+    ).toBeInTheDocument()
+
+    cleanup()
+    const down = world()
+    down.run = () => new Promise<Answer>(() => {})
+    down.cancel = () => ({ status: 503, body: { code: 'UNAVAILABLE', message: 'Busy.' } })
+    mountBrowse(PAGE, down)
+    await user.click(await table(/^orders/))
+    await user.click(await screen.findByRole('button', { name: 'Cancel this read' }))
+    expect(await screen.findByText(/UNAVAILABLE/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancel this read' })).toBeEnabled()
+  })
+
+  it('stops asking for the cancel once the read has its answer', async () => {
+    const w = world()
+    const running = held()
+    w.run = () => running.answer
+    let asked = 0
+    w.cancel = (queryId) => {
+      asked += 1
+      return { status: 200, body: { queryId, outcome: 'finished' } }
+    }
+    mountBrowse(PAGE, w)
+    const user = userEvent.setup()
+    await user.click(await table(/^orders/))
+    await user.click(await screen.findByRole('button', { name: 'Cancel this read' }))
+    await waitFor(() => expect(asked).toBeGreaterThan(0))
+    running.give({ status: 200, body: resultFixture() })
+    await screen.findByRole('grid')
+    const until = asked
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    expect(asked).toBe(until)
+  })
+
   it('keeps the rows when the read of the next page is canceled', async () => {
     const w = world()
     const running = held()
@@ -250,7 +317,7 @@ describe('the data page', () => {
     w.permissions = []
     mountBrowse(PAGE, w)
     expect(await screen.findByText(/data\.read:nonprod/)).toBeInTheDocument()
-    expect(screen.queryByRole('list', { name: 'Tables and views of this database' })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Tables of this database' })).toBeNull()
   })
 
   it('has no accessibility violation with rows shown', async () => {

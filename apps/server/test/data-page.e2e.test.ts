@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { runAsSuperuser, serverFor } from '@exponetdb/testkit'
+import { runAsSuperuser, serverFor, withSuperuser } from '@exponetdb/testkit'
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright-core'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { loadWebAssets } from '../src/composition/access.ts'
@@ -31,6 +31,9 @@ let staging = ''
 /** Every address the browser asked for or showed. */
 const addresses: string[] = []
 
+/** While set, a read of rows does not reach the server: a slow line. */
+let holdQueries: Promise<void> | undefined
+
 async function route(ctx: BrowserContext): Promise<void> {
   await ctx.route('**/*', async (r) => {
     const request = r.request()
@@ -39,6 +42,7 @@ async function route(ctx: BrowserContext): Promise<void> {
       return
     }
     addresses.push(request.url())
+    if (request.method() === 'POST' && request.url().endsWith('/queries')) await holdQueries
     const body = request.postDataBuffer()
     const served = await w.app.request(request.url(), {
       method: request.method(),
@@ -71,8 +75,34 @@ async function shot(name: string): Promise<void> {
   await writeFile(`${TOUR_DIR}/${name}.png`, await page.screenshot())
 }
 
-const tables = () => page.getByRole('list', { name: 'Tables and views of this database' })
+const tables = () => page.getByRole('list', { name: 'Tables of this database' })
 const grid = () => page.getByRole('grid', { name: 'Rows of the object' })
+
+/** How many reads of `letters` the database is executing right now, asked of the database itself. */
+function slowReads(): Promise<number> {
+  return withSuperuser(pg17, w.ids.stagingDatabase, async (c) => {
+    const { rows } = await c.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND state = 'active'
+          AND pid <> pg_backend_pid() AND query LIKE '%FROM "public"."letters"%'`,
+    )
+    return rows[0]?.n ?? -1
+  })
+}
+
+/** Opens the table of long texts by a link (which reads nothing) and asks for a text inside them. */
+async function startSlowRead(): Promise<void> {
+  await visit(`${staging}/data?object=${encodeURIComponent('["table","public","letters"]')}`)
+  await page.getByRole('button', { name: 'Filter rows' }).click()
+  await page.getByRole('combobox', { name: 'Column' }).click()
+  await page.getByRole('option', { name: 'body' }).click()
+  await page.getByRole('combobox', { name: 'Operator' }).click()
+  await page.getByRole('option', { name: 'Matches, ignoring case' }).click()
+  await page.getByRole('textbox', { name: 'Value' }).fill('%zz%')
+  await page.getByRole('button', { name: 'Add filter' }).click()
+  expect(await slowReads()).toBe(0)
+  await page.getByRole('button', { name: 'Read rows' }).click()
+}
 
 /** The events of the reads of rows, as their stored JSON text. */
 async function readEvents(): Promise<string[]> {
@@ -106,8 +136,11 @@ beforeAll(async () => {
          FROM generate_series(1, 200000) n`,
     'CREATE INDEX orders_customer ON public.orders (customer_id)',
     "CREATE VIEW public.open_orders AS SELECT * FROM public.orders WHERE status = 'open'",
-    // A read of it takes far longer than any test waits, so only a cancel ends it.
-    'CREATE VIEW public.slow_report AS SELECT n AS id FROM generate_series(1, 3) n, LATERAL (SELECT pg_sleep(20 + n)) s',
+    // 400 values of 20 MB each, small on disk: a filter that looks inside them reads for far longer
+    // than a test waits, so only a cancel (or the time limit) ends it.
+    'CREATE TABLE public.letters (id integer PRIMARY KEY, body text NOT NULL)',
+    "INSERT INTO public.letters VALUES (1, repeat('a', 20000000))",
+    'INSERT INTO public.letters SELECT n, body FROM public.letters, generate_series(2, 400) n',
     'ANALYZE',
   ])
 
@@ -163,6 +196,10 @@ describe('the data page', () => {
     await visit(staging)
     await page.locator('a[href$="/platform/staging/data"]').first().click()
     await tables().waitFor()
+    // The server reads no plain view, so the page offers none.
+    expect(await tables().getByRole('button').allInnerTexts()).not.toContainEqual(
+      expect.stringContaining('open_orders'),
+    )
     // The rail lies over the page while the pointer rests on it.
     await page.mouse.move(900, 900)
     expect(await readEvents()).toHaveLength(0)
@@ -209,13 +246,43 @@ describe('the data page', () => {
   })
 
   it('ends a read that takes too long on the database', async () => {
-    await visit(`${staging}/data`)
-    await tables()
-      .getByRole('button', { name: /^slow_report/ })
-      .click()
+    await startSlowRead()
+    // It runs on the database, and goes on running, before anybody cancels it.
+    await expect.poll(slowReads, { timeout: 10_000 }).toBe(1)
     await page.getByRole('button', { name: 'Cancel this read' }).click()
     await page.getByText('The read was canceled. No rows were returned.').waitFor()
+    await expect.poll(slowReads, { timeout: 5_000 }).toBe(0)
     await shot('desktop-light-4-canceled')
+  })
+
+  it('holds a cancel that is pressed long before the read begins', async () => {
+    let begin = () => {}
+    const held = new Promise<void>((resolve) => {
+      begin = resolve
+    })
+    holdQueries = held
+    try {
+      await startSlowRead()
+      await page.getByRole('button', { name: 'Cancel this read' }).click()
+      await page.getByText('The server is not running this read yet').waitFor()
+      await shot('desktop-light-4-cancel-waiting')
+      // Longer than a person or a slow line would need: the cancel is not given up.
+      await new Promise((resolve) => setTimeout(resolve, 5_000))
+      expect(await slowReads()).toBe(0)
+    } finally {
+      holdQueries = undefined
+      begin()
+    }
+    await page.getByText('The read was canceled. No rows were returned.').waitFor()
+    await expect.poll(slowReads, { timeout: 5_000 }).toBe(0)
+  })
+
+  it('ends a read on the database when the page is left', async () => {
+    await startSlowRead()
+    await expect.poll(slowReads, { timeout: 10_000 }).toBe(1)
+    await page.locator('a[href$="/platform/staging/schema"]').first().click()
+    await page.mouse.move(900, 900)
+    await expect.poll(slowReads, { timeout: 10_000 }).toBe(0)
   })
 
   it('looks right in the dark and on a phone', async () => {

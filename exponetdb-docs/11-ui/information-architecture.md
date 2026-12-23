@@ -281,7 +281,7 @@ immutable, so URLs are stable; ids are used for API calls).
 | Section | Route suffix | Content |
 |---|---|---|
 | **Overview** | `` | health in incident order (path, answers, stuck; [`../10-observability/health.md`](../10-observability/health.md)), version, size, placement, migration head vs other environments, recent operations, open findings |
-| **Data** | `/data` | the rows of a table, view or materialized view, read-only: the list of tables, the first 100 rows of the chosen one, filters, sort, cancel (§2.4 "Data") |
+| **Data** | `/data` | the rows of a table or materialized view, read-only: the list of tables, the first 100 rows of the chosen one, filters, sort, cancel (§2.4 "Data") |
 | **Schema** | `/schema/...` | schemas, tables, views, materialized views, functions, triggers, types, sequences, extensions, indexes, policies, privileges, visualizer; fingerprint and drift status |
 | **Migrations** | `/migrations` | ledger (applied, verified, by whom, checksum), pending bundles, plans, evidence from the evidence environment, drift findings, legacy import status |
 | **SQL** | `/sql` | read-only query workspace and migration drafting (§4) |
@@ -383,7 +383,8 @@ else on this page still holds.
   placeholders; ExponetDB never holds application passwords.
 - **Schema.** Object lists by kind without a filter (an optional name filter,
   "N of total", a partial snapshot named), policies grouped by table; a
-  read-only row browser for tables, views and materialized views
+  read-only row browser for tables and materialized views (not for plain
+  views: the server refuses to read them, [`sql-execution-security.md` §2.1](../03-database-model/sql-execution-security.md))
   ([OD-42](../00-product/open-decisions.md#od-42-how-the-read-only-table-browser-reads-rows)):
   one `SELECT` per press through `POST /targets/{id}/queries` (admitted,
   masked, capped and audited by the server), identifiers from the schema read
@@ -408,7 +409,8 @@ else on this page still holds.
   a link, a reload and the back button are none and read nothing. "Filter by
   this value" makes a filter of the active cell (not of a masked, cut, JSON,
   array or binary one; NULL becomes "is null"). A running read can be
-  canceled on the database, and a read that a new filter or sort replaces is
+  canceled on the database; a cancel that is pressed before the read has
+  reached the server is held until it has, and a read that a new filter or sort replaces is
   canceled by itself, as is one that is left behind for another table or page.
   A person with `audit.read` gets a link to the reads of
   this database in the audit. A schema change shows in the list after at most
