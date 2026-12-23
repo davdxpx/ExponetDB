@@ -349,6 +349,74 @@ export class BackupOfflineKeyAttestKind extends RegistryKind {
   }
 }
 
+/** `backup.repository.record_check`: one appended record of what a person checked by hand. */
+export class BackupRepositoryCheckKind extends RegistryKind {
+  readonly kind = 'backup.repository.record_check'
+  readonly actionClass = 'high'
+
+  async bindings(_plan: PlanRecord, c: Body, expected: Body): Promise<ChangedBinding[]> {
+    const r = await getRepository(this.deps.store, c.text('repositoryId'))
+    if (r === undefined || r.state === 'retired')
+      return [{ binding: 'repository', actual: 'retired' }]
+    const cipher = r.observedCipher ?? r.cipher
+    if (cipher !== expected.text('cipher')) return [{ binding: 'cipher', actual: cipher }]
+    // As at planning: with such an engine a passed check of the sub-keys would not last.
+    return c.text('check') === 'encryption_subkeys' &&
+      c.text('outcome') === 'passed' &&
+      (r.engineAdvisory === 'below_floor' || r.engineAdvisory === 'unknown')
+      ? [{ binding: 'engine', actual: r.engineAdvisory }]
+      : []
+  }
+
+  async run(ctx: ExecutionContext, c: Body) {
+    const record = {
+      repositoryId: c.id('bkr', 'repositoryId'),
+      check: c.text('check'),
+      outcome: c.text('outcome'),
+      observed: c.text('observed'),
+      checkedAt: c.text('checkedAt'),
+      recordedBy: c.id('idn', 'recordedBy'),
+    }
+    return this.effect(async (tx) => {
+      await tx.query(
+        'backups.kind.record_check.insert',
+        `INSERT INTO backups.repository_checks
+           (operation_id, repository_id, subject, outcome, observed, checked_at, recorded_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          ctx.operationId,
+          record.repositoryId,
+          record.check,
+          record.outcome,
+          record.observed,
+          record.checkedAt,
+          record.recordedBy,
+        ],
+      )
+      await this.audit(
+        tx,
+        ctx,
+        { ...record, keyRead: false },
+        { clusterId: c.id('cls', 'clusterId') },
+      )
+      return true
+    })
+  }
+
+  check(ctx: ExecutionContext, c: Body) {
+    return this.exists(
+      'backups.kind.record_check.verify',
+      `SELECT 1 FROM backups.repository_checks
+        WHERE operation_id = $1 AND repository_id = $2 AND subject = $3 AND outcome = $4`,
+      [ctx.operationId, c.text('repositoryId'), c.text('check'), c.text('outcome')],
+    )
+  }
+
+  applied(ctx: ExecutionContext, c: Body) {
+    return this.check(ctx, c)
+  }
+}
+
 /** `backup.policy.set`: a new policy revision supersedes the active one. */
 export class BackupPolicySetKind extends RegistryKind {
   readonly kind = 'backup.policy.set'
@@ -421,6 +489,7 @@ export function backupRecordKinds(deps: RegistryKindDeps): OperationKind[] {
     new BackupRepositoryOwnershipKind(deps),
     new BackupRepositoryRetireKind(deps),
     new BackupOfflineKeyAttestKind(deps),
+    new BackupRepositoryCheckKind(deps),
     new BackupPolicySetKind(deps),
   ]
 }

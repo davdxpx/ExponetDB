@@ -67,7 +67,7 @@ describe('backup.change-prod-approval', () => {
           ]),
         )
         expect(d.rules).toContainEqual(
-          expect.objectContaining({ id: 'backup.change-prod-approval', version: 2 }),
+          expect.objectContaining({ id: 'backup.change-prod-approval', version: 3 }),
         )
       }
     }

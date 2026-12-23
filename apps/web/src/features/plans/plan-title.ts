@@ -109,6 +109,7 @@ export const KIND_TITLES: Readonly<Record<string, KindTitle>> = {
   'backup.repository.attest_offline_key': cluster(
     'plans.title.backup.repository.attest_offline_key',
   ),
+  'backup.repository.record_check': cluster('plans.title.backup.repository.record_check'),
   'backup.policy.set': cluster('plans.title.backup.policy.set'),
   'restore.drill': cluster('plans.title.restore.drill'),
   'restore.discard': cluster('plans.title.restore.discard'),

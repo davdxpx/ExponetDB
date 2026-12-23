@@ -20,7 +20,10 @@ const repo = (over: Partial<RepositoryFact> = {}): RepositoryFact => ({
   provider: 'cloudflare_r2',
   state: 'active',
   ownership: 'adopted_observed',
-  lockCapability: 'proven',
+  lockMode: 's3_object_lock',
+  lockCapability: 'unproven',
+  lockCheck: { outcome: 'passed', checkedAtMs: NOW - 30 * DAY },
+  subkeyCheck: null,
   cipher: 'aes-256-cbc',
   offlineCopyConfirmed: true,
   engineAdvisory: 'none',
@@ -55,6 +58,9 @@ const wal = (over: Partial<WalFact> = {}): WalFact => ({
   observedAtMs: NOW - 5 * MIN,
   ...over,
 })
+
+/** Objectives a checked backup of yesterday meets without the archive. */
+const DAILY = { rpoObjectiveSeconds: 2 * 86_400, rtoObjectiveSeconds: null, drillCadenceDays: 30 }
 
 const drill = (over: Partial<DrillFact> = {}): DrillFact => ({
   id: 'drl_01M60000000000000000000009',
@@ -216,10 +222,56 @@ describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {
     }
   })
 
-  it('never counts an unproven lock as protection (G9 S item)', () => {
-    const p = computeProtection(base({ repositories: [repo({ lockCapability: 'unproven' })] }))
-    expect(p.state).toBe('at_risk')
-    expect(p.reasons).toContain('lock_not_proven')
+  describe('a check of the lock or of the sub-keys that a person recorded', () => {
+    const at = (over: Partial<RepositoryFact>) => {
+      // No WAL claim: only the repository speaks.
+      const p = computeProtection(
+        base({ repositories: [repo(over)], wal: [], archive: null, policy: DAILY }),
+      )
+      return [p.state, p.reasons]
+    }
+    const passed = (days: number) => ({ outcome: 'passed' as const, checkedAtMs: NOW - days * DAY })
+    const failed = { outcome: 'failed' as const, checkedAtMs: NOW - DAY }
+
+    it('never counts an unproven lock as protection (G9 S item)', () => {
+      for (const lockCapability of ['unproven', 'unknown'] as const)
+        expect(at({ lockCheck: null, lockCapability })).toEqual(['unproven', ['lock_not_proven']])
+      // The proof of a lock ends after a year.
+      expect(at({ lockCheck: passed(365) })).toEqual(['protected', []])
+      expect(at({ lockCheck: passed(366) })).toEqual(['unproven', ['lock_not_proven']])
+    })
+
+    it('warns of a lock that does not hold, however old the record is', () => {
+      expect(at({ lockCheck: failed })).toEqual(['at_risk', ['lock_ineffective']])
+      expect(at({ lockCheck: { ...failed, checkedAtMs: NOW - 900 * DAY } })).toEqual([
+        'at_risk',
+        ['lock_ineffective'],
+      ])
+      // Declared without a lock: a known fault, also after a passed check ran out.
+      for (const lockCheck of [null, passed(366)])
+        expect(at({ lockCheck, lockMode: 'none', lockCapability: 'unknown' })).toEqual([
+          'at_risk',
+          ['lock_ineffective'],
+        ])
+      expect(at({ lockCheck: passed(1), lockMode: 'none' })).toEqual(['protected', []])
+    })
+
+    it('asks for the check of the sub-keys, and ends the note only with a passed one', () => {
+      const engineAdvisory = 'subkey_check_missing' as const
+      expect(at({ engineAdvisory })).toEqual(['unproven', ['subkey_check_missing']])
+      expect(at({ engineAdvisory, subkeyCheck: passed(900) })).toEqual(['protected', []])
+      expect(at({ engineAdvisory, subkeyCheck: failed })).toEqual(['at_risk', ['subkeys_weak']])
+      // A weak key stays weak with a newer engine, and a passed check says nothing about its version.
+      expect(at({ subkeyCheck: failed })).toEqual(['at_risk', ['subkeys_weak']])
+      expect(at({ engineAdvisory: 'below_floor', subkeyCheck: failed })).toEqual([
+        'at_risk',
+        ['engine_advisory', 'subkeys_weak'],
+      ])
+      expect(at({ engineAdvisory: 'below_floor', subkeyCheck: passed(1) })).toEqual([
+        'at_risk',
+        ['engine_advisory'],
+      ])
+    })
   })
 
   it('does not count a posix repository as off-host', () => {
@@ -266,6 +318,33 @@ describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {
     expect(p.pitrWindow).toBeNull()
     expect(p.reasons).toContain('wal_gap')
     expect(p.rpo.basis).toBe('verified_backup')
+  })
+
+  it('does not warn of WAL missing from before every backup in the list', () => {
+    // The gap ends at the first segment of the only backup: nothing that can be restored needs it.
+    const gap = wal({ gapEnds: ['000000010000001A00000035', '000000010000001A0000003B'] })
+    const p = computeProtection(base({ wal: [gap] }))
+    expect([p.state, p.reasons]).toEqual(['unproven', ['wal_continuity_unproven']])
+    expect(p.pitrWindow).not.toBeNull()
+  })
+
+  it('warns of a gap that an older backup needs, also when a newer one lies after it', () => {
+    const newer = full({ startedAtMs: NOW - 5 * 60 * MIN, walStart: '000000010000001B00000010' })
+    const gap = wal({ gapEnds: ['000000010000001B00000001'] })
+    const p = computeProtection(base({ wal: [gap], backups: [full(), newer] }))
+    expect(p.reasons).toContain('wal_gap')
+    expect(p.pitrWindow).not.toBeNull()
+    // In doubt it warns: the engine did not say where the backup starts.
+    const unknown = computeProtection(base({ wal: [gap], backups: [full({ walStart: null })] }))
+    expect(unknown.reasons).toContain('wal_gap')
+    // Also after a promotion, when a backup without a start counts as older than it.
+    const promoted = computeProtection(
+      base({
+        wal: [gap],
+        backups: [full({ walStart: null, beforeTimelineChange: true }), newer],
+      }),
+    )
+    expect(promoted.reasons).toContain('wal_gap')
   })
 
   it('reports an uncertainty above the objective as unknown, never as within it', () => {
@@ -386,9 +465,7 @@ describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {
   it('names the engine advisory and an unconfirmed offline key copy', () => {
     const p = computeProtection(
       base({
-        repositories: [
-          repo({ engineAdvisory: 'subkey_check_missing', offlineCopyConfirmed: false }),
-        ],
+        repositories: [repo({ engineAdvisory: 'unknown', offlineCopyConfirmed: false })],
       }),
     )
     expect(p.reasons).toEqual(

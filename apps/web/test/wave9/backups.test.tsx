@@ -261,8 +261,13 @@ describe('backups of a target', () => {
     expect(badge).toHaveTextContent('Unproven')
     // Unproven is never drawn as good.
     expect(badge).toHaveAttribute('data-tone', 'neutral')
-    expect(view).toHaveTextContent('No repository lock is proven.')
     expect(view).toHaveTextContent('No restore drill has run.')
+    // A proof nobody recorded stands apart from what is wrong.
+    const unproven = view.querySelector('[data-unproven]') as HTMLElement
+    expect(unproven).toHaveTextContent(
+      'Not proven yetNobody recorded in the last year that the provider refuses to delete a backup.',
+    )
+    expect(unproven).not.toHaveTextContent('No restore drill has run.')
     const rpo = view.querySelector('[data-fact="rpo"]') as HTMLElement
     expect(rpo).toHaveTextContent('2 min (± 1 min)')
     expect(rpo).toHaveTextContent('Measured from the latest archived WAL.')

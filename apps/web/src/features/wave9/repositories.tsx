@@ -203,6 +203,35 @@ function RepositoryRows(props: {
                     <ObservedTime observedAt={repository.lock.provenAt} withDate />
                   </div>
                 )}
+                {(repository.checks ?? []).map((check) => (
+                  <div
+                    key={check.subject}
+                    className="mt-1 max-w-64 text-foreground-light"
+                    data-hand-check={check.subject}
+                  >
+                    <div>
+                      {check.subject === 'deletion_lock' ? (
+                        t('wave9.handCheck.lock')
+                      ) : check.subject === 'encryption_subkeys' ? (
+                        t('wave9.handCheck.subkeys')
+                      ) : (
+                        <UntrustedName name={check.subject} mono />
+                      )}
+                    </div>
+                    {t(
+                      check.outcome === 'passed'
+                        ? 'wave9.handCheck.passed'
+                        : 'wave9.handCheck.failed',
+                    )}{' '}
+                    <ObservedTime observedAt={check.checkedAt} withDate />
+                    <div>
+                      {t('wave9.handCheck.by')}{' '}
+                      <UntrustedName name={check.recordedBy.name ?? check.recordedBy.identityId} />
+                      {': '}
+                      <UntrustedName name={check.observed} />
+                    </div>
+                  </div>
+                ))}
                 <div className="mt-1 text-foreground-light">
                   {t('wave9.repositories.cipher', { cipher: repository.encryption.cipher })}
                 </div>

@@ -9219,6 +9219,69 @@
       "wave": "9"
     },
     {
+      "basis": "ADR-0036 §2 and §5: the deletion lock and the encryption sub-keys; no key is read",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "backup.repository.record_check.plan",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "registry.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "registry.manage"
+      },
+      "subject": "cluster",
+      "tierSemantics": "cluster_registry",
+      "title": "Plan the record of a person's check of a backup repository",
+      "verification": "none",
+      "wave": "9"
+    },
+    {
+      "basis": "ADR-0036 §2 and §5; bundle backup-repository-checks",
+      "class": {
+        "class": "high",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "consequential",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "backup.repository.record_check",
+      "mechanism": "stored_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "registry.manage"
+      },
+      "reauthWithinSeconds": 300,
+      "reauthentication": true,
+      "scope": {
+        "kind": "fixed",
+        "scope": "registry.manage"
+      },
+      "subject": "cluster",
+      "tierSemantics": "cluster_registry",
+      "title": "Record a person's check of a backup repository (deletion lock, encryption sub-keys)",
+      "verification": "required",
+      "wave": "9"
+    },
+    {
       "basis": "architecture.md §5 (09-backups-and-restore): repository or policy change, high, human",
       "class": {
         "class": "read",
@@ -12852,6 +12915,11 @@
               "no_backup_selectable",
               "repository_engine_below_floor",
               "repository_unencrypted",
+              "check_not_applicable",
+              "check_in_future",
+              "check_before_advisory",
+              "check_before_adoption",
+              "repository_engine_unknown",
               "archive_time_unknown",
               "backup_before_timeline_change",
               "nothing_to_purge",

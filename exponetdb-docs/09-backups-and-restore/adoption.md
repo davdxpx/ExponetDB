@@ -115,13 +115,16 @@ result:
 
 | Result | What to do |
 |---|---|
-| no weak subkey | record the check date and engine version in the incident or operations log; **[PLANNED]** a record field closes `backup_engine_advisory` |
-| weak subkey | a new stanza in a new repository (a new repository record, adopted or created), a new full backup into it after the upgrade; the old repository stays adopted and read-only only as long as its backups are needed for the retention, then is retired; never re-key in place |
+| no weak subkey | record it as passed ([§3.2](#32-recording-a-check-made-by-hand)); the next reading of the catalog closes `backup_engine_advisory` |
+| weak subkey | record it as failed; a new stanza in a new repository (a new repository record, adopted or created), a new full backup into it after the upgrade; the old repository stays adopted and read-only only as long as its backups are needed for the retention, then is retired; never re-key in place |
 | check not possible (OpenSSL 1.0 before 2.53) | treat as weak |
 
 Until then the finding `backup_engine_advisory` (warning) stays open for
-the repository and its protection is at most `at_risk`. An engine observed
-below **2.59.3** is the same finding with advisory `below_floor`. 2.60.0
+the repository and its protection is at most `unproven` (reason
+`subkey_check_missing`); a recorded weak subkey makes it `at_risk`
+(`subkeys_weak`). An engine observed
+below **2.59.3** is the same finding with advisory `below_floor`, which no
+record ends. 2.60.0
 (2026-10-18) additionally stops a restore on an invalid page checksum; it
 is the recommended candidate after its soak.
 
@@ -155,11 +158,44 @@ a new check of the copy) is a new plan; it moves the time forward and the
 audit keeps every statement. An attestation is never taken back; when the
 copy is lost, write a new one and attest again.
 
+### 3.2 Recording a check made by hand
+
+**[OBSERVED]** Two facts about a repository are checked by a person, because
+ExponetDB reads no key and deletes nothing to try it: the deletion lock (§4)
+and the encryption sub-keys (above). The result is recorded with who, when
+and what was seen:
+
+1. Make the check on the host or with the host's storage credential.
+2. Plan the record, also when the check failed: "Record a check" beside the
+   repository on the target's Backups page, or
+   `exponetdb backup record-check <repository> --subject deletion_lock
+   --outcome passed --checked-at 2026-12-01T10:00:00Z --observed "Delete and
+   overwrite of a WAL file refused, backup.info rewritten"`.
+   The text is stored for good as untrusted text; one that looks like a key
+   is refused.
+3. Apply the plan (a fresh re-authentication, class `high`; on a production
+   cluster a person approves it first, rule `backup.change-prod-approval`).
+
+The newest check by its own time counts, so an old result recorded late does
+not replace a newer one; of two with the same time the failed one counts. A
+lock counts as passed only when the host's credential can also not change its
+rules or bypass it (§4). A weak sub-key does not become a strong one: after a
+failed check a passed one is only right when the first result was a mistake.
+Record a passed check of the sub-keys only when the engine was at 2.59.3 or
+newer when you made it; ExponetDB refuses one while the engine is older or not
+read yet. After a stanza was made again in the same place, check and record
+again. A repository declared without a lock counts as locked only through a
+check made after its adoption. What was seen is shown to everybody who may read
+the backups or the plan: name no bucket or address in it. A record is never changed or deleted; a new check is
+a new record. It rests on the person's word, and every interface shows it
+with their name.
+
 ## 4. Locks and immutability
 
 **[DECIDED]** ExponetDB never shows a lock as protecting anything until it
-is **proven** by a recorded experiment; the Control Store refuses the value
-`proven` until that operation exists. The record's `lockMode` is what the
+is **proven** by a recorded experiment (§3.2). `lock.capability` reads `proven`
+while the newest recorded check passed and is not older than 365 days; the
+repository row itself never holds that value. The record's `lockMode` is what the
 operator states (`none`, `s3_object_lock`, `r2_bucket_lock`, `unknown`);
 `lockCapability` starts `unknown`.
 
