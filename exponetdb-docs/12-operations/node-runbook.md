@@ -94,10 +94,15 @@ user `exponetdb-node` that exists already and has a login shell. A cluster older
 than PostgreSQL 16, or with a name the agent does not support, is left out and
 named; it is refused only when you ask for it with `--cluster`.
 
-**A standby gets the role** from its primary, but not the rules. When a cluster
-has standbys, the plan says so: put
+**A standby gets the role** from its primary, but not the rules. When a
+standby is connected or has a slot, the plan says so; one that reads only from an
+archive is not seen. Put
 `host all,replication exponetdb_node all reject` at the top of their
 `pg_hba.conf` and reload it before you type `yes`.
+
+Before it creates the role, the setup waits until no connection goes by the old
+rules any more: usually a moment, at most `authentication_timeout` (one minute)
+and five seconds.
 
 It does not bind backup repositories
 ([`packaging/README.md`](../../agent/node/packaging/README.md)), and a cluster
@@ -189,9 +194,16 @@ As root on the host:
    `exponetdb exponetdb-node exponetdb_node`. Keep `include_dir = 'conf.d'` in
    `postgresql.conf` (the Debian default): it is the managed include of
    OD-20, and configuration changes are refused without it. Reload
-   PostgreSQL, then create the role (as `postgres`):
+   PostgreSQL. A file with an error keeps the old rules in use, and a connection
+   that was open already goes by them until it signed in, so make sure (as
+   `postgres`) that the first two queries return nothing and the third a time
+   after the reload, wait a minute (`authentication_timeout`), and only then
+   create the role:
 
    ```sql
+   SELECT * FROM pg_hba_file_rules WHERE error IS NOT NULL;
+   SELECT * FROM pg_ident_file_mappings WHERE error IS NOT NULL;
+   SELECT pg_conf_load_time();
    CREATE ROLE exponetdb_node SUPERUSER LOGIN;
    ```
 

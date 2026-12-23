@@ -186,12 +186,10 @@ func (h *Host) agentUserThere(ctx context.Context, r *Record) (bool, error) {
 	if r == nil || !r.User {
 		return true, nil
 	}
-	if r.UID == -1 {
-		// Interrupted between the record and the user's id: it is the setup's
-		// when it looks like it (packaging/sysusers.d).
-		return fields[4] != "ExponetDB node agent" || fields[5] != agentState, nil
-	}
-	return r.UID != u.UID, nil
+	// The setup's own has the recorded id, unless that is not recorded yet, and
+	// still looks as it was made (packaging/sysusers.d). In doubt it is theirs.
+	ours := (r.UID == -1 || r.UID == u.UID) && fields[4] == "ExponetDB node agent" && fields[5] == agentState
+	return !ours, nil
 }
 
 // written reads a file a setup writes; ours reports that nobody changed it
@@ -457,12 +455,8 @@ func (h *Host) SetToken(ctx context.Context, p *Plan, text string) error {
 		return errors.New("the token has expired; create a new one: exponetdb node enrollment create " + token.ServerID + " --token-file <new file>")
 	}
 	if r := p.Record; r != nil && (token.InstallationID != r.Node.InstallationID || token.ServerID != r.Node.ServerID) {
-		// Nothing is enrolled yet, so a wrong token can still be corrected,
-		// unless the first one is being redeemed this moment.
-		if busy, err := h.enrolling(); err != nil {
+		if err := h.notEnrolled(r); err != nil {
 			return err
-		} else if busy {
-			return fmt.Errorf("the interrupted setup is still enrolling this server as %s; wait until that ended (`pgrep -a exponetdb-node`)", r.Node.ServerID)
 		}
 		p.Notes = append(p.Notes, fmt.Sprintf("The interrupted setup was for the server %s; this token is for %s.", r.Node.ServerID, token.ServerID))
 	}
@@ -470,6 +464,22 @@ func (h *Host) SetToken(ctx context.Context, p *Plan, text string) error {
 		return fmt.Errorf("this server does not reach ExponetDB at %s: %w; nothing was changed", token.Gateway, err)
 	}
 	p.token, p.decoded = text, token
+	return nil
+}
+
+// notEnrolled lets a wrong token be corrected as long as nothing came of it:
+// an enrollment that outlived its setup neither runs nor finished.
+func (h *Host) notEnrolled(r *Record) error {
+	if busy, err := h.enrolling(); err != nil {
+		return err
+	} else if busy {
+		return fmt.Errorf("the interrupted setup is still enrolling this server as %s; wait until that ended (`pgrep -a exponetdb-node`)", r.Node.ServerID)
+	}
+	if there, err := h.exists(statePath); err != nil {
+		return err
+	} else if there {
+		return fmt.Errorf("the interrupted setup has enrolled this server as %s meanwhile; run the same command again to go on with that", r.Node.ServerID)
+	}
 	return nil
 }
 
@@ -552,6 +562,12 @@ func (p *Plan) Describe() []string {
 // begin opens the record before anything changes.
 func (h *Host) begin(p *Plan) (*Record, error) {
 	r := p.Record
+	if r != nil && p.decoded != nil && r.Node.ServerID != p.decoded.ServerID {
+		// Again: the person was asked in between.
+		if err := h.notEnrolled(r); err != nil {
+			return nil, err
+		}
+	}
 	if r == nil {
 		id, err := newRecordID()
 		if err != nil {
@@ -666,6 +682,15 @@ func (h *Host) place(r *Record, file string, data []byte) error {
 // files copies what systemd reads itself, makes the user and the directories
 // from it, and writes the configuration.
 func (h *Host) files(ctx context.Context, p *Plan, r *Record) error {
+	// Any run of systemd-sysusers makes the user once its file is there.
+	if _, err := h.LookupUser(agentUser); isUnknownUser(err) {
+		r.User, r.UID = true, -1
+		if err := h.saveRecord(r); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
 	installed := filepath.Join(h.Updater.Lib, "versions", p.Manifest.Version)
 	for to, from := range packagedFiles {
 		data, err := fsutil.ReadLimited(filepath.Join(installed, from), 64*1024)
@@ -675,14 +700,6 @@ func (h *Host) files(ctx context.Context, p *Plan, r *Record) error {
 		if err := h.place(r, to, data); err != nil {
 			return err
 		}
-	}
-	if _, err := h.LookupUser(agentUser); isUnknownUser(err) {
-		r.User, r.UID = true, -1
-		if err := h.saveRecord(r); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
 	}
 	h.step("user")
 	if _, err := h.Run(ctx, Command{Path: sysusers, Args: []string{"/usr/lib/sysusers.d/exponetdb-node.conf"}}); err != nil {

@@ -9,6 +9,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -391,6 +392,7 @@ func TestAUserThatExistsAlready(t *testing.T) {
 	}{
 		"the setup's own":                    {900, entry, false},
 		"another one since":                  {901, entry, true},
+		"another one with the same id":       {900, strings.Replace(entry, "ExponetDB node agent", "A person", 1), true},
 		"cut off before its id was recorded": {-1, entry, false},
 		"somebody else's then":               {-1, strings.Replace(entry, "/var/lib", "/home", 1), true},
 	} {
@@ -440,6 +442,40 @@ func TestFilesSomebodyChangedAreKept(t *testing.T) {
 		if err := h.place(plan.Record, configPath, ours); err == nil {
 			t.Error("somebody else's file was replaced")
 		}
+	}
+}
+
+func TestAWrongTokenIsCorrectedOnlyWhileNothingCameOfIt(t *testing.T) {
+	h := testHost(t)
+	r := testRecord()
+	if err := h.notEnrolled(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(h.path(agentState), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.Create(h.path(agentState + "/lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := h.notEnrolled(r); err != nil {
+		t.Fatalf("a lock nobody holds: %v", err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.notEnrolled(r); err == nil || !strings.Contains(err.Error(), "still enrolling") {
+		t.Errorf("a running enrollment: %v", err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.path(statePath), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.notEnrolled(r); err == nil || !strings.Contains(err.Error(), "meanwhile") {
+		t.Errorf("a finished enrollment: %v", err)
 	}
 }
 

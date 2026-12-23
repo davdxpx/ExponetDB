@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
@@ -167,11 +170,17 @@ func (h *Host) psql(ctx context.Context, c *Cluster, as User, role, sql string) 
 // runningSocket finds the socket directory of a server that was not asked yet:
 // the fifth line of its postmaster.pid, read as its owner.
 func (h *Host) runningSocket(ctx context.Context, c *Cluster, owner User) string {
-	out, err := h.Run(ctx, Command{Path: head, User: &owner, Args: []string{"-n", "5", "--", c.Data + "/postmaster.pid"}})
-	if lines := strings.Split(out, "\n"); err == nil && len(lines) > 4 && path.IsAbs(strings.TrimSpace(lines[4])) {
+	if lines, err := h.postmaster(ctx, c, owner); err == nil && len(lines) > 4 && path.IsAbs(strings.TrimSpace(lines[4])) {
 		return strings.TrimSpace(lines[4])
 	}
 	return "/var/run/postgresql"
+}
+
+// postmaster reads the first lines of postmaster.pid: the process id is the
+// first one.
+func (h *Host) postmaster(ctx context.Context, c *Cluster, owner User) ([]string, error) {
+	out, err := h.Run(ctx, Command{Path: head, User: &owner, Args: []string{"-n", "5", "--", c.Data + "/postmaster.pid"}})
+	return strings.Split(out, "\n"), err
 }
 
 func (c *Cluster) socketDirectory() string {
@@ -383,6 +392,9 @@ func (h *Host) letIn(ctx context.Context, c *Cluster, r *Record) error {
 		return err
 	}
 	if c.facts.Role == nil {
+		if err := h.oldRulesGone(ctx, c); err != nil {
+			return err
+		}
 		if err := mark(&mine.Role); err != nil {
 			return err
 		}
@@ -398,8 +410,9 @@ func (h *Host) letIn(ctx context.Context, c *Cluster, r *Record) error {
 
 // reload makes PostgreSQL use its files and waits until it does. A reload is
 // only a signal. The server's first process handles it as one step, settings
-// and access files, and every new connection starts as its copy: one that
-// knows a later load time has the new access rules.
+// and access files, and every new connection starts as its copy: once one
+// knows a later load time, all that follow have the new access rules. The
+// caller checked both files for errors, which would keep the old rules.
 func (h *Host) reload(ctx context.Context, c *Cluster) error {
 	const loaded = "SELECT pg_catalog.pg_conf_load_time()"
 	before, err := h.asOwner(ctx, c, loaded)
@@ -421,6 +434,84 @@ func (h *Host) reload(ctx context.Context, c *Cluster) error {
 			return err
 		}
 	}
+}
+
+// oldRulesGone waits, after a reload, for connections that were opened before
+// it and have not signed in yet: they still go by the old rules. Whoever is
+// not done after authentication_timeout is thrown out by PostgreSQL, so that
+// is the longest wait, also when the processes cannot be told apart.
+func (h *Host) oldRulesGone(ctx context.Context, c *Cluster) error {
+	owner, err := h.LookupUser(c.Owner)
+	if err != nil {
+		return err
+	}
+	limit, err := h.asOwner(ctx, c, "SELECT setting FROM pg_catalog.pg_settings WHERE name = 'authentication_timeout'")
+	if err != nil {
+		return err
+	}
+	seconds, err := strconv.Atoi(limit)
+	if err != nil {
+		return fmt.Errorf("%s: its authentication_timeout cannot be read: %w", c.name(), err)
+	}
+	until := time.Now().Add(time.Duration(seconds+5) * time.Second)
+	waiting, err := h.children(ctx, c, owner)
+	if err != nil {
+		return err
+	}
+	for said := false; time.Now().Before(until); {
+		// Version 18 lists a process before it signed in, too.
+		out, err := h.asOwner(ctx, c, "SELECT pid FROM pg_catalog.pg_stat_activity WHERE state IS DISTINCT FROM 'starting'")
+		if err != nil {
+			return err
+		}
+		known := strings.Fields(out)
+		waiting = slices.DeleteFunc(waiting, func(pid string) bool {
+			there, err := h.exists("/proc/" + pid)
+			return err == nil && !there || slices.Contains(known, pid)
+		})
+		if len(waiting) == 0 {
+			return nil
+		}
+		if !said {
+			said = true
+			h.Say("      waiting up to %d seconds until every connection knows the new rules", seconds+5)
+		}
+		if err := pause(ctx, second); err != nil {
+			return errors.New("interrupted")
+		}
+	}
+	return nil
+}
+
+// children lists the processes of a running server.
+func (h *Host) children(ctx context.Context, c *Cluster, owner User) ([]string, error) {
+	lines, err := h.postmaster(ctx, c, owner)
+	if err != nil {
+		return nil, err
+	}
+	parent := strings.TrimSpace(lines[0])
+	entries, err := os.ReadDir(h.path("/proc"))
+	if err != nil {
+		return nil, err
+	}
+	var pids []string
+	for _, e := range entries {
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		// "pid (name) state parent ...", and a name may hold anything.
+		stat, err := os.ReadFile(h.path("/proc/" + e.Name() + "/stat"))
+		if err != nil {
+			continue // it ended
+		}
+		if f := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:])); len(f) > 1 && f[1] == parent {
+			pids = append(pids, e.Name())
+		}
+	}
+	if len(pids) == 0 {
+		return nil, fmt.Errorf("%s: its processes cannot be found", c.name())
+	}
+	return pids, nil
 }
 
 func (c *Cluster) name() string { return "PostgreSQL " + c.LocalName }

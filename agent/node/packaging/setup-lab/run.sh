@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 steps=(record install files user configuration postgres ident-16/main hba-16/main reload-16/main role-16/main
   enroll enrolled trust enable start complete)
-all=(fresh check terminal refusals broken-file early renamed changed enrolling clusters)
+all=(fresh check terminal refusals broken-file early held renamed changed enrolling clusters)
 for step in "${steps[@]}"; do all+=("cut-$step"); done
 
 if [ "${1:-}" != --one ]; then
@@ -228,6 +228,22 @@ case "$scenario" in
     [ "$(on sha256sum < <(on cat /var/lib/exponetdb-node-setup/16-main-pg_hba.conf))" == "$kept" ] || fail "the first copy is gone"
     if setup --yes --token-file /root/token --cluster 17/main; then fail "a cluster it does not look after"; fi
     says "without PostgreSQL 17/main" ;;
+  held)
+    # A connection opened before the reload still goes by the old rules when it
+    # signs in: it must be gone before the role exists.
+    on sh -c "printf '%s\n' 'local all postgres peer' 'host all all 127.0.0.1/32 trust' > /etc/postgresql/16/main/pg_hba.conf"
+    sql "ALTER SYSTEM SET authentication_timeout = '15s'"; sql 'SELECT pg_reload_conf()' > /dev/null
+    hba="$(on cat /etc/postgresql/16/main/pg_hba.conf | sha256sum)"
+    on bash -c 'exec 3<> /dev/tcp/127.0.0.1/5432; touch /run/open
+      until [ "$(runuser -u postgres -- psql -XAtqc "SELECT count(*) FROM pg_roles WHERE rolname = '"'exponetdb_node'"'")" = 1 ]; do sleep 0.2; done
+      trap "" PIPE; printf "\0\0\0\x2f\0\3\0\0user\0exponetdb_node\0database\0postgres\0\0" >&3; timeout 3 cat <&3 | tr -d "\0"; echo end' > "$work/$host.held" 2> /dev/null &
+    until_true 10 on test -e /run/open || fail "no connection"
+    with_token || fail "the setup"
+    wait
+    says "until every connection knows the new rules"
+    grep -aq end "$work/$host.held" || fail "the held connection was not tried"
+    ! grep -aq server_version "$work/$host.held" || fail "the held connection got in as the role"
+    works ;;
   renamed)
     on pg_createcluster 16 two --start > /dev/null
     on sh -c 'echo "setup enroll crash" > /run/lab-fault'
