@@ -207,6 +207,17 @@ File: `agent/node/internal/helper/ledger_test.go`
 |---|---|---|
 | 63 | The disk of the root helper is full when it records an effect | `TestAFullDiskHealsTheLedger` |
 
+### Node agent: many jobs under faults
+
+File: `agent/node/internal/agent/load_test.go`
+
+Ten thousand jobs a night, one after the other through the whole agent. The gateway is a stand-in and the
+effect only counts; the journal and the statements are real files.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 64 | Failed deliveries, lost answers, envelopes that come twice, an agent that dies and starts again | `TestManyJobsUnderFaults` |
+
 ## 3. Running them
 
 ```bash
@@ -243,13 +254,14 @@ older agent for a while, and after a way back the server is the older one. Every
 newest agent releases, and the newest server release with the agent of this commit. The scenarios are
 those of the server's side, so the last pair runs the ones that release had. `tooling/dev/mixed-versions.sh` makes such a checkout from the release tags.
 A scenario may expect less of an older agent only where that agent has no way to say something, up to a
-named version, and then it checks that nothing is claimed (`EXDB_NODE_AGENT_RELEASE` is set for it). Not in this run:
+named version, and then it checks that nothing is claimed, or that the refusal names the reason (`EXDB_NODE_AGENT_RELEASE` is set for it). Not in this run:
 `agent-capabilities.host.test.ts`, and updating an agent in place.
 
 **PostgreSQL servers that start late.** The switchover lab (`agent/node/internal/replica`) runs with every
 server up 3 s later than usual, in PostgreSQL 16, 17 and 18. That shows time limits that are too short, and steps
 that go on beside a start that is still under way. The time passes before the server writes its lock
-file, so a server that is there but does not answer yet is not what this run shows. `tooling/dev/slow-postgres.sh` does that for
+file, so a server that is there but does not answer yet is not what this run shows. The one minute that
+most tests have as a whole grows with the delay (`EXDB_SLOW_PG_SECONDS`); the limits of single steps do not. `tooling/dev/slow-postgres.sh` does that for
 any command; nothing outside of it sees the difference. The databases are real; the service manager is `pg_ctl`.
 
 ```bash

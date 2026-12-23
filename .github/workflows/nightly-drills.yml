@@ -124,6 +124,10 @@ jobs:
           sudo -E env "PATH=$PATH" go test -count=1 ./internal/agent ./internal/journal ./cmd/exponetdb-node
           sudo -E env "PATH=$PATH" go test -count=1 -run '^TestAFullDiskHealsTheLedger$' ./internal/helper
 
+      - name: Ten thousand jobs through one agent, with faults
+        # A failure names its seed.
+        run: EXDB_AGENT_LOAD_JOBS=10000 go test -count=1 -timeout 20m -run '^TestManyJobsUnderFaults$' -v ./internal/agent
+
       - name: PostgreSQL 17 from PGDG and pgBackRest
         run: |
           sudo apt-get update -q
