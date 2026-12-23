@@ -60,8 +60,10 @@ export function HeaderPath({
           return (
             <Fragment key={`${step.href ?? ''}|${step.label}`}>
               <Separator className={cn(hidden)} />
-              {/* The page keeps its room; the step above it gives way first. */}
-              <BreadcrumbItem className={cn('min-w-[4ch]', index === last && 'shrink', hidden)}>
+              {/* The way back stays readable: a long id at the end gives way before it. */}
+              <BreadcrumbItem
+                className={cn(index === last ? 'min-w-0' : 'max-w-32 shrink-0', hidden)}
+              >
                 <Step step={step} current={index === last} />
               </BreadcrumbItem>
             </Fragment>
