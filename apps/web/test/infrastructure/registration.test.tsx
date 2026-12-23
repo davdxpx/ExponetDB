@@ -369,7 +369,7 @@ describe('the role bootstrap SQL of an external cluster', () => {
     })
     mountApp(DETAIL, world)
     const section = await waitFor(() => byId('cluster-bootstrap'))
-    expect(await within(section).findByText(/Could not read Role bootstrap SQL/)).toBeVisible()
+    expect(await within(section).findByText(/Could not read role bootstrap SQL/)).toBeVisible()
     expect(within(section).queryByText(/CREATE ROLE/)).toBeNull()
     expect(within(section).queryByRole('button', { name: 'Copy bootstrap SQL' })).toBeNull()
   })

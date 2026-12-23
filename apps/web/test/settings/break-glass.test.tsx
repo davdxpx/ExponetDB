@@ -227,7 +227,7 @@ describe('the break-glass page', () => {
     world.on('GET', '/api/v1/break-glass-grants', () => problem(403, 'PERMISSION_DENIED', 'No.'))
     mountApp('/settings/break-glass', world)
     expect(
-      await screen.findByText(/You do not have access to Break-glass grants/),
+      await screen.findByText(/You do not have access to break-glass grants/),
     ).toBeInTheDocument()
     expect(screen.queryByText('No break-glass grants')).toBeNull()
     cleanup()
@@ -238,7 +238,7 @@ describe('the break-glass page', () => {
     )
     mountApp('/settings/break-glass', failing)
     expect(
-      await screen.findByText('Could not read Break-glass grants', {}, { timeout: 10_000 }),
+      await screen.findByText('Could not read break-glass grants', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
     expect(screen.queryByText('No break-glass grants')).toBeNull()
     cleanup()

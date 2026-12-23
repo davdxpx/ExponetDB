@@ -118,7 +118,7 @@ line with its reason.
 | The dump is recent | the newest heartbeat, task or audit event in it; older than `--max-age-hours` (26) fails |
 | Every row in the file arrived in its table, every sequence has its value | the rows counted in the dump text, which `pg_dumpall` wrote from one snapshot of the running store; they are there when the store is gone |
 | Every migration is recorded with this content and verified | the bundles in the image |
-| Roles, settings, grants, tables, constraints, indexes, triggers, policies, functions | a second throwaway store, built with exactly the recorded migrations |
+| Roles, settings, grants, tables, constraints, indexes, triggers, policies, functions | a second throwaway store, built with exactly the recorded migrations; of the daily and monthly partitions only the shape counts, so the dump may be from another month |
 | The audit chain | recomputed from its oldest event; it must reach the newest checkpoint in the store |
 | The keyring fits | every version of every stored secret is opened once; a missing key is named by its id |
 

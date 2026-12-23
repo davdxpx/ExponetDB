@@ -130,14 +130,10 @@ describe('the migrations page: ledger', () => {
     const w = world()
     w.on('GET', LEDGER, ledgerStatus({ applied: [], pending: [] }))
     mountOps(PAGE, w)
-    expect(
-      await screen.findByText('The read succeeded: no migration is applied to this target yet.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('No migration is applied yet')).toBeInTheDocument()
     cleanup()
     mountOps(`${PAGE}?view=pending`, w)
-    expect(
-      await screen.findByText('The read succeeded: no bundle is pending for this target.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('No bundle is pending')).toBeInTheDocument()
   })
 
   it('shows a failed read as failed, never as an empty ledger', async () => {
@@ -146,8 +142,8 @@ describe('the migrations page: ledger', () => {
     mountOps(PAGE, w)
     const ledger = await section('Ledger')
     expect(await within(ledger).findByText(/Could not read ledger/)).toBeInTheDocument()
-    expect(within(ledger).getByText(/This does not mean there is no ledger/)).toBeInTheDocument()
-    expect(within(ledger).queryByText(/no migration is applied/)).toBeNull()
+    expect(within(ledger).getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
+    expect(within(ledger).queryByText(/No migration is applied/)).toBeNull()
   })
 
   it('names the missing permission instead of an empty ledger', async () => {
@@ -156,7 +152,7 @@ describe('the migrations page: ledger', () => {
     mountOps(PAGE, w)
     const ledger = await section('Ledger')
     expect(await within(ledger).findByText('migrations.read')).toBeInTheDocument()
-    expect(within(ledger).queryByText(/no migration is applied/)).toBeNull()
+    expect(within(ledger).queryByText(/No migration is applied/)).toBeNull()
   })
 
   it('shows an old read as stale with its age and a refresh', async () => {

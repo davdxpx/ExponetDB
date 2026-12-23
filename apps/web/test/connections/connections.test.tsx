@@ -200,7 +200,7 @@ describe('every read state of the sessions', () => {
     const failed = heading.closest('[data-state="failed"]') as HTMLElement
     expect(within(failed).getByText('diagnostics.read is missing.')).toBeInTheDocument()
     expect(within(failed).getByText('PERMISSION_DENIED')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no sessions.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.queryByText(/reported no sessions/)).toBeNull()
     expect(document.querySelector('table')).toBeNull()
   })

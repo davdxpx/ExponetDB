@@ -102,7 +102,10 @@ describe('the worker', () => {
 
   it('is killed by its container before its long drain is over: a true state, and the next worker says so', async () => {
     const first = await d.startWorker({ drainMs: 120_000 })
-    expect(first.logged('process.stop_window_long')).toBe(true)
+    // The worker says it right after it started.
+    await eventually('the worker warns of its long stop', async () =>
+      first.logged('process.stop_window_long'),
+    )
     expect(first.logged('set_the_stop_grace_period_of_the_container_above_it')).toBe(true)
     const change = await d.plan()
     const open = await d.closeGate()
@@ -116,7 +119,6 @@ describe('the worker', () => {
       await first.kill()
       await stopped
       const second = await d.startWorker()
-      expect(second.logged('process.stop_window_long')).toBe(false)
       expect(await d.settle(id, change)).toMatchObject({
         state: 'failed',
         applyOutcome: 'not_applied',
@@ -126,6 +128,8 @@ describe('the worker', () => {
         async () => second.logged('silent_without_a_complete_stop'),
         120_000,
       )
+      // It has long passed the point where the first one warned.
+      expect(second.logged('process.stop_window_long')).toBe(false)
     } finally {
       await open()
     }

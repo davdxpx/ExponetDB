@@ -291,7 +291,7 @@ describe('DataGrid: truthful states', () => {
 
     expect(screen.getByText('Could not read result rows')).toBeInTheDocument()
     expect(screen.getByText('TARGET_UNREACHABLE')).toBeInTheDocument()
-    expect(screen.getByText('This does not mean there is no result rows.')).toBeInTheDocument()
+    expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.queryByText('No rows')).toBeNull()
     expect(screen.queryByRole('grid')).toBeNull()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()

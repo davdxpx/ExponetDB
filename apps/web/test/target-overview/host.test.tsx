@@ -89,18 +89,20 @@ describe('the host row of an agent-managed placement', () => {
       if (el === null) throw new Error('no facts block')
       return el as HTMLElement
     })
-    await within(facts).findByText('No placement is recorded for this target.')
+    await within(facts).findByText('It is not recorded where this database runs.')
     expect(within(facts).queryByText('Host')).toBeNull()
     expect(nodeReads(world)).toBe(0)
   })
 
-  it('says no node is bound when the health sample names none for an agent placement', async () => {
+  it('says that the read names no agent for an agent placement, not that there is none', async () => {
     const world = agentWorld()
     world.sample(STAGING, { node: null })
     mountApp(OVERVIEW, world)
     const row = await host()
     await waitFor(() =>
-      expect(row).toHaveTextContent('Not reported. No node agent is bound to this cluster.'),
+      expect(row).toHaveTextContent(
+        'Not shown here. The health read does not name the agent of this cluster.',
+      ),
     )
     expect(nodeReads(world)).toBe(0)
   })
@@ -133,7 +135,7 @@ describe('the host row of an agent-managed placement', () => {
     await waitFor(() => expect(row).toHaveTextContent('Could not read host values'))
     expect(row).toHaveTextContent('The node store did not answer.')
     expect(row).toHaveTextContent('INTERNAL_ERROR')
-    expect(row).toHaveTextContent('This does not mean there is no host values.')
+    expect(row).toHaveTextContent('This does not mean that nothing is there.')
     expect(row).not.toHaveTextContent(/Load 0/)
     expect(row).not.toHaveTextContent('0 %')
   })

@@ -17,9 +17,10 @@ const LABELS: Readonly<Record<HealthState, string>> = {
   stale: 'Stale',
 }
 
+/** Loudness follows need: what works is a quiet tint, what is broken is a solid mark. */
 const COLORS: Readonly<Record<HealthState, string>> = {
-  healthy: 'border-state-healthy bg-state-healthy text-state-healthy-foreground',
-  degraded: 'border-state-degraded bg-state-degraded text-state-degraded-foreground',
+  healthy: 'border-transparent bg-success/10 text-success-600',
+  degraded: 'border-transparent bg-warning/10 text-warning-600',
   unhealthy: 'border-state-unhealthy bg-state-unhealthy text-state-unhealthy-foreground',
   unknown: 'border-state-unknown bg-state-unknown text-state-unknown-foreground',
   stale: 'border-state-stale bg-state-stale text-state-stale-foreground',

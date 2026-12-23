@@ -1,5 +1,6 @@
 import { cn, Skeleton } from '@exponetdb/ui'
 import type { ReactNode } from 'react'
+import { inSentence } from './in-sentence.ts'
 
 const MAX_DEFAULT_LINES = 12
 
@@ -27,7 +28,7 @@ export function LoadingState({
   const rows = Array.from({ length: count }, (_, row) => row)
   return (
     <div role="status" data-state="loading" className={cn('flex flex-col gap-2', className)}>
-      <span className="sr-only">{`Loading ${what}`}</span>
+      <span className="sr-only">{`Loading ${inSentence(what)}`}</span>
       {children ??
         rows.map((row) => (
           <Skeleton
