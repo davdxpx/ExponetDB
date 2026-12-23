@@ -135,3 +135,131 @@ describe('scratch-reset-sql (TC-065)', () => {
     expect(r.stdout).toContain('CREATE SCHEMA')
   })
 })
+
+/**
+ * The first-database guide (getting-started.md): a target is registered with the names a person
+ * knows. The ids are read first, and nothing is planned when a name does not resolve.
+ */
+describe('target register by names', () => {
+  const CLS = ulid('cls', 5)
+  const DBS = ulid('dbs', 6)
+  const ENV = ulid('env', 7)
+
+  beforeEach(() => {
+    api.on(
+      'GET',
+      `/projects/${PRJ}`,
+      ok('getProject', {
+        id: PRJ,
+        productId: ulid('prd', 2),
+        slug: 'platform',
+        path: 'reosa/platform',
+        displayName: 'Platform',
+        evidenceOverride: {},
+        managedScope: { includeSchemas: null, excludeSchemas: [] },
+        revision: 1,
+      }),
+    )
+    api.on(
+      'GET',
+      `/products/${ulid('prd', 2)}/environments`,
+      ok('listProductEnvironments', {
+        items: [
+          {
+            id: ENV,
+            productId: ulid('prd', 2),
+            slug: 'staging',
+            displayName: 'Staging',
+            tier: 'nonprod',
+            rank: 0,
+            evidenceFrom: null,
+            revision: 1,
+          },
+        ],
+        nextCursor: null,
+      }),
+    )
+    api.on(
+      'GET',
+      `/clusters/${CLS}/databases`,
+      ok('listClusterDatabases', {
+        items: [
+          {
+            id: DBS,
+            clusterId: CLS,
+            name: 'app',
+            state: 'registered',
+            observed: null,
+            placement: null,
+            createdAt: '2026-10-26T11:00:00.000Z',
+          },
+        ],
+        truncated: false,
+      }),
+    )
+  })
+
+  const register = (...more: string[]) =>
+    api.cli([
+      'target',
+      'register',
+      '--project',
+      'reosa/platform',
+      '--environment',
+      'staging',
+      ...more,
+      '--output',
+      'json',
+    ])
+  const planned = () => api.requests.filter((q) => q.method === 'POST')
+
+  it('plans with the ids the names stand for', async () => {
+    await register('--database', 'app', '--cluster', CLS)
+    expect(planned()).toHaveLength(1)
+    expect(planned()[0]?.body).toMatchObject({
+      projectId: PRJ,
+      environmentId: ENV,
+      databaseId: DBS,
+    })
+  })
+
+  it('plans nothing for a database the cluster does not have, and says how to register it', async () => {
+    const r = await register('--database', 'nothing', '--cluster', CLS)
+    expect(r.code).not.toBe(0)
+    expect(r.stdout).toContain(`exponetdb cluster database register ${CLS} nothing --apply`)
+    expect(planned()).toHaveLength(0)
+  })
+
+  it('asks for the cluster of a database given by name', async () => {
+    const r = await register('--database', 'app')
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain('--cluster')
+    expect(planned()).toHaveLength(0)
+  })
+
+  it('refuses a database id that is not on the named cluster, and plans nothing', async () => {
+    const elsewhere = ulid('dbs', 9)
+    const r = await api.cli([
+      'target',
+      'register',
+      '--project',
+      'reosa/platform',
+      '--environment',
+      'staging',
+      '--database',
+      elsewhere,
+      '--cluster',
+      CLS,
+    ])
+    expect(r.code).not.toBe(0)
+    expect(r.stderr).toContain(`${elsewhere} is no registered database of ${CLS}`)
+    expect(api.requests.filter((q) => q.method === 'POST')).toEqual([])
+  })
+
+  it('asks for the project when bootstrap-sql names an environment by slug', async () => {
+    const r = await api.cli(['cluster', 'bootstrap-sql', CLS, '--environment', 'staging'])
+    expect(r.code).toBe(2)
+    expect(r.stderr).toContain('--project')
+    expect(api.requests).toEqual([])
+  })
+})

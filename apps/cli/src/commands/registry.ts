@@ -75,13 +75,42 @@ export async function projectRef(remote: Remote, ref: string): Promise<string> {
   throw new CliError('NOT_FOUND', `No project ${ref} is visible to you.`)
 }
 
+const ENVIRONMENT_ID = /^env_[0-9A-HJKMNP-TV-Z]{26}$/
+
 /** An environment (id or slug) of a project's product. */
 async function projectEnvironmentRef(remote: Remote, projectId: string, ref: string) {
-  if (/^env_[0-9A-HJKMNP-TV-Z]{26}$/.test(ref)) return ref
+  if (ENVIRONMENT_ID.test(ref)) return ref
   const project = must(await remote.sdk.call('getProject', { params: { projectId } } as never)) as {
     readonly productId: string
   }
   return environmentRef(remote, project.productId, ref)
+}
+
+const DATABASE_ID = /^dbs_[0-9A-HJKMNP-TV-Z]{26}$/
+
+/** A registered database: its id, or its exact name on a cluster. */
+async function databaseRef(remote: Remote, clusterId: string | undefined, ref: string) {
+  if (clusterId === undefined) return ref
+  const listed = must(await remote.sdk.call('listClusterDatabases', { params: { clusterId } }))
+  const byId = DATABASE_ID.test(ref)
+  const found = listed.items.find(
+    (d) => (byId ? d.id === ref : d.name === ref) && d.state === 'registered',
+  )
+  if (found !== undefined) return found.id
+  if (byId) {
+    // A truncated list proves nothing about an id: the server decides.
+    if (listed.truncated) return ref
+    throw new CliError('NOT_FOUND', `${ref} is no registered database of ${clusterId}.`)
+  }
+  if (listed.truncated)
+    throw new CliError(
+      'NOT_FOUND',
+      `${ref} is not in the part of the databases of ${clusterId} the server listed; give its id (dbs_…).`,
+    )
+  throw new CliError(
+    'NOT_FOUND',
+    `No registered database ${ref} on ${clusterId} is visible to you; register it first: exponetdb cluster database register ${clusterId} ${ref} --apply`,
+  )
 }
 
 const ENVIRONMENT_FLAG = {
@@ -721,23 +750,23 @@ export const registryCommands: readonly CommandSpec[] = [
       {
         name: 'project',
         type: 'string',
-        placeholder: 'prj_…',
-        description: 'The project.',
+        placeholder: 'project',
+        description: PROJECT_ARG,
         required: true,
       },
-      {
-        name: 'environment',
-        type: 'string',
-        placeholder: 'env_…',
-        description: 'The environment.',
-        required: true,
-      },
+      ENVIRONMENT_FLAG,
       {
         name: 'database',
         type: 'string',
-        placeholder: 'dbs_…',
-        description: 'The registered database.',
+        placeholder: 'database',
+        description: 'The registered database: its id (dbs_…), or its name with --cluster.',
         required: true,
+      },
+      {
+        name: 'cluster',
+        type: 'string',
+        placeholder: 'cls_…',
+        description: 'The cluster of a --database given by name.',
       },
       {
         name: 'mode',
@@ -751,12 +780,21 @@ export const registryCommands: readonly CommandSpec[] = [
     scopes: MANAGE,
     operation: 'planTargetRegistration',
     params: () => ({}),
-    body: (i) => ({
-      projectId: flag(i, 'project'),
-      environmentId: flag(i, 'environment'),
-      databaseId: flag(i, 'database'),
-      ...optional(i, 'mode', (v) => v),
-    }),
+    lookupBody: async (i, r) => {
+      const database = String(i.flags['database'])
+      const cluster = flag(i, 'cluster')
+      if (!DATABASE_ID.test(database) && cluster === undefined)
+        throw new UsageError(
+          `--database ${database} is a name: say on which cluster with --cluster cls_…, or give the id (dbs_…).`,
+        )
+      const projectId = await projectRef(r, String(i.flags['project']))
+      return {
+        projectId,
+        environmentId: await projectEnvironmentRef(r, projectId, String(i.flags['environment'])),
+        databaseId: await databaseRef(r, cluster, database),
+        ...optional(i, 'mode', (v) => v),
+      }
+    },
   }),
   ...(['suspend', 'resume', 'decommission'] as const).map((verb) =>
     planCommand({
@@ -1075,15 +1113,15 @@ export const registryCommands: readonly CommandSpec[] = [
       {
         name: 'project',
         type: 'string',
-        placeholder: 'prj_…',
+        placeholder: 'project',
         description:
-          'A project whose targets will be placed here: its execution roles too (needs migrations.read on it).',
+          'A project (id or product/project) whose targets will be placed here: its execution roles too (needs migrations.read on it).',
       },
       {
         name: 'environment',
         type: 'string',
-        placeholder: 'env_…',
-        description: 'Only this environment of --project.',
+        placeholder: 'env',
+        description: 'Only this environment (id or slug) of --project.',
       },
       {
         name: 'ledger',
@@ -1106,6 +1144,19 @@ export const registryCommands: readonly CommandSpec[] = [
     output: 'ClusterBootstrapSql',
     async run(ctx, input) {
       const remote = await ctx.remote()
+      const named = flag(input, 'project')
+      const project = named === undefined ? undefined : await projectRef(remote, named)
+      const inEnvironment = flag(input, 'environment')
+      if (
+        project === undefined &&
+        inEnvironment !== undefined &&
+        !ENVIRONMENT_ID.test(inEnvironment)
+      )
+        throw new UsageError('--environment takes a slug only together with --project.')
+      const environment =
+        project === undefined || inEnvironment === undefined
+          ? inEnvironment
+          : await projectEnvironmentRef(remote, project, inEnvironment)
       const v = must(
         await remote.sdk.call('getClusterBootstrapSql', {
           params: { clusterId: arg(input, 'cluster') },
@@ -1113,8 +1164,8 @@ export const registryCommands: readonly CommandSpec[] = [
             ...(input.flags['database'] === undefined
               ? {}
               : { database: input.flags['database'] as string[] }),
-            ...optional(input, 'project', (v) => v),
-            ...optional(input, 'environment', (v) => v),
+            ...(project === undefined ? {} : { project }),
+            ...(environment === undefined ? {} : { environment }),
             ...(input.flags['ledger'] === undefined
               ? {}
               : {
@@ -1417,7 +1468,7 @@ export const registryCommands: readonly CommandSpec[] = [
             ['State', c.state],
             ['Submitted', c.submittedAt],
             ['Verified', c.verifiedAt],
-            ['Failure', c.failureCode],
+            ...(c.failureCode === null ? [] : [['Failure', c.failureCode]]),
           ] as [string, string | null][],
         },
       ]

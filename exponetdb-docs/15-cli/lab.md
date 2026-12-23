@@ -15,12 +15,14 @@ anything registered there.
 
 ## 1. Quick start
 
+Step by step, with a first database: [Getting started](../getting-started.md).
+
 ```sh
 exponetdb dev up                         # inside an ExponetDB checkout: builds the image at HEAD
 exponetdb dev test smoke                 # checks the running lab
 exponetdb profile add local --server http://localhost:8480
 exponetdb dev owner --email you@example.test --open
-exponetdb login --profile local
+exponetdb login --profile local --preset admin
 ```
 
 `dev up --image <ref>` uses an ExponetDB image built elsewhere instead of
