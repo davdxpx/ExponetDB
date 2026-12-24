@@ -511,7 +511,7 @@ const configurationMessages = {
   'configuration.connect.notPermitted.title':
     'Only registry administrators can see endpoint addresses',
   'configuration.connect.notPermitted.body':
-    'Endpoint addresses need the registry.manage permission. ExponetDB did not ask for them.',
+    'Endpoint addresses need the registry.manage permission for the whole installation. ExponetDB did not ask for them.',
   'configuration.connect.noPlacement':
     'This target is not placed on a cluster, so there is no endpoint to connect to.',
   'configuration.connect.empty':

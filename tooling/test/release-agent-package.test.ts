@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash, generateKeyPairSync } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,11 +13,14 @@ import {
   signPackage,
 } from '../release/agent-package.ts'
 import { releaseKeys, signManifest, verifyManifest } from '../release/agent-signature.ts'
+import { Git } from '../release/git.ts'
 import { GitHub, type Release, type ReleaseAsset } from '../release/github.ts'
 
 /** The package of a node agent release (versioning.md §8), against an in-memory GitHub. */
 
 const TAG = 'node-agent@1.2.3'
+const COMMIT = 'ab'.repeat(20)
+const AT = { tag: TAG, commit: COMMIT }
 const sha256 = (b: string | Uint8Array) => createHash('sha256').update(b).digest('hex')
 
 /** A package from before the manifest; most rules are the same for both. */
@@ -53,7 +57,10 @@ const release = (over: Partial<Release> = {}): Release => ({
   ...over,
 })
 
-function fake(initial: Release, options: { failUploadOf?: string } = {}) {
+function fake(
+  initial: Release,
+  options: { failUploadOf?: string; status?: string; tagNames?: string } = {},
+) {
   const assets: ReleaseAsset[] = [...(initial.assets ?? [])]
   const writes: string[] = []
   let id = 100
@@ -62,6 +69,15 @@ function fake(initial: Release, options: { failUploadOf?: string } = {}) {
     const method = init?.method ?? 'GET'
     if (method === 'GET' && url.pathname === '/repos/o/r/releases') {
       return new Response(JSON.stringify([{ ...initial, assets }]))
+    }
+    if (
+      method === 'GET' &&
+      url.pathname === `/repos/o/r/commits/${encodeURIComponent(`tags/${TAG}`)}`
+    ) {
+      return new Response(JSON.stringify({ sha: options.tagNames ?? COMMIT }))
+    }
+    if (method === 'GET' && url.pathname === `/repos/o/r/compare/main...${COMMIT}`) {
+      return new Response(JSON.stringify({ status: options.status ?? 'behind' }))
     }
     if (method === 'DELETE') {
       const i = assets.findIndex((a) => url.pathname === `/repos/o/r/releases/assets/${a.id}`)
@@ -91,6 +107,34 @@ function fake(initial: Release, options: { failUploadOf?: string } = {}) {
   const gh = new GitHub({ token: 't', repository: 'o/r', fetch: fetchFn as typeof fetch })
   return { gh, assets, writes }
 }
+
+describe('whether a release is on main, in the clone', () => {
+  it('says no for a commit beside main, and nothing for one it does not have', () => {
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+        cwd: dir,
+        encoding: 'utf8',
+      }).trim()
+    git('init', '-q')
+    const commit = (...parent: string[]) => {
+      const tree = git('hash-object', '-w', '-t', 'tree', '/dev/null')
+      return git(
+        'commit-tree',
+        tree,
+        '-m',
+        `c${parent.length}`,
+        ...parent.flatMap((p) => ['-p', p]),
+      )
+    }
+    const base = commit()
+    const main = commit(base)
+    const beside = commit(base, main)
+    const clone = new Git(dir)
+    expect(clone.isAncestor(base, main)).toBe(true)
+    expect(clone.isAncestor(beside, main)).toBe(false)
+    expect(() => clone.isAncestor('ab'.repeat(20), main)).toThrow()
+  })
+})
 
 describe('which releases lack their package', () => {
   const complete = packageFiles('1.2.3').map((name, id) => ({
@@ -166,6 +210,7 @@ describe('which releases lack their package', () => {
       'cli@1.2.3',
       'node-agent@1.2.3/../x',
       'node-agent@1.2.3\n',
+      'node-agent@01.2.3',
     ]) {
       expect(agentVersion(t), t).toBeUndefined()
     }
@@ -191,19 +236,19 @@ describe('reading a built package', () => {
 describe('attaching a package', () => {
   it('uploads every file, the checksums last', async () => {
     const f = fake(release())
-    await attachPackage(f.gh, TAG, dir, [])
+    await attachPackage(f.gh, AT, dir, [])
     expect(f.writes).toEqual(packageFiles('1.2.3').map((n) => `upload ${n}`))
   })
 
   it('finishes an upload that broke off, without touching complete files', async () => {
     const [, arm64 = ''] = packageFiles('1.2.3')
     const broken = fake(release(), { failUploadOf: arm64 })
-    await expect(attachPackage(broken.gh, TAG, dir, [])).rejects.toThrow('502')
+    await expect(attachPackage(broken.gh, AT, dir, [])).rejects.toThrow('502')
     expect(broken.assets).toHaveLength(1)
     const again = fake(
       release({ assets: [...broken.assets, { id: 7, name: arm64, state: 'starter', size: 0 }] }),
     )
-    await attachPackage(again.gh, TAG, dir, [])
+    await attachPackage(again.gh, AT, dir, [])
     expect(again.writes).toEqual([
       `delete ${arm64}`,
       ...packageFiles('1.2.3')
@@ -216,30 +261,44 @@ describe('attaching a package', () => {
     const [, , , sums = ''] = packageFiles('1.2.3')
     const other = { id: 7, name: sums, state: 'uploaded', size: 1, digest: 'sha256:00' }
     const f = fake(release({ assets: [other] }))
-    await expect(attachPackage(f.gh, TAG, dir, [])).rejects.toThrow('never replaced')
+    await expect(attachPackage(f.gh, AT, dir, [])).rejects.toThrow('never replaced')
     expect(f.writes).toEqual([])
   })
 
   it('checks without writing when asked to', async () => {
     const f = fake(release())
-    expect(await attachPackage(f.gh, TAG, dir, [], true)).toEqual(
+    expect(await attachPackage(f.gh, AT, dir, [], true)).toEqual(
       packageFiles('1.2.3').map((n) => `${n}: to attach`),
     )
     expect(f.writes).toEqual([])
   })
 
+  it('refuses a commit that is not on main, and a tag that moved, before any write', async () => {
+    for (const status of ['ahead', 'diverged']) {
+      const f = fake(release(), { status })
+      await expect(attachPackage(f.gh, AT, dir, [])).rejects.toThrow('is not on main')
+      expect(f.writes).toEqual([])
+    }
+    const moved = fake(release(), { tagNames: 'cd'.repeat(20) })
+    await expect(attachPackage(moved.gh, AT, dir, [])).rejects.toThrow('names cdcd')
+    expect(moved.writes).toEqual([])
+    await expect(attachPackage(moved.gh, { ...AT, commit: '' }, dir, [])).rejects.toThrow('missing')
+    expect(
+      await attachPackage(fake(release(), { status: 'identical' }).gh, AT, dir, [], true),
+    ).toHaveLength(4)
+  })
+
   it('refuses a draft and a tag of another component', async () => {
-    await expect(attachPackage(fake(release({ draft: true })).gh, TAG, dir, [])).rejects.toThrow(
+    await expect(attachPackage(fake(release({ draft: true })).gh, AT, dir, [])).rejects.toThrow(
       'not a published release',
     )
-    await expect(attachPackage(fake(release()).gh, 'cli@1.2.3', dir, [])).rejects.toThrow(
-      'not a node agent release',
-    )
+    await expect(
+      attachPackage(fake(release()).gh, { ...AT, tag: 'cli@1.2.3' }, dir, []),
+    ).rejects.toThrow('not a node agent release')
   })
 })
 
 describe('signing a package', () => {
-  const COMMIT = 'ab'.repeat(20)
   const newKey = () => {
     const { d = '', x = '' } = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' })
     return {
@@ -283,17 +342,17 @@ describe('signing a package', () => {
     )
     // Without the signature nothing is attached once there is a release key.
     const unsigned = fake(release())
-    await expect(attachPackage(unsigned.gh, TAG, dir, [key])).rejects.toThrow('expected')
+    await expect(attachPackage(unsigned.gh, AT, dir, [key])).rejects.toThrow('expected')
     writeFileSync(join(dir, name), content)
     const f = fake(release())
-    await attachPackage(f.gh, TAG, dir, [key])
+    await attachPackage(f.gh, AT, dir, [key])
     expect(f.writes).toEqual(filesOf('1.2.3', parts).map((n) => `upload ${n}`))
     expect(f.writes.at(-1)).toContain('SHA256SUMS')
     // A later run adds only what is missing and makes the same signature.
     expect(signManifest(readFileSync(join(dir, name.slice(0, -4))), seed)).toBe(content)
     // Signed with a key that is not a release key.
     const other = fake(release())
-    await expect(attachPackage(other.gh, TAG, dir, [newKey().key])).rejects.toThrow('not a release')
+    await expect(attachPackage(other.gh, AT, dir, [newKey().key])).rejects.toThrow('not a release')
     expect([...other.writes, ...unsigned.writes]).toEqual([])
   })
 
@@ -321,6 +380,15 @@ describe('signing a package', () => {
         /^the release key is not a 32-byte seed in base64url$/,
       )
     }
+    await expect(
+      signPackage(fake(release(), { status: 'ahead' }).gh, at, dir, seed, [key]),
+    ).rejects.toThrow('is not on main')
+    await expect(
+      signPackage(fake(release(), { tagNames: 'cd'.repeat(20) }).gh, at, dir, seed, [key]),
+    ).rejects.toThrow('names cdcd')
+    await expect(
+      attachPackage(fake(release()).gh, { ...at, commit: 'cd'.repeat(20) }, dir, []),
+    ).rejects.toThrow('not for commit')
     // The release carries another build: stopped before it is signed.
     const [name = ''] = packageFiles('1.2.3')
     const other = { id: 7, name, state: 'uploaded', size: 1, digest: 'sha256:00' }

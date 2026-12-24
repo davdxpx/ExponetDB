@@ -47,6 +47,7 @@ import { ApiError } from '../../lib/api/errors.ts'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { targetHref } from '../../shell/navigation.ts'
 import { actionError } from '../plans/failure.ts'
 import { offerSqlText } from '../sql/handoff.ts'
@@ -325,7 +326,7 @@ function useBrowseGate(target: Target): {
 } {
   const me = useMe()
   const { client } = useApi()
-  const canReadPolicy = me.effectivePermissions.some((entry) => entry.permission === 'access.read')
+  const canReadPolicy = holdsForAll(me, 'access.read')
   // The setting is read once, not polled: it only decides whether to offer the panel.
   const policy = useQuery({
     ...policySettingsQuery(client),

@@ -3,6 +3,7 @@ import { formatUtc } from '@exponetdb/ui-patterns'
 import type { ResponseOf } from '../../lib/api/client.ts'
 import { t } from '../../lib/i18n/i18n.ts'
 import type { Me } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 
 /**
  * What the access administration pages show and offer, as pure functions:
@@ -20,7 +21,7 @@ export type JwkView = OAuthClient['keys'][number]
 
 /** Whether the person may change clients, service accounts and keys (`access.manage`; the server decides again). */
 export function canManageAccess(me: Me): boolean {
-  return me.effectivePermissions.some((entry) => entry.permission === 'access.manage')
+  return holdsForAll(me, 'access.manage')
 }
 
 export function registrationLabel(registration: OAuthClient['registration']): string {

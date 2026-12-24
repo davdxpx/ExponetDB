@@ -324,12 +324,11 @@ function RevealedToken({
   readonly revealed: EnrollmentTokenReveal
   readonly onHide: () => void
 }): ReactNode {
-  const copy = async (): Promise<void> => {
-    if (await copyToClipboard(revealed.token)) {
-      toast.success(t('infra.enroll.token.copied'))
-    } else {
-      toast.error(t('infra.enroll.token.copyFailed'))
-    }
+  const { client } = useApi()
+  const setup = useQuery(enrollmentTokensQuery(client)).data?.agentSetup
+  const copy = async (what: 'token' | 'setup', text: string): Promise<void> => {
+    if (await copyToClipboard(text)) toast.success(t(`infra.enroll.${what}.copied`))
+    else toast.error(t(`infra.enroll.${what}.copyFailed`))
   }
   return (
     <section
@@ -350,19 +349,53 @@ function RevealedToken({
         {revealed.token}
       </code>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="default" size="small" onClick={() => void copy()}>
+        <Button
+          type="button"
+          variant="default"
+          size="small"
+          onClick={() => void copy('token', revealed.token)}
+        >
           {t('infra.enroll.token.copy')}
         </Button>
         <Button type="button" variant="text" size="small" onClick={onHide}>
           {t('infra.enroll.token.hide')}
         </Button>
       </div>
-      <Admonition type="default" title={t('infra.enroll.commands.title')}>
-        <p className="text-sm">{t('infra.enroll.commands.body')}</p>
-        <pre className="mt-2 overflow-x-auto rounded-sm bg-surface-100 p-2 font-mono text-xs">
-          {ENROLL_COMMANDS.join('\n')}
-        </pre>
-      </Admonition>
+      {setup?.command ? (
+        <Admonition type="default" title={t('infra.enroll.setup.title')}>
+          <p className="text-sm">
+            {t('infra.enroll.setup.body', { version: setup.version ?? '' })}
+          </p>
+          <code
+            id="agent-setup"
+            className="my-2 block select-all whitespace-pre-wrap break-all rounded-sm bg-surface-100 p-2 font-mono text-xs"
+          >
+            {setup.command}
+          </code>
+          <Button
+            type="button"
+            variant="default"
+            size="small"
+            onClick={() => void copy('setup', setup.command ?? '')}
+          >
+            {t('infra.enroll.setup.copy')}
+          </Button>
+        </Admonition>
+      ) : (
+        <Admonition type="default" title={t('infra.enroll.commands.title')}>
+          <p className="text-sm">
+            {t(
+              setup === undefined || setup.state === 'unreadable'
+                ? 'infra.enroll.setup.unread'
+                : 'infra.enroll.setup.none',
+            )}
+          </p>
+          <p className="text-sm">{t('infra.enroll.commands.body')}</p>
+          <pre className="mt-2 overflow-x-auto rounded-sm bg-surface-100 p-2 font-mono text-xs">
+            {ENROLL_COMMANDS.join('\n')}
+          </pre>
+        </Admonition>
+      )}
     </section>
   )
 }

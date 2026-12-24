@@ -17,7 +17,7 @@ export async function countFailure(
   tx: Tx,
   deps: AuthDeps,
   request: AuditRequest,
-  action: 'auth.login' | 'auth.reauth' | 'auth.enrollment',
+  action: 'auth.login' | 'auth.reauth' | 'auth.enrollment' | 'access.person_lookup',
   buckets: readonly Bucket[],
   identity?: { readonly identityId: IdentityId; readonly email: string | null },
 ): Promise<PendingDelivery[]> {
@@ -39,7 +39,10 @@ export async function countFailure(
             lockSeconds: record.lockedNow ? RATE_LIMITS[bucket.kind].lockSeconds : 0,
             ...(bucket.identityId === undefined ? {} : { identityId: bucket.identityId }),
           },
-          result: { status: 'denied', errorCode: 'AUTHENTICATION_FAILED' },
+          result: {
+            status: 'denied',
+            errorCode: action === 'access.person_lookup' ? 'NOT_FOUND' : 'AUTHENTICATION_FAILED',
+          },
         },
         deps.clock,
       )
