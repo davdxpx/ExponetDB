@@ -75,7 +75,7 @@ natively (Studio's shell is not on the ADR-0030 allowlist):
 | **Changes** | `/changes` | plans (awaiting approval, approved, expired), operations (running, failed, needs attention), migration streams per project with environment promotion view (staging ahead of production) |
 | **Infrastructure** | `/infrastructure/servers`, `/clusters`, `/nodes`, `/certificates` | servers, PostgreSQL clusters with placements, node agents (version, capabilities, heartbeat, clock skew), certificates (agent, PostgreSQL server, gateway) with expiry |
 | **Backups** | `/backups` | per cluster: protection state, RPO measured vs objective, last verified backup, PITR window, drills and their evidence |
-| **Access** | `/access/people`, `/roles`, `/service-accounts`, `/oauth-clients`, `/connected-apps`, `/connect` | identities, role bindings, service accounts with their API keys, OAuth/MCP clients, grants per person ("connected applications"), how to connect an MCP client (`/connect`) |
+| **Access** | `/access/people`, `/roles`, `/project-roles`, `/service-accounts`, `/oauth-clients`, `/connected-apps`, `/connect` | identities, role bindings, service accounts with their API keys, OAuth/MCP clients, grants per person ("connected applications"), how to connect an MCP client (`/connect`) |
 | **Audit** | `/audit` | audit search, chain verification status, export |
 | **Settings** | `/settings/products`, `/environments`, `/policies`, `/notifications`, `/installation`, `/break-glass` | registry structure, environment tiers and evidence chain, policy settings, notification inbox and channels, installation info, break-glass grants and review |
 
@@ -148,6 +148,13 @@ plan) and an "Incident access" preset (one target, viewer, operator or
 developer, at most 24 hours, a required reason), and a time-bound binding
 shows its end),
 Roles (`/access/roles`, the catalog and who holds each role where),
+**[DECIDED]** (2026-12-23) Project roles (`/access/project-roles?scope=…`, a
+product or a project; for whoever manages access for one product or project, without
+`access.read`: the live roles that reach something there, who gave them, until
+when, and why one cannot be taken away; a form that names a person by the
+address of their account and says before the plan when somebody above has to
+approve; a project's page links to it;
+[`authorization.md` §3.4](../08-auth-and-security/authorization.md#34-roles-given-in-one-product-or-project)),
 **[DECIDED]** (maturation F-2, 2026-12-05) Access review (`/access/review`,
 `GET /access-review`: the live bindings that reach production, who, role,
 where, granted by, since, until, covered production targets, flags with

@@ -89,6 +89,7 @@ function grantsStore(
             binding_id: newId('rlb', 2000 + i),
             role_id: 'custom',
             scope_kind: g.scope.kind,
+            expires_at: null,
             scope_id:
               g.scope.kind === 'global'
                 ? null
