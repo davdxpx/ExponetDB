@@ -15,7 +15,7 @@ cd "$(dirname "$0")/../.."
 export pg="${LAB_PG:-16}"
 steps=(record install files user configuration postgres ident-$pg/main hba-$pg/main reload-$pg/main role-$pg/main
   enroll enrolled trust enable start complete)
-all=(fresh check terminal refusals broken-file early held renamed changed enrolling clusters)
+all=(one-line one-line-refusals fresh check terminal refusals broken-file early held renamed changed enrolling clusters)
 for step in "${steps[@]}"; do all+=("cut-$step"); done
 all+=(removed remove-refusals remove-kept remove-by-hand remove-enrolling remove-beside remove-restart)
 for step in stop stopped record postgres "role-$pg/main" "hba-$pg/main" "ident-$pg/main" "reload-$pg/main" units files data user record-gone programs versions; do
@@ -42,6 +42,8 @@ if [ "${1:-}" != --one ]; then
   cp -r packaging/systemd packaging/sysusers.d packaging/tmpfiles.d "$release/"
   echo lab > "$release/doc/node-runbook.md"
   CGO_ENABLED=0 go test -c -o "$work/lab/lab.test" ./packaging/setup-lab
+  chmod -R go+rX "$work/lab"
+  tar -czf "$release.tar.gz" -C "$work/lab" "${release##*/}"
   SETUP_LAB_PACK="$release" SETUP_LAB_VERSION=$version "$work/lab/lab.test" -test.run '^TestPack$' > /dev/null
   chmod -R go+rX "$work/lab"
   export work prefix image version
@@ -123,6 +125,90 @@ started="$(sql 'SELECT pg_postmaster_start_time()')"
 before="$(picture)"
 
 case "$scenario" in
+  one-line*)
+    # The line ExponetDB shows, as a person with sudo pastes it: one-line.txt is
+    # what packages/nodes makes of a release, held to it by its own test.
+    files="$work/$host.files"; mkdir "$files"
+    name="exponetdb-node-$version"
+    cp "$work/lab/$name-linux-amd64.tar.gz" "$work/lab/$name.manifest.json" "$files/"
+    # This build knows no release key: no signature is looked at, only its digest.
+    echo unsigned > "$files/$name.manifest.json.sig"
+    hex() { sha256sum "$files/$name$1" | cut -d ' ' -f 1; }
+    of() { printf "$1%.0s" {1..32}; }
+    sed "s/0\.0\.0/$version/g; s/$(of a1)/$(hex -linux-amd64.tar.gz)/; s/$(of a3)/$(hex .manifest.json)/; s/$(of a4)/$(hex .manifest.json.sig)/" \
+      packaging/setup-lab/one-line.txt > "$work/$host.line"
+    docker cp -q "$files" "$host:/opt/files"
+    docker cp -q "$work/$host.line" "$host:/opt/line"
+    on chmod -R a+rX /opt/files /opt/line
+    on useradd -m -s /bin/bash person
+    on sh -c "printf '%s\n' 'person ALL=(ALL) NOPASSWD: ALL' 'Defaults env_keep += \"EXPONETDB_NODE_E2E_CLOCK EXPONETDB_NODE_HELPER_E2E_FAULTS\"' > /etc/sudoers.d/lab; chmod 0440 /etc/sudoers.d/lab"
+    on sh -c 'echo 127.0.0.1 github.com >> /etc/hosts'
+    docker exec -d -e SETUP_LAB_CA=/usr/local/share/ca-certificates/lab.crt -e SETUP_LAB_FILES=/opt/files -e "SETUP_LAB_VERSION=$version" \
+      "$host" /opt/lab/lab.test -test.run '^TestDownloads$' -test.timeout 2h
+    until_true 20 on test -s /usr/local/share/ca-certificates/lab.crt || fail "nothing serves the release"
+    on update-ca-certificates > /dev/null 2>&1
+    before="$(picture)"
+    # The keyboard: the token and the answer, each once the line asks for it.
+    paste() { # answer; "nothing" leaves the line waiting for the token
+      on bash -c "rm -f /run/seen /run/ended; asked() { until grep -qs \"\$1\" /run/seen; do [ ! -e /run/ended ] || exit 0; sleep 0.2; done; sleep 0.5; }
+        ([ $1 = nothing ] || { asked 'nrollment token'; cat /root/token; asked 'Type yes'; echo $1; }; until [ -e /run/ended ]; do sleep 0.2; done) |
+        { runuser -u person -- env EXPONETDB_NODE_E2E_CLOCK=synchronized EXPONETDB_NODE_HELPER_E2E_FAULTS=/run/lab-fault \
+          timeout --foreground 90 script -qec \"\$(cat /opt/line)\" /dev/null | tee /run/seen; touch /run/ended; }" > "$work/$host.out" 2>&1 || true
+    }
+    tidy() { [ -z "$(on sh -c 'ls -d /root/exponetdb-node.* 2> /dev/null')" ] || fail "the download was left behind"; } ;;&
+  one-line)
+    paste no
+    says "nothing was changed"
+    unchanged "a no"
+    tidy
+    # The setup dies in the middle; the same line goes on. This time without curl.
+    on sh -c 'echo "setup role-'"$pg"'/main crash" > /run/lab-fault'
+    paste yes
+    on test ! -e /run/lab-fault || fail "the step was not reached"
+    ! grep -q "Done. The node agent runs" "$work/$host.out" || fail "it did not stop"
+    tidy
+    on mv /usr/bin/curl /usr/bin/curl.away
+    paste yes
+    on mv /usr/bin/curl.away /usr/bin/curl
+    says "Done. The node agent runs"
+    tidy
+    works
+    paste yes
+    says "Nothing to do."
+    on /usr/sbin/exponetdb-node-helper remove --yes > "$work/$host.out" 2>&1 || fail "the removal"
+    unchanged "the line and the removal together" ;;
+  one-line-refusals)
+    for file in "$name-linux-amd64.tar.gz" "$name.manifest.json" "$name.manifest.json.sig"; do
+      on cp -a "/opt/files/$file" /opt/kept
+      on sh -c "echo x >> /opt/files/$file"
+      paste yes
+      says "Not installed: this download is not the release that ExponetDB named."
+      ! grep -q "enrollment token" "$work/$host.out" || fail "it asked for the token all the same"
+      unchanged "a changed $file"; tidy
+      on rm "/opt/files/$file"
+      paste yes
+      says "$file could not be downloaded."
+      unchanged "a missing $file"; tidy
+      on mv /opt/kept "/opt/files/$file"
+    done
+    # Somebody else answers in the place of GitHub.
+    on mv /usr/local/share/ca-certificates/lab.crt /opt/lab.crt
+    on update-ca-certificates --fresh > /dev/null 2>&1
+    before="$(picture)"
+    paste yes
+    says "could not be downloaded."
+    unchanged "another server"; tidy
+    # The terminal is closed while it waits for the token.
+    on cp /etc/ssl/certs/ca-certificates.crt /opt/kept
+    on sh -c 'cat /opt/lab.crt >> /etc/ssl/certs/ca-certificates.crt'
+    paste nothing & pid=$!
+    until_true 30 on pgrep -f 'linux-amd64 setup' || fail "the setup did not start"
+    on pkill -KILL -x script
+    until_true 20 on sh -c '! pgrep -f "linux-amd64 [s]etup"' || fail "the setup goes on without its terminal"
+    until_true 5 on sh -c '! ls -d /root/exponetdb-node.*' || fail "the download was left behind"
+    kill "$pid" 2> /dev/null || true
+    on mv /opt/kept /etc/ssl/certs/ca-certificates.crt
+    unchanged "a closed terminal" ;;
   fresh)
     with_token || fail "the setup"
     works
