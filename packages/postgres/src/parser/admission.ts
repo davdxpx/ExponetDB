@@ -8,6 +8,8 @@ import {
   SETTING_BEARING_RELATIONS,
   SETTING_COLUMNS,
 } from './allowlist.ts'
+import { joinedColumn, lastField, rangesOf, readsWholeRow } from './column-refs.ts'
+import { cteReferences } from './cte-scope.ts'
 import type { SupportedMajor } from './majors.ts'
 import {
   type JsonNode,
@@ -374,6 +376,24 @@ function settingCallRefusal(body: JsonNode): string | undefined {
   return isReadableSetting(value) ? undefined : value
 }
 
+/**
+ * A `SELECT` and the arms of its set operations, which the tree holds without a node wrapper, so
+ * that a walk never reaches them as a `SelectStmt`.
+ */
+function selectArms(body: JsonNode): JsonNode[] {
+  const arms: JsonNode[] = []
+  const open: unknown[] = [body]
+  while (open.length > 0) {
+    const next = open.pop()
+    if (typeof next !== 'object' || next === null) continue
+    const arm = nodeType(next)?.type === 'SelectStmt' ? nodeType(next)?.body : (next as JsonNode)
+    if (arm === undefined) continue
+    arms.push(arm)
+    open.push(arm['larg'], arm['rarg'])
+  }
+  return arms
+}
+
 /** Checks one statement body (a read) node by node. */
 function checkTree(
   major: SupportedMajor,
@@ -385,7 +405,8 @@ function checkTree(
   profile: Profile,
 ): Refusal | undefined {
   const settingsRules = profile === 'read'
-  const ctes = new Set<string>()
+  const ctes = cteReferences(root)
+  const ranges = rangesOf(root, ctes)
   // Every name a qualified column reference may start with, and the columns a
   // reference into a function in FROM may name.
   const rangeRefs = new Set<string>()
@@ -399,9 +420,6 @@ function checkTree(
   }
   walk(root, (type, body) => {
     if (refusal !== undefined) return false
-    if (type === 'CommonTableExpr' && typeof body['ctename'] === 'string') {
-      ctes.add(body['ctename'])
-    }
     const name = rangeName(type, body)
     if (name !== undefined) rangeRefs.add(name)
     if (
@@ -445,11 +463,12 @@ function checkTree(
       return false
     }
     if (type === 'SelectStmt') {
-      if (Array.isArray(body['lockingClause']) && body['lockingClause'].length > 0) {
+      const arms = selectArms(body)
+      if (arms.some((a) => Array.isArray(a['lockingClause']) && a['lockingClause'].length > 0)) {
         refusal = refuse('QUERY_NOT_READ_ONLY', 'locking_clause', { statement })
         return false
       }
-      if (body['intoClause'] !== undefined) {
+      if (arms.some((a) => a['intoClause'] !== undefined)) {
         refusal = refuse('QUERY_NOT_READ_ONLY', 'select_into', { statement })
         return false
       }
@@ -525,20 +544,22 @@ function checkTree(
       })
       return false
     }
-    // Role settings by column, or by the `*` or whole row of a relation that carries them, and
-    // a setting reader called as `t.current_setting` (SEC-01).
+    // A join that compares or merges the role settings names them in no column reference.
+    const joined =
+      settingBearing && type === 'JoinExpr' ? joinedColumn(body, SETTING_COLUMNS) : undefined
+    if (joined !== undefined) {
+      refusal = refuse('QUERY_CONSTRUCT_UNSUPPORTED', 'setting', { construct: joined, statement })
+      return false
+    }
+    // Role settings by column, or by the whole row of a relation that carries them in any of its
+    // spellings, and a setting reader called as `t.current_setting` (SEC-01).
     if (settingsRules && type === 'ColumnRef' && Array.isArray(body['fields'])) {
-      const fields = body['fields'].map(nodeType)
-      const last = fields[fields.length - 1]
-      const lastName = last?.type === 'String' ? last.body['sval'] : undefined
-      const star = last?.type === 'A_Star'
-      const wholeRow =
-        fields.length === 1 && typeof lastName === 'string' && rangeRefs.has(lastName)
+      const { name: lastName, star } = lastField(body)
       if (
-        (typeof lastName === 'string' &&
+        (lastName !== undefined &&
           (SETTING_COLUMNS.has(lastName) ||
-            (fields.length >= 2 && SETTING_FUNCTIONS.has(lastName)))) ||
-        (settingBearing && (star || wholeRow))
+            (body['fields'].length >= 2 && SETTING_FUNCTIONS.has(lastName)))) ||
+        (settingBearing && readsWholeRow(major, body, ranges))
       ) {
         refusal = refuse('QUERY_CONSTRUCT_UNSUPPORTED', 'setting', {
           construct: star ? '*' : String(lastName),
@@ -612,10 +633,14 @@ function checkTree(
     if (type === 'RangeVar') {
       const schema = typeof body['schemaname'] === 'string' ? body['schemaname'] : null
       const name = typeof body['relname'] === 'string' ? body['relname'] : ''
-      if (schema === null && ctes.has(name)) {
+      const secret =
+        isSecretRelation(schema, name) || (settingsRules && isSettingsView(schema, name))
+      // A data read may not use such a name for a CTE either: the refusal then never rests on
+      // the scope rules alone. A verify.sql keeps it (see Profile).
+      if (ctes.has(body) && !(settingsRules && secret)) {
         return true
       }
-      if (isSecretRelation(schema, name) || (settingsRules && isSettingsView(schema, name))) {
+      if (secret) {
         refusal = refuse('QUERY_CONSTRUCT_UNSUPPORTED', 'relation_secret', {
           construct: `${schema ?? 'pg_catalog'}.${name}`,
           ...at(body),
