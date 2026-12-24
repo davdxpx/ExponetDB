@@ -132,8 +132,23 @@ endpoint but `enroll`. Per request:
   deadline has its stream reset, which the agent retries); a session without
   a verified client certificate gets one stream and is closed after its
   request, and each address gets 20 such requests a minute
-  (`RATE_LIMITED`); one long poll per node at a time (`RATE_LIMITED`);
-  refusals of enrollment, proofs and certificates are logged at `info` with
+  (`RATE_LIMITED`); **[DECIDED]** (2026-12-24) a handshake may take 10 s;
+  connections without a verified client certificate, those in their
+  handshake included, are at most 256, at most 128 from one address, and
+  end after 30 s. When this share is full one of them is closed at random,
+  never the new one. An enrollment whose request is complete leaves the
+  share, because its token is spent while it runs: at most 64 run at once
+  (`RATE_LIMITED` before the token is looked at). Its connection waits at most
+  60 s for the answer and has 5 s to receive it. A node has
+  at most 16 connections; the next one ends the oldest with its oldest
+  certificate. `agent.connections_closed` is a warning, at most one a minute
+  for each limit (`reason` is `share`, `age` or `node`), with the number of
+  connections it ended (`apps/server/src/interfaces/gateway/connections.ts`). Connected nodes are
+  never touched by a flood; a node that connects during one competes with the
+  new connections that arrive during its handshake, so a limit on new
+  connections in the firewall stays useful;
+  one long poll per node at a time (`RATE_LIMITED`);
+  refusals of enrollment, proofs and certificates are logged as warnings with
   the token or node id;
 - `enroll`: no client certificate; proofs of possession, then the token
   (`NODE_ENROLLMENT_REFUSED`, one code for every token failure), then I-6

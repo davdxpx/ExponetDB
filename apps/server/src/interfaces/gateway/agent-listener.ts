@@ -36,6 +36,7 @@ import {
 } from '@exponetdb/contracts'
 import { type JsonValue, parseJson } from '@exponetdb/kernel'
 import type { Logger } from '@exponetdb/observability'
+import { type ClosedFor, type ConnectionLimits, Connections } from './connections.ts'
 
 /**
  * The gateway's agent listener ([control-plane.md §5](../../../../../exponetdb-docs/07-node-agent/control-plane.md#5-gateway),
@@ -58,14 +59,29 @@ import type { Logger } from '@exponetdb/observability'
  * body over the budget or the deadline has its stream reset, which the
  * agent retries); a session without a verified client certificate gets one
  * stream and is closed after its request, and each address gets
- * `ANONYMOUS_PER_MINUTE` such requests.
+ * `ANONYMOUS_PER_MINUTE` such requests. Connections without a verified
+ * certificate have a share and a lifetime of their own, and every node has a share
+ * ({@link Connections}), so that nobody holds the places of the others.
  */
 
 const MAX_CONNECTIONS = 1024
+const HANDSHAKE_MS = 10_000
+const LIMITS: ConnectionLimits = {
+  unknown: 256,
+  // Half of them: a proxy or NAT can show all nodes under one address.
+  unknownPerAddress: 128,
+  // The handshake, the body and as long again for the answer.
+  unknownMs: HANDSHAKE_MS + 2 * NODE_PROTOCOL_LIMITS.bodySecondsMax * 1000,
+  enrolling: 64,
+  // The agent gives up after as long.
+  enrollingMs: 60_000,
+  answerMs: 5_000,
+  perNode: 16,
+}
 const BUFFERED_BYTES_MAX = 64 * 1024 * 1024
 const ANONYMOUS_PER_MINUTE = 20
 const AGENT_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
-/** Refusals worth an operator's attention, logged at info with the ids. */
+/** Refusals worth an operator's attention, logged as warnings with the ids. */
 const NOTABLE = new Set([
   'NODE_ENROLLMENT_REFUSED',
   'NODE_PROOF_INVALID',
@@ -90,6 +106,10 @@ export interface AgentListenerOptions {
   readonly logger: Logger
   /** The body deadline (tests); NODE_PROTOCOL_LIMITS.bodySecondsMax otherwise. */
   readonly bodyDeadlineMs?: number
+  /** Tests; the constants of this file otherwise. */
+  readonly limits?: Partial<ConnectionLimits>
+  /** Between two warnings about closed connections (tests). */
+  readonly closedReportMs?: number
 }
 
 export interface AgentListener {
@@ -423,6 +443,7 @@ interface StreamContext {
   readonly budget: Budget
   readonly anonymous: AnonymousLimit
   readonly bodyDeadlineMs: number
+  readonly connections: Connections
 }
 
 async function serveStream(
@@ -442,6 +463,7 @@ async function serveStream(
   let code: string | undefined
   let body: unknown
   let refusedReason: string | undefined
+  let enrolled: (() => void) | undefined
   try {
     if (route === undefined) {
       throw new Refusal('NOT_FOUND')
@@ -477,6 +499,13 @@ async function serveStream(
       throw new Refusal('VALIDATION_FAILED')
     }
     body = parsed.value
+    if (presented === undefined) {
+      const socket = stream.session?.socket
+      enrolled = socket === undefined ? undefined : ctx.connections.enrolling(socket)
+      if (enrolled === undefined) {
+        throw new Refusal('RATE_LIMITED')
+      }
+    }
     const result = await route.handle(parsed.value, presented, jobMatch?.[1], controller.signal)
     const checked = route.response.safeParse(result)
     if (!checked.success) {
@@ -494,6 +523,7 @@ async function serveStream(
       send(stream, p.status, p.body)
     }
   } finally {
+    enrolled?.()
     // A session without a client certificate serves one request.
     if (presented === undefined) {
       stream.session?.close()
@@ -513,6 +543,20 @@ async function serveStream(
     } else {
       ctx.logger.debug('agent.request', code === undefined ? fields : { ...fields, code })
     }
+  }
+}
+
+/** At most one warning a minute for each limit, with the number of connections it ended in it. */
+function closedReporter(logger: Logger, everyMs: number): (reason: ClosedFor) => void {
+  const closed = new Map<ClosedFor, number>()
+  return (reason) => {
+    const count = closed.get(reason)
+    closed.set(reason, (count ?? 0) + 1)
+    if (count !== undefined) return
+    setTimeout(() => {
+      logger.warn('agent.connections_closed', { reason, count: closed.get(reason) })
+      closed.delete(reason)
+    }, everyMs).unref()
   }
 }
 
@@ -537,21 +581,32 @@ export function listenAgentApi(options: AgentListenerOptions): Promise<AgentList
     allowHTTP1: false,
     ALPNProtocols: ['h2'],
     settings: { maxConcurrentStreams: 16 },
+    handshakeTimeout: HANDSHAKE_MS,
   })
   server.setTimeout(120_000)
   server.maxConnections = MAX_CONNECTIONS
+  const connections = new Connections(
+    { ...LIMITS, ...options.limits },
+    closedReporter(options.logger, options.closedReportMs ?? 60_000),
+  )
   const ctx: StreamContext = {
     table,
     logger: options.logger,
     budget: { used: 0 },
     anonymous: new AnonymousLimit(),
     bodyDeadlineMs: options.bodyDeadlineMs ?? NODE_PROTOCOL_LIMITS.bodySecondsMax * 1000,
+    connections,
   }
+  server.on('connection', (socket) => connections.opened(socket))
   const sessions = new Set<ServerHttp2Session>()
   server.on('session', (session) => {
     sessions.add(session)
     session.once('close', () => sessions.delete(session))
-    if (!(session.socket as TLSSocket).authorized) {
+    const socket = session.socket as TLSSocket
+    if (socket.authorized) {
+      const peer = socket.getPeerCertificate(false)
+      connections.verified(socket, String(peer.subject.CN), Date.parse(peer.valid_to))
+    } else {
       session.settings({ maxConcurrentStreams: 1 })
     }
   })
