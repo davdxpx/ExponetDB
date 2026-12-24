@@ -29,18 +29,16 @@ export interface MatrixColumn {
 }
 
 export function matrixColumns(stream: MigrationStream, path: string): readonly MatrixColumn[] {
-  return stream.environments
-    .slice()
-    .sort((a, b) => a.rank - b.rank)
-    .map((environment) => ({
-      slug: environment.slug,
-      displayName: environment.displayName,
-      tier: environment.tier,
-      current: environment.target?.path === path,
-      hasTarget: environment.target !== null,
-      mirrorObservedAt: environment.mirror?.observedAt ?? null,
-      divergent: environment.mirror?.divergent === true,
-    }))
+  // In the server's evidence order, which rank alone does not give.
+  return stream.environments.map((environment) => ({
+    slug: environment.slug,
+    displayName: environment.displayName,
+    tier: environment.tier,
+    current: environment.target?.path === path,
+    hasTarget: environment.target !== null,
+    mirrorObservedAt: environment.mirror?.observedAt ?? null,
+    divergent: environment.mirror?.divergent === true,
+  }))
 }
 
 export function matrixBundles(stream: MigrationStream): readonly Bundle[] {

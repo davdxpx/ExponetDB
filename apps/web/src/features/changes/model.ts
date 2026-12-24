@@ -330,14 +330,12 @@ export function outcomeKey(
  * absent, which the timeline shows as `unknown`, never "not applied".
  */
 export function timelineOf(stream: MigrationStream): MigrationTimelineData {
-  const environments = [...stream.environments]
-    .sort((a, b) => a.rank - b.rank)
-    .map((environment) => ({
-      id: environment.slug,
-      name: environment.displayName,
-      tier: environment.tier,
-      evidenceFrom: environment.evidenceFrom,
-    }))
+  const environments = stream.environments.map((environment) => ({
+    id: environment.slug,
+    name: environment.displayName,
+    tier: environment.tier,
+    evidenceFrom: environment.evidenceFrom,
+  }))
   const bundles = stream.bundles.map((bundle) => ({
     id: bundle.migrationId,
     slug: bundle.name,

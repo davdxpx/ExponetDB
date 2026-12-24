@@ -112,13 +112,6 @@ export type EvidenceState =
 type StreamEnvironment = MigrationStream['environments'][number]
 type StreamBundle = MigrationStream['bundles'][number]
 
-/** The environments of the stream in evidence order (by rank, then slug). */
-export function environmentsInOrder(stream: MigrationStream): readonly StreamEnvironment[] {
-  return [...stream.environments].sort(
-    (a, b) => a.rank - b.rank || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0),
-  )
-}
-
 /**
  * The evidence of one bundle for a destination environment. `tier` is the
  * destination's tier as the page knows it; anything but exactly `nonprod`
@@ -206,9 +199,13 @@ export function candidatesFor(
   return candidates
 }
 
-/** The environments a bundle can be planned on: those with a target the person may see. */
+/**
+ * The environments a bundle can be planned on: those with a target the person may see. In the
+ * server's evidence order; sorting by rank here would put production before the environment it
+ * takes its evidence from when both have the same rank.
+ */
 export function plannableEnvironments(stream: MigrationStream): readonly StreamEnvironment[] {
-  return environmentsInOrder(stream).filter((e) => e.target !== null)
+  return stream.environments.filter((e) => e.target !== null)
 }
 
 /**
