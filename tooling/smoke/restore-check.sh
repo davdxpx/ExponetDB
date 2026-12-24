@@ -23,9 +23,10 @@ cleanup() {
 trap cleanup EXIT
 bad() { echo "FAILED: $*" >&2; exit 1; }
 
+bash "$root/tooling/ci/pull-images.sh" "$pg_image"
 docker network create "$run_id" >/dev/null
 start_postgres() { # <name> <superuser>
-  docker run -d --name "$run_id-$1" --network "$run_id" -e POSTGRES_USER="$2" -e POSTGRES_DB=postgres \
+  docker run -d --pull=never --name "$run_id-$1" --network "$run_id" -e POSTGRES_USER="$2" -e POSTGRES_DB=postgres \
     -e POSTGRES_PASSWORD="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')" "$pg_image" >/dev/null
   for _ in $(seq 1 60); do
     docker exec "$run_id-$1" pg_isready -q -h 127.0.0.1 -U "$2" && return
