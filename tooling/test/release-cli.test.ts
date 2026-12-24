@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, generateKeyPairSync } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -724,5 +724,54 @@ describe('the release train', () => {
     gh.releases.push({ id: 3, tag_name: 'node-agent@0.8.2', draft: false, assets: [] })
     git(work, 'tag', '-a', '-m', 'x', 'node-agent@0.8.2', keyed)
     expect((await run(gh)).output).toBe(`tag=node-agent@0.8.2\ncommit=${keyed}\nsign=true\n`)
+
+    // A tag beside main is named and ignored; the newest release on main is still built.
+    git(work, 'checkout', '-q', '--detach')
+    git(work, 'commit', '-q', '--allow-empty', '-m', 'beside main')
+    const beside = git(work, 'rev-parse', 'HEAD')
+    git(work, 'checkout', '-q', '-')
+    git(work, 'tag', 'node-agent@0.9.0', beside)
+    gh.releases.push({ id: 4, tag_name: 'node-agent@0.9.0', draft: false, assets: [] })
+    const ignored = await run(gh)
+    expect(ignored.output).toBe(`tag=node-agent@0.8.2\ncommit=${keyed}\nsign=true\n`)
+    expect(ignored.out).toContain('warning: the release node-agent@0.9.0 is not on main: ignored')
+    // An older one is only listed.
+    git(work, 'tag', 'node-agent@0.7.5', beside)
+    gh.releases.push({ id: 5, tag_name: 'node-agent@0.7.5', draft: false, assets: [] })
+    expect((await run(gh)).out).toContain('- the release node-agent@0.7.5 is not on main: ignored')
+  })
+})
+
+describe('server-sbom', () => {
+  const locked = (version: string) =>
+    JSON.stringify({
+      workspaces: {
+        'apps/server': { name: '@x/server', dependencies: { left: version } },
+        'apps/web': { name: '@x/web' },
+      },
+      packages: { left: [`left@${version}`, '', {}, `sha512-${'A'.repeat(86)}==`] },
+    })
+  const dockerfile =
+    'FROM node:24@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'
+
+  it('describes the commit of the tag, not the checkout, and only a commit on main', async () => {
+    const released = commit('release', { 'bun.lock': locked('1.0.0'), Dockerfile: dockerfile })
+    git(work, 'tag', 'exponetdb@1.2.3.4')
+    commit('later', { 'bun.lock': locked('2.0.0') })
+    write('bun.lock', locked('3.0.0'))
+    const output = join(dir, 'output')
+    const env = { GITHUB_OUTPUT: output }
+    expect(await main(['server-sbom', dir, 'exponetdb@1.2.3.4'], env, { root: work })).toBe(0)
+    const file = 'exponetdb-1.2.3.4.cdx.json'
+    const text = readFileSync(join(dir, file), 'utf8')
+    expect(text).toContain(released)
+    expect(text).toContain('pkg:npm/left@1.0.0')
+    expect(text).not.toMatch(/left@[23]/)
+    expect(readFileSync(output, 'utf8')).toBe(`tag=exponetdb@1.2.3.4\nname=${file}\n`)
+
+    git(work, 'commit', '-q', '-a', '-m', 'beside main')
+    git(work, 'tag', 'exponetdb@1.2.3.5')
+    expect(await main(['server-sbom', dir, 'exponetdb@1.2.3.5'], env, { root: work })).not.toBe(0)
+    expect(existsSync(join(dir, 'exponetdb-1.2.3.5.cdx.json'))).toBe(false)
   })
 })

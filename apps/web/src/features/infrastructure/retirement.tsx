@@ -17,7 +17,7 @@ import { ApiError } from '../../lib/api/errors.ts'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { holds } from '../access/fields.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { operationPath } from '../changes/model.ts'
 import { type ReasonProblem, reasonCodeProblem } from '../configuration/lifecycle-model.ts'
 import { ReasonCodeField } from '../configuration/reason-code-field.tsx'
@@ -93,7 +93,7 @@ export interface RetirementSubject {
  */
 export function RetirementSection({ subject }: { readonly subject: RetirementSubject }): ReactNode {
   const me = useMe()
-  const allowed = holds(me, 'registry.manage')
+  const allowed = holdsForAll(me, 'registry.manage')
   return (
     <div className="flex flex-col gap-4" data-retirement={subject.kind}>
       <Effects kind={subject.kind} />
@@ -403,7 +403,7 @@ export function RetireDatabaseButton({
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [problem, setProblem] = useState<ReasonProblem | undefined>(undefined)
-  if (!holds(me, 'registry.manage')) return null
+  if (!holdsForAll(me, 'registry.manage')) return null
   const retire = async (): Promise<void> => {
     const found = reasonCodeProblem(reason, false)
     setProblem(found)

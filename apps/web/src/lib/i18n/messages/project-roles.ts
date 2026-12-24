@@ -1,0 +1,63 @@
+/** The page "Project roles": who has a role in one product or project, and giving one there. */
+export const projectRolesMessages = {
+  'projectRoles.title': 'Project roles',
+  'projectRoles.description':
+    'Who has a role in a product or project, who gave it, and giving or taking away one there.',
+  'projectRoles.where': 'Product or project',
+  'projectRoles.where.product': '{name} (whole product)',
+  'projectRoles.where.failed': 'The products and projects could not be read: {reason}',
+  'projectRoles.where.gone': 'Not available to you',
+  'projectRoles.where.gone.body':
+    'You do not manage access for the product or project of this link, or it does not exist. Choose another one.',
+  'projectRoles.where.choose': 'Choose one',
+  'projectRoles.where.cut': 'Only the first {count} products and projects are listed.',
+  'projectRoles.where.none': 'No product or project yet',
+  'projectRoles.where.none.body':
+    'Your role manages access, but no product or project is registered where it applies.',
+  'projectRoles.give': 'Give somebody a role',
+  'projectRoles.give.email': 'Email address of their account',
+  'projectRoles.give.email.hint':
+    'The exact address. Somebody without an account needs an invitation from an administrator of the installation first.',
+  'projectRoles.give.email.missing': 'Enter the email address of the person.',
+  'projectRoles.give.notFound':
+    'No active account has this address. Check the spelling, or ask an administrator of the installation to invite the person.',
+  'projectRoles.give.covers': 'Applies to',
+  'projectRoles.give.covers.product': 'The whole product {name}',
+  'projectRoles.give.covers.project': 'The whole project {name}',
+  'projectRoles.give.covers.environment': 'Environment {name}',
+  'projectRoles.give.covers.target': 'Database {name}',
+  'projectRoles.give.covers.failed': 'Single databases could not be listed: {reason}',
+  'projectRoles.give.covers.cut': 'Only the first {count} databases are listed.',
+  'projectRoles.give.above':
+    'This role can manage access or approve changes. Somebody whose own role reaches further than yours has to approve it before it takes effect. You and the person who gets it cannot.',
+  'projectRoles.give.submit': 'Create plan to give this role',
+  'projectRoles.about.viewer': 'Sees databases, schemas, health and backups. Reads no rows.',
+  'projectRoles.about.developer': 'Also reads rows and plans and applies migrations.',
+  'projectRoles.about.operator':
+    'Plans, applies and approves migrations, runs backups, prepares restores. Reads no rows.',
+  'projectRoles.about.admin': 'Does everything there, including giving roles.',
+  'projectRoles.about.auditor': 'Sees the same as a viewer and reads the audit.',
+  'projectRoles.list': 'Roles that reach {name}',
+  'projectRoles.list.what': 'Project roles',
+  'projectRoles.list.empty': 'Nobody has a role here',
+  'projectRoles.list.empty.body': 'No live role reaches this product or project.',
+  'projectRoles.list.more': 'The first {count} roles are listed.',
+  'projectRoles.role.where': 'Where',
+  'projectRoles.role.everywhere': 'The whole installation',
+  'projectRoles.role.until': 'Until',
+  'projectRoles.role.until.never': 'No end',
+  'projectRoles.role.givenBy': 'Given by',
+  'projectRoles.role.givenBy.setup': 'Setup of the installation',
+  'projectRoles.role.givenBy.gone': 'No longer manages access here',
+  'projectRoles.role.above': 'Given above',
+  'projectRoles.role.service': 'Service account',
+  'projectRoles.role.disabled': 'Disabled account',
+  'projectRoles.role.name': 'Name',
+  'projectRoles.remove': 'Remove role {role} of {who} at {scope}',
+  'projectRoles.keep.own': 'This is your own role. Somebody above you changes it.',
+  'projectRoles.keep.owner': 'Only an owner takes a role away from an owner.',
+  'projectRoles.keep.above': 'Changed by whoever manages access there.',
+  'projectRoles.keep.service_account':
+    'Roles of a service account are changed by an administrator of the installation.',
+  'projectRoles.keep.beyond_own_role': 'This role allows more than your own.',
+} as const

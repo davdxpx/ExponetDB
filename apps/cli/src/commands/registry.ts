@@ -1,5 +1,5 @@
 import { SERVER_PROVIDERS } from '@exponetdb/contracts'
-import type { Environment } from '@exponetdb/sdk'
+import type { Environment, Operations } from '@exponetdb/sdk'
 import { EXIT } from '../cli/exit.ts'
 import { pairs, planCommand } from '../cli/planning.ts'
 import { arg, flag, listCommand, showCommand } from '../cli/reads.ts'
@@ -22,6 +22,7 @@ import { result } from '../output/model.ts'
 const READ = ['targets.read']
 const NODES = ['nodes.read']
 const MANAGE = ['registry.manage']
+const ACCESS_MANAGE = ['access.manage']
 
 const health = (h: { readonly state: string; readonly observedAt: string } | null, now: number) =>
   h === null ? 'unknown' : `${h.state} (${ago(h.observedAt, now)})`
@@ -60,6 +61,30 @@ async function environmentRef(remote: Remote, productId: string, ref: string): P
     if (found !== undefined) return found.id
   }
   throw new CliError('NOT_FOUND', `No environment ${ref} in this product is visible to you.`)
+}
+
+/** The roles that reach a product or a project (authorization.md §3.4). */
+const SCOPE_ROLE_COLUMNS = [
+  { title: 'ROLE' },
+  { title: 'PERSON', flexible: true },
+  { title: 'SCOPE', flexible: true },
+  { title: 'GIVEN BY', flexible: true },
+  { title: 'ENDS' },
+]
+
+function scopeRoleRow(
+  r: Operations['listProjectRoles']['response']['items'][number],
+): readonly string[] {
+  const giver = r.givenBy
+  return [
+    r.roleId,
+    r.identity.displayName ?? r.identity.label,
+    r.scopeName ?? r.scope.kind,
+    giver === null
+      ? '-'
+      : `${giver.displayName ?? giver.label}${giver.stillManages ? '' : ' (no longer manages access here)'}`,
+    r.expiresAt ?? '-',
+  ]
 }
 
 const PROJECT_ARG = 'A project id (prj_…) or path (product/project).'
@@ -158,6 +183,23 @@ export const registryCommands: readonly CommandSpec[] = [
       },
     ],
     next: (p) => [`exponetdb environment list ${p.id}`],
+  }),
+  listCommand({
+    path: ['product', 'roles'],
+    summary:
+      'Roles that reach something in this product: who holds them, who gave them, until when.',
+    group: 'access',
+    args: [{ name: 'product', description: 'A product id (prd_…) or slug.', required: true }],
+    action: 'product.role.list',
+    scopes: ACCESS_MANAGE,
+    output: 'ScopeRoleList',
+    title: 'product roles',
+    operation: 'listProductRoles',
+    noun: 'role',
+    params: async (i, r) => ({ productId: await productRef(r, arg(i, 'product')) }),
+    columns: SCOPE_ROLE_COLUMNS,
+    row: scopeRoleRow,
+    empty: 'Nobody has a role here.',
   }),
   planCommand({
     path: ['product', 'create'],
@@ -394,6 +436,23 @@ export const registryCommands: readonly CommandSpec[] = [
         ],
       },
     ],
+  }),
+  listCommand({
+    path: ['project', 'roles'],
+    summary:
+      'Roles that reach something in this project: who holds them, who gave them, until when.',
+    group: 'access',
+    args: [{ name: 'project', description: PROJECT_ARG, required: true }],
+    action: 'project.role.list',
+    scopes: ACCESS_MANAGE,
+    output: 'ScopeRoleList',
+    title: 'project roles',
+    operation: 'listProjectRoles',
+    noun: 'role',
+    params: async (i, r) => ({ projectId: await projectRef(r, arg(i, 'project')) }),
+    columns: SCOPE_ROLE_COLUMNS,
+    row: scopeRoleRow,
+    empty: 'Nobody has a role here.',
   }),
   planCommand({
     path: ['project', 'create'],
