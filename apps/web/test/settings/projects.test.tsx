@@ -129,6 +129,24 @@ describe('the projects page', () => {
     expect(world.reads('/api/v1/products')).toHaveLength(0)
   })
 
+  it('offers the changes of the product somebody manages, and not those of another', async () => {
+    const world = projectsWorld()
+    world.scopes = [{ kind: 'product', productId: PRODUCT }]
+    world.on('GET', '/api/v1/projects', {
+      items: [
+        project(),
+        project({ id: BILLING, productId: OTHER_PRODUCT, slug: 'billing', path: 'bank/billing' }),
+      ],
+      nextCursor: null,
+    })
+    mountApp('/settings/projects', world)
+    expect(await screen.findByRole('button', { name: 'New project' })).toBeVisible()
+    await waitFor(() => expect(document.querySelectorAll('.project-list > li')).toHaveLength(2))
+    const [own, other] = [...document.querySelectorAll<HTMLElement>('.project-list > li')]
+    expect(within(own as HTMLElement).queryByRole('button', { name: 'Edit project' })).toBeVisible()
+    expect(within(other as HTMLElement).queryByRole('button', { name: 'Edit project' })).toBeNull()
+  })
+
   it('shows loading, a failed read and a partial list truthfully, and never a failed read as empty', async () => {
     const world = projectsWorld()
     const hold = deferred()

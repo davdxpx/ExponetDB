@@ -11,7 +11,7 @@ export interface ErrorDisplayProps extends Omit<ComponentPropsWithoutRef<'div'>,
    */
   title: string
   /**
-   * The reason, in a monospace block. Shown as text, never as markup.
+   * The reason: a sentence or more, line breaks kept. Shown as text, never as markup.
    * @example "The target did not answer within 5 seconds."
    */
   message: string
@@ -60,9 +60,8 @@ export const ErrorDisplay = forwardRef<HTMLDivElement, ErrorDisplayProps>(
         </CardHeader>
 
         <div className="border-y border-warning-500 bg-warning-200 px-4 py-3">
-          <pre className="font-mono text-xs break-words whitespace-pre-wrap text-warning-600">
-            {message}
-          </pre>
+          {/* Reasons are sentences, some of them long: reading type, with their line breaks kept. */}
+          <p className="m-0 text-sm break-words whitespace-pre-wrap text-warning-600">{message}</p>
         </div>
 
         {children}

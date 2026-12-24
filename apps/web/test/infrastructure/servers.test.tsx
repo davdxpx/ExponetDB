@@ -310,6 +310,29 @@ describe('the server page', () => {
     ])
   })
 
+  it.each([
+    ['for the whole installation', [{ kind: 'global' }], 1],
+    ['for one product', [{ kind: 'product', productId: 'prd_01M4S900000000000000000001' }], 0],
+  ])(
+    'offers a new cluster and an enrollment with registry.manage as far as it reaches, %s',
+    async (_, scopes, n) => {
+      const world = new World()
+      world.permissions = ['nodes.read', 'registry.manage']
+      world.permissionScopes.set('registry.manage', scopes)
+      mountApp(`/infrastructure/servers/${SERVER}`, world)
+      await screen.findByRole('heading', { level: 2, name: 'Clusters on this server' })
+      await screen.findByRole('heading', { level: 2, name: 'Server' })
+      await waitFor(() => {
+        expect(
+          screen.queryAllByRole('button', {
+            name: 'Register cluster on this server',
+          }),
+        ).toHaveLength(n)
+        expect(screen.queryAllByRole('button', { name: 'Plan enrollment' })).toHaveLength(n)
+      })
+    },
+  )
+
   it('carries the production frame for a production server', async () => {
     const world = new World()
     world.servers = [server({ derivedTier: 'prod' })]
