@@ -13,8 +13,9 @@ import { usePlanAction } from '../../lib/api/plan-action.ts'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsAt, holdsForSomeProduct } from '../../lib/session/holds-at.ts'
 import { CreateButton } from '../../lib/ui/create-button.tsx'
-import { Field, holds, NativeSelect } from '../access/fields.tsx'
+import { Field, NativeSelect } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
 import {
   byRank,
@@ -50,7 +51,8 @@ type Sheet =
 export function EnvironmentsPage(): ReactNode {
   const { client } = useApi()
   const me = useMe()
-  const canManage = holds(me, 'registry.manage')
+  // An environment belongs to its product: a role in one product manages those of that product.
+  const canCreate = holdsForSomeProduct(me, 'registry.manage')
   const [sheet, setSheet] = useState<Sheet | undefined>(undefined)
   const products = useQuery(productsQuery(client))
   const readable = toReadable(products, {
@@ -64,14 +66,14 @@ export function EnvironmentsPage(): ReactNode {
       title={t('settings.environments.title')}
       description={t('settings.environments.description')}
       actions={
-        canManage ? (
+        canCreate ? (
           <CreateButton onClick={() => setSheet({ kind: 'new', product: undefined })}>
             {t('settings.environments.new')}
           </CreateButton>
         ) : undefined
       }
     >
-      {canManage ? null : (
+      {canCreate ? null : (
         <p className="text-sm text-foreground-light">{t('settings.registry.missing')}</p>
       )}
       <ListView
@@ -91,7 +93,6 @@ export function EnvironmentsPage(): ReactNode {
               <ProductEnvironments
                 key={product.id}
                 product={product}
-                canManage={canManage}
                 onNew={() => setSheet({ kind: 'new', product })}
                 onEdit={(environment) => setSheet({ kind: 'edit', product, environment })}
               />
@@ -114,16 +115,21 @@ export function EnvironmentsPage(): ReactNode {
 
 function ProductEnvironments({
   product,
-  canManage,
   onNew,
   onEdit,
 }: {
   readonly product: Product
-  readonly canManage: boolean
   readonly onNew: () => void
   readonly onEdit: (environment: Environment) => void
 }): ReactNode {
   const { client } = useApi()
+  const me = useMe()
+  const canManage = holdsAt(me, 'registry.manage', { productId: product.id })
+  // A change of an environment is a production decision: only a role on a production one carries it.
+  const manages = (environment: Environment): boolean =>
+    canManage ||
+    (environment.tier === 'prod' &&
+      holdsAt(me, 'registry.manage', { environmentId: environment.id }))
   const environments = useQuery(environmentsQuery(client, product.id))
   const id = useId()
   const readable = toReadable(environments, {
@@ -167,7 +173,7 @@ function ProductEnvironments({
                   <EnvironmentRow
                     key={environment.id}
                     environment={environment}
-                    onEdit={canManage ? () => onEdit(environment) : undefined}
+                    onEdit={manages(environment) ? () => onEdit(environment) : undefined}
                   />
                 ))}
               </ul>
@@ -256,6 +262,7 @@ function NewEnvironmentSheet({
   readonly onClose: () => void
 }): ReactNode {
   const { client } = useApi()
+  const me = useMe()
   const products = useQuery(productsQuery(client))
   const [productId, setProductId] = useState(initial?.id ?? '')
   const product = products.data?.items.find((item) => item.id === productId) ?? initial
@@ -283,7 +290,9 @@ function NewEnvironmentSheet({
                 aria-invalid={error !== undefined}
                 options={[
                   { value: '', label: t('settings.environments.sheet.product.placeholder') },
-                  ...page.items.map((item) => ({ value: item.id, label: item.slug })),
+                  ...page.items
+                    .filter((item) => holdsAt(me, 'registry.manage', { productId: item.id }))
+                    .map((item) => ({ value: item.id, label: item.slug })),
                 ]}
                 onChange={(event) => {
                   setProductId(event.target.value)

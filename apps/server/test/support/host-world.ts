@@ -67,6 +67,15 @@ const CLUSTER_SCRIPT = fileURLToPath(
 
 export const run = promisify(execFile)
 
+/**
+ * The agent under test is of a release up to `version` (tooling/dev/mixed-versions.sh sets
+ * EXDB_NODE_AGENT_RELEASE). A scenario may then expect less, where that agent cannot do more.
+ */
+export function agentUpTo(version: string): boolean {
+  const release = process.env['EXDB_NODE_AGENT_RELEASE']
+  return release !== undefined && release.localeCompare(version, 'en', { numeric: true }) <= 0
+}
+
 export interface Instance {
   readonly localName: string
   readonly port: number
