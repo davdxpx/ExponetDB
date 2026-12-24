@@ -97,9 +97,6 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/account/passkeys-section.tsx': { tests: ACCOUNT },
   'src/features/account/security-page.tsx': { tests: ACCOUNT },
   'src/features/account/sessions-section.tsx': { tests: ACCOUNT },
-  'src/features/activity/activity-page.tsx': {
-    tests: ['target-pages/activity.test.tsx', TARGET_PAGES],
-  },
   'src/features/activity/timeline-section.tsx': {
     tests: ['target-pages/activity.test.tsx', TARGET_PAGES],
   },

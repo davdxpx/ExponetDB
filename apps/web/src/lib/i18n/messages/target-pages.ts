@@ -369,15 +369,12 @@ const driftMessages = {
 
 const activityMessages = {
   'activity.description': 'What happened to this database, and who asked for what.',
-  'activity.loadMore': 'Load more',
   'activity.viewPlan': 'View plan',
-  'activity.audit.title': 'Audit events',
+  'activity.audit.title': 'Audit log',
   'activity.audit.description':
-    'Who asked for what, newest first. Actors are pseudonyms; a client name is what the client called itself.',
-  'activity.audit.what': 'Audit events',
-  'activity.audit.caption': 'Audit events of this target, newest first',
-  'activity.audit.more': 'More audit events exist than the pages read so far.',
-  'activity.audit.reason': 'Reason:',
+    'Every recorded action on this database, also refused ones and reads of its data.',
+  'activity.audit.open': 'Open the audit log of this database',
+  'activity.audit.denied': 'To open it you need the permission audit.read.',
 } as const
 
 const configurationMessages = {

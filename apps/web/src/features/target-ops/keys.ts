@@ -19,7 +19,6 @@ export const opsKeys = {
   findings: (path: string, filters: object) => ['target-ops', 'findings', path, filters] as const,
   report: (path: string, reportId: string) => ['target-ops', 'report', path, reportId] as const,
   operations: (targetId: string) => ['target-ops', 'operations', targetId] as const,
-  audit: (targetId: string) => ['target-ops', 'audit', targetId] as const,
   policy: () => ['target-ops', 'policy'] as const,
   credentials: (clusterId: string) => ['target-ops', 'credentials', clusterId] as const,
   pgSettings: (path: string) => ['target-ops', 'pg-settings', path] as const,
@@ -148,26 +147,6 @@ export function operationsQuery(client: ApiClient, targetId: string) {
     queryKey: opsKeys.operations(targetId),
     queryFn: ({ signal, pageParam }) =>
       client.operation('listOperations', {
-        query: {
-          target: targetId,
-          actor: 'any',
-          limit: OPS_PAGE_LIMIT,
-          ...(pageParam === null ? {} : { cursor: pageParam }),
-        },
-        signal,
-      }),
-    initialPageParam: null as string | null,
-    getNextPageParam: (last) => last.nextCursor,
-    enabled: isTargetId(targetId),
-    refetchInterval: OPS_POLL_MS,
-  })
-}
-
-export function auditQuery(client: ApiClient, targetId: string) {
-  return infiniteQueryOptions({
-    queryKey: opsKeys.audit(targetId),
-    queryFn: ({ signal, pageParam }) =>
-      client.operation('searchAuditEvents', {
         query: {
           target: targetId,
           actor: 'any',

@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import {
   AGO,
-  auditEvent,
   BIDI,
   finding,
   HOSTILE,
@@ -60,15 +59,12 @@ const row = (root: HTMLElement, selector: string): HTMLElement => {
 }
 
 describe('the activity page', () => {
-  it('asks for the operations and the audit events of this target only', async () => {
+  it('asks for the operations of this target only', async () => {
     const w = world()
     mountOps(PAGE, w)
     await timeline()
-    await screen.findByRole('list', { name: 'Audit events of this target, newest first' })
-    for (const pattern of [OPERATIONS, AUDIT]) {
-      const query = new URL(w.callsTo('GET', pattern)[0]?.url ?? '', 'http://x').searchParams
-      expect(query.get('target')).toBe('tgt_00000000000000000000000002')
-    }
+    const query = new URL(w.callsTo('GET', OPERATIONS)[0]?.url ?? '', 'http://x').searchParams
+    expect(query.get('target')).toBe('tgt_00000000000000000000000002')
   })
 
   it('folds how the list is made behind one line, and opens it under an empty list', async () => {
@@ -604,96 +600,40 @@ describe('the activity page', () => {
     expect(within(root).queryByText('No problem to show')).toBeNull()
   })
 
-  it('shows an audit event with actor, client marked unverified, action, outcome and links', async () => {
-    mountOps(PAGE, world())
-    const audit = await section('Audit events')
-    const list = await within(audit).findByRole('list', {
-      name: 'Audit events of this target, newest first',
-    })
-    expect(within(list).getByText('human #1')).toBeInTheDocument()
-    expect(within(list).getByText('migration.apply (completed)')).toBeInTheDocument()
-    expect(within(list).getByText('Succeeded')).toBeInTheDocument()
-    expect(within(list).getAllByText(/name not verified/i).length).toBeGreaterThan(0)
-    expect(within(list).getByRole('link', { name: 'View plan' })).toHaveAttribute(
-      'href',
-      `/changes/plans/pln_${ulid(1)}`,
-    )
-    expect(within(list).getByRole('link', { name: 'View operation' })).toHaveAttribute(
-      'href',
-      `/changes/operations/op_${ulid(1)}`,
-    )
+  it('leads to the audit log of this database and does not repeat it', async () => {
+    const w = world()
+    w.permissions.push('audit.read')
+    mountOps(PAGE, w)
+    const audit = await section('Audit log')
+    expect(
+      within(audit).getByRole('link', { name: 'Open the audit log of this database' }),
+    ).toHaveAttribute('href', '/audit?target=tgt_00000000000000000000000002')
+    await timeline()
+    expect(w.callsTo('GET', AUDIT)).toHaveLength(0)
   })
 
-  it('shows a named "not permitted" state, not an empty list, without audit.read', async () => {
+  it('names the permission instead of a link without audit.read for this database', async () => {
     const w = world()
-    w.fail('GET', AUDIT, 403, 'PERMISSION_DENIED')
+    w.permissions.push('audit.read')
+    w.scopes.set('audit.read', [{ kind: 'target', targetId: 'tgt_00000000000000000000000009' }])
     mountOps(PAGE, w)
-    const audit = await section('Audit events')
-    expect(await within(audit).findByText('audit.read')).toBeInTheDocument()
-    expect(within(audit).getByText(/You do not have access to audit events/)).toBeInTheDocument()
-    expect(within(audit).queryByRole('list')).toBeNull()
-    expect(within(audit).queryByText(/found no audit events/)).toBeNull()
+    const audit = await section('Audit log')
+    expect(
+      within(audit).getByText('To open it you need the permission audit.read.'),
+    ).toBeInTheDocument()
+    expect(within(audit).queryByRole('link')).toBeNull()
     // The timeline still shows.
     expect((await timeline()).querySelector('[data-operation]')).not.toBeNull()
   })
 
-  it('shows a failed audit read as failed, never as empty', async () => {
+  it('renders hostile text as marked text', async () => {
     const w = world()
-    w.fail('GET', AUDIT, 500, 'INTERNAL_ERROR')
-    mountOps(PAGE, w)
-    const audit = await section('Audit events')
-    expect(await within(audit).findByText(/Could not read audit events/)).toBeInTheDocument()
-    expect(within(audit).queryByText(/found no audit events/)).toBeNull()
-  })
-
-  it('says empty only after a successful read', async () => {
-    const w = world()
-    w.on('GET', AUDIT, { items: [], nextCursor: null })
-    w.on('GET', OPERATIONS, { items: [], nextCursor: null })
-    mountOps(PAGE, w)
-    expect(await screen.findByText(/found no audit events/)).toBeInTheDocument()
-    expect(await screen.findByText('No entry to show')).toBeInTheDocument()
-  })
-
-  it('says more pages exist and loads them with the cursor', async () => {
-    const w = world()
-    w.on('GET', AUDIT, (request) =>
-      request.url.includes('cursor=c2')
-        ? { status: 200, body: { items: [auditEvent(2)], nextCursor: null } }
-        : { status: 200, body: { items: [auditEvent(1)], nextCursor: 'c2' } },
-    )
-    mountOps(PAGE, w)
-    const audit = await section('Audit events')
-    expect(await within(audit).findByText(/Showing part of audit events/)).toBeInTheDocument()
-    const { default: userEvent } = await import('@testing-library/user-event')
-    await userEvent.setup().click(within(audit).getByRole('button', { name: 'Load more' }))
-    await within(audit).findByText('human #2')
-    expect(within(audit).getByText('human #1')).toBeInTheDocument()
-  })
-
-  it('renders hostile actor, client and reason text as marked text', async () => {
-    const w = world()
-    w.on('GET', AUDIT, {
-      items: [
-        auditEvent(1, {
-          actor: { identityId: null, kind: 'human', label: HOSTILE },
-          client: { clientId: null, grantId: null, kind: 'mcp', sessionId: null },
-          reason: `because ${HOSTILE}`,
-        }),
-      ],
-      nextCursor: null,
-    })
     w.on('GET', OPERATIONS, {
       items: [operation(1, { kind: `x.${HOSTILE}`, errorCode: null })],
       nextCursor: null,
     })
     w.on('GET', FINDINGS, { items: [finding(1, { summary: HOSTILE })], nextCursor: null })
     mountOps(PAGE, w)
-    const audit = await section('Audit events')
-    await within(audit).findByRole('list', { name: 'Audit events of this target, newest first' })
-    expect(audit.querySelector('script')).toBeNull()
-    expect(audit.textContent).toContain('⟨U+202E⟩')
-    expect(audit.textContent).not.toContain(BIDI)
     const root = await timeline()
     expect(root.querySelector('script')).toBeNull()
     expect(row(root, '[data-problem]').textContent).toContain('⟨U+202E⟩')
@@ -715,7 +655,6 @@ describe('the activity page', () => {
   it('has no accessibility violations', async () => {
     mountOps(PAGE, world())
     await timeline()
-    await screen.findByRole('list', { name: 'Audit events of this target, newest first' })
     expect(await axeViolations(document.body)).toEqual([])
   })
 })

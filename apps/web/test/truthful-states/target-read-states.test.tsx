@@ -2,7 +2,6 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  auditEvent,
   finding,
   mountOps,
   OpsWorld,
@@ -24,7 +23,6 @@ vi.mock('../../src/shell/app-shell.tsx', async () => ({
 
 afterEach(cleanup)
 
-const AUDIT = /\/api\/v1\/audit-events\?/
 const OPERATIONS = /\/api\/v1\/operations\?/
 const FINDINGS = /\/api\/v1\/findings\?/
 
@@ -56,19 +54,14 @@ async function staleAfterFailure(
 }
 
 describe('the activity page', () => {
-  it('shows an old read of the audit events and the history as stale, with their age and a refresh', async () => {
+  it('shows an old read of the history as stale, with its age and a refresh', async () => {
     const w = world()
     const { queryClient } = mountOps(`/t/${TARGET}/activity`, w)
-    await screen.findByRole('list', { name: 'Audit events of this target, newest first' })
-    // Both reads must have succeeded once before they fail: on a loaded machine the
+    // The read must have succeeded once before it fails: on a loaded machine the
     // operations read could still be in its first fetch, which would then fail with no
     // earlier read to show (a failed state, rightly not a stale one).
     await waitFor(() => expect(document.querySelector('#timeline [data-operation]')).not.toBeNull())
-    await staleAfterFailure(w, queryClient, [AUDIT, OPERATIONS], 'Audit events')
-    expect(
-      screen.getByRole('list', { name: 'Audit events of this target, newest first' }),
-    ).toBeVisible()
-    expect(screen.getAllByText(/Showing an earlier read of history/i).length).toBeGreaterThan(0)
+    await staleAfterFailure(w, queryClient, [OPERATIONS], 'history')
     expect(document.querySelector('#timeline [data-operation]')).not.toBeNull()
   })
 
@@ -80,14 +73,6 @@ describe('the activity page', () => {
       await screen.findByText(/The list ends at .* Older entries are not read yet/),
     ).toBeInTheDocument()
     expect(screen.queryByText('No entry to show')).toBeNull()
-  })
-
-  it('names what is missing when more audit events exist than the pages read, never as empty', async () => {
-    const w = world()
-    w.on('GET', AUDIT, { items: [auditEvent(1)], nextCursor: 'c2' })
-    mountOps(`/t/${TARGET}/activity`, w)
-    expect(await screen.findByText(/Showing part of audit events/)).toBeInTheDocument()
-    expect(screen.queryByText(/found no audit events/)).toBeNull()
   })
 })
 
