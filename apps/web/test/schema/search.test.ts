@@ -7,6 +7,7 @@ import {
   objectKeyOf,
   pageOfKind,
   panelStateOf,
+  rowsListHref,
   type SchemaSearch,
   schemaPageHref,
   schemaSearch,
@@ -255,5 +256,14 @@ describe('links to the SQL page', () => {
     expect(sqlHref(TARGET, '')).toBeUndefined()
     expect(sqlHref(TARGET, 'x'.repeat(16_385))).toBeUndefined()
     expect(sqlHref(TARGET, 'x'.repeat(16_384))).toBeDefined()
+  })
+})
+
+describe('the data page narrowed to a name', () => {
+  it('has an address only for a name its filter takes', () => {
+    expect(rowsListHref(TARGET, 'public', 'orders')).toBe(
+      '/t/shop/platform/staging/data?q=orders&schema=public',
+    )
+    expect(rowsListHref(TARGET, 'public', `or${BIDI}ders`)).toBeUndefined()
   })
 })

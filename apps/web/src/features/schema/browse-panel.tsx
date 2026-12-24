@@ -378,6 +378,8 @@ export function BrowsePanel(props: {
 export function BrowseGated(props: {
   readonly route: TargetRoute
   readonly target: Target
+  /** What a person can still open when the gate is closed. */
+  readonly closed?: ReactNode
   readonly children: ReactNode
 }): ReactNode {
   const Link = useLinkComponent()
@@ -385,30 +387,36 @@ export function BrowseGated(props: {
   switch (gate.kind) {
     case 'not_permitted':
       return (
-        <NotPermittedState
-          what={nounPhrase('schema.browse.gate.what')}
-          permission={gate.permission}
-          scope={gate.scope}
-          headingLevel={HEADING}
-        />
+        <div className="flex flex-col gap-3">
+          <NotPermittedState
+            what={nounPhrase('schema.browse.gate.what')}
+            permission={gate.permission}
+            scope={gate.scope}
+            headingLevel={HEADING}
+          />
+          {props.closed}
+        </div>
       )
     case 'reads_off':
       return (
-        <Admonition
-          type="warning"
-          title={t('schema.browse.off.title')}
-          description={
-            <span data-state="reads-off">
-              {t('schema.browse.off.body')}{' '}
-              <Link
-                href={`${targetHref(props.route, '/configuration')}#data-read`}
-                className="underline"
-              >
-                {t('schema.browse.off.link')}
-              </Link>
-            </span>
-          }
-        />
+        <div className="flex flex-col gap-3">
+          <Admonition
+            type="warning"
+            title={t('schema.browse.off.title')}
+            description={
+              <span data-state="reads-off">
+                {t('schema.browse.off.body')}{' '}
+                <Link
+                  href={`${targetHref(props.route, '/configuration')}#data-read`}
+                  className="underline"
+                >
+                  {t('schema.browse.off.link')}
+                </Link>
+              </span>
+            }
+          />
+          {props.closed}
+        </div>
       )
     case 'open':
       return (

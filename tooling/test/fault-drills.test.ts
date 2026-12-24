@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -36,8 +37,8 @@ function titles(path: string): string[] {
 }
 
 /**
- * Runs every scenario there is with every pair: a new one runs by itself. Only the two that install
- * an agent of their own are left out, where the pair cannot do what they test.
+ * Runs every scenario there is with every pair: a new one runs by itself. Left out are only those
+ * that test what the older agent cannot do yet, and the one that makes its own pair.
  */
 const MIXED_LOOP = `failed=""
 for nth in $releases; do
@@ -56,8 +57,15 @@ for nth in $releases; do
   fi
   for file in "$mixed"/apps/server/test/host/*.host.test.ts; do
     scenario="$(basename "$file" .host.test.ts)"
-    # The agents up to 0.9 cannot update themselves (ADR-0042) and cut a running change off when stopped.
-    if [[ "$scenario" =~ ^(update|agent-stop)$ ]] && [[ "\${EXDB_NODE_AGENT_RELEASE:-}" =~ ^0\\.[0-9]\\. ]]; then continue; fi
+    # The newest agent release that cannot do what the scenario tests; every later one has to pass it.
+    case "$scenario" in
+      update) without=0.9.0 ;;      # it cannot update itself (ADR-0042)
+      agent-stop) without=0.10.0 ;; # it cuts a running change off when it is stopped
+      *) without="" ;;
+    esac
+    release="\${EXDB_NODE_AGENT_RELEASE:-}"
+    # In order as versions, not as text: 0.9.0, 0.10.0, 0.11.0.
+    if [ -n "$without" ] && [ -n "$release" ] && printf '%s\\n' "$release" "$without" | sort -CV; then continue; fi
     # It makes its own pair of agents, and here the one of this commit is missing.
     if [ "$scenario" = agent-in-place ] && [ "$side" = old-agent ]; then continue; fi
     echo "::group::$side $nth: $scenario"
@@ -70,7 +78,51 @@ for nth in $releases; do
 done
 `
 
+/** The scenarios the loop runs for a pair, asked of the loop's own lines. */
+function scenariosRun(side: string, release: string | undefined): string[] {
+  const from = MIXED_LOOP.indexOf('    # The newest agent release')
+  const to = MIXED_LOOP.indexOf('    echo "::group::')
+  const { EXDB_NODE_AGENT_RELEASE: _, ...env } = process.env
+  const out = execFileSync(
+    'bash',
+    [
+      '-eo',
+      'pipefail',
+      '-c',
+      `side=$1; for scenario in update agent-stop agent-in-place hba; do\n${MIXED_LOOP.slice(from, to)}echo "$scenario"; done`,
+      '-',
+      side,
+    ],
+    {
+      encoding: 'utf8',
+      env: release === undefined ? env : { ...env, EXDB_NODE_AGENT_RELEASE: release },
+    },
+  )
+  return out.trim().split('\n')
+}
+
 describe('the fault drills', () => {
+  it('leave out with an older agent only what that release cannot do', () => {
+    for (const [release, run] of [
+      ['0.8.1', ['hba']],
+      ['0.9.0', ['hba']],
+      ['0.10.0', ['update', 'hba']],
+      ['0.10.1', ['update', 'agent-stop', 'hba']],
+      ['0.11.0', ['update', 'agent-stop', 'hba']],
+      ['0.100.0', ['update', 'agent-stop', 'hba']],
+      ['1.0.0', ['update', 'agent-stop', 'hba']],
+    ] as const) {
+      expect(scenariosRun('old-agent', release), release).toEqual(run)
+    }
+    // The agent of this commit runs them all.
+    expect(scenariosRun('old-server', undefined)).toEqual([
+      'update',
+      'agent-stop',
+      'agent-in-place',
+      'hba',
+    ])
+  })
+
   it('are at least 30, numbered without a gap', () => {
     const numbers = [...doc.matchAll(/^\| (\d+) \|/gm)].map((m) => Number(m[1]))
     expect(numbers.length).toBeGreaterThanOrEqual(30)

@@ -1,4 +1,10 @@
-export { type AgentPackage, type AgentRelease, loadAgentPackage } from './agent-package.ts'
+export {
+  type AgentDownload,
+  type AgentPackage,
+  type AgentRelease,
+  loadAgentPackage,
+} from './agent-package.ts'
+export { agentSetup, setupCommand } from './agent-setup.ts'
 export { newerVersion } from './agent-version.ts'
 export { type BindingReport, bindPendingNodes } from './binding.ts'
 export {
