@@ -12,7 +12,7 @@ import { SwitchDatabasePage } from '../features/target/switch-database-page.tsx'
 import { t } from '../lib/i18n/i18n.ts'
 import { setThemePreference } from '../lib/preferences/theme.ts'
 import { useMe } from '../lib/session/guard.tsx'
-import { heldPermissions } from '../lib/session/holds-at.ts'
+import { offeredPermissions } from '../lib/session/holds-at.ts'
 import { GLOBAL_NAV, navItemShown, shownSections } from './navigation.ts'
 
 /**
@@ -36,7 +36,7 @@ export function ShellCommands(): ReactNode {
   const me = useMe()
   // Only what the navigation offers this person (UXT-3 round 2 F-9).
   const goTo = useMemo<ICommand[]>(() => {
-    const held = heldPermissions(me)
+    const held = offeredPermissions(me)
     const sections = shownSections(held)
     return [
       ...sections
