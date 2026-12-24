@@ -213,6 +213,12 @@ describe('ci.yml', () => {
     )
     expect(installs?.length).toBeGreaterThan(0)
     for (const line of installs ?? []) expect(line).toContain('tooling/ci/download.sh "')
+    // The same for Ubuntu's packages in every other workflow.
+    for (const file of readdirSync(`${ROOT}.github/workflows`)) {
+      for (const [line] of code(read(file)).matchAll(/^.*(apt-get|install-postgresql).*$/gm)) {
+        expect(line, file).toContain('tooling/ci/download.sh "')
+      }
+    }
   })
 
   it('caches only the Bun download cache, keyed on the lockfile', () => {
