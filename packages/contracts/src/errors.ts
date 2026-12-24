@@ -873,6 +873,8 @@ export const ERRORS = {
           ...NODE_FAILURE_REASONS,
           'identity_mismatch',
           'read_again_since',
+          // A check the system started stopped for something that waited.
+          'gave_way',
         ]),
       }),
     ]),

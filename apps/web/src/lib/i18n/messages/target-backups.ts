@@ -30,7 +30,7 @@ export const targetBackupsMessages = {
   'wave9.verify': 'Verify',
   'wave9.verify.title': 'Verify this backup',
   'wave9.verify.body':
-    'The files of the backup are read and checked. Only a restore drill proves that it can be restored.',
+    'The files of the backup are read and checked. Only a restore drill proves that it can be restored. New backups are checked every night without a click, where backup runs are switched on.',
   'wave9.verify.action': 'Start verification',
   'wave9.verify.open': 'A check of this backup is already on its way.',
   'wave9.check.waiting': 'Waits to be checked, since',
@@ -45,6 +45,8 @@ export const targetBackupsMessages = {
     'The check found a problem in the backup or in the WAL archive after it. Found',
   'wave9.check.reason.notRead':
     'The check could not read the backup to its end, so nothing is proven about it. Ended',
+  'wave9.check.reason.gaveWay':
+    'ExponetDB stopped its own check, because other work on the backups came first. It tries again by itself. Stopped',
   'wave9.check.follow': 'Follow the check',
   'wave9.check.why': 'See why and what to do',
   'wave9.verify.notFinished': 'Only a finished backup can be verified.',

@@ -645,6 +645,11 @@ export const ERROR_GUIDANCE = {
       ...IDENTITY_MISMATCH,
       ...READ_AGAIN,
       ...BACKUP_VERIFY_GUIDANCE,
+      gave_way: {
+        resolution: 'none',
+        remediation:
+          'ExponetDB stopped its own check, because an operation somebody asked for was waiting or the time of the next backup had come. This says nothing about the backup. It is tried again by itself.',
+      },
     },
   },
   VERIFICATION_ERROR: {

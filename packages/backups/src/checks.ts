@@ -27,6 +27,31 @@ const OPEN_CHECKS = `SELECT operation_id, state, created_at, updated_at, plan_id
                SELECT operation_id, state, created_at, updated_at, plan_id FROM operations.operations
                 WHERE kind = 'backup.verify' AND state IN ('needs_attention', 'awaiting_approval')`
 
+/**
+ * SQL: nobody knows yet whether the files of catalog row `b` are whole. The catalog also says
+ * `failed` when a check ended without having read the backup, which proves nothing about it.
+ */
+export const UNREAD = unread('b')
+
+/** The same for another alias of `backups.catalog`. */
+export function unread(b: string): string {
+  return `(${b}.verification_state = 'pending' OR ${b}.verification_state = 'failed' AND NOT EXISTS (
+  SELECT 1 FROM backups.runs v WHERE v.run_id = ${b}.verification_run_id AND (v.outcome ->> 'verifyErrors')::float8 > 0))`
+}
+
+/**
+ * SQL: another check of the repository of catalog row `b` found a problem too, and none has passed
+ * since. One alone can come from a moment in which the storage did not answer: the agent counts an
+ * archive it could not list as a problem.
+ */
+export const FOUND_BEFORE = `EXISTS (
+  SELECT 1 FROM backups.runs v
+   WHERE v.repository_id = b.repository_id AND v.purpose = 'verify'
+     AND v.run_id IS DISTINCT FROM b.verification_run_id AND (v.outcome ->> 'verifyErrors')::float8 > 0
+     AND NOT EXISTS (SELECT 1 FROM backups.runs ok
+                      WHERE ok.repository_id = v.repository_id AND ok.purpose = 'verify' AND ok.state = 'succeeded'
+                        AND (ok.outcome ->> 'verifyErrors')::float8 = 0 AND ok.created_at > v.created_at))`
+
 /** The reasons of a check that read the backup and found a problem; any other proves nothing. */
 const FOUND = new Set(['backup_damaged', 'backup_check_failed'])
 

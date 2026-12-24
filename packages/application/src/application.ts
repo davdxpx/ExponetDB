@@ -1349,7 +1349,8 @@ export class Application {
       )
       await count(open.rows)
       // What did not end well, or does not move. The regular backup list read is left out: one per
-      // cluster every five minutes would drown the rest, and its result shows as protection. The
+      // cluster every five minutes would drown the rest, and its result shows as protection. So is
+      // the nightly check of backups, which gives way as designed; findings report its faults. The
       // start of a state is its transition event: a worker renews its lease on the row while it
       // verifies, and a takeover writes an event of another kind. An operation that a recovery
       // closed ends the same way as one that failed; its event names the recovery. Ended ones are
@@ -1384,7 +1385,7 @@ export class Application {
                            WHERE e.operation_id = q.operation_id AND e.to_state = q.state
                              AND e.detail ? 'supersededBy')) o
            LEFT JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
-          WHERE NOT (o.actor_kind = 'system' AND o.kind = '${ROUTINE_KIND}')
+          WHERE NOT (o.actor_kind = 'system' AND o.kind IN ('${ROUTINE_KIND}', '${NIGHTLY_CHECK}'))
           ORDER BY o.operation_id DESC
           LIMIT $1`,
         [FLEET_OPERATION_SCAN + 1, FLEET_SLOW_SECONDS, FLEET_ENDED_SECONDS, madeSince],
@@ -4576,6 +4577,8 @@ const FLEET_ENDED_SECONDS = 48 * 3600
 const FLEET_MADE_MS = 30 * 24 * 3600 * 1000
 /** What the system starts by itself all the time (OD-73), and lists of changes may leave out. */
 const ROUTINE_KIND = 'backup.catalog.refresh' satisfies ActionId
+/** As the system starts it: it may take hours and may give way. Its findings say when that is wrong. */
+const NIGHTLY_CHECK = 'backup.verify' satisfies ActionId
 
 export function isGrantId(value: unknown): value is GrantId {
   return isId('grt', value)

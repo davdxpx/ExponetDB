@@ -10,6 +10,11 @@ const facts = (over: Partial<Parameters<typeof drillFindings>[0]> = {}) => ({
   lastPassedAt: new Date(NOW - 5 * DAY),
   lastFailedAfterPass: false,
   scratchLeft: 0,
+  uncheckedSince: null,
+  overdueSeenAt: null,
+  checksFailed: 0,
+  checksFailedAgain: 0,
+  failedSeenAt: null,
   ...over,
 })
 
@@ -38,5 +43,43 @@ describe('drill findings (restore.md §6)', () => {
   it('a failed newest drill is critical; a scratch left behind is a warning', () => {
     expect(codes(facts({ lastFailedAfterPass: true }))).toEqual(['backup_drill_failed:critical'])
     expect(codes(facts({ scratchLeft: 2 }))).toEqual(['restore_scratch_left:warning'])
+  })
+})
+
+describe('findings of the checks that run by themselves (architecture.md §6)', () => {
+  const scheduled = (over: Partial<ReturnType<typeof facts>>, on = true) =>
+    drillFindings(facts(over), NOW, on).map((w) => `${w.code}:${w.severity}`)
+  const HOUR = 3_600_000
+
+  it('an old backup waits first; two nights after that was seen are a warning, a week is critical', () => {
+    const open = (hours: number) =>
+      scheduled({
+        uncheckedSince: new Date(NOW - 400 * DAY),
+        overdueSeenAt: new Date(NOW - hours * HOUR),
+      })
+    expect(scheduled({ uncheckedSince: new Date(NOW - 23 * HOUR) })).toEqual([])
+    // The first day of an installation with years of backups nobody checked is no fault.
+    expect(scheduled({ uncheckedSince: new Date(NOW - 400 * DAY) })).toEqual([
+      'backup_check_overdue:info',
+    ])
+    expect(open(47)).toEqual(['backup_check_overdue:info'])
+    expect(open(49)).toEqual(['backup_check_overdue:warning'])
+    expect(open(8 * 24)).toEqual(['backup_check_overdue:critical'])
+  })
+
+  it('a problem only one check found is a warning while it is checked again', () => {
+    expect(scheduled({ checksFailed: 1 })).toEqual(['backup_check_failed:warning'])
+    expect(scheduled({ checksFailed: 1, checksFailedAgain: 1 })).toEqual([
+      'backup_check_failed:critical',
+    ])
+    // Nobody is told for ever that it is being checked again.
+    expect(scheduled({ checksFailed: 1, failedSeenAt: new Date(NOW - 25 * HOUR) })).toEqual([
+      'backup_check_failed:critical',
+    ])
+  })
+
+  it('where no check runs by itself nothing is overdue, but a failed one still counts', () => {
+    expect(scheduled({ uncheckedSince: new Date(NOW - 8 * DAY) }, false)).toEqual([])
+    expect(scheduled({ checksFailed: 1 }, false)).toEqual(['backup_check_failed:critical'])
   })
 })

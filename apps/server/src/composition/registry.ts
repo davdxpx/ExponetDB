@@ -4,6 +4,7 @@ import {
   backupRunKinds,
   type ExecutionSettings,
   refreshCatalogsAsSystem,
+  scheduleChecks,
 } from '@exponetdb/backups'
 import type { ControlStore } from '@exponetdb/control-store'
 import {
@@ -237,6 +238,10 @@ export interface ObservationTasks {
   historyPartitions(): Promise<string | undefined>
   /** OD-73: the system's own catalog refresh of every cluster with an observed repository. */
   refreshBackupCatalogs(): Promise<string | undefined>
+  /** What the installation activated: checks run by themselves where backup runs may. */
+  readonly backupExecution: ExecutionSettings['backups']
+  /** The nightly check of the backups nobody has checked (architecture.md §6). */
+  scheduleBackupChecks(): Promise<string | undefined>
 }
 
 /**
@@ -316,6 +321,8 @@ export function observationTasks(
     readonly sampleConcurrency?: number
     readonly retentionDays?: number
     readonly statementRetentionDays?: number
+    /** What the installation activated; without it nothing is checked. */
+    readonly execution?: ExecutionSettings
   } = {},
 ): ObservationTasks {
   const operations = connectorFor(rt, 'worker', { breaker: true })
@@ -542,6 +549,24 @@ export function observationTasks(
       if (pass.failed.length > 0) throw new TaskFailure('catalog_refresh_failed')
       return pass.planned.length === 0 ? 'none_due' : undefined
     },
+    backupExecution: (options.execution ?? EXECUTION_OFF).backups,
+    async scheduleBackupChecks() {
+      const pass = await scheduleChecks(rt.store, {
+        plan: { policy: accept.policy, execution: options.execution ?? EXECUTION_OFF },
+        accept,
+      })
+      for (const refused of pass.refused) {
+        // Other work on the backups and the time of the next one are the plan, not a fault.
+        if (refused.reason === 'cluster_busy' || refused.reason === 'backup_time_near') continue
+        logger.warn('backups.scheduled_check_refused', { ...refused })
+      }
+      for (const { clusterId, error } of pass.failed) {
+        logger.warn('backups.scheduled_check_failed', { clusterId, ...describeError(error) })
+      }
+      if (pass.failed.length > 0) throw new TaskFailure('scheduled_check_failed')
+      if (pass.started.length > 0) return undefined
+      return pass.refused.length > 0 ? 'refused' : 'none_due'
+    },
   }
 }
 
@@ -552,6 +577,7 @@ export function workerObservation(
   rules: ConstructorParameters<typeof RuleRegistry>[0],
   codeVersion: string,
   logger: Pick<Logger, 'warn'>,
+  execution?: ExecutionSettings,
 ): ObservationTasks {
   return observationTasks(
     rt,
@@ -561,5 +587,6 @@ export function workerObservation(
       systemActor: WORKER_ACTOR,
     },
     logger,
+    execution === undefined ? {} : { execution },
   )
 }

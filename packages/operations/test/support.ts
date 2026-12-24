@@ -78,7 +78,7 @@ export interface SyntheticCalls {
 
 export interface SyntheticBehavior {
   readonly execute?: (ctx: ExecutionContext) => Promise<ExecutionOutcome>
-  readonly verify?: () => Promise<'passed' | 'failed' | 'partial' | 'error'>
+  readonly verify?: (ctx: ExecutionContext) => Promise<'passed' | 'failed' | 'partial' | 'error'>
   readonly reconcile?: () => Promise<ReconcileOutcome>
   readonly bindings?: (signal?: AbortSignal) => Promise<readonly { binding: string }[]>
   readonly verifies?: boolean
@@ -112,9 +112,9 @@ export function syntheticKind(
       calls.execute += 1
       return behavior.execute === undefined ? 'applied' : behavior.execute(ctx)
     },
-    async verify() {
+    async verify(ctx) {
       calls.verify += 1
-      return behavior.verify === undefined ? 'passed' : behavior.verify()
+      return behavior.verify === undefined ? 'passed' : behavior.verify(ctx)
     },
     async reconcile() {
       calls.reconcile += 1

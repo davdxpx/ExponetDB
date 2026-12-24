@@ -844,8 +844,8 @@ An image built without a signed release refuses every plan with
   The 30 minutes count from the start job, whoever follows it: a later
   reconciliation of an update that is still open looks once.
 
-The worker runs one operation at a time, so an update holds the others until
-it ends: a few minutes when it goes well, about a quarter of an hour when the
+The worker runs one operation at a time beside backup checks (ADR-0041), so an
+update holds the others until it ends: a few minutes when it goes well, about a quarter of an hour when the
 host has to return, and up to about 40 minutes when the node falls silent after
 the start (30 minutes and the last read job, 5 minutes each, on both sides).
 Each automatic reconciliation of a silent node then costs one read job more. A start the root helper refused is reported after the

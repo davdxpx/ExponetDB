@@ -1,6 +1,8 @@
 import type { Tx } from '@exponetdb/control-store'
 import { newId } from '@exponetdb/kernel'
+import type { BackupExecution } from './activation.ts'
 import { DRILL_COUNTED } from './census.ts'
+import { FOUND_BEFORE, UNREAD, unread } from './checks.ts'
 
 /**
  * The drill findings of [restore.md §6](../../../exponetdb-docs/09-backups-and-restore/restore.md#6-drills),
@@ -10,13 +12,22 @@ import { DRILL_COUNTED } from './census.ts'
  * - `backup_drill_overdue`: the last passed drill is older than the policy's cadence (warning),
  *   or older than twice the cadence (critical);
  * - `backup_drill_failed`: the newest drill run by ExponetDB failed, and no later one passed (critical);
- * - `restore_scratch_left`: a drill's restore older than 24 hours is not discarded (warning).
+ * - `restore_scratch_left`: a drill's restore older than 24 hours is not discarded (warning);
+ * - `backup_check_overdue`: a backup is older than a day, no check has read it or a newer one,
+ *   although checks run by themselves (info; warning once that has lasted two days, critical after a
+ *   week). The time counts from when it was first seen, so nothing is overdue on the first day;
+ * - `backup_check_failed`: a check found a problem in the newest backup of a repository that was read
+ *   (critical; a warning for a day while only one check said so and checks run by themselves).
  *
  * An offline drill (C-35) is an attestation and never counts as a passed
  * drill here. A finding whose condition no longer holds is resolved.
  */
 
 export const SCRATCH_LEFT_AFTER_MS = 24 * 3_600_000
+/** A backup this old has had a night to be checked. */
+export const CHECK_EXPECTED_AFTER_MS = 24 * 3_600_000
+/** Two nights: one a check can miss without anything being wrong. */
+export const CHECK_OVERDUE_AFTER_MS = 48 * 3_600_000
 
 export interface DrillFindingsOutcome {
   readonly clusters: number
@@ -30,6 +41,16 @@ interface ClusterFacts {
   readonly lastPassedAt: Date | null
   readonly lastFailedAfterPass: boolean
   readonly scratchLeft: number
+  /** The oldest listed backup that no check has read, newer than every one that passed. */
+  readonly uncheckedSince: Date | null
+  /** Since when the finding about that is open. */
+  readonly overdueSeenAt: Date | null
+  /** Repositories where a check found a problem in the newest backup that was read. */
+  readonly checksFailed: number
+  /** Those of them where more than one check found one, with none passed since. */
+  readonly checksFailedAgain: number
+  /** Since when the finding about that is open. */
+  readonly failedSeenAt: Date | null
 }
 
 const CODES = [
@@ -37,18 +58,59 @@ const CODES = [
   'backup_drill_overdue',
   'backup_drill_failed',
   'restore_scratch_left',
+  'backup_check_overdue',
+  'backup_check_failed',
 ] as const
 type Code = (typeof CODES)[number]
 
 interface Wanted {
   readonly code: Code
-  readonly severity: 'warning' | 'critical'
+  readonly severity: 'info' | 'warning' | 'critical'
   readonly summary: string
   readonly details: Record<string, string | number | null>
 }
 
-export function drillFindings(f: ClusterFacts, nowMs: number): Wanted[] {
+export function drillFindings(
+  f: ClusterFacts,
+  nowMs: number,
+  /** Whether new backups are checked without anyone asking here. */
+  checksScheduled = false,
+): Wanted[] {
   const out: Wanted[] = []
+  if (checksScheduled && f.uncheckedSince !== null) {
+    if (nowMs - f.uncheckedSince.getTime() > CHECK_EXPECTED_AFTER_MS) {
+      const openMs = f.overdueSeenAt === null ? 0 : nowMs - f.overdueSeenAt.getTime()
+      out.push({
+        code: 'backup_check_overdue',
+        severity:
+          openMs > 7 * 86_400_000
+            ? 'critical'
+            : openMs > CHECK_OVERDUE_AFTER_MS
+              ? 'warning'
+              : 'info',
+        summary:
+          openMs > CHECK_OVERDUE_AFTER_MS
+            ? 'No check has read the newest backups, although ExponetDB tries every night. Check one by hand: the answer says what stands in the way, for example an agent that does not answer or is too old.'
+            : 'The newest backups wait for the check of their files. ExponetDB checks them at night by itself.',
+        details: { uncheckedSince: f.uncheckedSince.toISOString() },
+      })
+    }
+  }
+  if (f.checksFailed > 0) {
+    // One check alone can fail on storage that did not answer; within a day another one tells.
+    const once =
+      checksScheduled &&
+      f.checksFailedAgain === 0 &&
+      (f.failedSeenAt === null || nowMs - f.failedSeenAt.getTime() < 24 * 3_600_000)
+    out.push({
+      code: 'backup_check_failed',
+      severity: once ? 'warning' : 'critical',
+      summary: once
+        ? 'A check found a problem in the newest backup it read, or in the WAL archive after it. ExponetDB checks again at night by itself.'
+        : 'A check found a problem in the newest backup it read, or in the WAL archive after it. See the check for what to do, and make a new backup.',
+      details: { repositories: f.checksFailed },
+    })
+  }
   if (f.cadenceDays !== null) {
     if (f.lastPassedAt === null) {
       out.push({
@@ -90,11 +152,21 @@ export function drillFindings(f: ClusterFacts, nowMs: number): Wanted[] {
   return out
 }
 
+/** SQL: a backup `b` in a repository `r` that the engine lists and ExponetDB reads. */
+const LISTED = `b.state = 'succeeded' AND b.divergence = 'none' AND b.finished_at IS NOT NULL
+                AND r.state <> 'retired' AND r.ownership <> 'external'`
+
 /** One pass over every cluster with a live repository, in the caller's (worker) transaction. */
-export async function maintainDrillFindings(tx: Tx, nowMs: number): Promise<DrillFindingsOutcome> {
+export async function maintainDrillFindings(
+  tx: Tx,
+  nowMs: number,
+  execution: BackupExecution = 'disabled',
+): Promise<DrillFindingsOutcome> {
   const { rows } = await tx.query(
     'backups.findings.drill_facts',
     `SELECT c.cluster_id,
+            coalesce(ct.derived_tier, c.declared_tier) = 'nonprod'
+              AND c.declared_tier IS DISTINCT FROM 'prod' AS nonprod,
             (SELECT (p.body ->> 'drillCadenceDays')::int FROM backups.policies p
               WHERE p.cluster_id = c.cluster_id AND p.state = 'active') AS cadence_days,
             (SELECT max(d.finished_at) FROM backups.drills d
@@ -106,8 +178,33 @@ export async function maintainDrillFindings(tx: Tx, nowMs: number): Promise<Dril
             (SELECT count(*)::int FROM backups.restores x
               WHERE x.cluster_id = c.cluster_id AND x.purpose = 'drill'
                 AND x.state NOT IN ('discarded', 'promoted')
-                AND x.created_at < $1::timestamptz) AS scratch_left
+                AND x.created_at < $1::timestamptz) AS scratch_left,
+            (SELECT min(b.finished_at) FROM backups.catalog b JOIN backups.repositories r USING (repository_id)
+              -- Those the engine expired count for the time: where only one backup is kept, none ever gets old.
+              WHERE r.cluster_id = c.cluster_id AND b.state = 'succeeded' AND b.finished_at IS NOT NULL
+                AND r.state <> 'retired' AND r.ownership <> 'external' AND ${UNREAD}
+                AND EXISTS (SELECT 1 FROM backups.catalog l
+                             WHERE l.repository_id = b.repository_id AND l.state = 'succeeded'
+                               AND l.divergence = 'none' AND l.finished_at >= b.finished_at)
+                AND NOT EXISTS (SELECT 1 FROM backups.catalog p
+                                 WHERE p.repository_id = b.repository_id AND NOT ${unread('p')}
+                                   AND p.finished_at >= b.finished_at)) AS unchecked_since,
+            (SELECT f.first_seen_at FROM observation.subject_findings f
+              WHERE f.cluster_id = c.cluster_id AND f.kind = 'backup' AND f.state = 'open'
+                AND f.dedup_key = 'backup_check_overdue') AS overdue_seen_at,
+            (SELECT f.first_seen_at FROM observation.subject_findings f
+              WHERE f.cluster_id = c.cluster_id AND f.kind = 'backup' AND f.state = 'open'
+                AND f.dedup_key = 'backup_check_failed') AS failed_seen_at,
+            c.state = 'active' AS active, read.failed AS checks_failed, read.failed_again AS checks_failed_again
        FROM registry.clusters c
+       CROSS JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE b.verification_state = 'failed')::int AS failed,
+                   count(*) FILTER (WHERE b.verification_state = 'failed' AND ${FOUND_BEFORE})::int AS failed_again
+              FROM (SELECT DISTINCT ON (b.repository_id) b.* FROM backups.catalog b
+                      JOIN backups.repositories r USING (repository_id)
+                     WHERE r.cluster_id = c.cluster_id AND ${LISTED} AND NOT ${UNREAD}
+                     ORDER BY b.repository_id, b.finished_at DESC) b) read
+       LEFT JOIN registry.cluster_tiers ct ON ct.cluster_id = c.cluster_id
       WHERE c.state <> 'retired'
         AND EXISTS (SELECT FROM backups.repositories r WHERE r.cluster_id = c.cluster_id AND r.state <> 'retired')
       ORDER BY c.cluster_id
@@ -125,8 +222,15 @@ export async function maintainDrillFindings(tx: Tx, nowMs: number): Promise<Dril
         lastPassedAt: row.dateOrNull('last_passed_at'),
         lastFailedAfterPass: row.textOrNull('newest_outcome') === 'failed',
         scratchLeft: row.int('scratch_left'),
+        uncheckedSince: row.dateOrNull('unchecked_since'),
+        overdueSeenAt: row.dateOrNull('overdue_seen_at'),
+        checksFailed: row.int('checks_failed'),
+        checksFailedAgain: row.int('checks_failed_again'),
+        failedSeenAt: row.dateOrNull('failed_seen_at'),
       },
       nowMs,
+      row.bool('active') &&
+        (execution === 'all' || (execution === 'nonprod' && row.json('nonprod') === true)),
     )
     for (const w of wanted) {
       // An unchanged finding seen again is not written: every five minutes would rewrite each open

@@ -3855,7 +3855,7 @@ export const FleetOperationsSchema = z
       awaiting_approval: z.int().min(0),
       needs_reconciliation: z.int().min(0).meta({
         description:
-          'Operations whose outcome is not known yet. Like the three counts below, without the backup list reads the system starts by itself.',
+          'Operations whose outcome is not known yet. Like the three counts below, without the backup list reads and backup checks the system starts by itself.',
       }),
       slow: z.int().min(0).meta({
         description:

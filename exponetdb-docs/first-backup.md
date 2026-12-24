@@ -293,9 +293,10 @@ BACKUP=$(exponetdb backup list "$CLUSTER" --json | grep -o 'bkp_[0-9A-Z]*' | hea
 echo "$REPOSITORY $BACKUP"
 ```
 
-First check the backup's files, then run the drill. It restores the backup into
-an empty directory on `app-01`, starts a second PostgreSQL from it, counts every
-table and removes it again. Your database is not touched:
+ExponetDB checks the files of new backups every night by itself. So that you do
+not have to wait, check this one now, then run the drill. The drill restores the
+backup into an empty directory on `app-01`, starts a second PostgreSQL from it,
+counts every table and removes it again. Your database is not touched:
 
 ```sh
 exponetdb backup verify "$CLUSTER" "$BACKUP"

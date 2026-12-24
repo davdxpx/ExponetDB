@@ -134,6 +134,7 @@ export function runWorker(config: WorkerConfig, hooks: Hooks = {}): Promise<numb
         POLICY_RULES,
         codeVersion(),
         runtime.logger,
+        config.backupExecution,
       )
       const context = {
         ...(ctx ?? {

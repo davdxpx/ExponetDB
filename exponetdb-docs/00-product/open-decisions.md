@@ -104,7 +104,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-80 | Maximum lifetime of production-capable API keys and machine grants (maturation SEC-08) | open (2026-12-05); nothing is built | (b) 90 days at most for a key or machine grant holding any `:prod` scope, 365 days for the others; existing keys keep their expiry | nothing | yes |
 | OD-81 | Node scopes at MCP consent (maturation SEC-02) | open (2026-12-05); the engine part is built | (a) mark `nodes.plan` and `nodes.operate:*` not MCP-grantable, so consent no longer offers an MCP client scopes the engine refuses it anyway; scope names stay | nothing | yes |
 | OD-82 | Refusing an unverified Control Store connection by default (maturation SEC-07) | open (2026-12-05); the staged part is built | (a) refuse by default in the first release after every known installation set `EXPONETDB_CONTROL_STORE_TLS=disable` or `sslmode=verify-full`, announced in the release notes as a breaking change | nothing (a planned breaking change) | yes |
-| OD-83 | Worker concurrency lanes (maturation STB-07, ADR-0041) | open (2026-12-05); nothing is built | (c) one operation at a time, as today (default if undecided) | nothing | yes |
+| OD-83 | Worker concurrency lanes (maturation STB-07, ADR-0041) | open (2026-12-05); built since 2026-12-23 is only a lane of its own for backup checks | (c) one operation at a time, as today (default if undecided) | nothing | yes |
 | OD-84 | Retention of system refresh operations (maturation STB-10) | open (2026-12-05); nothing is built | (c) nothing is deleted (default if undecided) | nothing | yes |
 | OD-85 | A dispatch re-check for the access kinds (maturation STB-05) | open (2026-12-05); the exemption is pinned by a test | the exemption stays, pinned by `dispatch-coverage.test.ts` (default if undecided) | nothing | yes |
 | OD-90 | Class of declaring a **non-production** cluster tier (maturation APR, walkthrough UXT-2 F5) | **open**, proposal | `registry.cluster.declare_tier` is `high` (typed confirmation of the cluster, 15-minute plan) whatever tier is declared; proposal: `standard` when declaring `nonprod` on a cluster without a live production target, `high` otherwise. Lowers a requirement: owner only, not done | nothing blocked | yes |
@@ -2529,6 +2529,9 @@ History:
   several worker processes instead (no code change; more containers and logins). (c) Keep one
   operation at a time and shorten the waits.
 - **Default if undecided.** (c) as today: nothing changes.
+- **Built meanwhile.** Under the owner's delegation, 2026-12-23: `backup.verify` alone has a lane
+  of its own, because checks now start by themselves and can take hours. Everything else still runs
+  one at a time.
 
 ## OD-84. Retention of system refresh operations
 

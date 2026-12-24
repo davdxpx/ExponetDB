@@ -11602,7 +11602,7 @@
                 "type": "integer"
               },
               "needs_reconciliation": {
-                "description": "Operations whose outcome is not known yet. Like the three counts below, without the backup list reads the system starts by itself.",
+                "description": "Operations whose outcome is not known yet. Like the three counts below, without the backup list reads and backup checks the system starts by itself.",
                 "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"

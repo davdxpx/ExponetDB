@@ -358,8 +358,8 @@ what stands against that is that a person deploys images.
 The helper's version comes only from `agent.update.status@1`;
 `agent.diagnostics@2` does not name it and stays as it is.
 
-The worker runs one operation at a time (ADR-0041 proposes lanes; nothing of
-it is built). An update therefore holds other operations of the installation
+The worker runs one operation at a time (ADR-0041 proposes lanes; built is only
+the one for backup checks). An update therefore holds other operations of the installation
 until it is confirmed or returned: a few minutes when it goes well, about a
 quarter of an hour when it does not. That is accepted and the plan says it;
 with lanes the update moves into the one for long operations.
