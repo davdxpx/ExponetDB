@@ -23,9 +23,10 @@ cleanup() {
 trap cleanup EXIT
 as_me=(--user "$(id -u):$(id -g)" -v "$work:/work")
 
+bash "$(dirname "$0")/../ci/pull-images.sh" "$pg_image"
 docker network create "$net" >/dev/null
 superuser_password="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')"
-docker run -d --name "$run_id-pg" --network "$net" -e POSTGRES_PASSWORD="$superuser_password" "$pg_image" >/dev/null
+docker run -d --pull=never --name "$run_id-pg" --network "$net" -e POSTGRES_PASSWORD="$superuser_password" "$pg_image" >/dev/null
 for _ in $(seq 1 60); do
   docker exec "$run_id-pg" pg_isready -U postgres >/dev/null 2>&1 && break
   sleep 1

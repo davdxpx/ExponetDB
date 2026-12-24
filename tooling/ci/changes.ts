@@ -42,7 +42,8 @@ export function needsUpdateLab(paths: readonly string[]): boolean {
       (p) =>
         p.startsWith('agent/node/') ||
         p === '.github/workflows/ci.yml' ||
-        p === 'tooling/ci/changes.ts',
+        p === 'tooling/ci/changes.ts' ||
+        p === 'tooling/ci/pull-images.sh',
     )
   )
 }
