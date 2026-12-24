@@ -45,6 +45,16 @@ const standby = (over: Parameters<typeof clusterServer>[0] = {}) =>
     ...over,
   })
 
+const compared = (over: object = {}) => ({
+  follows: 'yes' as const,
+  primaryObservedAt: AT,
+  timeline: 'passed' as const,
+  slot: 'passed' as const,
+  replay: 'passed' as const,
+  lowerSettings: [],
+  ...over,
+})
+
 function worldOf(...servers: ReturnType<typeof clusterServer>[]): World {
   const world = new World()
   world.permissions = ['registry.manage', 'nodes.read', 'nodes.plan']
@@ -80,15 +90,6 @@ describe('the servers of a cluster', () => {
   })
 
   it('says that a standby follows this primary only when both answers prove it', async () => {
-    const compared = (over: object = {}) => ({
-      follows: 'yes' as const,
-      primaryObservedAt: AT,
-      timeline: 'passed' as const,
-      slot: 'passed' as const,
-      replay: 'passed' as const,
-      lowerSettings: [],
-      ...over,
-    })
     const id = (n: number) => `${SECOND.slice(0, -1)}${n}`
     const streaming = (n: number, comparison: ReturnType<typeof compared> | null) =>
       standby({ serverId: id(n), state: 'streaming', observation: said(), comparison })
@@ -111,6 +112,19 @@ describe('the servers of a cluster', () => {
     expect(row(id(5))).toContain('Streaming, not from this primary')
     expect(row(id(6))).toContain('Streaming, not from this primary')
     expect(screen.getByText(/Raise max_connections on the standby\./)).toBeInTheDocument()
+    expect(screen.getByText('A standby does not follow this primary')).toBeInTheDocument()
+  })
+
+  it.each([
+    [
+      'is not proven to follow',
+      { state: 'streaming', comparison: compared({ follows: 'unknown' }) },
+    ],
+    ['does not stream', { state: 'not_streaming', comparison: compared({ follows: 'no' }) }],
+  ] as const)('does not warn of another source when the standby %s', async (_, over) => {
+    mountApp(DETAIL, worldOf(clusterServer(), standby({ observation: said(), ...over })))
+    await rows()
+    expect(screen.queryByText('A standby does not follow this primary')).toBeNull()
   })
 
   it('asks the standby only after the primary answered', async () => {

@@ -79,6 +79,13 @@ export function ClusterServers({ cluster }: { readonly cluster: Cluster }): Reac
                 description={t('infra.replication.timelines.body')}
               />
             ) : null}
+            {v.servers.some((s) => s.state === 'streaming' && s.comparison?.follows === 'no') ? (
+              <Admonition
+                type="warning"
+                title={t('infra.replication.foreign.title')}
+                description={t('infra.replication.foreign.body')}
+              />
+            ) : null}
             {lower.length > 0 ? (
               <Admonition
                 type="warning"

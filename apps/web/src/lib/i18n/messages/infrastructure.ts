@@ -255,6 +255,9 @@ export const infrastructureMessages = {
   'infra.replication.timelines.title': 'A standby is on another timeline than the primary',
   'infra.replication.timelines.body':
     'Check again first. If it stays, the standby may receive from another server than this primary: do not switch to it.',
+  'infra.replication.foreign.title': 'A standby does not follow this primary',
+  'infra.replication.foreign.body':
+    'Check again first: its slot may have been made again. If it stays, the standby receives from another server: do not switch to it.',
   'infra.replication.settings.title': 'The standby has lower settings than the primary',
   'infra.replication.settings.body':
     'Raise {settings} on the standby. Otherwise it can stop replaying or not start.',
