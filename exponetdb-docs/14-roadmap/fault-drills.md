@@ -338,9 +338,10 @@ of a newer agent. A change to these files must not work around something a relea
 
 A scenario may expect less of an older agent only where that agent has no way to say something, up to a
 named version, and then it checks that nothing is claimed, or that the refusal names the reason
-(`EXDB_NODE_AGENT_RELEASE` is set for it). Left out: `update` with agents up to 0.9, which cannot update
-themselves, `agent-stop` with the same agents, which cut a running change off when they are stopped, `agent-in-place` with the older agents, because it makes its own pair (§2), and
-`agent-capabilities.host.test.ts`.
+(`EXDB_NODE_AGENT_RELEASE` is set for it). Left out: `update` with agents up to 0.9.0, which cannot update
+themselves, `agent-stop` with agents up to 0.10.0, which cut a running change off when they are stopped,
+`agent-in-place` with the older agents, because it makes its own pair (§2), and
+`agent-capabilities.host.test.ts`. Every later release has to pass `update` and `agent-stop`.
 
 **PostgreSQL servers that start late.** The switchover lab (`agent/node/internal/replica`) runs with every
 server up 3 s later than usual, in PostgreSQL 16, 17 and 18. That shows time limits that are too short, and steps
