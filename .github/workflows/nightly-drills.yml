@@ -73,9 +73,10 @@ jobs:
         run: |
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
-          docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:15432:5432 \
-            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+          image=postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+          bash tooling/ci/pull-images.sh "$image"
+          docker run -d --pull=never --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
+            -p 127.0.0.1:15432:5432 "$image" \
             -c max_connections=400
           for _ in $(seq 1 90); do
             docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
@@ -188,9 +189,10 @@ jobs:
         run: |
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
-          docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:15432:5432 \
-            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+          image=postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+          bash tooling/ci/pull-images.sh "$image"
+          docker run -d --pull=never --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
+            -p 127.0.0.1:15432:5432 "$image" \
             -c max_connections=400
           for _ in $(seq 1 90); do
             docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
