@@ -676,6 +676,11 @@ ledger prefixes byte for byte and ran a job. What a downgrade does break:
 - **The capabilities.** What only the newer release has (`backup.timers@1`)
   answers `CAPABILITY_UNAVAILABLE`.
 
+**[OBSERVED]** (host scenario `agent-in-place`, every night) The newest released agent, installed
+file by file, is replaced by the one of the current commit and put back. Both ways the earlier agent
+was killed after PostgreSQL had a change and before ExponetDB knew: the next agent ends that change
+without running it again, and keeps the node's identity, jobs, nonces and effects.
+
 **Verify:** `exponetdb-node status` prints the journal's jobs, the
 helper's log has no "lost" line, and an inspection succeeds (§4).
 
