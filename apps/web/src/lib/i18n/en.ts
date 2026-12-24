@@ -39,6 +39,7 @@ import { performanceMessages } from './messages/performance.ts'
 import { planLineageMessages } from './messages/plan-lineage.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
+import { projectRolesMessages } from './messages/project-roles.ts'
 import { projectsMessages } from './messages/projects.ts'
 import { refusalMessages } from './messages/refusals.ts'
 import { repositoryLifecycleMessages } from './messages/repository-lifecycle.ts'
@@ -98,6 +99,7 @@ export const CATALOG_PARTS = {
   resourceForms: resourceFormMessages,
   accessDetail: accessDetailMessages,
   accessLifecycle: accessLifecycleMessages,
+  projectRoles: projectRolesMessages,
   backupPrerequisites: backupPrerequisitesMessages,
   bundleDiscard: bundleDiscardMessages,
   clusterAdmin: clusterAdminMessages,
@@ -152,6 +154,7 @@ export const en = {
   ...resourceFormMessages,
   ...accessDetailMessages,
   ...accessLifecycleMessages,
+  ...projectRolesMessages,
   ...backupPrerequisitesMessages,
   ...bundleDiscardMessages,
   ...clusterAdminMessages,

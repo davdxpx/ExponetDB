@@ -231,10 +231,12 @@ describe('MigrationTimeline: markers', () => {
       'not_applied',
       'pending',
       'applied',
+      'covered',
       'verified',
       'failed',
       'drifted',
       'reverted',
+      'discarded',
       'unknown',
     ]
     const { container } = renderTimeline(
@@ -342,7 +344,9 @@ describe('MigrationTimeline: markers', () => {
     const legend = screen.getByText('What the markers mean').closest('details') as HTMLElement
     expect(legend).toHaveAttribute('open')
     expect(within(legend).getByText(/does not mean the bundle is absent/)).toBeVisible()
-    expect(within(legend).getAllByText(/./, { selector: 'dt [data-marker-state]' })).toHaveLength(8)
+    expect(within(legend).getAllByText(/./, { selector: 'dt [data-marker-state]' })).toHaveLength(
+      10,
+    )
   })
 })
 

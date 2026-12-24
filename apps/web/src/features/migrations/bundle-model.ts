@@ -112,13 +112,6 @@ export type EvidenceState =
 type StreamEnvironment = MigrationStream['environments'][number]
 type StreamBundle = MigrationStream['bundles'][number]
 
-/** The environments of the stream in evidence order (by rank, then slug). */
-export function environmentsInOrder(stream: MigrationStream): readonly StreamEnvironment[] {
-  return [...stream.environments].sort(
-    (a, b) => a.rank - b.rank || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0),
-  )
-}
-
 /**
  * The evidence of one bundle for a destination environment. `tier` is the
  * destination's tier as the page knows it; anything but exactly `nonprod`
@@ -180,8 +173,8 @@ function candidateState(bundle: StreamBundle, slug: string): 'not_applied' | 'un
 /**
  * The bundles of the stream a person may plan on `slug`: those the mirror
  * holds as not applied there, and those it holds nothing for (`unknown`;
- * the server decides). Applied, verified, failed, reverted and divergent
- * bundles are not offered. In the stream's dependency order.
+ * the server decides). Applied, verified, failed, reverted, divergent and
+ * discarded bundles are not offered. In the stream's dependency order.
  */
 export function candidatesFor(
   stream: MigrationStream,
@@ -191,7 +184,7 @@ export function candidatesFor(
   if (environment === undefined || environment.target === null) return []
   const candidates: PromotionCandidate[] = []
   for (const bundle of stream.bundles) {
-    if (!isMigrationId(bundle.migrationId)) continue
+    if (!isMigrationId(bundle.migrationId) || bundle.discardedAt !== undefined) continue
     const state = candidateState(bundle, slug)
     if (state === undefined) continue
     candidates.push({
@@ -206,9 +199,13 @@ export function candidatesFor(
   return candidates
 }
 
-/** The environments a bundle can be planned on: those with a target the person may see. */
+/**
+ * The environments a bundle can be planned on: those with a target the person may see. In the
+ * server's evidence order; sorting by rank here would put production before the environment it
+ * takes its evidence from when both have the same rank.
+ */
 export function plannableEnvironments(stream: MigrationStream): readonly StreamEnvironment[] {
-  return environmentsInOrder(stream).filter((e) => e.target !== null)
+  return stream.environments.filter((e) => e.target !== null)
 }
 
 /**

@@ -94,6 +94,47 @@ it is.
    `_pg_user_mappings` (`SECRET_CATALOG_RELATIONS` in
    `packages/postgres/src/parser/admission.ts`; for `data.read` and
    `verify.sql` alike).
+   **[DECIDED]** (2026-12-24) Other system relations stay readable for a data
+   read except for the columns that hold what somebody passed to PostgreSQL,
+   or a copy of a row's value (`packages/postgres/src/parser/withheld.ts`):
+
+   | Relation | Withheld |
+   |---|---|
+   | `pg_trigger` | `tgargs` (the arguments of a trigger, for example the token of a web hook); `information_schema.triggers.action_statement` and the function `pg_get_triggerdef()` show the same |
+   | `pg_foreign_data_wrapper`, `pg_foreign_server`, `pg_foreign_table` | `fdwoptions`, `srvoptions`, `ftoptions`; the `information_schema` views of these options are refused as a whole |
+   | `pg_attribute` | `attfdwoptions`, and `attmissingval` (a value of the table's rows, which column masking does not reach) |
+   | `pg_stat_activity`, `pg_stat_statements` | `query`: the text of a statement is shown by the audited view of [statement-redaction.md §4](./statement-redaction.md) |
+   | `pg_stat_wal_receiver` | `conninfo` |
+   | `pg_largeobject` | the whole relation: application data no column mask can name |
+
+   In a statement that reads one of these relations its withheld columns are
+   refused by name, wherever the name appears; so are a `*` or a whole row
+   that contains such a relation, a column alias list on it or on a join, a
+   `NATURAL` join and a `USING` list that names such a column (joins anywhere
+   in the statement). A `*` over a subquery or a CTE stays possible, since what
+   is in it was checked there, unless the CTE has the name of one of these
+   relations. The
+   refusal is `QUERY_CONSTRUCT_UNSUPPORTED` with the audit reason
+   `column_secret` (`relation_secret` for a whole relation), and its
+   `construct` says which columns to leave out. `verify.sql` keeps the rules
+   it had, for the reason given for the settings below. The schema pages read
+   the catalogs as the observer and do not change.
+   `packages/diagnostics/test/catalog-secrets.int.test.ts` puts one word into
+   these places on PostgreSQL 16, 17 and 18 and then reads every
+   admitted column of every relation of `pg_catalog` and
+   `information_schema` as the reader; the function, `pg_stat_statements` and
+   `pg_stat_wal_receiver` are covered by
+   `packages/postgres/test/admission.test.ts`.
+   [OBSERVED] Residual: what a definition itself says stays readable, because
+   reading definitions is what these catalogs are for: the source of a
+   function and its own settings (`pg_proc.proconfig`, below), a view, a rule,
+   a default, a check, an index, a policy, a publication filter, the condition
+   of a trigger, a comment, and the bounds of a partition
+   (`pg_class.relpartbound`), which name values of the partition key. So do
+   the names a client or an owner chose, such as `application_name` and the
+   version of a foreign server.
+   A secret does not belong there, and a sensitive column should not be a
+   partition key.
    **[DECIDED]** (2026-12-24) A name without a schema is a CTE only inside
    the scope PostgreSQL gives its `WITH` (`cteReferences` in
    `packages/postgres/src/parser/cte-scope.ts`): the statement the `WITH`
@@ -171,7 +212,7 @@ it is.
    with its schema, because the session's `search_path` is empty by design (a
    fixed search path would make the meaning of a bare name depend on state the
    caller cannot see). System views are readable when qualified:
-   `pg_catalog.pg_stat_activity`, `pg_catalog.pg_stat_database`, `public.<table>`
+   `pg_catalog.pg_stat_activity` (without `query`), `pg_catalog.pg_stat_database`, `public.<table>`
    (`pg_catalog.pg_settings` was readable here until SEC-01 denied it, below);
    a table in another schema that bears a system view's name is its own relation.
    A bare name is refused with `QUERY_CONSTRUCT_UNSUPPORTED` (audit reason

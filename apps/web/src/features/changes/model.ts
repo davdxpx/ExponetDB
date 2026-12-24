@@ -12,6 +12,7 @@ import {
 import type { PlanConfirmFacts } from '@exponetdb/ui-patterns'
 import type { MessageKey } from '../../lib/i18n/i18n.ts'
 import { errorCodeMessages } from '../../lib/i18n/messages/error-codes.ts'
+import { shownState } from '../migrations/cell-state.ts'
 import { isOperationId } from '../plans/plan-model.ts'
 
 /**
@@ -330,14 +331,12 @@ export function outcomeKey(
  * absent, which the timeline shows as `unknown`, never "not applied".
  */
 export function timelineOf(stream: MigrationStream): MigrationTimelineData {
-  const environments = [...stream.environments]
-    .sort((a, b) => a.rank - b.rank)
-    .map((environment) => ({
-      id: environment.slug,
-      name: environment.displayName,
-      tier: environment.tier,
-      evidenceFrom: environment.evidenceFrom,
-    }))
+  const environments = stream.environments.map((environment) => ({
+    id: environment.slug,
+    name: environment.displayName,
+    tier: environment.tier,
+    evidenceFrom: environment.evidenceFrom,
+  }))
   const bundles = stream.bundles.map((bundle) => ({
     id: bundle.migrationId,
     slug: bundle.name,
@@ -345,7 +344,7 @@ export function timelineOf(stream: MigrationStream): MigrationTimelineData {
     cells: bundle.states.map(
       (cell): TimelineCell => ({
         environmentId: cell.environment,
-        state: markerStateFromStream(cell.state),
+        state: markerStateFromStream(shownState(bundle, cell)),
         at: cell.verification?.verifiedAt ?? cell.appliedAt,
         observedAt: cell.observedAt,
       }),

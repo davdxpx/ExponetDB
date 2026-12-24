@@ -549,14 +549,16 @@ describe('plan bundles on another environment from the migrations page', () => {
     const w = world()
     w.on('POST', plans(PROD_TARGET), { id: PLANNED }, 201)
     const { router } = mountOps(page(TARGET, 'promote'), w)
-    const promote = await section('Plan bundles on an environment')
+    const promote = await section('Plan migrations on an environment')
     // From staging the panel opens on the environment that takes its evidence from staging.
     expect(await within(promote).findByLabelText('Environment')).toHaveValue('production')
     const table = within(promote).getByRole('table', { name: 'Bundles not applied on production' })
     expect(within(table).getByText('add_orders_1')).toBeInTheDocument()
     // add_orders_2 has no production record: offered, said to be not known, never "not applied".
     const unknown = table.querySelector(`[data-candidate="${ulid(2)}"]`) as HTMLElement
-    expect(within(unknown).getByText('Not known (the mirror holds no record)')).toBeInTheDocument()
+    expect(
+      within(unknown).getByText('Not known whether it is applied (no record)'),
+    ).toBeInTheDocument()
     expect(within(table).getAllByText(/Not verified on staging/)).toHaveLength(2)
     await user.click(within(table).getByRole('checkbox', { name: `Select migration ${ulid(1)}` }))
     await user.click(within(promote).getByRole('button', { name: 'Plan on production' }))
@@ -575,7 +577,7 @@ describe('plan bundles on another environment from the migrations page', () => {
     ).toHaveAttribute('href', `/t/${TARGET}/compare?to=development`)
     cleanup()
     mountOps(page(TARGET, 'promote'), world())
-    const promote = await section('Plan bundles on an environment')
+    const promote = await section('Plan migrations on an environment')
     expect(
       await within(promote).findByRole('link', {
         name: 'Compare the schema of production with staging',
@@ -587,7 +589,7 @@ describe('plan bundles on another environment from the migrations page', () => {
     const w = world()
     w.fail('GET', /\/api\/v1\/projects\/[^/]+\/migrations$/, 500, 'INTERNAL_ERROR')
     mountOps(page(TARGET, 'promote'), w)
-    const promote = await section('Plan bundles on an environment')
+    const promote = await section('Plan migrations on an environment')
     expect(
       await within(promote).findByText(/Could not read migration timeline/),
     ).toBeInTheDocument()
