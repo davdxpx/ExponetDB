@@ -177,10 +177,50 @@ export const infrastructureMessages = {
   'infra.server.title': 'Server',
   'infra.server.description': 'One server, the nodes and clusters on it, and its enrollment.',
   'infra.server.what': 'Server',
+  'infra.server.answer.title': 'State of this server',
+  'infra.server.answer.loading': 'Checking this server.',
+  'infra.server.answer.ok': 'The agent reports, and the disks it watches have room.',
+  'infra.server.answer.okLimits':
+    'This report does not say whether the databases run. The page of each database does.',
+  'infra.server.answer.attention': 'Something on this server needs a look.',
+  'infra.server.answer.problem': 'This server needs help now.',
+  'infra.server.answer.offline':
+    'The agent on this server is silent. How the server is doing is not known.',
+  'infra.server.answer.noAgent':
+    'No agent is connected for this server, so ExponetDB cannot see how it is doing.',
+  'infra.server.answer.pending': 'The agent is enrolled but not connected yet.',
+  'infra.server.answer.unknown': 'How this server is doing is not known.',
+  'infra.server.answer.stale': 'The last report is too old to say how this server is doing.',
+  'infra.server.answer.noDisk': 'The agent reports, but not how full the disks are.',
+  'infra.server.answer.clustersUnread':
+    'The agent reports, but the clusters registered on this server could not all be read.',
+  'infra.server.answer.failed':
+    'How this server is doing could not be read. This does not mean that it is fine.',
+  'infra.server.answer.causes': 'What needs a look',
+  'infra.server.answer.openAgent': 'Open the agent',
+  'infra.server.cause.diskCritical': 'A disk is almost full. PostgreSQL can stop when it is full.',
+  'infra.server.cause.diskHigh': 'A disk is filling up.',
+  'infra.server.cause.clusterNotReached':
+    'A registered PostgreSQL cluster did not answer the agent when it last connected. The agent looks again when it reconnects, for example after its restart.',
+  'infra.server.cause.degraded': 'The agent works with limits.',
+  'infra.server.cause.clock': 'The clock of this server is off by more than 30 seconds.',
+  'infra.server.cause.certificate':
+    "The agent's certificate was not renewed in time. When it expires, the agent goes silent.",
+  'infra.server.cause.certificateExpired': "The agent's certificate has expired.",
+  'infra.server.host.load': 'Load',
+  'infra.server.host.cpus': '({count} CPUs)',
+  'infra.server.host.memory': 'Memory used',
+  'infra.server.host.gib': '{gib} GiB',
+  'infra.server.host.ofTotal': '(of {total} GiB)',
+  'infra.server.host.disk': 'Fullest disk the agent watches',
+  'infra.server.host.percent': '{percent} % full',
+  'infra.server.host.reported': 'Reported by the agent',
+  'infra.server.host.lastReported': 'Last reported by the agent',
   'infra.server.facts.title': 'Server',
   'infra.server.nodes.title': 'Nodes on this server',
   'infra.server.nodes.none': 'No node agent is enrolled on this server.',
   'infra.server.clusters.title': 'Clusters on this server',
+  'infra.server.clusters.version': 'PostgreSQL {version}',
   'infra.server.clusters.none': 'No cluster is registered on this server.',
 
   // Enrollment.
