@@ -12,7 +12,9 @@ import { databaseNowMs, type Queryable, type Row } from '@exponetdb/control-stor
 export const OFFLINE_AFTER_MS = 4 * NODE_PROTOCOL_LIMITS.heartbeatIntervalSeconds * 1000
 
 const COLUMNS = `node_id, server_id, state, agent_version, protocol_major, capabilities, heartbeat,
-  clusters, last_heartbeat_at, certificate_expires_at, state_changed_at`
+  clusters, last_heartbeat_at, certificate_expires_at, state_changed_at,
+  (SELECT d.last_seen_at FROM node_identity.duplicates d
+    WHERE d.node_id = nodes.nodes.node_id AND nodes.nodes.state IN ('active', 'degraded')) AS duplicate_seen_at`
 
 export interface NodeRead {
   readonly id: string
@@ -23,6 +25,8 @@ export interface NodeRead {
   readonly lastHeartbeatAt: string | null
   readonly clockSkewMs: number | null
   readonly capabilities: { name: string; major: number }[]
+  /** Only for a served node whose identity was seen twice (enrollment.md §6). */
+  readonly duplicateIdentitySeenAt?: string
 }
 
 export interface NodeStatusRead extends NodeRead {
@@ -74,6 +78,7 @@ function nodeRead(row: Row, nowMs: number): NodeRead {
   const capabilities = Array.isArray(row.json('capabilities'))
     ? (row.json('capabilities') as unknown[])
     : []
+  const duplicate = row.dateOrNull('duplicate_seen_at')
   return {
     id: row.text('node_id'),
     serverId: row.text('server_id'),
@@ -88,6 +93,7 @@ function nodeRead(row: Row, nowMs: number): NodeRead {
       const major = num(r['major'])
       return name === null || major === null ? [] : [{ name, major }]
     }),
+    ...(duplicate === null ? {} : { duplicateIdentitySeenAt: duplicate.toISOString() }),
   }
 }
 

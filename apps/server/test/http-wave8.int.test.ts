@@ -903,6 +903,23 @@ describe('nodes: jobs, certificates and the gateway', () => {
     )
     r = await owner.browser.call('GET', '/api/v1/installation/health')
     expect(component(r.body)).toMatchObject({ state: 'degraded', reasons: ['no_agent_connected'] })
+    // Its identity was seen twice: said beside whatever else holds, and in the node's own view.
+    await db.asSuperuser((c) =>
+      c.query(
+        `INSERT INTO node_identity.duplicates (node_id, first_seen_at, last_seen_at)
+         VALUES ($1, '2026-12-24T01:00:00Z', '2026-12-24T02:00:00Z')`,
+        [node.nodeId],
+      ),
+    )
+    r = await owner.browser.call('GET', '/api/v1/installation/health')
+    expect(component(r.body)).toMatchObject({
+      state: 'degraded',
+      reasons: ['no_agent_connected', 'node_identity_duplicated'],
+      values: { duplicatedNodes: 1 },
+    })
+    const twice = await owner.browser.call('GET', `/api/v1/nodes/${node.nodeId}`)
+    expect(twice.body.duplicateIdentitySeenAt).toBe('2026-12-24T02:00:00.000Z')
+    await db.asSuperuser((c) => c.query('DELETE FROM node_identity.duplicates'))
     // Beside the health of its target the silent agent is offline, inferred from its last heartbeat.
     const silent = await owner.browser.call('GET', healthOf())
     expect(silent.body.node).toMatchObject({ state: 'offline', source: 'inferred' })

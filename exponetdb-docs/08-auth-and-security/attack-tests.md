@@ -29,6 +29,14 @@ A token, a session, a key or a second factor in the wrong hands.
 | A stolen session asks for production write access | it needs a fresh re-authentication | `packages/auth/test/oauth-flow.int.test.ts` "needs an explicit acknowledgement for production and a fresh re-authentication for production writes" |
 | Access is taken away while its session is open | the next request is refused | `apps/server/test/http-auth.int.test.ts` "a removed binding takes effect on the next request (no stale privileges)" |
 | Access runs out while a change of it is queued | the change never starts | `apps/server/test/http-auth.int.test.ts` "a queued grant of an applier whose binding lapsed is GRANT_REVOKED; nothing is applied" |
+| Someone acting as an owner asks for a critical emergency grant and uses it at once | with another owner it waits ten minutes, and the database refuses an earlier use | `apps/server/test/http-breakglass-objection.int.test.ts` "a critical grant waits ten minutes, its time box starts after them, and no use counts before" |
+| The same person releases their own grant | refused, by the program and by the database | `apps/server/test/http-breakglass-objection.int.test.ts` "the person who asked cannot release the grant, and neither can an admin" |
+| They make a second owner during the wait to release it | refused | `apps/server/test/http-breakglass-objection.int.test.ts` "an owner made during the wait can object but not release" |
+| They make a second owner first, ask, and release with it | refused for 24 hours | `apps/server/test/http-breakglass-objection.int.test.ts` "an owner made less than 24 hours before the activation can object but not release" |
+| They make a second owner, ask as that owner, and release as themselves | refused for 24 hours | `apps/server/test/http-breakglass-objection.int.test.ts` "a grant asked for by an owner of less than 24 hours is released by nobody" |
+| They enable a disabled owner again, or let an invited one enroll, to release it | refused | `apps/server/test/http-breakglass-objection.int.test.ts` "an owner enabled again or enrolled during the wait can object but not release" |
+| They remove or disable the other owners during the wait | the wait stays | `apps/server/test/http-breakglass-objection.int.test.ts` "removing or disabling the other owner during the wait shortens nothing" |
+| They remove the other owners first and ask then | the wait applies for 24 hours more | `apps/server/test/http-breakglass-objection.int.test.ts` "removing the other owner first does not avoid the wait within 24 hours" |
 | An emergency grant runs out while its operation waits for approval | refused when it would start | `apps/server/test/http-migrations.int.test.ts` "refuses at dispatch an operation whose grant expired while it waited for its approval" |
 
 ## 2. Forged agent
@@ -41,6 +49,8 @@ Something pretends to be a node, the gateway or the Control Plane.
 | An old enrollment token, or two redemptions at the same time | one node per server, an expired token never | `packages/nodes/test/nodes.int.test.ts` "redeems a token once under concurrency, enrolls one node per server, and refuses an expired token at redemption" |
 | A node without the right proof asks for work | only bound nodes are served | `packages/nodes/test/nodes.int.test.ts` "binds a node with a valid bind proof, fails one without, and serves only bound nodes" |
 | A revoked node comes back with its old certificate | refused | `packages/nodes/test/nodes.int.test.ts` "renews over the current certificate, keeps the old one until the new one is used, and refuses a revoked node" |
+| One agent identity is used on two hosts | the copy with the replaced certificate is refused and the owner is warned; the agent with the current one works on | `packages/nodes/test/nodes.int.test.ts` "warns when a copy presents a certificate the node has replaced, and keeps serving the node" |
+| The disk of a server is copied and its agent started a second time (two real agents) | the same, and the intended agent is never warned about after a crash | `apps/server/test/agent-e2e.int.test.ts` "enrolls, is bound, runs a signed job, renews, is told from a copy of its host, and is refused once revoked" |
 | A gateway in the wrong hands reports results itself | its word is no proof once the job was handed out | `packages/nodes/test/nodes.int.test.ts` "takes a job state the gateway wrote as proof only before the hand-out, and settles a job before its host is judged" |
 | A job that the Control Plane did not sign | the agent refuses it and records nothing as done | `agent/node/internal/agent/agent_test.go` "TestForgedJobIsRefusedAndNotJournaled" |
 | A signed job that was changed, is for another node or carries an unknown member | each has its own refusal | `agent/node/internal/verify/verify_test.go` "TestEveryRejectionReason" |
@@ -122,11 +132,10 @@ in an exact version.
 
 ## 7. Not covered yet
 
-- **[PLANNED]** One agent identity used on two hosts at the same time
-  ([enrollment.md](../07-node-agent/enrollment.md)).
-- **[PLANNED]** A bill of materials and a signature for the Control Plane
-  image. The release job of the agent package makes both; its signature starts
-  with the first release key.
+- **[PLANNED]** A signature that covers the image a server builds itself. What
+  has a signed bill of materials today is in
+  [versioning.md §8](../12-operations/versioning.md#8-images-and-deployment); no
+  server checks one before it starts an image.
 - **[PLANNED]** The matrix of §5 with a real model that reads the planted text
   and chooses the calls itself (layer D in
   [ai-agent-safety.md](./ai-agent-safety.md)).

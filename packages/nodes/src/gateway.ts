@@ -70,6 +70,8 @@ export interface AgentGatewayDeps {
   readonly agentPackage?: AgentPackage | undefined
   /** Waits between claim polls; tests shorten it. */
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
+  /** Told when a node's identity was first seen twice, and when that could not be recorded. */
+  readonly onDuplicateIdentity?: (nodeId: string, unrecorded?: { readonly error: unknown }) => void
 }
 
 /** The presented client certificate: the DER of the leaf, as TLS verified it. */
@@ -158,6 +160,49 @@ export class AgentGateway {
       return await this.#d.store.transaction(queryClass, fn)
     } catch (error) {
       throw refusalOf(error, overrides) ?? error
+    }
+  }
+
+  /**
+   * `#run` for a request of an enrolled node. A refused certificate may be one
+   * whose successor the node has used: then its identity exists on two hosts,
+   * or its host came back from an older image (enrollment.md §6). That is
+   * recorded and changes nothing else: the request stays refused, and the
+   * agent with the current certificate stays served.
+   */
+  async #serve<T>(
+    queryClass: string,
+    presented: Presented,
+    fn: (tx: Tx) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await this.#run(queryClass, fn)
+    } catch (error) {
+      if (error instanceof NodeError && error.code === 'NODE_CERTIFICATE_REFUSED') {
+        await this.#noteRefused(presented)
+      }
+      throw error
+    }
+  }
+
+  async #noteRefused(presented: Presented): Promise<void> {
+    const { nodeId } = presented
+    try {
+      const first = await this.#d.store.transaction('nodes.gateway.note_refused', async (tx) => {
+        const { rows } = await tx.query(
+          'nodes.gateway.note_refused',
+          'SELECT node_identity.note_refused($1, $2) AS server_id',
+          [nodeId, Buffer.from(presented.certificate)],
+        )
+        const serverId = rows[0]?.textOrNull('server_id') ?? null
+        if (serverId === null) return false
+        await this.#audit(tx, 'node.duplicate_identity', nodeId, serverId)
+        return true
+      })
+      if (first) this.#d.onDuplicateIdentity?.(nodeId)
+    } catch (error) {
+      // The refusal is the agent's answer either way; the next one is noted again.
+      this.#d.onDuplicateIdentity?.(nodeId, { error })
     }
   }
 
@@ -297,7 +342,7 @@ export class AgentGateway {
       throw new NodeError('NODE_PROTOCOL_UNSUPPORTED')
     }
     const accepted = req.capabilities.filter((c) => isNodeCapabilityKey(`${c.name}@${c.major}`))
-    await this.#run('nodes.gateway.hello', (tx) =>
+    await this.#serve('nodes.gateway.hello', presented, (tx) =>
       tx.query('nodes.gateway.hello', 'SELECT nodes.hello($1, $2, $3, $4, $5, $6, $7, $8)', [
         presented.nodeId,
         Buffer.from(presented.certificate),
@@ -319,7 +364,7 @@ export class AgentGateway {
 
   async heartbeat(presented: Presented, req: HeartbeatRequest): Promise<HeartbeatResponse> {
     this.#same(presented, req.nodeId)
-    const expiresAt = await this.#run('nodes.gateway.heartbeat', async (tx) => {
+    const expiresAt = await this.#serve('nodes.gateway.heartbeat', presented, async (tx) => {
       const { rows } = await tx.query(
         'nodes.gateway.heartbeat',
         'SELECT nodes.heartbeat($1, $2, $3) AS expires_at',
@@ -364,7 +409,7 @@ export class AgentGateway {
       if (signal?.aborted) {
         return { job: null }
       }
-      const job = await this.#run('nodes.gateway.claim', async (tx) => {
+      const job = await this.#serve('nodes.gateway.claim', presented, async (tx) => {
         const { rows } = await tx.query(
           'nodes.gateway.claim',
           'SELECT nodes.claim($1, $2) AS job',
@@ -396,7 +441,7 @@ export class AgentGateway {
     if (req.jobId !== jobId) {
       throw new NodeError('VALIDATION_FAILED')
     }
-    const lease = await this.#run('nodes.gateway.start', async (tx) => {
+    const lease = await this.#serve('nodes.gateway.start', presented, async (tx) => {
       const { rows } = await tx.query(
         'nodes.gateway.start',
         'SELECT nodes.start($1, $2, $3) AS lease',
@@ -419,7 +464,7 @@ export class AgentGateway {
     if (req.jobId !== jobId) {
       throw new NodeError('VALIDATION_FAILED')
     }
-    const row = await this.#run('nodes.gateway.progress', async (tx) => {
+    const row = await this.#serve('nodes.gateway.progress', presented, async (tx) => {
       const { rows } = await tx.query(
         'nodes.gateway.progress',
         'SELECT lease_expires_at, cancel_requested FROM nodes.progress($1, $2, $3, $4)',
@@ -455,7 +500,7 @@ export class AgentGateway {
     // out before the update, and its result can carry host values it did
     // not classify. Refused for good (the agent parks it); the job proves
     // nothing and its operation is reconciled from the host.
-    const capability = await this.#run('nodes.gateway.job_capability', async (tx) => {
+    const capability = await this.#serve('nodes.gateway.job_capability', presented, async (tx) => {
       const { rows } = await tx.query(
         'nodes.gateway.job_capability',
         'SELECT node_admission.job_capability($1, $2, $3) AS c',
@@ -466,7 +511,7 @@ export class AgentGateway {
     if (capability !== null && isRetiredNodeCapabilityKey(capability)) {
       throw new NodeError('CONFLICT')
     }
-    const result = await this.#run('nodes.gateway.complete', async (tx) => {
+    const result = await this.#serve('nodes.gateway.complete', presented, async (tx) => {
       const { rows } = await tx.query(
         'nodes.gateway.complete',
         'SELECT nodes.complete($1, $2, $3, $4) AS r',
@@ -508,7 +553,7 @@ export class AgentGateway {
         message: null,
       },
     ]
-    await this.#run('nodes.gateway.package', async (tx) => {
+    await this.#serve('nodes.gateway.package', presented, async (tx) => {
       const { rows } = await tx.query(
         'nodes.gateway.job_capability',
         'SELECT node_admission.job_capability($1, $2, $3) AS c',
@@ -554,7 +599,7 @@ export class AgentGateway {
       renewSignatureValue(req.nodeId, req.tlsKey),
     )
     const cert = this.#nodeCertificate(req.nodeId, tlsKey)
-    await this.#run('nodes.gateway.renew', async (tx) => {
+    await this.#serve('nodes.gateway.renew', presented, async (tx) => {
       await tx.query('nodes.gateway.renew', 'SELECT nodes.renew($1, $2, $3, $4, $5)', [
         presented.nodeId,
         Buffer.from(presented.certificate),

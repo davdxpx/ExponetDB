@@ -205,6 +205,22 @@ describe('break-glass on a denied plan', () => {
     await user.click(within(block).getByRole('button', { name: 'Re-plan under my grant' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${NEW_PLAN}`))
   })
+
+  it('says until when a grant the person holds waits, and offers neither a re-plan nor a second grant', async () => {
+    mountApp(
+      `/changes/plans/${PLAN}`,
+      planWorld(
+        availability({
+          waitingGrant: { grantId: GRANT, opensAt: '2026-10-13T09:10:00Z', expiresAt: LATER },
+        }),
+      ),
+    )
+    const block = await panel()
+    expect(
+      await within(block).findByText(/Your grant .* waits until .* another owner can object/),
+    ).toBeInTheDocument()
+    expect(within(block).queryByRole('button')).toBeNull()
+  })
 })
 
 describe('the activation dialog', () => {
@@ -232,6 +248,42 @@ describe('the activation dialog', () => {
     // Production: the typed path is asked for.
     expect(within(dialog).getByLabelText(`Type ${PATH} to confirm production`)).toBeInTheDocument()
     expect(await axeViolations(document.body)).toEqual([])
+  })
+
+  it('says before the activation that a critical grant waits while there is another owner', async () => {
+    const critical = {
+      rules: [
+        {
+          id: 'migration.staging-evidence',
+          overridable: true,
+          applicable: true,
+          riskTier: 'high' as const,
+        },
+        {
+          id: 'migration.destructive-backup',
+          overridable: true,
+          applicable: true,
+          riskTier: 'critical' as const,
+        },
+      ],
+      riskTier: 'critical' as const,
+    }
+    const window = { minutes: 10, riskTiers: ['critical' as const] }
+    const { user, dialog } = await openDialog(
+      planWorld(availability({ ...critical, objectionWindow: window })),
+    )
+    const notice = () => dialog.querySelector('[data-objection-window]')
+    expect(notice()?.textContent).toContain('can be used only after 10 minutes')
+    expect(notice()?.textContent).toContain('You cannot release it yourself.')
+    // Without the critical rule nothing waits.
+    await user.click(
+      within(dialog).getByRole('checkbox', { name: /migration\.destructive-backup/ }),
+    )
+    expect(notice()).toBeNull()
+    cleanup()
+    // The only owner: no window, no notice.
+    const alone = await openDialog(planWorld(availability({ ...critical, objectionWindow: null })))
+    expect(alone.dialog.querySelector('[data-objection-window]')).toBeNull()
   })
 
   it('offers durations and uses within the tier caps only', async () => {

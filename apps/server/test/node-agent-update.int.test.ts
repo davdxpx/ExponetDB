@@ -59,6 +59,12 @@ const NEXT: AgentRelease = {
   commit: 'c'.repeat(40),
   protocolMajors: [1],
   manifestDigest: `sha256:${'5a'.repeat(32)}`,
+  download: {
+    amd64: 'a1'.repeat(32),
+    arm64: 'a2'.repeat(32),
+    manifest: '5a'.repeat(32),
+    signature: '5b'.repeat(32),
+  },
 }
 /** What the image carries; a test replaces it. */
 let release: AgentRelease | undefined = NEXT

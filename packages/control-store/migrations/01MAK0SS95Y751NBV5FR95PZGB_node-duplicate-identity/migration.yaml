@@ -1,0 +1,21 @@
+schema: exponetdb.migration/v1
+id: 01MAK0SS95Y751NBV5FR95PZGB
+name: node-duplicate-identity
+description: |
+  Notices one agent identity on two hosts (enrollment.md §6). When the
+  renewed certificate of a node is first used, the one it replaced is retired;
+  nodes.served_node now keeps its hash there. A copy of the agent still holds
+  it, so presenting it again more than five minutes later means that the
+  identity exists twice or that the host came back from an older image. The
+  gateway records that through one function; it changes nothing about who is served. Additive: a
+  schema of its own with two tables and one function; nodes.served_node is
+  replaced with the same signature, owner and refusals.
+dependsOn:
+  - 01M4DSPKRQD52Y8E9MKCYKWVFW
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

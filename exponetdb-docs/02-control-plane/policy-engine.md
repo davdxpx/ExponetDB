@@ -200,7 +200,7 @@ direction is unknown to `lowersSafety`). None is overridable by break-glass.
 | Rule | Default parameters | Refusal |
 |---|---|---|
 | `breakglass.one-active` | `maxActivePerTarget: 1` | `BREAK_GLASS_ALREADY_ACTIVE` |
-| `breakglass.rate` | `activationsPerDay: 4`, `grantMinutesPerTargetPerDay: 360` | `BREAK_GLASS_LIMIT_REACHED` |
+| `breakglass.rate` | `activationsPerDay: 4` (a grant that somebody else revoked before it could be used does not count), `grantMinutesPerTargetPerDay: 360` | `BREAK_GLASS_LIMIT_REACHED` |
 | `breakglass.review-backlog` | `overdueAfterDays: 7` | `BREAK_GLASS_REVIEW_OVERDUE` |
 | `breakglass.notification-minimum` | `degradedAllowed: true` | `BREAK_GLASS_NOTIFICATION_DEGRADED` |
 | `breakglass.scope` | `elevated` 120 min / 10 uses, `high` 60 / 5, `critical` 30 / 3, `degraded` 30 / 3 | `BREAK_GLASS_LIMIT_REACHED` |
@@ -208,6 +208,10 @@ direction is unknown to `lowersSafety`). None is overridable by break-glass.
 Every overridable rule declares `breakGlass: { risk, tiers }`
 (`packages/policy/src/rules.ts`): the grant's risk tier is the highest of its
 rules; a rule whose tiers exclude a named target is refused at activation.
+A `critical` grant also waits 10 minutes for an objection while there is
+another owner. That is not a rule with a parameter: the database fixes it with
+the activation ([operations-engine.md §8](./operations-engine.md#8-break-glass),
+OD-75).
 
 
 **[OBSERVED]** (Wave 9 Part B, `packages/policy/src/catalog/connections.ts`)

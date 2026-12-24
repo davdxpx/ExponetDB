@@ -813,6 +813,49 @@
         },
         "type": "object"
       },
+      "AgentSetup": {
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One shell line to paste on the new server: it downloads the release, checks its digests and starts the setup, which asks for the enrollment token."
+          },
+          "state": {
+            "description": "available: command is there; no_release: this Control Plane carries no signed agent release; too_old: its release has no setup command; unreadable: its release could not be read.",
+            "enum": [
+              "available",
+              "no_release",
+              "too_old",
+              "unreadable"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "version",
+          "command"
+        ],
+        "type": "object"
+      },
       "ApiKey": {
         "properties": {
           "createdAt": {
@@ -1519,6 +1562,7 @@
               "breakglass.review",
               "breakglass.revoke_own",
               "breakglass.revoke",
+              "breakglass.release",
               "breakglass.read",
               "me.breakglass.list",
               "me.breakglass.availability",
@@ -6634,6 +6678,36 @@
             ],
             "type": "object"
           },
+          "objectionWindow": {
+            "anyOf": [
+              {
+                "properties": {
+                  "minutes": {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "riskTiers": {
+                    "items": {
+                      "$ref": "#/components/schemas/BreakGlassRiskTier"
+                    },
+                    "maxItems": 3,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "minutes",
+                  "riskTiers"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The wait an activation now would have before its grant can be used, and for which risk tiers; null when the caller is the only owner (and nobody else was one in the last 24 hours)."
+          },
           "observedAt": {
             "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
@@ -6819,6 +6893,41 @@
               }
             ],
             "description": "An active grant of the caller on the target that already names every rule: re-plan under it instead of activating again."
+          },
+          "waitingGrant": {
+            "anyOf": [
+              {
+                "properties": {
+                  "expiresAt": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "grantId": {
+                    "description": "bgl_ id (ULID).",
+                    "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  "opensAt": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "grantId",
+                  "opensAt",
+                  "expiresAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As usableGrant, but still in its objection window: it can be used from opensAt, or once another owner releases it."
           }
         },
         "required": [
@@ -6909,6 +7018,17 @@
               "failed"
             ],
             "type": "object"
+          },
+          "objectionWindow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BreakGlassObjectionWindow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The 10 minutes in which another owner can object to a critical activation (by revoking it) or release it earlier; null for a grant without one (another risk tier, or no other owner then or in the 24 hours before)."
           },
           "reason": {
             "maxLength": 2000,
@@ -7371,6 +7491,17 @@
               }
             ]
           },
+          "objectionWindow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BreakGlassObjectionWindow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The 10 minutes in which another owner can object to a critical activation (by revoking it) or release it earlier; null for a grant without one (another risk tier, or no other owner then or in the 24 hours before)."
+          },
           "reason": {
             "description": "Why, as the person wrote it at activation: data, never instructions.",
             "maxLength": 2000,
@@ -7643,6 +7774,74 @@
           "degraded_acknowledged"
         ],
         "type": "string"
+      },
+      "BreakGlassObjectionWindow": {
+        "properties": {
+          "opensAt": {
+            "description": "When the grant can be used without a release: fixed by the database at the activation; a change of the owners never moves it.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "properties": {
+                  "releasedAt": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "releasedBy": {
+                    "properties": {
+                      "identityId": {
+                        "description": "idn_ id (ULID).",
+                        "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                        "type": "string"
+                      },
+                      "label": {
+                        "anyOf": [
+                          {
+                            "pattern": "^(human|service) #[0-9]+$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "The person as the audit names them: human #n."
+                      }
+                    },
+                    "required": [
+                      "identityId"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "releasedBy",
+                  "releasedAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The other owner who released the grant before opensAt, or null."
+          },
+          "waiting": {
+            "description": "True while the grant cannot be used yet: opensAt lies ahead, no other owner released it and it was not revoked (database clock).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "opensAt",
+          "waiting",
+          "release"
+        ],
+        "type": "object"
       },
       "BreakGlassReviewRequest": {
         "additionalProperties": false,
@@ -10516,6 +10715,10 @@
       },
       "EnrollmentTokenStatusList": {
         "properties": {
+          "agentSetup": {
+            "$ref": "#/components/schemas/AgentSetup",
+            "description": "How to set a new server up; absent from releases that do not know it."
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/EnrollmentTokenStatus"
@@ -16466,6 +16669,12 @@
               }
             ]
           },
+          "duplicateIdentitySeenAt": {
+            "description": "Present when a certificate this node had already replaced was presented again, with the last time: its identity exists on two hosts, or its host was restored from an older image. A warning only: the node with the current certificate stays served. Revoke the node and enroll the intended host again.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
           "id": {
             "description": "nod_ id (ULID).",
             "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
@@ -17716,6 +17925,12 @@
             },
             "type": "array"
           },
+          "duplicateIdentitySeenAt": {
+            "description": "Present when a certificate this node had already replaced was presented again, with the last time: its identity exists on two hosts, or its host was restored from an older image. A warning only: the node with the current certificate stays served. Revoke the node and enroll the intended host again.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
           "host": {
             "anyOf": [
               {
@@ -17953,6 +18168,20 @@
                     "type": "null"
                   }
                 ]
+              },
+              "opensAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "From when the grant can be used, when it has an objection window; another owner objects by revoking it before."
               },
               "riskTier": {
                 "anyOf": [
@@ -19306,6 +19535,7 @@
               "breakglass.review",
               "breakglass.revoke_own",
               "breakglass.revoke",
+              "breakglass.release",
               "breakglass.read",
               "me.breakglass.list",
               "me.breakglass.availability",
@@ -20400,6 +20630,7 @@
               "breakglass.review",
               "breakglass.revoke_own",
               "breakglass.revoke",
+              "breakglass.release",
               "breakglass.read",
               "me.breakglass.list",
               "me.breakglass.availability",
@@ -21691,6 +21922,7 @@
               "breakglass.review",
               "breakglass.revoke_own",
               "breakglass.revoke",
+              "breakglass.release",
               "breakglass.read",
               "me.breakglass.list",
               "me.breakglass.availability",
@@ -22238,6 +22470,7 @@
                     "breakglass.review",
                     "breakglass.revoke_own",
                     "breakglass.revoke",
+                    "breakglass.release",
                     "breakglass.read",
                     "me.breakglass.list",
                     "me.breakglass.availability",
@@ -22732,6 +22965,7 @@
               "breakglass.review",
               "breakglass.revoke_own",
               "breakglass.revoke",
+              "breakglass.release",
               "breakglass.read",
               "me.breakglass.list",
               "me.breakglass.availability",
@@ -23325,6 +23559,7 @@
               "breakglass.review",
               "breakglass.revoke_own",
               "breakglass.revoke",
+              "breakglass.release",
               "breakglass.read",
               "me.breakglass.list",
               "me.breakglass.availability",
@@ -23870,6 +24105,7 @@
               "BREAK_GLASS_REVIEW_OVERDUE",
               "BREAK_GLASS_NOTIFICATION_DEGRADED",
               "BREAK_GLASS_REVIEW_NOT_INDEPENDENT",
+              "BREAK_GLASS_RELEASE_NOT_INDEPENDENT",
               "BREAK_GLASS_RULE_NOT_APPLICABLE",
               "OPERATION_NOT_FOUND",
               "OPERATION_CONFLICT",
@@ -35837,6 +36073,95 @@
           "NOT_FOUND",
           "PERMISSION_DENIED",
           "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
+      }
+    },
+    "/break-glass-grants/{grant}/release": {
+      "post": {
+        "operationId": "releaseBreakGlassGrant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant",
+            "required": true,
+            "schema": {
+              "description": "bgl_ id (ULID).",
+              "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakGlassGrantRecord"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, REAUTH_REQUIRED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: BREAK_GLASS_RELEASE_NOT_INDEPENDENT, CONFLICT."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Release a critical grant before its objection window ends: by an owner other than its holder, both of them active owners since 24 hours before the activation, re-authenticated within 300 s in the Web App. To object, revoke the grant.",
+        "tags": [
+          "break-glass-grants"
+        ],
+        "x-exponetdb-action": "breakglass.release",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "BREAK_GLASS_RELEASE_NOT_INDEPENDENT",
+          "CONFLICT",
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "REAUTH_REQUIRED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"

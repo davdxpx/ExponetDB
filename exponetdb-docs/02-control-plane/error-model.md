@@ -157,12 +157,13 @@ later without changes).
 | `APPROVAL_NOT_PENDING` | 409 | no | Approving or rejecting an operation that does not await approval (Wave 3A). |
 | `APPROVAL_DUPLICATE` | 409 | no | The same person decides twice on one operation (Wave 3A). |
 | `BREAK_GLASS_REQUIRED` | 403 | no | Only a break-glass grant can override `details.rules`. |
-| `BREAK_GLASS_UNAVAILABLE` | 409 | no | `details.reason`: `notification_channel_not_configured` (an activation needs a channel that tells the owners; OD-21), `grant_not_usable` (the plan names a grant that is not the caller's, not on this target, expired, revoked or used up), `rule_not_overridable` (an activation names a rule break-glass cannot override). |
+| `BREAK_GLASS_UNAVAILABLE` | 409 | no | `details.reason`: `notification_channel_not_configured` (an activation needs a channel that tells the owners; OD-21), `grant_not_usable` (the plan names a grant that is not the caller's, not on this target, expired, revoked, used up or still in its objection window), `rule_not_overridable` (an activation names a rule break-glass cannot override). |
 | `BREAK_GLASS_GRANT_ENDED` | 409 | no | The grant a plan was made under was revoked or expired: an operation awaiting approval or queued is canceled or fails before it starts, the next migration of a running multi-migration operation does not start; `details.grantId`, `details.state` (maturation BG, 2026-12). |
 | `BREAK_GLASS_ALREADY_ACTIVE` | 409 | no | Rule `breakglass.one-active`: the person holds an active grant on a named target; `details.grantIds`. |
 | `BREAK_GLASS_LIMIT_REACHED` | 409 | no | Rules `breakglass.rate` and `breakglass.scope`: `details.limit` (`activations_per_day`, `grant_minutes_per_target`, `tier_duration`, `tier_uses`, `degraded_duration`, `degraded_uses`), `details.max`, `details.riskTier`. |
 | `BREAK_GLASS_REVIEW_OVERDUE` | 409 | no | Rule `breakglass.review-backlog`: reviews of the person's earlier grants are overdue; `details.grantIds`. |
 | `BREAK_GLASS_NOTIFICATION_DEGRADED` | 409 | no | Rule `breakglass.notification-minimum`: no external channel is enabled and the request did not acknowledge the degraded mode, or the policy requires a channel; `details.enabledChannels`, `details.degradedAllowed` (decision D-2). |
+| `BREAK_GLASS_RELEASE_NOT_INDEPENDENT` | 409 | no | A grant in its objection window is released only by another owner, if both they and the holder have been active owners, without a change, since 24 hours before it was activated; the holder waits (OD-75). |
 | `BREAK_GLASS_REVIEW_NOT_INDEPENDENT` | 409 | no | A grant activated in degraded mode, or any grant while another owner or admin exists, is reviewed by someone other than its activator. |
 | `BREAK_GLASS_RULE_NOT_APPLICABLE` | 409 | no | An activation names a rule that cannot apply to the target (a production-only rule on a nonprod target); `details.rules`. |
 | `OPERATION_NOT_FOUND` | 404 | no | |

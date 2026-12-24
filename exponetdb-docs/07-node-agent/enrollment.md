@@ -194,6 +194,41 @@ the gateway listener, so enrollment can be exercised end to end there.
 |---|---|
 | Token stolen before use | It works only from a host that can reach the private gateway, only for that server record, only within 30 min; the admin sees the enrollment and the reported host facts (hostname, machine-id hash, OS) and must confirm clusters before anything happens. A suspicious enrollment is revoked. |
 | Two enrollments for the same server | The second is refused while a non-terminal node exists (I-6). |
-| Host cloned from an image with an enrolled agent | **[PLANNED: after Wave 5]** (not built in Wave 5; a residual in the [G5 record §9](../14-roadmap/gates/5.md#9-open-for-the-owner)) Both copies present the same certificate; the gateway sees two concurrent sessions for one node id → both rejected, node `degraded` with `duplicate_identity`; re-enroll the intended host. Today the copies share one node: one long poll per node at a time, and the first renewal leaves the other copy's certificate unusable. |
+| Host cloned from an image with an enrolled agent, or restored from an older one | Until the next renewal the copies share one node: one long poll per node at a time. The first copy that renews keeps the node; the other holds a replaced certificate, is refused and noticed: §6.1. |
 | Clock wrong on host | TLS fails or jobs are refused (skew); the agent reports skew in `hello`. |
 | Gateway address changes (move to `exponet-01`) | A signed `config.update` job delivers the new address and the root fingerprint (unchanged) before the old gateway stops. The agent supports it; the Control Plane does not send it in Wave 5, since the gateway's certificate must name the old and the new name while nodes move. **[OPEN: OD-27]** |
+
+### 6.1 One identity on two hosts
+
+**[DECIDED]** (2026-12-24) A certificate counts as retired once its successor
+was **used**, and the Control Plane keeps its hash
+(`node_identity.retired_certificates`). When a retired certificate is
+presented more than five minutes later, somebody still holds the old state of
+the agent: a copy of its host, or the host itself after it was restored from an
+older image. The two cannot be told apart, so this is a **warning and changes
+nothing about who is served**:
+
+- the request is refused as before (`NODE_CERTIFICATE_REFUSED`), and the agent
+  with the current certificate stays served;
+- `node.duplicate_identity` is audited once per node, the gateway logs
+  `gateway.node_identity.duplicated`, the node carries
+  `duplicateIdentitySeenAt` (Web App, CLI and REST; not MCP, which offers no node change), and the gateway in the
+  installation health reads `degraded` with `node_identity_duplicated`;
+- it ends when the node is revoked or decommissioned; what to do is in the
+  [node runbook §13](../12-operations/node-runbook.md#13-an-identity-seen-twice).
+
+A single agent does not cause it:
+
+| Case | Why not |
+|---|---|
+| The answer to a renewal is lost, or the agent crashes before it stored the new certificate | the successor was never used, so the old certificate is not retired and is still served, however late it comes back (§4) |
+| Requests of before the renewal are still under way | five minutes of grace; a long poll lasts at most 25 seconds |
+| The Control Store is restored from a backup | the agent holds a certificate newer than the backup knows, never a retired one. It is refused, as before this change, and enrolls again |
+| An agent of an older release (0.9.0) | it stores a new certificate before it uses it too; nothing in the protocol changed |
+
+Limits: two copies are noticed at the first renewal after the copy was made, so
+up to 48 hours later, and only while the replaced certificate has not expired;
+after that TLS refuses it before the gateway sees it. If both copies renew from
+the same certificate before either uses its new one, the losing copy is refused
+without a warning. An earlier signal would need the agent to report which
+installation it is.

@@ -320,6 +320,7 @@ const REASONS: Readonly<Record<string, MessageKey>> = {
   no_nodes_enrolled: 'component.reason.no_nodes_enrolled',
   gateway_not_live: 'component.reason.gateway_not_live',
   no_agent_connected: 'component.reason.no_agent_connected',
+  node_identity_duplicated: 'component.reason.node_identity_duplicated',
   keyring_mismatch: 'component.reason.keyring_mismatch',
   keyring_missing_key: 'component.reason.keyring_missing_key',
   no_checkpoint: 'component.reason.no_checkpoint',

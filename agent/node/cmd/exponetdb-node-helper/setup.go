@@ -165,7 +165,7 @@ Done. The node agent runs and reached ExponetDB.
 Next, on your computer:
   exponetdb node enrollment status %s --wait
 It ends with "active". Delete the token file, if you made one.
-Remove the downloaded package when you like: the installed one is a copy.
+What you downloaded yourself can go: the installed package is a copy.
 `, plan.ServerID())
 	return nil
 }

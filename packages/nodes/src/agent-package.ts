@@ -27,6 +27,15 @@ export interface AgentRelease {
   readonly protocolMajors: readonly number[]
   /** `sha256:<hex>` of the manifest: what an update job names. */
   readonly manifestDigest: string
+  readonly download: AgentDownload
+}
+
+/** SHA-256 (hex) of the files a new server downloads: the archive of each architecture, the manifest, its signature. */
+export interface AgentDownload {
+  readonly amd64: string
+  readonly arm64: string
+  readonly manifest: string
+  readonly signature: string
 }
 
 export interface AgentPackage extends AgentRelease {
@@ -63,8 +72,9 @@ async function smallFile(path: string, max: number): Promise<Buffer | undefined>
 }
 
 /** What a manifest says of its release, and the sizes of the files it names, by digest. */
-function contentOf(manifest: JsonValue): Omit<AgentRelease, 'manifestDigest'> & {
+function contentOf(manifest: JsonValue): Omit<AgentRelease, 'manifestDigest' | 'download'> & {
   readonly sizes: ReadonlyMap<string, number>
+  readonly archives: Pick<AgentDownload, 'amd64' | 'arm64'>
 } {
   const damaged = () => new Error('agent package: the manifest cannot be read')
   if (!isJsonObject(manifest)) {
@@ -99,9 +109,18 @@ function contentOf(manifest: JsonValue): Omit<AgentRelease, 'manifestDigest'> & 
       sizes.set(sha256, size)
     }
   }
+  const archive = (architecture: string): string => {
+    const named = (architectures as Record<string, JsonValue>)[architecture]
+    const sha256 = isJsonObject(named ?? null) ? (named as Record<string, JsonValue>)['sha256'] : ''
+    if (typeof sha256 !== 'string' || !HEX_DIGEST.test(sha256)) {
+      throw damaged()
+    }
+    return sha256
+  }
   return {
     version,
     commit,
+    archives: { amd64: archive('amd64'), arm64: archive('arm64') },
     protocolMajors: protocolMajors.filter((m): m is number => typeof m === 'number'),
     sizes,
   }
@@ -132,17 +151,19 @@ export async function loadAgentPackage(directory: string): Promise<AgentPackage 
   if (!parsed.ok) {
     throw new Error('agent package: the manifest is not JSON')
   }
-  const { sizes, ...release } = contentOf(parsed.value)
+  const { sizes, archives, ...release } = contentOf(parsed.value)
   for (const [hex, size] of sizes) {
     const found = await stat(join(directory, 'files', hex)).catch(() => undefined)
     if (found?.isFile() !== true || found.size !== size) {
       throw new Error(`agent package: the file ${hex} is missing or has another size`)
     }
   }
-  const manifestDigest = `sha256:${createHash('sha256').update(manifest).digest('hex')}`
+  const hexOf = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+  const manifestDigest = `sha256:${hexOf(manifest)}`
   return {
     ...release,
     manifestDigest,
+    download: { ...archives, manifest: hexOf(manifest), signature: hexOf(signature) },
     async read({ part, digest, offset }) {
       if (part !== 'file') {
         return digest === manifestDigest

@@ -101,6 +101,8 @@ export const fleetAnswerMessages = {
   'component.reason.no_nodes_enrolled': 'No agent is enrolled.',
   'component.reason.gateway_not_live': 'The gateway is not running.',
   'component.reason.no_agent_connected': 'No agent is connected.',
+  'component.reason.node_identity_duplicated':
+    'The identity of an agent was seen twice. Its page under Infrastructure, Nodes says what to do.',
   'component.reason.keyring_mismatch': 'A key does not match the stored data.',
   'component.reason.keyring_missing_key': 'A key is missing.',
   'component.reason.no_checkpoint': 'It has no checkpoint yet.',

@@ -2851,6 +2851,10 @@ export const NodeSchema = z
     lastHeartbeatAt: TimestampSchema.nullable(),
     clockSkewMs: z.int().nullable(),
     capabilities: z.array(CapabilityRefSchema),
+    duplicateIdentitySeenAt: TimestampSchema.optional().meta({
+      description:
+        'Present when a certificate this node had already replaced was presented again, with the last time: its identity exists on two hosts, or its host was restored from an older image. A warning only: the node with the current certificate stays served. Revoke the node and enroll the intended host again.',
+    }),
   })
   .meta({ id: 'Node' })
 
@@ -2875,6 +2879,13 @@ export const NodeStatusSchema = NodeSchema.extend({
   source: ObservationSourceSchema,
   observedAt: TimestampSchema,
 }).meta({ id: 'NodeStatus' })
+
+/**
+ * The nodes as MCP serves them, without the sighting of a second identity: only a person can act on
+ * it (no node change is offered through MCP), and the tool list has a bounded size.
+ */
+export const McpNodeSchema = NodeSchema.omit({ duplicateIdentitySeenAt: true })
+export const McpNodeStatusSchema = NodeStatusSchema.omit({ duplicateIdentitySeenAt: true })
 
 /**
  * The one response that carries an enrollment token (control-plane.md §4):
@@ -2917,10 +2928,33 @@ export const EnrollmentTokenStatusSchema = z
   })
   .meta({ id: 'EnrollmentTokenStatus' })
 
+/**
+ * The line that sets a new database server up (node-runbook.md §2.1), from the
+ * agent release this Control Plane carries. It holds no token.
+ */
+export const AgentSetupSchema = z
+  .object({
+    state: z.enum(['available', 'no_release', 'too_old', 'unreadable']).meta({
+      description:
+        'available: command is there; no_release: this Control Plane carries no signed agent release; too_old: its release has no setup command; unreadable: its release could not be read.',
+    }),
+    version: z.string().max(64).nullable(),
+    command: z.string().max(4096).nullable().meta({
+      description:
+        'One shell line to paste on the new server: it downloads the release, checks its digests and starts the setup, which asks for the enrollment token.',
+    }),
+  })
+  .meta({ id: 'AgentSetup' })
+
+export type AgentSetup = z.infer<typeof AgentSetupSchema>
+
 export const EnrollmentTokenStatusListSchema = z
   .object({
     items: z.array(EnrollmentTokenStatusSchema).max(50),
     truncated: z.boolean(),
+    agentSetup: AgentSetupSchema.optional().meta({
+      description: 'How to set a new server up; absent from releases that do not know it.',
+    }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,
   })

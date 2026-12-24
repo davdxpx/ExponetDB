@@ -140,7 +140,9 @@ endpoint but `enroll`. Per request:
   (`NODE_ALREADY_ENROLLED`); issues the 72-hour certificate, creates the node
   `pending_binding` with the bind proof, audits `node.enrolled`;
 - every other endpoint: the client certificate must be the node's current
-  certificate and the node `active` or `degraded` (`NODE_CERTIFICATE_REFUSED`);
+  certificate and the node `active` or `degraded` (`NODE_CERTIFICATE_REFUSED`;
+  a certificate the node replaced and that comes back is also recorded,
+  [enrollment.md §6.1](./enrollment.md#61-one-identity-on-two-hosts));
   `hello` and `heartbeat` also accept `pending_binding` so that a freshly
   enrolled agent can report while the worker binds it, but such a node
   receives no job and can complete none;

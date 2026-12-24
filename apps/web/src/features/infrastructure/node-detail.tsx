@@ -12,6 +12,7 @@ import {
   TableRow,
 } from '@exponetdb/ui'
 import {
+  Admonition,
   KeyValueList,
   NotPermittedState,
   ObservedTime,
@@ -146,6 +147,18 @@ function NodeStatusView({
 }): ReactNode {
   return (
     <div className="flex flex-col gap-4">
+      {node.duplicateIdentitySeenAt === undefined ? null : (
+        <Admonition
+          type="warning"
+          title={t('infra.node.duplicate.title')}
+          description={t('infra.node.duplicate.body')}
+        >
+          <p className="text-sm">
+            {t('infra.node.duplicate.seen')}{' '}
+            <ObservedTime observedAt={node.duplicateIdentitySeenAt} withDate />
+          </p>
+        </Admonition>
+      )}
       <KeyValueList
         items={[
           {

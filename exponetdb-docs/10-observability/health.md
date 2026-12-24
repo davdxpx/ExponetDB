@@ -295,7 +295,7 @@ consumers set a stable `application_name` per process role
 | Control Store | `serve` readiness query, worker heartbeat writes | query fails or p95 > 1 s |
 | Workers | heartbeat row per worker every 15 s | no live worker for 45 s |
 | Samplers | lag between scheduled and actual sample time | lag > 2 intervals |
-| Gateway | agent connections, last claim time | no agent connected while nodes are enrolled |
+| Gateway | agent connections, last claim time | no agent connected while nodes are enrolled, or the identity of a node was seen twice |
 | Keyring | keys loaded for the role | missing active key |
 
 **[OBSERVED]** (2026-10-13, Wave 8 server batch S1;

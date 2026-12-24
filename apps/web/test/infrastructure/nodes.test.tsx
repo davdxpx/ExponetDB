@@ -144,6 +144,20 @@ describe('the nodes page', () => {
 })
 
 describe('the node page', () => {
+  it('says when the identity of the node was seen twice, in the list too', async () => {
+    const world = new World()
+    const seen = { duplicateIdentitySeenAt: '2026-12-24T02:00:00Z' }
+    world.nodes = [node(seen)]
+    world.status = nodeStatus(seen)
+    const list = mountApp('/infrastructure/nodes', world)
+    const table = await screen.findByRole('table', { name: 'Nodes' })
+    expect(table.textContent).toContain('Seen twice')
+    list.unmount()
+    mountApp(DETAIL, world)
+    expect(await screen.findByText('This agent may be running on two servers')).toBeInTheDocument()
+    expect(document.getElementById('node-status')?.textContent).toContain('Stop any copy')
+  })
+
   it('shows status, capabilities, host, clusters and recent jobs, and passes axe', async () => {
     const world = new World()
     world.jobs = [
@@ -332,6 +346,7 @@ describe('the enrollment token', () => {
     const shown = await screen.findByRole('region', { name: 'Enrollment token' })
     expect(within(shown).getByText(TOKEN)).toBeInTheDocument()
     expect(shown.textContent).toContain('It is shown only this once')
+    expect(shown.textContent).toContain('no signed agent release')
     expect(shown.textContent).toContain('--token-file')
     expect(within(item).getByText('Revealed. It is not shown again.')).toBeInTheDocument()
     expect(world.changes.filter((s) => s.path.endsWith('/reveal'))).toHaveLength(2)
@@ -368,6 +383,22 @@ describe('the enrollment token', () => {
       ),
     )
     expect(within(again).queryByRole('button', { name: 'Reveal token' })).toBeNull()
+  })
+
+  it('comes with the one line for the new server, which never holds the token', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.enrollPlans = [enrollPlan()]
+    world.agentSetup = { state: 'available', version: '1.3.0', command: "sudo sh -c 'x' setup" }
+    const { container } = mountApp('/infrastructure/nodes', world)
+    await user.click(await screen.findByRole('button', { name: 'Reveal token' }))
+    const shown = await screen.findByRole('region', { name: 'Enrollment token' })
+    expect(within(shown).getByText("sudo sh -c 'x' setup")).toBeInTheDocument()
+    expect(shown.textContent).toContain('It installs node agent 1.3.0')
+    expect(shown.textContent).not.toContain('--token-file')
+    await user.click(within(shown).getByRole('button', { name: 'Copy line' }))
+    expect(await navigator.clipboard.readText()).toBe("sudo sh -c 'x' setup")
+    expect(await axeViolations(container)).toEqual([])
   })
 
   it('explains a refused reveal when the list was older than the reveal elsewhere', async () => {
