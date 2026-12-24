@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/helperproto"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/testgateway"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/verify"
 )
@@ -210,9 +211,12 @@ func TestAStopNeverCutsAChangeOff(t *testing.T) {
 // The stop comes after the start of the job was acknowledged and before the
 // capability runs: the change does not begin, however fast it is.
 func TestAStoppedAgentBeginsNoChange(t *testing.T) {
+	e := enrolled(t)
+	a, stop := e.launch(nil)
+	stop()
 	for range 200 {
 		ctx, cancel := context.WithCancel(context.Background())
-		run := &Run{now: time.Now, effect: "write", stopping: func() bool { return ctx.Err() != nil }}
+		run := a.newRun(ctx, &verify.Job{JobID: job1}, newChanging())
 		cancel()
 		if err := run.BeginEffect(); !errors.Is(err, errStopped) || run.EffectPassed() || len(run.Steps()) != 0 {
 			t.Fatalf("%v, steps %+v", err, run.Steps())
@@ -230,7 +234,67 @@ func TestAStopFitsIntoTheTimeSystemdGives(t *testing.T) {
 		t.Fatal("the unit names no TimeoutStopSec in seconds")
 	}
 	seconds, _ := strconv.Atoi(string(m[1]))
-	if spare := time.Duration(seconds)*time.Second - stopRunLimit - stopDeliveryLimit; spare < 5*time.Second {
+	if spare := time.Duration(seconds)*time.Second - stopRunLimit - UndoLimit - stopDeliveryLimit; spare < 2*time.Second {
 		t.Fatalf("only %v are left before systemd kills the agent", spare)
+	}
+}
+
+// A job that fails for its own reason while the agent stops says that reason:
+// the Control Plane reads it at the beginning of the excerpt.
+func TestAStopDoesNotHideWhyAJobWasRefused(t *testing.T) {
+	stopped := "interrupted: the agent stopped: "
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("precondition_failed: changed since the plan"), "precondition_failed: changed since the plan"},
+		{errors.New("start_refused (not_configured): no storage"), "start_refused (not_configured): no storage"},
+		{&helperproto.ErrorBody{Code: helperproto.CodeNotConfigured, Message: "no storage"}, "helper refused (not_configured): no storage"},
+		{errors.New("helper unavailable\ni/o timeout"), stopped + "helper unavailable"},
+		{context.Canceled, stopped + "context canceled"},
+	} {
+		e := enrolled(t)
+		failing := &failsOnStop{at: make(chan struct{}), err: c.err}
+		_, stop := e.launch(nil, failing)
+		e.gw.Enqueue(e.job(job1, nonce(1), "postgres.status", statusArgs()))
+		<-failing.at
+		stop()
+		got := e.gw.WaitCompletion(t, job1, 5*time.Second)
+		if x := got.Request.OutputExcerpt; x == nil || !strings.HasPrefix(*x, c.want) {
+			t.Fatalf("%v: %+v", c.err, got.Request)
+		}
+	}
+}
+
+// failsOnStop fails with err once the agent is asked to stop.
+type failsOnStop struct {
+	at  chan struct{}
+	err error
+}
+
+func (*failsOnStop) Key() string                     { return countedCap }
+func (*failsOnStop) EffectStep() string              { return "write" }
+func (*failsOnStop) Precondition(canon.Object) error { return nil }
+func (c *failsOnStop) Run(ctx context.Context, _ *verify.Job, _ *Run) (canon.Object, error) {
+	close(c.at)
+	<-ctx.Done()
+	return nil, c.err
+}
+
+// The stop comes while the report is on its way and cuts it off: it is sent
+// again before the agent is gone.
+func TestAReportCutOffByTheStopIsSentAgain(t *testing.T) {
+	e := enrolled(t)
+	c := newChanging()
+	close(c.before)
+	close(c.during)
+	_, stop := e.launch(nil, c)
+	e.gw.Silence(true)
+	e.gw.Enqueue(e.job(job1, nonce(1), "postgres.status", statusArgs()))
+	e.gw.WaitSilenced(t, 1)
+	e.gw.Silence(false)
+	stop()
+	if n := e.gw.Received(job1); n != 1 {
+		t.Fatalf("%d reports", n)
 	}
 }

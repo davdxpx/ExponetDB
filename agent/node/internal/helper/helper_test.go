@@ -839,6 +839,62 @@ func TestQueueWaitIsBounded(t *testing.T) {
 	}
 }
 
+// An agent that went away waits for no answer: a change it asked for does not
+// begin, and its job is not spent. One that began is carried to its end.
+func TestAChangeBeginsOnlyWhileItsCallerWaits(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// gone is the question from which on the caller is gone.
+		gone, commands int
+	}{
+		{"gone before the request is read", 1, 0},
+		{"gone during the checks", 2, 0},
+		{"gone once the change began", 3, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			asked := 0
+			ctx := withAwaited(context.Background(), func() bool { asked++; return asked < c.gone })
+			job := e.job("postgres.restart", restartArgs())
+			req, _ := json.Marshal(Request{V: Version, Op: OpServiceRestart, Job: job})
+			resp := e.h.Handle(ctx, req)
+			if (resp.Error == nil) != (c.commands == 1) || len(e.runner.calls) != c.commands {
+				t.Fatalf("%+v after %d questions, commands %v", resp.Error, asked, e.runner.calls)
+			}
+			// The next request has its own caller, and the job of a change that did not begin still works.
+			_, refusal := e.call(OpServiceRestart, job)
+			if c.commands == 0 && refusal != nil || c.commands == 1 && (refusal == nil || refusal.Code != CodeReplayed) {
+				t.Fatalf("again: %+v", refusal)
+			}
+			if len(e.runner.calls) != 1 {
+				t.Fatalf("commands %v", e.runner.calls)
+			}
+		})
+	}
+}
+
+// The restore belongs to a change that began: it happens although the agent is
+// gone, or the rejected rules would stay in the file.
+func TestARestoreNeedsNoCaller(t *testing.T) {
+	e := newEnv(t)
+	path := e.root + e.in.HbaFile
+	before := []byte("local all postgres peer\n")
+	if err := os.WriteFile(path, before, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	job := e.job("postgres.hba.apply", hbaArgsFor(e.digest(purposeHbaFile, before),
+		rule("local", "all", "exponetdb_agent", canon.Null{}, "peer", canon.String("exponetdb"))))
+	e.mustCall(OpHbaWrite, job)
+	req, _ := json.Marshal(Request{V: Version, Op: OpHbaRestore, Job: job})
+	gone := withAwaited(context.Background(), func() bool { return false })
+	if resp := e.h.Handle(gone, req); resp.Error != nil {
+		t.Fatalf("%+v", resp.Error)
+	}
+	if data, _ := os.ReadFile(path); !bytes.Equal(data, before) {
+		t.Fatalf("the file holds %q", data)
+	}
+}
+
 // TestAFIFOInPlaceOfPgControlDoesNotHoldTheHelper (Phase 4 review, M1).
 func TestAFIFOInPlaceOfPgControlDoesNotHoldTheHelper(t *testing.T) {
 	e := newEnv(t)

@@ -32,12 +32,14 @@ import (
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/helper"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/helperclient"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/helperproto"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/journal"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/kdigest"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/nodecrypto"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/pgfiles"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/pgtest"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/protocol"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/schema"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/state"
@@ -79,15 +81,41 @@ func (r hostRunner) Run(ctx context.Context, c helper.Command) (helper.Output, e
 	return helper.Output{}, nil
 }
 
-type inProcess struct{ h *helper.Helper }
+type inProcess struct {
+	h *helper.Helper
+	t *testing.T
+	// Of the run in progress. A change that needs the helper asks first
+	// whether it runs, and begins after that.
+	run   *agent.Run
+	asked bool
+	// noAnswer: the helper does this operation, and its answer is lost.
+	noAnswer string
+}
 
-func (p inProcess) Call(ctx context.Context, op string, envelope canon.Object) (canon.Object, error) {
+func (p *inProcess) Ready(context.Context) error {
+	if p.run.EffectPassed() {
+		p.t.Error("the change began before the agent knew that the helper runs")
+	}
+	p.asked = true
+	return nil
+}
+
+func (p *inProcess) Call(ctx context.Context, op string, envelope canon.Object) (canon.Object, error) {
+	if p.run.EffectPassed() && !p.asked {
+		p.t.Errorf("%s: a change began without asking whether the helper runs", op)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	job, err := canon.Canonicalize(envelope)
 	if err != nil {
 		return nil, err
 	}
 	req, _ := json.Marshal(helperproto.Request{V: helperproto.Version, Op: op, Job: job})
 	resp := p.h.Handle(ctx, req)
+	if op == p.noAnswer {
+		return nil, helperclient.ErrUnavailable
+	}
 	if resp.Error != nil {
 		return nil, resp.Error
 	}
@@ -101,6 +129,7 @@ func (p inProcess) Call(ctx context.Context, op string, envelope canon.Object) (
 type harness struct {
 	t      *testing.T
 	env    *Env
+	helper *inProcess
 	caps   map[string]agent.Capability
 	schema *schema.Validator
 	seq    int
@@ -108,6 +137,9 @@ type harness struct {
 	in     config.Instance
 	// steps of the last run, in order (the journal's view of it)
 	steps []protocol.JobStep
+	// atStep, when set, is called before a step of the next run is recorded; it
+	// can end the job's time or fail as a full journal does.
+	atStep func(name, state string, cutOff func()) error
 }
 
 func newHarness(t *testing.T, in config.Instance) *harness {
@@ -150,12 +182,13 @@ func newHarness(t *testing.T, in config.Instance) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &Env{Config: cfg, Helper: inProcess{h}, Clock: syncedClock{}, DigestKey: digestKey}
+	inside := &inProcess{h: h, t: t}
+	env := &Env{Config: cfg, Helper: inside, Clock: syncedClock{}, DigestKey: digestKey}
 	caps := map[string]agent.Capability{}
 	for _, c := range All(env) {
 		caps[c.Key()] = c
 	}
-	return &harness{t: t, env: env, caps: caps, schema: sv, nek: nek, in: in}
+	return &harness{t: t, env: env, helper: inside, caps: caps, schema: sv, nek: nek, in: in}
 }
 
 func (h *harness) cluster() canon.Object {
@@ -232,11 +265,17 @@ func (h *harness) run(key string, job *verify.Job) (canon.Object, error) {
 	if err := c.Precondition(job.Args); err != nil {
 		return nil, err
 	}
-	run := agent.NewRun(c.EffectStep(), time.Now, func(field string, value canon.Value) ([]byte, bool) {
-		return verify.OpenSealed(h.nek.Bytes(), installationID, job, field, value)
-	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	run := agent.NewRun(c.EffectStep(), time.Now, func(field string, value canon.Value) ([]byte, bool) {
+		return verify.OpenSealed(h.nek.Bytes(), installationID, job, field, value)
+	}, func(_ int, name, state string) error {
+		if h.atStep == nil {
+			return nil
+		}
+		return h.atStep(name, state, cancel)
+	})
+	h.helper.run, h.helper.asked = run, false
 	out, err := c.Run(ctx, job, run)
 	h.steps = run.Steps()
 	if err != nil {
@@ -555,6 +594,120 @@ func TestHbaKeepsExponetDBsOwnAccess(t *testing.T) {
 		// Put the operator's file back for the next run.
 		writeFileAs(h, h.in.HbaFile, original)
 		h.sql(`SELECT pg_catalog.pg_reload_conf()`)
+	})
+}
+
+// A job that is cut off anywhere after the write, or never learns that the
+// helper wrote, takes the rules back, from the file and from what PostgreSQL
+// loaded.
+func TestHbaIsTakenBackWhenTheJobIsCutOff(t *testing.T) {
+	eachMajor(t, func(t *testing.T, h *harness) {
+		cl := h.cluster()
+		inspect := h.must("postgres.hba.inspect@2", obj("cluster", cl))
+		original, _, _ := readFileAs(h, h.in.HbaFile)
+		// The operator's file for the next test, whatever this one finds.
+		defer func() {
+			writeFileAs(h, h.in.HbaFile, original)
+			h.sql(`SELECT pg_catalog.pg_reload_conf()`)
+		}()
+		args := obj("cluster", cl, "managedRules", canon.Array{
+			obj("type", "local", "database", canon.Array{canon.String("all")}, "user", canon.Array{canon.String("exdb_stranger")},
+				"address", nil, "method", "scram-sha-256", "map", nil),
+		}, "expectedFileDigest", text(inspect, "fileDigest"), "protectedAccess", canon.Array{
+			obj("role", "exponetdb_node", "database", "postgres", "address", "local", "method", "peer")})
+		// Only the new rule asks the stranger for a password.
+		loaded := func() bool {
+			stranger := *h.env
+			stranger.Role = "exdb_stranger"
+			_, err := stranger.connect(context.Background(), h.in, "")
+			return errors.Is(err, pgwire.ErrAuthentication)
+		}
+		apply := func(noAnswer string, atStep func(name, state string, cutOff func()) error) error {
+			h.atStep, h.helper.noAnswer = atStep, noAnswer
+			defer func() { h.atStep, h.helper.noAnswer = nil, "" }()
+			_, err := h.run("postgres.hba.apply@2", h.job("postgres.hba.apply@2", args))
+			return err
+		}
+		mustBeBack := func(name string, err error) {
+			t.Helper()
+			if now, _, _ := readFileAs(h, h.in.HbaFile); !bytes.Equal(now, original) || loaded() {
+				t.Fatalf("%s: the rules are still in the file or in effect: %v", name, err)
+			}
+			if err == nil || !strings.HasSuffix(err.Error(), "; the previous pg_hba.conf was restored") {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		for _, at := range []string{"write_file", "check_rules", "reload"} {
+			mustBeBack("cut off at "+at, apply("", func(name, state string, cutOff func()) error {
+				if name == at && state == "succeeded" {
+					cutOff()
+				}
+				return nil
+			}))
+		}
+		for _, at := range []string{"write_file", "check_rules", "reload"} {
+			full := errors.New("the journal is full")
+			err := apply("", func(name, state string, _ func()) error {
+				if name == at && state == "succeeded" {
+					return full
+				}
+				return nil
+			})
+			if mustBeBack("not journaled: "+at, err); !errors.Is(err, full) {
+				t.Fatal(err)
+			}
+		}
+		lost := apply(helperproto.OpHbaWrite, nil)
+		if mustBeBack("the answer was lost", lost); !strings.HasPrefix(lost.Error(), "helper unavailable") {
+			t.Fatal(lost)
+		}
+		// Cut off at any moment: between two queries, in one, in the reload.
+		for i := range 40 {
+			err := apply("", func(name, state string, cutOff func()) error {
+				if name == "write_file" && state == "succeeded" {
+					time.AfterFunc(time.Duration(i)*50*time.Microsecond, cutOff)
+				}
+				return nil
+			})
+			if err != nil {
+				mustBeBack("cut off in between", err)
+				continue
+			}
+			writeFileAs(h, h.in.HbaFile, original) // it was faster
+			h.sql(`SELECT pg_catalog.pg_reload_conf()`)
+		}
+		// PostgreSQL loads the rules and cannot confirm it, because its own
+		// configuration has an error: the way back still has its time.
+		conf, _, _ := readFileAs(h, h.in.ConfigFile)
+		writeFileAs(h, h.in.ConfigFile, append(append([]byte{}, conf...), []byte("\nexdb_no_such_setting = 1\n")...))
+		err := apply("", func(name, state string, cutOff func()) error {
+			if name == "check_rules" {
+				cutOff()
+			}
+			return nil
+		})
+		writeFileAs(h, h.in.ConfigFile, conf)
+		if now, _, _ := readFileAs(h, h.in.HbaFile); !bytes.Equal(now, original) || loaded() || err == nil ||
+			!strings.Contains(err.Error(), "the previous pg_hba.conf was restored; it is not confirmed") {
+			t.Fatalf("not confirmed: %v", err)
+		}
+		// The sessions break before the reload: the checked rules are still loaded.
+		if err := apply("", func(name, _ string, _ func()) error {
+			if name == "check_rules" {
+				h.sql(`SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity
+					WHERE usename = current_user AND pid <> pg_catalog.pg_backend_pid()`)
+			}
+			return nil
+		}); err != nil || !loaded() {
+			t.Fatalf("broken sessions: %v", err)
+		}
+		writeFileAs(h, h.in.HbaFile, original)
+		h.sql(`SELECT pg_catalog.pg_reload_conf()`)
+		// Not cut off, the same rule is in effect: the question above can tell.
+		h.must("postgres.hba.apply@2", args)
+		if !loaded() {
+			t.Fatal("the rule is not in effect")
+		}
 	})
 }
 
