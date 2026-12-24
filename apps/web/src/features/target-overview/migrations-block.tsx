@@ -212,7 +212,7 @@ function Matrix({
                   className={cn(column.current && 'bg-surface-100')}
                   data-env={column.slug}
                 >
-                  <CellView state={streamState(cellOf(bundle, column.slug))} />
+                  <CellView state={streamState(bundle, cellOf(bundle, column.slug))} />
                 </TableCell>
               ))}
             </TableRow>
@@ -292,6 +292,7 @@ function CellGlyph({ state }: { readonly state: StreamState['state'] }): ReactNo
   switch (state) {
     case 'verified':
       return <StatusIcon variant="success" hideBackground decorative />
+    case 'covered':
     case 'applied':
       return <StatusIcon variant="success" hideBackground decorative className="opacity-60" />
     case 'failed':
@@ -299,6 +300,7 @@ function CellGlyph({ state }: { readonly state: StreamState['state'] }): ReactNo
       return <StatusIcon variant="destructive" hideBackground decorative />
     case 'reverted':
       return <StatusIcon variant="warning" hideBackground decorative />
+    case 'discarded':
     case 'not_applied':
       return (
         <span

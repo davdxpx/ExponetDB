@@ -2,7 +2,7 @@ import { connect as connectTcp, isIP } from 'node:net'
 import { checkServerIdentity, connect as connectTls, type PeerCertificate } from 'node:tls'
 import pg from 'pg'
 import Cursor from 'pg-cursor'
-import { type AdmittedRead, isAdmittedRead, type RawRead } from './admitted-read.ts'
+import { type AdmittedRead, isAdmittedRead, type RawRead, type ReadField } from './admitted-read.ts'
 import type { CircuitBreaker, ConnectionBudget } from './budget.ts'
 import {
   type AdmittedCheck,
@@ -320,6 +320,34 @@ function textLength(row: unknown): number {
   let n = 0
   for (const v of values) if (typeof v === 'string') n += v.length
   return n
+}
+
+/**
+ * An admitted read with NULL in place of its hidden result columns. Its statement is one whole
+ * statement (admission parsed it), so in parentheses it stays one; the line break ends a trailing
+ * comment. PostgreSQL keeps the order of the rows and the origin of each visible column.
+ */
+function withoutHidden(read: AdmittedRead, hidden: readonly boolean[]): string {
+  if (!hidden.includes(true)) return read.text
+  const inner = hidden.map((_, i) => `c${i + 1}`)
+  const outer = inner.map((name, i) => (hidden[i] === true ? `NULL AS ${name}` : `q.${name}`))
+  return `SELECT ${outer.join(', ')} FROM (${read.statement}\n) AS q(${inner.join(', ')})`
+}
+
+function describedFields(cursor: Cursor): ReadField[] {
+  const result = (
+    cursor as unknown as {
+      _result?: {
+        fields?: { name: string; dataTypeID: number; tableID: number; columnID: number }[]
+      }
+    }
+  )._result
+  return (result?.fields ?? []).map((f) => ({
+    name: f.name,
+    typeOid: f.dataTypeID,
+    tableOid: f.tableID,
+    columnNumber: f.columnID,
+  }))
 }
 
 /**
@@ -918,35 +946,94 @@ export class TargetSession {
   }
 
   /**
-   * Runs one admitted untrusted read (sql-execution-security.md §2.2) on a
-   * reader session inside its read-only transaction: the statement with
-   * bind parameters through a cursor that fetches at most `maxRows + 1`
-   * rows, values as the server's text (typing and caps are the caller's),
-   * the result columns with their type and origin. A statement timeout or a
-   * cancel ends it with SQLSTATE 57014; nothing else is retried.
+   * The result columns of an admitted read, without running it: the server plans the statement,
+   * describes it and closes it. For a caller that has to know which columns it will hide before
+   * the first row arrives.
    */
-  async runAdmittedRead(
+  async describeAdmittedRead(
     read: AdmittedRead,
     params: readonly (string | number | boolean | null)[],
-    maxRows: number,
-    maxBytes = Number.POSITIVE_INFINITY,
-  ): Promise<RawRead> {
+  ): Promise<ReadField[]> {
+    const cursor = this.#readCursor(read, params)
+    const connection = (cursor as unknown as { connection?: NodeJS.EventEmitter | null }).connection
+    if (connection === undefined || connection === null) {
+      // The driver submits nothing on a connection that has ended.
+      this.#broken = true
+      throw new TargetError('TARGET_UNAVAILABLE', 'connection_lost')
+    }
+    const names = ['rowDescription', 'noData', 'errorMessage', 'end'] as const
+    const listeners = new Map<string, (value: unknown) => void>()
+    try {
+      const error = await new Promise<unknown>((resolve) => {
+        for (const name of names) {
+          const listener = (value: unknown) =>
+            resolve(
+              name === 'errorMessage'
+                ? value
+                : name === 'end'
+                  ? new Error('Connection terminated')
+                  : undefined,
+            )
+          listeners.set(name, listener)
+          connection.once(name, listener)
+        }
+      })
+      if (error !== undefined) {
+        const mapped = mapDriverError(error, 'query')
+        if (mapped.code === 'TARGET_UNAVAILABLE') this.#broken = true
+        throw mapped
+      }
+    } finally {
+      for (const [name, listener] of listeners) connection.off(name, listener)
+      await this.#closeCursor(cursor)
+    }
+    return describedFields(cursor)
+  }
+
+  /** The cursor of one admitted read; refuses anything else, and any other kind of session. */
+  #readCursor(
+    read: AdmittedRead,
+    params: readonly (string | number | boolean | null)[],
+    hidden: readonly boolean[] = [],
+  ): Cursor {
     if (!isAdmittedRead(read)) {
       throw new TypeError('only admitted reads run here')
     }
     if (this.role !== 'reader' || !this.#readOnlyOpen) {
       throw new TypeError('an admitted read runs on a reader session in a read-only transaction')
     }
-    const guard = this.#receiveGuard(
-      Number.isFinite(maxBytes) ? maxBytes * 2 + RECEIVE_SLACK_BYTES : Number.POSITIVE_INFINITY,
-    )
-    const cursor = this.#client.query(
+    return this.#client.query(
       new Cursor(
-        read.text,
+        withoutHidden(read, hidden),
         params.map((p) => (typeof p === 'number' || typeof p === 'boolean' ? String(p) : p)),
         // Arrays keep every column, also duplicate names (`SELECT 1 AS a, 2 AS a`).
         { types: RAW_TEXT, rowMode: 'array' } as never,
       ),
+    )
+  }
+
+  /**
+   * Runs one admitted untrusted read (sql-execution-security.md §2.2) on a
+   * reader session inside its read-only transaction: the statement with
+   * bind parameters through a cursor that fetches at most `maxRows + 1`
+   * rows, values as the server's text (typing and caps are the caller's),
+   * the result columns with their type and origin. A statement timeout or a
+   * cancel ends it with SQLSTATE 57014; nothing else is retried.
+   *
+   * `hidden` marks the result columns ({@link describeAdmittedRead}) whose values stay on the
+   * server: the statement runs as a subquery that gives NULL in their place, so no bound, size or
+   * error of the answer depends on them. The result's fields are then those of that query.
+   */
+  async runAdmittedRead(
+    read: AdmittedRead,
+    params: readonly (string | number | boolean | null)[],
+    maxRows: number,
+    maxBytes = Number.POSITIVE_INFINITY,
+    hidden: readonly boolean[] = [],
+  ): Promise<RawRead> {
+    const cursor = this.#readCursor(read, params, hidden)
+    const guard = this.#receiveGuard(
+      Number.isFinite(maxBytes) ? maxBytes * 2 + RECEIVE_SLACK_BYTES : Number.POSITIVE_INFINITY,
     )
     try {
       // In batches with a running count of the text received, so the rows held stay near the
@@ -968,20 +1055,7 @@ export class TargetSession {
           break
         }
       }
-      const described =
-        (
-          cursor as unknown as {
-            _result?: {
-              fields?: { name: string; dataTypeID: number; tableID: number; columnID: number }[]
-            }
-          }
-        )._result?.fields ?? []
-      const fields = described.map((f) => ({
-        name: f.name,
-        typeOid: f.dataTypeID,
-        tableOid: f.tableID,
-        columnNumber: f.columnID,
-      }))
+      const fields = describedFields(cursor)
       const asArrays = rows.map((r) =>
         Array.isArray(r)
           ? (r as (string | null)[])

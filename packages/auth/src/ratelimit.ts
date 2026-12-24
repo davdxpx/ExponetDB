@@ -98,6 +98,22 @@ export function identityBucket(identityId: IdentityId): Bucket {
   return { kind: 'idn', key: `idn:${identityId}`, identityId }
 }
 
+/**
+ * Tries to find a person by their address (authorization.md §3.4), per person who looks and per
+ * client address. Buckets of their own: they never hold up a sign-in, nor a sign-in them.
+ */
+export async function lookupBuckets(
+  keys: InstallationKeys,
+  identityId: IdentityId,
+  clientIp: string | undefined,
+): Promise<Bucket[]> {
+  const key = await keys.rateLimitKey()
+  return [
+    { kind: 'idn', key: `idn:${keyed(key, 'idn', `person-lookup\n${identityId}`)}`, identityId },
+    { kind: 'ip', key: `ip:${keyed(key, 'ip', `person-lookup\n${clientIp ?? 'unknown'}`)}` },
+  ]
+}
+
 /** The longest remaining block of the buckets in seconds, or 0 when none is blocked. */
 export async function blockedFor(q: Queryable, buckets: readonly Bucket[]): Promise<number> {
   if (buckets.length === 0) {

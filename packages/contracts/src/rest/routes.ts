@@ -89,6 +89,7 @@ import {
   RoleBindingIdSchema,
   RoleBindingPlanRequestSchema,
   RoleBindingViewSchema,
+  ScopeRoleSchema,
   SessionRevokeResultSchema,
   SessionViewSchema,
 } from './access.ts'
@@ -1621,6 +1622,30 @@ export const ROUTES = [
     body: RoleBindingPlanRequestSchema,
     response: { status: 201, schema: PlanViewSchema },
     errors: ['CSRF_FAILED', 'NOT_FOUND', 'CONFLICT', 'IDEMPOTENCY_KEY_REUSED'],
+  },
+  {
+    operationId: 'listProductRoles',
+    method: 'get',
+    path: '/products/{productId}/roles',
+    summary:
+      'Live roles that reach something in a product, with who gave each; for whoever manages access there.',
+    action: 'product.role.list',
+    pathParams: z.strictObject({ productId: ProductIdSchema }),
+    query: z.strictObject(page(200, 50)),
+    response: { status: 200, schema: pageSchema(ScopeRoleSchema) },
+    errors: ['NOT_FOUND'],
+  },
+  {
+    operationId: 'listProjectRoles',
+    method: 'get',
+    path: '/projects/{projectId}/roles',
+    summary:
+      'Live roles that reach something in a project, with who gave each; for whoever manages access there.',
+    action: 'project.role.list',
+    pathParams: z.strictObject({ projectId: ProjectIdSchema }),
+    query: z.strictObject(page(200, 50)),
+    response: { status: 200, schema: pageSchema(ScopeRoleSchema) },
+    errors: ['NOT_FOUND'],
   },
   {
     operationId: 'planRoleBindingRemoval',

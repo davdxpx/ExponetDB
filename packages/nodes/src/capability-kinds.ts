@@ -27,6 +27,7 @@ import {
   type PlanRecord,
   type ReconcileOutcome,
   readPlan,
+  type VerificationResult,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
 import {
@@ -78,6 +79,7 @@ import {
   runJob,
   settleJob,
   sleep,
+  stepFollowed,
 } from './runner.ts'
 import { generatedPassword, scramVerifier } from './scram.ts'
 
@@ -369,7 +371,7 @@ abstract class CapabilityKind implements OperationKind {
   }
 
   abstract execute(ctx: ExecutionContext): Promise<ExecutionOutcome>
-  abstract verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'>
+  abstract verify(ctx: ExecutionContext): Promise<VerificationResult>
 
   /** Reconciliation by the host's state, after the apply job's own statement (if it arrived late). */
   protected async hostState(
@@ -639,6 +641,12 @@ export class RestartKind extends CapabilityKind {
   }
 }
 
+/**
+ * The change stands in the file, and no signed statement proves that PostgreSQL loaded it. The
+ * reason is the one `verificationAdvice` (packages/application) tells a person about.
+ */
+const RELOAD_NOT_PROVEN = { outcome: 'error', reason: 'reload_not_proven' } as const
+
 // ----- postgres.config.apply -----
 
 type ConfigChange = { readonly name: string; readonly value: string | null }
@@ -796,7 +804,7 @@ export class ConfigApplyKind extends CapabilityKind {
     return this.applied(end, 'postgres.config.apply@2')
   }
 
-  async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
+  async verify(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
     const own = await this.ownJob(ctx.operationId, 'postgres.config.apply@2')
     if (own === undefined) {
@@ -829,7 +837,7 @@ export class ConfigApplyKind extends CapabilityKind {
         own.capability === 'postgres.config.apply@2' &&
         reloadProven(own.end, 'postgres.config.apply@2'),
     })
-    return runs === 'shown' ? 'passed' : runs === 'not_shown' ? 'failed' : 'error'
+    return runs === 'shown' ? 'passed' : runs === 'not_shown' ? 'failed' : RELOAD_NOT_PROVEN
   }
 
   protected override async hostState(ctx: ExecutionContext) {
@@ -963,6 +971,18 @@ export function hbaRuleShows(planned: JsonObject, seen: JsonObject | undefined):
   )
 }
 
+/** Refusals of the helper after which the file may have been written all the same. */
+const UNDECIDED_REFUSALS: ReadonlySet<string> = new Set(['failed', 'outcome_unknown', 'replayed'])
+
+/** Whether a failed job's signed statement says that pg_hba.conf stayed, or is again, as it was. */
+export function hbaLeftAsItWas(end: JobEnd | undefined): boolean {
+  if (end?.end !== 'failed') return false
+  const written = end.steps.includes('write_file:succeeded')
+  return written
+    ? stepFollowed(end, 'write_file', 'restore') && !end.steps.includes('reload:succeeded')
+    : end.helperCode !== undefined && !UNDECIDED_REFUSALS.has(end.helperCode)
+}
+
 export class HbaApplyKind extends CapabilityKind {
   readonly kind = 'postgres.hba.apply' as const
 
@@ -1001,7 +1021,7 @@ export class HbaApplyKind extends CapabilityKind {
     return managed.length === planned.length && planned.every((p, i) => hbaRuleShows(p, managed[i]))
   }
 
-  async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
+  async verify(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
     const own = await this.ownJob(ctx.operationId, 'postgres.hba.apply@2')
     if (own === undefined) {
@@ -1016,7 +1036,17 @@ export class HbaApplyKind extends CapabilityKind {
     const written =
       own.end?.end !== 'succeeded' ||
       str(read.result['fileDigest']) === str(own.end.result['fileDigest'])
-    return written && this.showsPlanned(read.result, c) && !errors ? 'passed' : 'failed'
+    if (!written || !this.showsPlanned(read.result, c) || errors) {
+      return 'failed'
+    }
+    // That is the file. PostgreSQL keeps the rules it loaded, and shows no others: only the job's
+    // own signed statement proves the reload after its write (ADR-0025). Without it nobody may
+    // take the new rules for the ones in effect.
+    const loaded =
+      own.end?.end === 'succeeded'
+        ? own.end.result['reloaded'] === true
+        : stepFollowed(own.end, 'write_file', 'reload')
+    return loaded ? 'passed' : RELOAD_NOT_PROVEN
   }
 
   protected override async hostState(ctx: ExecutionContext) {
@@ -1025,10 +1055,16 @@ export class HbaApplyKind extends CapabilityKind {
     if (!read.ok) {
       return 'unknown' as const
     }
-    if (str(read.result['fileDigest']) === Body.expected(ctx.plan).textOrNull('basisDigest')) {
-      return 'not_applied' as const
+    const same =
+      str(read.result['fileDigest']) === Body.expected(ctx.plan).textOrNull('basisDigest')
+    if (!this.showsPlanned(read.result, c)) {
+      return same ? ('not_applied' as const) : ('unknown' as const)
     }
-    return this.showsPlanned(read.result, c) ? ('applied' as const) : ('unknown' as const)
+    // The file held the planned rules before. The same bytes do not say that the job changed
+    // nothing; its own statement does when the helper refused the write or put the file back.
+    // Otherwise the verification finds out whether the rules are in effect.
+    const own = await this.ownJob(ctx.operationId, 'postgres.hba.apply@2')
+    return same && hbaLeftAsItWas(own?.end) ? ('not_applied' as const) : ('applied' as const)
   }
 }
 
