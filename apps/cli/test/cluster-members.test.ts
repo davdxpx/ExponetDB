@@ -85,6 +85,7 @@ describe('cluster replication', () => {
     heldAs: 'primary',
     nodeId: ulid('nod', 4),
     state: 'not_checked',
+    comparison: null,
     observation: null,
     ...over,
   })
@@ -96,6 +97,15 @@ describe('cluster replication', () => {
     replayPaused: false,
     lagBytes: null,
     lagMilliseconds: null,
+    ...over,
+  })
+  const compared = (over: object) => ({
+    follows: 'unknown',
+    primaryObservedAt: T,
+    timeline: 'passed',
+    slot: 'passed',
+    replay: 'passed',
+    lowerSettings: [],
     ...over,
   })
   const show = async (servers: object[]) => {
@@ -118,19 +128,28 @@ describe('cluster replication', () => {
         serverName: 'second host',
         heldAs: 'member',
         state: 'streaming',
+        comparison: compared({ follows: 'yes' }),
         observation: said({ lagBytes: 2048, lagMilliseconds: 1500 }),
       }),
       side({
         serverName: 'third host',
         heldAs: 'member',
         state: 'not_streaming',
+        comparison: compared({
+          follows: 'no',
+          slot: 'failed',
+          lowerSettings: ['max_connections', 'max_wal_senders'],
+        }),
         observation: said({}),
       }),
     ])
     expect(row(text, 'second host')).toMatch(
-      /standby\s+streaming\s+2\.0 KiB, 1\.5s\s+3\s+0\/5000000/,
+      /standby\s+streaming\s+yes\s+2\.0 KiB, 1\.5s\s+3\s+0\/5000000/,
     )
-    expect(row(text, 'third host')).toMatch(/not_streaming\s+unknown\s+3/)
+    expect(row(text, 'third host')).toMatch(/not_streaming\s+no: slot\s+unknown\s+3/)
+    expect(text.replace(/\s+/g, ' ')).toContain(
+      'third host has lower settings than the primary: max_connections, max_wal_senders.',
+    )
     expect(text).toContain('--capability replication.inspect@1')
   })
 
@@ -143,10 +162,13 @@ describe('cluster replication', () => {
         nodeId: null,
         heldAs: 'member',
         state: 'other_timeline',
+        comparison: compared({}),
         observation: said({ timeline: 2, replayPaused: true }),
       }),
     ])
-    expect(row(text, '(not visible)')).toMatch(/other_timeline, replay paused\s+unknown\s+2/)
+    expect(row(text, '(not visible)')).toMatch(
+      /other_timeline, replay paused\s+unknown\s+unknown\s+2/,
+    )
     expect(text).not.toContain('no node agent')
   })
 

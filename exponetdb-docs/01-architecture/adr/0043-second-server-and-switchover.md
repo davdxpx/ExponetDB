@@ -396,7 +396,9 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   timeline, replay advancing, and the settings a standby needs
   (`max_connections`, `max_worker_processes`, `max_wal_senders`,
   `max_prepared_transactions` and `max_locks_per_transaction` at least as on
-  the primary).
+  the primary). **[DECIDED]** (2026-12-24) The comparison uses the last answers of both
+  servers and nothing else ([`registry.md` §4.6](../../02-control-plane/registry.md#46-the-members-of-a-cluster),
+  "Side by side"). It is a statement about the time of those answers.
 
 "Follows" is reported only when the server streams from the new primary, on
 its timeline and through its slot, over a connection made by this very step that

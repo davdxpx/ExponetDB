@@ -1275,6 +1275,14 @@ export type ClusterReplication = {
 }
 
 export type ClusterReplicationServer = {
+  readonly comparison: ({
+    readonly follows: "yes" | "no" | "unknown"
+    readonly lowerSettings: ReadonlyArray<"max_connections" | "max_worker_processes" | "max_wal_senders" | "max_prepared_transactions" | "max_locks_per_transaction"> | null
+    readonly primaryObservedAt: string | null
+    readonly replay: "passed" | "failed" | "unknown"
+    readonly slot: "passed" | "failed" | "unknown"
+    readonly timeline: "passed" | "failed" | "unknown"
+  }) | null
   readonly heldAs: "primary" | "member"
   readonly nodeId: string | null
   readonly observation: ({

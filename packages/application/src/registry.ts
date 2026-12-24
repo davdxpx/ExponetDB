@@ -770,11 +770,15 @@ export class RegistryUseCases {
     // A server can hold a cluster of a higher tier too: its name and node are shown as `server.get`
     // shows them, and the row stays, so nobody takes a hidden standby for a missing one.
     const items: ClusterReplication['servers'] = []
+    // The comparison says something about both servers, so it takes both permissions.
+    let primaryReadable = false
     for (const s of servers.items) {
       const subject = { kind: 'server' as const, serverId: s.serverId }
       const readable = await this.#h.allowed(this.#h.store, 'server.get', caller, subject)
+      if (s.heldAs === 'primary') primaryReadable = readable
       items.push({
         ...s,
+        comparison: readable && primaryReadable ? s.comparison : null,
         serverId: brand('srv', s.serverId),
         readable,
         serverName: readable ? s.serverName : null,

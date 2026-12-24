@@ -113,6 +113,37 @@ async function pair(
   return { clusterId, primary, standby, standbyNode: await node(standby, [identifier]), identifier }
 }
 
+/** An answer of a node to `replication.inspect@1`: asked and arrived so many minutes ago. */
+async function observed(
+  p: Pair,
+  nodeId: string,
+  result: object,
+  askedMinutes = 0,
+  arrivedMinutes = askedMinutes,
+) {
+  const operationId = newId('op', Date.now())
+  await seed(
+    `INSERT INTO operations.operations (operation_id, kind, kind_version, state, apply_outcome, verification_outcome,
+                                        actor_kind, client_kind, created_at)
+     VALUES ($1, 'node.inspect', 1, 'queued', 'not_started', 'pending', 'system', 'system',
+             clock_timestamp() - make_interval(mins => $2))`,
+    [operationId, askedMinutes],
+  )
+  await seed(
+    `INSERT INTO nodes.observations (job_id, node_id, cluster_id, capability, args_hash, operation_id, result, observed_at)
+     VALUES ($1, $2, $3, 'replication.inspect@1', 'sha256:' || repeat('0', 64), $4, $5::jsonb,
+             clock_timestamp() - make_interval(mins => $6))`,
+    [
+      newId('job', Date.now()),
+      nodeId,
+      p.clusterId,
+      operationId,
+      JSON.stringify(result),
+      arrivedMinutes,
+    ],
+  )
+}
+
 const add = (p: Pick<Pair, 'clusterId'>, serverId: string) =>
   plan(h, (tx) =>
     planClusterMemberAdd(tx, h.context, a, p.clusterId, { serverId: serverId as never }),
@@ -285,13 +316,7 @@ it.each(['prod', 'nonprod', null] as const)(
 
 describe('what the node of a member said', () => {
   const said = (p: Pair, result: object, agoMinutes = 0) =>
-    seed(
-      `INSERT INTO nodes.observations (job_id, node_id, cluster_id, capability, args_hash, operation_id, result, observed_at)
-       SELECT $1, $2, $3, 'replication.inspect@1', 'sha256:' || repeat('0', 64), added_by_operation_id, $4::jsonb,
-              clock_timestamp() - make_interval(mins => $5)
-         FROM registry.cluster_members WHERE cluster_id = $3`,
-      [newId('job', Date.now()), p.standbyNode, p.clusterId, JSON.stringify(result), agoMinutes],
-    )
+    observed(p, p.standbyNode, result, agoMinutes)
   const state = async (p: Pair) => (await members(p))[0]?.replication
 
   it('is shown with its time; before the server became a member it does not count', async () => {
@@ -321,19 +346,22 @@ describe('the servers of a cluster side by side', () => {
     role,
     timeline: 3,
     positionLsn: '0/5000000',
+    followers: [],
+    slots: [],
+    slotsTotal: 0,
+    settings: {
+      maxConnections: 100,
+      maxWorkerProcesses: 8,
+      maxWalSenders: 10,
+      maxPreparedTransactions: 0,
+      maxLocksPerTransaction: 64,
+    },
     standby:
       role === 'primary'
         ? null
         : { receiver: receiver === null ? null : { status: receiver }, lagBytes: null, ...over },
   })
-  const say = (p: Pair, nodeId: string, result: object, agoMinutes = 0) =>
-    seed(
-      `INSERT INTO nodes.observations (job_id, node_id, cluster_id, capability, args_hash, operation_id, result, observed_at)
-       SELECT $1, $2, $3, 'replication.inspect@1', 'sha256:' || repeat('0', 64), created_by_operation_id, $4::jsonb,
-              clock_timestamp() - make_interval(mins => $5)
-         FROM registry.clusters WHERE cluster_id = $3`,
-      [newId('job', Date.now()), nodeId, p.clusterId, JSON.stringify(result), agoMinutes],
-    )
+  const say = observed
   const states = async (p: Pair) =>
     (await clusterReplication(h.serve, p.clusterId)).map((s) => [s.serverId, s.heldAs, s.state])
 
@@ -363,8 +391,41 @@ describe('the servers of a cluster side by side', () => {
       state: 'streaming',
       observation: { role: 'standby', lagBytes: null, lagMilliseconds: 0 },
     })
+    expect(first?.comparison).toBeNull()
+    expect(second?.comparison).toMatchObject({ follows: 'unknown', slot: 'unknown' })
     await say(p, p.standbyNode, answer('standby'))
     expect((await states(p))[1]?.[2]).toBe('not_streaming')
+  })
+
+  it('says that it follows from the answers of both, and forgets those from before a rebuild', async () => {
+    const p = await pair()
+    const primaryNode = await node(p.primary, [p.identifier])
+    await joined(p)
+    const slots = [{ name: 's', physical: true, active: true, walStatus: 'reserved' }]
+    const source = { ...answer('primary'), slots, slotsTotal: 1 }
+    await say(p, primaryNode, { ...source, followers: [{ slot: 's', state: 'streaming' }] })
+    const follower = answer('standby', { receiver: { status: 'streaming', slot: 's' } })
+    await say(p, p.standbyNode, follower)
+    const compared = async () => (await clusterReplication(h.serve, p.clusterId))[1]?.comparison
+    expect(await compared()).toMatchObject({
+      follows: 'yes',
+      // The form every time on the wire has.
+      primaryObservedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/),
+      timeline: 'passed',
+      slot: 'passed',
+      replay: 'passed',
+    })
+    await seed(
+      `UPDATE registry.cluster_members SET state = 'active', epoch = 1, state_operation_id = added_by_operation_id,
+              state_changed_at = clock_timestamp() WHERE cluster_id = $1`,
+      [p.clusterId],
+    )
+    expect((await states(p))[1]?.[2]).toBe('not_checked')
+    expect(await compared()).toMatchObject({ follows: 'unknown' })
+    // Read before the rebuild, and delivered only now.
+    await observed(p, p.standbyNode, follower, 5, 0)
+    expect((await states(p))[1]?.[2]).toBe('not_checked')
+    expect((await members(p))[0]?.replication).toBe('not_checked')
   })
 
   it('names a standby on another timeline, a paused replay, and never makes an old answer fresh', async () => {
@@ -391,8 +452,12 @@ describe('the servers of a cluster side by side', () => {
       timeline: 4,
       readAt: '2999-01-01T00:00:00Z',
     })
-    // An older answer that arrives after it does not take its place.
-    await say(p, p.standbyNode, { ...answer('standby'), readAt: '2026-01-02T03:05:00Z' })
+    // An older question whose answer arrives after it does not take its place, whatever its clock says.
+    await seed(
+      `UPDATE registry.cluster_members SET added_at = now() - interval '1 hour' WHERE cluster_id = $1`,
+      [p.clusterId],
+    )
+    await observed(p, p.standbyNode, { ...answer('standby'), readAt: '2999-01-01T00:00:00Z' }, 5, 0)
     expect((await listClusterMembers(h.serve, p.clusterId))[0]?.replication).toBe('streaming')
     const [, ahead] = await clusterReplication(h.serve, p.clusterId)
     expect(ahead).toMatchObject({ state: 'streaming', observation: { replayPaused: false } })

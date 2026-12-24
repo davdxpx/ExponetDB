@@ -959,6 +959,40 @@ describe('the servers of a cluster side by side (ADR-0043 §8)', () => {
       { serverId: w.serverId, heldAs: 'primary', readable: false, serverName: null, nodeId: null },
     ])
     expect(JSON.stringify(hidden.body)).not.toContain(node.nodeId)
+
+    // A standby beside it, both asked a moment ago: the answer has the form of the contract, and
+    // the comparison, which says something about both, is there only for who may read both.
+    const second = await setup('nonprod')
+    const operation = `(SELECT operation_id FROM operations.operations ORDER BY created_at DESC LIMIT 1)`
+    await asReplica(
+      `INSERT INTO registry.cluster_members (added_by_operation_id, cluster_id, server_id, added_at)
+       VALUES (${operation}, $1, $2, now() - interval '1 day')`,
+      [w.clusterId, second.w.serverId],
+    )
+    for (const [nodeId, answer] of [
+      [node.nodeId, { ...CUT_OFF_STANDBY, role: 'primary', standby: null }],
+      [second.node.nodeId, CUT_OFF_STANDBY],
+    ] as const) {
+      await asReplica(
+        `INSERT INTO nodes.observations (job_id, node_id, cluster_id, capability, args_hash, operation_id, result, observed_at)
+         VALUES ($1, $2, $3, 'replication.inspect@1', 'sha256:' || repeat('0', 64), ${operation}, $4::jsonb, clock_timestamp())`,
+        [newId('job', Date.now()), nodeId, w.clusterId, JSON.stringify(answer)],
+      )
+    }
+    const both = await owner.browser.call('GET', path)
+    expect(both.status, JSON.stringify(both.body)).toBe(200)
+    expect(both.body.servers).toMatchObject([
+      { heldAs: 'primary', comparison: null },
+      {
+        heldAs: 'member',
+        comparison: { primaryObservedAt: expect.any(String), lowerSettings: [] },
+      },
+    ])
+    expect((await bearer(key.secret, path)).body.servers).toMatchObject([
+      { heldAs: 'primary', readable: false },
+      { heldAs: 'member', readable: true, comparison: null },
+    ])
+    await second.node.stop()
     await node.stop()
   })
 })

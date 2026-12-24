@@ -18,7 +18,7 @@ import {
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import type { ResponseOf } from '../../lib/api/client.ts'
 import { useApi } from '../../lib/api/context.tsx'
 import { withReauth } from '../../lib/api/reauth.ts'
@@ -61,39 +61,58 @@ export function ClusterServers({ cluster }: { readonly cluster: Cluster }): Reac
       onRefresh={() => void replication.refetch()}
       busy={replication.isFetching}
       headingLevel={3}
-      ready={(v) => (
-        <div className="flex flex-col gap-3">
-          {v.servers.some((server) => server.state === 'unexpected_role') ? (
-            <Admonition
-              type="warning"
-              title={t('infra.replication.unexpected.title')}
-              description={t('infra.replication.unexpected.body')}
-            />
-          ) : null}
-          {v.servers.some((server) => server.state === 'other_timeline') ? (
-            <Admonition
-              type="warning"
-              title={t('infra.replication.timelines.title')}
-              description={t('infra.replication.timelines.body')}
-            />
-          ) : null}
-          <ServerTable servers={v.servers} />
-          {v.servers.some((server) => server.heldAs === 'member') ? null : (
-            <p className="text-sm text-foreground-light">{t('infra.replication.alone')}</p>
-          )}
-          <CheckNow clusterId={cluster.id} servers={v.servers} />
-        </div>
-      )}
+      ready={(v) => {
+        const lower = [...new Set(v.servers.flatMap((s) => s.comparison?.lowerSettings ?? []))]
+        return (
+          <div className="flex flex-col gap-3">
+            {v.servers.some((server) => server.state === 'unexpected_role') ? (
+              <Admonition
+                type="warning"
+                title={t('infra.replication.unexpected.title')}
+                description={t('infra.replication.unexpected.body')}
+              />
+            ) : null}
+            {v.servers.some((server) => server.state === 'other_timeline') ? (
+              <Admonition
+                type="warning"
+                title={t('infra.replication.timelines.title')}
+                description={t('infra.replication.timelines.body')}
+              />
+            ) : null}
+            {lower.length > 0 ? (
+              <Admonition
+                type="warning"
+                title={t('infra.replication.settings.title')}
+                description={t('infra.replication.settings.body', { settings: lower.join(', ') })}
+              />
+            ) : null}
+            <ServerTable servers={v.servers} />
+            {v.servers.some((server) => server.heldAs === 'member') ? null : (
+              <p className="text-sm text-foreground-light">{t('infra.replication.alone')}</p>
+            )}
+            <CheckNow clusterId={cluster.id} servers={v.servers} />
+          </div>
+        )
+      }}
     />
   )
 }
 
+/** Streaming, and from whom: only what the primary's own answer proves (ADR-0043 §7). */
+function streamingKey(c: ClusterServer['comparison']) {
+  if (c?.follows === 'yes') return 'infra.replication.follows.yes'
+  if (c?.follows === 'no') return 'infra.replication.follows.no'
+  return c === null ? 'infra.replication.state.streaming' : 'infra.replication.follows.unknown'
+}
+
 /** What the server said, in words; what it said against the registry comes first. */
-function answerOf({ readable, nodeId, state, observation }: ClusterServer): string {
+function answerOf({ readable, nodeId, state, observation, comparison }: ClusterServer): string {
   if (readable && nodeId === null) return t('infra.replication.noNode')
   if (observation === null) return t('infra.replication.state.not_checked')
   if (state === 'unexpected_role') return t(`infra.replication.says.${observation.role}`)
-  const said = t(`infra.replication.state.${state}`)
+  const said = t(
+    state === 'streaming' ? streamingKey(comparison) : `infra.replication.state.${state}`,
+  )
   return observation.replayPaused ? t('infra.replication.paused', { state: said }) : said
 }
 
@@ -208,6 +227,7 @@ interface Problem {
 const REPLICATION_INSPECT = 'replication.inspect@1'
 const ANSWER_POLL_MS = 1000
 const ANSWER_TRIES = 60
+const PRIMARY_FIRST_MS = 15_000
 
 function CheckNow({
   clusterId,
@@ -223,6 +243,13 @@ function CheckNow({
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [problems, setProblems] = useState<readonly Problem[]>([])
+  const left = useRef(false)
+  useEffect(() => {
+    left.current = false
+    return () => {
+      left.current = true
+    }
+  }, [])
   if (!holdsForAll(me, 'nodes.plan')) return null
   const reachable = servers.filter((server) => server.nodeId !== null)
   if (reachable.length === 0) return null
@@ -259,18 +286,23 @@ function CheckNow({
     let answered = 0
     // Asked one after the other, so a proof given once holds for the rest; awaited together.
     for (const server of reachable) {
+      if (left.current) return
       try {
         const operation = await ask(server)
         const href = operationPath(operation.id)
-        waiting.push(
-          answer(operation).then(
-            (reason) => {
-              if (reason === null) answered += 1
-              else failed.push({ server, reason, href })
-            },
-            (error: unknown) => void failed.push({ server, reason: describeError(error), href }),
-          ),
+        const settled = answer(operation).then(
+          (reason) => {
+            if (reason === null) answered += 1
+            else failed.push({ server, reason, href })
+          },
+          (error: unknown) => void failed.push({ server, reason: describeError(error), href }),
         )
+        // A standby is compared with what the primary had written before; one that hangs is not
+        // waited for much longer than an answer takes.
+        if (server.heldAs === 'primary') {
+          await Promise.race([settled, new Promise((r) => setTimeout(r, PRIMARY_FIRST_MS))])
+        }
+        waiting.push(settled)
       } catch (error) {
         failed.push({ server, reason: describeError(error) })
       }

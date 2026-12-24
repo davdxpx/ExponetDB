@@ -651,7 +651,24 @@ changes anything on a host.
   directory has it too.
 - **Side by side.** `GET /clusters/{id}/replication`, CLI `cluster replication` and the
   cluster page show the primary and the members with each one's last answer and its time.
-  `streaming` does not prove that a standby receives from this primary; one on another
+  `streaming` alone does not prove that a standby receives from this primary. `comparison` puts its
+  answer beside the primary's last one, when the two are at most ten minutes apart (`follows.ts`).
+  It `follows` (`yes`) when it streams, on the same **timeline**, through a **slot** of that name
+  that is in use on this primary, and its **replay** had reached what the primary had written
+  before, or, behind that, moved since the answer before. The last answer is the one asked for last,
+  and the order of two answers comes from the Control Store's clock (asked and arrived), never from
+  the clocks of the hosts. A check fails only when the data came from another server: no such slot on
+  the primary between two moments at which the standby streamed through it, or more WAL than the
+  primary had written later. Everything else is `unknown`: a standby without a slot, one that waits,
+  is paused, or still streams an earlier timeline, and one that was ahead some minutes ago. The system
+  identifier is checked by the node agent with each question.
+  One false `no` is left: a slot dropped and made again under the same name between two answers; ask
+  the primary and then the standby again.
+  Not proven by it: a copied server that writes on and has a slot of the same name looks the same
+  until a standby's position is beyond the primary's. Slots that ExponetDB creates never share a name.
+  `lowerSettings` names the settings of ADR-0043 §7 that are lower than on the primary. "Check now"
+  asks the primary first. The comparison is shown to a caller who may read both servers.
+  A standby on another
   timeline than the primary last named reads `other_timeline`. The time is when the server
   was read, never later: an answer a node delivers late does not look fresh.
   A primary where the registry has a member reads `unexpected_role`: two servers that both

@@ -27,6 +27,21 @@ const MANAGE = ['registry.manage']
 const health = (h: { readonly state: string; readonly observedAt: string } | null, now: number) =>
   h === null ? 'unknown' : `${h.state} (${ago(h.observedAt, now)})`
 
+interface Comparison {
+  readonly follows: 'yes' | 'no' | 'unknown'
+  readonly timeline: string
+  readonly slot: string
+  readonly replay: string
+  readonly lowerSettings: readonly string[] | null
+}
+
+/** Whether a standby follows the primary, with the checks that failed; `-` for a primary. */
+const followsText = (c: Comparison | null): string => {
+  if (c === null) return '-'
+  const failed = (['timeline', 'slot', 'replay'] as const).filter((k) => c[k] === 'failed')
+  return failed.length === 0 ? c.follows : `${c.follows}: ${failed.join(', ')}`
+}
+
 /** How far a standby is behind; `unknown` when nobody can say, never 0; `-` for a primary. */
 const behind = (
   o: {
@@ -1469,7 +1484,7 @@ export const registryCommands: readonly CommandSpec[] = [
     path: ['cluster', 'replication'],
     summary: 'Show the servers of a cluster side by side: the primary and the standbys.',
     description:
-      'ROLE is what ExponetDB has on record; ANSWER, BEHIND, TIMELINE and POSITION are what the node of the server said at the time in CHECKED (replication.inspect@1), not what is true now. BEHIND is measured against the server the standby receives from. streaming does not prove that this is the primary; other_timeline: it is on another timeline than the primary last named, so one answer is old or it follows another server. unexpected_role: the server said it is a primary where a standby is on record, or the other way round. The command asks no server; ask one with exponetdb node inspect.',
+      'ROLE is what ExponetDB has on record; ANSWER, BEHIND, TIMELINE and POSITION are what the node of the server said at the time in CHECKED (replication.inspect@1), not what is true now. BEHIND is measured against the server the standby receives from. FOLLOWS compares the answer of a standby with that of the primary. yes: it was on the timeline of this primary, read through a slot of that name that was in use there, and had replayed what the primary had written or was getting further. unknown: not proven; ask the primary first, then the standby, within ten minutes. no: the standby does not stream, or the check that shows another source is named. other_timeline: it is on another timeline than the primary last named, so one answer is old, it has not reached the new timeline yet, or it follows another server. unexpected_role: the server said it is a primary where a standby is on record, or the other way round. The command asks no server; ask one with exponetdb node inspect.',
     group: 'registry',
     args: [{ name: 'cluster', description: 'A cluster id.', required: true }],
     action: 'cluster.replication.get',
@@ -1485,6 +1500,7 @@ export const registryCommands: readonly CommandSpec[] = [
           { title: 'SERVER', flexible: true },
           { title: 'ROLE' },
           { title: 'ANSWER' },
+          { title: 'FOLLOWS' },
           { title: 'BEHIND' },
           { title: 'TIMELINE' },
           { title: 'POSITION' },
@@ -1500,6 +1516,7 @@ export const registryCommands: readonly CommandSpec[] = [
               : s.observation?.replayPaused === true
                 ? `${s.state}, replay paused`
                 : s.state,
+          followsText(s.comparison),
           behind(s.observation),
           dash(s.observation?.timeline),
           dash(s.observation?.positionLsn),
@@ -1507,6 +1524,19 @@ export const registryCommands: readonly CommandSpec[] = [
         ]),
         empty: 'No server is on record for this cluster.',
       },
+      ...v.servers.flatMap((s) =>
+        (s.comparison?.lowerSettings ?? []).length === 0
+          ? []
+          : [
+              {
+                kind: 'text' as const,
+                tone: 'warn' as const,
+                lines: [
+                  `${s.serverName ?? s.serverId} has lower settings than the primary: ${s.comparison?.lowerSettings?.join(', ')}. Raise them on the standby: with them it can stop replaying or not start.`,
+                ],
+              },
+            ],
+      ),
     ],
     next: (v) =>
       v.servers

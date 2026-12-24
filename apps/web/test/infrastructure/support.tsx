@@ -104,6 +104,7 @@ export function clusterServer(over: Partial<ClusterServer> = {}): ClusterServer 
     heldAs: 'primary',
     nodeId: NODE,
     state: 'not_checked',
+    comparison: null,
     observation: null,
     ...over,
   }

@@ -1,5 +1,5 @@
 import type { ClusterMemberRequest, Tier } from '@exponetdb/contracts'
-import type { Queryable, Tx } from '@exponetdb/control-store'
+import type { Queryable, Row, Tx } from '@exponetdb/control-store'
 import type {
   ChangedBinding,
   ExecutionContext,
@@ -8,6 +8,7 @@ import type {
 } from '@exponetdb/operations'
 import { Body } from './content.ts'
 import { conflict, RegistryError } from './errors.ts'
+import { compareStandby, type FollowsComparison, type ReplicationAnswer } from './follows.ts'
 import { RegistryKind } from './kind-base.ts'
 import { changedFacts, nodeBindings, reportingNode } from './node-report.ts'
 import {
@@ -30,6 +31,9 @@ import { standbyMember } from './standby.ts'
 
 /** Members a list names; a cluster has a handful. */
 export const MEMBER_LIST_LIMIT = 100
+
+/** Answers of one server that are compared: enough to see whether the replay moved. */
+const COMPARED_ANSWERS = 5
 
 const LIVE_NODE = `n.state IN ('active', 'degraded')`
 
@@ -54,9 +58,16 @@ export interface ClusterMemberRecord {
 /**
  * When the server was read. A node that was cut off delivers its answer late, so the time the
  * answer was recorded can make an old one look fresh; the earlier of the two never does.
- * The latest answer is the one read last, not the one that arrived last.
+ * The latest answer is the one that was asked for last: neither a late delivery nor a host's
+ * clock changes that.
  */
 const CHECKED_AT = `LEAST(o.observed_at, (o.result ->> 'readAt')::timestamptz)`
+/**
+ * Asked before this, the server was no member, or another copy was in its place (registry.md
+ * §4.7). By when it was asked, because an answer can arrive much later than it was read.
+ */
+const SINCE = 'GREATEST(m.added_at, m.state_changed_at)'
+const ASKED = 'JOIN operations.operations asked ON asked.operation_id = o.operation_id'
 const MEMBER_COLUMNS = `m.cluster_id, m.server_id, s.display_name, ${ts('m.added_at')}, m.added_by_operation_id,
   n.node_id, x.streaming, ${ts('x.observed_at')}`
 const MEMBER_FROM = `registry.cluster_members m
@@ -66,10 +77,10 @@ const MEMBER_FROM = `registry.cluster_members m
     SELECT ${CHECKED_AT} AS observed_at,
            o.result ->> 'role' = 'standby'
              AND o.result #>> '{standby,receiver,status}' IS NOT DISTINCT FROM 'streaming' AS streaming
-      FROM nodes.observations o
+      FROM nodes.observations o ${ASKED}
      WHERE o.node_id = n.node_id AND o.cluster_id = m.cluster_id
-       AND o.capability = 'replication.inspect@1' AND o.observed_at >= m.added_at
-     ORDER BY ${CHECKED_AT} DESC, o.observed_at DESC LIMIT 1) x ON true`
+       AND o.capability = 'replication.inspect@1' AND asked.created_at >= ${SINCE}
+     ORDER BY asked.created_at DESC, o.observed_at DESC LIMIT 1) x ON true`
 
 /** The live members of a cluster, the longest one first. */
 export async function listClusterMembers(
@@ -116,6 +127,8 @@ export interface ClusterServerRecord {
     | 'other_timeline'
     | 'not_streaming'
     | 'unexpected_role'
+  /** Beside the primary's own answers (`follows.ts`); null for the primary. */
+  readonly comparison: FollowsComparison | null
   readonly observation: {
     readonly observedAt: string
     readonly role: 'primary' | 'standby'
@@ -134,65 +147,66 @@ export async function clusterReplication(
 ): Promise<ClusterServerRecord[]> {
   const { rows } = await q.query(
     'registry.members.replication',
-    `SELECT sc.server_id, s.display_name, sc.held_as, n.node_id, ${ts('x.observed_at')},
-            x.result ->> 'role' AS role, x.result ->> 'timeline' AS timeline,
-            x.result ->> 'positionLsn' AS position_lsn,
-            x.result #>> '{standby,receiver,status}' AS receiver,
-            x.result #>> '{standby,replayPaused}' = 'true' AS replay_paused,
-            x.result #>> '{standby,lagBytes}' AS lag_bytes, x.result #>> '{standby,lagMilliseconds}' AS lag_ms
+    `SELECT sc.server_id, s.display_name, sc.held_as, n.node_id, x.answers
        FROM registry.server_clusters sc
        JOIN registry.servers s ON s.server_id = sc.server_id
        LEFT JOIN registry.cluster_members m
          ON m.cluster_id = sc.cluster_id AND m.server_id = sc.server_id AND m.removed_at IS NULL
        LEFT JOIN nodes.nodes n ON n.server_id = sc.server_id AND ${LIVE_NODE}
        LEFT JOIN LATERAL (
-         SELECT ${CHECKED_AT} AS observed_at, o.result FROM nodes.observations o
-          WHERE o.node_id = n.node_id AND o.cluster_id = sc.cluster_id
-            AND o.capability = 'replication.inspect@1'
-            AND (m.added_at IS NULL OR o.observed_at >= m.added_at)
-          ORDER BY ${CHECKED_AT} DESC, o.observed_at DESC LIMIT 1) x ON true
+         SELECT jsonb_agg(a.result || to_jsonb(a) - 'result' ORDER BY a."askedAt" DESC, a."arrivedAt" DESC) AS answers
+           FROM (SELECT o.result, ${ts(CHECKED_AT, '"observedAt"')}, ${ts('asked.created_at', '"askedAt"')},
+                        ${ts('o.observed_at', '"arrivedAt"')}
+                   FROM nodes.observations o ${ASKED}
+                  WHERE o.node_id = n.node_id AND o.cluster_id = sc.cluster_id
+                    AND o.capability = 'replication.inspect@1'
+                    AND (m.added_at IS NULL OR asked.created_at >= ${SINCE})
+                  ORDER BY asked.created_at DESC, o.observed_at DESC LIMIT ${COMPARED_ANSWERS}) a) x ON true
       WHERE sc.cluster_id = $1
       ORDER BY sc.held_as = 'primary' DESC, m.added_at, sc.server_id
       LIMIT ${MEMBER_LIST_LIMIT + 1}`,
     [clusterId],
   )
-  const said = rows.find((row) => row.text('held_as') === 'primary')
-  const primaryTimeline = said?.textOrNull('role') === 'primary' ? said.int('timeline') : null
+  const answersOf = (row: Row | undefined) => (row?.json('answers') ?? []) as ReplicationAnswer[]
+  const said = answersOf(rows.find((row) => row.text('held_as') === 'primary'))
   return rows.map((row) => {
     const heldAs = row.text('held_as') === 'primary' ? 'primary' : 'member'
-    const observedAt = row.textOrNull('observed_at')
-    const role = row.textOrNull('role') === 'primary' ? 'primary' : 'standby'
+    const answers = answersOf(row)
+    const last = answers[0]
     return {
       serverId: row.text('server_id'),
       serverName: row.text('display_name'),
       heldAs,
       nodeId: row.textOrNull('node_id'),
-      state:
-        observedAt === null
-          ? 'not_checked'
-          : (role === 'primary') !== (heldAs === 'primary')
-            ? 'unexpected_role'
-            : role === 'primary'
-              ? 'primary'
-              : row.textOrNull('receiver') !== 'streaming'
-                ? 'not_streaming'
-                : primaryTimeline !== null && row.int('timeline') !== primaryTimeline
-                  ? 'other_timeline'
-                  : 'streaming',
+      comparison: heldAs === 'primary' ? null : compareStandby(said, answers),
+      state: last === undefined ? 'not_checked' : stateOf(last, heldAs, said[0]),
       observation:
-        observedAt === null
+        last === undefined
           ? null
           : {
-              observedAt,
-              role,
-              timeline: row.int('timeline'),
-              positionLsn: row.textOrNull('position_lsn'),
-              replayPaused: row.boolOrNull('replay_paused') === true,
-              lagBytes: row.intOrNull('lag_bytes'),
-              lagMilliseconds: row.intOrNull('lag_ms'),
+              observedAt: last.observedAt,
+              role: last.role,
+              timeline: last.timeline,
+              positionLsn: last.positionLsn,
+              replayPaused: last.standby?.replayPaused === true,
+              lagBytes: last.standby?.lagBytes ?? null,
+              lagMilliseconds: last.standby?.lagMilliseconds ?? null,
             },
     }
   })
+}
+
+function stateOf(
+  last: ReplicationAnswer,
+  heldAs: 'primary' | 'member',
+  primary: ReplicationAnswer | undefined,
+): Exclude<ClusterServerRecord['state'], 'not_checked'> {
+  if ((last.role === 'primary') !== (heldAs === 'primary')) return 'unexpected_role'
+  if (last.role === 'primary') return 'primary'
+  if (last.standby?.receiver?.status !== 'streaming') return 'not_streaming'
+  return primary?.role === 'primary' && primary.timeline !== last.timeline
+    ? 'other_timeline'
+    : 'streaming'
 }
 
 /** The operation that made the server a member it still is, or null. */

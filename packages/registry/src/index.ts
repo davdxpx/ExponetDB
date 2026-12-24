@@ -123,6 +123,13 @@ export {
   projectDefaultRoles,
   projectExecutionRoles,
 } from './execution-roles.ts'
+export {
+  type Check,
+  COMPARABLE_MS,
+  compareStandby,
+  type FollowsComparison,
+  type ReplicationAnswer,
+} from './follows.ts'
 export { holdRows, RowHold } from './holds.ts'
 export { inspectDatabase, type ObservedDatabase } from './inspect.ts'
 export {

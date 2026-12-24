@@ -594,6 +594,8 @@ export const ClusterMemberViewSchema = z
       'A server that a person recorded as a standby of the cluster (ADR-0043). The primary is the serverId of the cluster and not listed.',
   })
 
+const ComparisonCheckSchema = z.enum(['passed', 'failed', 'unknown'])
+
 const ClusterReplicationServerSchema = z
   .object({
     serverId: ServerIdSchema,
@@ -619,7 +621,49 @@ const ClusterReplicationServerSchema = z
       ])
       .meta({
         description:
-          'What the observation means. streaming: the standby receives from an upstream server; nothing here proves that this is the primary. other_timeline: it streams, on another timeline than the primary last named, so one answer is old or it follows another server. unexpected_role: the server said it is a standby where the registry has the primary, or a primary where it has a member; two servers that both accept writes hold different data.',
+          'What the observation means. streaming: the standby receives from an upstream server; whether this is the primary says `comparison`. other_timeline: it streams, on another timeline than the primary last named, so one answer is old, it has not reached the new timeline yet, or it follows another server. unexpected_role: the server said it is a standby where the registry has the primary, or a primary where it has a member; two servers that both accept writes hold different data.',
+      }),
+    comparison: z
+      .object({
+        follows: z.enum(['yes', 'no', 'unknown']).meta({
+          description:
+            'Whether the standby followed this primary around the time of the two answers. yes: it was streaming and all three checks passed. no: it said that it does not stream, or a check failed: its data came from another server, or its slot was dropped and made again between the answers. unknown: not proven, for one because the two were read more than ten minutes apart or the standby uses no replication slot.',
+        }),
+        primaryObservedAt: TimestampSchema.nullable().meta({
+          description: 'When the primary was read; null when its last answer cannot be compared.',
+        }),
+        timeline: ComparisonCheckSchema.meta({
+          description:
+            'Both are on the same timeline. unknown otherwise: a primary also streams its earlier timelines, up to where it left them.',
+        }),
+        slot: ComparisonCheckSchema.meta({
+          description:
+            'The standby reads through a slot of that name that is in use on this primary. Another server can have a slot of the same name; ExponetDB never uses a name twice. failed: the primary had no such slot between two moments at which the standby streamed through it.',
+        }),
+        replay: ComparisonCheckSchema.meta({
+          description:
+            'The standby had replayed what this primary had written before, or it is behind and got further since its answer before. failed: it had more than this primary had written later. unknown: also when it waits or is paused.',
+        }),
+        lowerSettings: z
+          .array(
+            z.enum([
+              'max_connections',
+              'max_worker_processes',
+              'max_wal_senders',
+              'max_prepared_transactions',
+              'max_locks_per_transaction',
+            ]),
+          )
+          .nullable()
+          .meta({
+            description:
+              'Settings that are lower on the standby than on the primary, with which it can stop replaying or not start; null when they were not compared.',
+          }),
+      })
+      .nullable()
+      .meta({
+        description:
+          "A standby's last answer beside the primary's; null for the primary, and when the caller may not read both servers.",
       }),
     observation: z
       .object({

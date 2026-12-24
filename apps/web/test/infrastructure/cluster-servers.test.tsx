@@ -79,6 +79,53 @@ describe('the servers of a cluster', () => {
     expect(await axeViolations(container)).toEqual([])
   })
 
+  it('says that a standby follows this primary only when both answers prove it', async () => {
+    const compared = (over: object = {}) => ({
+      follows: 'yes' as const,
+      primaryObservedAt: AT,
+      timeline: 'passed' as const,
+      slot: 'passed' as const,
+      replay: 'passed' as const,
+      lowerSettings: [],
+      ...over,
+    })
+    const id = (n: number) => `${SECOND.slice(0, -1)}${n}`
+    const streaming = (n: number, comparison: ReturnType<typeof compared> | null) =>
+      standby({ serverId: id(n), state: 'streaming', observation: said(), comparison })
+    mountApp(
+      DETAIL,
+      worldOf(
+        clusterServer({ state: 'primary', observation: said({ role: 'primary' }) }),
+        streaming(3, compared()),
+        streaming(4, compared({ follows: 'unknown', slot: 'unknown' })),
+        streaming(5, compared({ follows: 'no', slot: 'failed' })),
+        streaming(
+          6,
+          compared({ follows: 'no', replay: 'failed', lowerSettings: ['max_connections'] }),
+        ),
+      ),
+    )
+    const row = await rows()
+    expect(row(id(3))).toContain('Follows the primary')
+    expect(row(id(4))).toContain('Streaming, source not proven')
+    expect(row(id(5))).toContain('Streaming, not from this primary')
+    expect(row(id(6))).toContain('Streaming, not from this primary')
+    expect(screen.getByText(/Raise max_connections on the standby\./)).toBeInTheDocument()
+  })
+
+  it('asks the standby only after the primary answered', async () => {
+    const world = worldOf(clusterServer(), standby())
+    world.operations.set(OP, { id: OP, state: 'running' })
+    mountApp(DETAIL, world)
+    await rows()
+    await userEvent.click(screen.getByRole('button', { name: 'Check now' }))
+    await waitFor(() => expect(world.changes).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(world.changes.map((sent) => sent.path)).toEqual([`/api/v1/nodes/${NODE}/inspections`])
+    world.operations.set(OP, { id: OP, state: 'succeeded' })
+    await screen.findByText('2 of 2 servers answered.', undefined, { timeout: 5_000 })
+  })
+
   it('warns when a standby on record says it is a primary', async () => {
     mountApp(
       DETAIL,

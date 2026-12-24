@@ -225,7 +225,7 @@ export const infrastructureMessages = {
   // The servers of a cluster side by side.
   'infra.replication.title': 'Servers',
   'infra.replication.description':
-    'The primary takes writes, a standby receives them. Each row is what that server said when it was last checked; it does not prove from which server a standby receives.',
+    'The primary takes writes, a standby receives them. Each row is what that server said when it was last checked.',
   'infra.replication.more': 'Further servers',
   'infra.replication.column.server': 'Server',
   'infra.replication.column.role': 'Role',
@@ -238,6 +238,9 @@ export const infrastructureMessages = {
   'infra.replication.state.not_checked': 'Not checked yet',
   'infra.replication.state.primary': 'Is the primary',
   'infra.replication.state.streaming': 'Streaming',
+  'infra.replication.follows.yes': 'Follows the primary',
+  'infra.replication.follows.unknown': 'Streaming, source not proven',
+  'infra.replication.follows.no': 'Streaming, not from this primary',
   'infra.replication.state.other_timeline': 'Streaming on another timeline',
   'infra.replication.state.not_streaming': 'Not streaming',
   'infra.replication.says.primary': 'Says it is a primary',
@@ -252,6 +255,9 @@ export const infrastructureMessages = {
   'infra.replication.timelines.title': 'A standby is on another timeline than the primary',
   'infra.replication.timelines.body':
     'Check again first. If it stays, the standby may receive from another server than this primary: do not switch to it.',
+  'infra.replication.settings.title': 'The standby has lower settings than the primary',
+  'infra.replication.settings.body':
+    'Raise {settings} on the standby. Otherwise it can stop replaying or not start.',
   'infra.replication.alone': 'This cluster has no standby.',
   'infra.replication.check': 'Check now',
   'infra.replication.check.asking': 'Asking the servers.',

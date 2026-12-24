@@ -8856,6 +8856,98 @@
       },
       "ClusterReplicationServer": {
         "properties": {
+          "comparison": {
+            "anyOf": [
+              {
+                "properties": {
+                  "follows": {
+                    "description": "Whether the standby followed this primary around the time of the two answers. yes: it was streaming and all three checks passed. no: it said that it does not stream, or a check failed: its data came from another server, or its slot was dropped and made again between the answers. unknown: not proven, for one because the two were read more than ten minutes apart or the standby uses no replication slot.",
+                    "enum": [
+                      "yes",
+                      "no",
+                      "unknown"
+                    ],
+                    "type": "string"
+                  },
+                  "lowerSettings": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "enum": [
+                            "max_connections",
+                            "max_worker_processes",
+                            "max_wal_senders",
+                            "max_prepared_transactions",
+                            "max_locks_per_transaction"
+                          ],
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Settings that are lower on the standby than on the primary, with which it can stop replaying or not start; null when they were not compared."
+                  },
+                  "primaryObservedAt": {
+                    "anyOf": [
+                      {
+                        "description": "RFC 3339, UTC (Z).",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "When the primary was read; null when its last answer cannot be compared."
+                  },
+                  "replay": {
+                    "description": "The standby had replayed what this primary had written before, or it is behind and got further since its answer before. failed: it had more than this primary had written later. unknown: also when it waits or is paused.",
+                    "enum": [
+                      "passed",
+                      "failed",
+                      "unknown"
+                    ],
+                    "type": "string"
+                  },
+                  "slot": {
+                    "description": "The standby reads through a slot of that name that is in use on this primary. Another server can have a slot of the same name; ExponetDB never uses a name twice. failed: the primary had no such slot between two moments at which the standby streamed through it.",
+                    "enum": [
+                      "passed",
+                      "failed",
+                      "unknown"
+                    ],
+                    "type": "string"
+                  },
+                  "timeline": {
+                    "description": "Both are on the same timeline. unknown otherwise: a primary also streams its earlier timelines, up to where it left them.",
+                    "enum": [
+                      "passed",
+                      "failed",
+                      "unknown"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "follows",
+                  "primaryObservedAt",
+                  "timeline",
+                  "slot",
+                  "replay",
+                  "lowerSettings"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A standby's last answer beside the primary's; null for the primary, and when the caller may not read both servers."
+          },
           "heldAs": {
             "description": "What the registry says: the cluster's own server, or a member of it.",
             "enum": [
@@ -8981,7 +9073,7 @@
             ]
           },
           "state": {
-            "description": "What the observation means. streaming: the standby receives from an upstream server; nothing here proves that this is the primary. other_timeline: it streams, on another timeline than the primary last named, so one answer is old or it follows another server. unexpected_role: the server said it is a standby where the registry has the primary, or a primary where it has a member; two servers that both accept writes hold different data.",
+            "description": "What the observation means. streaming: the standby receives from an upstream server; whether this is the primary says `comparison`. other_timeline: it streams, on another timeline than the primary last named, so one answer is old, it has not reached the new timeline yet, or it follows another server. unexpected_role: the server said it is a standby where the registry has the primary, or a primary where it has a member; two servers that both accept writes hold different data.",
             "enum": [
               "not_checked",
               "primary",
@@ -9000,6 +9092,7 @@
           "heldAs",
           "nodeId",
           "state",
+          "comparison",
           "observation"
         ],
         "type": "object"
