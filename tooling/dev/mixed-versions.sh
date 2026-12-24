@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Makes a checkout in which the node agent and the server come from different
+# releases, for the host scenarios (exponetdb-docs/14-roadmap/fault-drills.md §5):
+#
+#   old-agent [n]   this commit, with the agent of the n-th newest release node-agent@*
+#   old-server [n]  the n-th newest release exponetdb@*, with the agent of this commit
+#
+# The scenarios are those of the server's side. The world they run in (host-world.ts: it builds the
+# agent and rewrites its shipped units for the test) is always the one of this commit, because an old
+# one does not know the units of a newer agent; the server stays the released one. Needs the release tags
+# (`git fetch --tags`). For development and CI: the checkout is a git worktree
+# at <directory>, which must not exist; remove it with `git worktree remove --force`.
+#
+# Usage: tooling/dev/mixed-versions.sh <old-agent|old-server> <n> <directory>
+# Prints `export EXDB_NODE_AGENT_RELEASE=<version>` for `eval` with an old agent, and what was
+# mixed on standard error.
+set -euo pipefail
+side="${1:-}" nth="${2:-}" dir="${3:-}"
+case "$side" in
+  old-agent) component=node-agent ;;
+  old-server) component=exponetdb ;;
+  *) component='' ;;
+esac
+if [ -z "$component" ] || ! [[ "$nth" =~ ^[1-9][0-9]?$ ]] || [ -z "$dir" ]; then
+  echo "usage: mixed-versions.sh <old-agent|old-server> <n> <directory>" >&2
+  exit 2
+fi
+cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+# Prereleases are no releases a host gets by itself, and they would sort above their release.
+tag="$(git tag --list "$component@*" --sort=-version:refname | { grep -E '@[0-9.]+$' || true; } | sed -n "${nth}p")"
+if [ -z "$tag" ]; then
+  echo "mixed-versions.sh: no release number $nth of $component; are the tags fetched?" >&2
+  exit 1
+fi
+here="$(git rev-parse HEAD)"
+if [ "$side" = old-agent ]; then server="$here" agent="$tag"; else server="$tag" agent="$here"; fi
+git worktree add --quiet --detach "$dir" "$server" >&2
+rm -rf "$dir/agent/node"
+git archive "$agent" agent/node | tar -x -C "$dir"
+world=apps/server/test/support/host-world.ts
+git show "$here:$world" > "$dir/$world"
+echo "server of $server, node agent of $agent" >&2
+if [ "$side" = old-agent ]; then echo "export EXDB_NODE_AGENT_RELEASE=${tag#*@}"; fi
