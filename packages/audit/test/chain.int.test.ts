@@ -303,6 +303,30 @@ describe('the database chain guard', () => {
     }
     expect(await head()).toEqual(h)
   })
+
+  it('refuses an event that a transaction with an older view of the chain continues', async () => {
+    for (const isolation of ['REPEATABLE READ', 'SERIALIZABLE']) {
+      const before = await head()
+      await db.asRole('exdb_serve', async (c) => {
+        await c.query(`BEGIN ISOLATION LEVEL ${isolation}`)
+        // The snapshot is taken here; the chain goes on without this transaction.
+        await c.query('SELECT count(*) FROM audit.audit_events')
+        await append('exdb_worker')
+        const row = rawRow(before.hash, storedEvent(before.seq + 1, later(before.occurredAt)))
+        await expect(c.query(INSERT_RAW, [...rawParams(row)])).rejects.toMatchObject({
+          code: 'EXC01',
+        })
+      })
+      expect((await head()).seq).toBe(before.seq + 1)
+    }
+  })
+
+  it('takes the same event under read committed only while it continues the chain', async () => {
+    const at = await head()
+    const row = rawRow(at.hash, storedEvent(at.seq + 1, later(at.occurredAt)))
+    expect(await sqlstateAs(as('exdb_serve'), INSERT_RAW, rawParams(row))).toBeUndefined()
+    expect(await sqlstateAs(as('exdb_serve'), INSERT_RAW, rawParams(row))).toBe('EXA02')
+  })
 })
 
 describe('immutability', () => {

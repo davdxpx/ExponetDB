@@ -100,6 +100,41 @@ Conventions:
 `audit_events` grants only `INSERT` and `SELECT`; triggers reject `UPDATE`,
 `DELETE` and `TRUNCATE` for every role ([`audit.md`](./audit.md#42-privileges-and-triggers)).
 
+**[DECIDED]** (2026-12-24, bundle
+`01MAKBCC0N65EKBJF3CG0R1FBH_fresh-snapshot-guards`, additive, transactional,
+not frozen) **Isolation of writes.** Several guards decide by rows that other
+transactions change: the audit chain by its head, the last owner by the active
+owners, a session, an approval and an authorization window by the person and
+their session, a retirement by what still depends on the record. They need those rows as they are now, which only
+`READ COMMITTED` gives a statement. ExponetDB therefore writes to the Control
+Store under `READ COMMITTED` and nothing else:
+
+- The database refuses it on the tables of these guards. The statement triggers
+  `…_read_committed` (`control.require_read_committed()`) refuse a write of a
+  transaction with another isolation level (`EXC01`) on `audit.audit_events`,
+  `auth.identities`, `auth.role_bindings`, `auth.web_sessions`,
+  `oauth.service_account_responsibles`, `breakglass.signout_epochs`,
+  `approvals.plan_approvals`, `approvals.authorization_windows`,
+  `approvals.authorization_window_plans`, `backups.repositories`, on an update
+  of `oauth.clients`, `oauth.grants`, `registry.environments`,
+  `registry.databases`, `registry.servers` and `registry.clusters` and on a
+  deletion from `migrations.bundle_revisions`. Guards of other tables rest on
+  the two points below.
+- Every connection sets the level itself, so a `default_transaction_isolation`
+  set on the database or the role does not reach ExponetDB.
+- `REPEATABLE READ` and `SERIALIZABLE` are for read-only transactions; the type
+  of the transaction options admits no other use.
+
+Where the decision rests on a unique index, or on the very row the other
+transaction changed, no such trigger is needed: PostgreSQL refuses the older
+view itself (`23505`, `40001`). This is how a plan is used once and the
+operations of a target follow each other. A lock on a parent row is not enough,
+because a new child row does not change its parent. A new guard that reads other
+rows gets the trigger on its table. Tests:
+`packages/control-store/test/auth-schema.int.test.ts` "isolation of writes",
+`packages/control-store/test/store.int.test.ts`,
+`packages/audit/test/chain.int.test.ts`.
+
 ## 5. The Control Store's own migrations
 
 **[DECIDED]**

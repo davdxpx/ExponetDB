@@ -43,6 +43,45 @@ describe('transactions', () => {
     expect(await probe('b')).toBeUndefined()
   })
 
+  it('and single statements run under READ COMMITTED, whatever the database or the role defaults to', async () => {
+    const isolation = "SELECT current_setting('transaction_isolation') AS level"
+    const levels = async () => {
+      const store = db.store('exdb_worker')
+      const inside = await store.transaction('test.level', (tx) =>
+        tx.query('test.level', isolation),
+      )
+      return [
+        (await store.query('test.level', isolation)).rows[0]?.text('level'),
+        inside.rows[0]?.text('level'),
+        await store.isolated(async (s) =>
+          (await s.query('test.level', isolation)).rows[0]?.text('level'),
+        ),
+      ]
+    }
+    const defaults = (what: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query(
+          `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I ${what}', current_database());
+             EXECUTE format('ALTER ROLE exdb_worker IN DATABASE %I ${what}', current_database()); END $$`,
+        )
+      })
+    await defaults("SET default_transaction_isolation = ''serializable''")
+    try {
+      await db.asRole('exdb_worker', async (c) => {
+        expect((await c.query(isolation)).rows[0]).toEqual({ level: 'serializable' })
+      })
+      expect(await levels()).toEqual(['read committed', 'read committed', 'read committed'])
+      // A connection that was reset after a session keeps it as well.
+      const one = db.store('exdb_worker', { poolMax: 1 })
+      await one.session((s) => s.query('test.level', isolation))
+      expect((await one.query('test.level', isolation)).rows[0]?.text('level')).toBe(
+        'read committed',
+      )
+    } finally {
+      await defaults('RESET default_transaction_isolation')
+    }
+  })
+
   it('many at once, each with a read on a second connection, all finish', async () => {
     const store = db.store('exdb_worker', { poolMax: 4, connectTimeoutMs: 2_000 })
     const run = (i: number) =>

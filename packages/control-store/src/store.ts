@@ -52,9 +52,16 @@ export interface Tx extends Queryable {
 }
 
 export type Isolation = 'read committed' | 'repeatable read' | 'serializable'
-export interface TransactionOptions {
-  readonly isolation?: Isolation
-  readonly readOnly?: boolean
+
+/**
+ * Writes run under READ COMMITTED only: guards of the database decide by rows
+ * as they are now (control-database.md §4). Other levels are for reads.
+ */
+type IsolationAndMode =
+  | { readonly isolation?: 'read committed'; readonly readOnly?: boolean }
+  | { readonly isolation: Exclude<Isolation, 'read committed'>; readonly readOnly: true }
+
+export type TransactionOptions = IsolationAndMode & {
   /** End with ROLLBACK even when `fn` resolves (verification runs). */
   readonly rollbackOnly?: boolean
   /**
@@ -170,6 +177,14 @@ function beginStatement(options: TransactionOptions | undefined): string {
     case 'serializable':
       return `BEGIN ISOLATION LEVEL SERIALIZABLE ${mode}`
   }
+}
+
+/**
+ * Single statements follow the default of the connection. One set on the
+ * database or the role would run writes under a level their guards refuse.
+ */
+async function setDefaults(client: pg.ClientBase): Promise<void> {
+  await client.query("SET default_transaction_isolation = 'read committed'")
 }
 
 type Client = pg.PoolClient | pg.Client
@@ -422,7 +437,12 @@ export class ControlStore implements Queryable {
       keepAlive: true,
     }
     const max = options.poolMax ?? 5
-    this.#pool = new pg.Pool({ ...this.#clientConfig, max, idleTimeoutMillis: 30_000 })
+    this.#pool = new pg.Pool({
+      ...this.#clientConfig,
+      max,
+      idleTimeoutMillis: 30_000,
+      onConnect: setDefaults,
+    })
     this.#transactions = new Slots(
       Math.max(1, max - RESERVED_CONNECTIONS),
       options.connectTimeoutMs ?? 5_000,
@@ -528,9 +548,12 @@ export class ControlStore implements Queryable {
     } finally {
       // Session-level state (advisory locks, settings) must not leak into the pool.
       if (!broken) {
-        await client.query('DISCARD ALL').catch(() => {
+        try {
+          await client.query('DISCARD ALL')
+          await setDefaults(client)
+        } catch {
           broken = true
-        })
+        }
       }
       client.release(broken)
     }
@@ -545,7 +568,9 @@ export class ControlStore implements Queryable {
     client.on('error', () => undefined)
     try {
       await client.connect()
+      await setDefaults(client)
     } catch (error) {
+      await client.end().catch(() => undefined)
       throw toControlStoreError(error)
     }
     const executor = this.#executor

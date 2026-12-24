@@ -1,0 +1,33 @@
+schema: exponetdb.migration/v1
+id: 01MAKBCC0N65EKBJF3CG0R1FBH
+name: fresh-snapshot-guards
+description: |
+  Several guards decide by rows that other transactions change: the audit
+  chain by its head, the last owner by the active owners, a session, an
+  approval and an authorization window by the person and their session, a
+  retirement by what still depends on the record. They read those rows as they
+  are now, which holds under READ COMMITTED only; a REPEATABLE READ or
+  SERIALIZABLE transaction keeps the snapshot it started with. ExponetDB
+  writes under READ COMMITTED everywhere; from here on the database refuses
+  anything else on these tables (EXC01). Additive: one trigger function and
+  one statement trigger per table; no existing function, trigger or row
+  changes. Read-only transactions of any isolation level are not affected.
+dependsOn:
+  - 01M46KJ06G9BHM1ZR7CDD2JZ2S
+  - 01M46VP9A1J9EGS4ZYVCFC16NQ
+  - 01M46VP9A27KW2NNSGCB14RTEE
+  - 01M46VP9A3AH63EHFZB448Y6MA
+  - 01M93Y8Y45Z9G5RCGX6NM0VH4E
+  - 01MAHH14GFKN25CZVQTGTQ7Q20
+  - 01M47XQ56MW0JQX3J715X2GDB8
+  - 01M93WN10PSR255YCCAVMG5VK7
+  - 01M48WRFNFYAY62E1146END05N
+  - 01M5X840BK55NGFGQ5G3Z1C5NH
+  - 01M4QEE7JX03XAZJKZ2MRT8JJT
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

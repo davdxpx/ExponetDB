@@ -593,6 +593,20 @@ describe('first-owner activation and the last-owner invariant', () => {
     expect(await refused('exdb_serve', call, [pending, newId('rlb', now())])).toBe('EXU07')
     expect(await refused('exdb_worker', call, [pending, newId('rlb', now())])).toBe('42501')
     await completeSetupFactors(pending)
+    // Only in a transaction that sees what others committed while it waited for the owner lock.
+    const old = new pg.Client({ connectionString: db.url('exdb_serve') })
+    await old.connect()
+    try {
+      for (const isolation of ['REPEATABLE READ', 'SERIALIZABLE']) {
+        await old.query(`BEGIN ISOLATION LEVEL ${isolation}`)
+        await expect(old.query(call, [pending, newId('rlb', now())])).rejects.toMatchObject({
+          code: 'EXC01',
+        })
+        await old.query('ROLLBACK')
+      }
+    } finally {
+      await old.end()
+    }
     expect(await refused('exdb_serve', call, [pending, newId('rlb', now())])).toBeUndefined()
     const owners = await as('exdb_serve', (c) => c.query('SELECT auth.active_owner_count() AS n'))
     expect(Number(owners.rows[0]?.n)).toBe(1)
@@ -641,44 +655,54 @@ describe('first-owner activation and the last-owner invariant', () => {
     ).toBe('EXU06')
   })
 
-  it('two concurrent removals of two owners: exactly one succeeds', async () => {
-    const second = await identity()
-    await activate(second)
-    const b2 = await bind(second, 'owner')
-    const first = await as('exdb_serve', (c) =>
-      c.query(
-        `SELECT b.binding_id FROM auth.role_bindings b WHERE b.role_id = 'owner' AND b.state = 'active' AND b.origin = 'bootstrap'`,
-      ),
-    )
-    const b1 = String(first.rows[0]?.binding_id)
-    const ops = [await operation(), await operation()]
-    const a = new pg.Client({ connectionString: db.url('exdb_worker') })
-    const b = new pg.Client({ connectionString: db.url('exdb_worker') })
-    await a.connect()
-    await b.connect()
-    try {
-      await a.query('BEGIN')
-      await b.query('BEGIN')
-      const revokeSql = `UPDATE auth.role_bindings SET state = 'revoked', revoked_at = clock_timestamp(),
-                                revoke_reason = 'operation', revoked_by_operation_id = $2 WHERE binding_id = $1`
-      await a.query(revokeSql, [b1, ops[0]])
-      // b blocks on the owner lock until a commits, then sees a's revocation.
-      const pending = b.query(revokeSql, [b2, ops[1]]).then(
-        () => 'ok',
-        (error: unknown) => String(Reflect.get(Object(error), 'code')),
+  it.each([
+    ['READ COMMITTED', 'EXU06'],
+    ['REPEATABLE READ', 'EXC01'],
+    ['SERIALIZABLE', 'EXC01'],
+  ])(
+    'two concurrent removals of two owners, the second under %s: exactly one succeeds',
+    async (isolation, refusal) => {
+      const second = await identity()
+      await activate(second)
+      const b2 = await bind(second, 'owner')
+      const first = await as('exdb_serve', (c) =>
+        c.query(
+          `SELECT b.binding_id FROM auth.role_bindings b WHERE b.role_id = 'owner' AND b.state = 'active' AND b.binding_id <> $1`,
+          [b2],
+        ),
       )
-      await new Promise((r) => setTimeout(r, 300))
-      await a.query('COMMIT')
-      const outcome = await pending
-      await b.query(outcome === 'ok' ? 'COMMIT' : 'ROLLBACK')
-      expect(outcome).toBe('EXU06')
-    } finally {
-      await a.end()
-      await b.end()
-    }
-    const left = await as('exdb_serve', (c) => c.query('SELECT auth.active_owner_count() AS n'))
-    expect(Number(left.rows[0]?.n)).toBe(1)
-  })
+      const b1 = String(first.rows[0]?.binding_id)
+      const ops = [await operation(), await operation()]
+      const a = new pg.Client({ connectionString: db.url('exdb_worker') })
+      const b = new pg.Client({ connectionString: db.url('exdb_worker') })
+      await a.connect()
+      await b.connect()
+      try {
+        await a.query('BEGIN')
+        await b.query(`BEGIN ISOLATION LEVEL ${isolation}`)
+        // Under the two others the transaction keeps seeing both owners from here on.
+        await b.query('SELECT count(*) FROM auth.role_bindings')
+        const revokeSql = `UPDATE auth.role_bindings SET state = 'revoked', revoked_at = clock_timestamp(),
+                                revoke_reason = 'operation', revoked_by_operation_id = $2 WHERE binding_id = $1`
+        await a.query(revokeSql, [b1, ops[0]])
+        // b blocks on the owner lock until a commits, then sees a's revocation.
+        const pending = b.query(revokeSql, [b2, ops[1]]).then(
+          () => 'ok',
+          (error: unknown) => String(Reflect.get(Object(error), 'code')),
+        )
+        await new Promise((r) => setTimeout(r, 300))
+        await a.query('COMMIT')
+        const outcome = await pending
+        await b.query(outcome === 'ok' ? 'COMMIT' : 'ROLLBACK')
+        expect(outcome).toBe(refusal)
+      } finally {
+        await a.end()
+        await b.end()
+      }
+      const left = await as('exdb_serve', (c) => c.query('SELECT auth.active_owner_count() AS n'))
+      expect(Number(left.rows[0]?.n)).toBe(1)
+    },
+  )
 
   it('binds the owner role globally only, once per identity and scope; a binding is revoked once', async () => {
     const who = await identity()
@@ -835,6 +859,70 @@ describe('approvals in the database', () => {
     ).toBe('EXA01')
   })
 
+  it.each([
+    ['READ COMMITTED', 'EXR01', 'EXU05'],
+    ['REPEATABLE READ', 'EXC01', 'EXC01'],
+    ['SERIALIZABLE', 'EXC01', 'EXC01'],
+  ])(
+    'a transaction under %s started before a session was revoked and a person disabled uses neither',
+    async (isolation, approval, signIn) => {
+      const human = await identity()
+      await activate(human)
+      const { ses, rau } = await session(human)
+      const own = await planFor(human, 'web')
+      const leaver = await identity()
+      await activate(leaver)
+      const c = new pg.Client({ connectionString: db.url('exdb_serve') })
+      await c.connect()
+      const outcome = async (sql: string, params: unknown[]) => {
+        await c.query('SAVEPOINT s')
+        const code = await c.query(sql, params).then(
+          () => 'taken',
+          (error: unknown) => String(Reflect.get(Object(error), 'code')),
+        )
+        await c.query('ROLLBACK TO SAVEPOINT s')
+        return code
+      }
+      try {
+        await c.query(`BEGIN ISOLATION LEVEL ${isolation}`)
+        await c.query('SELECT count(*) FROM auth.identities')
+        await as('exdb_serve', (other) =>
+          other.query(
+            `UPDATE auth.web_sessions SET revoked_at = now(), revoke_reason = 'logout' WHERE session_id = $1`,
+            [ses],
+          ),
+        )
+        await as('exdb_serve', (other) =>
+          other.query(`UPDATE auth.identities SET state = 'disabled' WHERE identity_id = $1`, [
+            leaver,
+          ]),
+        )
+        expect(
+          await outcome(approve, [
+            newId('apr', now()),
+            own.op,
+            own.planId,
+            own.planHash,
+            human,
+            ses,
+            rau,
+            600,
+            `sha256:pv1:${'b'.repeat(64)}`,
+          ]),
+        ).toBe(approval)
+        expect(
+          await outcome(
+            `INSERT INTO auth.web_sessions (session_id, identity_id, token_hash, csrf_hash, session_epoch, assurance, created_at, absolute_expires_at, last_seen_at)
+             VALUES ($1, $2, $3, $4, 1, 'full', now(), now(), now())`,
+            [newId('ses', now()), leaver, hash(), hash()],
+          ),
+        ).toBe(signIn)
+      } finally {
+        await c.end()
+      }
+    },
+  )
+
   it('an agent-initiated plan approved by the human behind it is not a self-approval', async () => {
     const human = await identity()
     await activate(human)
@@ -894,5 +982,84 @@ describe('approvals in the database', () => {
         `sha256:pv1:${'d'.repeat(64)}`,
       ]),
     ).toBe('EXR01')
+  })
+})
+
+describe('isolation of writes', () => {
+  it.each([
+    [
+      'exdb_serve',
+      'audit.audit_events',
+      'INSERT INTO audit.audit_events SELECT * FROM audit.audit_events WHERE false',
+    ],
+    ['exdb_serve', 'auth.identities', "UPDATE auth.identities SET state = 'active' WHERE false"],
+    [
+      'exdb_worker',
+      'auth.role_bindings',
+      "UPDATE auth.role_bindings SET state = 'revoked' WHERE false",
+    ],
+    [
+      'exdb_serve',
+      'auth.web_sessions',
+      'UPDATE auth.web_sessions SET revoked_at = now() WHERE false',
+    ],
+    [
+      'exdb_serve',
+      'approvals.plan_approvals',
+      'INSERT INTO approvals.plan_approvals SELECT * FROM approvals.plan_approvals WHERE false',
+    ],
+    [
+      'exdb_serve',
+      'approvals.authorization_windows',
+      'INSERT INTO approvals.authorization_windows SELECT * FROM approvals.authorization_windows WHERE false',
+    ],
+    [
+      'exdb_serve',
+      'approvals.authorization_window_plans',
+      'INSERT INTO approvals.authorization_window_plans SELECT * FROM approvals.authorization_window_plans WHERE false',
+    ],
+    [
+      'exdb_serve',
+      'oauth.service_account_responsibles',
+      'INSERT INTO oauth.service_account_responsibles (identity_id) SELECT identity_id FROM oauth.service_account_responsibles WHERE false',
+    ],
+    [
+      'super',
+      'breakglass.signout_epochs',
+      'UPDATE breakglass.signout_epochs SET epoch = epoch WHERE false',
+    ],
+    ['exdb_serve', 'oauth.clients', "UPDATE oauth.clients SET state = 'revoked' WHERE false"],
+    ['exdb_serve', 'oauth.grants', "UPDATE oauth.grants SET state = 'revoked' WHERE false"],
+    ['super', 'registry.environments', 'UPDATE registry.environments SET tier = tier WHERE false'],
+    [
+      'exdb_worker',
+      'registry.databases',
+      "UPDATE registry.databases SET state = 'retired' WHERE false",
+    ],
+    [
+      'exdb_worker',
+      'registry.servers',
+      "UPDATE registry.servers SET state = 'retired' WHERE false",
+    ],
+    [
+      'exdb_worker',
+      'registry.clusters',
+      "UPDATE registry.clusters SET state = 'retired' WHERE false",
+    ],
+    [
+      'exdb_worker',
+      'backups.repositories',
+      "UPDATE backups.repositories SET state = 'retired' WHERE false",
+    ],
+    ['super', 'migrations.bundle_revisions', 'DELETE FROM migrations.bundle_revisions WHERE false'],
+  ] as const)('as %s, %s is written under READ COMMITTED only', async (role, _table, sql) => {
+    await as(role, async (c) => {
+      await c.query(sql)
+      for (const isolation of ['REPEATABLE READ', 'SERIALIZABLE']) {
+        await c.query(`BEGIN ISOLATION LEVEL ${isolation}`)
+        await expect(c.query(sql)).rejects.toMatchObject({ code: 'EXC01' })
+        await c.query('ROLLBACK')
+      }
+    })
   })
 })

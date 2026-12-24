@@ -76,6 +76,7 @@ Someone changes what happened: the audit chain or the ledger of a target.
 | Attack | What must happen | Test |
 |---|---|---|
 | A process of ExponetDB tries to change or remove events | the database refuses | `packages/audit/test/chain.int.test.ts` "no runtime login can update, delete, truncate or switch off the triggers" |
+| A process writes with a view of the chain that is no longer current | the database refuses | `packages/audit/test/chain.int.test.ts` "refuses an event that a transaction with an older view of the chain continues" |
 | A superuser edits, re-hashes or deletes events | the chain check fails | `packages/audit/test/chain.int.test.ts` "finds an edited event, a re-hashed edit and a deleted event" |
 | A superuser rewrites the whole chain so that it fits again | the copies outside the database tell | `packages/audit/test/archive.int.test.ts` "finds a rewritten chain, also after newer copies of it were exported" |
 | A superuser removes the newest events, or all | the copies tell | `packages/audit/test/archive.int.test.ts` "finds a chain whose newest events were removed, and one that was emptied" |

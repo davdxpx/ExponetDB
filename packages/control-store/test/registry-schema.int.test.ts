@@ -926,6 +926,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01MAJ5FAQJM8GBDVYMZYF86400',
         // The daily aggregates of statements leave after their retention.
         '01MAJ5H5AJDVJ7SKDFHSZ7TD8E',
+        // Guards that decide by rows of other transactions are written under READ COMMITTED only.
+        '01MAKBCC0N65EKBJF3CG0R1FBH',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')
