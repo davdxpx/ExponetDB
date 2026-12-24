@@ -2,6 +2,7 @@ import type { OperationRead } from '@exponetdb/sdk/operations'
 import { cn } from '@exponetdb/ui'
 import {
   formatUtc,
+  ObservedTime,
   ROW_LINK_ABOVE,
   ROW_LINK_ROW,
   RowLink,
@@ -11,7 +12,13 @@ import {
 import type { ReactNode } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { APPLY_TEXT, outcomeKey, stateTextKey, VERIFICATION_TEXT } from '../changes/model.ts'
+import {
+  APPLY_TEXT,
+  outcomeKey,
+  stateTextKey,
+  TERMINAL_STATES,
+  VERIFICATION_TEXT,
+} from '../changes/model.ts'
 import { OperationMark } from '../fleet/operation-mark.tsx'
 import { kindWords } from '../fleet/operation-words.ts'
 import { ActorLine, type ActorWords } from '../plans/plan-heading.tsx'
@@ -139,6 +146,8 @@ export function Change(props: {
   readonly atMs: number
   readonly operation: OperationRead
   readonly time?: string
+  /** What it was done to, in a list that is not about one database. */
+  readonly where?: ReactNode | undefined
 }): ReactNode {
   const { operation } = props
   const Link = useLinkComponent()
@@ -158,7 +167,8 @@ export function Change(props: {
       mark={<OperationMark state={operation.state} />}
       title={href === undefined ? title : <RowLink href={href}>{title}</RowLink>}
       detail={
-        <span className="flex flex-wrap gap-x-3">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {props.where === undefined ? null : <span className={ROW_LINK_ABOVE}>{props.where}</span>}
           <ActorLine actor={operation.actor} meId={me.identity.id} words={STARTED} />
           {plan === undefined ? null : (
             <Link
@@ -187,6 +197,12 @@ export function Change(props: {
                     ? moment(ran, props.atMs)
                     : (formatUtc(new Date(ran).toISOString()) ?? ''),
               })}
+            </span>
+          )}
+          {TERMINAL_STATES.has(operation.state) ? null : (
+            // How long it has stood like this: what waits or is stuck shows by it.
+            <span>
+              {t('changes.column.updated')}: <ObservedTime observedAt={operation.updatedAt} />
             </span>
           )}
           {operation.errorCode === null ? null : (

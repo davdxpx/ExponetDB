@@ -27,9 +27,8 @@ export const changesMessages = {
   // The operations list.
   'changes.operations.title': 'Operations',
   'changes.operations.description':
-    'Operations you may read, newest first. Applied and verified are separate: a change is done only when both say so.',
+    'Every change you may see, newest first. A change is done when it is applied and verified. Times are UTC.',
   'changes.operations.what': 'Operations',
-  'changes.operations.caption': 'Operations, newest first',
   'changes.operations.empty.title': 'No operations yet',
   'changes.operations.empty.body': 'The read succeeded and found no operation you may read.',
   'changes.operations.noMatch.title': 'No operation matches',
@@ -42,15 +41,12 @@ export const changesMessages = {
     'Could not read more operations. The ones above are still correct; try again.',
   'changes.filter.state': 'State',
   'changes.filter.state.all': 'Every state',
-  'changes.filter.kind': 'Kind',
-  'changes.filter.kind.apply': 'Filter by kind',
-  'changes.filter.kind.invalid':
-    'Enter an operation kind such as migration.apply: lower-case words joined by dots.',
+  'changes.filter.kind': 'Change',
+  'changes.filter.kind.all': 'Any',
   'changes.filter.actor': 'Started by',
   'changes.filter.actor.any': 'Anyone',
   'changes.filter.actor.self': 'Only me',
   'changes.filter.clear': 'Clear filters',
-  'changes.column.operation': 'Operation',
   'changes.column.kind': 'Kind',
   'changes.column.target': 'Target',
   'changes.column.state': 'State',

@@ -44,7 +44,7 @@ async function openList(world: ChangesWorld, path = '/changes/operations') {
   return mounted
 }
 
-const row = (id: string) => document.querySelector(`tr[data-operation="${id}"]`) as HTMLElement
+const row = (id: string) => document.querySelector(`li[data-operation="${id}"]`) as HTMLElement
 
 describe('the operations list', () => {
   it('shows the loading state while the list is read', async () => {
@@ -67,7 +67,7 @@ describe('the operations list', () => {
     expect(screen.getByText('Could not read operations')).toBeInTheDocument()
     expect(screen.getByText('This does not mean that nothing is there.')).toBeInTheDocument()
     expect(screen.queryByText('No operations yet')).toBeNull()
-    expect(screen.queryByRole('table')).toBeNull()
+    expect(document.querySelector('[data-operation]')).toBeNull()
   })
 
   it('says there are no operations only after a successful read', async () => {
@@ -105,35 +105,97 @@ describe('the operations list', () => {
     expect(row(OP)).not.toBeNull()
   })
 
-  it('lists kind, target with tier, state and apply and verification as separate columns', async () => {
+  it('says what each change was, where, who started it, and applied apart from verified', async () => {
     await openList(listWorld())
     await waitFor(() => expect(row(OP)).not.toBeNull())
     const running = row(OP)
-    expect(running).toHaveAttribute('data-tier', 'prod')
-    expect(running.querySelector('[data-tier="production"]')).not.toBeNull()
-    expect(within(running).getByRole('link', { name: OP })).toHaveAttribute(
+    expect(within(running).getByRole('link', { name: /^Migration/ })).toHaveAttribute(
       'href',
       `/changes/operations/${OP}`,
     )
-    expect(running.querySelector('[data-indicator="apply"]')).toHaveAttribute(
-      'data-outcome',
-      'applied',
-    )
-    expect(running.querySelector('[data-indicator="apply"]')?.textContent).toBe(
-      'Applied (not verified by itself)',
-    )
-    expect(running.querySelector('[data-indicator="verification"]')?.textContent).toBe(
-      'Not verified yet',
-    )
+    expect(running.querySelector('[data-tier="production"]')).not.toBeNull()
     expect(within(running).getByText('Verifying')).toBeInTheDocument()
-    expect(within(running).getByText('MCP (an AI agent)')).toBeInTheDocument()
+    expect(within(running).getByText('Applied. Not verified yet.')).toBeInTheDocument()
+    expect(running.textContent).toContain('MCP (an AI agent)')
     const done = row(OP2)
     expect(done.querySelector('[data-tier="production"]')).toBeNull()
-    expect(done.querySelector('[data-indicator="verification"]')?.textContent).toBe('Verified')
+    expect(within(done).getByText('Applied and verified')).toBeInTheDocument()
     expect(within(done).getByRole('link', { name: /shop/ })).toHaveAttribute(
       'href',
       '/t/shop/platform/staging',
     )
+    // The machine names stay on the page of the operation.
+    expect(running.textContent).not.toContain('migration.apply')
+    expect(running.textContent).not.toContain(OP)
+  })
+
+  it('says that a tier is not known, which counts as production, also for a kind it does not know', async () => {
+    const world = new ChangesWorld()
+    const nothing = {
+      targetId: null,
+      targetPath: null,
+      clusterId: null,
+      nodeId: null,
+      tier: null,
+    }
+    world.operationPages.set('', {
+      items: [
+        operationFor(OP, { kind: 'registry.endpoint.retire', subject: nothing }),
+        operationFor(OP2, { kind: 'brandnew.thing' as never, subject: nothing }),
+        operationFor(OP3, { kind: 'access.role_binding.create', subject: nothing }),
+      ],
+      nextCursor: null,
+    })
+    await openList(world)
+    await waitFor(() => expect(row(OP)).not.toBeNull())
+    expect(row(OP).textContent).toContain('Tier not known')
+    expect(row(OP2).textContent).toContain('Tier not known')
+    expect(row(OP3).textContent).not.toContain('Tier not known')
+  })
+
+  it('says since when a change stands as it is, until it is over', async () => {
+    await openList(listWorld())
+    await waitFor(() => expect(row(OP)).not.toBeNull())
+    expect(row(OP).textContent).toContain('Last change')
+    expect(row(OP2).textContent).not.toContain('Last change')
+  })
+
+  it('stands each change under the day it was asked for, and names no database where none is meant', async () => {
+    const world = new ChangesWorld()
+    const nothing = {
+      targetId: null,
+      targetPath: null,
+      clusterId: null,
+      nodeId: null,
+      tier: null,
+    }
+    world.operationPages.set('', {
+      items: [
+        operationFor(OP, { createdAt: '2026-12-02T23:59:00.000Z' }),
+        operationFor(OP2, {
+          createdAt: '2026-12-01T00:01:00.000Z',
+          kind: 'registry.project.create',
+          subject: nothing,
+        }),
+        operationFor(OP3, {
+          createdAt: 'not a time',
+          kind: 'registry.cluster.declare_memory_limit',
+          subject: { ...nothing, tier: 'prod' },
+        }),
+      ],
+      nextCursor: null,
+    })
+    await openList(world)
+    const day = async (name: string) =>
+      within((await screen.findByRole('region', { name })) as HTMLElement)
+    expect((await day('Wednesday, December 2, 2026')).getAllByRole('listitem')).toEqual([row(OP)])
+    expect((await day('Tuesday, December 1, 2026')).getAllByRole('listitem')).toEqual([row(OP2)])
+    expect((await day('Time unknown')).getAllByRole('listitem')).toEqual([row(OP3)])
+    expect(row(OP2).textContent).toContain('New project')
+    expect(row(OP2).textContent).not.toMatch(/No target|Tier not known/)
+    // Only the tier is known: production is still said.
+    expect(row(OP3).querySelector('[data-tier="production"]')).not.toBeNull()
+    expect(row(OP3).textContent).not.toContain('No target')
   })
 
   it('sends the filters of the URL and drops anything outside the allowlist', async () => {
@@ -161,24 +223,30 @@ describe('the operations list', () => {
     expect(plain.get('actor')).toBe('any')
   })
 
-  it('filters by state and kind through the toolbar, refusing a kind outside the grammar', async () => {
+  it('filters by state and by what was done, chosen in words', async () => {
     const world = listWorld()
     const { router } = await openList(world)
     fireEvent.change(screen.getByLabelText('State'), { target: { value: 'running' } })
     await waitFor(() => expect(router.state.location.search).toMatchObject({ state: 'running' }))
     await waitFor(() => expect(world.gets('state=running')).toHaveLength(1))
-    const kind = screen.getByLabelText('Kind')
-    fireEvent.change(kind, { target: { value: 'Drop Table' } })
-    expect(screen.getByText(/lower-case words joined by dots/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Filter by kind' })).toBeDisabled()
-    fireEvent.submit(kind)
-    expect(world.gets('kind=')).toHaveLength(0)
-    fireEvent.change(kind, { target: { value: 'migration.apply' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Filter by kind' }))
+    const kind = screen.getByLabelText('Change')
+    const choice = within(kind).getByRole('option', { name: 'Migration' })
+    fireEvent.change(kind, { target: { value: (choice as HTMLOptionElement).value } })
     await waitFor(() =>
       expect(router.state.location.search).toMatchObject({ kind: 'migration.apply' }),
     )
     await waitFor(() => expect(world.gets('kind=migration.apply')).toHaveLength(1))
+    fireEvent.change(screen.getByLabelText('Change'), { target: { value: '' } })
+    await waitFor(() =>
+      expect((router.state.location.search as { kind?: string }).kind).toBeUndefined(),
+    )
+  })
+
+  it('keeps a kind this version has no words for in the filter, as the address names it', async () => {
+    const world = listWorld()
+    await openList(world, '/changes/operations?kind=brandnew.thing')
+    await waitFor(() => expect(world.gets('kind=brandnew.thing')).toHaveLength(1))
+    expect(screen.getByLabelText('Change')).toHaveValue('brandnew.thing')
   })
 
   it('shows a partial list as partial: it offers the rest and never says all are shown', async () => {

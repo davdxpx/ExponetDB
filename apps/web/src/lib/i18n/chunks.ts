@@ -71,7 +71,7 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'bundleDiscard',
   ],
   // What several pages say about backups and restores, advisors, the infrastructure plans.
-  ops: ['wave9', 'backupPrerequisites', 'nodeEnrollment', 'clusterAdmin'],
+  ops: ['wave9', 'backupPrerequisites', 'nodeEnrollment', 'clusterAdmin', 'operationKinds'],
   // Access, settings and audit.
   admin: [
     'access',
@@ -145,7 +145,8 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   if (anyUnder(path, HANDOFF)) return ['auth', 'app']
   const chunks = new Set<ChunkName>(['auth', 'app', 'changes'])
   if (anyUnder(path, ['/t', '/p', '/changes', '/backups'])) chunks.add('data')
-  if (OVERVIEW.test(path)) chunks.add('overview')
+  // The list of operations names its days and outcomes in the words of a database's history.
+  if (OVERVIEW.test(path) || path === '/changes/operations') chunks.add('overview')
   if (path === '/' || anyUnder(path, ['/t', '/p', '/changes', '/backups', '/infrastructure'])) {
     chunks.add('ops')
   }

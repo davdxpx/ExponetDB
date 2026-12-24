@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { chipStateOf } from '../../src/features/fleet/health.tsx'
 import { databasesByNeed, partStale } from '../../src/features/fleet/model.ts'
-import { kindWords } from '../../src/features/fleet/operation-words.ts'
+import { kindWords, knownKinds } from '../../src/features/fleet/operation-words.ts'
+import { KIND_TITLES } from '../../src/features/plans/plan-title.ts'
 import { BIDI, iso, targetFixture } from './support.tsx'
 
 describe('the fleet model', () => {
@@ -63,5 +64,12 @@ describe('the words of a change', () => {
     expect(kindWords('brandnew.thing')).toBe('brandnew.thing')
     expect(kindWords('toString')).toBe('toString')
     expect(kindWords(`x${BIDI}`)).toContain('⟨U+202E⟩')
+  })
+
+  it('has words of its own for every kind a plan can have, no two alike', () => {
+    const known = knownKinds()
+    const kinds = known.map(({ kind }) => kind)
+    expect(Object.keys(KIND_TITLES).filter((kind) => !kinds.includes(kind))).toEqual([])
+    expect(new Set(known.map(({ words }) => words)).size).toBe(known.length)
   })
 })

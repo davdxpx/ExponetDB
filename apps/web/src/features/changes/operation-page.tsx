@@ -219,7 +219,7 @@ const VIA: Readonly<Record<string, MessageKey>> = {
 }
 
 /** The state of an operation in words; an unknown state is shown as its own (marked) text. */
-export function StateText({ state }: { readonly state: string }): ReactNode {
+function StateText({ state }: { readonly state: string }): ReactNode {
   const key = stateTextKey(state)
   return (
     <span data-state={state}>
@@ -283,7 +283,7 @@ export function TargetText({
 }
 
 /** Who started the operation: the interface, and for an agent the client's unverified name. */
-export function ActorText({
+function ActorText({
   actor,
   clientName,
 }: {

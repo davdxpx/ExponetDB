@@ -27,11 +27,10 @@ import { useTargetHref } from '../target-ops/links.ts'
 import { Section } from '../target-ops/section.tsx'
 import { gapCauseKey } from '../target-overview/health-model.ts'
 import { Change, moment, Row } from './change-row.tsx'
+import { DayGroup } from './day-group.tsx'
 import {
   byDay,
-  dayName,
   type Pause,
-  relativeDay,
   type Show,
   type Span,
   type TimelineDay,
@@ -269,24 +268,12 @@ function olderWords(outcome: OlderOutcome, gone: boolean): string {
 const utcTime = (ms: number): string => formatUtc(new Date(ms).toISOString()) ?? ''
 
 function Day({ day }: { readonly day: TimelineDay }): ReactNode {
-  const id = `timeline-${day.day ?? 'unknown'}`
-  const relative = day.day === undefined ? undefined : relativeDay(day.day, Date.now())
   return (
-    <section aria-labelledby={id} className="flex min-w-0 flex-col gap-2">
-      <h3 id={id} className="m-0 flex flex-wrap items-baseline gap-x-2 text-sm font-medium">
-        {relative === undefined ? null : (
-          <span>{t(relative === 'today' ? 'timeline.today' : 'timeline.yesterday')}</span>
-        )}
-        <span className={cn(relative !== undefined && 'font-normal text-foreground-light')}>
-          {day.day === undefined ? t('timeline.unknownDay') : dayName(day.day)}
-        </span>
-      </h3>
-      <ol className="m-0 flex list-none flex-col overflow-hidden rounded-lg border bg-surface-100 p-0 shadow-xs">
-        {day.entries.map((entry) => (
-          <Entry key={entryKey(entry)} entry={entry} />
-        ))}
-      </ol>
-    </section>
+    <DayGroup day={day.day} headingLevel={3}>
+      {day.entries.map((entry) => (
+        <Entry key={entryKey(entry)} entry={entry} />
+      ))}
+    </DayGroup>
   )
 }
 

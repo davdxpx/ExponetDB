@@ -34,6 +34,7 @@ import { migrationReviseMessages } from './messages/migration-revise.ts'
 import { nodeEnrollmentMessages } from './messages/node-enrollment.ts'
 import { oauthMessages } from './messages/oauth.ts'
 import { operationFailureMessages } from './messages/operation-failure.ts'
+import { operationKindMessages } from './messages/operation-kinds.ts'
 import { performanceMessages } from './messages/performance.ts'
 import { planLineageMessages } from './messages/plan-lineage.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
@@ -99,6 +100,7 @@ export const CATALOG_PARTS = {
   backupPrerequisites: backupPrerequisitesMessages,
   bundleDiscard: bundleDiscardMessages,
   clusterAdmin: clusterAdminMessages,
+  operationKinds: operationKindMessages,
   connectDenied: connectDeniedMessages,
   draftExecution: draftExecutionMessages,
   errorCodes: errorCodeMessages,
@@ -152,6 +154,7 @@ export const en = {
   ...backupPrerequisitesMessages,
   ...bundleDiscardMessages,
   ...clusterAdminMessages,
+  ...operationKindMessages,
   ...connectDeniedMessages,
   ...draftExecutionMessages,
   ...errorCodeMessages,

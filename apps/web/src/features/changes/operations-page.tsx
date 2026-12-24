@@ -1,18 +1,7 @@
 import type { OperationRead } from '@exponetdb/sdk/operations'
-import {
-  Button,
-  cn,
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@exponetdb/ui'
+import { Button, cn } from '@exponetdb/ui'
 import {
   EmptyState,
-  ObservedTime,
   PageContainer,
   PageHeader,
   PageHeaderDescription,
@@ -20,28 +9,27 @@ import {
   PageHeaderSummary,
   PageHeaderTitle,
   ReadableView,
-  UntrustedName,
-  useLinkComponent,
+  TierChip,
 } from '@exponetdb/ui-patterns'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useId } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { TOOLBAR_CONTROL, ToolbarField } from '../../lib/ui/toolbar.tsx'
+import { Change } from '../activity/change-row.tsx'
+import { DayGroup } from '../activity/day-group.tsx'
+import { utcDay } from '../activity/timeline.ts'
+import { knownKinds } from '../fleet/operation-words.ts'
 import { operationListQuery } from './keys.ts'
 import {
-  APPLY_TEXT,
   isFiltered,
   isKindFilter,
-  KIND_MAX_LENGTH,
   OPERATION_STATES,
   type OperationsSearch,
-  operationPath,
   STATE_TEXT,
-  VERIFICATION_TEXT,
 } from './model.ts'
-import { ActorText, OutcomeWords, StateText, TargetText } from './operation-page.tsx'
+import { TargetText } from './operation-page.tsx'
 
 interface OperationList {
   readonly items: readonly OperationRead[]
@@ -49,13 +37,12 @@ interface OperationList {
 }
 
 /**
- * The operations the person may read (`/changes/operations`), newest first:
- * filters by state, kind and actor kept in the URL (validated by the route),
- * cursor paging with "Show more", and per row the kind, the target with its
- * tier, the state, the apply outcome and the verification outcome as two
- * separate words (applied is not verified), the creation and last change
- * with their age, and who started it. A failed read is an error, never an
- * empty list; "no operations" is said only after a successful read.
+ * The operations the person may read (`/changes/operations`), newest first and day by day, as a
+ * database's Activity page shows them: what it was in words, on which database, who started it,
+ * its state and, apart from it, whether it is applied and verified (C-28). The filters (state,
+ * kind, who) are kept in the URL (validated by the route); the list follows the cursor with
+ * "Show more". A failed read is an error, never an empty list; "no operations" is said only after
+ * a successful read.
  */
 export function OperationsPage(props: {
   readonly search: OperationsSearch
@@ -128,7 +115,7 @@ export function OperationsPage(props: {
           }}
           ready={(value) => (
             <div className="flex flex-col gap-3">
-              <OperationTable operations={value.items} />
+              <OperationDays operations={value.items} />
               {value.nextCursor === null ? (
                 <p className="text-xs text-foreground-light">
                   {t('changes.operations.all', { count: value.items.length })}
@@ -169,91 +156,66 @@ function Toolbar(props: {
 }): ReactNode {
   const { search, onSearch } = props
   const ids = useId()
-  const [kind, setKind] = useState(search.kind ?? '')
-  const kindInvalid = kind !== '' && !isKindFilter(kind)
+  const kinds = knownKinds()
   const change = (next: Partial<OperationsSearch>) => onSearch({ ...search, ...next })
   return (
     <search className="flex flex-wrap items-start gap-2">
-      <div className="flex flex-col gap-1">
-        <ToolbarField id={`${ids}-state`} label={t('changes.filter.state')}>
-          <select
-            id={`${ids}-state`}
-            className={TOOLBAR_CONTROL}
-            value={search.state ?? ''}
-            onChange={(event) =>
-              change({ state: OPERATION_STATES.find((state) => state === event.target.value) })
-            }
-          >
-            <option value="">{t('changes.filter.state.all')}</option>
-            {OPERATION_STATES.map((state) => {
-              const key = STATE_TEXT[state]
-              return (
-                <option key={state} value={state}>
-                  {key === undefined ? state : t(key)}
-                </option>
-              )
-            })}
-          </select>
-        </ToolbarField>
-      </div>
-      <form
-        className="flex flex-col gap-1"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (kindInvalid) return
-          change({ kind: kind === '' ? undefined : kind })
-        }}
-      >
-        <div className="flex items-center gap-1">
-          <ToolbarField id={`${ids}-kind`} label={t('changes.filter.kind')}>
-            <input
-              id={`${ids}-kind`}
-              className={cn(TOOLBAR_CONTROL, 'w-40 font-mono')}
-              value={kind}
-              maxLength={KIND_MAX_LENGTH}
-              placeholder="migration.apply"
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={kindInvalid}
-              aria-describedby={kindInvalid ? `${ids}-kind-error` : undefined}
-              onChange={(event) => setKind(event.target.value)}
-            />
-          </ToolbarField>
-          <Button type="submit" size="tiny" variant="outline" disabled={kindInvalid}>
-            {t('changes.filter.kind.apply')}
-          </Button>
-        </div>
-        {kindInvalid ? (
-          <span id={`${ids}-kind-error`} className="text-xs text-destructive">
-            {t('changes.filter.kind.invalid')}
-          </span>
-        ) : null}
-      </form>
-      <div className="flex flex-col gap-1">
-        <ToolbarField id={`${ids}-actor`} label={t('changes.filter.actor')}>
-          <select
-            id={`${ids}-actor`}
-            className={TOOLBAR_CONTROL}
-            value={search.actor ?? 'any'}
-            onChange={(event) =>
-              change({ actor: event.target.value === 'self' ? 'self' : undefined })
-            }
-          >
-            <option value="any">{t('changes.filter.actor.any')}</option>
-            <option value="self">{t('changes.filter.actor.self')}</option>
-          </select>
-        </ToolbarField>
-      </div>
-      {isFiltered(search) ? (
-        <Button
-          type="button"
-          size="small"
-          variant="outline"
-          onClick={() => {
-            setKind('')
-            onSearch({})
-          }}
+      <ToolbarField id={`${ids}-state`} label={t('changes.filter.state')}>
+        <select
+          id={`${ids}-state`}
+          className={TOOLBAR_CONTROL}
+          value={search.state ?? ''}
+          onChange={(event) =>
+            change({ state: OPERATION_STATES.find((state) => state === event.target.value) })
+          }
         >
+          <option value="">{t('changes.filter.state.all')}</option>
+          {OPERATION_STATES.map((state) => {
+            const key = STATE_TEXT[state]
+            return (
+              <option key={state} value={state}>
+                {key === undefined ? state : t(key)}
+              </option>
+            )
+          })}
+        </select>
+      </ToolbarField>
+      <ToolbarField id={`${ids}-kind`} label={t('changes.filter.kind')}>
+        <select
+          id={`${ids}-kind`}
+          className={cn(TOOLBAR_CONTROL, 'max-w-56')}
+          value={search.kind ?? ''}
+          onChange={(event) =>
+            change({ kind: isKindFilter(event.target.value) ? event.target.value : undefined })
+          }
+        >
+          <option value="">{t('changes.filter.kind.all')}</option>
+          {/* A kind only the address names stays a choice: the filter shows what it does. */}
+          {search.kind === undefined || kinds.some(({ kind }) => kind === search.kind) ? null : (
+            <option value={search.kind}>{search.kind}</option>
+          )}
+          {kinds.map(({ kind, words }) => (
+            <option key={kind} value={kind}>
+              {words}
+            </option>
+          ))}
+        </select>
+      </ToolbarField>
+      <ToolbarField id={`${ids}-actor`} label={t('changes.filter.actor')}>
+        <select
+          id={`${ids}-actor`}
+          className={TOOLBAR_CONTROL}
+          value={search.actor ?? 'any'}
+          onChange={(event) =>
+            change({ actor: event.target.value === 'self' ? 'self' : undefined })
+          }
+        >
+          <option value="any">{t('changes.filter.actor.any')}</option>
+          <option value="self">{t('changes.filter.actor.self')}</option>
+        </select>
+      </ToolbarField>
+      {isFiltered(search) ? (
+        <Button type="button" size="small" variant="outline" onClick={() => onSearch({})}>
           {t('changes.filter.clear')}
         </Button>
       ) : null}
@@ -261,79 +223,48 @@ function Toolbar(props: {
   )
 }
 
-function OperationTable({
+/** The operations under the day they were asked for, in the order the server gave them. */
+function OperationDays({
   operations,
 }: {
   readonly operations: readonly OperationRead[]
 }): ReactNode {
-  const Link = useLinkComponent()
+  const days = new Map<string | undefined, OperationRead[]>()
+  for (const operation of operations) {
+    const day = utcDay(Date.parse(operation.createdAt))
+    const same = days.get(day)
+    if (same === undefined) days.set(day, [operation])
+    else same.push(operation)
+  }
   return (
-    <Table>
-      <TableCaption className="sr-only">{t('changes.operations.caption')}</TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead scope="col">{t('changes.column.operation')}</TableHead>
-          <TableHead scope="col">{t('changes.column.kind')}</TableHead>
-          <TableHead scope="col">{t('changes.column.target')}</TableHead>
-          <TableHead scope="col">{t('changes.column.state')}</TableHead>
-          <TableHead scope="col">{t('changes.column.apply')}</TableHead>
-          <TableHead scope="col">{t('changes.column.verification')}</TableHead>
-          <TableHead scope="col">{t('changes.column.created')}</TableHead>
-          <TableHead scope="col">{t('changes.column.updated')}</TableHead>
-          <TableHead scope="col">{t('changes.column.actor')}</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {operations.map((operation) => {
-          const href = operationPath(operation.id)
-          return (
-            <TableRow
+    <div className="flex flex-col gap-6">
+      {[...days].map(([day, list]) => (
+        <DayGroup key={day ?? 'unknown'} day={day} headingLevel={2}>
+          {list.map((operation) => (
+            <Change
               key={operation.id}
-              data-operation={operation.id}
-              data-state={operation.state}
-              data-tier={operation.subject.tier ?? 'unknown'}
-            >
-              <TableCell className="font-mono text-xs">
-                {href === undefined ? (
-                  <UntrustedName name={operation.id} mono label={t('changes.column.operation')} />
-                ) : (
-                  <Link href={href} className="text-primary underline focus-ring">
-                    {operation.id}
-                  </Link>
-                )}
-              </TableCell>
-              <TableCell>
-                <UntrustedName name={operation.kind} mono label={t('changes.column.kind')} />
-              </TableCell>
-              <TableCell>
-                <TargetText subject={operation.subject} />
-              </TableCell>
-              <TableCell>
-                <StateText state={operation.state} />
-              </TableCell>
-              <TableCell>
-                <OutcomeWords table={APPLY_TEXT} value={operation.applyOutcome} name="apply" />
-              </TableCell>
-              <TableCell>
-                <OutcomeWords
-                  table={VERIFICATION_TEXT}
-                  value={operation.verificationOutcome}
-                  name="verification"
-                />
-              </TableCell>
-              <TableCell>
-                <ObservedTime observedAt={operation.createdAt} />
-              </TableCell>
-              <TableCell>
-                <ObservedTime observedAt={operation.updatedAt} />
-              </TableCell>
-              <TableCell>
-                <ActorText actor={operation.actor} clientName={null} />
-              </TableCell>
-            </TableRow>
-          )
-        })}
-      </TableBody>
-    </Table>
+              atMs={Date.parse(operation.createdAt)}
+              operation={operation}
+              where={whereOf(operation)}
+            />
+          ))}
+        </DayGroup>
+      ))}
+    </div>
   )
+}
+
+/** Kinds about no server and no database: they have no tier that could be missing. */
+const WITHOUT_TIER =
+  /^(?:access|notify)\.|^registry\.(?:product|project)\.|^migration\.revisions\.purge$/
+
+/**
+ * What the operation works on, as far as the server named it. A tier the server did not give is
+ * said, since it counts as production; only the kinds that never have one stay without a word.
+ */
+function whereOf({ kind, subject }: OperationRead): ReactNode {
+  const named = subject.targetPath ?? subject.targetId ?? subject.clusterId ?? subject.nodeId
+  if (named !== null) return <TargetText subject={subject} />
+  if (subject.tier !== null) return <TierChip tier={subject.tier} />
+  return WITHOUT_TIER.test(kind) ? undefined : t('changes.tier.unknown')
 }

@@ -99,7 +99,7 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason: 'a key looked up in the literal key map of this module (SOURCES)',
   },
   'src/features/fleet/operation-words.ts': {
-    calls: 2,
+    calls: 3,
     reason: 'a key looked up in the literal key maps of this module (KINDS, FAMILIES)',
   },
   'src/features/fleet/recent-changes.tsx': {

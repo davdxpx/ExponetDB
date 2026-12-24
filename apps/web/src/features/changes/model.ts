@@ -59,7 +59,7 @@ export type ActorFilter = (typeof ACTORS)[number]
 
 /** An operation kind as the filter accepts it: lower-case words joined by dots or underscores. */
 const KIND = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){0,5}$/
-export const KIND_MAX_LENGTH = 80
+const KIND_MAX_LENGTH = 80
 
 /** The validated search of `/changes/operations`: an absent or invalid key is `undefined`. */
 export interface OperationsSearch {
