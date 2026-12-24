@@ -54,7 +54,12 @@ natively (Studio's shell is not on the ADR-0030 allowlist):
   target's pages its product, project and environment (each a switcher, the
   environment with its tier and health), then at the end the target's
   Connect, the search and the account menu. The addresses do not change; the
-  path is only drawn.
+  path is only drawn. On every other page the path names the section, the page
+  and, on a detail page, its id (`ExponetDB / Changes / Plans / pln_…`), and
+  each step above the page is a link to it. On a phone the last two steps are
+  drawn: the page and the one above it; an id does not fit a narrow header and stands
+  whole in a line above the page. An address the grammar refuses is never
+  shown: the path ends at the page above it.
 - **A fleet section with several pages** (for example Changes: plans,
   operations, approvals) shows its pages in a 256 px column beside the rail on
   a wide screen, headed by the section's name; on a phone they are listed
@@ -355,9 +360,12 @@ else on this page still holds.
   pages have a database switcher in the context bar (grouped by product and
   project with tier chips, keeping the section) and the last five targets per
   person as "Recent" (`exdb.recent.targets.<identityId>`, removed at sign-out
-  and when a session ends, like the SQL drafts). The shell draws breadcrumbs
-  from the matched route for plan, operation, server, cluster, node and
-  schema-kind pages, from validated ids only. The target header carries a
+  and when a session ends, like the SQL drafts). The shell draws the trail
+  of a detail page from the matched route, from validated ids only: in the
+  header, and for a schema kind of a database in a row above the page. The
+  pages of a database have `D` sequences (`D` then `S` schema, `D` then `B`
+  backups; `TARGET_SHORTCUTS` in `navigation.ts`), listed by `?` and in the
+  tooltips of the target's rail. The target header carries a
   health chip (state, source and age; "not read", "out of date" and "no
   sample" are never green) and the Findings tab an open-findings badge after
   a successful read. Rail tooltips show their shortcut keys; navigating to

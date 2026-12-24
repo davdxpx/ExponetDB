@@ -5,7 +5,8 @@
  * keys live here, so a conflict can be found in one place.
  *
  * Rules the definitions must keep (`defineShortcuts` checks them and throws):
- * - a sequence is two letters and starts with `g` (go to) or `e` (environment);
+ * - a sequence is two letters and starts with `g` (go to), `d` (a page of the
+ *   database the person is on) or `e` (environment);
  * - the only single-key shortcut is `?`;
  * - a chord is the platform modifier (Command on Apple platforms, Control
  *   elsewhere) plus one letter, or plus Enter (`enter`, the run key of the SQL
@@ -33,7 +34,13 @@ export interface KeyBinding {
 
 export type ShortcutBinding = ChordBinding | SequenceBinding | KeyBinding
 
-export const SHORTCUT_GROUPS = ['General', 'Go to', 'Switch environment', 'SQL editor'] as const
+export const SHORTCUT_GROUPS = [
+  'General',
+  'Go to',
+  'In this database',
+  'Switch environment',
+  'SQL editor',
+] as const
 export type ShortcutGroup = (typeof SHORTCUT_GROUPS)[number]
 
 export interface ShortcutDefinition {
@@ -44,7 +51,7 @@ export interface ShortcutDefinition {
 }
 
 /** The letters a sequence may start with. */
-export const SEQUENCE_LEADERS = ['g', 'e'] as const
+export const SEQUENCE_LEADERS = ['g', 'd', 'e'] as const
 
 export const SHORTCUT_DEFINITIONS = {
   'palette.open': {
@@ -111,6 +118,76 @@ export const SHORTCUT_DEFINITIONS = {
     binding: { type: 'sequence', keys: ['g', 's'] },
     label: 'Go to settings',
     group: 'Go to',
+  },
+  'db.overview': {
+    binding: { type: 'sequence', keys: ['d', 'o'] },
+    label: 'Go to overview',
+    group: 'In this database',
+  },
+  'db.schema': {
+    binding: { type: 'sequence', keys: ['d', 's'] },
+    label: 'Go to schema',
+    group: 'In this database',
+  },
+  'db.sql': {
+    binding: { type: 'sequence', keys: ['d', 'q'] },
+    label: 'Go to SQL',
+    group: 'In this database',
+  },
+  'db.migrations': {
+    binding: { type: 'sequence', keys: ['d', 'm'] },
+    label: 'Go to migrations',
+    group: 'In this database',
+  },
+  'db.compare': {
+    binding: { type: 'sequence', keys: ['d', 'e'] },
+    label: 'Go to compare environments',
+    group: 'In this database',
+  },
+  'db.drift': {
+    binding: { type: 'sequence', keys: ['d', 'r'] },
+    label: 'Go to drift',
+    group: 'In this database',
+  },
+  'db.connections': {
+    binding: { type: 'sequence', keys: ['d', 'c'] },
+    label: 'Go to connections',
+    group: 'In this database',
+  },
+  'db.locks': {
+    binding: { type: 'sequence', keys: ['d', 'l'] },
+    label: 'Go to locks',
+    group: 'In this database',
+  },
+  'db.performance': {
+    binding: { type: 'sequence', keys: ['d', 'p'] },
+    label: 'Go to performance',
+    group: 'In this database',
+  },
+  'db.activity': {
+    binding: { type: 'sequence', keys: ['d', 'a'] },
+    label: 'Go to activity',
+    group: 'In this database',
+  },
+  'db.findings': {
+    binding: { type: 'sequence', keys: ['d', 'f'] },
+    label: 'Go to findings',
+    group: 'In this database',
+  },
+  'db.advisors': {
+    binding: { type: 'sequence', keys: ['d', 'i'] },
+    label: 'Go to advisors',
+    group: 'In this database',
+  },
+  'db.backups': {
+    binding: { type: 'sequence', keys: ['d', 'b'] },
+    label: 'Go to backups',
+    group: 'In this database',
+  },
+  'db.configuration': {
+    binding: { type: 'sequence', keys: ['d', 'g'] },
+    label: 'Go to configuration',
+    group: 'In this database',
   },
   'env.production': {
     binding: { type: 'sequence', keys: ['e', 'p'] },

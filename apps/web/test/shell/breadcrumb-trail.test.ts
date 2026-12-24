@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { breadcrumbTrail } from '../../src/shell/breadcrumb-trail.ts'
+import { breadcrumbTrail, fleetPath } from '../../src/shell/breadcrumb-trail.ts'
 
 const ULID = `01M4S9${'0'.repeat(19)}A`
 
@@ -137,5 +137,69 @@ describe('the breadcrumb trail of a detail page', () => {
     ]) {
       expect(breadcrumbTrail(route, { ...base, ...over }), JSON.stringify(over)).toBeUndefined()
     }
+  })
+})
+
+describe('the path of a fleet page', () => {
+  const ALL = undefined
+  const NONE = new Set<string>()
+
+  it('is the trail of a detail page', () => {
+    const id = `pln_${ULID}`
+    const trail = breadcrumbTrail('/_app/changes/plans/$planId', { planId: id })
+    expect(fleetPath(`/changes/plans/${id}`, trail, ALL)).toEqual(trail)
+  })
+
+  it('links nothing above a detail page that the person is not offered', () => {
+    const id = `idn_${ULID}`
+    const trail = breadcrumbTrail('/_app/access/people/$identityId', { identityId: id })
+    expect(fleetPath(`/access/people/${id}`, trail, NONE)).toEqual([
+      { label: 'Access', href: '/access/connected-apps' },
+      { label: 'People' },
+      { label: id },
+    ])
+    expect(fleetPath('/infrastructure/nodes/x', undefined, NONE)).toEqual([
+      { label: 'Infrastructure' },
+      { label: 'Nodes' },
+    ])
+  })
+
+  it('names a break-glass grant and the registration of a database', () => {
+    const id = `bgl_${ULID}`
+    expect(
+      fleetPath(
+        `/settings/break-glass/${id}`,
+        breadcrumbTrail('/_app/settings/break-glass/$grantId', { grantId: id }),
+        ALL,
+      ),
+    ).toEqual([
+      { label: 'Settings', href: '/settings/products' },
+      { label: 'Break-glass', href: '/settings/break-glass' },
+      { label: id },
+    ])
+    expect(
+      fleetPath('/targets/register', breadcrumbTrail('/_app/targets/register', {}), ALL),
+    ).toEqual([{ label: 'Databases', href: '/targets' }, { label: 'Register target' }])
+  })
+
+  it('leads a section to the first page the person is offered, as the rail does', () => {
+    expect(fleetPath('/access/roles', undefined, NONE)).toEqual([
+      { label: 'Access', href: '/access/connected-apps' },
+      { label: 'Roles' },
+    ])
+  })
+
+  it('leaves a section the person is not offered as text', () => {
+    expect(fleetPath('/infrastructure/nodes', undefined, NONE)).toEqual([
+      { label: 'Infrastructure' },
+      { label: 'Nodes' },
+    ])
+  })
+
+  it('names only the section for an unknown address below it, and nothing outside every section', () => {
+    expect(fleetPath('/changes/nowhere', undefined, ALL)).toEqual([
+      { label: 'Changes', href: '/changes' },
+    ])
+    expect(fleetPath('/nowhere', undefined, ALL)).toEqual([])
   })
 })

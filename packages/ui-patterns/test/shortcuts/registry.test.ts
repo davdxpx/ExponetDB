@@ -36,7 +36,7 @@ describe('the built-in shortcut list', () => {
     expect(shortcutRegistry.chordFor('s')).toBe('sql.save')
   })
 
-  it('starts every sequence with G or E and uses one binding once', () => {
+  it('starts every sequence with G, D or E and uses one binding once', () => {
     const seen = new Set<string>()
     for (const [id, definition] of entries) {
       const { binding } = definition
@@ -49,12 +49,16 @@ describe('the built-in shortcut list', () => {
     }
   })
 
-  it('groups navigation under G and environment switches under E', () => {
+  it('groups navigation under G, the pages of a database under D and environment switches under E', () => {
     for (const [id, definition] of entries) {
       if (id.startsWith('nav.')) {
         expect(definition.binding).toMatchObject({ type: 'sequence' })
         expect(definition.group).toBe('Go to')
         if (definition.binding.type === 'sequence') expect(definition.binding.keys[0]).toBe('g')
+      }
+      if (id.startsWith('db.')) {
+        expect(definition.group).toBe('In this database')
+        if (definition.binding.type === 'sequence') expect(definition.binding.keys[0]).toBe('d')
       }
       if (id.startsWith('env.')) {
         expect(definition.group).toBe('Switch environment')
@@ -111,9 +115,9 @@ describe('defineShortcuts', () => {
     ).not.toThrow()
   })
 
-  it('refuses a sequence that does not start with G or E', () => {
+  it('refuses a sequence that does not start with G, D or E', () => {
     expect(() => defineShortcuts({ bad: sequence('x', 'p') })).toThrow(ShortcutDefinitionError)
-    expect(() => defineShortcuts({ bad: sequence('x', 'p') })).toThrow(/G or E|g or e/i)
+    expect(() => defineShortcuts({ bad: sequence('x', 'p') })).toThrow(/g or d or e/i)
   })
 
   it('refuses a single key other than the question mark', () => {

@@ -4,9 +4,10 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import { RECENT_TARGETS_PREFIX, rememberTarget } from '../../src/features/target/recent-storage.ts'
+import { t } from '../../src/lib/i18n/i18n.ts'
 import { setLetterShortcuts } from '../../src/lib/preferences/shortcuts.ts'
 import { setSidebarMode } from '../../src/lib/preferences/sidebar.ts'
-import { mountApp, World } from '../target/support.tsx'
+import { mountApp, project, World } from '../target/support.tsx'
 
 const IDENTITY = 'idn_00000000000000000000000001'
 const OTHER = 'idn_00000000000000000000000002'
@@ -44,6 +45,19 @@ describe('the tooltips of the icon rail', () => {
     await closeTooltip(user)
     await user.hover(await railLink('Changes'))
     await waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('G then C'))
+  })
+
+  it('name the keys of a page of the database on the rail of a database', async () => {
+    const user = userEvent.setup()
+    setSidebarMode('collapsed')
+    const world = new World()
+    project(world)
+    mountApp('/t/shop/platform/staging', world)
+    const rail = await screen.findByRole('navigation', { name: t('target.nav.label') })
+    await user.hover(within(rail).getByRole('link', { name: 'Locks' }))
+    const tip = await screen.findByRole('tooltip')
+    expect(tip).toHaveTextContent('Locks')
+    expect(tip).toHaveTextContent('D then L')
   })
 
   it('give the keys of every section of the rail', async () => {
