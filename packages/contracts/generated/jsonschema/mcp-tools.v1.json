@@ -5,7 +5,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "target.list",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -85,12 +85,10 @@
                       "additionalProperties": false,
                       "properties": {
                         "observedAt": {
-                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
                         "source": {
-                          "description": "live, sampled, cached, agent_reported or inferred.",
                           "minLength": 1,
                           "type": "string",
                           "x-extensible-enum": [
@@ -209,7 +207,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "target.get",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 5
       },
       "annotations": {
         "destructiveHint": false,
@@ -283,12 +281,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "observedAt": {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
                   "source": {
-                    "description": "live, sampled, cached, agent_reported or inferred.",
                     "minLength": 1,
                     "type": "string",
                     "x-extensible-enum": [
@@ -341,7 +337,6 @@
                   "lastAppliedAt": {
                     "anyOf": [
                       {
-                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "type": "string"
                       },
@@ -361,12 +356,10 @@
                     ]
                   },
                   "observedAt": {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
                   "source": {
-                    "description": "live, sampled, cached, agent_reported or inferred.",
                     "minLength": 1,
                     "type": "string",
                     "x-extensible-enum": [
@@ -459,7 +452,6 @@
                     ]
                   },
                   "since": {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   }
@@ -538,7 +530,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "target.health.get",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 5
       },
       "annotations": {
         "destructiveHint": false,
@@ -582,12 +574,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "observedAt": {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
                   "source": {
-                    "description": "live, sampled, cached, agent_reported or inferred.",
                     "minLength": 1,
                     "type": "string",
                     "x-extensible-enum": [
@@ -679,7 +669,6 @@
                   "description": "The client path the condition was observed on, when it is path-specific."
                 },
                 "observedAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -742,12 +731,10 @@
                     "type": "string"
                   },
                   "observedAt": {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
                   "source": {
-                    "description": "live, sampled, cached, agent_reported or inferred.",
                     "minLength": 1,
                     "type": "string",
                     "x-extensible-enum": [
@@ -788,7 +775,6 @@
             "description": "Host agent state, separate from the database state (C-29); null for external clusters."
           },
           "observedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -862,7 +848,6 @@
                   ]
                 },
                 "observedAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -908,7 +893,6 @@
             "type": "array"
           },
           "source": {
-            "description": "live, sampled, cached, agent_reported or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -981,7 +965,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "schema.object.get",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 5
       },
       "annotations": {
         "destructiveHint": false,
@@ -1278,7 +1262,6 @@
                     ]
                   },
                   "observedAt": {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -1474,7 +1457,6 @@
                     ]
                   },
                   "source": {
-                    "description": "live, sampled, cached, agent_reported or inferred.",
                     "minLength": 1,
                     "type": "string",
                     "x-extensible-enum": [
@@ -1541,7 +1523,6 @@
                     ]
                   },
                   "observedAt": {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -1592,7 +1573,6 @@
                     "type": "array"
                   },
                   "source": {
-                    "description": "live, sampled, cached, agent_reported or inferred.",
                     "minLength": 1,
                     "type": "string",
                     "x-extensible-enum": [
@@ -2534,7 +2514,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "drift.check",
-        "cloud.exponet.db/toolVersion": 5
+        "cloud.exponet.db/toolVersion": 6
       },
       "annotations": {
         "destructiveHint": false,
@@ -2584,7 +2564,6 @@
             ]
           },
           "checkedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -3754,7 +3733,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.status.get",
-        "cloud.exponet.db/toolVersion": 6
+        "cloud.exponet.db/toolVersion": 7
       },
       "annotations": {
         "destructiveHint": false,
@@ -3797,7 +3776,6 @@
               "additionalProperties": false,
               "properties": {
                 "appliedAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -3862,7 +3840,6 @@
                     "verifiedAt": {
                       "anyOf": [
                         {
-                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
@@ -3938,7 +3915,6 @@
             "additionalProperties": false,
             "properties": {
               "checkedAt": {
-                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -3953,7 +3929,6 @@
             "type": "object"
           },
           "observedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -3970,7 +3945,6 @@
                   "description": "It stopped part-way here and was given up: not applied, what had finished stays. It can be planned again (from its first statement); revised or discarded only if no other target has it applied.",
                   "properties": {
                     "at": {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -4016,7 +3990,6 @@
             "type": "array"
           },
           "source": {
-            "description": "live, sampled, cached, agent_reported or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -4058,7 +4031,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.plan",
-        "cloud.exponet.db/toolVersion": 6
+        "cloud.exponet.db/toolVersion": 7
       },
       "annotations": {
         "destructiveHint": false,
@@ -4323,7 +4296,6 @@
                 "type": "boolean"
               },
               "expiresAt": {
-                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -4530,7 +4502,6 @@
             "type": "string"
           },
           "createdAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -4543,7 +4514,6 @@
             "type": "string"
           },
           "expiresAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -4857,7 +4827,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.rollback.plan",
-        "cloud.exponet.db/toolVersion": 6
+        "cloud.exponet.db/toolVersion": 7
       },
       "annotations": {
         "destructiveHint": false,
@@ -4999,7 +4969,6 @@
                 "type": "boolean"
               },
               "expiresAt": {
-                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -5206,7 +5175,6 @@
             "type": "string"
           },
           "createdAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -5219,7 +5187,6 @@
             "type": "string"
           },
           "expiresAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -5530,7 +5497,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.verify",
-        "cloud.exponet.db/toolVersion": 10
+        "cloud.exponet.db/toolVersion": 11
       },
       "annotations": {
         "destructiveHint": false,
@@ -5665,7 +5632,6 @@
               "expiresAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -5768,7 +5734,6 @@
             ]
           },
           "createdAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -6048,7 +6013,6 @@
                 "finishedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -6068,7 +6032,6 @@
                 "startedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -6172,7 +6135,6 @@
             "type": "object"
           },
           "updatedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -6238,7 +6200,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.get",
-        "cloud.exponet.db/toolVersion": 7
+        "cloud.exponet.db/toolVersion": 8
       },
       "annotations": {
         "destructiveHint": false,
@@ -6336,7 +6298,6 @@
               "expiresAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -6415,7 +6376,6 @@
                 "type": "boolean"
               },
               "expiresAt": {
-                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -6622,7 +6582,6 @@
             "type": "string"
           },
           "createdAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -6635,7 +6594,6 @@
             "type": "string"
           },
           "expiresAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -6946,7 +6904,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.apply",
-        "cloud.exponet.db/toolVersion": 10
+        "cloud.exponet.db/toolVersion": 11
       },
       "annotations": {
         "destructiveHint": true,
@@ -7055,7 +7013,6 @@
               "expiresAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -7158,7 +7115,6 @@
             ]
           },
           "createdAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -7438,7 +7394,6 @@
                 "finishedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -7458,7 +7413,6 @@
                 "startedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -7562,7 +7516,6 @@
             "type": "object"
           },
           "updatedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -7628,7 +7581,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.withdraw",
-        "cloud.exponet.db/toolVersion": 6
+        "cloud.exponet.db/toolVersion": 7
       },
       "annotations": {
         "destructiveHint": false,
@@ -7749,7 +7702,6 @@
                 "type": "boolean"
               },
               "expiresAt": {
-                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -7956,7 +7908,6 @@
             "type": "string"
           },
           "createdAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -7969,7 +7920,6 @@
             "type": "string"
           },
           "expiresAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -8280,7 +8230,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.get",
-        "cloud.exponet.db/toolVersion": 9
+        "cloud.exponet.db/toolVersion": 10
       },
       "annotations": {
         "destructiveHint": false,
@@ -8395,7 +8345,6 @@
               "expiresAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -8498,7 +8447,6 @@
             ]
           },
           "createdAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -8778,7 +8726,6 @@
                 "finishedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -8798,7 +8745,6 @@
                 "startedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -8902,7 +8848,6 @@
             "type": "object"
           },
           "updatedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -8973,7 +8918,6 @@
                       "type": "array"
                     },
                     "finishedAt": {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -9067,7 +9011,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.list",
-        "cloud.exponet.db/toolVersion": 10
+        "cloud.exponet.db/toolVersion": 11
       },
       "annotations": {
         "destructiveHint": false,
@@ -9234,7 +9178,6 @@
                     "expiresAt": {
                       "anyOf": [
                         {
-                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
@@ -9337,7 +9280,6 @@
                   ]
                 },
                 "createdAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -9617,7 +9559,6 @@
                       "finishedAt": {
                         "anyOf": [
                           {
-                            "description": "RFC 3339, UTC (Z).",
                             "format": "date-time",
                             "type": "string"
                           },
@@ -9637,7 +9578,6 @@
                       "startedAt": {
                         "anyOf": [
                           {
-                            "description": "RFC 3339, UTC (Z).",
                             "format": "date-time",
                             "type": "string"
                           },
@@ -9741,7 +9681,6 @@
                   "type": "object"
                 },
                 "updatedAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -9830,7 +9769,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.cancel",
-        "cloud.exponet.db/toolVersion": 9
+        "cloud.exponet.db/toolVersion": 10
       },
       "annotations": {
         "destructiveHint": false,
@@ -9939,7 +9878,6 @@
               "expiresAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -10042,7 +9980,6 @@
             ]
           },
           "createdAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -10322,7 +10259,6 @@
                 "finishedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -10342,7 +10278,6 @@
                 "startedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -10446,7 +10381,6 @@
             "type": "object"
           },
           "updatedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -10512,7 +10446,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "session.list",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -10575,7 +10509,6 @@
             "type": "integer"
           },
           "observedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -10589,7 +10522,6 @@
                   "untrusted": true
                 },
                 "backendStart": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -10624,7 +10556,6 @@
                 "queryStart": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -10754,7 +10685,6 @@
             "type": "array"
           },
           "source": {
-            "description": "live, sampled, cached, agent_reported or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -10798,7 +10728,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "lock.list",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 5
       },
       "annotations": {
         "destructiveHint": false,
@@ -10837,7 +10767,6 @@
         "additionalProperties": false,
         "properties": {
           "observedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -10851,7 +10780,6 @@
             "type": "array"
           },
           "source": {
-            "description": "live, sampled, cached, agent_reported or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -10916,7 +10844,6 @@
                 "waitingSince": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -10962,7 +10889,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "query_stats.list",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 5
       },
       "annotations": {
         "destructiveHint": false,
@@ -11029,7 +10956,6 @@
         "additionalProperties": false,
         "properties": {
           "observedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -11043,12 +10969,10 @@
                   "additionalProperties": false,
                   "properties": {
                     "from": {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
                     "to": {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     }
@@ -11080,7 +11004,6 @@
               "lastSampleAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -11095,7 +11018,6 @@
                   "additionalProperties": false,
                   "properties": {
                     "at": {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -11140,7 +11062,6 @@
             "type": "object"
           },
           "source": {
-            "description": "live, sampled, cached, agent_reported or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -11313,12 +11234,10 @@
             "additionalProperties": false,
             "properties": {
               "from": {
-                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
               "to": {
-                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               }
@@ -11355,7 +11274,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "table_stats.list",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -11473,12 +11392,10 @@
             "type": "array"
           },
           "observedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
           "source": {
-            "description": "live, sampled, cached, agent_reported or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -11492,7 +11409,6 @@
           "statsSince": {
             "anyOf": [
               {
-                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -11537,7 +11453,6 @@
                 "lastAnalyzeAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -11549,7 +11464,6 @@
                 "lastAutoanalyzeAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -11561,7 +11475,6 @@
                 "lastAutovacuumAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -11573,7 +11486,6 @@
                 "lastVacuumAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -11666,7 +11578,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "advisor.run",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -11835,7 +11747,6 @@
             "type": "string"
           },
           "ranAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -11894,7 +11805,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "backup.list",
-        "cloud.exponet.db/toolVersion": 9
+        "cloud.exponet.db/toolVersion": 10
       },
       "annotations": {
         "destructiveHint": false,
@@ -11988,7 +11899,6 @@
                 "finishedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -11998,7 +11908,6 @@
                   ]
                 },
                 "firstSeenAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -12016,7 +11925,6 @@
                   "type": "string"
                 },
                 "lastSeenAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -12075,7 +11983,6 @@
                     "at": {
                       "anyOf": [
                         {
-                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
@@ -12112,7 +12019,6 @@
                   ]
                 },
                 "startedAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -12150,7 +12056,6 @@
                     "verifiedAt": {
                       "anyOf": [
                         {
-                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
@@ -12198,7 +12103,6 @@
           "lastDrillAt": {
             "anyOf": [
               {
-                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -12218,7 +12122,6 @@
             ]
           },
           "observedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -12244,7 +12147,6 @@
                   "lastPassedAt": {
                     "anyOf": [
                       {
-                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "type": "string"
                       },
@@ -12274,7 +12176,6 @@
               "lastVerifiedBackupAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -12289,12 +12190,10 @@
                     "additionalProperties": false,
                     "properties": {
                       "from": {
-                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "type": "string"
                       },
                       "to": {
-                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "type": "string"
                       }
@@ -12407,7 +12306,6 @@
                   "drillAt": {
                     "anyOf": [
                       {
-                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "type": "string"
                       },
@@ -12551,7 +12449,6 @@
                 "reconciledAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -12566,12 +12463,10 @@
                       "additionalProperties": false,
                       "properties": {
                         "from": {
-                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
                         "to": {
-                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         }
@@ -12615,7 +12510,6 @@
             "type": "array"
           },
           "source": {
-            "description": "live, sampled, cached, agent_reported or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -12649,7 +12543,6 @@
                     "at": {
                       "anyOf": [
                         {
-                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
@@ -12694,7 +12587,6 @@
                   "type": "array"
                 },
                 "observedAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -12713,7 +12605,6 @@
                     "at": {
                       "anyOf": [
                         {
-                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
@@ -12752,12 +12643,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "from": {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
                   "to": {
-                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   }
@@ -12955,7 +12844,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "node.list",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -13041,7 +12930,6 @@
                 "lastHeartbeatAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -13128,7 +13016,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "node.get",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 5
       },
       "annotations": {
         "destructiveHint": false,
@@ -13229,7 +13117,6 @@
                 "serverCertificateExpiresAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -13289,7 +13176,6 @@
           "lastHeartbeatAt": {
             "anyOf": [
               {
-                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -13301,7 +13187,6 @@
           "nodeCertificateExpiresAt": {
             "anyOf": [
               {
-                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -13311,7 +13196,6 @@
             ]
           },
           "observedAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -13332,7 +13216,6 @@
             "type": "string"
           },
           "source": {
-            "description": "live, sampled, cached, agent_reported or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -13387,7 +13270,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "audit.search",
-        "cloud.exponet.db/toolVersion": 7
+        "cloud.exponet.db/toolVersion": 8
       },
       "annotations": {
         "destructiveHint": false,
@@ -13852,7 +13735,6 @@
                   "type": "string"
                 },
                 "occurredAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -14292,7 +14174,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.get",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -14365,7 +14247,6 @@
             "type": "array"
           },
           "expiresAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -14450,7 +14331,6 @@
               "additionalProperties": false,
               "properties": {
                 "applyBefore": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -14607,7 +14487,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.list",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -14716,7 +14596,6 @@
                   ]
                 },
                 "createdAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -14729,7 +14608,6 @@
                   "type": "string"
                 },
                 "expiresAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -15496,7 +15374,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.bundle.get",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -15559,7 +15437,6 @@
                   "type": "array"
                 },
                 "ingestedAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -15626,7 +15503,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.resume.plan",
-        "cloud.exponet.db/toolVersion": 7
+        "cloud.exponet.db/toolVersion": 8
       },
       "annotations": {
         "destructiveHint": false,
@@ -15776,7 +15653,6 @@
                 "type": "boolean"
               },
               "expiresAt": {
-                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -15983,7 +15859,6 @@
             "type": "string"
           },
           "createdAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -15996,7 +15871,6 @@
             "type": "string"
           },
           "expiresAt": {
-            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -16307,7 +16181,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "target.finding.list",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -16383,7 +16257,6 @@
                   "type": "string"
                 },
                 "firstSeenAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -16403,7 +16276,6 @@
                   ]
                 },
                 "lastSeenAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -16443,7 +16315,6 @@
                 "resolvedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -16573,7 +16444,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "target.finding.list",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -16703,7 +16574,6 @@
                   ]
                 },
                 "finishedAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -16754,7 +16624,6 @@
                   ]
                 },
                 "startedAt": {
-                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },

@@ -107,26 +107,28 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // schema a table needs; shorter texts of audit_search 7, bundle_ingest 4, query_stats 4 and sql_cancel 4.
 // Re-pinned 2026-12-24: locks_list at toolVersion 4, waits behind a prepared transaction in a
 // field of their own; every list holds it.
+// Re-pinned 2026-12-24 (texts only): an output schema does not repeat in words what `format` or
+// `x-extensible-enum` says; 30 tools one toolVersion higher.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:c7de9069fc29e7f94b7115008ddff8329de839957ca147637633061916dfbae1',
+    digest: 'sha256:80ba5d5af8d09f693e878ea92540057a2198be6d8eed3e258cec4308033bf56b',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:416867420361515b7ba06443ecab4eb404a5bf07fd85d9a13157f66d93b22b84',
+    digest: 'sha256:e8059cb2a69b04b18ac92cb78003d9f17450b12900a0ce8d26cbf2b2190ba59a',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:7b3f2476122c6dc94ce5e39d6b3827eebd022bcf1cddc617989ac7b53e7f67e9',
+    digest: 'sha256:45c5b604a6e139901728fd6ca7c95b9cdc5a4f6d51b2b7a64045e748d8e806bb',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:d869d544997911265329839e03f5f0d8f6d4fd3e63d5cdea2e4d7dea4b233a1d',
+    digest: 'sha256:c00eadeafa007bc5531126dabb146bee28b3975266db203c4a4d123fbfa846a9',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:030599c77b28f70985f8c3f505f66053ab7d2687ea049edbfb3d723eaa8f2eb0',
+    digest: 'sha256:df9a749f34114beaceb2e99ebf973979fab5e5cb4c8d6dac9f036876fa7c3ff8',
   },
 }
 

@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
+import * as z from 'zod'
 import {
   ACTIONS,
   EXPONETDB_META_KEYS,
@@ -13,6 +14,9 @@ import {
   mcpCatalogDigest,
   mcpToolDefinition,
   mcpToolDigest,
+  mcpWireSchema,
+  ObservationSourceSchema,
+  TimestampSchema,
 } from '../src/index.ts'
 
 /**
@@ -239,6 +243,30 @@ describe('MCP tool definitions on the wire', () => {
     for (const d of definitions) {
       expect(JSON.stringify(d.outputSchema), d.name).not.toMatch(/One of \d+ values/)
     }
+  })
+
+  it('say a timestamp and the values of an open enumeration once in an output, as a keyword', () => {
+    const bare = z.object({
+      at: TimestampSchema,
+      source: ObservationSourceSchema,
+      end: TimestampSchema.meta({ description: 'When the window ends.' }),
+    })
+    const properties = (io: 'input' | 'output') =>
+      mcpWireSchema(bare, io)['properties'] as Record<string, Record<string, unknown>>
+    const out = properties('output')
+    expect(out['at']).toEqual({ type: 'string', format: 'date-time' })
+    expect(out['source']).not.toHaveProperty('description')
+    expect(out['source']?.['x-extensible-enum']).toEqual([
+      'live',
+      'sampled',
+      'cached',
+      'agent_reported',
+      'inferred',
+    ])
+    // A description that says more stays, and an input keeps every word.
+    expect(out['end']?.['description']).toBe('When the window ends.')
+    expect(properties('input')['at']?.['description']).toBe('RFC 3339, UTC (Z).')
+    expect(properties('input')['source']?.['description']).toBeDefined()
   })
 
   it('announce no maxLength in an output schema (escaping lengthens a value after validation), and keep it in inputs', () => {

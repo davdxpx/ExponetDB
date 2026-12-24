@@ -1,6 +1,7 @@
 import { canonicalize, InvariantError } from '@exponetdb/kernel'
 import { sha256Hex } from '@exponetdb/kernel/hash'
 import type * as z from 'zod'
+import { TimestampSchema } from '../common.ts'
 import { contractJsonSchema, type JsonSchema } from '../json-schema.ts'
 import { EXPONETDB_META_KEYS } from './protocol.ts'
 import { MCP_CATALOG_VERSION, type ToolAnnotations, type ToolContract } from './tools.ts'
@@ -103,6 +104,23 @@ function singleTypes(node: unknown): unknown {
   return out
 }
 
+/**
+ * True when a description adds nothing a client acts on to a keyword of the same schema: the
+ * general text of a timestamp beside `format: date-time` (the value itself ends in `Z`), or the
+ * plain list of the values that `x-extensible-enum` names. A result carries dozens of them, and
+ * the served list is bounded.
+ */
+function repeatsKeyword(node: Readonly<Record<string, unknown>>): boolean {
+  const description = node['description']
+  if (typeof description !== 'string') return false
+  if (node['format'] === 'date-time') return description === TimestampSchema.description
+  const values = node['x-extensible-enum']
+  return (
+    Array.isArray(values) &&
+    description === `${values.slice(0, -1).join(', ')} or ${values.at(-1)}.`
+  )
+}
+
 /** Enumerations longer than this are announced as strings in output schemas. */
 export const MCP_OUTPUT_ENUM_LIMIT = 16
 
@@ -116,7 +134,8 @@ export const MCP_OUTPUT_ENUM_LIMIT = 16
  * `\u{200B}`), so an escaped string can be longer than the bound it passed
  * (`minLength` stays: escaping never shortens a string). The server still
  * validates every result with the full contract before it sends it; inputs
- * keep their enumerations, patterns and bounds.
+ * keep their enumerations, patterns and bounds. A description that only
+ * repeats a keyword beside it goes too ({@link repeatsKeyword}).
  */
 function relaxLargeEnums(node: unknown): unknown {
   if (Array.isArray(node)) return node.map(relaxLargeEnums)
@@ -127,6 +146,7 @@ function relaxLargeEnums(node: unknown): unknown {
     if (key === 'pattern' && typeof value === 'string') continue
     // Escaping lengthens a value after it was validated (results.ts): a bound would reject valid output.
     if (key === 'maxLength' && typeof value === 'number') continue
+    if (key === 'description' && repeatsKeyword(node)) continue
     out[key] = relaxLargeEnums(value)
   }
   const values = node['enum']

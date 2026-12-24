@@ -227,6 +227,12 @@ now bounded at 220 000 (`packages/contracts/test/mcp-tools.test.ts`).
 it to about 215 000; no input, output shape, limit or safety statement
 changed. A tool that adds fields saves characters elsewhere or uses this
 room; the bound stays.
+**[OBSERVED]** (2026-12-24) The list had grown to 219 472 again. An output
+schema no longer repeats in words what a keyword beside it says: the general
+text of a timestamp beside `format: date-time` (every value ends in `Z`), and the plain list of the
+values that `x-extensible-enum` names. That brings it to 214 407; the 30 tools
+concerned are one `toolVersion` higher, and inputs, shapes and every
+description that says more are as they were.
 Verification retry (`POST /operations/{id}/retry-verification`) stays REST
 and CLI only: it is not a plan but a direct action, and on production it
 would read production data through `verify.sql` without the approval
