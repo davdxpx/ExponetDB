@@ -199,6 +199,20 @@ function PendingStepUp({
 
   return (
     <section id="step-up" aria-label={t('stepUp.title')} className="flex flex-col gap-4 px-6 pb-6">
+      {plans === null || plans === undefined ? null : (
+        // First, in words: what this confirmation authorizes, from the server's records (REV-APR
+        // P1-1, P2-1). Who asks and the hashes follow.
+        <PlanSetImpactBlock
+          impact={plans}
+          headingLevel={2}
+          showDigest={view.action !== 'plan.apply'}
+          title={
+            view.action === 'authorization_window.create'
+              ? t('stepUp.plans.window', { count: plans.count })
+              : t('stepUp.plans.one')
+          }
+        />
+      )}
       <KeyValueList
         layout="stacked"
         items={[
@@ -262,6 +276,17 @@ function PendingStepUp({
                   ),
                 },
               ]),
+          {
+            id: 'expires',
+            label: t('stepUp.expires'),
+            value: expires ?? t('stepUp.expires.unknown'),
+          },
+        ]}
+      />
+      {/* What the receipt is bound to: compare it with the terminal. After the words, never folded. */}
+      <KeyValueList
+        layout="stacked"
+        items={[
           ...(view.planHash === null
             ? []
             : [
@@ -276,26 +301,8 @@ function PendingStepUp({
             label: t('stepUp.binding'),
             value: <MarkedCode text={view.bindingDigest} className="hash text-xs break-all" />,
           },
-          {
-            id: 'expires',
-            label: t('stepUp.expires'),
-            value: expires ?? t('stepUp.expires.unknown'),
-          },
         ]}
       />
-      {plans === null || plans === undefined ? null : (
-        // What this confirmation authorizes, from the server's records (REV-APR P1-1, P2-1).
-        <PlanSetImpactBlock
-          impact={plans}
-          headingLevel={2}
-          showDigest={view.action !== 'plan.apply'}
-          title={
-            view.action === 'authorization_window.create'
-              ? t('stepUp.plans.window', { count: plans.count })
-              : t('stepUp.plans.one')
-          }
-        />
-      )}
       {missingPlans ? (
         <p role="alert" className="text-sm text-destructive">
           {t('stepUp.plans.missing')}

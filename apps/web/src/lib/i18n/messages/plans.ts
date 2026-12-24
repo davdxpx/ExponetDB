@@ -138,7 +138,7 @@ export const plansMessages = {
   'plans.subject.product': 'Product',
   'plans.subject.environment': 'Environment',
   'plans.subject.installation': 'Change',
-  'plans.summary.title': 'In words',
+  'plans.summary.title': 'What happens',
   'plans.needs.title': 'Before you start',
   // "What changes" and the details.
   'plans.changes.title': 'What changes',
@@ -285,6 +285,8 @@ export const plansMessages = {
   'approvals.link.noPlan': 'The operation of this link has no plan to review.',
   'approvals.item.kind': 'Change kind',
   'approvals.item.class': 'Class {class}',
+  'approvals.item.tierUnknown':
+    'It is not known whether this is production. Treat it as production.',
   'approvals.item.target': 'Target',
   'approvals.item.noTarget': 'No target',
   'approvals.item.requested': 'Requested',
@@ -358,7 +360,7 @@ export const plansMessages = {
   // The step-up page.
   'stepUp.title': 'Confirm a command from your terminal',
   'stepUp.description':
-    'A command you started in the ExponetDB CLI asks for a fresh confirmation in this browser.',
+    'A command in your terminal asks for your confirmation. If you did not start it yourself just now, cancel it.',
   'stepUp.missing': 'Open the link your terminal shows.',
   'stepUp.read.what': 'Confirmation request',
   'stepUp.state': 'This confirmation is {state}. Start again from the terminal if needed.',
@@ -374,7 +376,7 @@ export const plansMessages = {
   'stepUp.breakGlass.degraded':
     'Degraded notification mode: only the in-product notification tells the owners.',
   'stepUp.action.window':
-    'Authorize the apply of the plans below for up to 15 minutes, with no further confirmation for each',
+    'Authorize the apply of the plans shown here for up to 15 minutes, with no further confirmation for each',
   'stepUp.binding': 'Bound to',
   'stepUp.plans.window': 'The {count} plans this confirmation authorizes',
   'stepUp.plans.one': 'The plan this confirmation applies',

@@ -2,6 +2,7 @@ import { AlertTriangle } from '@exponetdb/icons'
 import { type HeadingLevel, UntrustedName } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 
+import type { ApprovalRisk, ApprovalWayBack } from './approval-words.tsx'
 import { PlanChangeSummary } from './plan-change-summary.tsx'
 import { FullCode } from './shared.tsx'
 
@@ -10,7 +11,9 @@ import { FullCode } from './shared.tsx'
  * decision on several plans affects, as the server derived it from the
  * stored plan bodies (`PlanSetImpact`). Everything that comes from the
  * plans is rendered as untrusted text (paths, kinds, ids); the block shows
- * the server's answer and never computes whether the set is alike.
+ * the server's answer and never computes whether the set is alike. A person
+ * reads each plan in words first; the counts, classes, digests and hashes of
+ * the set follow and are never left out.
  */
 export interface PlanSetImpactItemView {
   readonly planId: string
@@ -38,6 +41,8 @@ export interface PlanSetImpactItemView {
       readonly value: string
       readonly data: boolean
     }[]
+    readonly risks?: readonly ApprovalRisk[] | undefined
+    readonly wayBack?: ApprovalWayBack | undefined
   }
   /** The plan's state now, where the server gives it (REV-APR R2-P3-3); only `active` can be applied. */
   readonly state?: string
@@ -91,6 +96,8 @@ function counts(record: Readonly<Record<string, number>>): [string, number][] {
   return Object.entries(record).filter(([, n]) => n > 0)
 }
 
+const counted = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
+
 function Tally({
   record,
   label,
@@ -103,7 +110,10 @@ function Tally({
   return (
     <ul className="m-0 flex list-none flex-wrap gap-2 p-0" aria-label={label}>
       {entries.map(([key, n]) => (
-        <li key={key} className="rounded-sm border border-default px-1.5 text-xs">
+        <li
+          key={key}
+          className="min-w-0 max-w-full rounded-sm border border-default px-1.5 text-xs break-words"
+        >
           <UntrustedName name={key} mono maxCodePoints={40} label={label} />: {n}
         </li>
       ))}
@@ -140,7 +150,7 @@ export function PlanSetImpactBlock({
   const Heading = `h${headingLevel}` as 'h3'
   return (
     <section
-      className="flex flex-col gap-3 text-sm"
+      className="@container flex min-w-0 flex-col gap-3 text-sm"
       aria-label={title}
       data-plan-set={impact.digest}
     >
@@ -160,7 +170,46 @@ export function PlanSetImpactBlock({
           </ul>
         </div>
       )}
-      <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]">
+      {impact.items.some((item) => item.summary !== undefined) ? (
+        <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label="the plans in words">
+          {impact.items.map((item, i) => (
+            <li key={item.planId} data-plan={item.planId} className="flex min-w-0 flex-col gap-1">
+              {item.summary === undefined ? (
+                <UntrustedName name={item.kind} mono label="kind" />
+              ) : (
+                <PlanChangeSummary
+                  sentence={item.summary.sentence}
+                  facts={item.summary.facts.map((f) => ({ ...f, untrusted: f.data }))}
+                  title={
+                    impact.items.length === 1
+                      ? 'What happens'
+                      : `Plan ${i + 1} of ${impact.items.length}`
+                  }
+                  headingLevel={headingLevel === 6 ? 6 : ((headingLevel + 1) as 4)}
+                  risks={item.summary.risks}
+                  wayBack={item.summary.wayBack}
+                  tier={item.tier}
+                />
+              )}
+              <p className="m-0 text-xs text-foreground-light">
+                Plan <UntrustedName name={item.planId} mono label="plan" />, class{' '}
+                <UntrustedName name={item.class} mono label="class" />, tier{' '}
+                {item.tier ?? 'not known (treated as production)'}
+              </p>
+              {item.state === undefined || item.state === 'active' ? null : (
+                // Never listed like an active plan: it can no longer be applied (REV-APR R2-P3-3).
+                <p className="m-0 inline-flex items-center gap-1 text-xs font-medium text-warning">
+                  <AlertTriangle aria-hidden="true" className="size-3.5" />
+                  {Object.hasOwn(STATES, item.state)
+                    ? STATES[item.state]
+                    : 'This plan is no longer active and can no longer be applied.'}
+                </p>
+              )}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      <dl className="grid grid-cols-1 gap-x-4 gap-y-1 @lg:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] [&_dd]:pb-1.5 @lg:[&_dd]:pb-0">
         {showDigest ? (
           <>
             <dt className="text-foreground-lighter">Set digest</dt>
@@ -207,7 +256,7 @@ export function PlanSetImpactBlock({
           <>
             <dt className="text-foreground-lighter">Clusters and nodes</dt>
             <dd className="m-0">
-              {impact.clusters.length} clusters, {impact.nodes.length} nodes
+              {counted(impact.clusters.length, 'cluster')}, {counted(impact.nodes.length, 'node')}
             </dd>
           </>
         ) : null}
@@ -218,7 +267,9 @@ export function PlanSetImpactBlock({
         <dt className="text-foreground-lighter">Destructive</dt>
         <dd className="m-0">
           {impact.destructive.yes > 0 ? (
-            <strong className="text-destructive">{impact.destructive.yes} destroy data</strong>
+            <strong className="text-destructive">
+              {impact.destructive.yes} delete data or objects
+            </strong>
           ) : (
             `${impact.destructive.no} without destructive changes`
           )}
@@ -249,39 +300,10 @@ export function PlanSetImpactBlock({
           </ul>
         </dd>
       </dl>
-      {impact.items.some((item) => item.summary !== undefined) ? (
-        <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label="the plans in words">
-          {impact.items.map((item) => (
-            <li key={item.planId} data-plan={item.planId} className="flex min-w-0 flex-col gap-1">
-              {item.summary === undefined ? (
-                <UntrustedName name={item.kind} mono label="kind" />
-              ) : (
-                <PlanChangeSummary
-                  sentence={item.summary.sentence}
-                  facts={item.summary.facts.map((f) => ({ ...f, untrusted: f.data }))}
-                  title={`Plan ${item.planId}`}
-                  headingLevel={headingLevel === 6 ? 6 : ((headingLevel + 1) as 4)}
-                />
-              )}
-              <p className="m-0 text-xs text-foreground-light">
-                Class <UntrustedName name={item.class} mono label="class" />, tier{' '}
-                {item.tier ?? 'not known (treated as production)'}
-              </p>
-              {item.state === undefined || item.state === 'active' ? null : (
-                // Never listed like an active plan: it can no longer be applied (REV-APR R2-P3-3).
-                <p className="m-0 inline-flex items-center gap-1 text-xs font-medium text-warning">
-                  <AlertTriangle aria-hidden="true" className="size-3.5" />
-                  {Object.hasOwn(STATES, item.state)
-                    ? STATES[item.state]
-                    : 'This plan is no longer active and can no longer be applied.'}
-                </p>
-              )}
-            </li>
-          ))}
-        </ol>
-      ) : null}
       <details>
-        <summary className="cursor-pointer">The {impact.count} plan hashes</summary>
+        <summary className="cursor-pointer">
+          {impact.count === 1 ? 'The plan hash' : `The ${impact.count} plan hashes`}
+        </summary>
         <ul className="m-0 flex list-none flex-col gap-1 p-0 pt-2" aria-label="plan hashes">
           {impact.items.map((item) => (
             <li key={item.planId} className="flex min-w-0 flex-col">
