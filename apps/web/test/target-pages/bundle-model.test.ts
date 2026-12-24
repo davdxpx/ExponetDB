@@ -133,6 +133,29 @@ describe('evidence before planning on production', () => {
     expect(evidenceWarns({ kind: 'other_checksum', from: 'staging' })).toBe(true)
   })
 
+  it('takes a check by a baseline for no evidence', () => {
+    const covered = {
+      ...S,
+      bundles: [
+        {
+          ...S.bundles[0],
+          states: [
+            {
+              environment: 'staging',
+              state: 'applied',
+              checksum: pending.checksum,
+              checksumMatches: true,
+              verification: { status: 'passed', verifiedAt: null, via: 'baseline:shop' },
+            },
+          ],
+        },
+      ],
+    } as unknown as MigrationStream
+    expect(evidenceOf(covered, { slug: 'production', tier: 'prod' }, pending)).toMatchObject({
+      kind: 'not_verified',
+    })
+  })
+
   it('names production without an evidence environment, and an evidence target without a mirror', () => {
     const noFrom = {
       ...S,
@@ -164,6 +187,16 @@ describe('what may be planned on an environment', () => {
     // Staging holds both as applied or failed: nothing is offered there.
     expect(candidatesFor(S, 'staging')).toEqual([])
     expect(candidatesFor(S, 'nowhere')).toEqual([])
+  })
+
+  it('never offers a discarded bundle', () => {
+    const discarded = {
+      ...S,
+      bundles: S.bundles.map((b) =>
+        b.migrationId === ulid(1) ? { ...b, discardedAt: '2026-12-24T08:00:00.000Z' } : b,
+      ),
+    }
+    expect(candidatesFor(discarded, 'production').map((c) => c.migrationId)).toEqual([ulid(2)])
   })
 
   it('never offers a bundle whose id fails its grammar', () => {

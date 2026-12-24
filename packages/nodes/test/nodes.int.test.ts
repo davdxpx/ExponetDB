@@ -644,6 +644,7 @@ describe('node agent control plane (control-plane.md)', () => {
         commit: 'c'.repeat(40),
         protocolMajors: [1],
         manifestDigest: `sha256:${'5a'.repeat(32)}`,
+        download: { amd64: '', arm64: '', manifest: '', signature: '' },
         read: async (r) => {
           asked.push(r.part)
           return r.part === 'manifest' ? { size: 3, data: 'Zm9v' } : undefined

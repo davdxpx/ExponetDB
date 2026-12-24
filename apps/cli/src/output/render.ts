@@ -107,7 +107,10 @@ function table(t: Terminal, b: Extract<Block, { kind: 'table' }>): string[] {
     const out: string[] = []
     for (const r of b.rows) {
       out.push(
-        ...fields(t, { kind: 'fields', rows: b.columns.map((c, i) => [c.title, r[i] ?? '']) }),
+        ...fields(t, {
+          kind: 'fields',
+          rows: b.columns.map((c, i) => [c.title, cleanLine(r[i] ?? '')]),
+        }),
       )
     }
     return out

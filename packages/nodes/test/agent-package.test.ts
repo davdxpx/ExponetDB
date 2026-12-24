@@ -25,7 +25,9 @@ const manifest = Buffer.from(
     commit: 'c'.repeat(40),
     protocolMajors: [1],
     architectures: {
+      arm64: { sha256: 'a2'.repeat(32), files: [] },
       amd64: {
+        sha256: 'a1'.repeat(32),
         files: [program, empty].map((f) => ({ path: 'x', sha256: hex(f), size: f.length })),
       },
     },
@@ -53,6 +55,7 @@ describe('the agent release of the image', () => {
       '{"version":"1.3.0"}',
       '{"version":1,"commit":"c","protocolMajors":[1],"architectures":{}}',
       '{"version":"1.3.0","commit":"c","architectures":{}}',
+      '{"version":"1.3.0","commit":"c","protocolMajors":[1],"architectures":{"amd64":{"files":[]}}}',
     ]) {
       await writeFile(join(dir, 'manifest.json'), damaged)
       await writeFile(join(dir, 'manifest.json.sig'), 'signature')
@@ -68,6 +71,12 @@ describe('the agent release of the image', () => {
     if (p === undefined) throw new Error('no release')
     expect(p.version).toBe('1.3.0')
     expect(p.manifestDigest).toBe(`sha256:${hex(manifest)}`)
+    expect(p.download).toEqual({
+      amd64: 'a1'.repeat(32),
+      arm64: 'a2'.repeat(32),
+      manifest: hex(manifest),
+      signature: hex(Buffer.from('signature')),
+    })
     const bytes = (r: { data: string } | undefined) => Buffer.from(r?.data ?? '!', 'base64url')
 
     const whole = await p.read({ part: 'manifest', digest: p.manifestDigest, offset: 0 })
