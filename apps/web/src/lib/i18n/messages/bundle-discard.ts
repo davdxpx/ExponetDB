@@ -8,7 +8,7 @@ export const bundleDiscardMessages = {
   'bundleDiscard.description':
     'The migration leaves the pending list of every environment and its revision cannot be planned again. Nothing runs on a database and no applied history changes; a new revision of the same migration brings it back.',
   'bundleDiscard.reason': 'Reason (optional)',
-  'bundleDiscard.reason.hint': 'Recorded in the audit trail with your name.',
+  'bundleDiscard.reason.hint': 'Recorded in the audit log under your account.',
   'bundleDiscard.reason.long': 'The reason is longer than {max} characters.',
   'bundleDiscard.submit': 'Discard migration',
   'bundleDiscard.done': 'Discarded revision {revision} of {name}.',

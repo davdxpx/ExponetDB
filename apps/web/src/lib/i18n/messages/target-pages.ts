@@ -372,8 +372,8 @@ const activityMessages = {
   'activity.viewPlan': 'View plan',
   'activity.audit.title': 'Audit log',
   'activity.audit.description':
-    'Every recorded action on this database, also refused ones and reads of its data.',
-  'activity.audit.open': 'Open the audit log of this database',
+    'With this database as the filter it shows the records that name the database, such as reads of its data. Plans, approvals, backups and the steps of a change are recorded without it: remove the filter to find them.',
+  'activity.audit.open': 'Open the audit log for this database',
   'activity.audit.denied': 'To open it you need the permission audit.read.',
 } as const
 

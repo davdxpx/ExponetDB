@@ -606,7 +606,7 @@ describe('the activity page', () => {
     mountOps(PAGE, w)
     const audit = await section('Audit log')
     expect(
-      within(audit).getByRole('link', { name: 'Open the audit log of this database' }),
+      within(audit).getByRole('link', { name: 'Open the audit log for this database' }),
     ).toHaveAttribute('href', '/audit?target=tgt_00000000000000000000000002')
     await timeline()
     expect(w.callsTo('GET', AUDIT)).toHaveLength(0)

@@ -13,8 +13,10 @@ import { TimelineSection } from './timeline-section.tsx'
 /**
  * `/t/<product>/<project>/<environment>/activity[?show=changes|problems]`: the history of the
  * database. The timeline puts its changes, problems and times of bad health in one list by day
- * (`TimelineSection`). Every single recorded action is on the audit page, which this one links to
- * with the database as its filter instead of repeating the list.
+ * (`TimelineSection`). Single records are on the audit page, which this one links to with the
+ * database as its filter instead of repeating the list. The filter finds events with the target as
+ * their subject; plans, approvals, backups and operation steps carry only references, so the text
+ * says that they are not under it.
  */
 export function ActivityPage({ search }: { readonly search: TimelineSearch }): ReactNode {
   return (
