@@ -98,6 +98,30 @@ function compareText(a: string, b: string): number {
 
 export type SessionOrder = 'default' | 'longest'
 
+/** The login roles of ExponetDB and its node agent; their names are fixed on every cluster it manages. */
+const OWN_ROLES: ReadonlySet<string> = new Set([
+  'exponetdb_observer',
+  'exponetdb_reader',
+  'exponetdb_verifier',
+  'exponetdb_operator',
+  'exponetdb_migrator',
+  'exponetdb_node',
+])
+
+/**
+ * Whether a session is ExponetDB's own. The role decides: any client can call
+ * itself `exponetdb/…`, but only ExponetDB logs in as its roles. `claimed` is a
+ * session that only carries such a name. The server signals neither of them.
+ */
+export function ownership(
+  session: Pick<Session, 'role' | 'applicationName'>,
+): 'own' | 'claimed' | 'other' {
+  if (OWN_ROLES.has(session.role)) return 'own'
+  return session.role.startsWith('exponetdb_') || session.applicationName.startsWith('exponetdb/')
+    ? 'claimed'
+    : 'other'
+}
+
 /**
  * Sessions grouped by role, then by application. By default groups and
  * sessions are in a stable order (name, then pid). With `longest`, the

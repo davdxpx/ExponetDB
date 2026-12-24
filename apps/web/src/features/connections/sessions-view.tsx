@@ -10,7 +10,7 @@ import {
 } from '@exponetdb/icons'
 import { cn } from '@exponetdb/ui'
 import { ObservedTime, ROW_LINK_ROW, UntrustedName, UntrustedText } from '@exponetdb/ui-patterns'
-import { memo, type ReactNode, useId, useState } from 'react'
+import { memo, type ReactNode, type RefObject, useId, useRef, useState } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { RoundMark } from '../fleet/operation-mark.tsx'
 import { SessionActions } from '../wave9/session-actions.tsx'
@@ -22,6 +22,7 @@ import {
   groupSessions,
   type LockGraph,
   orderSessions,
+  ownership,
   type Session,
   type SessionList,
   type SessionOrder,
@@ -31,6 +32,7 @@ import {
   stateOf,
 } from './model.ts'
 import { RawStatementButton } from './raw-statement.tsx'
+import { SessionOperation } from './session-operation.tsx'
 
 /** The one line of a statement in a closed row. */
 const PREVIEW_CODE_POINTS = 160
@@ -69,8 +71,12 @@ interface ViewProps {
 /** What every row needs besides its session: the lock graph, the target and which row is open. */
 type RowContext = Omit<ViewProps, 'list' | 'shown' | 'layout'> & {
   readonly open: string | undefined
-  /** The row opened last: it stays where it is when it is closed again, with the focus in it. */
-  readonly last: string | undefined
+  /**
+   * The row that had the focus last or was opened last: it is not folded away
+   * from under it. A ref, because a focus alone must draw nothing: a row that
+   * leaves between the press and the release of the mouse takes the click away.
+   */
+  readonly kept: RefObject<string | undefined>
   readonly onOpen: (key: string | undefined) => void
 }
 
@@ -87,13 +93,13 @@ type RowContext = Omit<ViewProps, 'list' | 'shown' | 'layout'> & {
 export const SessionsView = memo(function SessionsView(props: ViewProps): ReactNode {
   const { list, shown, layout, ...context } = props
   const [open, setOpen] = useState<string | undefined>(undefined)
-  const [last, setLast] = useState<string | undefined>(undefined)
+  const kept = useRef<string | undefined>(undefined)
   const id = useId()
   const onOpen = (key: string | undefined): void => {
     setOpen(key)
-    if (key !== undefined) setLast(key)
+    if (key !== undefined) kept.current = key
   }
-  const rows: RowContext = { ...context, open, last, onOpen }
+  const rows: RowContext = { ...context, open, onOpen, kept }
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -208,7 +214,10 @@ function ApplicationGroup(
         aria-expanded={unfolded}
         data-idle-sessions={idle.length}
         className="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-sm text-foreground-light focus-ring hover:bg-surface-200"
-        onClick={() => setUnfolded(!unfolded)}
+        onClick={() => {
+          setUnfolded(!unfolded)
+          props.kept.current = undefined
+        }}
       >
         <ChevronDown
           aria-hidden="true"
@@ -226,7 +235,11 @@ function ApplicationGroup(
     ? [
         ...props.sessions.filter((session) => !quiet(session)).map(row),
         line,
-        ...idle.filter((session) => unfolded || props.last === sessionKey(session)).map(row),
+        ...idle
+          .filter(
+            (session) => unfolded || [props.open, props.kept.current].includes(sessionKey(session)),
+          )
+          .map(row),
       ]
     : props.sessions.map(row)
   return (
@@ -291,6 +304,9 @@ function SessionRow(
       data-pid={session.pid}
       data-state-kind={kind}
       data-highlighted={highlighted ? 'true' : undefined}
+      onFocus={() => {
+        props.kept.current = key
+      }}
       onBlur={highlighted ? props.onUnhighlight : undefined}
       className="scroll-mt-24 border-b border-default last:border-b-0 focus-ring focus:bg-surface-200 data-[highlighted=true]:bg-surface-200"
     >
@@ -344,7 +360,7 @@ function SessionRow(
                   : t('connections.blocking.blocks', { count: facts.blocks })}
               </span>
             )}
-            {session.exponetdbOperationId === null ? null : <span>{t('connections.row.own')}</span>}
+            {ownership(session) === 'own' ? <span>{t('connections.row.own')}</span> : null}
           </span>
           {open || session.statement === null ? null : (
             <UntrustedName
@@ -399,7 +415,7 @@ function SessionDetails(props: {
           {statement === null ? (
             t('connections.statement.none')
           ) : (
-            <div className="flex flex-col items-start gap-1">
+            <div className="flex flex-col items-start gap-1 *:max-w-full">
               <UntrustedText
                 text={statement.redacted}
                 mono
@@ -458,15 +474,7 @@ function SessionDetails(props: {
           <ObservedTime observedAt={session.backendStart} withDate />
         </Fact>
         <Fact name={t('connections.column.operation')}>
-          {session.exponetdbOperationId === null ? (
-            t('connections.operation.none')
-          ) : (
-            <UntrustedName
-              name={session.exponetdbOperationId}
-              mono
-              label={t('connections.column.operation')}
-            />
-          )}
+          <SessionOperation session={session} />
         </Fact>
       </dl>
       <SessionActions session={session} />

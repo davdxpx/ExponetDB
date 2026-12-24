@@ -275,11 +275,14 @@ export const wave9Messages = {
   'wave9.session.cancel': 'Cancel query',
   'wave9.session.terminate': 'Terminate session',
   'wave9.session.noQuery': 'This session runs no query right now.',
-  'wave9.session.own': 'This session belongs to an ExponetDB operation.',
+  'wave9.session.own': 'This is a session of ExponetDB itself, which it never ends from here.',
+  'wave9.session.claimed':
+    'This session is named like one of ExponetDB, and ExponetDB never ends such a session.',
   'wave9.session.cancel.title': 'Cancel the query of PID {pid}',
   'wave9.session.cancel.body':
     'Cancels the running query only while it is the same query you saw. The session stays open.',
   'wave9.session.cancel.action': 'Cancel query',
+  'wave9.session.dismiss': 'Dismiss',
   'wave9.session.cancelStarted': 'Cancel requested for PID {pid}.',
   'wave9.session.terminate.title': 'Terminate PID {pid}',
   'wave9.session.terminate.body':

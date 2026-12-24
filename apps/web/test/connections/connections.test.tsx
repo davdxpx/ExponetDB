@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
@@ -181,6 +181,52 @@ describe('the sessions', () => {
   })
 })
 
+describe("ExponetDB's own sessions", () => {
+  const OP = 'op_01M4S9000000000000000000P2'
+
+  it('are told by their role, with the operation they run or none', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    w.sessions = sessionList([
+      session({ pid: 1, role: 'exponetdb_observer', applicationName: 'exponetdb/locks/tgt_1' }),
+      session({
+        pid: 2,
+        role: 'exponetdb_migrator',
+        applicationName: `exponetdb/${OP}`,
+        exponetdbOperationId: OP,
+      }),
+    ])
+    mountDiagnostics(PATH, w)
+    const reading = await openRow(user, 1)
+    expect(reading).toHaveTextContent('ExponetDB itself')
+    expect(reading).toHaveTextContent('None named: a session of ExponetDB itself')
+    expect(reading).not.toHaveTextContent('Not started by ExponetDB')
+    expect(await openRow(user, 2)).toHaveTextContent(OP)
+  })
+
+  it('are not believed by the name alone, which any client can set', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    w.permissions = ['connections.operate']
+    w.sessions = sessionList([
+      session({
+        pid: 3,
+        role: 'app_rw',
+        applicationName: `exponetdb/${OP}`,
+        exponetdbOperationId: OP,
+      }),
+    ])
+    mountDiagnostics(PATH, w)
+    const row = await openRow(user, 3)
+    expect(row).toHaveTextContent('Not confirmed: the session is named like one of ExponetDB')
+    expect(row).not.toHaveTextContent('ExponetDB itself')
+    // The server refuses it by the name, so ending it is not offered either.
+    const terminate = row.querySelector('[data-action="terminate-session"]') as HTMLElement
+    expect(within(terminate).getByRole('button')).toBeDisabled()
+    expect(terminate).toHaveTextContent('ExponetDB never ends such a session')
+  })
+})
+
 describe('a pool of idle sessions', () => {
   const pids = () =>
     [...document.querySelectorAll('li[id^="session-row"]')].map((row) =>
@@ -229,6 +275,23 @@ describe('a pool of idle sessions', () => {
     await userEvent.click(button)
     expect(button).toHaveAttribute('aria-expanded', 'false')
     expect(button).toHaveFocus()
+  })
+
+  it('keeps a closed row with the focus in it when its session turns idle', async () => {
+    const w = pool()
+    mountDiagnostics(PATH, w)
+    await screen.findByText('4 idle sessions')
+    const button = screen.getByRole('button', { name: /Details of process 1$/ })
+    act(() => button.focus())
+    w.sessions = sessionList([1, 2, 3, 4, 5].map((pid) => session({ pid, state: 'idle' })))
+    fireEvent.click(screen.getByText('Refresh'))
+    const line = await screen.findByText('5 idle sessions')
+    expect(pids()).toEqual(['1'])
+    expect(button).toHaveFocus()
+    // Unfolding and folding the line again takes it with the others.
+    await userEvent.click(line)
+    await userEvent.click(line)
+    expect(pids()).toEqual([])
   })
 
   it.each([
