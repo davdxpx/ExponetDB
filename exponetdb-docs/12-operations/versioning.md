@@ -393,9 +393,95 @@ Releasing never deploys and never pushes an image; deployments stay the
 owner's ([`deployment.md`](./deployment.md), records under
 [`deployments/`](./deployments/)). To publish the image of a release, run
 `publish-image` by hand with the input `release` = `exponetdb@<version>`: it
-builds the tag's commit, checks that `apps/server/package.json` says the same
+builds the tag's commit, checks that `apps/server/version.json` says the same
 version, refuses a version tag that is already published, and pushes
 `ghcr.io/davdxpx/exponetdb:<commit>` and `:<version>` (never `latest`).
+
+**Bill of materials and signature [DECIDED]** (2026-12-22).
+`tooling/release/sbom.ts` lists what is in the Control Plane, as CycloneDX 1.6:
+every npm package that `apps/server` and `apps/web` need at runtime, with the
+lockfile's hash, and the base images with their digests.
+
+*Of the image* that `publish-image` pushes: also every Debian package in it and
+the node agent release it serves (ADR-0042 §3): version, commit and every file
+with its SHA-256, compared with the signed manifest, and the place and digest of
+that release's own bill, which says what its programs are built from. An image
+without an agent release says so (`exponetdb:node-agent` is `none`).
+`publish-image.yml` signs it for the image's digest.
+
+- When making it fails, the run stops before the push: nothing is published.
+- When the signature or the check for a private package fails, the commit tag is
+  pushed but the version tag is not; the run is red and says so. Run it again:
+  it builds and signs a new image. The version tag is set last and only on the
+  signed digest; when the registry does not confirm it, the run says what to
+  look at.
+- A release is published only from `main`'s workflow and only when the tag's
+  commit is on `main`. An image of another branch
+  is signed in that branch's name, so the check below refuses it.
+- To check an image and print its bill: the package is private, so this needs a
+  `docker login ghcr.io` that may read it. The digest is in the run's summary.
+
+  ```sh
+  gh attestation verify oci://ghcr.io/davdxpx/exponetdb@sha256:<digest> \
+    --repo davdxpx/ExponetDB --predicate-type https://cyclonedx.org/bom \
+    --signer-workflow davdxpx/ExponetDB/.github/workflows/publish-image.yml \
+    --source-ref refs/heads/main \
+    --format json --jq '.[].verificationResult.statement.predicate'
+  ```
+
+- The repository is public, so anyone can read the signature, and with it the
+  image's name, digest and bill, but not the image.
+
+*Limits.* **An image that a server builds itself has no signature**, also when
+it is built from a release tag: no signature names its digest, and a second
+build has another one. Only that server can tell what is in it. The same tool
+writes its bill, in a checkout of the commit it was built from and with Bun:
+
+```sh
+bash tooling/release/image-contents.sh <image> > contents.tsv
+bun tooling/release/sbom.ts image . "$(jq -r .version apps/server/version.json)" \
+  "$(git rev-parse HEAD)" "$(git show -s --format=%ct HEAD)" contents.tsv image.cdx.json
+```
+
+That says what the image holds, not who built it. Who needs a proof of origin
+runs the image that `publish-image` pushed and checks it as above. The agent
+release inside carries its own signature in both cases.
+
+The bill of a release describes the source, so it does not name the agent
+release: which one an image serves is settled when it is built.
+
+Not listed are the build tools (their code is not in the image, except the style
+sheet and helper code they generate); npm, Yarn and Corepack, which come with the
+Node.js base image (its digest covers them); and source files copied under
+[ADR-0030](../01-architecture/adr/0030-supabase-ui-source-adoption.md)
+([`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md)). Licenses are not in
+it either; `bun run licenses` checks them. The list can name more than an image
+holds: what a package asks for, also when the program does not use it.
+
+*Of a release* `exponetdb@<version>`: the file `exponetdb-<version>.cdx.json`,
+for the source at the tag. The job `server-sbom` of `release.yml` makes, signs
+and attaches it.
+
+- When it fails, the release stays as published: the job runs after the cut,
+  nothing waits for it, and the next cut run tries the newest release again. It
+  runs only `main`'s tool and reads two files of the tag as text, so a mistake in
+  the tool is repaired on `main`.
+- An attached file is never replaced. Only the newest release gets one.
+- To check the file with the GitHub CLI, or without trusting the signature, by
+  making it again from the tag. Use the tool as it was at the commit the
+  signature names; a later one may write the file differently:
+
+  ```sh
+  gh attestation verify exponetdb-<version>.cdx.json --repo davdxpx/ExponetDB \
+    --signer-workflow davdxpx/ExponetDB/.github/workflows/release.yml \
+    --source-ref refs/heads/main
+
+  bun run release server-sbom <directory> exponetdb@<version>
+  cmp <directory>/exponetdb-<version>.cdx.json exponetdb-<version>.cdx.json
+  ```
+
+- The described commit is in the file (`exponetdb:commit`); the signature names
+  the commit of `main` whose workflow ran.
 
 **The node agent's package [DECIDED]** (2026-12-22). Every published
 `node-agent` release carries these files, built from its tag:

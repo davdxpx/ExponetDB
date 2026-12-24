@@ -129,9 +129,10 @@ in an exact version.
 
 - **[PLANNED]** One agent identity used on two hosts at the same time
   ([enrollment.md](../07-node-agent/enrollment.md)).
-- **[PLANNED]** A bill of materials and a signature for the Control Plane
-  image. The release job of the agent package makes both; its signature starts
-  with the first release key.
+- **[PLANNED]** A signature that covers the image a server builds itself. What
+  has a signed bill of materials today is in
+  [versioning.md §8](../12-operations/versioning.md#8-images-and-deployment); no
+  server checks one before it starts an image.
 - **[PLANNED]** The matrix of §5 with a real model that reads the planted text
   and chooses the calls itself (layer D in
   [ai-agent-safety.md](./ai-agent-safety.md)).
