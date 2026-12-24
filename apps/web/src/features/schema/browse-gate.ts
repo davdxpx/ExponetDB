@@ -50,6 +50,11 @@ export function holdsDataRead(permissions: readonly Entry[], target: TargetIds):
   return entry.scopes.length === 0 || entry.scopes.some((scope) => scopeReaches(scope, target))
 }
 
+/** The same for a page that may not know the target yet: nothing is offered until it does. */
+export function mayReadRows(me: Me, target: TargetIds | undefined): boolean {
+  return target !== undefined && holdsDataRead(me.effectivePermissions, target)
+}
+
 export function browseGate(input: {
   readonly permissions: readonly Entry[]
   readonly target: TargetIds
