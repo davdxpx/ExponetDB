@@ -853,7 +853,7 @@ export const ACTIONS = {
     },
   ),
   'migration.resume.plan': record(
-    'Plan resuming a non-transactional bundle',
+    'Plan resuming or giving up a non-transactional bundle',
     'target',
     perm('migrations.plan'),
     scopeOf('migrations.plan'),
@@ -1125,6 +1125,18 @@ export const ACTIONS = {
       exclusivity: ['target.schema'],
       basis:
         'operations-engine.md §2; permission migrations.apply with the tiered scope decided by the owner before G1',
+    },
+  ),
+  'migration.give_up': operation(
+    'Give up a non-transactional bundle that stopped part-way',
+    fixed('high'),
+    'target',
+    'migrations.apply',
+    tieredScope('migrations.apply'),
+    {
+      exclusivity: ['target.schema'],
+      basis:
+        'operations-engine.md §2, failure-and-recovery.md §2: closes the stopped run and drops at most the invalid index it left; the same permission and scope as migration.resume',
     },
   ),
   'migration.rebaseline': adminOperation(
@@ -1414,6 +1426,20 @@ export const ACTIONS = {
         'control-plane.md §9.8: node.config.update adds or removes job-signing keys on one node; a stored plan, plan.apply executes it',
     },
   ),
+  'node.agent.update.plan': record(
+    'Plan an update of a node agent',
+    'node',
+    perm('registry.manage'),
+    REGISTRY_SCOPE,
+    {
+      clientKinds: HUMAN,
+      humanOnly: true,
+      tierSemantics: 'production',
+      wave: '5',
+      basis:
+        'ADR-0042 §8: node.agent.update takes one node to the agent release of this Control Plane; a stored plan, plan.apply executes it',
+    },
+  ),
   'node.decommission.plan': record(
     'Plan a node decommissioning',
     'node',
@@ -1491,6 +1517,12 @@ export const ACTIONS = {
     basis:
       'control-plane.md §4: the identity that applied node.enroll reveals the token once, with a fresh re-authentication, within 30 minutes; the secret exists only in that response. Applied: issued at once (redeem hash for the gateway, bind key for the worker); verified: the worker binds the node that redeemed it',
   },
+  'node.agent.update': registryOperation('Update a node agent', fixed('high'), 'node', {
+    ...REAUTH,
+    wave: '5',
+    basis:
+      'ADR-0042 §8: the signed agent release of the image, checked by the host; high with re-authentication like the other node changes, an approval on production',
+  }),
   'node.config.update': registryOperation(
     'Update a node agent configuration',
     fixed('high'),
@@ -1624,6 +1656,9 @@ export const ACTIONS = {
     'Issue a new invitation link (the old one stops working)',
   ),
   'access.identity.disable': inlineAccess('Disable an identity (sessions and links end at once)'),
+  'access.identity.responsibilities.get': accessRead(
+    'List the service accounts, keys and grants a person would leave behind',
+  ),
   'access.identity.enable': adminOperation(
     'Enable a disabled identity',
     fixed('standard'),
@@ -2035,6 +2070,10 @@ export const ACTIONS = {
     wave: '3B',
     basis: OAUTH_DOC,
   }),
+  'service_account.responsible.change': inlineAccess(
+    'Name another person responsible for a service account',
+    { wave: '3B', basis: 'identity.md §5' },
+  ),
   'service_account.client.register': inlineAccess(
     'Register the OAuth client of a service account (private_key_jwt, public keys only)',
     { wave: '3B', basis: OAUTH_DOC },
@@ -2545,6 +2584,20 @@ export const ACTIONS = {
     fixed('high'),
     'cluster',
     { ...REAUTH, wave: '9', basis: 'ADR-0036 §4; bundle offline-key-attestation' },
+  ),
+  'backup.repository.record_check.plan': registryPlan(
+    "Plan the record of a person's check of a backup repository",
+    'cluster',
+    {
+      wave: '9',
+      basis: 'ADR-0036 §2 and §5: the deletion lock and the encryption sub-keys; no key is read',
+    },
+  ),
+  'backup.repository.record_check': registryKind(
+    "Record a person's check of a backup repository (deletion lock, encryption sub-keys)",
+    fixed('high'),
+    'cluster',
+    { ...REAUTH, wave: '9', basis: 'ADR-0036 §2 and §5; bundle backup-repository-checks' },
   ),
   'backup.policy.set.plan': registryPlan('Plan a backup policy for a cluster', 'cluster', {
     wave: '9',

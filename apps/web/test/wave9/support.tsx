@@ -36,6 +36,13 @@ export const TARGET = 'shop/platform/staging'
 
 export type QueryStats = ResponseOf<'getQueryStats'>
 export type TableStats = ResponseOf<'getTableStats'>
+export type StatementHistory = ResponseOf<'getStatementHistory'>
+type StatementAdvice = ResponseOf<'getStatementAdvice'>
+export type ObservationCost = ResponseOf<'getObservationCost'>
+export type RoleLimits = ResponseOf<'getRoleLimits'>
+export type ActivityHistory = ResponseOf<'getActivityHistory'>
+export type StorageHistory = ResponseOf<'getStorageHistory'>
+export type TableHistory = ResponseOf<'getTableHistory'>
 export type AdvisorRun = ResponseOf<'runAdvisors'>
 export type Catalog = ResponseOf<'listClusterBackups'>
 export type Protection = Catalog['protection']
@@ -92,6 +99,376 @@ export function queryStats(over: Partial<QueryStats> = {}): QueryStats {
       resets: [],
       gaps: [],
     },
+    ...over,
+  }
+}
+
+/** Three intervals of 2 hours: measured, nothing recorded, no sample. */
+const HISTORY_SAMPLING = {
+  state: 'active',
+  intervalSeconds: 300,
+  lastSampleAt: null,
+  lastErrorCode: null,
+} as const
+
+/** A light target, with the reads of a day. */
+export function observationCost(over: Partial<ObservationCost> = {}): ObservationCost {
+  const read = { connections: 288, typicalMs: 31, longestMs: 90, slow: false }
+  return {
+    targetId: activityHistory().targetId,
+    window: { from: '2026-12-22T08:00:00.000Z', to: '2026-12-23T08:00:00.000Z' },
+    verdict: 'light',
+    reasons: [],
+    samplers: [
+      { ...read, name: 'health', runs: 5760, connections: 11_520, typicalMs: 4, totalMs: 23_000 },
+      { ...read, name: 'activity', runs: 288, totalMs: 9000 },
+    ],
+    connectionMs: 141_696,
+    database: {
+      state: 'measured',
+      since: '2026-12-01T08:00:00.000Z',
+      elapsedMs: 22 * 86_400_000,
+      calls: 1_500_000,
+      executionMs: 380_160,
+      blocksRead: 100,
+      blocksHit: 90_000,
+      allExecutionMs: 7_603_200,
+      atLeast: false,
+    },
+    recent: { executionMs: 15_000, coveredMs: 86_100_000 },
+    source: 'live',
+    observedAt: new Date().toISOString(),
+    ...over,
+  }
+}
+
+/** One role with proposals, one with a limit that fits, one no plan can name. */
+export function roleLimits(over: Partial<RoleLimits> = {}): RoleLimits {
+  const role: RoleLimits['roles'][number] = {
+    name: 'app_rw',
+    connectionLimit: -1,
+    connectionsNow: 6,
+    connectionsHereNow: 6,
+    peak: { connections: 12, at: '2026-12-20T08:00:00.000Z' },
+    timeouts: [{ name: 'statement_timeout', value: '30s', setFor: 'role' }],
+    verdict: 'set_limit',
+    connectionLimitProposal: {
+      value: '25',
+      sql: 'ALTER ROLE "app_rw" CONNECTION LIMIT 25;',
+      rollbackSql: 'ALTER ROLE "app_rw" CONNECTION LIMIT -1;',
+    },
+    idleTransactions: 4,
+    idleTransactionProposal: {
+      value: '5min',
+      sql: `ALTER ROLE "app_rw" SET idle_in_transaction_session_timeout = '5min';`,
+      rollbackSql: 'ALTER ROLE "app_rw" RESET idle_in_transaction_session_timeout;',
+    },
+  }
+  const quiet = {
+    ...role,
+    timeouts: [],
+    connectionLimitProposal: null,
+    idleTransactions: 0,
+    idleTransactionProposal: null,
+  }
+  return {
+    targetId: activityHistory().targetId,
+    clusterId: CLUSTER,
+    managementMode: 'agent',
+    server: { maxConnections: 100, usableConnections: 97, connectionsNow: 14 },
+    history: {
+      from: '2026-11-26T08:00:00.000Z',
+      samples: 7900,
+      incompleteSamples: 0,
+      sampling: {
+        state: 'active',
+        intervalSeconds: 300,
+        lastSampleAt: new Date().toISOString(),
+        lastErrorCode: null,
+      },
+    },
+    roles: [
+      role,
+      { ...quiet, name: 'reports', connectionLimit: 20, verdict: 'limit_fits' },
+      { ...quiet, name: 'postgres', peak: null, verdict: 'superuser' },
+    ],
+    truncated: false,
+    source: 'live',
+    observedAt: new Date().toISOString(),
+    ...over,
+  }
+}
+
+/** Two hours: one measured with a lock wait, one the sampler could not read. */
+export function activityHistory(over: Partial<ActivityHistory> = {}): ActivityHistory {
+  const none = {
+    connectionsAverage: null,
+    connectionsMax: null,
+    activeMax: null,
+    idleInTransactionMax: null,
+    lockWaitsMax: null,
+    samplesWithLockWaits: null,
+    longestLockWaitMs: null,
+    longestTransactionMs: null,
+    serverConnectionsMax: null,
+    maxConnections: null,
+    deadlocks: null,
+  }
+  return {
+    targetId: 'tgt_00000000000000000000000002',
+    range: '24h',
+    window: { from: ago(7_200_000), to: NOW_ISO() },
+    bucketSeconds: 3600,
+    points: [
+      {
+        from: ago(7_200_000),
+        to: ago(3_600_000),
+        state: 'measured',
+        samples: 12,
+        failedSamples: 0,
+        connectionsAverage: 7.5,
+        connectionsMax: 14,
+        activeMax: 5,
+        idleInTransactionMax: 2,
+        lockWaitsMax: 3,
+        samplesWithLockWaits: 2,
+        longestLockWaitMs: 4200,
+        longestTransactionMs: 61_000,
+        serverConnectionsMax: 40,
+        maxConnections: 100,
+        deadlocks: 1,
+      },
+      {
+        from: ago(3_600_000),
+        to: NOW_ISO(),
+        state: 'no_sample',
+        samples: 0,
+        failedSamples: 4,
+        ...none,
+      },
+    ],
+    applications: [
+      {
+        application: 'api',
+        role: 'app_rw',
+        connectionsMax: 11,
+        idleInTransactionMax: 2,
+        lockWaitsMax: 3,
+        connections: [11, null],
+      },
+      {
+        application: '',
+        role: 'worker',
+        connectionsMax: 3,
+        idleInTransactionMax: 0,
+        lockWaitsMax: 0,
+        connections: [3, null],
+      },
+    ],
+    applicationsTruncated: false,
+    sampling: { ...HISTORY_SAMPLING, lastSampleAt: NOW_ISO() },
+    source: 'sampled',
+    observedAt: NOW_ISO(),
+    ...over,
+  }
+}
+
+const day = (back: number) => ago(back * 86_400_000).slice(0, 10)
+
+/** Three days, the middle one not measured; `orders` grew, one index was never read. */
+export function storageHistory(over: Partial<StorageHistory> = {}): StorageHistory {
+  return {
+    targetId: 'tgt_00000000000000000000000002',
+    range: '30d',
+    window: { from: day(2), to: day(0) },
+    points: [
+      { day: day(2), state: 'measured', databaseBytes: 100 * 1024 ** 2 },
+      { day: day(1), state: 'no_sample', databaseBytes: null },
+      { day: day(0), state: 'measured', databaseBytes: 150 * 1024 ** 2 },
+    ],
+    tables: [
+      {
+        schema: 'public',
+        table: 'orders',
+        current: true,
+        firstDay: day(2),
+        lastDay: day(0),
+        firstBytes: 10 * 1024 ** 2,
+        lastBytes: 50 * 1024 ** 2,
+        sizeBytes: 40 * 1024 ** 2,
+        indexBytes: 10 * 1024 ** 2,
+        liveRows: 90_000,
+        deadRows: 1_200,
+        lastVacuumAt: ago(3_600_000),
+        vacuums: 0,
+        autovacuums: 4,
+        autoanalyzes: 2,
+        sequentialScans: 7,
+        indexScans: 8_000,
+      },
+    ],
+    tablesTruncated: false,
+    indexes: [
+      {
+        schema: 'public',
+        table: 'orders',
+        index: 'orders_note_idx',
+        enforces: false,
+        current: true,
+        firstDay: day(2),
+        lastDay: day(0),
+        firstBytes: 2 * 1024 ** 2,
+        sizeBytes: 6 * 1024 ** 2,
+        use: 'unread',
+        unusedSince: day(2),
+      },
+      {
+        schema: 'public',
+        table: 'orders',
+        index: 'orders_number_key',
+        enforces: true,
+        current: true,
+        firstDay: day(2),
+        lastDay: day(0),
+        firstBytes: 1024 ** 2,
+        sizeBytes: 1024 ** 2,
+        use: 'unread',
+        unusedSince: day(2),
+      },
+    ],
+    indexesTruncated: false,
+    unusedIndexes: { afterDays: 28, count: 0, bytes: 0 },
+    measuredTruncated: false,
+    sampling: { ...HISTORY_SAMPLING, intervalSeconds: 21_600, lastSampleAt: NOW_ISO() },
+    source: 'sampled',
+    observedAt: NOW_ISO(),
+    ...over,
+  }
+}
+
+export function tableHistory(over: Partial<TableHistory> = {}): TableHistory {
+  const at = (back: number, sizeBytes: number, autovacuums: number | null) => ({
+    day: day(back),
+    state: 'measured' as const,
+    sizeBytes,
+    indexBytes: 1024 ** 2,
+    liveRows: 1000,
+    deadRows: 10,
+    vacuums: autovacuums === null ? null : 0,
+    autovacuums,
+    autoanalyzes: autovacuums,
+    sequentialScans: autovacuums,
+    indexScans: autovacuums,
+    lastVacuumAt: null,
+  })
+  return {
+    targetId: 'tgt_00000000000000000000000002',
+    schema: 'public',
+    table: 'orders',
+    range: '30d',
+    window: { from: day(1), to: day(0) },
+    points: [at(1, 1024 ** 2, null), at(0, 3 * 1024 ** 2, 4)],
+    indexes: [{ index: 'orders_pkey', enforces: true, sizes: [1024 ** 2, 1024 ** 2] }],
+    indexesTruncated: false,
+    sampling: { ...HISTORY_SAMPLING, intervalSeconds: 21_600, lastSampleAt: NOW_ISO() },
+    source: 'sampled',
+    observedAt: NOW_ISO(),
+    ...over,
+  }
+}
+
+export function statementHistory(over: Partial<StatementHistory> = {}): StatementHistory {
+  const start = Math.floor(Date.now() / 7_200_000) * 7_200_000 - 2 * 7_200_000
+  const at = (i: number) => new Date(start + i * 7_200_000).toISOString()
+  const none = {
+    calls: null,
+    totalTimeMs: null,
+    meanTimeMs: null,
+    rows: null,
+    sharedBlocksHit: null,
+    sharedBlocksRead: null,
+  }
+  return {
+    targetId: 'tgt_00000000000000000000000002',
+    queryId: '-4711',
+    digest: `sha256:${'cd'.repeat(32)}`,
+    normalizedText: 'select * from orders where id = $1',
+    textRedacted: false,
+    database: 'shop',
+    roles: ['app_rw'],
+    rolesTruncated: false,
+    range: '7d',
+    window: { from: at(0), to: NOW_ISO() },
+    bucketSeconds: 7200,
+    points: [
+      {
+        from: at(0),
+        to: at(1),
+        state: 'measured',
+        calls: 1200,
+        totalTimeMs: 3400.5,
+        meanTimeMs: 2.83,
+        rows: 1200,
+        sharedBlocksHit: 9000,
+        sharedBlocksRead: 12,
+      },
+      { from: at(1), to: at(2), state: 'not_recorded', ...none },
+      { from: at(2), to: NOW_ISO(), state: 'no_sample', ...none },
+    ],
+    total: { calls: 1200, totalTimeMs: 3400.5, meanTimeMs: 2.83 },
+    regression: {
+      state: 'none',
+      meanTimeMs24h: 2.8,
+      meanTimeMs7d: 2.7,
+      factor: 1.04,
+      thresholdFactor: 2,
+      minCalls: 50,
+      migrationsBetween: 0,
+    },
+    resets: [],
+    resetsTruncated: false,
+    migrations: [
+      { migrationId: '01M4S9000000000000000000AA', name: 'orders-status', appliedAt: at(1) },
+    ],
+    migrationsState: 'listed',
+    migrationsTruncated: false,
+    sampling: { state: 'active', lastSampleAt: NOW_ISO(), lastErrorCode: null },
+    source: 'sampled',
+    observedAt: NOW_ISO(),
+    ...over,
+  }
+}
+
+export function statementAdvice(over: Partial<StatementAdvice> = {}): StatementAdvice {
+  return {
+    targetId: 'tgt_00000000000000000000000002',
+    queryId: '-4711',
+    digest: `sha256:${'cd'.repeat(32)}`,
+    measured: {
+      from: NOW_ISO(),
+      to: NOW_ISO(),
+      calls: 1000,
+      totalTimeMs: 500_000,
+      meanTimeMs: 500,
+      rowsPerCall: 12,
+      pagesPerCall: 900,
+    },
+    proposals: [
+      {
+        rule: 'missing_index',
+        confidence: 'likely',
+        object: 'public.orders',
+        message: 'One call reads 900 pages to return 12 rows.',
+        remediation: 'Create the index through a migration.',
+        evidence: { tableRows: 60_000, relatedIndex: null },
+        price: ['About 3 MB of disk.'],
+        sql: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "orders_status_idx"\n  ON "public"."orders" ("status");',
+        rollbackSql: 'DROP INDEX CONCURRENTLY IF EXISTS "public"."orders_status_idx";',
+      },
+    ],
+    notes: [],
+    source: 'live',
+    observedAt: NOW_ISO(),
     ...over,
   }
 }
@@ -480,6 +857,13 @@ type Paged = (url: URL) => unknown
 
 export class Wave9World extends World {
   queryStats: QueryStats | ((url: URL) => QueryStats) | undefined
+  statementHistory: StatementHistory | undefined
+  statementAdvice: StatementAdvice | undefined
+  activityHistory: ActivityHistory | undefined
+  observationCost: ObservationCost | undefined
+  roleLimits: RoleLimits | undefined
+  storageHistory: StorageHistory | undefined
+  tableHistory: TableHistory | undefined
   tableStats: TableStats | undefined
   advisorRun: AdvisorRun | undefined
   advisorFindings: Paged | undefined
@@ -497,6 +881,8 @@ export class Wave9World extends World {
   nodes: unknown
   /** The cluster read (`GET /clusters/{id}`); unset answers 404. */
   cluster: unknown
+  /** Where an inspection stands when it is asked for (`GET /operations/{id}`); unset: not this test. */
+  inspection: string | undefined
   sessions: Session[] | undefined
   /** Failures of a request, by `METHOD <path substring>` (first match wins). */
   readonly refusals = new Map<string, FailureSpec>()
@@ -515,6 +901,8 @@ const give = (value: unknown, url: URL) =>
   value === undefined ? notFound() : json(200, typeof value === 'function' ? value(url) : value)
 
 const POSTS: readonly (readonly [RegExp, number, string, 'plan' | 'operation'])[] = [
+  [/\/nodes\/[^/]+\/inspections$/, 202, 'node.inspect', 'operation'],
+  [/\/nodes\/[^/]+\/plans$/, 201, 'postgres.roles.apply', 'plan'],
   [/\/backup-runs$/, 201, 'backup.run', 'plan'],
   [/\/drills$/, 201, 'restore.drill', 'plan'],
   [/\/restore-plans$/, 201, 'restore.execute', 'plan'],
@@ -528,6 +916,7 @@ const POSTS: readonly (readonly [RegExp, number, string, 'plan' | 'operation'])[
     'backup.repository.attest_offline_key',
     'plan',
   ],
+  [/\/backup-repositories\/[^/]+\/checks$/, 201, 'backup.repository.record_check', 'plan'],
   [/\/backup-policy$/, 201, 'backup.policy.set', 'plan'],
   [/\/sessions\/\d+\/terminate$/, 201, 'connections.terminate', 'plan'],
   [/\/backups\/refresh$/, 202, 'backup.catalog.refresh', 'operation'],
@@ -563,10 +952,15 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
     }
     return notFound()
   }
+  if (world.inspection !== undefined && p === `/api/v1/operations/${OPERATION}`) {
+    world.requests.push(request)
+    return json(200, { ...(operation('node.inspect') as object), state: world.inspection })
+  }
   const mine =
-    /\/(query-stats|table-stats|backup-repositories|backup-policy|backup-runs|drills|restores|restore-runbook|restore-preview|sessions|locks)$/.test(
+    /\/(query-stats|activity-history|observation-cost|role-limits|storage-history|storage-history\/table|table-stats|backup-repositories|backup-policy|backup-runs|drills|restores|restore-runbook|restore-preview|sessions|locks)$/.test(
       p,
     ) ||
+    /\/query-stats\/-?\d+\/(history|advice)$/.test(p) ||
     /^\/api\/v1\/clusters\/[^/]+\/(backups|findings)$/.test(p) ||
     p === '/api/v1/backups/overview' ||
     p === '/api/v1/nodes' ||
@@ -584,6 +978,13 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
   }
   world.requests.push(request)
   if (p.endsWith('/query-stats')) return give(world.queryStats, url)
+  if (p.endsWith('/history')) return give(world.statementHistory, url)
+  if (p.endsWith('/activity-history')) return give(world.activityHistory, url)
+  if (p.endsWith('/observation-cost')) return give(world.observationCost, url)
+  if (p.endsWith('/role-limits')) return give(world.roleLimits, url)
+  if (p.endsWith('/storage-history')) return give(world.storageHistory, url)
+  if (p.endsWith('/storage-history/table')) return give(world.tableHistory, url)
+  if (p.endsWith('/advice')) return give(world.statementAdvice, url)
   if (p.endsWith('/table-stats')) return give(world.tableStats, url)
   if (p === '/api/v1/findings') return give(world.advisorFindings, url)
   if (p.endsWith('/backups')) return give(world.catalog, url)

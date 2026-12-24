@@ -413,6 +413,18 @@
     "tok-120": "73abe76bd37653bce247410dd36f5ad83dcdc30c02f4308bba05e6bc7c46e249",
     "tok-121": "bf59fb84a13186272500f7b99dac8af0ea3acd84a22594cf5bae693205b584b9"
   },
+  "node-files.json": {
+    "effect-ledger-record-v1": "9b2b5dfd1a651af5ad40c1a8b38226d6027760d952030e15a3550cc20a042882",
+    "engine-outcome-v1": "e38a8860e93677b336d72423fabb717c78d35b561ebc5213ce9101517225e33b",
+    "engine-run-progress-v1": "77dd8e494c05925f83a787465b251bd8b426237b86b41b7de365a17bf3f460f5",
+    "engine-run-v1": "a75886acb43a69032beb50715e2016bc7e29672bad1dab8e8843550d5ac8bdf2",
+    "helper-trust-v1": "bd2d2b912361c832eb22709ec6083546f5853d1c5d210042e93720b90bdd1848",
+    "node-config-v1": "8467fa573a0d0a73b93433f3568db67d63d4c1813ab044ecb2aba85b150ff1e5",
+    "node-identity-v1": "e6be795efbb5f6e0c237e32a5a222db82108615cb3ab5dbb2a08eaa73e5a8ba4",
+    "node-state-v1": "b81312f4370e442b023057813d2bca2994b30bbee12c1c7b4e5907a4d22efe66",
+    "tls-install-v1": "ab8ee096ce09cd5065843050501394dde24e907e6817ed85a57b2fa1764ab8d0",
+    "update-record-v1": "6ebe839e40059ec7d094b77d7b5afb1681d0eca82cbb7c5932e87292c7c191c3"
+  },
   "node-job-signature.json": {
     "js-001": "1cb5a9243455e5258f83731b6f62a5eabcf0c773e35ae6bd3eba17d54be8e115",
     "js-002": "7901690aac531fa5a56638ec49885ce8b87610e6bcac567e63ac34344913e6d2",

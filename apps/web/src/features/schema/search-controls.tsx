@@ -7,6 +7,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  cn,
   Input,
   Label,
   Popover,
@@ -26,7 +27,10 @@ export function SearchForm(props: {
   readonly applied: string
   readonly onApply: (term: string) => void
   readonly label?: string
+  /** In a narrow column: the field and a short button in one line, without the hint. */
+  readonly compact?: boolean
 }): ReactNode {
+  const compact = props.compact === true
   const id = useId()
   const [draft, setDraft] = useState(props.applied)
   // A link or the back button changes the applied filter: the field follows it.
@@ -36,8 +40,8 @@ export function SearchForm(props: {
     props.onApply(draft.trim().slice(0, SEARCH_MAX_LENGTH))
   }
   return (
-    <form className="flex flex-wrap items-end gap-2" onSubmit={submit}>
-      <div className="flex min-w-60 flex-1 flex-col gap-1.5">
+    <form className={cn('flex items-end gap-2', !compact && 'flex-wrap')} onSubmit={submit}>
+      <div className={cn('flex flex-1 flex-col gap-1.5', compact ? 'min-w-0' : 'min-w-60')}>
         <Label htmlFor={id}>{props.label ?? t('schema.search.label')}</Label>
         <Input
           id={id}
@@ -46,15 +50,17 @@ export function SearchForm(props: {
           autoComplete="off"
           spellCheck={false}
           onChange={(event) => setDraft(event.target.value)}
-          aria-describedby={`${id}-hint`}
+          aria-describedby={compact ? undefined : `${id}-hint`}
         />
       </div>
       <Button type="submit" variant="default">
-        {t('schema.search.apply')}
+        {t(compact ? 'schema.search.find' : 'schema.search.apply')}
       </Button>
-      <p id={`${id}-hint`} className="basis-full text-xs text-foreground-light">
-        {t('schema.search.hint')}
-      </p>
+      {compact ? null : (
+        <p id={`${id}-hint`} className="basis-full text-xs text-foreground-light">
+          {t('schema.search.hint')}
+        </p>
+      )}
     </form>
   )
 }

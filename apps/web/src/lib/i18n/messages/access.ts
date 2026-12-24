@@ -168,6 +168,12 @@ export const accessMessages = {
     'These are not public signing keys ExponetDB accepts: EC P-256 or P-384, Ed25519 or RSA, each with a kid and nothing else.',
   'access.service.keys.private':
     'This is a private key. Nothing was sent, and the field was cleared. Paste only the public keys.',
+  'access.service.keys.formerPerson':
+    'One of these keys was registered by somebody who is no longer active and may still have its private half. Make a new key pair.',
+  'access.service.keys.renamed':
+    'The client has these keys already, under another kid or alg. Paste them as they are registered, or make a new key pair.',
+  'access.service.keys.spelling':
+    'A number of one of these keys is not written the standard way. Export the key again from the tool that made it.',
   'access.service.keys.register': 'Register client',
   'access.service.keys.replace': 'Replace keys',
   'access.service.keys.registered': 'Client registered.',

@@ -11,6 +11,8 @@ import {
   type PlanView,
   type PolicyRuleResult,
   preconditionRemediation,
+  RECOVERY_NOT_ACTIVATED_SHORT,
+  recoveryNotActivated,
   remediationOf,
   type VerificationLayer,
 } from '@exponetdb/contracts'
@@ -40,6 +42,7 @@ import { planBreakGlass, planGrantStatus } from '@exponetdb/registry'
 
 import {
   ENDED_BETWEEN_MIGRATIONS,
+  GIVE_UP_KIND,
   isMigrationKind,
   resumeFindingStep,
   type StoppedStatement,
@@ -265,7 +268,7 @@ export async function planView(q: Queryable, plan: PlanRecord): Promise<PlanView
               },
         }
       : {}),
-    ...(kind.startsWith('migration.') || kind.startsWith('drift.')
+    ...(kind.startsWith('migration.') || kind.startsWith('drift.') || kind.startsWith('restore.')
       ? { policyRules: policyRulesOf(policy) }
       : {}),
   }
@@ -312,10 +315,14 @@ function policyRulesOf(policy: JsonValue | undefined): PolicyRuleResult[] {
 export const VERIFICATION_RETRY_KINDS: ReadonlySet<string> = new Set([
   'migration.apply',
   'migration.resume',
+  // Its verification only reads the target.
+  'migration.give_up',
   'migration.baseline',
   'migration.verify',
   // Only reads: the run's end and the engine's list.
   'backup.run',
+  // Only a read: the node's statement about its own version.
+  'node.agent.update',
 ])
 
 /**
@@ -402,6 +409,13 @@ export async function operationView(
                 WHERE b.plan_id = o.plan_id AND r->>'kind' = 'approval'
                   AND jsonb_typeof(r->'count') = 'number')
             END AS approvals_required,
+            CASE WHEN o.kind = '${GIVE_UP_KIND}' THEN
+              (SELECT CASE WHEN jsonb_typeof(b.g->'cleanup') = 'object' THEN 'dropped'
+                           WHEN jsonb_typeof(b.g->'stopped'->'invalidIndex') = 'object' THEN CASE WHEN b.g->'stopped'->'nothingElseLeft' = 'false'::jsonb THEN 'stays_unproven' ELSE 'stays' END
+                           WHEN b.g->'stopped'->'nothingElseLeft' = 'false'::jsonb THEN 'unproven' END
+                 FROM (SELECT replace(pb.body, '\\u0000', '\\ufffd')::jsonb->'content'->'giveUp' AS g
+                         FROM operations.plan_bodies pb WHERE pb.plan_id = o.plan_id) b)
+            END AS left_index,
             (SELECT count(*)::int FROM approvals.plan_approvals a
               WHERE a.operation_id = o.operation_id AND a.decision = 'approved') AS approvals_given,
             (SELECT count(*)::int FROM approvals.plan_approvals a
@@ -540,6 +554,7 @@ export async function operationView(
     endedBetween,
     waitingFor,
     canceledByRequester,
+    leftIndex: row.textOrNull('left_index'),
   }
   return {
     id,
@@ -717,6 +732,8 @@ export function nextActionOf(
     case 'verification_failed':
       // Only a migration has a resume plan or a forward fix.
       if (!isMigrationKind(kind)) return 'inspect'
+      // Giving up has no resume plan of its own: the stopped migration is given up again.
+      if (kind === GIVE_UP_KIND) return apply === 'partially_applied' ? 'replan' : 'inspect'
       if (endedBetween) return 'replan'
       return errorCode === 'MIGRATION_INCOMPLETE' || apply === 'partially_applied'
         ? 'resume'
@@ -724,6 +741,7 @@ export function nextActionOf(
     case 'failed':
       if (apply === 'not_applied' || apply === 'not_started') return 'replan'
       if (!isMigrationKind(kind)) return 'inspect'
+      if (kind === GIVE_UP_KIND) return apply === 'partially_applied' ? 'replan' : 'inspect'
       if (apply === 'partially_applied') return 'resume'
       return verification === 'failed' ? 'forward_fix' : 'inspect'
   }
@@ -833,6 +851,7 @@ function l0Gate(value: unknown) {
 const NAMED_BY_PLAN: ReadonlySet<string> = new Set([
   'migration.apply',
   'migration.resume',
+  GIVE_UP_KIND,
   'migration.rollback',
 ])
 
@@ -1062,6 +1081,24 @@ async function blockingOf(
   return undefined
 }
 
+/** What giving up did with an INVALID index, in the words of the result. */
+const LEFT_INDEX: Readonly<Record<string, string>> = {
+  dropped: 'the INVALID index it left is dropped, ',
+  stays:
+    'an INVALID index stays (the plan names it): the verification of later migrations fails until it is dropped or rebuilt; ',
+  stays_unproven:
+    'an INVALID index stays (the plan names it; later verifications fail until it is gone) and perhaps more: have your human look at the target; ',
+  unproven:
+    'nothing proves that the stopped statement left nothing behind (have your human look at the target), ',
+}
+
+/** Giving up left the stopped migration as it was, or nobody could confirm that it did not. */
+const GIVE_UP_UNCONFIRMED: OperationResolution = {
+  kind: 'replan',
+  reason:
+    'It is not confirmed that the migration is given up; nothing runs again by itself. If migration_status still shows it as stopped part-way, plan giving it up again (migration_resume_plan with giveUp), or report it to your human.',
+}
+
 /**
  * The machine-oriented next step of an operation (maturation AGT): the same
  * `Resolution` refusals carry. `nextAction` stays what a person does; this
@@ -1086,6 +1123,8 @@ export function resolutionOfOperation(o: {
   readonly waitingFor: { readonly operationId: string } | null
   /** UXT-5 N6: the operation's requester canceled it (not an approver, not the server). */
   readonly canceledByRequester?: boolean
+  /** What giving a migration up did with the INVALID index it had left (a key of `LEFT_INDEX`). */
+  readonly leftIndex?: string | null
 }): OperationResolution {
   switch (o.state) {
     case 'awaiting_approval':
@@ -1144,9 +1183,13 @@ export function resolutionOfOperation(o: {
         ? {
             kind: 'ask_human',
             reason:
-              o.kind === 'backup.run'
-                ? 'The backup run started but its verification did not finish. A person can retry the verification (Web App or CLI); no second backup starts. Report the operation id to your human.'
-                : 'The change is applied but its verification did not finish. A person can retry the verification (Web App or CLI); you can run a new verification with migration_verify. Report the operation id to your human.',
+              o.kind === GIVE_UP_KIND
+                ? 'The check that the migration is given up did not finish. A person can retry the verification (Web App or CLI); it only reads. Report the operation id to your human.'
+                : o.kind === 'backup.run'
+                  ? 'The backup run started but its verification did not finish. A person can retry the verification (Web App or CLI); no second backup starts. Report the operation id to your human.'
+                  : o.kind === 'node.agent.update'
+                    ? 'The new agent version is installed but its check did not finish. A person can retry the verification (Web App or CLI); it only reads. Report the operation id to your human.'
+                    : 'The change is applied but its verification did not finish. A person can retry the verification (Web App or CLI); you can run a new verification with migration_verify. Report the operation id to your human.',
           }
         : {
             kind: 'ask_human',
@@ -1154,7 +1197,13 @@ export function resolutionOfOperation(o: {
               'It needs attention and holds its exclusivity domain; only a person can decide the recovery. Report the operation id to your human.',
           }
     case 'succeeded':
-      return { kind: 'none', reason: 'Applied and verified.' }
+      return {
+        kind: 'none',
+        reason:
+          o.kind === GIVE_UP_KIND
+            ? `The migration is given up and that is verified: it is not applied, ${LEFT_INDEX[o.leftIndex ?? ''] ?? ''}what its finished statements created stays, and the target takes migrations again. The same migration can be planned again; it then starts at its first statement, so what stayed must be gone or allowed for.`
+            : 'Applied and verified.',
+      }
     case 'canceled':
       if (o.approval?.outcome === 'rejected') {
         return {
@@ -1201,6 +1250,7 @@ export function resolutionOfOperation(o: {
             'It ran, but the check afterwards did not pass; nothing is rolled back and nothing runs again by itself. failure.remediation names the next step. Report it to your human.',
         }
       }
+      if (o.kind === GIVE_UP_KIND) return GIVE_UP_UNCONFIRMED
       if (o.endedBetween === true) {
         return { kind: 'replan', reason: ENDED_BETWEEN_MIGRATIONS.remediation }
       }
@@ -1214,7 +1264,7 @@ export function resolutionOfOperation(o: {
         ? {
             kind: 'replan',
             reason:
-              'A non-transactional migration stopped part-way. Plan a resume (migration_resume_plan) or report it to your human; nothing is rolled back automatically.',
+              'A non-transactional migration stopped part-way; nothing is rolled back automatically. Plan a resume (migration_resume_plan), or giving it up (giveUp: true) if the change is no longer wanted. What your human has already decided is enough to plan either.',
           }
         : {
             kind: 'ask_human',
@@ -1230,6 +1280,15 @@ export function resolutionOfOperation(o: {
             'Nothing ran and the plan is consumed. failure names the cause and what to do about it; once that is settled, plan again.',
         }
       }
+      if (o.kind === GIVE_UP_KIND) {
+        return o.applyOutcome === 'not_applied'
+          ? {
+              kind: 'replan',
+              reason:
+                'The migration was not given up and the plan is consumed. failure names the cause and the next step; then plan giving it up again.',
+            }
+          : GIVE_UP_UNCONFIRMED
+      }
       if (o.applyOutcome === 'not_applied') {
         return {
           kind: 'replan',
@@ -1242,7 +1301,7 @@ export function resolutionOfOperation(o: {
         return {
           kind: 'replan',
           reason:
-            'It stopped part-way. Plan a resume (migration_resume_plan) or report it to your human.',
+            'It stopped part-way. Plan a resume (migration_resume_plan), or giving it up (giveUp: true) if the change is no longer wanted. What your human has already decided is enough to plan either.',
         }
       }
       return {
@@ -1354,43 +1413,50 @@ export function explainPlan(
     read.kind === 'migration.resume' && read.decision === 'deny' && findings[0] !== undefined
       ? resumeFindingStep(findings[0].rule)
       : undefined
+  // No change of the plan lets an agent pass this rule: the step is a person's.
+  const humanOnly = denials.find((d) => d.rule === 'restore.human-only')
   const consumed = read.state !== 'active'
   const resolution: PlanExplanation['resolution'] =
     resume !== undefined
       ? { kind: resume.kind, reason: resume.remediation }
-      : read.decision === 'deny'
-        ? denials.some((d) => d.result === 'unknown') &&
-          denials.every((d) => d.result === 'unknown')
-          ? {
-              kind: 'retry',
-              pollAfterSeconds: 60,
-              reason: 'A rule could not be evaluated (unknown); plan again later.',
-            }
-          : {
-              kind: 'fix_input',
-              reason:
-                'The policy denies the plan; it never becomes appliable. Change the change or the order of work so the denying rules pass, then plan again.',
-            }
-        : consumed
-          ? {
-              kind: 'none',
-              reason: `The plan is ${read.state}${read.operationId == null ? '' : `; its operation is ${read.operationId}`}.`,
-            }
-          : requirements.some((q) => q.satisfiedBy !== 'agent' && q.kind !== 'approval')
+      : humanOnly
+        ? {
+            kind: 'ask_human',
+            reason: `${humanOnly.remediation ?? humanOnly.message}${recoveryNotActivated(read.kind, read.change?.analysis) ? ` ${RECOVERY_NOT_ACTIVATED_SHORT}` : ''}`,
+          }
+        : read.decision === 'deny'
+          ? denials.some((d) => d.result === 'unknown') &&
+            denials.every((d) => d.result === 'unknown')
             ? {
-                kind: requirements.some((q) => q.satisfiedBy === 'admin')
-                  ? 'ask_admin'
-                  : 'ask_human',
-                reason:
-                  'A requirement only a person or an administrator can satisfy must be met before applying.',
+                kind: 'retry',
+                pollAfterSeconds: 60,
+                reason: 'A rule could not be evaluated (unknown); plan again later.',
               }
             : {
-                kind: 'none',
+                kind: 'fix_input',
                 reason:
-                  read.decision === 'require'
-                    ? 'Apply it with plan_apply; it then waits for the approval, and you give the approval link to your human.'
-                    : 'Apply it with plan_apply before it expires.',
+                  'The policy denies the plan; it never becomes appliable. Change the change or the order of work so the denying rules pass, then plan again.',
               }
+          : consumed
+            ? {
+                kind: 'none',
+                reason: `The plan is ${read.state}${read.operationId == null ? '' : `; its operation is ${read.operationId}`}.`,
+              }
+            : requirements.some((q) => q.satisfiedBy !== 'agent' && q.kind !== 'approval')
+              ? {
+                  kind: requirements.some((q) => q.satisfiedBy === 'admin')
+                    ? 'ask_admin'
+                    : 'ask_human',
+                  reason:
+                    'A requirement only a person or an administrator can satisfy must be met before applying.',
+                }
+              : {
+                  kind: 'none',
+                  reason:
+                    read.decision === 'require'
+                      ? 'Apply it with plan_apply; it then waits for the approval, and you give the approval link to your human.'
+                      : 'Apply it with plan_apply before it expires.',
+                }
   return {
     planId: read.id,
     kind: read.kind,
@@ -1508,10 +1574,14 @@ function cancelRemediation(
     case 'not_applied':
       return `${lost} Nothing was applied and the plan is consumed. Plan again if the change is still wanted.`
     case 'partially_applied':
+      if (context.kind === GIVE_UP_KIND)
+        return `${lost} The invalid index is gone, but the migration still counts as stopped part-way. Plan giving it up again.`
       if (other)
         return `${lost} Part of it was done and nothing was rolled back. Ask your human to look at what changed before anyone plans it again.`
-      return `${lost} Part of the change was applied and nothing was rolled back. Do not plan it again from the start: resume it (migration_resume_plan) or ask your human to reconcile it.`
+      return `${lost} Part of the change was applied and nothing was rolled back. Do not plan it again from the start: resume it or give it up (migration_resume_plan), or ask your human.`
     case 'applied':
+      if (context.kind === GIVE_UP_KIND)
+        return `${lost} The migration is given up; the check afterwards did not finish. A person can retry the verification.`
       if (other)
         return `${lost} It ran, but the check afterwards did not finish, so the result is not confirmed. Ask your human to look at what changed before anyone plans it again.`
       return `${lost} The change was applied; its verification did not finish. Check it with migration_verify, or fix forward; do not apply it again.`

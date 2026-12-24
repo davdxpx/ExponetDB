@@ -44,6 +44,6 @@ export const sqlstateMessages = {
     'The failed migration did not change the target. Fix its SQL with a new revision of the same migration ("Revise" in the pending list), or withdraw the plan if the change is no longer wanted.',
   'sqlstate.next.revise': 'Open the pending migrations of this target',
   'sqlstate.next.partial':
-    'The migration stopped part-way. Plan its resume (or a cleanup) from the warning in the migration history of this target.',
+    'The migration stopped part-way. Plan its resume, or giving it up, from the warning in the migration history of this target.',
   'sqlstate.next.history': 'Open the migration history of this target',
 } as const satisfies Readonly<Record<string, string>>
