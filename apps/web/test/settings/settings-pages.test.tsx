@@ -406,11 +406,8 @@ describe('the policies page', () => {
       return { status: 201, json: plan() }
     })
     const { router } = mountApp('/settings/policies', world)
-    const form = await waitFor(() => {
-      const found = document.getElementById('data-read-form')
-      if (found === null) throw new Error('no form')
-      return found
-    })
+    await user.click(await screen.findByRole('button', { name: 'Change who reads rows' }))
+    const form = document.getElementById('data-read-form') as HTMLElement
     await waitFor(() =>
       expect(within(form).getByLabelText('Applies to').querySelectorAll('option')).toHaveLength(2),
     )
@@ -453,20 +450,17 @@ describe('the policies page', () => {
       return { status: 201, json: plan() }
     })
     const { router } = mountApp('/settings/policies', world)
-    const form = await waitFor(() => {
-      const found = document.getElementById('data-read-form')
-      if (found === null) throw new Error('no form')
-      return found
-    })
+    await user.click(await screen.findByRole('button', { name: 'Change who reads rows' }))
+    const form = document.getElementById('data-read-form') as HTMLElement
     expect(
       await within(form).findByText(/Only the first 200 targets are listed/),
     ).toBeInTheDocument()
     const typed = within(form).getByLabelText('Or a target by its ID')
     fireEvent.change(typed, { target: { value: 'tgt_nope' } })
     // Checked when the field is left, not while typing.
-    expect(within(form).queryByText(/Enter a target ID such as tgt_/)).toBeNull()
+    expect(within(form).queryByText(/Enter a target ID: tgt_/)).toBeNull()
     fireEvent.blur(typed)
-    expect(within(form).getByText(/Enter a target ID such as tgt_/)).toBeInTheDocument()
+    expect(within(form).getByText(/Enter a target ID: tgt_/)).toBeInTheDocument()
     expect((within(form).getByLabelText('Applies to') as HTMLSelectElement).value).toBe(
       'installation',
     )
@@ -478,7 +472,7 @@ describe('the policies page', () => {
       'installation',
     )
     await user.click(within(form).getByRole('button', { name: 'Create plan to change setting' }))
-    expect(within(form).getByText(/Enter a target ID such as tgt_/)).toBeInTheDocument()
+    expect(within(form).getByText(/Enter a target ID: tgt_/)).toBeInTheDocument()
     expect(world.changes).toEqual([])
     fireEvent.change(typed, { target: { value: OTHER } })
     // An unlisted target's tier is not known here, and the page does not guess non-production.
@@ -533,7 +527,7 @@ describe('the policies page', () => {
     },
   )
 
-  it('shows every rule but the data-read rule as a closed row that names its state', async () => {
+  it('shows every rule as a closed row that names its state', async () => {
     const world = settingsWorld()
     world.on('GET', '/api/v1/policy-settings', {
       rules: [
@@ -576,21 +570,269 @@ describe('the policies page', () => {
     const unchanged = document.querySelector<HTMLElement>('li[data-rule="approval.self-approval"]')
     expect(changed).toHaveAttribute('data-state', 'changed')
     expect(unchanged).toHaveAttribute('data-state', 'default')
-    // The data-read rule keeps its own section and is not a row.
-    expect(document.querySelector('li[data-rule="data.read"]')).toBeNull()
+    // The data-read rule is listed too; its row leads to the section with its form.
+    const dataRead = document.querySelector('li[data-rule="data.read"]')
+    expect(dataRead?.querySelector('a')).toHaveAttribute('href', '#data-read-policy')
+    expect(dataRead?.querySelector('button')).toBeNull()
     for (const row of document.querySelectorAll('li[data-rule] > details')) {
       expect(row).not.toHaveAttribute('open')
     }
     const summary = changed.querySelector('summary') as HTMLElement
-    expect(summary.textContent).toContain('plan.ttl')
     expect(summary.textContent).toContain('How long a plan stays valid.')
     expect(summary.textContent).toContain('Changed')
-    expect(summary.textContent).toMatch(/2/)
     expect(unchanged?.querySelector('summary')?.textContent).not.toContain('Changed')
     fireEvent.click(summary)
     await waitFor(() => expect(changed.querySelector('details')).toHaveAttribute('open'))
+    // Opened, the rule is there in full: its id, its version and the stored setting.
+    expect(changed.textContent).toContain('plan.ttl')
+    expect(changed.textContent).toContain('Version 2')
     expect(changed.textContent).toContain('Revision 3')
     expect(await axeViolations(container)).toEqual([])
+  })
+
+  describe('with the approval rules of the server', () => {
+    const rule = (id: string, defaults: object, description: string, settings: object[] = []) => ({
+      appliesTo: ['migration.apply'],
+      defaults,
+      description,
+      id,
+      settings,
+      severity: 'require',
+      version: 1,
+    })
+    const requirement = (ruleId: string, approvals: number, targetOverrides = 0) => ({
+      ruleId,
+      description: '',
+      appliesTo: ['migration.apply'],
+      approvals,
+      source: 'default',
+      targetOverrides,
+    })
+    const LOCKS = 'migration.lock-risk'
+    const DELETE = 'migration.rollback-production'
+    const BACKUP = 'migration.destructive-backup'
+
+    const world = (
+      counts: { readonly locks: number; readonly rollback: number } = { locks: 1, rollback: 2 },
+      self: object = {},
+      callerIsOwner = true,
+    ) => {
+      const made = settingsWorld()
+      made.on('GET', '/api/v1/policy-settings', {
+        rules: [
+          dataReadRule({ settings: [] }),
+          rule(LOCKS, { approvals: 1 }, 'A high lock severity needs an approval.'),
+          rule(DELETE, { approvals: 1 }, 'Running down.sql needs an approval.'),
+          rule(BACKUP, {}, 'A verified backup newer than 24 hours.'),
+          rule('future.rule', {}, 'A rule this Web App has no words for.'),
+        ],
+        approvals: {
+          approvers: { permission: 'plans.approve', roles: ['owner', 'admin'], humanOnly: true },
+          selfApproval: {
+            ruleId: 'approval.self-approval',
+            allowed: true,
+            criticalCoolingSeconds: 600,
+            source: 'default',
+            revision: null,
+            ...self,
+          },
+          requirements: [
+            requirement(LOCKS, counts.locks, 2),
+            requirement(DELETE, counts.rollback),
+            requirement(BACKUP, 0),
+          ],
+          changeBy: {
+            planKind: 'access.policy_settings.update',
+            tighten: 'policy.manage',
+            loosen: 'owner',
+            callerIsOwner,
+          },
+        },
+      })
+      return made
+    }
+    const section = async () =>
+      waitFor(() => {
+        const found = document.querySelector<HTMLElement>('[data-slot="approval-rules"]')
+        if (found === null) throw new Error('no approval rules')
+        return found
+      })
+    const shown = () =>
+      [
+        ...document.querySelectorAll(
+          '#policy-rules section:not([hidden]) [data-rule]:not([hidden])',
+        ),
+      ].map((row) => row.getAttribute('data-rule'))
+    const summaryOf = (id: string) =>
+      document.querySelector(`[data-rule="${id}"] summary`)?.textContent ?? ''
+
+    it('says who may approve, how many it takes and that a critical plan waits', async () => {
+      const { container } = mountApp('/settings/policies', world())
+      const text = (await section()).textContent
+      expect(text).toContain('owner')
+      expect(text).toContain('admin')
+      expect(text).toContain('Agents and service accounts never approve.')
+      expect(text).toContain('1 to 2 people')
+      expect(text).toContain('At the installation, 2 rules below ask for an approval.')
+      expect(text).toContain('A critical plan waits 10 minutes')
+      expect(text).toContain('1 rule has settings of single targets.')
+      expect(await axeViolations(container)).toEqual([])
+    })
+
+    it('opens with the rules that ask for an approval, in plain words and with the number of people', async () => {
+      const user = userEvent.setup()
+      mountApp('/settings/policies', world())
+      await section()
+      expect(shown()).toEqual([LOCKS, DELETE])
+      expect(summaryOf(LOCKS)).toContain('applications may have to wait for a production table')
+      expect(summaryOf(LOCKS)).toContain('1 person')
+      expect(summaryOf(LOCKS)).toContain('2 targets have their own setting')
+      expect(screen.getByText('2 of 5 rules')).toHaveAttribute('role', 'status')
+      expect(summaryOf(DELETE)).toContain('2 people')
+      const details = document.querySelector(`[data-rule="${LOCKS}"] details`)?.textContent
+      expect(details).toContain(LOCKS)
+      expect(details).toContain('A high lock severity needs an approval.')
+      await user.click(screen.getByRole('button', { name: 'All 5' }))
+      expect(shown()).toEqual([LOCKS, DELETE, BACKUP, 'data.read', 'future.rule'])
+      // This one asks for a backup, never for a person: nothing is said about approvals.
+      expect(summaryOf(BACKUP)).not.toMatch(/person|Refuses/)
+      expect(summaryOf('future.rule')).toContain('A rule this Web App has no words for.')
+    })
+
+    it('says that a rule set to no approval refuses everything, as the policy engine does', async () => {
+      mountApp('/settings/policies', world({ locks: 0, rollback: 1 }))
+      const text = (await section()).textContent
+      expect(text).toContain('1 rule below asks for an approval.')
+      expect(text).toContain('1 rule refuses everything: the setting cannot be used.')
+      expect(shown()).toEqual([LOCKS, DELETE])
+      expect(summaryOf(LOCKS)).toContain('Refuses everything')
+      expect(document.querySelector(`[data-rule="${LOCKS}"]`)?.textContent).toContain(
+        'A value set here cannot be used.',
+      )
+    })
+
+    it.each([
+      // [defaults, stored params, where, refuses at the installation, refuses at the target]
+      [{ reauthWithinSeconds: 300 }, { reauthWithinSeconds: 0 }, 'installation', true, false],
+      [{ reauthWithinSeconds: 300 }, { reauthWithinSeconds: 900 }, 'installation', false, false],
+      [{ approvals: 1 }, { approvals: 0 }, 'target', false, true],
+      [{ approvals: 1 }, { approvals: 2 }, 'target', false, false],
+      [
+        { approvals: 1, reauthWithinSeconds: 300 },
+        { reauthWithinSeconds: 901 },
+        'target',
+        false,
+        true,
+      ],
+    ])(
+      'names a value that cannot be used (%j set to %j, %s)',
+      async (defaults, params, where, all, there) => {
+        const asks = 'approvals' in defaults ? 1 : 0
+        const made = world()
+        made.on('GET', '/api/v1/policy-settings', {
+          rules: [
+            rule(LOCKS, defaults, 'The rule.', [
+              {
+                createdAt: T0,
+                operationId: null,
+                params,
+                revision: 1,
+                scopeId: where === 'target' ? TARGET : 'installation',
+                scopeKind: where,
+              },
+            ]),
+          ],
+          approvals: {
+            approvers: { permission: 'plans.approve', roles: ['owner'], humanOnly: true },
+            selfApproval: {
+              ruleId: 'approval.self-approval',
+              allowed: true,
+              criticalCoolingSeconds: 600,
+              source: 'default',
+              revision: null,
+            },
+            requirements: [requirement(LOCKS, asks, where === 'target' ? 1 : 0)],
+            changeBy: {
+              planKind: 'access.policy_settings.update',
+              tighten: 'policy.manage',
+              loosen: 'owner',
+              callerIsOwner: true,
+            },
+          },
+        })
+        mountApp('/settings/policies', made)
+        expect((await section()).textContent?.includes('1 rule refuses everything')).toBe(all)
+        expect(summaryOf(LOCKS).includes('Refuses everything')).toBe(all)
+        const row = document.querySelector(`[data-rule="${LOCKS}"]`)
+        expect(row?.textContent?.includes('A value set here cannot be used.')).toBe(all || there)
+      },
+    )
+
+    it('finds a rule by its id in every view, and says when none fits', async () => {
+      const user = userEvent.setup()
+      mountApp('/settings/policies', world())
+      await section()
+      const search = screen.getByRole('searchbox', { name: 'Search all rules' })
+      fireEvent.change(search, { target: { value: 'destructive-BACKUP' } })
+      expect(shown()).toEqual([BACKUP])
+      fireEvent.change(search, { target: { value: 'nothing like this' } })
+      expect(shown()).toEqual([])
+      await user.click(screen.getByRole('button', { name: 'Reset filters' }))
+      expect(search).toHaveFocus()
+      expect(shown()).toEqual([LOCKS, DELETE])
+    })
+
+    it('keeps what was typed into a rule while a search hides it', async () => {
+      const user = userEvent.setup()
+      mountApp('/settings/policies', world())
+      await section()
+      const row = document.querySelector<HTMLElement>(`[data-rule="${LOCKS}"]`) as HTMLElement
+      fireEvent.click(row.querySelector('summary') as HTMLElement)
+      await user.click(within(row).getByRole('button', { name: 'Change the installation setting' }))
+      fireEvent.change(within(row).getByRole('textbox'), { target: { value: '{"approvals": 2}' } })
+      const search = screen.getByRole('searchbox', { name: 'Search all rules' })
+      fireEvent.change(search, { target: { value: 'data.read' } })
+      expect(shown()).toEqual(['data.read'])
+      fireEvent.change(search, { target: { value: '' } })
+      expect(within(row).getByRole('textbox')).toHaveValue('{"approvals": 2}')
+    })
+
+    it.each([
+      [0, undefined],
+      [600, 'waits 10 minutes'],
+      [90, 'waits 90 seconds'],
+    ])('says how long a critical plan waits (%s seconds)', async (seconds, wait) => {
+      mountApp('/settings/policies', world(undefined, { criticalCoolingSeconds: seconds }))
+      const text = (await section()).textContent
+      if (wait === undefined) expect(text).not.toContain('waits')
+      else expect(text).toContain(wait)
+    })
+
+    it.each([
+      [true, true, 'Plan requiring another person'],
+      [true, false, 'Plan requiring another person'],
+      [false, true, 'Plan allowing self-approval'],
+      [false, false, undefined],
+    ])(
+      'offers the change of self-approval only to who may make it (allowed %s, owner %s)',
+      async (allowed, owner, button) => {
+        mountApp(
+          '/settings/policies',
+          world(undefined, { allowed, source: 'setting', revision: 4 }, owner),
+        )
+        const found = await section()
+        expect(found.textContent).toContain('Set (revision 4).')
+        expect(
+          within(found)
+            .queryAllByRole('button')
+            .map((each) => each.textContent),
+        ).toEqual(button === undefined ? [] : [button])
+        expect(found.textContent?.includes('takes an owner.')).toBe(!owner)
+        expect(found.textContent).toContain(
+          allowed ? 'With an explicit confirmation.' : 'Another person must approve.',
+        )
+      },
+    )
   })
 
   it('offers no change without policy.manage', async () => {
@@ -599,9 +841,7 @@ describe('the policies page', () => {
     mountApp('/settings/policies', world)
     await waitFor(() => expect(document.getElementById('data-read-policy')).not.toBeNull())
     expect(document.getElementById('data-read-form')).toBeNull()
-    expect(
-      screen.getByText(/Changing a setting needs the permission policy.manage/),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/Changing one needs the permission policy.manage/)).toBeInTheDocument()
   })
 })
 

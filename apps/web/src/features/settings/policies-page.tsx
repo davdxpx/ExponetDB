@@ -1,5 +1,4 @@
 import {
-  Badge,
   Button,
   Input,
   Table,
@@ -11,7 +10,7 @@ import {
   TableRow,
   Textarea,
 } from '@exponetdb/ui'
-import { readableValue, TierChip, TimestampInfo, UntrustedText } from '@exponetdb/ui-patterns'
+import { readableValue, TierChip, UntrustedText } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -44,21 +43,20 @@ import {
   modeLabel,
   modeText,
   parseColumns,
-  parseParams,
-  severityLabel,
+  refusesAll,
+  requirementOf,
   targetParams,
-  withoutEffect,
 } from './policy-model.ts'
+import { PolicyRules } from './policy-rules.tsx'
 import { SettingsFrame } from './settings-frame.tsx'
 
 /**
  * `/settings/policies`: the policy rules with their defaults and configured
  * revisions (`GET /policy-settings`), and changes as plans
  * (`POST /policy-settings/plans`, `policy.manage`; the review page opens and
- * shows whether the change lowers safety, which only an owner may plan). The
- * data-read rule per tier (OD-13) comes first: who reads rows on production
- * and on non-production, at the installation and per target. Parameters are
- * shown as text; nothing in them is interpreted.
+ * shows whether the change lowers safety, which only an owner may plan). Who
+ * approves comes first, then who reads rows (OD-13), then every rule in plain
+ * words. Parameters are shown as text; nothing in them is interpreted.
  */
 export function PoliciesPage(): ReactNode {
   const { client } = useApi()
@@ -90,7 +88,19 @@ export function PoliciesPage(): ReactNode {
         {(value) => {
           const dataRead = value.rules.find((rule) => rule.id === DATA_READ_RULE)
           return (
-            <div className="flex flex-col gap-8">
+            <div className="flex flex-col gap-10">
+              {value.approvals === undefined ? null : (
+                <ApprovalRulesSection
+                  approvals={value.approvals}
+                  refusing={
+                    value.rules.filter((rule) =>
+                      refusesAll(rule, requirementOf(value.approvals?.requirements, rule)),
+                    ).length
+                  }
+                  line={line}
+                  canManage={canManage}
+                />
+              )}
               {dataRead === undefined ? (
                 <p className="text-sm text-foreground-light">
                   {t('settings.policies.dataRead.missing')}
@@ -98,25 +108,12 @@ export function PoliciesPage(): ReactNode {
               ) : (
                 <DataReadSection rule={dataRead} line={line} canManage={canManage} />
               )}
-              {value.approvals === undefined ? null : (
-                <ApprovalRulesSection
-                  approvals={value.approvals}
-                  line={line}
-                  canManage={canManage}
-                />
-              )}
-              <section aria-labelledby="policy-rules-title" className="flex flex-col gap-3">
-                <h2 id="policy-rules-title" className="text-base font-medium text-foreground">
-                  {t('settings.policies.rules')}
-                </h2>
-                <ul id="policy-rules" className="cards flex flex-col gap-3">
-                  {value.rules
-                    .filter((rule) => rule.id !== DATA_READ_RULE)
-                    .map((rule) => (
-                      <RuleCard key={rule.id} rule={rule} line={line} canManage={canManage} />
-                    ))}
-                </ul>
-              </section>
+              <PolicyRules
+                rules={value.rules}
+                requirements={value.approvals?.requirements}
+                line={line}
+                canManage={canManage}
+              />
             </div>
           )
         }}
@@ -142,16 +139,17 @@ function DataReadSection({
   const params = installationParams(rule)
   const mode = modeOf(params)
   const targetSettings = latestSettings(rule).filter((setting) => setting.scopeKind === 'target')
+  const [open, setOpen] = useState(false)
+  const formId = useId()
   return (
     <section
       id="data-read-policy"
       aria-labelledby="data-read-title"
-      className="flex flex-col gap-4 rounded-lg border border-default p-5"
+      className="flex flex-col gap-4"
     >
       <h2 id="data-read-title" className="text-base font-medium text-foreground">
         {t('settings.policies.dataRead.title')}
       </h2>
-      <p className="text-sm text-foreground-light">{t('settings.policies.dataRead.description')}</p>
       {mode === undefined ? (
         <p className="text-sm text-foreground" role="alert">
           {t('settings.policies.dataRead.invalid')}
@@ -159,68 +157,91 @@ function DataReadSection({
       ) : (
         <ModeTable mode={mode} />
       )}
-      <div className="flex flex-col gap-1">
-        <h3 className="text-sm font-medium text-foreground">
-          {t('settings.policies.dataRead.masked')}
-        </h3>
-        {columnsOf(params['sensitiveColumns']).length === 0 ? (
-          <p className="text-sm text-foreground-lighter">
-            {t('settings.policies.dataRead.masked.none')}
-          </p>
-        ) : (
-          <UntrustedText
-            text={columnsOf(params['sensitiveColumns']).join('\n')}
-            mono
-            maxLines={20}
-            label={t('settings.policies.dataRead.masked')}
-          />
-        )}
+      <p className="text-sm text-foreground-light">{t('settings.policies.dataRead.description')}</p>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-sm font-medium text-foreground">
+            {t('settings.policies.dataRead.masked')}
+          </h3>
+          {columnsOf(params['sensitiveColumns']).length === 0 ? (
+            <p className="text-sm text-foreground-lighter">
+              {t('settings.policies.dataRead.masked.none')}
+            </p>
+          ) : (
+            <UntrustedText
+              text={columnsOf(params['sensitiveColumns']).join('\n')}
+              mono
+              maxLines={20}
+              label={t('settings.policies.dataRead.masked')}
+            />
+          )}
+        </div>
+        <div className="flex flex-col gap-1">
+          <h3 className="text-sm font-medium text-foreground">
+            {t('settings.policies.dataRead.targets')}
+          </h3>
+          {targetSettings.length === 0 ? (
+            <p className="text-sm text-foreground-lighter">
+              {t('settings.policies.dataRead.targets.none')}
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-3 text-sm">
+              {targetSettings.map((setting) => {
+                const own = modeOf(setting.params)
+                const masks = Object.hasOwn(setting.params, 'sensitiveColumns')
+                const columns = columnsOf(setting.params['sensitiveColumns'])
+                return (
+                  <li key={setting.scopeId} className="flex flex-wrap items-baseline gap-x-2">
+                    <code className="font-mono text-xs">{setting.scopeId}</code>
+                    <span>
+                      {own === undefined
+                        ? t('settings.policies.dataRead.inherits')
+                        : modeLabel(own)}
+                    </span>
+                    <span className="text-foreground-lighter">
+                      {t('settings.policies.revision', { revision: setting.revision })}
+                    </span>
+                    {masks ? (
+                      <div className="flex w-full min-w-0 flex-col gap-0.5 text-foreground-light">
+                        <span>{t('settings.policies.dataRead.masked')}</span>
+                        {columns.length === 0 ? (
+                          <span>{t('settings.policies.dataRead.masked.none')}</span>
+                        ) : (
+                          <UntrustedText
+                            text={columns.join('\n')}
+                            mono
+                            maxLines={6}
+                            label={t('settings.policies.dataRead.masked')}
+                          />
+                        )}
+                      </div>
+                    ) : null}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
       </div>
-      <div className="flex flex-col gap-1">
-        <h3 className="text-sm font-medium text-foreground">
-          {t('settings.policies.dataRead.targets')}
-        </h3>
-        {targetSettings.length === 0 ? (
-          <p className="text-sm text-foreground-lighter">
-            {t('settings.policies.dataRead.targets.none')}
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-3 text-sm">
-            {targetSettings.map((setting) => {
-              const own = modeOf(setting.params)
-              const masks = Object.hasOwn(setting.params, 'sensitiveColumns')
-              const columns = columnsOf(setting.params['sensitiveColumns'])
-              return (
-                <li key={setting.scopeId} className="flex flex-wrap items-baseline gap-x-2">
-                  <code className="font-mono text-xs">{setting.scopeId}</code>
-                  <span>
-                    {own === undefined ? t('settings.policies.dataRead.inherits') : modeLabel(own)}
-                  </span>
-                  <span className="text-foreground-lighter">
-                    {t('settings.policies.revision', { revision: setting.revision })}
-                  </span>
-                  {masks ? (
-                    <div className="flex w-full min-w-0 flex-col gap-0.5 text-foreground-light">
-                      <span>{t('settings.policies.dataRead.masked')}</span>
-                      {columns.length === 0 ? (
-                        <span>{t('settings.policies.dataRead.masked.none')}</span>
-                      ) : (
-                        <UntrustedText
-                          text={columns.join('\n')}
-                          mono
-                          maxLines={6}
-                          label={t('settings.policies.dataRead.masked')}
-                        />
-                      )}
-                    </div>
-                  ) : null}
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </div>
-      {canManage ? <DataReadForm rule={rule} line={line} /> : null}
+      {canManage ? (
+        <>
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="small"
+              aria-expanded={open}
+              aria-controls={formId}
+              onClick={() => setOpen((value) => !value)}
+            >
+              {open ? t('settings.policies.change.hide') : t('settings.policies.dataRead.change')}
+            </Button>
+          </div>
+          <div id={formId} hidden={!open}>
+            {open ? <DataReadForm rule={rule} line={line} /> : null}
+          </div>
+        </>
+      ) : null}
     </section>
   )
 }
@@ -341,9 +362,6 @@ function DataReadForm({
   const unlisted = scope !== 'installation' && chosenTarget === undefined
   return (
     <form id="data-read-form" className="flex flex-col gap-3" noValidate onSubmit={submit}>
-      <h3 className="text-sm font-medium text-foreground">
-        {t('settings.policies.dataRead.change')}
-      </h3>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field
           id={`${id}-scope`}
@@ -444,192 +462,6 @@ function DataReadForm({
           aria-invalid={error !== undefined}
           aria-describedby={`${id}-columns-description`}
           onChange={(event) => setColumns(event.target.value)}
-        />
-      </Field>
-      <div>
-        <Button type="submit" variant="default" size="small" loading={busy}>
-          {t('settings.policies.plan')}
-        </Button>
-      </div>
-    </form>
-  )
-}
-
-function RuleCard({
-  rule,
-  line,
-  canManage,
-}: {
-  readonly rule: PolicyRule
-  readonly line: StatusLine
-  readonly canManage: boolean
-}): ReactNode {
-  const [open, setOpen] = useState(false)
-  const formId = useId()
-  const settings = latestSettings(rule)
-  const changed = settings.some((setting) => !withoutEffect(rule, setting))
-  return (
-    <li data-rule={rule.id} data-state={changed ? 'changed' : 'default'}>
-      <details
-        className={`card group rounded-lg border bg-surface-100 ${changed ? 'border-warning-500' : 'border-default'}`}
-      >
-        <summary className="flex cursor-pointer flex-col gap-1 p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-          <span className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="font-mono text-sm text-foreground">{rule.id}</span>
-            <span className="flex items-center gap-2">
-              <Badge variant={changed ? 'warning' : 'default'}>
-                {changed
-                  ? t('settings.policies.state.changed')
-                  : t('settings.policies.state.default')}
-              </Badge>
-              <span className="text-xs text-foreground-lighter">
-                {t('settings.policies.version', { version: rule.version })}
-              </span>
-            </span>
-          </span>
-          <span className="text-sm text-foreground-light">{rule.description}</span>
-        </summary>
-        <div className="flex flex-col gap-3 border-t border-default p-4">
-          <Badge className="self-start">{severityLabel(rule.severity)}</Badge>
-          <p className="text-xs text-foreground-lighter">
-            {t('settings.policies.appliesTo', { kinds: rule.appliesTo.join(', ') })}
-          </p>
-          <div className="flex flex-col gap-1">
-            <p className="text-xs font-medium text-foreground">{t('settings.policies.defaults')}</p>
-            <UntrustedText
-              text={JSON.stringify(rule.defaults)}
-              mono
-              maxLines={6}
-              label={t('settings.policies.defaults')}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <p className="text-xs font-medium text-foreground">{t('settings.policies.settings')}</p>
-            {settings.length === 0 ? (
-              <p className="text-sm text-foreground-lighter">
-                {t('settings.policies.settings.none')}
-              </p>
-            ) : (
-              <ul className="flex flex-col gap-2">
-                {settings.map((setting) => (
-                  <li
-                    key={`${setting.scopeKind}:${setting.scopeId}`}
-                    className="flex flex-col gap-0.5 text-sm"
-                  >
-                    <span className="flex flex-wrap items-baseline gap-x-2">
-                      <code className="font-mono text-xs">
-                        {setting.scopeKind === 'installation'
-                          ? t('settings.policies.scope.installation')
-                          : `${setting.scopeKind} ${setting.scopeId}`}
-                      </code>
-                      <span className="text-foreground-lighter">
-                        {t('settings.policies.revision', { revision: setting.revision })}
-                      </span>
-                      <TimestampInfo timestamp={setting.createdAt} />
-                      {withoutEffect(rule, setting) ? (
-                        <Badge>{t('settings.policies.settings.noEffect')}</Badge>
-                      ) : null}
-                    </span>
-                    {withoutEffect(rule, setting) ? (
-                      <span className="text-xs text-foreground-light">
-                        {t('settings.policies.settings.noEffect.why')}
-                      </span>
-                    ) : null}
-                    <UntrustedText
-                      text={JSON.stringify(setting.params)}
-                      mono
-                      maxLines={6}
-                      label={t('settings.policies.settings')}
-                    />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          {canManage ? (
-            <div className="flex flex-col gap-2">
-              <div>
-                <Button
-                  type="button"
-                  variant="text"
-                  size="tiny"
-                  aria-expanded={open}
-                  aria-controls={formId}
-                  onClick={() => setOpen((value) => !value)}
-                >
-                  {open ? t('settings.policies.change.hide') : t('settings.policies.change')}
-                </Button>
-              </div>
-              <div id={formId} hidden={!open}>
-                {open ? <RuleForm rule={rule} line={line} /> : null}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      </details>
-    </li>
-  )
-}
-
-function RuleForm({
-  rule,
-  line,
-}: {
-  readonly rule: PolicyRule
-  readonly line: StatusLine
-}): ReactNode {
-  const { client } = useApi()
-  const createPlan = usePlanAction()
-  const id = useId()
-  const [text, setText] = useState(JSON.stringify(installationParams(rule), null, 2))
-  const [error, setError] = useState<string | undefined>()
-  const [busy, setBusy] = useState(false)
-  const inFlight = useRef(false)
-
-  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
-    const params = parseParams(text)
-    if (params === undefined) {
-      setError(t('settings.policies.params.invalid'))
-      return
-    }
-    setError(undefined)
-    if (inFlight.current) return
-    inFlight.current = true
-    setBusy(true)
-    line.clear()
-    try {
-      await createPlan(() =>
-        client.operation('planPolicySettings', {
-          body: { ruleId: rule.id, scopeKind: 'installation', scopeId: 'installation', params },
-        }),
-      )
-    } catch (failure) {
-      line.fail(failure)
-    } finally {
-      inFlight.current = false
-      setBusy(false)
-    }
-  }
-
-  return (
-    <form className="rule-form flex flex-col gap-2" noValidate onSubmit={submit}>
-      <Field
-        id={`${id}-params`}
-        label={t('settings.policies.params', { rule: rule.id })}
-        description={t('settings.policies.params.hint')}
-        error={error}
-      >
-        <Textarea
-          id={`${id}-params`}
-          rows={5}
-          spellCheck={false}
-          autoComplete="off"
-          className="font-mono text-xs"
-          value={text}
-          aria-invalid={error !== undefined}
-          aria-describedby={`${id}-params-description`}
-          onChange={(event) => setText(event.target.value)}
         />
       </Field>
       <div>

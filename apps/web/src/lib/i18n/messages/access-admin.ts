@@ -39,11 +39,6 @@ export const accessAdminMessages = {
   'people.filter.state.all': 'All states',
   'people.filter.count': 'Showing {shown} of {total} people.',
   'people.assign.open': 'Assign a role',
-  'people.assign.region': 'Assign a role',
-  'people.assign.title': 'Assign a role to',
-  'people.assign.description':
-    'This creates a plan to bind the role. Nothing changes until the plan is approved and applied; its review page opens next.',
-  'people.assign.close': 'Close role form',
   'people.name': 'Name',
   'people.email': 'Address',
   'people.email.none': 'None (erased)',

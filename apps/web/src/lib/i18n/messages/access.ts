@@ -132,16 +132,12 @@ export const accessMessages = {
   'access.services.empty.body': 'The read succeeded and found no service accounts.',
   'access.services.more':
     'More service accounts exist than one read returns; the first {count} are shown.',
-  'access.services.create.title': 'Create a service account',
-  'access.services.create.description':
-    'It starts with no role and no credential, and you are its responsible person. Give it a role through an access plan, then a key.',
   'access.services.create.name': 'Name',
   'access.services.create.hint':
     'Shown to administrators and kept permanently in the audit log. Do not enter personal data.',
   'access.services.create.invalid':
     'Enter a name of 1 to 128 characters without control characters.',
   'access.services.create.submit': 'Create service account',
-  'access.services.create.done': 'Service account created. It has no role and no credential yet.',
 
   'access.service.name': 'Service account name',
   'access.service.state.invited': 'Invited',
@@ -217,7 +213,6 @@ export const accessMessages = {
   'access.service.apiKey.submit': 'Create API key',
   'access.service.apiKey.done': 'API key created. Copy it now; it is shown only this once.',
 
-  'access.service.lifecycle.title': 'Account',
   'access.service.lifecycle.description':
     'Disabling stops the account, its API keys and its machine grant at once and is audited. Enabling it again and erasing it are plans that need approval.',
   'access.service.disable': 'Disable',

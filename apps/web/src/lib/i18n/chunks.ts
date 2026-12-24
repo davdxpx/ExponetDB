@@ -93,7 +93,7 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
   backups: ['targetBackups', 'repositoryLifecycle'],
   // What a person reads and does to decide about a plan.
   approvals: ['planDecision'],
-  // The policy rules in plain words, on the page of a plan.
+  // The policy rules in plain words, on the page of a plan and on the policies page.
   'policy-rules': ['policyRules'],
 }
 
@@ -174,7 +174,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
     chunks.add('break-glass')
   }
   if (anyUnder(path, ['/approvals', '/changes'])) chunks.add('approvals')
-  if (under(path, '/changes/plans')) chunks.add('policy-rules')
+  if (anyUnder(path, ['/changes/plans', '/settings/policies'])) chunks.add('policy-rules')
   if (PERFORMANCE.test(path)) chunks.add('performance')
   if (BACKUPS.test(path)) chunks.add('backups')
   return [...chunks]

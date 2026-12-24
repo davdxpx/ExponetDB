@@ -1,5 +1,4 @@
 import { Badge, Button } from '@exponetdb/ui'
-import { type KeyValueItem, KeyValueList } from '@exponetdb/ui-patterns'
 import { type ReactNode, useRef, useState } from 'react'
 import type { ResponseOf } from '../../lib/api/client.ts'
 import { useApi } from '../../lib/api/context.tsx'
@@ -19,10 +18,13 @@ type ApprovalRules = NonNullable<ResponseOf<'getPolicySettings'>['approvals']>
  */
 export function ApprovalRulesSection({
   approvals,
+  refusing,
   line,
   canManage,
 }: {
   readonly approvals: ApprovalRules
+  /** The rules whose number of approvals cannot be used, so that they refuse everything. */
+  readonly refusing: number
   readonly line: StatusLine
   readonly canManage: boolean
 }): ReactNode {
@@ -31,10 +33,6 @@ export function ApprovalRulesSection({
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
   const self = approvals.selfApproval
-  const source = (s: 'default' | 'setting', revision: number | null) =>
-    s === 'default'
-      ? t('policies.approvals.source.default')
-      : t('policies.approvals.source.setting', { revision: String(revision ?? '') })
 
   const toggleSelf = async (): Promise<void> => {
     if (inFlight.current) return
@@ -60,88 +58,81 @@ export function ApprovalRulesSection({
     }
   }
 
-  const facts: KeyValueItem[] = [
-    {
-      id: 'approvers',
-      label: t('policies.approvals.approvers'),
-      value: t('policies.approvals.approvers.body', {
-        permission: approvals.approvers.permission,
-        roles: approvals.approvers.roles.join(', '),
-      }),
-    },
-    {
-      id: 'self',
-      label: t('policies.approvals.self'),
-      value: (
-        <span className="flex flex-col gap-1">
-          <span>
-            {self.allowed
-              ? t('policies.approvals.self.allowed', {
-                  minutes: String(Math.round(self.criticalCoolingSeconds / 60)),
-                })
-              : t('policies.approvals.self.denied')}
-          </span>
-          <span className="text-xs text-foreground-lighter">
-            {source(self.source, self.revision)}
-          </span>
-        </span>
-      ),
-    },
-    {
-      id: 'required',
-      label: t('policies.approvals.required'),
-      value:
-        approvals.requirements.length === 0 ? (
-          t('policies.approvals.required.none')
-        ) : (
-          <ul className="flex flex-col gap-1.5">
-            {approvals.requirements.map((rule) => (
-              <li key={rule.ruleId} className="flex flex-col gap-0.5">
-                <span className="flex flex-wrap items-baseline gap-2">
-                  <code className="font-mono text-xs">{rule.ruleId}</code>
-                  <Badge>
-                    {t('policies.approvals.required.count', { count: String(rule.approvals) })}
-                  </Badge>
-                  <span className="text-xs text-foreground-lighter">
-                    {source(rule.source, null)}
-                  </span>
-                </span>
-                <span className="text-xs text-foreground-light">{rule.description}</span>
-                {rule.targetOverrides === 0 ? null : (
-                  <span className="text-xs text-foreground-lighter">
-                    {t('policies.approvals.required.overrides', {
-                      count: String(rule.targetOverrides),
-                    })}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        ),
-    },
-    {
-      id: 'change',
-      label: t('policies.approvals.change'),
-      value: approvals.changeBy.callerIsOwner
-        ? t('policies.approvals.change.owner')
-        : t('policies.approvals.change.other', { permission: approvals.changeBy.tighten }),
-    },
-  ]
+  const asking = approvals.requirements.filter((rule) => rule.approvals > 0)
+  const counts = asking.map((rule) => rule.approvals)
+  const differing = approvals.requirements.filter((rule) => rule.targetOverrides > 0).length
+  const seconds = self.criticalCoolingSeconds
   // Forbidding self-approval tightens (policy.manage); allowing it loosens (an owner).
   const mayToggle = canManage && (self.allowed || approvals.changeBy.callerIsOwner)
   return (
     <section
       aria-labelledby="policy-approvals-title"
-      className="flex flex-col gap-3 rounded-lg border border-default bg-surface-100 p-5"
+      className="flex flex-col gap-4"
       data-slot="approval-rules"
     >
       <h2 id="policy-approvals-title" className="text-base font-medium text-foreground">
         {t('policies.approvals.title')}
       </h2>
-      <p className="text-sm text-foreground-light">{t('policies.approvals.description')}</p>
-      <KeyValueList items={facts} layout="stacked" />
-      {mayToggle ? (
-        <div>
+      <dl className="grid grid-cols-1 divide-y divide-border rounded-lg border border-default bg-surface-100 md:grid-cols-3 md:divide-x md:divide-y-0">
+        <Fact
+          label={t('policies.approvals.approvers')}
+          value={
+            <span className="flex flex-wrap gap-1.5">
+              {approvals.approvers.roles.map((role) => (
+                <Badge key={role}>{role}</Badge>
+              ))}
+            </span>
+          }
+          note={t('policies.approvals.approvers.body', {
+            permission: approvals.approvers.permission,
+          })}
+        />
+        <Fact
+          label={t('policies.approvals.required')}
+          value={
+            counts.length > 0
+              ? manyPeople(Math.min(...counts), Math.max(...counts))
+              : refusing > 0
+                ? t('policies.approvals.required.unusable')
+                : t('policies.approvals.required.none')
+          }
+          note={[
+            t('policies.approvals.required.body', { count: counts.length }),
+            ...(refusing === 0
+              ? []
+              : [t('policies.approvals.required.refusing', { count: refusing })]),
+            ...(differing === 0
+              ? []
+              : [t('policies.approvals.required.differ', { count: differing })]),
+          ].join(' ')}
+        />
+        <Fact
+          label={t('policies.approvals.self')}
+          value={t(self.allowed ? 'policies.approvals.self.yes' : 'policies.approvals.self.no')}
+          note={[
+            self.allowed
+              ? t('policies.approvals.self.allowed')
+              : t('policies.approvals.self.denied'),
+            ...(!self.allowed || seconds === 0
+              ? []
+              : seconds % 60 === 0
+                ? [t('policies.approvals.self.coolingMinutes', { minutes: seconds / 60 })]
+                : [t('policies.approvals.self.cooling', { seconds })]),
+            ...(self.source === 'default'
+              ? []
+              : [
+                  t('policies.approvals.source.setting', { revision: String(self.revision ?? '') }),
+                ]),
+          ].join(' ')}
+        />
+      </dl>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <p className="max-w-prose text-sm text-foreground-light">
+          {approvals.changeBy.callerIsOwner
+            ? t('policies.approvals.change.owner')
+            : t('policies.approvals.change.other', { permission: approvals.changeBy.tighten })}
+        </p>
+        {mayToggle ? (
           <Button
             type="button"
             variant="outline"
@@ -153,12 +144,34 @@ export function ApprovalRulesSection({
               ? t('policies.approvals.self.forbid')
               : t('policies.approvals.self.allow')}
           </Button>
-        </div>
-      ) : canManage && !self.allowed ? (
-        <p className="text-xs text-foreground-lighter">
-          {t('policies.approvals.self.loosenOwnerOnly')}
-        </p>
-      ) : null}
+        ) : null}
+      </div>
     </section>
+  )
+}
+
+function manyPeople(fewest: number, most: number): string {
+  return fewest === most
+    ? t('policies.approvals.required.count', { count: most })
+    : t('policies.approvals.required.range', { fewest, most })
+}
+
+function Fact({
+  label,
+  value,
+  note,
+}: {
+  readonly label: string
+  readonly value: ReactNode
+  readonly note: string
+}): ReactNode {
+  return (
+    <div className="flex flex-col gap-1.5 p-4">
+      <dt className="text-xs text-foreground-lighter">{label}</dt>
+      <dd className="flex flex-col gap-1.5">
+        <span className="text-base font-medium text-foreground">{value}</span>
+        {note === undefined ? null : <span className="text-xs text-foreground-light">{note}</span>}
+      </dd>
+    </div>
   )
 }

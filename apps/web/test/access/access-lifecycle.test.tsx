@@ -381,7 +381,17 @@ describe('the approval rules on the policies page', () => {
   function policyWorld(callerIsOwner: boolean, allowed: boolean): World {
     const world = new World()
     world.on('GET', '/api/v1/policy-settings', {
-      rules: [],
+      rules: [
+        {
+          appliesTo: ['access.identity.erase'],
+          defaults: { approvals: 1 },
+          description: 'Erasing an identity needs a human approval.',
+          id: 'access.erase-approval',
+          settings: [],
+          severity: 'require',
+          version: 1,
+        },
+      ],
       approvals: {
         approvers: {
           permission: 'plans.approve',
@@ -429,12 +439,17 @@ describe('the approval rules on the policies page', () => {
       return { status: 201, json: plan() }
     })
     const { container, router } = mountApp('/settings/policies', world)
-    const section = await screen.findByRole('region', { name: 'Approvals' })
-    expect(section.textContent).toContain('owner, admin, operator')
+    const section = await screen.findByRole('region', { name: 'Who approves a change' })
+    for (const role of ['owner', 'admin', 'operator']) {
+      expect(within(section).getByText(role)).toBeInTheDocument()
+    }
     expect(section.textContent).toContain('waits 10 minutes')
-    expect(section.textContent).toContain('access.erase-approval')
-    expect(section.textContent).toContain('2 targets have their own setting.')
-    expect(section.textContent).toContain('Loosening')
+    expect(section.textContent).toContain('1 rule has settings of single targets.')
+    expect(section.textContent).toContain('takes an owner')
+    const rule = document.querySelector('[data-rule="access.erase-approval"]')
+    expect(rule?.textContent).toContain('access.erase-approval')
+    expect(rule?.textContent).toContain('1 person')
+    expect(rule?.textContent).toContain('2 targets have their own setting')
     expect(await axeViolations(container)).toEqual([])
     await user.click(within(section).getByRole('button', { name: 'Plan requiring another person' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
@@ -442,12 +457,14 @@ describe('the approval rules on the policies page', () => {
 
   it('offers allowing self-approval only to an owner', async () => {
     mountApp('/settings/policies', policyWorld(false, false))
-    const section = await screen.findByRole('region', { name: 'Approvals' })
+    const section = await screen.findByRole('region', { name: 'Who approves a change' })
     expect(within(section).queryByRole('button')).toBeNull()
-    expect(section.textContent).toContain('Only an owner can allow self-approval.')
+    expect(section.textContent).toContain(
+      'Allowing it, or changing how many people a rule needs, takes an owner.',
+    )
     cleanup()
     mountApp('/settings/policies', policyWorld(true, false))
-    const owner = await screen.findByRole('region', { name: 'Approvals' })
+    const owner = await screen.findByRole('region', { name: 'Who approves a change' })
     expect(
       within(owner).getByRole('button', { name: 'Plan allowing self-approval' }),
     ).toBeInTheDocument()

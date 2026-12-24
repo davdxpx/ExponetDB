@@ -40,7 +40,6 @@ export const accessLifecycleMessages = {
   'access.review.empty.body':
     'No live role binding covers a production scope. Owners always do; if none is listed, the read was cut.',
   'access.review.column.who': 'Who',
-  'access.review.column.role': 'Role',
   'access.review.column.scope': 'Where',
   'access.review.column.grantedBy': 'Granted by',
   'access.review.column.since': 'Since',
@@ -87,30 +86,43 @@ export const accessLifecycleMessages = {
   'audit.details.access.rule': 'Rule {rule}, revision {revision}',
 
   // ----- approval rules on the policies page -----
-  'policies.approvals.title': 'Approvals',
-  'policies.approvals.description':
-    'Who may approve a plan, whether a person may approve their own, and which changes need an approval. These are the rules in effect now.',
+  'policies.approvals.title': 'Who approves a change',
   'policies.approvals.approvers': 'Who may approve',
   'policies.approvals.approvers.body':
-    'People holding {permission}: the roles {roles}. Agents and service accounts never approve.',
+    'People who hold {permission}. Agents and service accounts never approve.',
   'policies.approvals.self': 'Approving your own plan',
+  'policies.approvals.self.yes': 'Allowed',
+  'policies.approvals.self.no': 'Not allowed',
   'policies.approvals.self.allowed':
-    'Allowed, with an explicit acknowledgement. A critical plan waits {minutes} minutes after the approval and needs a fresh confirmation at apply.',
-  'policies.approvals.self.denied': 'Not allowed: another person must approve.',
-  'policies.approvals.source.default': 'Default',
-  'policies.approvals.source.setting': 'Set (revision {revision})',
-  'policies.approvals.required': 'Changes that need an approval',
-  'policies.approvals.required.none': 'No rule asks for an approval at the installation.',
-  'policies.approvals.required.count': '{count} approval(s)',
-  'policies.approvals.required.overrides': '{count} targets have their own setting.',
-  'policies.approvals.change': 'Who may change these rules',
+    'With an explicit confirmation. A role given in one product or project may need somebody else.',
+  'policies.approvals.self.cooling':
+    'A critical plan waits {seconds, plural, one {# second} other {# seconds}} and needs a fresh confirmation at apply.',
+  'policies.approvals.self.coolingMinutes':
+    'A critical plan waits {minutes, plural, one {# minute} other {# minutes}} and needs a fresh confirmation at apply.',
+  'policies.approvals.self.denied':
+    'Another person must approve. What an agent planned for you does not count as your own.',
+  'policies.approvals.source.setting': 'Set (revision {revision}).',
+  'policies.approvals.required': 'How many it takes',
+  'policies.approvals.required.none': 'No approval',
+  'policies.approvals.required.body':
+    'At the installation, {count, plural, one {# rule below asks} other {# rules below ask}} for an approval.',
+  'policies.approvals.required.differ':
+    '{count, plural, one {# rule has} other {# rules have}} settings of single targets.',
+  'policies.approvals.required.refusing':
+    '{count, plural, one {# rule refuses} other {# rules refuse}} everything: the setting cannot be used.',
+  'policies.approvals.required.count': '{count, plural, one {# person} other {# people}}',
+  'policies.approvals.required.range': '{fewest} to {most} people',
+  'policies.approvals.required.unusable': 'Refuses everything',
+  'policies.approvals.required.unusable.why':
+    'A value set here cannot be used. The rule refuses everything it covers until it is fixed.',
+  'policies.approvals.required.overrides':
+    '{count, plural, one {# target has its own setting} other {# targets have their own setting}}',
   'policies.approvals.change.owner':
-    'You are an owner: you may tighten and loosen them through a policy plan.',
+    'You are an owner: you may make these rules stricter or looser.',
   'policies.approvals.change.other':
-    'Holders of {permission} may tighten them through a policy plan. Loosening (for example allowing self-approval) needs an owner.',
+    'Whoever holds {permission} may forbid approving your own plan. Allowing it, or changing how many people a rule needs, takes an owner.',
   'policies.approvals.self.allow': 'Plan allowing self-approval',
   'policies.approvals.self.forbid': 'Plan requiring another person',
-  'policies.approvals.self.loosenOwnerOnly': 'Only an owner can allow self-approval.',
 
   // ----- API key last use -----
   'access.keys.lastUse.client': 'Which client used it is not recorded.',

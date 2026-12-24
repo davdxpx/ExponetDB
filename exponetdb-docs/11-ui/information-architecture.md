@@ -162,9 +162,9 @@ where, granted by, since, until, covered production targets, flags with
 binding; above them, only while there are any, the service accounts
 somebody left behind, each with a link to decide; the audit event details show an "Access change" row with who got
 which role where, until when, which key, label and scopes, and that the
-worker executed it for the actor (F-3); the policies page shows an
-"Approvals" section with who may approve, self-approval, the changes that
-need an approval and who may change them, and plans tightening
+worker executed it for the actor (F-3); the policies page opens
+with "Who approves a change": who may approve, how many people it takes,
+self-approval and who may change that, and plans tightening
 self-approval, loosening only for an owner (F-10); an API key row says the
 using client is not recorded (F-14)) and
 Connected applications (`/access/connected-apps`, `GET /grants` with client,
@@ -185,8 +185,11 @@ export for `policy.manage` (re-authentication, a `Blob` download, the next
 part through the cursor; the personal-data warning and the offline
 procedure of `audit.md` §5.1 as text). **Settings:** products, environments
 (tier from the contract with the production chip, evidence chain; changes
-are plans), policies (the `data.read` mode per tier first; changes through
-`POST /policy-settings/plans` for the installation or one target),
+are plans), policies (who approves first, then the `data.read` mode per tier, then every
+rule by area in plain words with the number of people it asks for: the list opens with the rules
+that need an approval, one set to a value it cannot use, such as 0 approvals, says that it refuses everything, a search
+looks through all rules, and a row opens to the rule's id, version, own description, defaults and
+settings; changes through `POST /policy-settings/plans` for the installation or one target),
 installation and its health (unobserved components listed as not observed),
 the notification inbox (`/settings/notifications`) and, for
 `policy.manage`, the webhook channels (changes only through planned

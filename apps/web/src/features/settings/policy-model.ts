@@ -1,3 +1,4 @@
+import type { ResponseOf } from '../../lib/api/client.ts'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import type { PolicyRule } from './keys.ts'
 
@@ -52,6 +53,107 @@ export function latestSettings(rule: PolicyRule): Setting[] {
 /** Whether a stored setting changes nothing: that of one target, for a rule not decided per target. */
 export const withoutEffect = (rule: PolicyRule, setting: Setting): boolean =>
   rule.takesTargetSettings === false && setting.scopeKind === 'target'
+
+/** Whether a setting that has an effect was stored for the rule. */
+export const isChanged = (rule: PolicyRule): boolean =>
+  latestSettings(rule).some((setting) => !withoutEffect(rule, setting))
+
+export type ApprovalRequirement = NonNullable<
+  ResponseOf<'getPolicySettings'>['approvals']
+>['requirements'][number]
+
+/** What the server says a rule asks for; nothing from a server that does not say it. */
+export const requirementOf = (
+  requirements: readonly ApprovalRequirement[] | undefined,
+  rule: PolicyRule,
+): ApprovalRequirement | undefined => requirements?.find((entry) => entry.ruleId === rule.id)
+
+/**
+ * How many people have to approve because of a rule, at the installation; `undefined` for a rule
+ * that has nothing to do with approvals. 0 never means "none needed", see `refusesAll`.
+ */
+export function approvalNeed(
+  rule: PolicyRule,
+  requirement: ApprovalRequirement | undefined,
+): number | undefined {
+  if (requirement === undefined) return undefined
+  return requirement.approvals > 0 || Object.hasOwn(rule.defaults, 'approvals')
+    ? requirement.approvals
+    : undefined
+}
+
+const within = (value: unknown, most: number): boolean =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= most
+
+/** Whether a rule that asks for a fresh confirmation is set to a time it cannot use. */
+const badReauth = (rule: PolicyRule, params: Readonly<Record<string, Json>>): boolean =>
+  Object.hasOwn(rule.defaults, 'reauthWithinSeconds') && !within(params['reauthWithinSeconds'], 900)
+
+/**
+ * Whether a rule refuses everything it covers at the installation, because it is set to a number
+ * of approvals (0 among them) or to a time it cannot use: the policy engine denies a `require`
+ * rule that names nothing to do (`packages/policy/src/engine.ts`).
+ */
+export const refusesAll = (
+  rule: PolicyRule,
+  requirement: ApprovalRequirement | undefined,
+): boolean => approvalNeed(rule, requirement) === 0 || badReauth(rule, installationParams(rule))
+
+/** The same at one target with a setting of its own. */
+export function refusesAllAt(rule: PolicyRule, setting: Setting): boolean {
+  if (setting.scopeKind !== 'target' || withoutEffect(rule, setting)) return false
+  const params = targetParams(rule, setting.scopeId)
+  return (
+    (Object.hasOwn(rule.defaults, 'approvals') && !within(params['approvals'], 10)) ||
+    badReauth(rule, params)
+  )
+}
+
+/** The areas of the rule list, in its order. */
+export const RULE_AREAS = [
+  'migrations',
+  'servers',
+  'backups',
+  'access',
+  'breakGlass',
+  'other',
+] as const
+export type RuleArea = (typeof RULE_AREAS)[number]
+
+const AREA_OF: Readonly<Record<string, RuleArea>> = {
+  migration: 'migrations',
+  drift: 'migrations',
+  target: 'servers',
+  registry: 'servers',
+  node: 'servers',
+  connections: 'servers',
+  data: 'servers',
+  backup: 'backups',
+  restore: 'backups',
+  access: 'access',
+  approval: 'access',
+  authorization: 'access',
+  breakglass: 'breakGlass',
+}
+
+/** The area of a rule by the first part of its id; `other` for one this Web App does not know. */
+export function areaOf(id: string): RuleArea {
+  const [prefix = ''] = id.split('.')
+  return Object.hasOwn(AREA_OF, prefix) ? (AREA_OF[prefix] as RuleArea) : 'other'
+}
+
+const AREA_LABEL: Readonly<Record<RuleArea, MessageKey>> = {
+  migrations: 'settings.policies.area.migrations',
+  servers: 'settings.policies.area.servers',
+  backups: 'settings.policies.area.backups',
+  access: 'settings.policies.area.access',
+  breakGlass: 'settings.policies.area.breakGlass',
+  other: 'settings.policies.area.other',
+}
+
+export function areaLabel(area: RuleArea): string {
+  return t(AREA_LABEL[area])
+}
 
 /** The parameters in effect at the installation: defaults, then the latest installation revision. */
 export function installationParams(rule: PolicyRule): Readonly<Record<string, Json>> {

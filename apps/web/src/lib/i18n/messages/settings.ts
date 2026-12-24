@@ -41,7 +41,7 @@ export const settingsMessages = {
   // ----- projects -----
   'settings.projects.title': 'Projects',
   'settings.projects.description':
-    'The projects of each product: the second part of every target path, with the schemas a fingerprint and a drift check cover. A new project and every change are plans.',
+    'The projects of each product, with the schemas a drift check covers. A new project and every change are plans.',
   'settings.projects.list': 'Projects',
   'settings.projects.what': 'Project list',
   'settings.projects.more':
@@ -63,7 +63,6 @@ export const settingsMessages = {
     'One schema name per line. pg_catalog, information_schema and exponetdb are always excluded.',
   'settings.projects.scope.invalid':
     'Use 1 to 63 characters per name without control characters, and at most 256 names.',
-  'settings.projects.evidence': 'Evidence chain',
   'settings.projects.evidence.follows': 'Follows the evidence chain of its product',
   'settings.projects.evidence.skipped': 'Skips the evidence chain for',
   'settings.projects.edit': 'Edit project',
@@ -84,7 +83,7 @@ export const settingsMessages = {
   'settings.projects.diff.allSchemas': 'Every schema except the system schemas',
   'settings.projects.diff.nothing': 'None',
   'settings.projects.diff.note':
-    'This is what you typed against what the registry holds now. The plan review shows what the server decides, including how much approval the change needs.',
+    'What you typed against what is stored now. The plan shows what the server decides and which approvals it needs.',
   'settings.projects.create.product': 'Product',
   'settings.projects.create.product.placeholder': 'Choose a product',
   'settings.projects.create.product.required': 'Choose a product.',
@@ -130,15 +129,24 @@ export const settingsMessages = {
   // ----- policies -----
   'settings.policies.title': 'Policies',
   'settings.policies.description':
-    'The rules every plan and request is checked against, their defaults and the settings in effect. A change is a plan; its review shows whether it lowers safety, which only an owner may plan.',
+    'What every plan and request is checked against. A change is a plan; one that lowers safety, or whose effect is not known, takes an owner.',
   'settings.policies.what': 'Policy settings',
   'settings.policies.empty.title': 'No policy rules',
   'settings.policies.empty.body': 'The read succeeded and listed no rules.',
   'settings.policies.manage.missing':
-    'You can see the rules. Changing a setting needs the permission policy.manage for the whole installation.',
-  'settings.policies.rules': 'Other rules',
+    'You can read the rules. Changing one needs the permission policy.manage for the whole installation.',
+  'settings.policies.rules': 'The rules',
+  'settings.policies.view.approval': 'Need an approval',
+  'settings.policies.view.all': 'All',
+  'settings.policies.search': 'Search all rules',
+  'settings.policies.shown': '{shown} of {total} rules',
+  'settings.policies.area.migrations': 'Migrations',
+  'settings.policies.area.servers': 'Databases and servers',
+  'settings.policies.area.backups': 'Backups and restores',
+  'settings.policies.area.access': 'Access and approvals',
+  'settings.policies.area.breakGlass': 'Break-glass',
+  'settings.policies.area.other': 'Other',
   'settings.policies.state.changed': 'Changed',
-  'settings.policies.state.default': 'Default',
   'settings.policies.version': 'Version {version}',
   'settings.policies.appliesTo': 'Applies to: {kinds}',
   'settings.policies.defaults': 'Defaults',
@@ -155,32 +163,30 @@ export const settingsMessages = {
   'settings.policies.change.hide': 'Close',
   'settings.policies.params': 'Parameters of {rule} (JSON object)',
   'settings.policies.params.hint':
-    'Only the parameters the rule declares, with the type of its default. The server refuses anything else.',
+    'Only the parameters of this rule, each with the type of its default.',
   'settings.policies.params.invalid':
     'Enter a JSON object whose names start with a letter, such as {"mode": "by_tier"}.',
   'settings.policies.plan': 'Create plan to change setting',
   'settings.policies.scope': 'Applies to',
-  'settings.policies.scope.hint': 'The installation, or one target (its own setting wins there).',
+  'settings.policies.scope.hint': 'A target’s own setting wins there.',
   'settings.policies.scope.installation': 'The whole installation',
   'settings.policies.scope.target': '{path} ({tier})',
   'settings.policies.scope.cut':
-    'Only the first {count} targets are listed; type the ID of another target below.',
+    'Only the first {count} targets are listed; type the ID of another below.',
   'settings.policies.scope.typed': 'Or a target by its ID',
-  'settings.policies.scope.typed.hint':
-    'The target’s ID from its page or from exponetdb target list (tgt_…). The server checks it when the plan is made.',
-  'settings.policies.scope.typed.invalid':
-    'Enter a target ID such as tgt_01J… (26 characters after tgt_).',
+  'settings.policies.scope.typed.hint': 'From its page or from exponetdb target list.',
+  'settings.policies.scope.typed.invalid': 'Enter a target ID: tgt_ and 26 characters.',
   'settings.policies.scope.typedOption': 'Target {id} (typed)',
   'settings.policies.dataRead.unknownTier':
-    'The tier of this target is not known here. If it is production, the rules for production apply to it.',
+    'The tier of this target is not known here. If it is production, the rules for production apply.',
   'settings.policies.scope.targetsFailed':
     'The targets could not be read ({reason}); choose the installation, or type a target’s ID below.',
-  'settings.policies.dataRead.title': 'Data reads by tier',
+  'settings.policies.dataRead.title': 'Who reads rows',
   'settings.policies.dataRead.description':
-    'Who may read rows of a target (OD-13). An agent is every caller that is not a person in the Web App or the first-party CLI: an MCP client, a service account, an API key, CI. No scope lifts this rule.',
+    'An agent is every caller that is not a person in the Web App or the CLI: an MCP client, a service account, an API key, CI. No scope lifts this rule.',
   'settings.policies.dataRead.missing': 'This installation reports no data.read rule.',
   'settings.policies.dataRead.invalid':
-    'The installation’s data.read setting is not valid. The rule refuses every data read until it is fixed.',
+    'The installation’s setting is not valid. Nobody reads rows until it is fixed, except on targets with a valid setting of their own.',
   'settings.policies.dataRead.current': 'At the installation: {mode}.',
   'settings.policies.dataRead.caption': 'Who reads rows on each tier',
   'settings.policies.dataRead.tier': 'Tier',
@@ -218,7 +224,7 @@ export const settingsMessages = {
   // ----- installation -----
   'settings.installation.title': 'Installation',
   'settings.installation.description':
-    'This installation of ExponetDB and the health of its Control Plane. What this release cannot observe is listed as such, never counted as operational.',
+    'This installation of ExponetDB and the health of its Control Plane. What it cannot observe is listed as such.',
   'settings.installation.about': 'About this installation',
   'settings.installation.what': 'Installation details',
   'settings.installation.id': 'Installation ID',
@@ -273,7 +279,7 @@ export const settingsMessages = {
     'This note is kept permanently with the grant and can never be changed or erased. Do not enter personal data. 1 to {max} characters.',
   'settings.breakGlass.review.count': '{count} of {max} characters',
   'settings.breakGlass.review.stillActive':
-    'This grant is still active. The server accepts a review only after its time box ends, its uses run out or it is revoked, and refuses it until then.',
+    'This grant is still active. It can be reviewed once its time or its uses run out, or it is revoked.',
   'settings.breakGlass.review.submit': 'Record review',
   'settings.breakGlass.review.confirm.title': 'Record this review permanently',
   'settings.breakGlass.review.confirm.body':

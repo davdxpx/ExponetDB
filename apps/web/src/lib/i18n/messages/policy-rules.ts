@@ -204,7 +204,7 @@ export const policyRuleMessages = {
     'Earlier emergency access is reviewed before there is a new one.',
   'policyRule.breakglass.review-backlog.here': 'Reviews for this person are overdue.',
   'policyRule.breakglass.notification-minimum.wants':
-    'The owners are told outside ExponetDB when emergency access is used.',
+    'The owners are told outside ExponetDB when emergency access is used, unless going on without that is allowed and accepted.',
   'policyRule.breakglass.notification-minimum.here':
     'No such way is set up, and going on without it was not accepted or is not allowed.',
   'policyRule.breakglass.scope.wants': 'Emergency access ends soon and is used only a few times.',
