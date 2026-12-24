@@ -238,11 +238,7 @@ jobs:
           cache: false
 
       - name: PostgreSQL 16, 17 and 18 from PGDG
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -q postgresql-16 postgresql-17 postgresql-18
+        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-16 postgresql-17 postgresql-18
 
       - name: Switchovers and new major versions, each server 3 s late
         working-directory: agent/node
@@ -275,11 +271,7 @@ jobs:
           cache: false
 
       - name: PostgreSQL 17 from PGDG
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -q postgresql-17
+        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-17
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
