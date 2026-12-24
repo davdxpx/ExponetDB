@@ -249,7 +249,7 @@ execution and measurement.
 
 | Aspect | Rule |
 |---|---|
-| Cadence | every week by itself where restores into scratch are activated (below); a policy may ask for more often. Without the activation: per environment in the backup policy |
+| Cadence | every week by itself where `EXPONETDB_RESTORE_DRILLS` is `weekly` (below); a policy may ask for more often. Without it: per environment in the backup policy |
 | Source selection | a person chooses: latest backup, an older backup within retention, or a PITR to a random point inside the window; the schedule takes the first two in turn |
 | Destination | always scratch on the database host or a dedicated drill host; never a registered target |
 | Evidence | the counted numbers (`counts`: tables, rows, roles and, per database, tables, empty tables, rows, grants, policies), phase timings, verification results, backup and WAL identifiers, engine version, sizes, operator, deviations |
@@ -275,7 +275,7 @@ proof. A drill recorded before the census existed, and an offline attestation, c
 neither `restoreTest`, the protection state nor the measured RTO; a cluster that has only
 such drills reads `unproven` with the reason `drill_not_counted`.
 
-**[DECIDED]** (2026-12-22) **The weekly drill runs by itself.** The worker task
+**[DECIDED]** (2026-12-22; its own switch 2026-12-24) **The weekly drill runs by itself** where an operator switched it on. The worker task
 `backups.scheduled_drills` (every 10 minutes) looks at every active cluster with a live
 pgBackRest repository and starts one drill as the system actor:
 
@@ -288,7 +288,7 @@ pgBackRest repository and starts one drill as the system actor:
   it keeps away from the times of day at which the catalog shows backups of the last 40 days, on any cluster
   of the same server: it starts only where the time it needs fits before the next one, and is
   stopped half an hour before that. The time it needs is half as much again as the longest of
-  the last three restores of the repository; twice as long as one that did not get through; three hours while none ever did, and at most. Where backups leave no such gap it
+  the last three restores of the repository and the last that got through; twice as long as one that did not get through; three hours while none ever did, and at most. Where backups leave no such gap it
   starts in any gap and is not stopped. A backup at a time the catalog has never shown can run beside it: that is safe, and both take longer.
 - **Room.** The node refuses a restore whose backup and a tenth do not fit. A scheduled
   drill needs more: twice the size of the repository's largest listed backup must be
@@ -335,7 +335,7 @@ pgBackRest repository and starts one drill as the system actor:
   still there and discards the copy, at any hour, then after one, two, four hours and so on, at
   least once a day while the node answers. An operation that ended in `needs_attention` with an error in its
   verification is left to a person until three and a quarter hours after the restore began, then closed the same way. This
-  goes on where `EXPONETDB_RESTORE_EXECUTION` was switched off since. A short failure of the Control Store
+  goes on where the schedule or `EXPONETDB_RESTORE_EXECUTION` was switched off since. A short failure of the Control Store
   does not lead there: the verification is repeated for some minutes, and one that lost its
   lease meanwhile is taken up by the next worker. A server the copy's user started without `-D`
   keeps it from being removed. A drill a person
@@ -352,12 +352,17 @@ pgBackRest repository and starts one drill as the system actor:
   verified. The nightly check reads every new backup, so the drill of the newest one waits for
   it. Where checks are not activated (`EXPONETDB_BACKUP_EXECUTION`), somebody has to check a backup first
   (the log then says `restore.source-verified`).
-- **Its switch** is `EXPONETDB_RESTORE_EXECUTION`: `disabled` starts none, `scratch` and `all` do.
+- **Its switch** is `EXPONETDB_RESTORE_DRILLS` at the worker: `disabled` (the default) or `weekly`. `weekly` acts only
+  where `EXPONETDB_RESTORE_EXECUTION` is `scratch` or `all`; a drill a person starts needs that setting alone. Run one
+  by hand and watch the host before you switch the schedule on: the limits above are not measured on a real host.
+  Switched off, a drill that waits does not start, one that restores is stopped like one that gives way once the worker
+  runs with the new value, copies left behind are still removed, and the findings expect a drill only where a
+  backup policy has a cadence.
   Policy `restore.human-only` lets the system itself run a drill and discard the copy of a drill it started, and nothing else: a
   recovery and the discard of a recovered cluster stay with a person.
 - **When it does not run.** The reason is in the worker's log
   (`backups.scheduled_drill_refused`; other work on the backups and the time of the next one are not logged), and `backup_drill_never_run` or
-  `backup_drill_overdue` opens with or without a backup policy: the first at once
+  `backup_drill_overdue` opens, while the schedule is on, with or without a backup policy: the first at once
   where no counted drill ever passed, the second once the last one is 9 days old (or a shorter policy cadence and one night), or once one of several
   repositories went without a passed drill for 9 days times their number and two more. A refusal of the
   node (too little room, for example) is on the operation.

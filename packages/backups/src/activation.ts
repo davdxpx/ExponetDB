@@ -9,10 +9,13 @@ import { BackupError } from './errors.ts'
  */
 export type BackupExecution = 'disabled' | 'nonprod' | 'all'
 export type RestoreExecution = 'disabled' | 'scratch' | 'all'
+export type DrillSchedule = 'disabled' | 'weekly'
 
 export interface ExecutionSettings {
   readonly backups: BackupExecution
   readonly restores: RestoreExecution
+  /** Whether the worker runs drills by itself (`EXPONETDB_RESTORE_DRILLS`); absent: it does not. */
+  readonly drills?: DrillSchedule
 }
 
 export const EXECUTION_DISABLED: ExecutionSettings = { backups: 'disabled', restores: 'disabled' }
@@ -23,6 +26,11 @@ export function parseBackupExecution(value: string | undefined): BackupExecution
 
 export function parseRestoreExecution(value: string | undefined): RestoreExecution {
   return value === 'scratch' || value === 'all' ? value : 'disabled'
+}
+
+/** The weekly drill needs its own switch and restores into scratch: a person's drill needs the second only. */
+export function drillsScheduled(settings: ExecutionSettings): boolean {
+  return settings.drills === 'weekly' && settings.restores !== 'disabled'
 }
 
 /** Refuses a backup engine run on a tier the installation has not activated (an unknown tier counts as production). */

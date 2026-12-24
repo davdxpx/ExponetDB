@@ -276,7 +276,7 @@ export const targetBackupsMessages = {
   'wave9.backupState.failed': 'Failed',
   'wave9.list.drills.title': 'Drills',
   'wave9.list.drills.description':
-    'Restore drills with their outcome. A recovery time counts only from a drill that passed. Where restores into scratch are activated, ExponetDB runs one every week by itself.',
+    'Restore drills with their outcome. A recovery time counts only from a drill that passed. Where the weekly drill is switched on, ExponetDB runs one every week by itself.',
   'wave9.list.drills.what': 'Drills',
   'wave9.list.drills.empty': 'No drill is recorded for this cluster.',
   'wave9.list.drill.attestation': 'Attestation: recorded by a person, not observed by ExponetDB',

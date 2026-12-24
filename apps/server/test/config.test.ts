@@ -274,6 +274,20 @@ describe('Wave 3A authentication configuration', () => {
     ).toEqual([{ variable: 'EXPONETDB_RESTORE_EXECUTION', reason: 'invalid' }])
   })
 
+  it('keeps the weekly drill off unless the worker is told, whatever restores are set to', () => {
+    const scratch = { ...base, EXPONETDB_RESTORE_EXECUTION: 'scratch' }
+    expect(workerConfig(scratch).backupExecution).toMatchObject({
+      restores: 'scratch',
+      drills: 'disabled',
+    })
+    expect(
+      workerConfig({ ...scratch, EXPONETDB_RESTORE_DRILLS: 'weekly' }).backupExecution?.drills,
+    ).toBe('weekly')
+    expect(problems(() => workerConfig({ ...scratch, EXPONETDB_RESTORE_DRILLS: 'daily' }))).toEqual(
+      [{ variable: 'EXPONETDB_RESTORE_DRILLS', reason: 'invalid' }],
+    )
+  })
+
   it('reads the Control Store volume size, and refuses anything but whole bytes of at least 1 GiB (OD-70)', () => {
     expect(serveConfig(serveBase).controlStoreVolumeBytes).toBeUndefined()
     expect(

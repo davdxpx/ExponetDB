@@ -94,7 +94,7 @@ export interface LastRun {
   readonly complete: boolean
 }
 
-/** How long the last runs of this kind in this repository took on the node. */
+/** How long the last three runs of this kind in this repository took on the node, and the last that got through. */
 export async function lastRuns(
   tx: Tx,
   repositoryId: string,
@@ -102,11 +102,15 @@ export async function lastRuns(
 ): Promise<LastRun[]> {
   const { rows } = await tx.query(
     'backups.schedule.runs',
-    `SELECT (extract(epoch FROM r.finished_at - r.started_at) * 1000)::float8 AS ms, r.state = 'succeeded' AS complete
-       FROM backups.runs r
-      WHERE r.repository_id = $1 AND r.purpose = $2 AND r.finished_at > r.started_at
-        AND r.state IN ('succeeded', 'failed', 'canceled')
-      ORDER BY r.started_at DESC LIMIT 3`,
+    `WITH runs AS (
+       SELECT r.run_id, r.started_at, (extract(epoch FROM r.finished_at - r.started_at) * 1000)::float8 AS ms,
+              r.state = 'succeeded' AS complete
+         FROM backups.runs r
+        WHERE r.repository_id = $1 AND r.purpose = $2 AND r.finished_at > r.started_at
+          AND r.state IN ('succeeded', 'failed', 'canceled'))
+     (SELECT * FROM runs ORDER BY started_at DESC LIMIT 3)
+     UNION
+     (SELECT * FROM runs WHERE complete ORDER BY started_at DESC LIMIT 1)`,
     [repositoryId, purpose],
   )
   return rows.map((row) => ({

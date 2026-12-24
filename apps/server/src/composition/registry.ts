@@ -2,6 +2,7 @@ import {
   backupBindings,
   backupRecordKinds,
   backupRunKinds,
+  drillsScheduled,
   type ExecutionSettings,
   refreshCatalogsAsSystem,
   type ScheduledDrillPass,
@@ -244,7 +245,7 @@ export interface ObservationTasks {
   readonly backupExecution: ExecutionSettings['backups']
   /** The nightly check of the backups nobody has checked (architecture.md §6). */
   scheduleBackupChecks(): Promise<string | undefined>
-  /** Whether the weekly drill runs by itself here: restores into scratch are activated. */
+  /** Whether the weekly drill runs by itself here (`EXPONETDB_RESTORE_DRILLS`). */
   readonly drillsScheduled: boolean
   /** The drill that runs by itself (restore.md §6). */
   scheduleDrills(): Promise<string | undefined>
@@ -569,7 +570,7 @@ export function observationTasks(
       if (pass.started.length > 0) return undefined
       return pass.refused.length > 0 ? 'refused' : 'none_due'
     },
-    drillsScheduled: (options.execution ?? EXECUTION_OFF).restores !== 'disabled',
+    drillsScheduled: drillsScheduled(options.execution ?? EXECUTION_OFF),
     async scheduleDrills() {
       const pass = await scheduleDrills(rt.store, scheduled)
       reportScheduled(logger, 'drill', pass)

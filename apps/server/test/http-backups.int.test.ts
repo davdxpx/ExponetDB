@@ -56,7 +56,7 @@ import {
  * it answers. Real PostgreSQL 17. No engine runs here: the node's answers
  * are fixtures; `packages/backups/test/runbook.lab.test.ts` runs pgBackRest.
  *
- * Installation activation: backups on nonprod, restores into scratch only.
+ * Installation activation: backups on nonprod, restores into scratch only, the weekly drill.
  */
 
 let db: MigratedTestDatabase
@@ -69,7 +69,11 @@ let registry: KindRegistry
 let admit: DispatchAdmission
 let kinds: readonly OperationKind[]
 
-const EXECUTION: BackupExecutionConfig = { backups: 'nonprod', restores: 'scratch' }
+const EXECUTION: BackupExecutionConfig = {
+  backups: 'nonprod',
+  restores: 'scratch',
+  drills: 'weekly',
+}
 
 const STATUS = {
   running: true,
@@ -114,6 +118,8 @@ interface Host {
   busy?: boolean
   /** A restore runs without an end until it is canceled; it started this long ago. */
   restoreHangs?: number | undefined
+  /** Such a restore fails by itself before anybody cancels it. */
+  restoreBreaks?: boolean
   /** A restore still runs at this many looks at it. */
   restoreLooks?: number
   /** A backup verification runs without an end until it is canceled. */
@@ -121,6 +127,8 @@ interface Host {
   canceled?: boolean
   /** No cancel arrives. */
   cancelLost?: boolean
+  /** The records say that no cancel was sent: the run ended without one. */
+  cancelUnsent?: boolean
   /** The cancel stops the run, but the agent states a failure. */
   cancelInterrupted?: boolean
   /** The scratch directory cannot be removed. */
@@ -369,7 +377,15 @@ function answer(host: Host) {
         const hangs =
           (run.purpose === 'restore' && host.restoreHangs !== undefined) ||
           (run.purpose === 'verify' && host.verifyHangs === true)
-        if (hangs && host.canceled === true) return { ...status, state: 'failed', exitCode: 1 }
+        if (hangs && host.restoreBreaks === true)
+          return { ...status, state: 'failed', exitCode: 41, excerpt: 'ERROR: [041]: file-open' }
+        if (hangs && host.canceled === true) {
+          const excerpt =
+            host.cancelUnsent === true
+              ? ''
+              : 'stopped on a cancel request after the engine began its effect'
+          return { ...status, state: 'failed', exitCode: 1, excerpt }
+        }
         if (host.busy === true || hangs) {
           return { ...status, state: 'running', finishedAt: null, exitCode: null, outcome: null }
         }
@@ -1790,8 +1806,10 @@ describe('backups through REST, the worker and a simulated node', () => {
     )
     expect(waiting.operation.state).toBe('queued')
     await copyIs('restoring')
-    // Also where restores were switched off since.
-    expect(await drillPass(now, { ...EXECUTION, restores: 'disabled' })).toBeUndefined()
+    // Also where the schedule and restores were switched off since.
+    expect(
+      await drillPass(now, { ...EXECUTION, restores: 'disabled', drills: 'disabled' }),
+    ).toBeUndefined()
     await drive()
     expect(await newestDrill(w.clusterId)).toEqual({
       id,
@@ -1913,7 +1931,7 @@ describe('backups through REST, the worker and a simulated node', () => {
 
     // The pause between two looks, 30 seconds otherwise.
     const drillKind = kinds.find((k) => k.kind === 'restore.drill') as unknown as {
-      d: { statusPollMs?: number }
+      d: { statusPollMs?: number; execution: () => BackupExecutionConfig }
     }
     drillKind.d.statusPollMs = 50
     const cancels = () => host.calls.filter((call) => call === 'run.cancel@1').length
@@ -1986,6 +2004,7 @@ describe('backups through REST, the worker and a simulated node', () => {
     // A run that failed while the node never got the cancel failed by itself.
     await later()
     host.canceled = false
+    host.cancelUnsent = true
     await db.asSuperuser((c) =>
       c.query(`CREATE SCHEMA way_test;
         CREATE FUNCTION way_test.unsent() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1997,7 +2016,37 @@ describe('backups through REST, the worker and a simulated node', () => {
     expect(await drillPass(night)).toBeUndefined()
     await asked()
     await db.asSuperuser((c) => c.query('DROP SCHEMA way_test CASCADE'))
+    host.cancelUnsent = false
     expect(await newestDrill(w.clusterId)).toMatchObject({ outcome: 'failed' })
+
+    // Its schedule is switched off: one that restores is stopped, one that waits does not start.
+    const { execution } = drillKind.d
+    const off = () => ({ ...EXECUTION, drills: 'disabled' as const })
+    await later()
+    host.canceled = false
+    host.restoreHangs = 60_000
+    expect(await drillPass(night)).toBeUndefined()
+    const looks = host.calls.filter((call) => call === 'run.status@2').length
+    const stopped = drive()
+    await vi.waitFor(
+      () =>
+        expect(host.calls.filter((call) => call === 'run.status@2').length).toBeGreaterThan(looks),
+      20_000,
+    )
+    drillKind.d.execution = off
+    await stopped
+    expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'discarded', outcome: 'aborted' })
+    drillKind.d.execution = execution
+    await later()
+    host.canceled = false
+    const restores = () => host.calls.filter((call) => call === 'restore.execute@2').length
+    const restoresBefore = restores()
+    expect(await drillPass(night)).toBeUndefined()
+    drillKind.d.execution = off
+    await drive()
+    expect(restores()).toBe(restoresBefore)
+
+    drillKind.d.execution = execution
 
     // Not for an operation that waits for a third one: it would not start any sooner.
     await later()
@@ -2042,7 +2091,7 @@ describe('backups through REST, the worker and a simulated node', () => {
       ])
     })
 
-    // Not a drill a person started, and the system never removes its copy.
+    // Not a drill a person started, which needs no schedule; and the system never removes its copy.
     host.canceled = false
     host.restoreHangs = undefined
     host.discardFails = true
@@ -2070,6 +2119,23 @@ describe('backups through REST, the worker and a simulated node', () => {
     await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
     const DAY = 86_400_000
     host.restoreHangs = 3 * 3_600_000 + 60_000
+    const later = () =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query(
+          `UPDATE operations.operations SET created_at = created_at - interval '2 days' WHERE kind = 'restore.drill'`,
+        )
+      })
+    // One that failed by itself failed, also after that time.
+    host.restoreBreaks = true
+    host.canceled = true
+    expect(await drillPass(Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000)).toBeUndefined()
+    await drive()
+    expect(await newestDrill(w.clusterId)).toMatchObject({ outcome: 'failed' })
+    await later()
+    host.restoreBreaks = false
+    host.canceled = false
+    host.calls.length = 0
     await drillPass(Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000)
     await drive()
     expect(host.calls.filter((c) => /^(run.cancel|restore.discard)/.test(c))).toEqual([
@@ -2082,12 +2148,7 @@ describe('backups through REST, the worker and a simulated node', () => {
       outcome: 'aborted',
     })
     // It is not tried again within the week.
-    await db.asSuperuser(async (c) => {
-      await c.query('SET session_replication_role = replica')
-      await c.query(
-        `UPDATE operations.operations SET created_at = created_at - interval '2 days' WHERE kind = 'restore.drill'`,
-      )
-    })
+    await later()
     expect(await drillPass(Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000)).toBe('refused')
     expect(logLines.filter((l) => l.includes('scheduled_drill_refused')).at(-1)).toContain(
       'drill_too_long',
@@ -2875,6 +2936,8 @@ describe('backups through REST, the worker and a simulated node', () => {
     // By day, and where restores are not activated, nothing starts.
     expect(await drillPass(night + 9 * 3_600_000)).toBe('none_due')
     expect(await drillPass(night, { ...EXECUTION, restores: 'disabled' })).toBe('none_due')
+    // Restores into scratch alone are for a person's drill.
+    expect(await drillPass(night, { ...EXECUTION, drills: 'disabled' })).toBe('none_due')
     expect((await read('backups')).backups[0].verification.state).toBe('pending')
 
     // Only a backup whose files were checked is restored; the nightly check comes first, and the

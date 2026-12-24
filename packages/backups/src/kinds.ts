@@ -34,6 +34,7 @@ import {
 } from '@exponetdb/operations'
 import { Body, ContentInvalid, RegistryKind, type RegistryKindDeps } from '@exponetdb/registry'
 import {
+  drillsScheduled,
   type ExecutionSettings,
   requireBackupExecution,
   requireRestoreExecution,
@@ -865,7 +866,11 @@ abstract class RunKind implements OperationKind {
       if (this.d.clock.nowMs() - startedAt > limit) return 'gone'
       // The node is asked ever less often; whether somebody waits is looked up all the time.
       for (let left = pause; left > 0 && !ctx.signal.aborted; left -= 30_000) {
-        if (yields && (this.#untilPassed(c) || (await this.#othersWait(ctx, c)))) return 'wanted'
+        if (
+          yields &&
+          (this.#untilPassed(c) || this.scheduleOff(ctx.plan) || (await this.#othersWait(ctx, c)))
+        )
+          return 'wanted'
         await sleep(Math.min(left, 30_000), ctx.signal)
       }
       pause = Math.min(pause * 2, 5 * 60_000)
@@ -877,6 +882,15 @@ abstract class RunKind implements OperationKind {
     return (
       plan.actor.kind === 'system' &&
       this.d.clock.nowMs() - Date.parse(String(plan.body['createdAt'])) > SCHEDULED_START_MS
+    )
+  }
+
+  /** A drill of the schedule that was switched off: it does not start, and one that runs is stopped. */
+  protected scheduleOff(plan: PlanRecord): boolean {
+    return (
+      this.kind === 'restore.drill' &&
+      plan.actor.kind === 'system' &&
+      !drillsScheduled(this.d.execution())
     )
   }
 
@@ -1650,6 +1664,7 @@ abstract class RestoreRunKind extends RunKind {
   }
 
   protected async more(plan: PlanRecord, c: Body, e: Body): Promise<ChangedBinding[]> {
+    if (this.scheduleOff(plan)) return [{ binding: 'schedule', actual: 'switched_off' }]
     if (this.startPassed(plan)) return [{ binding: 'schedule', actual: 'start_time_passed' }]
     const r = await getRepository(this.d.store, c.text('repositoryId'))
     if (r === undefined || r.state === 'retired')
@@ -1958,14 +1973,15 @@ abstract class RestoreRunKind extends RunKind {
     )
     const lost = status === 'gone' || ['lost', 'not_found'].includes(String(status['state']))
     if (lost) return rows[0]?.json('canceled') === true ? 'time_limit' : 'run_lost'
-    // The end of a run that was seen says how long it had; a cancel may have come after it.
-    if (rows[0]?.json('full_time') === true) return 'time_limit'
     // The texts of the node (space.go, engine.go, ops_backup.go).
     const excerpt = String(status['excerpt'])
     if (excerpt.includes("fell below the drill's reserve")) return 'space_reserve'
-    return /stopped on a cancel request|ended without an outcome/.test(excerpt)
-      ? 'run_lost'
-      : undefined
+    const stopped =
+      status['state'] === 'canceled' ||
+      /stopped on a cancel request|ended without an outcome/.test(excerpt)
+    // One that failed by itself failed, however long it ran.
+    if (!stopped) return undefined
+    return rows[0]?.json('full_time') === true ? 'time_limit' : 'run_lost'
   }
 
   /** The restored cluster against the running one, read through the source cluster's own node. */

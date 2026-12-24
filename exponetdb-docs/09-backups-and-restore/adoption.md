@@ -219,7 +219,8 @@ turned on per installation:
 | Setting | Values | Default |
 |---|---|---|
 | `EXPONETDB_BACKUP_EXECUTION` | `disabled`, `nonprod` (runs and verification on nonprod clusters only), `all` | `disabled` |
-| `EXPONETDB_RESTORE_EXECUTION` | `disabled`, `scratch` (drills into scratch only; the [weekly drill](./restore.md#6-drills) then runs by itself), `all` (also recovery into a new cluster) | `disabled` |
+| `EXPONETDB_RESTORE_EXECUTION` | `disabled`, `scratch` (drills into scratch only), `all` (also recovery into a new cluster) | `disabled` |
+| `EXPONETDB_RESTORE_DRILLS` (worker only) | `disabled`, `weekly` (the [weekly drill](./restore.md#6-drills) runs by itself; needs `EXPONETDB_RESTORE_EXECUTION` `scratch` or `all`) | `disabled` |
 
 A refused plan or run answers `FEATURE_NOT_ACTIVATED` with the setting's
 name. Catalog refreshes (`backup.list@1`) are reads and need no activation.

@@ -192,7 +192,7 @@ export async function maintainDrillFindings(
   tx: Tx,
   nowMs: number,
   execution: BackupExecution = 'disabled',
-  /** Whether the weekly drill runs by itself here (restores are activated). */
+  /** Whether the weekly drill runs by itself here (`drillsScheduled`). */
   drillsScheduled = false,
 ): Promise<DrillFindingsOutcome> {
   const { rows } = await tx.query(

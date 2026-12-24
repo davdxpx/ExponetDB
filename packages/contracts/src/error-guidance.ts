@@ -653,7 +653,7 @@ export const ERROR_GUIDANCE = {
       gave_way: {
         resolution: 'none',
         remediation:
-          'ExponetDB stopped its own check or drill, because something somebody asked for was waiting or the time of the next backup had come. This says nothing about the backup. It is tried again by itself.',
+          'ExponetDB stopped its own check or drill, because something somebody asked for was waiting, the time of the next backup had come, or the weekly drill was switched off. This says nothing about the backup. While its schedule is on, it is tried again by itself.',
       },
       time_limit: {
         resolution: HUMAN,

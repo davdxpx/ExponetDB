@@ -2530,7 +2530,7 @@ History:
   operation at a time and shorten the waits.
 - **Default if undecided.** (c) as today: nothing changes.
 - **Built meanwhile.** Under the owner's delegation, 2026-12-23: `backup.verify` and
-  `restore.drill` have a lane of their own, because both now start by themselves and can take hours. Everything else still runs
+  `restore.drill` have a lane of their own, because both can start by themselves and take hours. Everything else still runs
   one at a time.
 
 ## OD-84. Retention of system refresh operations

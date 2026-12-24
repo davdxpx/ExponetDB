@@ -1,6 +1,7 @@
 import type { ControlStore, Tx } from '@exponetdb/control-store'
 import { isJsonObject } from '@exponetdb/kernel'
 import type { PlanRecord } from '@exponetdb/operations'
+import { drillsScheduled } from './activation.ts'
 import { DRILL_COUNTED } from './census.ts'
 import { BackupError } from './errors.ts'
 import { SCHEDULED_DRILL_MAX_MS } from './kinds.ts'
@@ -119,8 +120,8 @@ export async function scheduleDrills(
       else failed.push({ clusterId, error })
     }
   }
-  // An installation that has not activated restores into scratch runs none.
-  if (context.plan.execution.restores === 'disabled') return pass
+  // The copies above go also where the schedule was switched off since.
+  if (!drillsScheduled(context.plan.execution)) return pass
   for (const row of rows) {
     const clusterId = row.text('cluster_id')
     const skipped: Refusal[] = []
