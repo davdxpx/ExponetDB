@@ -256,7 +256,19 @@ type unitSpec struct {
 	// EnvironmentFile is read by systemd itself (root-only file); its values
 	// are never in an argument or a unit property.
 	EnvironmentFile string
+	// Gentle names a path on whose disk the run reads at most drillReads, with at most drillCPU of
+	// one processor; empty: no limit.
+	Gentle string
 }
+
+// What a drill takes at most, because the running cluster may live on the same host and disk; weights
+// alone do nothing under many I/O schedulers. Its writes have no limit of their own: on ext4 a
+// throttled write can hold up the journal, and with it every commit of the running cluster. The
+// processor bounds the copy, which unpacks and hashes all it writes in one process.
+const (
+	drillReads = "100M"
+	drillCPU   = "50%"
+)
 
 // execSpec is a short command run as the engine user (a catalog read).
 type execSpec struct {
@@ -344,6 +356,10 @@ func (s systemdSupervisor) startArgs(u unitSpec) []string {
 	args := []string{"--unit=" + u.Unit, "--description=ExponetDB engine run " + u.RunID, "--quiet", "--service-type=exec"}
 	args = append(args, hardening(u.UID, u.GID)...)
 	args = append(args, pathProperties(u.ReadWrite, u.Optional, u.Bind, u.EnvironmentFile)...)
+	if u.Gentle != "" {
+		// systemd finds the disk of the path; where it cannot, the run goes on without that limit.
+		args = append(args, "--property=CPUQuota="+drillCPU, "--property=IOReadBandwidthMax="+u.Gentle+" "+drillReads)
+	}
 	args = append(args,
 		"--property=MemoryMax="+memoryMax[u.Purpose],
 		"--property=RuntimeMaxSec="+strconv.Itoa(int(runtimeMax[u.Purpose].Seconds())),

@@ -9,16 +9,16 @@ import type { RoleServices } from './role.ts'
 import type { Runtime } from './runtime.ts'
 
 /**
- * Kinds that only read and can take hours. They have a lane of their own, so that nothing else
- * waits for them; the exclusivity domains keep apart what must not run beside them.
+ * Kinds that change nothing a person works with and can take hours. They have a lane of their own, so
+ * that nothing else waits for them; the exclusivity domains keep apart what must not run beside them.
  */
-export const LONG_READS: ReadonlySet<string> = new Set(['backup.verify'])
+export const LONG_RUNS: ReadonlySet<string> = new Set(['backup.verify', 'restore.drill'])
 
 /**
  * The worker's operations loop over the kinds this build registers (Wave
  * 3A: the access kinds). Operations of kinds this build does not know are
  * never claimed. `admit` is the dispatch admission (Wave 5 correction F2).
- * Two lanes, each with one operation at a time: the long reads, and the rest.
+ * Two lanes, each with one operation at a time: the long runs, and the rest.
  */
 export function operationsLoop(
   services: RoleServices,
@@ -35,8 +35,8 @@ export function operationsLoop(
     },
   )
   const lanes = [
-    productKinds.filter((k) => !LONG_READS.has(k.kind)),
-    productKinds.filter((k) => LONG_READS.has(k.kind)),
+    productKinds.filter((k) => !LONG_RUNS.has(k.kind)),
+    productKinds.filter((k) => LONG_RUNS.has(k.kind)),
   ]
     .filter((kinds) => kinds.length > 0)
     .map((kinds) => lane(services, runtime, new KindRegistry(kinds), admit, runs, pollMs))

@@ -1,13 +1,20 @@
-import { type ControlStore, EXDB_LOCK_NAMESPACE, lockKey2, type Tx } from '@exponetdb/control-store'
+import type { ControlStore, Tx } from '@exponetdb/control-store'
 import { newUlid } from '@exponetdb/kernel'
-import { acceptPlan, WORKER_ACTOR } from '@exponetdb/operations'
-import { type RegistryAcceptContext, registryAcceptDependencies } from '@exponetdb/registry'
 import { FOUND_BEFORE, UNREAD } from './checks.ts'
 import { BackupError } from './errors.ts'
-import { restoreComing } from './kinds.ts'
-import { type BackupPlanContext, planBackupVerify } from './plans.ts'
-import { type BackupTime, quietSlot, startTime } from './quiet.ts'
-import { closeReleasedRuns, RUN_OPEN } from './released.ts'
+import { planBackupVerify } from './plans.ts'
+import { quietSlot, startTime } from './quiet.ts'
+import {
+  acceptScheduled,
+  backupTimes,
+  CONTENT,
+  lastRuns,
+  lockSchedule,
+  needsMs,
+  obstacleOf,
+  SCHEDULE_HOURS,
+  type ScheduleContext,
+} from './schedule.ts'
 
 /**
  * The check that runs by itself (architecture.md §6): every night the worker checks the files of the
@@ -20,8 +27,6 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
-/** Checks start in these hours (UTC), when the host has the least other work. */
-export const CHECK_HOURS = { from: 0, to: 5 } as const
 /** An unchecked backup is taken up this long; the newest one of a repository always. */
 export const CHECK_NEW_WITHIN_MS = 3 * DAY
 /** A check that gave no result is repeated after this long, and at most so often in one night. */
@@ -31,7 +36,6 @@ export const CHECK_ATTEMPTS = 3
 const NIGHT_MS = 12 * HOUR
 /** The time a check is given when nothing was measured yet. */
 const CHECK_NEEDS_MS = 30 * MINUTE
-const CHECK_NEEDS_LEAST_MS = 10 * MINUTE
 
 export interface UncheckedBackup {
   readonly backupId: string
@@ -54,17 +58,6 @@ export function checksDue<B extends UncheckedBackup>(backups: readonly B[], nowM
     .sort((a, b) => b.finishedAt.getTime() - a.finishedAt.getTime())
 }
 
-/**
- * The time a check needs, from the last ones of the same repository: half as much again as the
- * longest, and twice as long as one that was stopped before it was over. Pure.
- */
-export function checkNeedsMs(
-  runs: readonly { readonly ms: number; readonly complete: boolean }[],
-): number {
-  if (runs.length === 0) return CHECK_NEEDS_MS
-  return Math.max(CHECK_NEEDS_LEAST_MS, ...runs.map((r) => r.ms * (r.complete ? 1.5 : 2)))
-}
-
 export interface ScheduledCheckPass {
   /** Clusters where a check started. */
   readonly started: readonly string[]
@@ -73,14 +66,9 @@ export interface ScheduledCheckPass {
   readonly failed: readonly { readonly clusterId: string; readonly error: unknown }[]
 }
 
-export interface ScheduledCheckContext {
-  readonly plan: BackupPlanContext
-  readonly accept: RegistryAcceptContext
-}
-
 export async function scheduleChecks(
   worker: ControlStore,
-  context: ScheduledCheckContext,
+  context: ScheduleContext,
 ): Promise<ScheduledCheckPass> {
   const started: string[] = []
   const refused: { clusterId: string; reason: string }[] = []
@@ -125,20 +113,15 @@ class CheckRefused extends Error {
   }
 }
 
-const CONTENT = `(replace(b.body, '\\u0000', '\\ufffd')::jsonb -> 'content')`
-
 async function checkOne(
   tx: Tx,
-  context: ScheduledCheckContext,
+  context: ScheduleContext,
   clusterId: string,
 ): Promise<'started' | 'none_due' | 'elsewhere' | 'off'> {
-  await tx.query('backups.scheduled_check.lock', 'SELECT pg_advisory_xact_lock($1::int, $2::int)', [
-    EXDB_LOCK_NAMESPACE,
-    lockKey2('backups/scheduled'),
-  ])
+  await lockSchedule(tx)
   const nowMs = context.plan.policy.clock.nowMs()
   const backups = await backupTimes(tx, clusterId)
-  if (!startTime(backups, nowMs, CHECK_HOURS)) return 'none_due'
+  if (!startTime(backups, nowMs, SCHEDULE_HOURS)) return 'none_due'
   const due = checksDue(await uncheckedBackups(tx, clusterId, nowMs), nowMs)
   if (due.length === 0) return 'none_due'
   const obstacle = await obstacleOf(tx, clusterId)
@@ -147,8 +130,8 @@ async function checkOne(
   let refusal: string | undefined
   // One backup that cannot be checked now never keeps the others from their check.
   for (const backup of due) {
-    const needs = checkNeedsMs(await lastRuns(tx, backup.repositoryId))
-    const slot = quietSlot(backups, nowMs, needs, CHECK_HOURS)
+    const needs = needsMs(await lastRuns(tx, backup.repositoryId, 'verify'), CHECK_NEEDS_MS)
+    const slot = quietSlot(backups, nowMs, needs, SCHEDULE_HOURS)
     if (slot === undefined) {
       refusal ??= 'backup_time_near'
       continue
@@ -166,12 +149,7 @@ async function checkOne(
         refusal ??= 'policy_denied'
         continue
       }
-      const accepted = await acceptPlan(
-        tx,
-        { planId: plan.planId, actor: WORKER_ACTOR },
-        registryAcceptDependencies(tx, context.accept, 'system'),
-      )
-      if (accepted.status !== 'accepted') throw accepted.error
+      await acceptScheduled(tx, context, plan)
       return 'started'
     } catch (error) {
       // The planner refuses before it writes.
@@ -182,68 +160,6 @@ async function checkOne(
     }
   }
   throw new CheckRefused(refusal ?? 'backup_not_found')
-}
-
-/** What stands in the way of a check now: other work on the cluster's backups, or a check elsewhere. */
-async function obstacleOf(tx: Tx, clusterId: string): Promise<string | undefined> {
-  await closeReleasedRuns(tx, clusterId)
-  const { rows } = await tx.query(
-    'backups.scheduled_check.open',
-    `SELECT ${CONTENT} ->> 'clusterId' = $1 AS own
-       FROM operations.operations o JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
-      WHERE o.state IN ('queued', 'running', 'verifying', 'needs_reconciliation')
-        AND ((o.kind IN ('backup.run', 'backup.verify', 'restore.drill', 'restore.execute', 'restore.discard')
-              AND ${CONTENT} ->> 'clusterId' = $1)
-          -- Every check runs in the one lane of the worker, whoever asked for it.
-          OR o.kind = 'backup.verify' OR (o.kind = 'restore.drill' AND o.actor_kind = 'system'))
-     UNION ALL
-     ${restoreComing('$1')}
-     UNION ALL
-     -- What waits for a person keeps the cluster's backups until it is settled.
-     SELECT true AS own FROM operations.operation_locks l WHERE l.domain_key = 'cluster:' || $1 || ':backup'
-     UNION ALL
-     SELECT true AS own FROM backups.runs r WHERE r.cluster_id = $1 AND ${RUN_OPEN}`,
-    [clusterId],
-  )
-  if (rows.some((row) => row.json('own') === true)) return 'cluster_busy'
-  return rows.length > 0 ? 'elsewhere' : undefined
-}
-
-/** When backups were made on the cluster's server in the last weeks, by whomever; monthly ones too. */
-async function backupTimes(tx: Tx, clusterId: string): Promise<BackupTime[]> {
-  const { rows } = await tx.query(
-    'backups.scheduled_check.times',
-    `SELECT DISTINCT date_trunc('minute', b.started_at) AS started_at, date_trunc('minute', b.finished_at) AS finished_at
-       FROM backups.catalog b JOIN backups.repositories r USING (repository_id)
-       JOIN registry.clusters c ON c.cluster_id = r.cluster_id
-      WHERE (c.cluster_id = $1 OR c.server_id = (SELECT o.server_id FROM registry.clusters o WHERE o.cluster_id = $1))
-        AND b.started_at > clock_timestamp() - interval '40 days' AND b.finished_at >= b.started_at`,
-    [clusterId],
-  )
-  return rows.map((row) => ({
-    startedAt: row.date('started_at'),
-    finishedAt: row.date('finished_at'),
-  }))
-}
-
-/** How long the last checks of single backups in this repository ran on the node. */
-async function lastRuns(
-  tx: Tx,
-  repositoryId: string,
-): Promise<{ readonly ms: number; readonly complete: boolean }[]> {
-  const { rows } = await tx.query(
-    'backups.scheduled_check.runs',
-    `SELECT (extract(epoch FROM r.finished_at - r.started_at) * 1000)::float8 AS ms, r.state = 'succeeded' AS complete
-       FROM backups.runs r
-      WHERE r.repository_id = $1 AND r.purpose = 'verify' AND r.finished_at > r.started_at
-        AND r.state IN ('succeeded', 'failed', 'canceled')
-      ORDER BY r.started_at DESC LIMIT 3`,
-    [repositoryId],
-  )
-  return rows.map((row) => ({
-    ms: Number(row.json('ms')),
-    complete: row.json('complete') === true,
-  }))
 }
 
 /**

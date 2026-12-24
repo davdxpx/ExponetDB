@@ -11015,6 +11015,7 @@
               "result_invalid",
               "capability_failed",
               "proof_invalid",
+              "copy_in_use",
               "statement_invalid",
               "no_answer",
               "worker_interrupted",
@@ -11871,12 +11872,16 @@
                   "result_invalid",
                   "capability_failed",
                   "proof_invalid",
+                  "copy_in_use",
                   "statement_invalid",
                   "no_answer",
                   "worker_interrupted",
                   "identity_mismatch",
                   "read_again_since",
-                  "gave_way"
+                  "gave_way",
+                  "time_limit",
+                  "space_reserve",
+                  "run_lost"
                 ],
                 "type": "string"
               }
@@ -13305,6 +13310,7 @@
               "result_invalid",
               "capability_failed",
               "proof_invalid",
+              "copy_in_use",
               "statement_invalid",
               "no_answer",
               "worker_interrupted"
@@ -13419,6 +13425,7 @@
               "result_invalid",
               "capability_failed",
               "proof_invalid",
+              "copy_in_use",
               "statement_invalid",
               "no_answer",
               "worker_interrupted",

@@ -1387,6 +1387,7 @@ export type DriftFinding = {
 
 export type Drill = {
   readonly clusterId: string
+  readonly comparison?: DrillComparison | null
   readonly counts?: RestoreCounts | null
   readonly finishedAt: string | null
   readonly id: string
@@ -1397,6 +1398,25 @@ export type Drill = {
   readonly restoreId: string | null
   readonly selection: "latest" | "older" | "pitr_random" | "backup" | "pitr"
   readonly startedAt: string | null
+}
+
+export type DrillComparison = {
+  readonly detail: string | null
+  readonly host: "source" | "other"
+  readonly outcome: "passed" | "failed" | "not_run" | "error"
+  readonly source: ({
+    readonly databases: ReadonlyArray<{
+      readonly estimatedRows: number
+      readonly grants: number
+      readonly name: string
+      readonly policies: number
+      readonly tables: number
+    }>
+    readonly estimatedRows: number
+    readonly observedAt: string
+    readonly roles: number
+    readonly tables: number
+  }) | null
 }
 
 export type DrillList = {
@@ -1899,7 +1919,7 @@ export type ImportReport = {
   readonly unresolved: number
 }
 
-export type InspectableCapability = "postgres.status@1" | "postgres.restart.plan@2" | "postgres.config.inspect@2" | "postgres.config.plan@2" | "postgres.hba.inspect@2" | "postgres.tls.inspect@1" | "postgres.roles.inspect@2" | "postgres.roles.plan@2" | "postgres.extensions.inspect@1" | "postgres.extensions.inspect@2" | "system.health@1" | "system.reboot_required@1" | "disk.stats@1" | "memory.stats@1" | "cpu.stats@1" | "service.status@1" | "log.inspect@2" | "wal.status@1" | "wal.archive_status@1" | "packages.audit@1" | "packages.plan_update@1" | "agent.diagnostics@2" | "backup.list@1" | "backup.list@2" | "backup.timers@1" | "run.status@1" | "run.status@2" | "restore.prepare@1" | "agent.update.status@1"
+export type InspectableCapability = "postgres.status@1" | "postgres.restart.plan@2" | "postgres.config.inspect@2" | "postgres.config.plan@2" | "postgres.hba.inspect@2" | "postgres.tls.inspect@1" | "postgres.roles.inspect@2" | "postgres.roles.plan@2" | "postgres.extensions.inspect@1" | "postgres.extensions.inspect@2" | "postgres.census@1" | "system.health@1" | "system.reboot_required@1" | "disk.stats@1" | "memory.stats@1" | "cpu.stats@1" | "service.status@1" | "log.inspect@2" | "wal.status@1" | "wal.archive_status@1" | "packages.audit@1" | "packages.plan_update@1" | "agent.diagnostics@2" | "backup.list@1" | "backup.list@2" | "backup.timers@1" | "run.status@1" | "run.status@2" | "restore.prepare@1" | "agent.update.status@1"
 
 export type Installation = {
   readonly contracts: {
@@ -3578,7 +3598,7 @@ export type Restore = {
 }
 
 export type RestoreCheck = {
-  readonly check: "recovery_target_reached" | "probe_simple" | "probe_extended" | "amcheck" | "fingerprint" | "ledger_head" | "row_counts" | "census" | "databases_present"
+  readonly check: "recovery_target_reached" | "probe_simple" | "probe_extended" | "amcheck" | "fingerprint" | "ledger_head" | "row_counts" | "census" | "databases_present" | "source_comparison"
   readonly detail: string | null
   readonly outcome: "passed" | "failed" | "not_run" | "error"
 }

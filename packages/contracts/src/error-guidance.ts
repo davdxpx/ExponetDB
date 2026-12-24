@@ -190,6 +190,11 @@ const NODE_FAILURE_GUIDANCE = {
     remediation:
       'The node did not prove that it holds the key it generated, so no certificate was issued. Start the operation again; if it repeats, check the node before you trust it.',
   },
+  copy_in_use: {
+    resolution: ADMIN,
+    remediation:
+      'Nothing was removed: the process that the postmaster.pid of the restored copy names may be a server on that copy. Look at it on the host: its number is the first line of postmaster.pid in the directory of the copy under /var/lib/exponetdb-node-engine/scratch. The number 1 means a server in a container that was given this directory; look for that container. If a server uses the copy, stop it, then discard the copy again. Otherwise discard it again after that process has ended; only when you are sure that no server and no container uses the copy, delete its postmaster.pid and discard it again.',
+  },
   statement_invalid: {
     resolution: ADMIN,
     remediation:
@@ -648,7 +653,22 @@ export const ERROR_GUIDANCE = {
       gave_way: {
         resolution: 'none',
         remediation:
-          'ExponetDB stopped its own check, because an operation somebody asked for was waiting or the time of the next backup had come. This says nothing about the backup. It is tried again by itself.',
+          'ExponetDB stopped its own check or drill, because something somebody asked for was waiting or the time of the next backup had come. This says nothing about the backup. It is tried again by itself.',
+      },
+      time_limit: {
+        resolution: HUMAN,
+        remediation:
+          'The drill did not get through in its time and was stopped. This says nothing about the backup, but it proves nothing either. One that ExponetDB started has three hours, one a person starts has a day. If that is not enough either, restore on a faster server.',
+      },
+      space_reserve: {
+        resolution: ADMIN,
+        remediation:
+          'The drill was stopped before it filled the disk that its copy shares. This says nothing about the backup. Make room on that disk, then start a drill.',
+      },
+      run_lost: {
+        resolution: HUMAN,
+        remediation:
+          'Nobody saw how the drill ended, for example because its server or its agent went away. This says nothing about the backup. Look whether the agent answers, then start a drill again.',
       },
     },
   },

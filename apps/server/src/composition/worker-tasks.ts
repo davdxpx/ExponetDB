@@ -404,6 +404,7 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
           tx,
           ctx.runtime.clock.nowMs(),
           ctx.observation?.backupExecution ?? 'disabled',
+          ctx.observation?.drillsScheduled ?? false,
         )
       })
       return undefined
@@ -421,6 +422,12 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     name: 'backups.scheduled_checks',
     intervalSeconds: 10 * MINUTE,
     run: (ctx) => ctx.observation?.scheduleBackupChecks() ?? Promise.resolve('observation_off'),
+  },
+  {
+    // restore.md §6: once a week, at night, each cluster is restored, counted, compared and discarded.
+    name: 'backups.scheduled_drills',
+    intervalSeconds: 10 * MINUTE,
+    run: (ctx) => ctx.observation?.scheduleDrills() ?? Promise.resolve('observation_off'),
   },
   {
     name: 'audit.verify_incremental',

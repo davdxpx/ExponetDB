@@ -36,6 +36,11 @@ function freeFrom(busy: readonly boolean[], minute: number): number {
   return n
 }
 
+/** The time something of the schedule has: over by `until`, or without an end. */
+export interface Slot {
+  readonly until: Date | null
+}
+
 /** Hours of the day (UTC) in which something may start: `from` belongs to them, `to` does not. */
 export interface StartHours {
   readonly from: number
@@ -77,7 +82,7 @@ export function quietSlot(
   nowMs: number,
   needMs: number,
   hours: StartHours,
-): { readonly until: Date | null } | undefined {
+): Slot | undefined {
   const busy = busyMinutes(backups)
   const may = startable(busy, hours)
   if (!may(minuteOf(nowMs))) return undefined

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { CHECK_HOURS, checkNeedsMs, checksDue } from '../src/auto-verify.ts'
+import { checksDue } from '../src/auto-verify.ts'
 import { type BackupTime, quietSlot as slotIn, startTime } from '../src/quiet.ts'
+import { needsMs, SCHEDULE_HOURS } from '../src/schedule.ts'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -84,13 +85,13 @@ describe('what is checked (architecture.md §6)', () => {
   })
 
   it('starts at night only, but at any hour where backups fill the whole night', () => {
-    expect(startTime([], at('11T04:59'), CHECK_HOURS)).toBe(true)
-    expect(startTime([], at('11T05:00'), CHECK_HOURS)).toBe(false)
-    expect(startTime([], at('11T23:59'), CHECK_HOURS)).toBe(false)
-    expect(slotIn([], at('11T12:00'), MINUTE, CHECK_HOURS)).toBeUndefined()
+    expect(startTime([], at('11T04:59'), SCHEDULE_HOURS)).toBe(true)
+    expect(startTime([], at('11T05:00'), SCHEDULE_HOURS)).toBe(false)
+    expect(startTime([], at('11T23:59'), SCHEDULE_HOURS)).toBe(false)
+    expect(slotIn([], at('11T12:00'), MINUTE, SCHEDULE_HOURS)).toBeUndefined()
     const allNight = [ran('08T00:20', 300)]
-    expect(startTime(allNight, at('11T12:00'), CHECK_HOURS)).toBe(true)
-    expect(slotIn(allNight, at('11T12:00'), HOUR, CHECK_HOURS)?.until).toEqual(
+    expect(startTime(allNight, at('11T12:00'), SCHEDULE_HOURS)).toBe(true)
+    expect(slotIn(allNight, at('11T12:00'), HOUR, SCHEDULE_HOURS)?.until).toEqual(
       new Date(at('11T23:50')),
     )
   })
@@ -102,7 +103,7 @@ describe('what is checked (architecture.md §6)', () => {
     for (let phase = 0; phase < 10; phase++) {
       const looks = (backups: BackupTime[], need: number) =>
         Array.from({ length: 144 }, (_, i) =>
-          slotIn(backups, at('11T00:00') + (phase + i * 10) * MINUTE, need, CHECK_HOURS),
+          slotIn(backups, at('11T00:00') + (phase + i * 10) * MINUTE, need, SCHEDULE_HOURS),
         ).filter((slot) => slot !== undefined).length
       expect(looks(holed, 30 * MINUTE)).toBeGreaterThan(0)
       expect(looks(tight, 263 * MINUTE)).toBeGreaterThan(0)
@@ -116,19 +117,22 @@ describe('what is checked (architecture.md §6)', () => {
       ),
     )
     const starts = Array.from({ length: 1440 }, (_, m) =>
-      slotIn(everyThreeQuarters, at('11T00:00') + m * MINUTE, 30 * MINUTE, CHECK_HOURS),
+      slotIn(everyThreeQuarters, at('11T00:00') + m * MINUTE, 30 * MINUTE, SCHEDULE_HOURS),
     ).filter((slot) => slot !== undefined)
     expect(starts.length).toBeGreaterThan(0)
   })
 
   it('is given half as much time again as the longest one, and more after one that was stopped', () => {
-    expect(checkNeedsMs([])).toBe(30 * MINUTE)
-    expect(checkNeedsMs([{ ms: MINUTE, complete: true }])).toBe(10 * MINUTE)
+    expect(needsMs([], 30 * MINUTE)).toBe(30 * MINUTE)
+    expect(needsMs([{ ms: MINUTE, complete: true }], HOUR)).toBe(10 * MINUTE)
     expect(
-      checkNeedsMs([
-        { ms: 20 * MINUTE, complete: true },
-        { ms: 40 * MINUTE, complete: false },
-      ]),
+      needsMs(
+        [
+          { ms: 20 * MINUTE, complete: true },
+          { ms: 40 * MINUTE, complete: false },
+        ],
+        HOUR,
+      ),
     ).toBe(80 * MINUTE)
   })
 })

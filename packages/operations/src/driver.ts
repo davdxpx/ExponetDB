@@ -698,13 +698,8 @@ async function drive(
             return 'error' as const
           })
         // Stopped because the lease ran out unrenewed: that is no finding about the change. The
-        // operation stays `verifying`, and whoever claims it next verifies it. A verification somebody
-        // asked to repeat ends instead, because its successor would not know that it is one.
-        if (
-          !claim.retried &&
-          signal.aborted &&
-          (typeof result === 'object' ? result.outcome : result) === 'error'
-        ) {
+        // operation stays `verifying`, and whoever claims it next verifies it.
+        if (signal.aborted && (typeof result === 'object' ? result.outcome : result) === 'error') {
           throw new OperationError('operation_lease_lost')
         }
         return result

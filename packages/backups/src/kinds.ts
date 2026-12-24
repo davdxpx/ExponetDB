@@ -5,6 +5,7 @@ import { type Clock, isId, isJsonObject, type JsonObject, type JsonValue } from 
 import {
   APPLY_JOB_SECONDS,
   argsHashOf,
+  clusterArg,
   type JobEnd,
   judgedEnd,
   mapCluster,
@@ -23,6 +24,7 @@ import {
   type ChangedBinding,
   type ExecutionContext,
   type ExecutionOutcome,
+  leaseHeld,
   type NotApplied,
   type OperationKind,
   type PlanRecord,
@@ -36,7 +38,12 @@ import {
   requireBackupExecution,
   requireRestoreExecution,
 } from './activation.ts'
-import { censusChecks, type ExpectedDatabase } from './census.ts'
+import {
+  type ComparisonCheck,
+  censusChecks,
+  compareWithSource,
+  type ExpectedDatabase,
+} from './census.ts'
 import { UNREAD } from './checks.ts'
 import { BackupError } from './errors.ts'
 import { readListing } from './listing.ts'
@@ -541,6 +548,17 @@ export async function throughOutage<T>(
   }
 }
 
+/** A drill nobody watches: other checks and drills wait for it, and it shares the host. */
+export const SCHEDULED_DRILL_MAX_MS = 3 * 3_600_000
+
+/** SQL: the queued operation `q` waits for another one that still holds what it needs, not for the lane. */
+export const HELD_BACK = `EXISTS (
+  SELECT 1 FROM operations.operation_events w JOIN operations.operation_locks l
+      ON l.domain_key = w.detail ->> 'domain' AND l.operation_id = w.detail ->> 'blockingOperationId'
+   WHERE w.kind = 'locks_waiting'
+     AND w.event_id = (SELECT max(e.event_id) FROM operations.operation_events e
+                        WHERE e.operation_id = q.operation_id AND e.kind IN ('locks_waiting', 'locks_acquired')))`
+
 /**
  * SQL: a restore of this cluster that a person or client has planned, or that waits for its
  * approval or its start. Its plan is bound to what is known of its backup, so a check that ends now would make
@@ -672,13 +690,16 @@ abstract class RunKind implements OperationKind {
     ctx: ExecutionContext,
     capability: NodeCapabilityKey,
     args: JsonObject,
+    /** Another node than the plan's; reads only. */
+    readFrom?: string,
   ): Promise<JobEnd> {
     const c = Body.content(ctx.plan)
     const apply = NODE_CAPABILITIES[capability].kind === 'apply'
+    if (apply && readFrom !== undefined) throw new BackupError('INTERNAL')
     return runJob(
       this.d,
       {
-        nodeId: c.text('nodeId'),
+        nodeId: readFrom ?? c.text('nodeId'),
         operationId: ctx.operationId,
         capability,
         args: () => args,
@@ -851,6 +872,14 @@ abstract class RunKind implements OperationKind {
     }
   }
 
+  /** A run of the schedule that waited too long would run into the host's other work. */
+  protected startPassed(plan: PlanRecord): boolean {
+    return (
+      plan.actor.kind === 'system' &&
+      this.d.clock.nowMs() - Date.parse(String(plan.body['createdAt'])) > SCHEDULED_START_MS
+    )
+  }
+
   /** The time by which a run of the schedule is over, because the host then has other work. */
   #untilPassed(c: Body): boolean {
     const until = c.textOrNull('until')
@@ -859,7 +888,8 @@ abstract class RunKind implements OperationKind {
 
   /**
    * Whether something somebody asked for waits for this one: an operation on the cluster's backups, a
-   * check anywhere (they share one lane of the worker, so nothing records that it waits), or a restore.
+   * check or a drill anywhere (they share one lane of the worker, so nothing records that it waits),
+   * or a restore.
    */
   async #othersWait(ctx: ExecutionContext, c: Body): Promise<boolean> {
     const { rows } = await this.d.store.query(
@@ -872,7 +902,12 @@ abstract class RunKind implements OperationKind {
           AND w.kind = 'locks_waiting' AND w.detail ->> 'blockingOperationId' = $1
        UNION ALL
        SELECT 1 FROM operations.operations q
-        WHERE q.state = 'queued' AND q.kind = 'backup.verify' AND q.actor_kind <> 'system'
+        WHERE q.kind IN ('backup.verify', 'restore.drill') AND q.actor_kind <> 'system'
+          AND (q.state = 'queued' AND NOT ${HELD_BACK}
+               -- Somebody asked for its verification again.
+               OR q.state = 'needs_attention' AND EXISTS (
+                 SELECT 1 FROM recovery.verification_retries v
+                  WHERE v.operation_id = q.operation_id AND v.started_at IS NULL))
        UNION ALL
        SELECT 1 FROM (${restoreComing('$2')}) coming
         LIMIT 1`,
@@ -1126,7 +1161,11 @@ export class BackupRunKind extends RunKind {
     return outcome === undefined ? undefined : { state: 'succeeded', outcome: obj(outcome) }
   }
 
-  async verify(ctx: ExecutionContext): Promise<VerificationResult> {
+  verify(ctx: ExecutionContext): Promise<VerificationResult> {
+    return throughOutage(ctx, () => this.#verified(ctx))
+  }
+
+  async #verified(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
     // A run already recorded as succeeded is not asked for again: a retry days later must not
     // fail a good backup because the node is silent or no longer holds the run's record.
@@ -1202,13 +1241,7 @@ export class BackupVerifyKind extends RunKind {
   }
 
   protected async more(plan: PlanRecord, c: Body): Promise<ChangedBinding[]> {
-    // A check of the schedule that waited too long would run into the host's other work.
-    if (
-      plan.actor.kind === 'system' &&
-      this.d.clock.nowMs() - Date.parse(String(plan.body['createdAt'])) > SCHEDULED_START_MS
-    ) {
-      return [{ binding: 'schedule', actual: 'start_time_passed' }]
-    }
+    if (this.startPassed(plan)) return [{ binding: 'schedule', actual: 'start_time_passed' }]
     const { rows } = await this.d.store.query(
       'backups.kind.verify.bindings',
       `SELECT c.divergence, r.state FROM backups.catalog c JOIN backups.repositories r USING (repository_id)
@@ -1616,7 +1649,8 @@ abstract class RestoreRunKind extends RunKind {
     requireRestoreExecution(this.d.execution(), this.purpose())
   }
 
-  protected async more(_plan: PlanRecord, c: Body, e: Body): Promise<ChangedBinding[]> {
+  protected async more(plan: PlanRecord, c: Body, e: Body): Promise<ChangedBinding[]> {
+    if (this.startPassed(plan)) return [{ binding: 'schedule', actual: 'start_time_passed' }]
     const r = await getRepository(this.d.store, c.text('repositoryId'))
     if (r === undefined || r.state === 'retired')
       return [{ binding: 'repository', actual: 'retired' }]
@@ -1759,7 +1793,37 @@ abstract class RestoreRunKind extends RunKind {
         },
       }
     }
+    if (ctx.plan.actor.kind === 'system' && !(await this.#roomToSpare(c, p))) {
+      return {
+        refused: {
+          outcome: 'not_applied',
+          errorCode: 'RESTORE_SOURCE_INVALID',
+          detail: { refusals: ['space_insufficient'] },
+        },
+      }
+    }
     return { facts: { port: p['port'] } }
+  }
+
+  /**
+   * A drill nobody watches starts only with twice the cluster's size free. The node asks for the
+   * chosen backup and a tenth; the replay grows an old backup to today's size, and the running
+   * cluster may live on the same volume. Without a known size it does not start.
+   */
+  async #roomToSpare(c: Body, prepared: JsonObject): Promise<boolean> {
+    const { rows } = await this.d.store.query(
+      'backups.kind.drill.size',
+      `SELECT max(size_bytes) AS size FROM backups.catalog
+        WHERE repository_id = $1 AND state = 'succeeded' AND divergence = 'none'`,
+      [c.text('repositoryId')],
+    )
+    const required = prepared['spaceRequiredBytes']
+    const size = Math.max(
+      rows[0]?.intOrNull('size') ?? 0,
+      typeof required === 'number' ? required : 0,
+    )
+    const available = prepared['spaceAvailableBytes']
+    return size > 0 && typeof available === 'number' && available >= 2 * size
   }
 
   protected override async begin(
@@ -1840,6 +1904,22 @@ abstract class RestoreRunKind extends RunKind {
     }
   }
 
+  protected override observeLimit(ctx: ExecutionContext, c: Body): number {
+    const limit = super.observeLimit(ctx, c)
+    return ctx.plan.actor.kind === 'system' ? Math.min(limit, SCHEDULED_DRILL_MAX_MS) : limit
+  }
+
+  /**
+   * The end of the run. A drill past its limit is canceled, so that its copy can be discarded, and
+   * so is one of the schedule for which somebody's operation waits.
+   */
+  async #ended(ctx: ExecutionContext, c: Body): Promise<JsonObject | 'aborted' | 'gone'> {
+    const status = await this.observe(ctx, c)
+    if (status === 'wanted') return this.cancelRun(ctx, c)
+    if (status !== 'gone' || this.purpose() !== 'drill') return status
+    return this.cancelRun(ctx, c)
+  }
+
   protected override async failed(c: Body, outcome: ExecutionOutcome): Promise<void> {
     await this.d.store.query(
       'backups.kind.restore.failed',
@@ -1855,10 +1935,101 @@ abstract class RestoreRunKind extends RunKind {
     }
   }
 
-  async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
+  /** Why the run was over before it said anything about the backup; undefined: it failed by itself. */
+  async #cutShort(
+    ctx: ExecutionContext,
+    c: Body,
+    status: JsonObject | 'gone',
+  ): Promise<'gave_way' | 'time_limit' | 'space_reserve' | 'run_lost' | undefined> {
+    if (status !== 'gone' && status['state'] === 'succeeded') return undefined
+    if (await this.gaveWay(ctx, c, status)) return 'gave_way'
+    const { rows } = await this.d.store.query(
+      'backups.kind.drill.time_limit',
+      `SELECT r.finished_at >= r.started_at + ($3::float8 - 60000) * interval '1 millisecond' AS full_time,
+              EXISTS (SELECT 1 FROM nodes.jobs j WHERE j.operation_id = $1 AND j.capability = 'run.cancel@1'
+                         AND j.created_at >= r.started_at + $3::float8 * interval '1 millisecond') AS canceled
+         FROM backups.runs r WHERE r.run_id = $2`,
+      // The host's own limit comes before the one of the observation.
+      [
+        ctx.operationId,
+        c.text('runId'),
+        Math.min(this.observeLimit(ctx, c), RUNTIME_MAX_MS['restore'] ?? 0),
+      ],
+    )
+    const lost = status === 'gone' || ['lost', 'not_found'].includes(String(status['state']))
+    if (lost) return rows[0]?.json('canceled') === true ? 'time_limit' : 'run_lost'
+    // The end of a run that was seen says how long it had; a cancel may have come after it.
+    if (rows[0]?.json('full_time') === true) return 'time_limit'
+    // The texts of the node (space.go, engine.go, ops_backup.go).
+    const excerpt = String(status['excerpt'])
+    if (excerpt.includes("fell below the drill's reserve")) return 'space_reserve'
+    return /stopped on a cancel request|ended without an outcome/.test(excerpt)
+      ? 'run_lost'
+      : undefined
+  }
+
+  /** The restored cluster against the running one, read through the source cluster's own node. */
+  async #compared(
+    ctx: ExecutionContext,
+    c: Body,
+    census: JsonValue | undefined,
+  ): Promise<ComparisonCheck> {
+    const at = () => new Date(this.d.clock.nowMs()).toISOString()
+    const ended = isJsonObject(census ?? null) ? obj(census)['nextTransactionId'] : undefined
+    const { rows } = await this.d.store.query(
+      'backups.kind.drill.host',
+      `SELECT n.server_id = c.server_id AS source FROM nodes.nodes n, registry.clusters c
+        WHERE n.node_id = $1 AND c.cluster_id = $2`,
+      [c.text('nodeId'), c.text('clusterId')],
+    )
+    // Never "another machine" without knowing it.
+    const host = rows[0]?.json('source') === false ? 'other' : 'source'
+    try {
+      const { mapping, node } = await mapCluster(
+        this.d.store,
+        c.text('clusterId'),
+        this.d.clock.nowMs(),
+      )
+      if (typeof ended !== 'number')
+        return compareWithSource(census, undefined, { host, observedAt: at() })
+      requireCapabilities(node, ['postgres.census@1'])
+      const end = await this.job(
+        ctx,
+        'postgres.census@1',
+        { cluster: { ...clusterArg(mapping) }, beforeTransactionId: ended },
+        node.nodeId,
+      )
+      return compareWithSource(census, end.end === 'succeeded' ? end.result : undefined, {
+        host,
+        pointInTime: obj(c.raw('source'))['pointInTime'] != null,
+        observedAt: at(),
+        unread: `the source cluster could not be counted (${nodeFailureReason(end) ?? 'node_failed'})`,
+      })
+    } catch (error) {
+      // Not about the source: the verification is repeated.
+      if (isOutage(error)) throw error
+      // Whatever kept the source from being read, the restored copy is still judged by its own
+      // count and still discarded.
+      const code = error instanceof NodeError ? error.code.toLowerCase() : 'internal_error'
+      const reason = error instanceof NodeError ? error.details?.['reason'] : undefined
+      return compareWithSource(census, undefined, {
+        host,
+        observedAt: at(),
+        unread:
+          reason === 'capability_unsupported'
+            ? 'the node agent of the source cluster cannot count it; update the agent'
+            : `the source cluster could not be asked (${typeof reason === 'string' ? reason : code})`,
+      })
+    }
+  }
+
+  verify(ctx: ExecutionContext): Promise<VerificationResult> {
+    return throughOutage(ctx, () => this.#verified(ctx))
+  }
+
+  async #verified(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
-    const seen = await this.observe(ctx, c, undefined, false)
-    const status: JsonObject | 'aborted' | 'gone' = seen === 'wanted' ? 'gone' : seen
+    const status = await this.#ended(ctx, c)
     if (status === 'aborted') return 'error'
     const out = status === 'gone' ? {} : obj(status['outcome'])
     const nodeChecks = (Array.isArray(out['checks']) ? out['checks'] : []).filter(isJsonObject)
@@ -1891,9 +2062,14 @@ abstract class RestoreRunKind extends RunKind {
           expected,
         )
       : []
+    const comparison = counted && succeeded ? [await this.#compared(ctx, c, out['census'])] : []
+    // A worker that lost the operation records nothing; the next one observes the run again.
+    if (ctx.signal.aborted) return 'error'
     const allPassed =
       succeeded &&
       !replayShort &&
+      // A source that could not be read says nothing about the backup; the record says so.
+      comparison.every((k) => k.outcome === 'passed' || k.outcome === 'not_run') &&
       census.every((k) => k.outcome === 'passed') &&
       configured.every((name) =>
         nodeChecks.some(
@@ -1916,6 +2092,7 @@ abstract class RestoreRunKind extends RunKind {
               : (k['detail'] ?? null),
         })),
       ...census,
+      ...comparison,
       {
         check: 'fingerprint',
         outcome: 'not_run',
@@ -1935,7 +2112,9 @@ abstract class RestoreRunKind extends RunKind {
     const rtoSeconds = Math.round(phases.reduce((sum, p) => sum + ms(p), 0) / 1000)
     await this.d.store.query(
       'backups.kind.restore.result',
-      `UPDATE backups.restores SET state = $2, checks = $3, phases = phases || $4::jsonb, finished_at = clock_timestamp()
+      `UPDATE backups.restores SET state = $2, checks = $3, finished_at = clock_timestamp(),
+              -- Once, however often the verification is repeated.
+              phases = CASE WHEN phases @> $4::jsonb THEN phases ELSE phases || $4::jsonb END
         WHERE restore_id = $1 AND state NOT IN ('discarded', 'promoted')`,
       [
         c.text('restoreId'),
@@ -1956,6 +2135,10 @@ abstract class RestoreRunKind extends RunKind {
     }
     // A drill is passed only after its scratch cluster is discarded (restore.md §6).
     const discard = await this.job(ctx, 'restore.discard@1', { runId: c.text('runId') })
+    // A worker that lost the operation meanwhile does not know how the discard ended.
+    if (ctx.signal.aborted || (discard.end === 'unproven' && discard.why === 'lease_lost')) {
+      return 'error'
+    }
     const discarded = discard.end === 'succeeded'
     if (discarded) {
       await this.d.store.query(
@@ -1975,12 +2158,27 @@ abstract class RestoreRunKind extends RunKind {
       )
     }
     const passed = allPassed && discarded
-    await this.d.store.transaction('backups.kind.drill.outcome', async (tx) => {
+    // What a finished check found stays found.
+    const found =
+      (replayShort && reached !== null) ||
+      // The count was complete, and something is missing in it.
+      (nodeChecks.some((k) => k['check'] === 'census' && k['outcome'] === 'passed') &&
+        census.some((k) => k.outcome === 'failed')) ||
+      nodeChecks.some(
+        (k) =>
+          ['recovery_target_reached', 'amcheck', 'row_counts', 'census'].includes(
+            String(k['check']),
+          ) && k['outcome'] === 'failed',
+      )
+    const cut = found ? undefined : await this.#cutShort(ctx, c, status)
+    const outcome = passed ? 'passed' : cut === undefined ? 'failed' : 'aborted'
+    const recorded = await this.d.store.transaction('backups.kind.drill.outcome', async (tx) => {
+      if (!(await leaseHeld(tx, ctx.operationId, ctx.leaseOwner))) return false
       await tx.query(
         'backups.kind.drill.outcome',
         `UPDATE backups.drills SET outcome = $2, measured_rto_seconds = $3, finished_at = clock_timestamp()
           WHERE drill_id = $1 AND outcome = 'pending'`,
-        [c.text('drillId'), passed ? 'passed' : 'failed', passed ? rtoSeconds : null],
+        [c.text('drillId'), outcome, passed ? rtoSeconds : null],
       )
       await auditRun(
         tx,
@@ -1990,12 +2188,15 @@ abstract class RestoreRunKind extends RunKind {
         {
           drillId: c.text('drillId'),
           restoreId: c.text('restoreId'),
-          outcome: passed ? 'passed' : 'failed',
+          outcome,
           discarded,
         },
         c.text('clusterId'),
       )
+      return true
     })
+    if (!recorded) return 'error'
+    if (cut !== undefined) return { outcome: 'failed', reason: cut }
     return passed ? 'passed' : 'failed'
   }
 }
@@ -2043,6 +2244,12 @@ export class RestoreDiscardKind implements OperationKind {
     return [`cluster:${Body.content(plan).text('clusterId')}:backup`]
   }
 
+  /** The system's own drill whose verification ended in an error, and which holds the cluster. */
+  supersedes(plan: PlanRecord): readonly string[] {
+    const stuck = Body.content(plan).textOrNull('supersedes')
+    return stuck === null ? [] : [stuck]
+  }
+
   async checkBindings(plan: PlanRecord): Promise<readonly ChangedBinding[]> {
     const c = Body.content(plan)
     const e = Body.expected(plan)
@@ -2059,14 +2266,19 @@ export class RestoreDiscardKind implements OperationKind {
 
   async execute(ctx: ExecutionContext): Promise<ExecutionOutcome> {
     const c = Body.content(ctx.plan)
-    try {
-      requireRestoreExecution(
-        this.#d.execution(),
-        c.text('purpose') === 'drill' ? 'drill' : 'recovery',
-      )
-    } catch (error) {
-      if (error instanceof BackupError) return { outcome: 'not_applied', errorCode: error.code }
-      throw error
+    // A drill's copy is removed also where restores were switched off since: only a recovered
+    // cluster needs their activation.
+    if (c.text('purpose') !== 'drill') {
+      try {
+        requireRestoreExecution(this.#d.execution(), 'recovery')
+      } catch (error) {
+        if (error instanceof BackupError) return { outcome: 'not_applied', errorCode: error.code }
+        throw error
+      }
+    }
+    if (ctx.plan.actor.kind === 'system') {
+      const running = await this.#stopRun(ctx, c)
+      if (running !== undefined) return running
     }
     const end = await runJob(
       this.#d,
@@ -2081,26 +2293,65 @@ export class RestoreDiscardKind implements OperationKind {
       ctx.leaseOwner,
       ctx.readmit,
     )
-    if (end.end !== 'succeeded') return outcomeOf(end, 'restore.discard@1') ?? 'unknown'
+    if (end.end !== 'succeeded') return discardOutcome(end)
+    await this.#record(c)
+    return 'applied'
+  }
+
+  /** The engine run of a drill nobody observes any more ends first: its directory is in use until then. */
+  async #stopRun(ctx: ExecutionContext, c: Body): Promise<ExecutionOutcome | undefined> {
+    for (let look = 0; look < 12; look++) {
+      const end = await runJob(
+        this.#d,
+        {
+          nodeId: c.text('nodeId'),
+          operationId: ctx.operationId,
+          capability: 'run.cancel@1',
+          args: () => ({ runId: c.text('runId') }),
+          windowSeconds: APPLY_JOB_SECONDS,
+        },
+        ctx.signal,
+        ctx.leaseOwner,
+        ctx.readmit,
+      )
+      if (end.end !== 'succeeded') {
+        const outcome = outcomeOf(end, 'run.cancel@1') ?? 'unknown'
+        return outcome === 'unknown' && !ctx.signal.aborted ? 'partially_applied' : outcome
+      }
+      if (end.result['state'] !== 'stopping') return undefined
+      await sleep(this.#d.statusPollMs ?? 15_000, ctx.signal)
+      if (ctx.signal.aborted) return 'unknown'
+    }
+    return {
+      outcome: 'not_applied',
+      errorCode: 'REGISTRY_CONFLICT',
+      detail: { reason: 'run_active' },
+    }
+  }
+
+  async #record(c: Body): Promise<void> {
+    // Closes the rows a superseded drill left open.
+    await closeReleasedRuns(this.#d.store, c.text('clusterId'))
     await this.#d.store.query(
       'backups.kind.discard.record',
       `UPDATE backups.restores SET state = 'discarded' WHERE restore_id = $1 AND state NOT IN ('discarded', 'promoted')`,
       [c.text('restoreId')],
     )
-    return 'applied'
   }
 
-  async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
+  async verify(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
-    const { rows } = await this.#d.store.query(
-      'backups.kind.discard.verify',
-      'SELECT state FROM backups.restores WHERE restore_id = $1',
-      [c.text('restoreId')],
+    const { rows } = await throughOutage(ctx, () =>
+      this.#d.store.query(
+        'backups.kind.discard.verify',
+        'SELECT state FROM backups.restores WHERE restore_id = $1',
+        [c.text('restoreId')],
+      ),
     )
     return rows[0]?.text('state') === 'discarded' ? 'passed' : 'failed'
   }
 
-  async reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'> {
+  async reconcile(ctx: ExecutionContext): Promise<ReconcileOutcome> {
     const { rows } = await this.#d.store.query(
       'backups.kind.discard.own_job',
       `SELECT job_id FROM nodes.jobs WHERE operation_id = $1 AND capability = 'restore.discard@1' ORDER BY created_at DESC LIMIT 1`,
@@ -2108,9 +2359,33 @@ export class RestoreDiscardKind implements OperationKind {
     )
     const jobId = rows[0]?.text('job_id')
     if (jobId === undefined) return 'not_applied'
-    const end = await judgedEnd(this.#d, jobId, 'restore.discard@1')
-    return end?.end === 'succeeded' ? 'applied' : 'unknown'
+    const end =
+      (await judgedEnd(this.#d, jobId, 'restore.discard@1')) ??
+      (await settleJob(this.#d, jobId, 'restore.discard@1', ctx.signal))
+    if (ctx.signal.aborted) return 'unknown'
+    if (end.end !== 'succeeded') return discardOutcome(end)
+    await this.#record(Body.content(ctx.plan))
+    return 'applied'
   }
+}
+
+/**
+ * A discard that did not succeed is over, even when it may have removed a part or was never
+ * answered: the capability is idempotent, so the next discard finishes it, and this one must not
+ * hold the cluster until a person looks.
+ */
+function discardOutcome(end: JobEnd): ExecutionOutcome {
+  if (end.end === 'unproven' && end.why === 'lease_lost') return 'unknown'
+  if (end.end === 'failed' && end.cause === 'copy_in_use') {
+    // The one refusal that says itself that nothing was removed, and what a person can do.
+    return {
+      outcome: 'not_applied',
+      errorCode: 'NODE_CAPABILITY_FAILED',
+      detail: { capability: 'restore.discard@1', jobId: end.jobId, reason: 'copy_in_use' },
+    }
+  }
+  const outcome = outcomeOf(end, 'restore.discard@1') ?? 'unknown'
+  return outcome === 'unknown' ? 'partially_applied' : outcome
 }
 
 export function backupRunKinds(deps: BackupRunKindDeps): OperationKind[] {

@@ -873,8 +873,12 @@ export const ERRORS = {
           ...NODE_FAILURE_REASONS,
           'identity_mismatch',
           'read_again_since',
-          // A check the system started stopped for something that waited.
+          // What the system started stopped for something that waited.
           'gave_way',
+          // A drill that was over before it said anything about the backup.
+          'time_limit',
+          'space_reserve',
+          'run_lost',
         ]),
       }),
     ]),

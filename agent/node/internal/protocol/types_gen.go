@@ -876,6 +876,42 @@ type CapPackagesPlanResultChange struct {
 	To *string `json:"to"`
 }
 
+// CapPostgresCensusArgs is part of an exponetdb.node/v1 message.
+type CapPostgresCensusArgs struct {
+	// The end of a restored state (`nextTransactionId` of its count). What the
+	// cluster last changed before it is counted apart ('before'): the restored
+	// state must hold it.
+	BeforeTransactionID int64      `json:"beforeTransactionId"`
+	Cluster             ClusterRef `json:"cluster"`
+}
+
+// CapPostgresCensusResult is part of an exponetdb.node/v1 message. What the
+// running cluster holds, from its catalogs alone: no table is read. Counts the
+// same tables, databases and roles as the count of a restore, for the
+// comparison of a drill with its source.
+type CapPostgresCensusResult struct {
+	Databases         []CapPostgresCensusResultDatabase `json:"databases"`
+	NextTransactionID int64                             `json:"nextTransactionId"`
+	Roles             int64                             `json:"roles"`
+	RolesBefore       int64                             `json:"rolesBefore"`
+}
+
+// CapPostgresCensusResultDatabase is part of an exponetdb.node/v1 message.
+type CapPostgresCensusResultDatabase struct {
+	Before bool `json:"before"`
+	// PostgreSQL's own estimate.
+	EstimatedRows       int64 `json:"estimatedRows"`
+	EstimatedRowsBefore int64 `json:"estimatedRowsBefore"`
+	Grants              int64 `json:"grants"`
+	GrantsBefore        int64 `json:"grantsBefore"`
+	// Database name.
+	Name           string `json:"name"`
+	Policies       int64  `json:"policies"`
+	PoliciesBefore int64  `json:"policiesBefore"`
+	Tables         int64  `json:"tables"`
+	TablesBefore   int64  `json:"tablesBefore"`
+}
+
 // CapPostgresReloadArgs is part of an exponetdb.node/v1 message.
 type CapPostgresReloadArgs struct {
 	Cluster ClusterRef `json:"cluster"`
@@ -2212,6 +2248,7 @@ var CapabilityKeys = []string{
 	"memory.stats@1",
 	"packages.audit@1",
 	"packages.plan_update@1",
+	"postgres.census@1",
 	"postgres.config.apply@2",
 	"postgres.config.inspect@2",
 	"postgres.config.plan@2",
@@ -2286,6 +2323,8 @@ func NewCapabilityArgs(key string) (any, bool) {
 		return &CapPackagesAuditArgs{}, true
 	case "packages.plan_update@1":
 		return &CapPackagesPlanArgs{}, true
+	case "postgres.census@1":
+		return &CapPostgresCensusArgs{}, true
 	case "postgres.config.apply@2":
 		return &CapConfigApplyArgs2{}, true
 	case "postgres.config.inspect@2":
@@ -2394,6 +2433,8 @@ func NewCapabilityResult(key string) (any, bool) {
 		return &CapPackagesAuditResult{}, true
 	case "packages.plan_update@1":
 		return &CapPackagesPlanResult{}, true
+	case "postgres.census@1":
+		return &CapPostgresCensusResult{}, true
 	case "postgres.config.apply@2":
 		return &CapConfigApplyResult2{}, true
 	case "postgres.config.inspect@2":

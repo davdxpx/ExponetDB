@@ -50,7 +50,8 @@ before the end returns `running` and changes nothing.
   `User=postgres` (or the engine's documented user), `NoNewPrivileges=yes`,
   `PrivateTmp=yes`, `ProtectSystem=strict` with `ReadWritePaths=` only the
   run directory and (for restores) the agent-chosen scratch directory,
-  `ProtectHome=yes`, `MemoryMax=`, `CPUWeight=`, `IOWeight=`,
+  `ProtectHome=yes`, `MemoryMax=`, `CPUWeight=`, `IOWeight=`, for a drill also
+  `CPUQuota=` and `IOReadBandwidthMax=` ([restore.md §6](../../09-backups-and-restore/restore.md#6-drills)),
   `RuntimeMaxSec=` per capability (backup 12 h, verify 12 h, expire 1 h,
   restore 24 h, discard 1 h), `LimitCORE=0` (no core dumps with key
   material), `KillMode=control-group`, `TimeoutStopSec=` the engine's grace

@@ -508,6 +508,7 @@ type startPlan struct {
 	major               int
 	instance            *recordInstance
 	newScratch          bool
+	drill               bool
 	scratchDir          string
 	scratchRunID        string
 	rowCounts           []rowCount
@@ -582,6 +583,9 @@ func (h *Helper) startRun(ctx context.Context, job *verify.Job, p startPlan) (ca
 		ReadWrite: []string{rec.WorkDirectory}}
 	if scratchPath != "" {
 		spec.ReadWrite = append(spec.ReadWrite, scratchPath)
+	}
+	if p.drill {
+		spec.Gentle = scratchRoot.Path()
 	}
 	if p.repo != nil && p.repo.ref.Engine == "pgbackrest" {
 		rec.PgBackRest = &recordPgbr{Config: h.path(p.repo.pgbrConfig), Include: includeOf(h, p.repo), Stanza: p.repo.stanza(), Repo: p.repo.repoIndex()}
@@ -935,6 +939,7 @@ func restoreExecute(ctx context.Context, h *Helper, job *verify.Job) (canon.Obje
 	}
 	p.op, p.purpose, p.domain, p.runID = OpRestoreExecute, "restore", "restore", args.RunID
 	p.newScratch, p.rowCounts, p.port = true, args.RowCounts, args.Port
+	p.drill = args.Purpose == "drill"
 	return h.startRun(ctx, job, p)
 }
 
@@ -1384,6 +1389,7 @@ func (h *Helper) stopScratch(ctx context.Context, root *fsafe.Dir, runID, path s
 	// by now, even the running cluster's, and pg_ctl would stop that one.
 	serves, err := h.servesDirectory(dir, path, info.UID)
 	if err != nil {
+		// The Control Plane recognizes the start of this text (excerptCause in packages/nodes).
 		return false, refuse(CodeFailed, "the process in the scratch directory's postmaster.pid may be a server on it; nothing was removed")
 	}
 	if !serves {

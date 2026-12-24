@@ -931,6 +931,7 @@ export const RestoreCheckSchema = z
       'row_counts',
       'census',
       'databases_present',
+      'source_comparison',
     ]),
     outcome: z.enum(['passed', 'failed', 'not_run', 'error']),
     detail: untrustedText(512, 'Redacted detail.').nullable(),
@@ -957,6 +958,41 @@ export const RestoreCountsSchema = z
       .max(256),
   })
   .meta({ id: 'RestoreCounts' })
+
+/** What a drill restored, held against the running source cluster (restore.md §4). */
+export const DrillComparisonSchema = z
+  .object({
+    outcome: z.enum(['passed', 'failed', 'not_run', 'error']),
+    detail: untrustedText(512, 'Redacted detail.').nullable(),
+    host: z.enum(['source', 'other']).meta({
+      description:
+        "Where the drill ran. source: on the cluster's own server, so it does not prove that the loss of that server can be survived.",
+    }),
+    source: z
+      .object({
+        observedAt: TimestampSchema,
+        tables: z.int().min(0),
+        estimatedRows: z.int().min(0),
+        roles: z.int().min(0),
+        databases: z
+          .array(
+            z.object({
+              name: untrustedText(63, 'Database name.'),
+              tables: z.int().min(0),
+              estimatedRows: z.int().min(0),
+              grants: z.int().min(0),
+              policies: z.int().min(0),
+            }),
+          )
+          .max(256),
+      })
+      .nullable()
+      .meta({
+        description:
+          "What the source cluster held then; its rows are PostgreSQL's own estimate. null: it could not be read.",
+      }),
+  })
+  .meta({ id: 'DrillComparison' })
 
 export const RestoreSchema = z
   .object({
@@ -1017,6 +1053,8 @@ export const DrillSchema = z
     measuredRtoSeconds: z.int().min(0).nullable(),
     /** Additive; null: nothing was counted, so the drill proves no data. */
     counts: RestoreCountsSchema.nullable().optional(),
+    /** Additive; null: the drill was not compared with its source cluster. */
+    comparison: DrillComparisonSchema.nullable().optional(),
     startedAt: TimestampSchema.nullable(),
     finishedAt: TimestampSchema.nullable(),
   })
@@ -1115,6 +1153,7 @@ export type RestorePlanRequest = z.infer<typeof RestorePlanRequestSchema>
 export type RestorePreview = z.infer<typeof RestorePreviewSchema>
 export type DrillPlanRequest = z.infer<typeof DrillPlanRequestSchema>
 export type BackupProtection = z.infer<typeof BackupProtectionSchema>
+export type DrillComparison = z.infer<typeof DrillComparisonSchema>
 export type RestoreCounts = z.infer<typeof RestoreCountsSchema>
 export type BackupDependency = z.infer<typeof BackupDependencySchema>
 

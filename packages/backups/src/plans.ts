@@ -25,6 +25,7 @@ import {
 import type { ExpectedDatabase } from './census.ts'
 import { CronInvalid, parseCron } from './cron.ts'
 import { BackupError, conflict } from './errors.ts'
+import type { Slot } from './quiet.ts'
 import {
   activePolicy,
   getRepository,
@@ -102,7 +103,7 @@ async function liveCluster(tx: Tx, clusterId: string) {
 }
 
 /** The node that serves an agent-managed cluster, with its mapping; refusals in the catalog's codes. */
-async function nodeFor(
+export async function nodeFor(
   tx: Tx,
   clusterId: string,
   nowMs: number,
@@ -423,7 +424,7 @@ export async function planPolicySet(
     analysis: {
       schedules: body.schedules.length,
       effect:
-        'A new policy revision: schedules, retention, objectives and drill cadence. The objectives and the drill cadence drive the protection state and its findings; ExponetDB starts no scheduled run in this wave (the host keeps its own timers), so the schedules are recorded intent.',
+        'A new policy revision: schedules, retention, objectives and drill cadence. The objectives and the drill cadence drive the protection state and its findings; ExponetDB starts no scheduled backup (the host keeps its own timers), so the schedules are recorded intent; restore drills run every week by themselves where restores are activated.',
     },
   })
 }
@@ -459,10 +460,10 @@ export async function planBackupRun(
   )
   const open = await tx.query(
     'backups.plans.open_run',
-    // A check the system started gives way to this backup, so it refuses nothing.
+    // What the system started by itself gives way to this backup, so it refuses nothing.
     `SELECT 1 FROM backups.runs r WHERE r.cluster_id = $1 AND ${RUN_OPEN}
         AND NOT EXISTS (SELECT 1 FROM operations.operations s
-                         WHERE s.operation_id = r.operation_id AND s.kind = 'backup.verify'
+                         WHERE s.operation_id = r.operation_id AND s.kind IN ('backup.verify', 'restore.drill')
                            AND s.actor_kind = 'system' AND s.state IN ('queued', 'running', 'verifying'))`,
     [clusterId],
   )
@@ -572,12 +573,13 @@ interface RestoreDraft {
   readonly reason: string | null
   /** The data check of a drill (VC-004): bounds the node counts in the restored cluster. */
   readonly rowCounts?: DrillPlanRequest['rowCounts']
+  readonly scheduled?: Slot
 }
 
 async function planRestoreLike(
   tx: Tx,
   context: BackupPlanContext,
-  actor: RegistryActor,
+  actor: RegistryActor | 'system',
   d: RestoreDraft,
 ): Promise<PlanRecord> {
   const cluster = await liveCluster(tx, d.clusterId)
@@ -593,7 +595,10 @@ async function planRestoreLike(
     tx,
     d.clusterId,
     nowOf(context),
-    RUN_CAPABILITIES[kind] ?? [],
+    [
+      ...(RUN_CAPABILITIES[kind] ?? []),
+      ...(d.scheduled === undefined ? [] : ['run.cancel@1' as const]),
+    ],
     d.nodeId,
   )
   const backups = await selectable(tx, r.repositoryId)
@@ -654,6 +659,7 @@ async function planRestoreLike(
       : [],
     rowCounts: (d.rowCounts ?? []).map((r) => ({ ...r })),
     reason: d.reason,
+    ...(d.scheduled === undefined ? {} : { until: d.scheduled.until?.toISOString() ?? null }),
   }
   return storeRegistryPlan(tx, context, actor, {
     kind,
@@ -711,9 +717,11 @@ async function planRestoreLike(
 export function planDrill(
   tx: Tx,
   context: BackupPlanContext,
-  actor: RegistryActor,
+  actor: RegistryActor | 'system',
   clusterId: string,
   input: DrillPlanRequest,
+  /** A drill the system starts: it can be stopped, and is by then. */
+  scheduled?: Slot,
 ): Promise<PlanRecord> {
   const sel = input.selection
   const request: SourceRequest =
@@ -732,6 +740,7 @@ export function planDrill(
     targetId: null,
     reason: null,
     ...(input.rowCounts === undefined ? {} : { rowCounts: input.rowCounts }),
+    ...(scheduled === undefined ? {} : { scheduled }),
   })
 }
 
@@ -768,32 +777,51 @@ export async function planRecovery(
 export async function planRestoreDiscard(
   tx: Tx,
   context: BackupPlanContext,
-  actor: RegistryActor,
+  /** A person or client, or `system` for the copy a drill of the schedule left behind. */
+  actor: RegistryActor | 'system',
   clusterId: string,
   restoreId: string,
 ): Promise<PlanRecord> {
   const { rows } = await tx.query(
     'backups.plans.restore',
-    `SELECT restore_id, cluster_id, state, run_id, node_id, purpose FROM backups.restores WHERE restore_id = $1`,
+    `SELECT x.restore_id, x.cluster_id, x.state, x.run_id, x.node_id, x.purpose, o.operation_id AS stuck,
+            (SELECT s.actor_kind FROM operations.operations s WHERE s.operation_id = x.operation_id) AS started_by
+       FROM backups.restores x LEFT JOIN operations.operations o
+         ON o.operation_id = x.operation_id AND o.state = 'needs_attention' AND o.apply_outcome <> 'unknown'
+      WHERE x.restore_id = $1`,
     [restoreId],
   )
   const row = rows[0]
   if (row === undefined || row.text('cluster_id') !== clusterId) throw new BackupError('NOT_FOUND')
   const state = row.text('state')
   const runId = row.textOrNull('run_id')
-  if (runId === null || !['ready', 'failed', 'needs_attention'].includes(state)) {
+  const startedBy = row.textOrNull('started_by')
+  // What a person restored or drilled is theirs: the system removes only what it made.
+  if (actor === 'system' && (startedBy !== 'system' || row.text('purpose') !== 'drill')) {
+    throw conflict('restore_not_discardable')
+  }
+  // The system closes its own drill with the discard when nothing else will: its restore started,
+  // and its verification ended in an error. A person releases an operation knowingly.
+  const stuck = actor === 'system' ? row.textOrNull('stuck') : null
+  const open = stuck !== null && !['discarded', 'promoted'].includes(state)
+  if (runId === null || !(open || ['ready', 'failed', 'needs_attention'].includes(state))) {
     throw conflict('restore_not_discardable')
   }
   const cluster = await getCluster(tx, clusterId)
   const tier = cluster === undefined ? undefined : clusterTier(cluster)
   const purpose = row.text('purpose') === 'drill' ? 'drill' : 'recovery'
   // Discarding a recovered cluster is a recovery-level action: its activation and a higher class.
-  requireRestoreExecution(context.execution, purpose)
+  // A drill's copy may always go, also after restores were switched off.
+  if (purpose === 'recovery') requireRestoreExecution(context.execution, purpose)
   await nodeFor(
     tx,
     clusterId,
     nowOf(context),
-    RUN_CAPABILITIES['restore.discard'] ?? [],
+    [
+      ...(RUN_CAPABILITIES['restore.discard'] ?? []),
+      // The system ends a run that is still there itself.
+      ...(actor === 'system' ? (['run.cancel@1'] as const) : []),
+    ],
     row.text('node_id'),
   )
   return storeRegistryPlan(tx, context, actor, {
@@ -806,6 +834,8 @@ export async function planRestoreDiscard(
       runId,
       nodeId: row.text('node_id'),
       purpose: row.text('purpose'),
+      startedBy,
+      ...(stuck === null ? {} : { supersedes: stuck }),
     },
     expectedState: { state },
     analysis: {
@@ -860,7 +890,7 @@ export async function planBackupVerify(
   clusterId: string,
   backupId: string,
   /** A check the system starts: it can be stopped, and is by then. */
-  scheduled?: { readonly until: Date | null },
+  scheduled?: Slot,
 ): Promise<PlanRecord> {
   const cluster = await liveCluster(tx, clusterId)
   const { rows } = await tx.query(

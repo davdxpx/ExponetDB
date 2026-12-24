@@ -655,6 +655,50 @@ describe('backups of a target', () => {
     expect(await axeViolations()).toEqual([])
   })
 
+  it('shows what a drill was compared with, and what its place does not prove', async () => {
+    const w = world()
+    const source = {
+      observedAt: new Date().toISOString(),
+      tables: 44,
+      estimatedRows: 130_000,
+      roles: 5,
+      databases: [{ name: 'shop', tables: 44, estimatedRows: 130_000, grants: 96, policies: 12 }],
+    }
+    w.drills = list('drills', [
+      drill({ comparison: { outcome: 'passed', detail: null, host: 'source', source } }),
+      drill({
+        id: 'drl_01M4S9000000000000000000D3',
+        outcome: 'failed',
+        comparison: {
+          outcome: 'failed',
+          detail: 'shop tables: 42 restored, 44 expected',
+          host: 'other',
+          source,
+        },
+      }),
+      drill({
+        id: 'drl_01M4S9000000000000000000D4',
+        comparison: { outcome: 'not_run', detail: 'no answer', host: 'source', source: null },
+      }),
+      drill({ id: 'drl_01M4S9000000000000000000D5' }),
+    ])
+    mountWave9(PATH, w)
+    const shown = await waitFor(() => {
+      const found = [...document.querySelectorAll('[data-comparison]')]
+      expect(found).toHaveLength(3)
+      return found
+    })
+    expect(shown[0]).toHaveTextContent(
+      'No fewer tables, grants, policies and roles than the source held',
+    )
+    expect(shown[0]).toHaveTextContent('Source then: 44 tables, about 130,000 rows')
+    expect(shown[0]).toHaveTextContent('does not prove that the loss of this server')
+    expect(shown[1]).toHaveTextContent('shop tables: 42 restored, 44 expected')
+    expect(shown[1]).toHaveTextContent('Ran on another server')
+    expect(shown[2]).toHaveTextContent('Not compared with the source cluster')
+    expect(await axeViolations()).toEqual([])
+  })
+
   const rowOf = (id: string) =>
     waitFor(() => {
       const found = document.querySelector(`[data-backup="${id}"]`)

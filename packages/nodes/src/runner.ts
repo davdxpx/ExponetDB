@@ -448,6 +448,10 @@ const EXCERPT_CAUSES: readonly (readonly [string, NodeFailureReason])[] = [
   ['interrupted: ', 'interrupted'],
   ['the capability produced a result outside its schema', 'result_invalid'],
   ['helper unavailable', 'helper_unavailable'],
+  [
+    "helper refused (failed): the process in the scratch directory's postmaster.pid may be a server on it",
+    'copy_in_use',
+  ],
 ]
 
 export function excerptCause(excerpt: unknown): NodeFailureReason | undefined {

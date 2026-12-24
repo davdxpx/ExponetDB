@@ -1385,7 +1385,7 @@ export class Application {
                            WHERE e.operation_id = q.operation_id AND e.to_state = q.state
                              AND e.detail ? 'supersededBy')) o
            LEFT JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
-          WHERE NOT (o.actor_kind = 'system' AND o.kind IN ('${ROUTINE_KIND}', '${NIGHTLY_CHECK}'))
+          WHERE NOT (o.actor_kind = 'system' AND o.kind IN ('${ROUTINE_KIND}', ${SCHEDULED_KINDS}))
           ORDER BY o.operation_id DESC
           LIMIT $1`,
         [FLEET_OPERATION_SCAN + 1, FLEET_SLOW_SECONDS, FLEET_ENDED_SECONDS, madeSince],
@@ -4577,8 +4577,10 @@ const FLEET_ENDED_SECONDS = 48 * 3600
 const FLEET_MADE_MS = 30 * 24 * 3600 * 1000
 /** What the system starts by itself all the time (OD-73), and lists of changes may leave out. */
 const ROUTINE_KIND = 'backup.catalog.refresh' satisfies ActionId
-/** As the system starts it: it may take hours and may give way. Its findings say when that is wrong. */
-const NIGHTLY_CHECK = 'backup.verify' satisfies ActionId
+/** SQL: what the system starts at night. It may take hours and may give way; findings say when that is wrong. */
+const SCHEDULED_KINDS = (['backup.verify', 'restore.drill'] satisfies ActionId[])
+  .map((kind) => `'${kind}'`)
+  .join(', ')
 
 export function isGrantId(value: unknown): value is GrantId {
   return isId('grt', value)
