@@ -37,8 +37,16 @@ export class Git {
     return sha
   }
 
+  /** Needs the full history: a shallow clone without the commits between the two says no. */
   isAncestor(ancestor: string, of: string): boolean {
-    return this.tryRun(['merge-base', '--is-ancestor', ancestor, of]) !== undefined
+    try {
+      this.run(['merge-base', '--is-ancestor', ancestor, of])
+      return true
+    } catch (e) {
+      // 1 is git's no; anything else (such as a missing commit) is no answer.
+      if ((e as { status?: unknown }).status === 1) return false
+      throw e
+    }
   }
 
   /**

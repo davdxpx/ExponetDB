@@ -20,8 +20,7 @@ import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { holdsAt } from '../../lib/session/holds-at.ts'
-import { holds } from '../access/fields.tsx'
+import { holdsAt, holdsForAll } from '../../lib/session/holds-at.ts'
 import { overviewCountsQuery } from '../wave9/keys.ts'
 import { controlPlaneQuery, fleetQuery } from './keys.ts'
 import { useSettled } from './settled.ts'
@@ -98,7 +97,7 @@ const CHANGE_READS = [
 function useAreas(): readonly Check[] {
   const { client } = useApi()
   const me = useMe()
-  const mayReadHealth = holds(me, 'nodes.read')
+  const mayReadHealth = holdsForAll(me, 'nodes.read')
   const now = useResolvedNow()
   const fleet = useSettled(useQuery(fleetQuery(client)))
   const backups = useSettled(useQuery(overviewCountsQuery(client)))

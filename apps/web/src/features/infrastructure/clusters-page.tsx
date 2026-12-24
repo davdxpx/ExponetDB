@@ -22,8 +22,8 @@ import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { CreateButton } from '../../lib/ui/create-button.tsx'
-import { holds } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
 import { loadedPages } from '../access/paged-list.ts'
 import { LoadMore } from '../target-ops/paged.tsx'
@@ -46,7 +46,7 @@ import { RetiredBadge } from './retirement.tsx'
 export function ClustersPage(): ReactNode {
   const { client } = useApi()
   const me = useMe()
-  const canRegister = holds(me, 'registry.manage')
+  const canRegister = holdsForAll(me, 'registry.manage')
   const [registering, setRegistering] = useState(false)
   const list = useInfiniteQuery(clusterPagesQuery(client))
   const register = canRegister ? (

@@ -7,7 +7,7 @@ const MAIN = fileURLToPath(new URL('../../../src/main.ts', import.meta.url))
 const SHIFTED_CLOCK = fileURLToPath(new URL('./shifted-clock.mjs', import.meta.url))
 
 /** A port nobody listens on now (the program refuses port 0). */
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   const server = createServer()
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
@@ -17,11 +17,11 @@ async function freePort(): Promise<number> {
 }
 
 /**
- * The worker role as an operating system process, so a drill can kill it (`SIGKILL`: no cleanup
- * runs, as in a crash or an out-of-memory kill), freeze it (`SIGSTOP`) or stop it the way a
- * container runtime does (`SIGTERM`).
+ * A role of the program, the worker unless a drill says otherwise, as an operating system process,
+ * so a drill can kill it (`SIGKILL`: no cleanup runs, as in a crash or an out-of-memory kill),
+ * freeze it (`SIGSTOP`) or stop it the way a container runtime does (`SIGTERM`).
  */
-export class WorkerProcess {
+export class RoleProcess {
   readonly #child: ChildProcess
   readonly #lines: string[] = []
 
@@ -40,9 +40,10 @@ export class WorkerProcess {
 
   static async start(
     env: Readonly<Record<string, string>>,
-    options: { readonly clockShiftMs?: number } = {},
-  ): Promise<WorkerProcess> {
+    options: { readonly clockShiftMs?: number; readonly role?: 'worker' | 'serve' } = {},
+  ): Promise<RoleProcess> {
     const shift = options.clockShiftMs
+    const role = options.role ?? 'worker'
     const port = await freePort()
     const child = spawn(
       process.execPath,
@@ -51,7 +52,7 @@ export class WorkerProcess {
         '--conditions=@exponetdb/source',
         ...(shift === undefined ? [] : ['--import', SHIFTED_CLOCK]),
         MAIN,
-        'worker',
+        role,
       ],
       {
         env: {
@@ -63,16 +64,16 @@ export class WorkerProcess {
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
-    const worker = new WorkerProcess(child)
+    const started = new RoleProcess(child)
     const deadline = Date.now() + 60_000
-    while (!worker.logged('process.started')) {
+    while (!started.logged('process.started')) {
       if (child.exitCode !== null || Date.now() > deadline) {
         child.kill('SIGKILL')
-        throw new Error(`the worker did not start:\n${worker.log()}`)
+        throw new Error(`the ${role} did not start:\n${started.log()}`)
       }
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
-    return worker
+    return started
   }
 
   get running(): boolean {

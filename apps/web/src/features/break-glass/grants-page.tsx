@@ -16,6 +16,7 @@ import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { Field, holds, NativeSelect } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
 import { ActionFailed, actionFailed, StatusLines, useStatusLine } from '../access/status.tsx'
@@ -59,7 +60,7 @@ import type { BreakGlassSearch } from './search.ts'
 export function BreakGlassGrantsPage({ search }: { readonly search: BreakGlassSearch }): ReactNode {
   const me = useMe()
   const navigate = useNavigate()
-  const manager = holds(me, 'policy.manage')
+  const manager = holdsForAll(me, 'policy.manage')
   const canActivate = holds(me, 'breakglass.activate')
   const fromLink = search.target !== undefined || search.plan !== undefined
   const [dialog, setDialog] = useState(fromLink && canActivate)

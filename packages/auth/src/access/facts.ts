@@ -1,13 +1,15 @@
-import {
-  type BindingScope,
-  type BuiltInRoleId,
-  isBuiltInRoleId,
-  rolePermissions,
-} from '@exponetdb/contracts'
+import { type BindingScope, type BuiltInRoleId, isBuiltInRoleId } from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
 import { type IdentityId, isId, type JsonObject, type RoleBindingId } from '@exponetdb/kernel'
 import { type FactProvider, lowersSafety } from '@exponetdb/policy'
-import { type Grant, loadGrants } from '../authorization/scope.ts'
+import { bindingScope, type Grant, holds, loadGrants } from '../authorization/scope.ts'
+import {
+  endOfReach,
+  managesEverywhere,
+  needsApprovalAbove,
+  permissionsNotHeld,
+  scopeChain,
+} from './reach.ts'
 
 /**
  * The `access` fact of the policy rules (packages/policy catalog/access.ts),
@@ -20,6 +22,8 @@ export type AccessChange =
       readonly identityId: IdentityId
       readonly roleId: BuiltInRoleId
       readonly scope: BindingScope
+      /** The end of a time-bound binding (UTC text). */
+      readonly expiresAt?: string | undefined
     }
   | { readonly kind: 'role_binding.delete'; readonly bindingId: RoleBindingId }
   | {
@@ -101,6 +105,24 @@ interface AccessFacts extends JsonObject {
   readonly activeOwners: number
   readonly removesOwner: boolean
   readonly lowersSafety: boolean | null
+  /** The actor manages access for one product or project only (authorization.md §3.4). */
+  readonly managesPartly: boolean
+  /** The scope lies inside a scope where the actor manages access. */
+  readonly insideReach: boolean
+  readonly targetIsService: boolean
+  /** The new role would last longer than the roles that let the actor give it. */
+  readonly outlastsActor: boolean
+  /** Somebody above the actor has to approve. */
+  readonly needsApprovalAbove: boolean
+}
+
+async function isService(q: Queryable, identityId: IdentityId): Promise<boolean> {
+  const { rows } = await q.query(
+    'auth.facts.identity_kind',
+    'SELECT kind FROM auth.identities WHERE identity_id = $1',
+    [identityId],
+  )
+  return rows[0]?.text('kind') === 'service'
 }
 
 export async function computeAccessFacts(
@@ -119,24 +141,38 @@ export async function computeAccessFacts(
     activeOwners: owners,
     removesOwner: false,
     lowersSafety: null,
+    managesPartly: false,
+    insideReach: true,
+    targetIsService: false,
+    outlastsActor: false,
+    needsApprovalAbove: false,
   }
   switch (change.kind) {
     case 'role_binding.create': {
       const grants = await loadGrants(q, actor)
+      const known = await scopeChain(q, change.scope)
+      // A scope the registry does not know is covered by the installation only.
+      const chain = known ?? {}
+      const partly = !managesEverywhere(grants)
+      const end = endOfReach(grants, change.roleId, chain)
       return {
         ...facts,
         targetIsSelf: change.identityId === actor,
         targetIsOwner: await holdsOwnerBinding(q, change.identityId),
         roleId: change.roleId,
-        grantsNotHeld: rolePermissions(change.roleId).filter(
-          (p) => !grants.some((g) => g.permission === p && coversScope(g, change.scope)),
-        ),
+        grantsNotHeld: permissionsNotHeld(grants, change.roleId, chain),
+        managesPartly: partly,
+        insideReach: holds(grants, 'access.manage', chain),
+        targetIsService: await isService(q, change.identityId),
+        outlastsActor:
+          partly && end !== null && (change.expiresAt === undefined || change.expiresAt > end),
+        needsApprovalAbove: partly && needsApprovalAbove(change.roleId, change.scope, known),
       }
     }
     case 'role_binding.delete': {
       const { rows } = await q.query(
         'auth.facts.binding',
-        `SELECT b.identity_id, b.role_id, b.state, i.state AS identity_state
+        `SELECT b.identity_id, b.role_id, b.scope_kind, b.scope_id, b.state, i.state AS identity_state
            FROM auth.role_bindings b JOIN auth.identities i USING (identity_id) WHERE b.binding_id = $1`,
         [change.bindingId],
       )
@@ -151,11 +187,19 @@ export async function computeAccessFacts(
       ) {
         return undefined
       }
+      const scope = bindingScope(row.text('scope_kind'), row.textOrNull('scope_id'))
+      const grants = await loadGrants(q, actor)
+      const chain = (scope === undefined ? undefined : await scopeChain(q, scope)) ?? {}
+      const partly = !managesEverywhere(grants)
       return {
         ...facts,
         targetIsSelf: identityId === actor,
         targetIsOwner: await holdsOwnerBinding(q, identityId),
         roleId,
+        grantsNotHeld: partly ? permissionsNotHeld(grants, roleId, chain) : [],
+        managesPartly: partly,
+        insideReach: holds(grants, 'access.manage', chain),
+        targetIsService: await isService(q, identityId),
         removesOwner:
           roleId === 'owner' &&
           row.text('state') === 'active' &&

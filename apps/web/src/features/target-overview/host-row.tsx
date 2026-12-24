@@ -126,7 +126,7 @@ function HostFacts(props: {
           {t('overview.host.value', {
             load: host.loadAverage1m.toFixed(2),
             memory: formatBytes(host.memoryUsedBytes),
-            disk: host.diskUsedPercent.toFixed(0),
+            disk: Math.floor(host.diskUsedPercent),
           })}
           {props.disk === undefined ? null : (
             <span className="text-foreground-light" data-slot="host-disk-condition">
