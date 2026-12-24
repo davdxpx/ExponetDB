@@ -173,7 +173,7 @@ As root on the host:
 
    Stopping waits up to 28 s for a change that has begun, and carries most to
    their end. A longer one (a restart of PostgreSQL, for example) ends as not
-   finished, and agents up to 0.9 cut every change off. So look for a running
+   finished, and agents up to 0.10.0 cut every change off. So look for a running
    operation of the node before you stop the agent.
    `--enable` also makes the agent and the socket start at boot; without it a
    host keeps what it had. Leave `--signature` out for a release without one.
