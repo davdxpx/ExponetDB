@@ -13619,8 +13619,9 @@
               "properties": {
                 "blockingPids": {
                   "items": {
+                    "description": "0: a prepared transaction.",
                     "maximum": 9007199254740991,
-                    "minimum": 1,
+                    "minimum": 0,
                     "type": "integer"
                   },
                   "minItems": 1,

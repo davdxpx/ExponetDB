@@ -53,10 +53,15 @@ const SESSIONS = sql`SELECT s.pid, ${TS(sql`s.backend_start`)} AS backend_start,
  ORDER BY s.query_start NULLS LAST, s.pid
  LIMIT $4`
 
+/**
+ * Every wait with who blocks it. `waitstart` is the instant the wait began; PostgreSQL leaves it
+ * empty for a moment at the start of a wait, and then no time is reported: the start of the
+ * statement would be too early by all the time it ran before.
+ */
 const LOCKS = sql`SELECT w.pid, pg_catalog.to_json(pg_catalog.pg_blocking_pids(w.pid)) AS blocking, l.mode,
        (SELECT n.nspname || '.' || c.relname FROM pg_catalog.pg_class c
           JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = l.relation) AS relation,
-       ${TS(sql`w.state_change`)} AS waiting_since, w.application_name
+       ${TS(sql`l.waitstart`)} AS waiting_since, w.application_name
   FROM pg_catalog.pg_stat_activity w
   JOIN pg_catalog.pg_locks l ON l.pid = w.pid AND NOT l.granted
  WHERE w.backend_type = 'client backend' AND w.datname = pg_catalog.current_database()
@@ -168,7 +173,11 @@ export async function listSessions(
   })
 }
 
-/** Waiting sessions with the pids that block them (`pg_blocking_pids`); never terminates anything. */
+/**
+ * Waiting sessions with the pids that block them (`pg_blocking_pids`); never terminates anything.
+ * PostgreSQL names a prepared transaction as pid 0, once for each: it belongs to no session, so
+ * nobody finds it among them, and it stays until somebody finishes it. It is kept, as one 0.
+ */
 export async function lockGraph(deps: SnapshotDeps, target: TargetRecord): Promise<LockGraph> {
   const cap = 500
   return onTarget(deps, target, 'locks', async (session) => {
@@ -176,9 +185,13 @@ export async function lockGraph(deps: SnapshotDeps, target: TargetRecord): Promi
     const waits: LockGraph['waits'] = []
     for (const r of rows.slice(0, cap)) {
       const blocking = r.json('blocking')
-      const pids = (isJsonArray(blocking) ? blocking : []).filter(
-        (p): p is number => typeof p === 'number' && Number.isSafeInteger(p) && p > 0,
-      )
+      const pids = [
+        ...new Set(
+          (isJsonArray(blocking) ? blocking : []).filter(
+            (p): p is number => typeof p === 'number' && Number.isSafeInteger(p) && p >= 0,
+          ),
+        ),
+      ]
       if (pids.length === 0) continue
       const relation = r.textOrNull('relation')
       waits.push({

@@ -175,3 +175,9 @@ protects them against the base commit from the merge of
   (`MIGRATION_STATEMENT_FORBIDDEN` or `VERIFY_CONSTRUCT_UNSUPPORTED`,
   [`../04-migrations/verification.md` §4.2](../04-migrations/verification.md#42-admission-plan-time));
   the pin `"2"` is added by hand, `"1"` is untouched.
+  Version `4` of `locks_list` lowers the minimum of an output number: a pid in
+  `blockingPids` may be `0`, a prepared transaction. A client that kept the
+  output schema of version `3` and checks answers against it would refuse such
+  an answer; before, the wait was missing from it. It keeps its name because
+  the list a client keeps is valid for one minute (`ttlMs`) and a wait that is
+  left out is the worse answer.

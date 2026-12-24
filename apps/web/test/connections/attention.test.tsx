@@ -82,6 +82,22 @@ function incident(): DiagnosticsWorld {
 const card = (name: string) => screen.findByRole('group', { name })
 
 describe('the strip of what needs attention', () => {
+  it('names a prepared transaction as the top blocker, with no session to jump to', async () => {
+    const w = incident()
+    w.locks = lockGraph([
+      wait({ waitingPid: 202, blockingPids: [0] }),
+      wait({ waitingPid: 505, blockingPids: [202, 0] }),
+      wait({ waitingPid: 606, blockingPids: [101] }),
+    ])
+    mountDiagnostics(PATH, w)
+    const top = await card('Top blocker')
+    await waitFor(() => expect(top).toHaveTextContent('Prepared transaction'))
+    expect(top).toHaveTextContent('Holds up 2 in all. One or more; they belong to no session.')
+    expect(within(top).queryByRole('button', { name: /row of process/i })).toBeNull()
+    expect(await screen.findAllByText('Blocked by a prepared transaction')).toHaveLength(2)
+    expect(screen.getByText('Blocked by process 202')).toBeInTheDocument()
+  })
+
   it('computes blocked sessions, the top blocker, the longest active query and the longest idle in transaction', async () => {
     mountDiagnostics(PATH, incident())
     const blocked = await card('Blocked sessions')
